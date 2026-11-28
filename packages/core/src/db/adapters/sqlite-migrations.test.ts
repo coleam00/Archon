@@ -11,6 +11,7 @@ import { getSchemaSQL } from '../bundled-schema';
 import { runEventsSql } from '../run-events-sql';
 import { metricRecordsSql } from '../workflow-metrics';
 import { queuedItemStartsSql, receiptBindingsSql, skippedItemStartsSql } from '../resource-starts';
+import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -565,6 +566,52 @@ describe('idx_workflow_events_metrics', () => {
       detail: string;
     }[];
     expect(plan.map(row => row.detail).join('\n')).toContain('idx_workflow_events_metrics');
+  });
+});
+
+describe('dashboard run list indexes', () => {
+  /**
+   * The console's run list is the dashboard: one codebase's runs newest first, plus the counts
+   * the filter bar shows. Without them the listing is a full scan and the counts fetch a run
+   * row per row to name one: 13 904 page reads per call on a 3 500-run registry instead of 729.
+   */
+  test('are created on an existing database and serve the list and its counts', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const raw = new Database(path);
+    try {
+      raw.run('DROP INDEX idx_workflow_runs_codebase_started');
+      raw.run('DROP INDEX idx_workflow_runs_codebase_status');
+    } finally {
+      raw.close();
+    }
+    expect(raw_indexes(path)).not.toContain('idx_workflow_runs_codebase_started');
+
+    // The digest covers createSchema's source, so reopening converges both indexes.
+    await new SqliteAdapter(path).close();
+
+    expect(raw_indexes(path)).toContain('idx_workflow_runs_codebase_started');
+    expect(raw_indexes(path)).toContain('idx_workflow_runs_codebase_status');
+
+    // The listing's ORDER BY is the index's second column, which is what keeps the sort out
+    // of the plan; the plan itself names the leading column only.
+    const shape = raw_query(
+      path,
+      "SELECT sql FROM sqlite_master WHERE name = 'idx_workflow_runs_codebase_started'"
+    ) as { sql: string }[];
+    expect(shape[0]?.sql).toContain('(codebase_id, started_at)');
+
+    const plan = (sql: string): string =>
+      (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
+        .map(row => row.detail)
+        .join('\n');
+    const where = "WHERE r.codebase_id = 'dee2076d8cac70882e057ae684791224'";
+    expect(plan(dashboardRunsListSql(where, '50', '0'))).toContain(
+      'USING INDEX idx_workflow_runs_codebase_started (codebase_id=?)'
+    );
+    expect(plan(dashboardRunsCountsSql(where))).toContain(
+      'USING COVERING INDEX idx_workflow_runs_codebase_status (codebase_id=?)'
+    );
   });
 });
 
