@@ -5,7 +5,7 @@ import { RunningDot } from './LiveDot';
 import { OwnerObservationHint } from './OwnerObservationHint';
 import { OperatorPauseHint } from './OperatorPauseHint';
 import { OriginBadge } from './OriginBadge';
-import { runPhaseStart, type Run } from '../primitives/run';
+import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
 import {
   shortRunId,
   formatElapsed,
@@ -164,6 +164,8 @@ export function RunDetailHeader({
           own line in the flex-wrap header.
           TODO(#1882): add a "from chat →" link back to the originating
           conversation once the console chat route supports deep-linking. */}
+      <RunAdoptionLineage run={run} />
+
       {run.userMessage !== '' ? (
         <div className="flex w-full min-w-0 items-baseline gap-2 text-console-12">
           <span className="shrink-0 font-mono text-text-tertiary">input</span>
@@ -173,6 +175,41 @@ export function RunDetailHeader({
         </div>
       ) : null}
     </header>
+  );
+}
+
+function RunAdoptionLineage({ run }: { run: Run }): ReactElement | null {
+  const fromRunId = run.adoptedFromRunId ?? null;
+  const adopters = run.adoptedBy ?? [];
+  if (fromRunId === null && adopters.length === 0) return null;
+  return (
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1 font-mono text-console-11">
+      {fromRunId !== null ? (
+        <span className="flex items-center gap-1.5 text-text-tertiary">
+          <span>Continued from</span>
+          <Link
+            to={runDetailPath({ id: fromRunId, projectId: run.projectId })}
+            className="text-accent-bright underline-offset-2 hover:underline"
+          >
+            {shortRunId(fromRunId)}
+          </Link>
+        </span>
+      ) : null}
+      {adopters.length > 0 ? (
+        <span className="flex flex-wrap items-center gap-1.5 text-text-tertiary">
+          <span>Continued by</span>
+          {adopters.map(adopter => (
+            <Link
+              key={adopter.id}
+              to={runDetailPath({ id: adopter.id, projectId: run.projectId })}
+              className="text-accent-bright underline-offset-2 hover:underline"
+            >
+              {shortRunId(adopter.id)}
+            </Link>
+          ))}
+        </span>
+      ) : null}
+    </div>
   );
 }
 

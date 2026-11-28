@@ -16,6 +16,7 @@ import { HttpError } from '../lib/http';
 import { orderWithRecommended } from '../lib/recommended';
 import { collectSuppliedInputs } from '../lib/workflow-inputs';
 import { takeRerun } from '../lib/rerun';
+import { shortRunId } from '../lib/format';
 import { collectRunModelOverrides, type RunModelOverrideRow } from '../lib/run-model-overrides';
 
 interface DraftRunCardProps {
@@ -96,6 +97,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   // the workflow they were filled for, so one workflow's values can never be shown or
   // submitted against another's declaration, whichever path changes the workflow.
   const [inputDraft, setInputDraft] = useState<InputDraft>(NO_INPUTS);
+  const [adoptRunId, setAdoptRunId] = useState<string | null>(null);
   const inputValues = inputDraft.workflow === workflowName ? inputDraft.values : {};
 
   // Picking another workflow discards what was filled for the previous one; confirming
@@ -105,6 +107,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     if (name === workflowName) return;
     setWorkflowName(name);
     setInputDraft(NO_INPUTS);
+    setAdoptRunId(null);
   };
   const [modelOverrideRows, setModelOverrideRows] = useState<RunModelOverrideRow[]>([]);
   const nextModelOverrideId = useRef(1);
@@ -119,6 +122,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     // A re-run replaces the whole draft: nothing typed before it is sent along.
     if (rerun.workflow.length > 0) setWorkflowName(rerun.workflow);
     setInputDraft({ workflow: rerun.workflow, values: rerun.inputs });
+    setAdoptRunId(rerun.adoptRunId ?? null);
     setContext(rerun.message ?? '');
     setFiles([]);
     setModelOverrideRows([]);
@@ -248,6 +252,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
         inputs: suppliedInputs,
         tiers: collectedModelOverrides.overrides.tiers,
         aliases: collectedModelOverrides.overrides.aliases,
+        ...(adoptRunId !== null ? { adoptRunId } : {}),
       });
       // Dispatch is fire-and-forget — the orchestrator creates the run row
       // asynchronously. Nudge the runs feed so the new card appears as soon
@@ -255,6 +260,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       setContext('');
       setFiles([]);
       setInputDraft(NO_INPUTS);
+      setAdoptRunId(null);
       setModelOverrideRows([]);
       setMode('collapsed');
       invalidate('runs');
@@ -277,6 +283,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     setMode('collapsed');
     setFiles([]);
     setInputDraft(NO_INPUTS);
+    setAdoptRunId(null);
     setModelOverrideRows([]);
     setError(null);
   };
@@ -471,6 +478,20 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
               });
             }}
           />
+          {adoptRunId !== null ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-bright/40 bg-accent-bright/10 px-2.5 py-0.5 font-mono text-console-11 text-accent-bright">
+              <span>Continuing run {shortRunId(adoptRunId)}</span>
+              <button
+                type="button"
+                onClick={() => setAdoptRunId(null)}
+                disabled={submitting}
+                aria-label="Clear continuation run"
+                className="rounded px-0.5 hover:bg-surface-hover disabled:opacity-50"
+              >
+                ✕
+              </button>
+            </span>
+          ) : null}
           <button
             type="button"
             onClick={collapse}
@@ -621,9 +642,11 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
             onKeyDown={onTextareaKey}
             onPaste={onPaste}
             placeholder={
-              workflowName.length > 0
-                ? `what should \`${workflowName}\` work on?`
-                : 'Pick a workflow to start…'
+              adoptRunId !== null && workflowName.length > 0
+                ? `enter your decision note to continue \`${workflowName}\`…`
+                : workflowName.length > 0
+                  ? `what should \`${workflowName}\` work on?`
+                  : 'Pick a workflow to start…'
             }
             rows={2}
             disabled={submitting}

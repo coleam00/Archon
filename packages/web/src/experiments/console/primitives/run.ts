@@ -110,6 +110,15 @@ export interface Run {
    * affordance in the console so a sub-run isn't mistaken for an orphan top-level run.
    */
   parentRunId?: WorkflowRun['parent_run_id'];
+  /** Prior run whose artifacts/worktree this run explicitly adopted via `--adopt`. */
+  adoptedFromRunId?: WorkflowRun['adopted_from_run_id'];
+  /** Later runs that adopted this run via `adopt_run_id`, oldest first. */
+  adoptedBy?: Array<{
+    id: string;
+    workflow: string;
+    status: RunStatus;
+    startedAt: string;
+  }>;
 }
 
 /**
@@ -150,6 +159,7 @@ type RawWorkflowRun = Pick<
       | 'attention'
       | 'operator_pause'
       | 'parent_run_id'
+      | 'adopted_from_run_id'
     >
   > &
   Partial<
@@ -162,7 +172,7 @@ type RawWorkflowRun = Pick<
       | 'owner_observation'
     >
   > &
-  Partial<Pick<DetailRun, 'conversation_platform_id' | 'terminal_record'>>;
+  Partial<Pick<DetailRun, 'conversation_platform_id' | 'terminal_record' | 'adopted_by'>>;
 
 function normalizeStatus(status: WorkflowRun['status']): RunStatus {
   return status === 'pending' ? 'running' : status;
@@ -244,6 +254,17 @@ function readRunProvenance(raw: RawWorkflowRun) {
     workerPlatformId: raw.worker_platform_id ?? null,
     origin: normalizeOrigin(raw.platform_type),
     parentRunId: raw.parent_run_id ?? null,
+    adoptedFromRunId: raw.adopted_from_run_id ?? null,
+    ...(Array.isArray(raw.adopted_by)
+      ? {
+          adoptedBy: raw.adopted_by.map(adopter => ({
+            id: adopter.id,
+            workflow: adopter.workflow_name,
+            status: normalizeStatus(adopter.status),
+            startedAt: adopter.started_at,
+          })),
+        }
+      : {}),
   };
 }
 

@@ -1,10 +1,13 @@
 import * as codebaseDb from '../db/codebases';
+import * as sqlIsolation from '../db/isolation-environments';
 import { startWorkflow } from '../handlers/command-handler';
 import { judgeSignatureGates } from '../orchestrator/dispatch/gates';
 import { dispatchAnswersContinuation, readContinuation } from '../orchestrator/dispatch/request';
 import type { Conversation } from '../types';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
+import { createWorkflowDeps } from '../workflows/store-adapter';
 import type { RunActor } from './run-authorization';
+import { resolveWorkflowAdoption, WorkflowAdoptionError } from './workflow-adoption';
 
 /** One start by workflow name, as the run route receives it. */
 export interface WorkflowStart {
@@ -36,12 +39,40 @@ export interface WorkflowStart {
  * A conversation with no project resolves workflows as the dispatch does for it, and has no
  * run to continue.
  */
+async function resolveAdoptionRefusal(
+  adoptedRunId: string,
+  codebase: Awaited<ReturnType<typeof codebaseDb.getCodebase>>
+): Promise<string | undefined> {
+  if (!codebase) return undefined;
+  try {
+    const { store } = createWorkflowDeps();
+    await resolveWorkflowAdoption({
+      deps: {
+        getRun: id => store.getWorkflowRun(id),
+        getActiveRunByPath: (...args) => store.getActiveWorkflowRunByPath(...args),
+        findEnvironmentByPath: (...args) =>
+          sqlIsolation.findLatestByCodebaseAndWorkingPath(...args),
+      },
+      adoptedRunId,
+      codebaseId: codebase.id,
+      codebasePath: codebase.default_cwd,
+      codebaseKind: codebase.kind,
+    });
+    return undefined;
+  } catch (error) {
+    if (error instanceof WorkflowAdoptionError) return error.message;
+    throw error;
+  }
+}
+
 export async function workflowStartRefusal(start: WorkflowStart): Promise<string | undefined> {
   const { conversation, workflowName, actor } = start;
-  if (start.adoptRunId !== undefined) return undefined;
   const codebase = conversation?.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;
+  if (start.adoptRunId !== undefined) {
+    return resolveAdoptionRefusal(start.adoptRunId, codebase);
+  }
   if (conversation && codebase) {
     // When git cannot say where this checkout's workflows come from, the dispatch owns that
     // failure too: it re-resolves the conversation's checkout before it reads the source.

@@ -274,6 +274,8 @@ async function parseMultipartRunRequest(
 
   const options = parseMultipartRunOptions(body, workflowName);
   if (!options.ok) return options;
+  const continuation = parseContinuationFields(body);
+  if (!continuation.ok) return continuation;
   const files =
     body.files === undefined ? [] : Array.isArray(body.files) ? body.files : [body.files];
   const fileEntries: File[] = [];
@@ -287,6 +289,7 @@ async function parseMultipartRunRequest(
       conversationId,
       message,
       ...options.value,
+      ...continuation.value,
       fileEntries,
     },
   };

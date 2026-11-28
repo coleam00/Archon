@@ -258,9 +258,10 @@ describe('POST /api/workflows/:name/run', () => {
     expect(resolve(config.properties?.env).additionalProperties).toEqual({ type: 'string' });
     expect(config.not).toEqual({ required: ['assistant', 'defaultAssistant'] });
     expect(json.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
+    expect(form.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
     for (const field of ['adopt_run_id', 'supersedes_run_id']) {
       expect(resolve(json.properties?.[field]).minLength).toBe(1);
-      expect(form.properties).not.toHaveProperty(field);
+      expect(resolve(form.properties?.[field]).minLength).toBe(1);
     }
     const files = resolve(form.properties?.files);
     expect(files.type).toBe('array');
@@ -1365,5 +1366,41 @@ describe('POST /api/workflows/:name/run', () => {
     } finally {
       release.resolve();
     }
+  });
+
+  test('accepts adopt_run_id in multipart form-data and surfaces synchronous adoption refusals as 400', async () => {
+    mockFindConversationByPlatformId.mockResolvedValue({ ...MOCK_CONV, codebase_id: 'cb-uuid-1' });
+    mockFindWorkflowRunsByIdPrefix.mockResolvedValue([{ ...MOCK_COMPLETED_RUN, id: 'run-1-full' }]);
+    const { app } = makeApp();
+
+    const form = new FormData();
+    form.set('conversationId', 'web-test-abc');
+    form.set('message', 'Decision note: option A');
+    form.set('adopt_run_id', 'run-1');
+    const okRes = await app.request('/api/workflows/deploy/run', { method: 'POST', body: form });
+    expect(okRes.status).toBe(200);
+    expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({
+      workflowAdoptRunId: 'run-1-full',
+    });
+
+    mockHandleMessage.mockClear();
+    mockWorkflowStartRefusal.mockResolvedValueOnce(
+      "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists."
+    );
+    const refusedRes = await app.request('/api/workflows/deploy/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        conversationId: 'web-test-abc',
+        message: 'Decision note',
+        adopt_run_id: 'run-1',
+      }),
+    });
+    expect(refusedRes.status).toBe(400);
+    expect(await refusedRes.json()).toEqual({
+      error:
+        "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists.",
+    });
+    expect(mockHandleMessage).not.toHaveBeenCalled();
   });
 });

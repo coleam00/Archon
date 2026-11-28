@@ -321,7 +321,7 @@ function loopRoundNode(
  * run's disposition needs git, so the executor assesses it and stores it in run metadata
  * before the terminal write.
  */
-function readWorktreeDisposition(
+export function readWorktreeDisposition(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorktreeDisposition | undefined {
   if (!readOwnedWorktree(run.metadata)) return undefined;

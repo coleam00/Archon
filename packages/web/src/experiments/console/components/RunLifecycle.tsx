@@ -3,6 +3,7 @@ import { runPhaseStart, type Run } from '../primitives/run';
 import { statusTextClass } from '../lib/run-status';
 import { formatElapsed, elapsedSince, formatCost, formatDateTime, ensureUtc } from '../lib/format';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
+import { RunReturnDetails } from './RunReturnDetails';
 
 /**
  * Lifecycle bookends for the run log. The node transitions in between are
@@ -66,6 +67,7 @@ export function RunFinishedLine({ run }: { run: Run }): ReactElement | null {
           {cost}
         </span>
       </div>
+      <RunReturnDetails terminalRecord={run.terminalRecord} />
       {failure !== null && failure !== '' ? (
         <div role="alert" className="mt-2 rounded border border-error/30 bg-error/[0.06] px-4 py-3">
           <p className="text-console-10 font-semibold uppercase tracking-console-label text-error">

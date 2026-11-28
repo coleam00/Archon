@@ -422,6 +422,11 @@ async function bindAdoptionLane(
     console.log(
       `Adopting run ${adoptedRun.id} — its worktree is gone; checking out its existing branch '${lane.taskBranch.branch}'.`
     );
+  } else if (lane.kind === 'fresh-worktree') {
+    admission.wantsIsolation = true;
+    console.log(
+      `Adopting run ${adoptedRun.id} — its read-only worktree was released; starting a fresh worktree with provenance and $ADOPTED_RUN_DIR access.`
+    );
   } else {
     console.log(
       `Adopting run ${adoptedRun.id} — folder projects run in place; adoption carries provenance and $ADOPTED_RUN_DIR access only.`

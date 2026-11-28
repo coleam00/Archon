@@ -72,12 +72,13 @@ export async function resolveDispatchAdoption(
         })
       : undefined;
 
-  // A lane other than in-place inherits a worktree or branch estate; a workflow
-  // that opted out of worktrees runs in the parent checkout and has nothing to
-  // inherit, so honoring the adoption would mean silently dropping the lane.
+  // A lane that inherits a worktree or branch estate cannot run in a workflow that
+  // opted out of worktrees: honoring the adoption there would silently drop the lane.
+  // `in-place` (folder projects) and `fresh-worktree` (released clean worktrees) carry
+  // provenance and $ADOPTED_RUN_DIR artifacts without inheriting a checkout.
   if (
     adoption !== undefined &&
-    adoption.lane.kind !== 'in-place' &&
+    (adoption.lane.kind === 'reuse-worktree' || adoption.lane.kind === 'checkout-branch') &&
     workflow.worktree?.enabled === false
   ) {
     throw new WorkflowAdoptionError(

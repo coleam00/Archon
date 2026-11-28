@@ -58,6 +58,8 @@ export const workflowRunLaunchMultipartSchema = sharedLaunchSchema
       .string()
       .optional()
       .openapi({ description: 'JSON encoding of WorkflowRunLaunchConfig.' }),
+    adopt_run_id: z.string().min(1).optional(),
+    supersedes_run_id: z.string().min(1).optional(),
     files: z
       .array(z.string().openapi({ format: 'binary' }))
       .max(MAX_FILES_PER_MESSAGE)
@@ -66,4 +68,8 @@ export const workflowRunLaunchMultipartSchema = sharedLaunchSchema
         description: `Repeated files parts, each at most ${MAX_UPLOAD_BYTES} bytes. Upload MIME type restrictions apply.`,
       }),
   })
-  .openapi('WorkflowRunLaunchMultipart');
+  .openapi('WorkflowRunLaunchMultipart', {
+    description:
+      'Launch a workflow with file attachments. adopt_run_id and supersedes_run_id are mutually exclusive.',
+    not: { required: ['adopt_run_id', 'supersedes_run_id'] },
+  });

@@ -276,6 +276,15 @@ export const runRecordsResponseSchema = z
   })
   .meta({ id: 'RunRecords' });
 
+export const adoptedByRunSummarySchema = z
+  .object({
+    id: z.string(),
+    workflow_name: z.string(),
+    status: workflowRunStatusSchema,
+    started_at: z.string(),
+  })
+  .openapi('AdoptedByRunSummary');
+
 /** GET /api/workflows/runs/:runId response. */
 export const workflowRunDetailSchema = z
   .object({
@@ -289,6 +298,9 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
+      adopted_by: z.array(adoptedByRunSummarySchema).optional().openapi({
+        description: 'Runs that adopted this run via `adopt_run_id`, oldest first.',
+      }),
       nodes: z.array(runNodeStateSchema).openapi({
         description:
           "The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round.",

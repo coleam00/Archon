@@ -6,7 +6,7 @@ import { invalidate, set } from './console/store/cache';
 import { K } from './console/store/keys';
 import { toRun } from './console/primitives/run';
 import { toWorkflow } from './console/primitives/workflow';
-import { rerunPath } from './console/lib/rerun';
+import { continuePath, rerunPath } from './console/lib/rerun';
 import { RunsPage } from './console/routes/RunsPage';
 
 const dom = new Window({ url: 'http://localhost' });
@@ -245,4 +245,84 @@ test('when the feed fails to load, the re-run card stays with its inputs beside 
 
   expect(container.textContent).toContain('Could not load runs.');
   expect(field('issue')?.value).toBe('42');
+});
+
+test('continue-with-note opens draft card in adopt mode, submits adopt_run_id + note + inputs, and clears on workflow switch', async () => {
+  offer({ name: 'a-other', inputs: { work: {} } }, { name: 'archon-plan', inputs: { work: {} } });
+  const prior = toRun({
+    id: 'run-plan-abc12345',
+    workflow_name: 'archon-plan',
+    codebase_id: 'p1',
+    status: 'completed',
+    outcome: 'failed',
+    started_at: '2026-11-24T10:00:00Z',
+    user_message: '',
+    supplied_inputs: { work: '5891' },
+  });
+  const link = continuePath({ ...prior, projectId: 'p1' });
+  const memory = createMemoryRouter([{ path: '/console/p/:projectId', element: <RunsPage /> }], {
+    initialEntries: [link],
+  });
+  router = memory;
+  root = createRoot(container);
+  await act(async () => root?.render(<RouterProvider router={memory} />));
+
+  expect(container.textContent).toContain('Continuing run runplana');
+  expect(field('work')?.value).toBe('5891');
+  const textarea = container.querySelector('textarea');
+  expect(textarea?.value).toBe('');
+
+  // Enter decision note and submit
+  await act(async () => {
+    if (!textarea) throw new Error('Missing textarea');
+    const setter = Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, 'value')?.set;
+    setter?.call(textarea, 'Use option A for all three questions.');
+    textarea.dispatchEvent(new dom.Event('input', { bubbles: true }) as unknown as Event);
+  });
+  const body = await start();
+  expect(body?.adopt_run_id).toBe('run-plan-abc12345');
+  expect(body?.message).toBe('Use option A for all three questions.');
+  expect(body?.inputs).toEqual({ work: '5891' });
+
+  // Switching workflow clears adopt_run_id
+  await act(async () => router?.navigate(link));
+  expect(container.textContent).toContain('Continuing run runplana');
+  await pick('a-other');
+  expect(container.textContent).not.toContain('Continuing run');
+});
+
+test('shows server refusal inline when continuing a run is rejected', async () => {
+  offer({ name: 'archon-plan', inputs: { work: {} } });
+  const prior = toRun({
+    id: 'run-live-1',
+    workflow_name: 'archon-plan',
+    codebase_id: 'p1',
+    status: 'completed',
+    outcome: 'failed',
+    started_at: '2026-11-24T10:00:00Z',
+    supplied_inputs: { work: '5891' },
+  });
+  const original = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/run')) {
+        return Response.json(
+          { error: "Cannot adopt run 'run-live-1': it is still running." },
+          { status: 400 }
+        );
+      }
+      return original(input, init);
+    },
+    { preconnect: original.preconnect }
+  );
+
+  const memory = createMemoryRouter([{ path: '/console/p/:projectId', element: <RunsPage /> }], {
+    initialEntries: [continuePath({ ...prior, projectId: 'p1' })],
+  });
+  router = memory;
+  root = createRoot(container);
+  await act(async () => root?.render(<RouterProvider router={memory} />));
+  await start();
+  expect(container.textContent).toContain("Cannot adopt run 'run-live-1': it is still running.");
 });

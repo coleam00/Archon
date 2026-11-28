@@ -82,7 +82,9 @@ export async function prepareExecutableSource(
     const branch = await captureFromTaskBranch(scope, lane, workflow, adoption);
     return branch && { ...branch, adoptedEnvironment };
   }
-  const captureCwd = adoptedEnvironment?.working_path ?? runCwd;
+  const captureCwd =
+    adoptedEnvironment?.working_path ??
+    (lane?.kind === 'fresh-worktree' ? scope.codebase.default_cwd : runCwd);
   const freshCaptured = await captureFreshSource(
     owner,
     captureCwd,

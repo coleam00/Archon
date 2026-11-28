@@ -1055,3 +1055,48 @@ describe('GET /api/workflows/runs/by-worker/:platformId', () => {
     expect(response.status).toBe(404);
   });
 });
+
+describe('GET /api/workflows/runs/:runId adoption lineage', () => {
+  test('includes adopted_by forward links when later runs adopted this run', async () => {
+    const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+    mockGetWorkflowRun.mockResolvedValueOnce({
+      ...MOCK_COMPLETED_RUN,
+      id: 'run-plan-1',
+      adopted_from_run_id: null,
+    });
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    mockFindAdoptingRuns.mockResolvedValueOnce([
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-plan-2',
+        workflow_name: 'archon-plan',
+        status: 'running',
+        started_at: NOW_DATE,
+      },
+    ]);
+
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-plan-1');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      run: {
+        adopted_from_run_id: string | null;
+        adopted_by?: Array<{
+          id: string;
+          workflow_name: string;
+          status: string;
+          started_at: string;
+        }>;
+      };
+    };
+    expect(body.run.adopted_from_run_id).toBeNull();
+    expect(body.run.adopted_by).toEqual([
+      {
+        id: 'run-plan-2',
+        workflow_name: 'archon-plan',
+        status: 'running',
+        started_at: NOW_DATE.toISOString(),
+      },
+    ]);
+  });
+});

@@ -9,7 +9,7 @@ type WorkflowRunLaunchMultipart =
   paths['/api/workflows/{name}/run']['post']['requestBody']['content']['multipart/form-data'];
 type WorkflowRunBody = Pick<
   WorkflowRunLaunchJson,
-  'conversationId' | 'message' | 'inputs' | 'tiers' | 'aliases'
+  'conversationId' | 'message' | 'inputs' | 'tiers' | 'aliases' | 'adopt_run_id'
 >;
 
 /**
@@ -40,6 +40,7 @@ export async function startRun({
   inputs,
   tiers,
   aliases,
+  adoptRunId,
 }: StartRunArgs): Promise<void> {
   const conv = await requestJson('/api/conversations', 'post', { body: { codebaseId: projectId } });
 
@@ -53,6 +54,7 @@ export async function startRun({
     ...(hasInputs ? { inputs } : {}),
     ...(hasTiers ? { tiers } : {}),
     ...(hasAliases ? { aliases } : {}),
+    ...(adoptRunId !== undefined && adoptRunId !== '' ? { adopt_run_id: adoptRunId } : {}),
   } satisfies WorkflowRunBody;
 
   try {
@@ -86,6 +88,7 @@ function buildRunForm(body: WorkflowRunBody, files: File[]): FormData {
     inputs: JSON.stringify(body.inputs),
     tiers: JSON.stringify(body.tiers),
     aliases: JSON.stringify(body.aliases),
+    adopt_run_id: body.adopt_run_id,
   } satisfies { [Key in keyof Required<WorkflowRunBody>]: WorkflowRunLaunchMultipart[Key] };
   for (const [key, value] of Object.entries(fields)) {
     if (value !== undefined) {

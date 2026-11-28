@@ -351,6 +351,65 @@ describe('resolveWorkflowAdoption', () => {
     expect((err as Error).message).toMatch(/neither its worktree nor its branch 'deleted-branch'/);
   });
 
+  test('adopts with a fresh worktree when a completed run explicitly released its clean worktree', async () => {
+    const lane = (
+      await resolveWorkflowAdoption({
+        ...baseArgs,
+        adoptedRunId: 'run-1',
+        deps: makeDeps({
+          run: runRow({
+            status: 'completed',
+            outcome: 'failed',
+            completed_outcome: 'failed',
+            working_path: '/ws/repo/.worktrees/released',
+            metadata: {
+              owned_worktree: {
+                envId: 'env-released',
+                creationId: '00000000-0000-4000-8000-000000000001',
+              },
+              worktree_disposition: { disposition: 'release' },
+            },
+          }),
+          environment: envRow({
+            id: 'env-released',
+            working_path: '/ws/repo/.worktrees/released',
+            branch_name: 'deleted-branch',
+            status: 'destroyed',
+          }),
+        }),
+      })
+    ).lane;
+    expect(lane).toEqual({ kind: 'fresh-worktree' });
+  });
+
+  test('still refuses missing branch when worktree_disposition is retained rather than release', async () => {
+    const err = await resolveWorkflowAdoption({
+      ...baseArgs,
+      adoptedRunId: 'run-1',
+      deps: makeDeps({
+        run: runRow({
+          status: 'completed',
+          working_path: '/ws/repo/.worktrees/vanished',
+          metadata: {
+            owned_worktree: {
+              envId: 'env-kept',
+              creationId: '00000000-0000-4000-8000-000000000002',
+            },
+            worktree_disposition: { disposition: 'retained', reason: 'unpushed_commits' },
+          },
+        }),
+        environment: envRow({
+          id: 'env-kept',
+          working_path: '/ws/repo/.worktrees/vanished',
+          branch_name: 'deleted-branch',
+          status: 'destroyed',
+        }),
+      }),
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WorkflowAdoptionError);
+    expect((err as Error).message).toMatch(/neither its worktree nor its branch 'deleted-branch'/);
+  });
+
   test('folder projects adopt provenance-only, no lane', async () => {
     const lane = (
       await resolveWorkflowAdoption({

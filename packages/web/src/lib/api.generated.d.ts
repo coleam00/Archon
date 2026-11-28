@@ -6962,6 +6962,7 @@ export interface components {
         [key: string]: string;
       };
     };
+    /** @description Launch a workflow with file attachments. adopt_run_id and supersedes_run_id are mutually exclusive. */
     WorkflowRunLaunchMultipart: {
       conversationId: string;
       message: string;
@@ -6973,6 +6974,8 @@ export interface components {
       aliases?: string;
       /** @description JSON encoding of WorkflowRunLaunchConfig. */
       config?: string;
+      adopt_run_id?: string;
+      supersedes_run_id?: string;
       /** @description Repeated files parts, each at most 10485760 bytes. Upload MIME type restrictions apply. */
       files?: string[];
     };
@@ -12409,6 +12412,8 @@ export interface components {
                   | 'unobserved';
               };
         } | null;
+        /** @description Runs that adopted this run via `adopt_run_id`, oldest first. */
+        adopted_by?: components['schemas']['AdoptedByRunSummary'][];
         /** @description The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round. */
         nodes: {
           node_id: string;
@@ -12676,6 +12681,14 @@ export interface components {
       };
       events: components['schemas']['WorkflowEvent'][];
     };
+    AdoptedByRunSummary: {
+      id: string;
+      workflow_name: string;
+      status: components['schemas']['WorkflowRunStatus'];
+      started_at: string;
+    };
+    /** @enum {string} */
+    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
     WorkflowEvent: {
       id: string;
       workflow_run_id: string;

@@ -1,0 +1,52 @@
+import { describe, expect, test } from 'bun:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { terminalRecord } from '../primitives/run.test-fixtures';
+import { RunReturnDetails } from './RunReturnDetails';
+
+describe('RunReturnDetails', () => {
+  test('renders non-string structured return fields in authored order without parsing prose', () => {
+    const q1 = 'BLOCKING — Should migration backfill old rows? (Option A: yes, Option B: no)';
+    const q2 = 'Keep the existing endpoint path or introduce /v2?';
+    const q3 = 'Enable rate limiting by default?';
+    const html = renderToStaticMarkup(
+      <RunReturnDetails
+        terminalRecord={terminalRecord({
+          availability: 'available',
+          node_id: 'plan',
+          value: {
+            ready: false,
+            summary: 'Three open questions need operator input.',
+            open_questions: [q1, q2, q3],
+            report: { type: 'archon_artifact', run_id: 'run-1', path: 'plan.md' },
+          },
+        })}
+      />
+    );
+    expect(html).toContain('open_questions');
+    expect(html).toContain(q1);
+    expect(html).toContain(q2);
+    expect(html).toContain(q3);
+    expect(html.indexOf(q1)).toBeLessThan(html.indexOf(q2));
+    expect(html.indexOf(q2)).toBeLessThan(html.indexOf(q3));
+    expect(html).not.toContain('archon_artifact');
+  });
+
+  test('renders nothing when terminal return has no structured non-string fields', () => {
+    const emptyRecords = [
+      undefined,
+      null,
+      terminalRecord({
+        availability: 'available',
+        node_id: 'plan',
+        value: {
+          ready: true,
+          summary: 'Ready to implement.',
+          open_questions: [],
+        },
+      }),
+    ];
+    for (const record of emptyRecords) {
+      expect(renderToStaticMarkup(<RunReturnDetails terminalRecord={record} />)).toBe('');
+    }
+  });
+});
