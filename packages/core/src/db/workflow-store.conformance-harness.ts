@@ -199,7 +199,7 @@ export function describeSqlStatusReadConformance(
       }
     }
   );
-  test("a listed run names its item's key, and a run on no item names none", async () => {
+  test("a listed run names its item's key and its title once one is set, and a run on no item names neither", async () => {
     const harness = await makeHarness();
     try {
       const { db, store } = harness;
@@ -214,9 +214,25 @@ export function describeSqlStatusReadConformance(
         onItem.id,
       ]);
 
+      const untitled = (await store.listWorkflowRuns()).runs;
+      expect(untitled.find(run => run.id === onItem.id)).toMatchObject({
+        item_key: 'acme/web#7',
+        item_title: null,
+      });
+      await store.recordItemTitle({
+        projectKey: 'acme/web',
+        key: 'acme/web#7',
+        title: '#7 Version history',
+      });
       const listed = (await store.listWorkflowRuns()).runs;
-      expect(listed.find(run => run.id === onItem.id)?.item_key).toBe('acme/web#7');
-      expect(listed.find(run => run.id === onNone.id)?.item_key).toBeNull();
+      expect(listed.find(run => run.id === onItem.id)).toMatchObject({
+        item_key: 'acme/web#7',
+        item_title: '#7 Version history',
+      });
+      expect(listed.find(run => run.id === onNone.id)).toMatchObject({
+        item_key: null,
+        item_title: null,
+      });
       // The bare list carries no join, so it names no item either way.
       const { listWorkflowRuns } = await import('./workflow-run-lists');
       expect((await listWorkflowRuns()).find(run => run.id === onItem.id)).not.toHaveProperty(

@@ -124,7 +124,12 @@ function buildDashboardWhereClauses(
 type JoinedWorkflowRunRow = WorkflowRunRow &
   Pick<
     DashboardWorkflowRun,
-    'codebase_name' | 'platform_type' | 'worker_platform_id' | 'parent_platform_id' | 'item_key'
+    | 'codebase_name'
+    | 'platform_type'
+    | 'worker_platform_id'
+    | 'parent_platform_id'
+    | 'item_key'
+    | 'item_title'
   >;
 
 type DashboardRunRow = JoinedWorkflowRunRow & {
@@ -179,6 +184,7 @@ export async function listDashboardRuns(
                 pc.platform_conversation_id AS parent_platform_id,
                 cb.name AS codebase_name,
                 i.key AS item_key,
+                i.title AS item_title,
                 (SELECT COUNT(*) FROM remote_agent_workflow_events e
                  WHERE e.workflow_run_id = r.id AND e.event_type = 'parallel_agent_completed') AS agents_completed,
                 (SELECT COUNT(*) FROM remote_agent_workflow_events e
@@ -274,7 +280,8 @@ async function listPausedRuns(
             c.platform_conversation_id AS worker_platform_id,
             pc.platform_conversation_id AS parent_platform_id,
             cb.name AS codebase_name,
-            i.key AS item_key
+            i.key AS item_key,
+            i.title AS item_title
      FROM remote_agent_workflow_runs r
      LEFT JOIN remote_agent_conversations c ON r.conversation_id = c.id AND ${notOriginAnchor('c.id')}
      LEFT JOIN remote_agent_conversations pc ON r.parent_conversation_id = pc.id

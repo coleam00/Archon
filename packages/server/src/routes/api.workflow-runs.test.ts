@@ -880,6 +880,22 @@ describe('GET /api/dashboard/runs', () => {
     expect(approval).not.toHaveProperty('decisions');
   });
 
+  test("serves the title of a run's item beside its key, and null for an item with none", async () => {
+    const onItem = { ...makeDashboardWorkflowRun(MOCK_RUNNING_RUN), item_key: 'issue-3' };
+    mockListDashboardRuns.mockImplementationOnce(async () =>
+      makeDashboardRunsResult({
+        runs: [{ ...onItem, item_title: '#3 Version history for jellies' }, onItem],
+      })
+    );
+    const body = z
+      .object({ runs: z.array(apiDashboardWorkflowRunSchema) })
+      .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    expect(body.runs.map(run => [run.item_key, run.item_title])).toEqual([
+      ['issue-3', '#3 Version history for jellies'],
+      ['issue-3', null],
+    ]);
+  });
+
   test("serves each run's owner observation on the dashboard list and the run detail", async () => {
     mockObserveRunOwner.mockImplementation(async (_store, run) =>
       run.status === 'running' ? 'unreachable' : null
