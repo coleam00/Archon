@@ -388,6 +388,24 @@ describe('the build queue scripts', () => {
     expect(foreign.stderr).toContain("issue 7's work item is ghe.example.com/example/repo's, not ghe.example.com/someone/repo's");
   }, 60_000);
 
+  test("facts titles the run's item '#<number> <issue title>', and writes it again only when the issue reads otherwise", () => {
+    const at = install();
+    seed(at, triaged());
+    const titlesSet = (inputs: Record<string, string>): (string | undefined)[] => {
+      const calls = callLog();
+      ok(run(at, 'facts', { ...inputs, ARCHON_CALL_LOG: calls }));
+      return readFileSync(calls, 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line) as string[])
+        .filter(argv => argv[0] === 'workflow' && argv[1] === 'title')
+        .map(argv => argv[argv.indexOf('--text') + 1]);
+    };
+    expect(titlesSet({})).toEqual(['#7 An issue']);
+    expect(titlesSet({ RUN_ITEM_TITLE: '#7 An issue' })).toEqual([]);
+    expect(titlesSet({ RUN_ITEM_TITLE: '#7 Its name before a rename' })).toEqual(['#7 An issue']);
+  }, 60_000);
+
   test('facts verifies a PR explicitly reconciled by newer triage before continuing it', () => {
     const at = install();
     const unresolved = { ...round('r2', AT), reason: 'pr_create_unresolved', pr_url: '' };

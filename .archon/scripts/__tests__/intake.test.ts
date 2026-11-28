@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { trackTempRoots } from './temp-roots';
@@ -478,6 +478,23 @@ describe('the intake scripts', () => {
     for (const runOnly of ['closure', 'questions', 'labels', 'summary', 'report']) {
       expect(doc.facts.triage).not.toHaveProperty(runOnly);
     }
+  }, 60_000);
+
+  test("a run titles its own item after the issue it claimed, and leaves another item's title alone", () => {
+    const titlesSet = (runItemKey: string): (string | undefined)[] => {
+      const calls = join(track(mkdtempSync(join(tmpdir(), 'archon-calls-'))), 'calls.jsonl');
+      const claimed = run(install(), 'facts', { runId: 'run-1' }, { RUN_ITEM_KEY: runItemKey, ARCHON_CALL_LOG: calls });
+      expect({ code: claimed.code, stderr: claimed.stderr }).toEqual({ code: 0, stderr: '' });
+      return readFileSync(calls, 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line) as string[])
+        .filter(argv => argv[0] === 'workflow' && argv[1] === 'title')
+        .map(argv => argv[argv.indexOf('--text') + 1]);
+    };
+    expect(titlesSet('issue-7')).toEqual(['#7 An issue']);
+    // The run claimed issue 7 while on another issue's item: titling that item would misname it.
+    expect(titlesSet('issue-9')).toEqual([]);
   }, 60_000);
 
   test('a run ends with the build route only while the issue waits for a round: an edit after its build ends unchanged', () => {

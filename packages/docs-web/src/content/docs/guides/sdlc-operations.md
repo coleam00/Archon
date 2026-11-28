@@ -81,6 +81,8 @@ Each issue has a work item: the state document `work/<number>` in the project's 
 
 A run that works one issue is on that issue's engine item, `issue-<number>`: intake, re-triage, every build round, and every merge run. `archon workflow runs --item issue-<number>` lists them with their questions and answers. A pass over many issues (the split queue, a scheduled build pick, the merge stage's backstop) is on no item.
 
+Intake and every build round title the item `#<number> <issue title>`, from the issue as the forge reports it then, so the Console's run cards and `archon workflow runs --item` name the issue. A renamed issue keeps its old title on the item until the next intake run or build round on it.
+
 Each workflow declares what its ending means for the item, and [`archon workflow attention`](/guides/workflow-triggers/#when-nothing-follows-a-run) reads it:
 
 - **Ended.** A build run that ends `parked` and a merge run that ends `merged` or `parked` end the item. It leaves the attention queue, `archon workflow runs --item issue-<number>` shows the end, and a later run on the item opens it again.

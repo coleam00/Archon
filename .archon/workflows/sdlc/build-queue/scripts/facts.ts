@@ -7,6 +7,9 @@
  * recorded, and one that does not wait for a round, with the reason. A closed issue goes
  * to `closed`, which apply parks without an agent.
  *
+ * Every round titles the item after the issue as it reads then (`titleIssueItem`), so a
+ * renamed issue's item follows at its next round.
+ *
  * It also resolves the item's pull request as the forge reports it now. An open one
  * whose head is in the item's repository is the candidate the round continues;
  * otherwise the round opens one from a new branch named after the issue.
@@ -32,10 +35,11 @@ import {
   waitingItem,
   withBuild,
 } from '../../.shared/build.ts';
-import { artifactsDir, emit, input, item as runItem, refuse, runId as workflowRunId } from 'archon:script';
+import { artifactsDir, emit, input, type ItemRead, item as runItem, refuse, runId as workflowRunId } from 'archon:script';
 import { type PrRecord, type QualifiedPr, sameRepo } from '../../.shared/identity.ts';
 import { nullableJson } from '../../.shared/inputs.ts';
 import { appendSection, viewIssue } from '../../.shared/issue.ts';
+import { titleIssueItem } from '../../.shared/item-title.ts';
 import { viewPr } from '../../.shared/pr.ts';
 import { rulingHeading } from '../../.shared/queue.ts';
 import { workflowRepo } from '../../.shared/remote.ts';
@@ -51,12 +55,13 @@ function positive(name: string, value: string): number {
  * The engine's one-run-per-item rule is what keeps two runs off one issue, and it holds
  * only for a run on that issue's item.
  */
-function requireOwnItem(number: number): void {
+function requireOwnItem(number: number): ItemRead['item'] {
   const key = itemKey(number);
-  const on = runItem()?.item.key;
-  if (on !== key) {
-    throw new Error(`the run is on ${on === undefined ? 'no item' : `item ${on}`}; start issue ${String(number)} with --item ${key}`);
+  const on = runItem()?.item;
+  if (on?.key !== key) {
+    throw new Error(`the run is on ${on === undefined ? 'no item' : `item ${on.key}`}; start issue ${String(number)} with --item ${key}`);
   }
+  return on;
 }
 
 /**
@@ -168,7 +173,7 @@ function applyAnswer(number: number, at: string): { readonly effect: BuildEffect
 function main(): void {
   const limit = positive('round_limit', input('round_limit').trim());
   const number = positive('number', input('number').trim());
-  requireOwnItem(number);
+  const own = requireOwnItem(number);
   const at = new Date().toISOString();
   const answered = applyAnswer(number, at);
   if (answered !== null && answered.effect !== 'continue') {
@@ -192,6 +197,7 @@ function main(): void {
   const doc = waitingItem(number);
   requireRunRepo(doc);
   const issue = viewIssue(doc.subject);
+  titleIssueItem(own, number, issue.title);
   writeIssue(issue.title, issue.url, issue.body);
   const closed = issue.state === 'closed';
   const rounds = doc.facts.build?.rounds ?? [];

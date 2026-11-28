@@ -1,6 +1,7 @@
 /**
  * The host CLI for queue and discoveries script tests: `workflow runs --json` answers from
- * the rows in `RUN_LISTING` (`--item-of` answers the item `RUN_ITEM_KEY` names), and `workflow get <id> --json` with the row of that id, and
+ * the rows in `RUN_LISTING` (`--item-of` answers the item `RUN_ITEM_KEY` names, titled `RUN_ITEM_TITLE`), and `workflow get <id> --json` with the row of that id,
+ * `workflow title` the item with the title it was given, without storing it, and
  * `trigger fire` a receipt whose binding was admitted as run `fired-run`, without
  * starting anything; every
  * other command runs the real CLI, whose argv the test passes as a JSON array in
@@ -31,7 +32,11 @@ if (argv[0] === 'workflow' && argv[1] === 'runs' && argv.includes('--item-of')) 
   // The run's item, from `RUN_ITEM_KEY`; a run with none is on no item.
   const key = process.env.RUN_ITEM_KEY ?? '';
   if (key === '') process.exitCode = 1;
-  process.stdout.write(JSON.stringify(key === '' ? { ok: false, error: 'not_found' } : { item: { id: 'item', projectKey: 'project', key }, runs: [] }));
+  const title = process.env.RUN_ITEM_TITLE ?? null;
+  process.stdout.write(JSON.stringify(key === '' ? { ok: false, error: 'not_found' } : { item: { id: 'item', projectKey: 'project', key, title }, runs: [] }));
+} else if (argv[0] === 'workflow' && argv[1] === 'title') {
+  // Accepted; a test reads the title that was set from `ARCHON_CALL_LOG`.
+  process.stdout.write(JSON.stringify({ id: 'item', projectKey: 'project', key: process.env.RUN_ITEM_KEY ?? '', title: argv[argv.indexOf('--text') + 1] }));
 } else if (argv[0] === 'workflow' && argv[1] === 'runs') {
   // The project's run listing, from `RUN_LISTING` (a JSON array of run rows).
   const runs = JSON.parse(process.env.RUN_LISTING ?? '[]') as unknown[];
