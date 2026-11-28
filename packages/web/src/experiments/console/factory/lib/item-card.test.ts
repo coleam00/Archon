@@ -280,6 +280,25 @@ describe('title', () => {
     );
   });
 
+  test('a title recorded with the key in front names the item once, beside its key', () => {
+    const titled = (title: string): ItemRead => ({
+      ...byKey('111'),
+      item: { ...byKey('111').item, title },
+    });
+    expect(cardProgress(titled('#111 Asks show in full'), PACK, allRead(), [])).toMatchObject({
+      keyText: '#111',
+      title: 'Asks show in full',
+      titleIsKey: false,
+    });
+    expect(cardProgress(titled('#1110 Another issue'), PACK, allRead(), []).title).toBe(
+      '#1110 Another issue'
+    );
+    expect(cardProgress(titled('#111'), PACK, allRead(), [])).toMatchObject({
+      title: '#111',
+      titleIsKey: true,
+    });
+  });
+
   test('with no title known, the card reads its key; a split member as its parent and piece', () => {
     expect(cardProgress(byKey('111'), PACK, allRead(), [])).toMatchObject({
       title: '#111',

@@ -11,7 +11,7 @@ import type { ItemRead } from '../../skills/items';
 import type { ItemAsk } from '../../primitives/run';
 import type { ForgeSubjects, RunRecord } from '../api';
 import type { FactoryWords } from './graph-view';
-import { displayItemKey, issueNumber } from '../../lib/item-key';
+import { displayItemKey, issueNumber, titleBesideKey } from '../../lib/item-key';
 import { retiredRun, type OutcomeWords } from '../../routes/board/standing';
 import { arrowLabels } from './curated-view';
 import { outcomeWords } from './graph-structure';
@@ -270,15 +270,17 @@ export function humaniseId(id: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** The item's own title, else its issue's title as the forge names it; null when neither is known. */
+/**
+ * The item's own title, else its issue's title as the forge names it, as either reads beside
+ * the key; null when neither is known.
+ */
 function titleOf(read: ItemRead, issues: ForgeIssues, keyText: string): string | null {
-  const own = read.item.title?.trim();
-  if (own !== undefined && own !== '') return own;
+  const own = titleBesideKey(read.item.title, keyText);
+  if (own !== null) return own;
   const number = issueNumber(read.item.key);
   if (number === null) return null;
   const issue = issues?.find(entry => String(entry.number) === number);
-  const title = issue?.title?.trim();
-  return title === undefined || title === '' || title === keyText ? null : title;
+  return titleBesideKey(issue?.title, keyText);
 }
 
 type ForgeIssues = ForgeSubjects['issues'] | null | undefined;
