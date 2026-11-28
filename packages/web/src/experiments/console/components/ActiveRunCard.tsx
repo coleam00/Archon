@@ -137,7 +137,10 @@ function OpenInIdeButton({
   );
 }
 
-const HEADLINE_CLASS = 'min-w-0 truncate text-sm font-semibold tracking-tight text-text-primary';
+/** One line on a compact card; whole, wrapped, under "Show details". */
+function headlineClass(expanded: boolean): string {
+  return `min-w-0 ${expanded ? 'break-words' : 'truncate'} text-sm font-semibold tracking-tight text-text-primary`;
+}
 
 /**
  * Where a title's opening reference ends (`#3` of `#3 Version history`), or 0 when it opens
@@ -154,11 +157,12 @@ function leadingReferenceEnd(title: string): number {
  * the run's input when it is on no item. A title is whatever was recorded for the item, and
  * a key is opaque; neither is parsed, and no forge is read for either.
  */
-function ItemSlot({ run }: { run: Run }): ReactElement | null {
+function ItemSlot({ run, expanded }: { run: Run; expanded: boolean }): ReactElement | null {
+  const headline = headlineClass(expanded);
   if (hasValue(run.itemTitle)) {
     const referenceEnd = leadingReferenceEnd(run.itemTitle);
     return (
-      <span className={HEADLINE_CLASS} title={run.itemTitle}>
+      <span className={headline} title={run.itemTitle}>
         {referenceEnd > 0 ? (
           <span className="font-mono text-console-12 font-normal text-text-tertiary">
             {run.itemTitle.slice(0, referenceEnd)}
@@ -170,13 +174,13 @@ function ItemSlot({ run }: { run: Run }): ReactElement | null {
   }
   if (hasValue(run.itemKey)) {
     return (
-      <span className={`${HEADLINE_CLASS} font-mono`} title={run.itemKey}>
+      <span className={`${headline} font-mono`} title={run.itemKey}>
         {run.itemKey}
       </span>
     );
   }
   return run.userMessage !== '' ? (
-    <span className={HEADLINE_CLASS} title={run.userMessage}>
+    <span className={headline} title={run.userMessage}>
       {run.userMessage}
     </span>
   ) : null;
@@ -246,7 +250,7 @@ function RunCardSummary({
         <StatusDot run={run} isLive={isLive} />
       </span>
       <div className="flex min-w-0 flex-col gap-0.5">
-        <ItemSlot run={run} />
+        <ItemSlot run={run} expanded={expanded} />
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-console-12 text-text-secondary">
           <span className="rounded-full bg-accent-bright/15 px-2 font-mono text-console-11 text-accent-bright">
             {run.workflow}
