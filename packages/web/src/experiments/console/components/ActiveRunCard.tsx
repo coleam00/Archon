@@ -400,6 +400,13 @@ function LinkedRun({
   );
 }
 
+/** The item's key, for a card whose headline is the item's title and so does not show it. */
+function TitledItemKey({ run }: { run: Run }): ReactElement | null {
+  return hasValue(run.itemTitle) && hasValue(run.itemKey) ? (
+    <Fact label="Item">{run.itemKey}</Fact>
+  ) : null;
+}
+
 /** Where to find the run elsewhere: its id, nodes, worktree, base branch and linked runs. */
 function RunInternals({ run, isLive }: { run: Run; isLive: boolean }): ReactElement {
   const isDocker = useIsDocker();
@@ -412,9 +419,7 @@ function RunInternals({ run, isLive }: { run: Run; isLive: boolean }): ReactElem
       <Fact label="Run">
         <span title={run.id}>{shortRunId(run.id)}</span> · {run.workflow}
       </Fact>
-      {hasValue(run.itemTitle) && hasValue(run.itemKey) ? (
-        <Fact label="Item">{run.itemKey}</Fact>
-      ) : null}
+      <TitledItemKey run={run} />
       {run.activeNodes.length > 0 ? (
         <Fact
           label={
