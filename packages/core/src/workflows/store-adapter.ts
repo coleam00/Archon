@@ -48,7 +48,12 @@ import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
 import { toHydratedTimestamp } from '../db/timestamps';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
-import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
+import {
+  listAttentionWaitStarts,
+  listAttentionOutcomeEvents,
+  listWorkflowNoticeRows,
+} from '../db/attention-wait-starts';
+import { listDerivedAttentionFacts } from '../db/derived-attention';
 import * as workflowNodeSessionDb from '../db/workflow-node-sessions';
 import {
   listWorkflowRunNodeSessions,
@@ -355,6 +360,7 @@ export function createWorkflowStore(): IWorkflowStore {
     recordItemLink: itemLinksDb.recordItemLink,
     endItemLink: itemLinksDb.endItemLink,
     listOpenItemAsks: itemAsksDb.listOpenItemAsks,
+    listAnsweredItemAsks: itemAsksDb.listAnsweredItemAsks,
     listItemAsks: itemAsksDb.listItemAsks,
     getItemAsk: itemAsksDb.getItemAsk,
     answerItemAsk: async input =>
@@ -363,6 +369,7 @@ export function createWorkflowStore(): IWorkflowStore {
       itemAsksDb.withdrawItemAsk(input, await asksSettledStarts(input.askId)),
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
+    listDerivedAttentionFacts,
     listStoppedItemRuns,
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
@@ -420,6 +427,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listAttentionQueueRows: () => workflowDb.listAttentionQueueRows(),
     listAttentionWaitStarts,
     listWorkflowNoticeRows,
+    listAttentionOutcomeEvents,
     signalWorkflowWait: workflowDb.signalWorkflowWait,
     resumeWorkflowRun: workflowDb.resumeWorkflowRun,
     releasePausedRunSlot: workflowDb.releasePausedRunSlot,

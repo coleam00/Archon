@@ -217,6 +217,12 @@ function answered(ref: string, result: AttentionItemAnswerResult, starts: Settle
         code: 'moved',
         error: `Item '${ref}' is over; its run now asks something else, as '${result.item.ref}'.`,
       };
+    case 'stale_revision':
+      return {
+        ok: false,
+        code: 'stale_revision',
+        error: `Item '${ref}' is at revision ${String(result.actual)}, expected ${String(result.expected)}.`,
+      };
     case 'takes_no_answer':
       return { ok: false, code: 'takes_no_answer', error: `Item '${ref}' takes no answer.` };
     case 'refused':

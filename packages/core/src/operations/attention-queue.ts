@@ -24,6 +24,10 @@ import {
   unreadableStartItems,
   type UnreadableStartItemStore,
 } from '@archon/workflows/queue-items-without-run';
+import {
+  derivedAttentionItems,
+  type DerivedAttentionItemStore,
+} from '@archon/workflows/derived-attention-items';
 import { stateProjectKeySchema } from '@archon/workflows/state-document-store';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
@@ -62,6 +66,7 @@ export function attentionQueueSource<
     PreparingItemStore &
     RefusedStartItemStore &
     UnreadableStartItemStore &
+    DerivedAttentionItemStore &
     Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest'>,
 >(
   store: Store,
@@ -80,6 +85,7 @@ export function attentionQueueSource<
       ...(await refusedStartItems(store)),
       ...(await preparationLostItems(store)),
       ...(await unreadableStartItems(store)),
+      ...(await derivedAttentionItems(store)),
     ],
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null

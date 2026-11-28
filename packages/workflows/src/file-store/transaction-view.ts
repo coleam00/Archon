@@ -103,12 +103,14 @@ export type TransactionView = Omit<
   | 'recordItemLink'
   | 'endItemLink'
   | 'listOpenItemAsks'
+  | 'listAnsweredItemAsks'
   | 'listItemAsks'
   | 'getItemAsk'
   | 'answerItemAsk'
   | 'withdrawItemAsk'
   | 'listOpenItemWaits'
   | 'withdrawItemWaits'
+  | 'listDerivedAttentionFacts'
 > & {
   /**
    * The run `resumeWorkflowRun(id, cursor)` would continue; throws what it would throw

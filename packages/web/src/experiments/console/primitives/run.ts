@@ -320,6 +320,41 @@ export function isItemAsk(item: AttentionQueueItem): item is ItemAsk {
   return item.kind === 'attention' && item.run === undefined;
 }
 
+/** An attention item without an active holding run that asks the operator to look or start next work. */
+export type UnheldAttentionItem = Extract<
+  AttentionQueueItem,
+  {
+    kind:
+      | 'next_member_ready'
+      | 'stale_ready'
+      | 'stopped'
+      | 'overdue_wait'
+      | 'refused_start'
+      | 'preparation_lost'
+      | 'unreadable_start';
+  }
+>;
+
+const UNHELD_KINDS = new Set<UnheldAttentionItem['kind']>([
+  'next_member_ready',
+  'stale_ready',
+  'stopped',
+  'overdue_wait',
+  'refused_start',
+  'preparation_lost',
+  'unreadable_start',
+]);
+
+export function isUnheldAttentionItem(item: AttentionQueueItem): item is UnheldAttentionItem {
+  return UNHELD_KINDS.has(item.kind as UnheldAttentionItem['kind']);
+}
+
+export function toUnheldAttentionItems(
+  items: readonly AttentionQueueItem[]
+): UnheldAttentionItem[] {
+  return items.filter(isUnheldAttentionItem);
+}
+
 /**
  * A run whose owner is gone (the queue's `owner_lost` item). It keeps what it holds, its
  * item and its resource slot among them, until the operator resumes or abandons it, or, for
@@ -342,6 +377,8 @@ export interface RunsAttention {
   runs: Run[];
   ownerLost: OwnerLostHolder[];
   asks: ItemAsk[];
+  /** Items without a holding run (derived readiness, stale ready, stopped, overdue wait, etc.). */
+  unheldItems?: UnheldAttentionItem[];
   /** Each listed ref the caller may not answer, with the server's reason. */
   answerRefusals: AttentionResponse['answerRefusals'];
   /** The id of every item the list holds open, whether a run or an ask holds it. */

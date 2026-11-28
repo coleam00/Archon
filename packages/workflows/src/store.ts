@@ -38,6 +38,8 @@ import type {
 import type { AttentionAnswer } from './schemas/run-wait';
 import type { ItemWait, ItemWaitsWithdrawResult, StoredItemWait } from './schemas/item-wait';
 import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attention-writes';
+import type { IDerivedAttentionStore } from './derived-attention-items';
+import type { IAttentionOverturnStore } from './attention-overturn-stats';
 import type {
   PauseCursor,
   ResumeClaimCursor,
@@ -108,21 +110,8 @@ export interface IRunTreeStore {
   getRunAncestry(runId: string): Promise<WorkflowRun[]>;
 }
 
-/** One attention wait as its `wait_started` row recorded it. */
-export interface AttentionWaitStart {
-  runId: string;
-  startedAt: string;
-  /** The row's raw `data`: its labels and ask record, as far as the row recorded them. */
-  data: Record<string, unknown>;
-}
-
-/** One `workflow_notice` row as recorded. */
-export interface WorkflowNoticeRow {
-  runId: string;
-  at: string;
-  /** The row's raw `data`; `listWorkflowNotices` reads it. */
-  data: Record<string, unknown>;
-}
+import type { AttentionWaitStart, WorkflowNoticeRow } from './store/attention-reads';
+export type { AttentionWaitStart, WorkflowNoticeRow };
 
 /** A `node_completed` row whose `structured_output` carries a `metrics` key. */
 export interface MetricRecordRow {
@@ -167,7 +156,9 @@ export interface IWorkflowStore
     IWorkflowRunNodeSessionStore,
     IResourceStartStore,
     IStateDocumentStore,
-    IWorkflowEventFeed {
+    IWorkflowEventFeed,
+    IDerivedAttentionStore,
+    IAttentionOverturnStore {
   setToolCallAttention(
     runId: string,
     streamId: string,

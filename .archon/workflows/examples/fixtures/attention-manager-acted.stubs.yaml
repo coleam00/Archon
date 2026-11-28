@@ -1,0 +1,23 @@
+# Dry-run fixture for the opt-in attention-manager workflow:
+# reads the caller-supplied policy, queue, and overturn snapshot, routes to `act`
+# on an opted-in label class, and records the batch answer via the public CLI.
+read-state: |
+  Opt-in classes: stage=triage (recommended when overturn rate < 10%)
+  ---QUEUE---
+  {"ok":true,"action":"attention","items":[{"kind":"attention","ref":"ask:ask-1","revision":1,"labels":{"stage":"triage"},"recommended":"accept"}]}
+  ---OVERTURNS---
+  {"ok":true,"action":"attention","mode":"overturns","overturns":{"totals":{"answered":20,"overturned":0,"overturnRate":0}}}
+decide:
+  action: act
+  label_filter: "stage=triage"
+  use_recommended: true
+  summary: "Answered stage=triage ask via project opt-in policy"
+apply-class-answer: |
+  {"ok":true,"action":"answer_batch","matched":1,"answered":[{"ref":"ask:ask-1","kind":"ask_answered"}],"refused":[],"skipped":[]}
+fixture:
+  workflow: attention-manager
+  expect: completed
+  reached: [read-state, decide, apply-class-answer]
+  inputs:
+    policy_path: .archon/attention-policy.md
+    project: acme-widgets

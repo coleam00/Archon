@@ -73,12 +73,42 @@ export function unreadableStartRef(requestId: string): string {
   return `${UNREADABLE_START_REF_PREFIX}${requestId}`;
 }
 
+const NEXT_MEMBER_REF_PREFIX = 'next-member:';
+
+/** The ref of a derived `next_member_ready` item; `nextMemberItemIdOfRef` reads it back. */
+export function nextMemberItemRef(itemId: string): string {
+  return `${NEXT_MEMBER_REF_PREFIX}${itemId}`;
+}
+
+/** The item id a `next-member:` ref names, or undefined when the ref is not one. */
+export function nextMemberItemIdOfRef(ref: string): string | undefined {
+  return ref.startsWith(NEXT_MEMBER_REF_PREFIX) && ref.length > NEXT_MEMBER_REF_PREFIX.length
+    ? ref.slice(NEXT_MEMBER_REF_PREFIX.length)
+    : undefined;
+}
+
+const STALE_READY_REF_PREFIX = 'stale-ready:';
+
+/** The ref of a derived `stale_ready` item; `staleReadyItemIdOfRef` reads it back. */
+export function staleReadyItemRef(itemId: string): string {
+  return `${STALE_READY_REF_PREFIX}${itemId}`;
+}
+
+/** The item id a `stale-ready:` ref names, or undefined when the ref is not one. */
+export function staleReadyItemIdOfRef(ref: string): string | undefined {
+  return ref.startsWith(STALE_READY_REF_PREFIX) && ref.length > STALE_READY_REF_PREFIX.length
+    ? ref.slice(STALE_READY_REF_PREFIX.length)
+    : undefined;
+}
+
 /** True when `ref` has the form of an item no run holds, open or closed. */
 export function isItemWithoutRunRef(ref: string): boolean {
   return (
     askIdOfRef(ref) !== undefined ||
     waitRunIdOfRef(ref) !== undefined ||
     stoppedRunIdOfRef(ref) !== undefined ||
+    nextMemberItemIdOfRef(ref) !== undefined ||
+    staleReadyItemIdOfRef(ref) !== undefined ||
     (ref.startsWith(REFUSED_REF_PREFIX) && ref.length > REFUSED_REF_PREFIX.length) ||
     (ref.startsWith(PREPARING_REF_PREFIX) && ref.length > PREPARING_REF_PREFIX.length) ||
     (ref.startsWith(UNREADABLE_START_REF_PREFIX) && ref.length > UNREADABLE_START_REF_PREFIX.length)

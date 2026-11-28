@@ -2,6 +2,7 @@
 # fails if any later node is reached.
 classify: { route: skip, reason: "stub: a feature request, not a bug" }
 fixture:
+  workflow: proactive-issue-investigation
   expect: completed
   reached: [classify]
   inputs:

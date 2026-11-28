@@ -486,3 +486,41 @@ test('a missing file setting points the fix at whoever owns the value', () => {
   expect(refused('supplied')).not.toContain('.archon/packs');
   expect(refused('project')).toContain('.archon/packs');
 });
+
+test('derived unheld items (next_member_ready and stale_ready) render their facts and commands', () => {
+  const nextMember: Extract<AttentionQueueItem, { kind: 'next_member_ready' }> = {
+    ...base,
+    kind: 'next_member_ready',
+    ref: 'next-member:item-2',
+    labels: {},
+    item: { id: 'item-2', projectKey: 'acme/widgets', key: 'issue-10-b', title: 'Next piece' },
+    parentItem: { id: 'item-10', projectKey: 'acme/widgets', key: 'issue-10', title: 'Parent' },
+    waitedOn: [{ itemKey: 'issue-10-a', status: 'merged' }],
+    reading: { predecessorCount: 1, openWaitCount: 0 },
+    startCommand: 'archon workflow run build --item issue-10-b --cwd /srv/widgets',
+  };
+  const staleReady: Extract<AttentionQueueItem, { kind: 'stale_ready' }> = {
+    ...base,
+    kind: 'stale_ready',
+    ref: 'stale-ready:item-3',
+    labels: {},
+    item: { id: 'item-3', projectKey: 'acme/widgets', key: 'issue-12', title: 'Needs rebase' },
+    lastRun: {
+      runId: 'run-99',
+      workflow: 'build',
+      completedAt: '2026-11-24T00:00:00.000Z',
+    },
+    mergedSiblings: [{ itemKey: 'issue-11', mergedAt: '2026-11-25T00:00:00.000Z' }],
+  };
+
+  const nextText = attentionItemLines(nextMember, 'full').join('\n');
+  expect(nextText).toContain('next member ready');
+  expect(nextText).toContain('waited on: issue-10-a (merged)');
+  expect(nextText).toContain('predecessorCount=1');
+  expect(nextText).toContain('archon workflow run build --item issue-10-b --cwd /srv/widgets');
+
+  const staleText = attentionItemLines(staleReady, 'full').join('\n');
+  expect(staleText).toContain('stale ready');
+  expect(staleText).toContain('last run: build (run-99)');
+  expect(staleText).toContain('merged since then: issue-11 (2026-11-25T00:00:00.000Z)');
+});

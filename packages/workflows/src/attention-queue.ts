@@ -53,6 +53,7 @@ import { stateProjectKeySchema } from './state-document-store';
 import type { AttentionQueueCounts } from './attention-counts';
 import type { IWorkflowStore } from './store';
 import { isItemWithoutRunRef } from './attention-item-refs';
+import { nextMemberReadyFields, staleReadyFields } from './derived-attention-items';
 import { limitFailureProvider } from './node-record-reader';
 
 /**
@@ -122,30 +123,11 @@ const itemBase = {
 };
 
 /**
- * One queue item. `kind` says what it asks: `attention` is a question, answered with
- * `answer`; `awaiting_response` is a gate, answered with `approve`, `reject` or `respond`;
- * `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
- * its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
- * computed backoff for a rate limit) and needs no answer; `unreadable` is a paused run
- * nothing can describe, which someone has to look at and resume or abandon; `owner_lost`
- * is a top-level run that needs an owner to move and whose owner this process can prove
- * gone, on any item or none: a running or paused run whose owner endpoint is gone
- * (`resume` or `abandon` moves it), or a pending admitted start no process runs (`start`,
- * which `archon trigger execute` or `abandon` moves). It still holds whatever it held, its
- * item and its resource slot among them, and the engine never ends it by itself;
- * `overdue_wait` is an item whose waits a completed run left (`returns.waits`) are still
- * open past their deadline, which the awaited event, another run of the waiting workflow
- * on the item, or a withdrawal closes; `stopped`, which takes no answer, is an item whose newest
- * step (not an `observes: true` run) failed, or completed starting no step, asking nothing and
- * ending nothing, until a newer step, its end or its merge; or a failed run whose outcome is
- * unknown, until it is resumed or abandoned;
- * `refused_start` is a start no run caused that was refused and is its item's newest step;
- * `preparation_lost` is a binding start whose preparer this process can prove gone, which
- * `archon trigger recover-preparation` returns to pending.
- *
- * `run` is the paused run that holds the item. A gate, a usage-limit wait and an
- * unreadable pause are always a run. A question may have none: then nothing is paused on
- * it, and its `ref` is all that names it.
+ * One queue item. `kind` says what it asks: `attention` (question), `awaiting_response`
+ * (gate), `usage_limit` (provider limit wait), `unreadable` (unreadable paused run),
+ * `owner_lost` (run/pending start with provably gone owner), `overdue_wait` (item waits
+ * past deadline), `stopped` (last step stopped/failed), `refused_start`, `preparation_lost`,
+ * `unreadable_start`, `next_member_ready`, and `stale_ready`.
  */
 export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -282,12 +264,23 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
       behind: z.number().int().nonnegative(),
     }),
   }),
+  z.object({ kind: z.literal('next_member_ready'), ...itemBase, ...nextMemberReadyFields }),
+  z.object({ kind: z.literal('stale_ready'), ...itemBase, ...staleReadyFields }),
 ]);
 export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
 /** An item a paused run holds. */
 export type RunAttentionQueueItem = Exclude<
   AttentionQueueItem,
-  { kind: 'overdue_wait' | 'stopped' | 'refused_start' | 'preparation_lost' | 'unreadable_start' }
+  {
+    kind:
+      | 'overdue_wait'
+      | 'stopped'
+      | 'refused_start'
+      | 'preparation_lost'
+      | 'unreadable_start'
+      | 'next_member_ready'
+      | 'stale_ready';
+  }
 > & {
   run: object;
 };
@@ -317,7 +310,7 @@ export function leftByRun(
 export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'attention' }> & {
   run?: undefined;
 };
-/** An item no run holds: an ask, an overdue wait, or a stopped item. */
+/** An item no run holds: an ask, an overdue wait, a stopped item, or a derived seat item. */
 export type AttentionQueueItemWithoutRun =
   | AskQueueItem
   | Extract<
@@ -328,7 +321,9 @@ export type AttentionQueueItemWithoutRun =
           | 'stopped'
           | 'refused_start'
           | 'preparation_lost'
-          | 'unreadable_start';
+          | 'unreadable_start'
+          | 'next_member_ready'
+          | 'stale_ready';
       }
     >;
 /** An overdue wait's queue item. */
@@ -341,6 +336,8 @@ export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused
 export type PreparationLostQueueItem = Extract<AttentionQueueItem, { kind: 'preparation_lost' }>;
 /** An unreadable queued request's queue item. */
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
+export type NextMemberReadyQueueItem = Extract<AttentionQueueItem, { kind: 'next_member_ready' }>;
+export type StaleReadyQueueItem = Extract<AttentionQueueItem, { kind: 'stale_ready' }>;
 
 const RUN_REF_SEPARATOR = ':';
 

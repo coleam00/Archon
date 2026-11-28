@@ -5,6 +5,7 @@ investigate: { comment: "stub: the cause is the null check in parser.ts" }
 review: { decision: approve, text: "" }
 post: ""
 fixture:
+  workflow: proactive-issue-investigation
   expect: completed
   reached: [review, post]
   inputs:

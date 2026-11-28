@@ -1,11 +1,14 @@
 import { expect, mock, spyOn, test } from 'bun:test';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
+  runWorkflowAnswer,
+  runWorkflowAttention,
   runWorkflowCancel,
   runWorkflowPause,
   runWorkflowWait,
   type WorkflowRoute,
 } from './workflow';
+import { batchAnswerInput, overturnAnswerInput } from '../commands/workflow-answer-batch';
 
 function route(positionals: string[], values: Record<string, unknown>) {
   const commands = {
@@ -13,6 +16,9 @@ function route(positionals: string[], values: Record<string, unknown>) {
     workflowCancelItemCommand: mock(async () => 0),
     workflowWaitCommand: mock(async () => 0),
     workflowPauseCommand: mock(async () => 0),
+    workflowAnswerBatchCommand: mock(async () => 0),
+    workflowAnswerOverturnCommand: mock(async () => 0),
+    workflowAttentionCommand: mock(async () => 0),
   };
   const context = {
     positionals: ['workflow', positionals[0] ?? '', ...positionals.slice(1)],
@@ -26,7 +32,12 @@ function route(positionals: string[], values: Record<string, unknown>) {
     inheritedEnv: {},
     forgeTrustedEnv: {},
     host: {} as WorkflowHost,
-    commands,
+    commands: {
+      ...commands,
+      batchAnswerInput,
+      overturnAnswerInput,
+      WORKFLOW_ANSWER_BATCH_USAGE: 'usage',
+    },
   } as unknown as WorkflowRoute;
   return { context, commands };
 }
@@ -77,4 +88,55 @@ test('pause passes the run id and the declared name, and refuses without a run i
   } finally {
     errorSpy.mockRestore();
   }
+});
+
+test('answer --label routes to batch answer and --overturn routes to overturn', async () => {
+  const batch = route(['answer'], {
+    label: ['stage=triage'],
+    recommended: true,
+    as: 'attention-manager',
+  });
+  expect(await runWorkflowAnswer(batch.context)).toBe(0);
+  expect(batch.commands.workflowAnswerBatchCommand).toHaveBeenCalledWith(
+    batch.context.host,
+    '/repo',
+    {
+      labels: ['stage=triage'],
+      project: undefined,
+      all: undefined,
+      selection: { recommended: true },
+      text: undefined,
+      as: 'attention-manager',
+    },
+    undefined
+  );
+
+  const overturn = route(['answer'], {
+    overturn: 'ask:ask-1',
+    text: 'wrong recommendation',
+    as: 'operator',
+  });
+  expect(await runWorkflowAnswer(overturn.context)).toBe(0);
+  expect(overturn.commands.workflowAnswerOverturnCommand).toHaveBeenCalledWith(
+    overturn.context.host,
+    {
+      ref: 'ask:ask-1',
+      reason: 'wrong recommendation',
+      as: 'operator',
+    },
+    undefined
+  );
+
+  const stats = route(['attention'], { overturns: true, label: ['stage=triage'], since: '7d' });
+  expect(await runWorkflowAttention(stats.context)).toBe(0);
+  expect(stats.commands.workflowAttentionCommand).toHaveBeenCalledWith(
+    stats.context.host,
+    '/repo',
+    undefined,
+    expect.objectContaining({
+      overturns: true,
+      labels: ['stage=triage'],
+      since: '7d',
+    })
+  );
 });

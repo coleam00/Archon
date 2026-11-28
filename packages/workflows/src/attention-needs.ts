@@ -68,6 +68,8 @@ export function attentionWatchReader(
           case 'preparation_lost':
           case 'unreadable_start':
           case 'usage_limit':
+          case 'next_member_ready':
+          case 'stale_ready':
             shown.add(line.item.ref);
             return { needs: 'look' };
         }

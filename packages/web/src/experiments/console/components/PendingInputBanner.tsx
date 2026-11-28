@@ -7,10 +7,16 @@ import { RunActionBar } from './RunActionBar';
 import { AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { ApprovalPanel } from './ApprovalPanel';
 import { ItemAsksSection, type ItemAsks } from './ItemAsksSection';
+import { UnheldItemsSection } from './UnheldItemsSection';
 import * as skill from '../skills';
 import { HttpError } from '../lib/http';
 import { invalidate } from '../store/cache';
-import { runDetailPath, type OwnerLostHolder, type Run } from '../primitives/run';
+import {
+  runDetailPath,
+  type OwnerLostHolder,
+  type Run,
+  type UnheldAttentionItem,
+} from '../primitives/run';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { runStatusLabel } from '../lib/run-status';
 
@@ -24,6 +30,8 @@ interface PendingInputBannerProps {
   onDismiss: (runId: string) => void;
   /** Asks completed runs left on items; they have no run card of their own. */
   itemAsks: ItemAsks;
+  /** Unheld attention items without a holding run (`next_member_ready`, `stale_ready`, etc.). */
+  unheldItems?: readonly UnheldAttentionItem[];
 }
 
 /**
@@ -40,12 +48,14 @@ export function PendingInputBanner({
   showProject,
   onDismiss,
   itemAsks,
+  unheldItems = [],
 }: PendingInputBannerProps): ReactElement | null {
   if (
     runs.length === 0 &&
     ownerLost.length === 0 &&
     itemAsks.asks.length === 0 &&
-    itemAsks.answered.length === 0
+    itemAsks.answered.length === 0 &&
+    unheldItems.length === 0
   )
     return null;
 
@@ -59,7 +69,7 @@ export function PendingInputBanner({
           Needs your input
         </span>
         <span className="font-mono text-console-11 tabular-nums text-warning/70">
-          {runs.length + ownerLost.length + itemAsks.asks.length}
+          {runs.length + ownerLost.length + itemAsks.asks.length + unheldItems.length}
         </span>
       </div>
       <div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-6">
@@ -69,6 +79,7 @@ export function PendingInputBanner({
           showProject={showProject}
           onDismiss={onDismiss}
           itemAsks={itemAsks}
+          unheldItems={unheldItems}
         />
       </div>
     </div>
@@ -82,6 +93,7 @@ export function PendingInputList({
   showProject,
   onDismiss,
   itemAsks,
+  unheldItems = [],
 }: PendingInputBannerProps): ReactElement {
   return (
     <>
@@ -92,6 +104,7 @@ export function PendingInputList({
         <PendingInputCard key={run.id} run={run} showProject={showProject} onDismiss={onDismiss} />
       ))}
       <ItemAsksSection {...itemAsks} showProject={showProject} />
+      <UnheldItemsSection items={unheldItems} showProject={showProject} />
     </>
   );
 }

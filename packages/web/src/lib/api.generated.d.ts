@@ -2086,6 +2086,190 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/attention/answer-batch': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Answer every open attention item matching exact labels */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['AnswerAttentionBatchBody'];
+        };
+      };
+      responses: {
+        /** @description Batch results with matched, answered, refused, and skipped refs */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AnswerAttentionBatchResponse'];
+          };
+        };
+        /** @description Bad request: invalid project or answer payload */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/attention/overturn': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record an operator overturn against an answered ask or wait */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['OverturnAttentionItemBody'];
+        };
+      };
+      responses: {
+        /** @description Overturned, or already marked overturned */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OverturnAttentionItemResponse'];
+          };
+        };
+        /** @description Nothing the caller may overturn has this ref */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The item has not been answered */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/runs/attention/overturns': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read per-answerer and per-label-class answer and overturn rates */
+    get: {
+      parameters: {
+        query?: {
+          project?: string;
+          all?: 'true' | 'false';
+          label?: string | string[];
+          since?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Aggregated overturn rates */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionOverturnsResponse'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/attention/withdraw': {
     parameters: {
       query?: never;
@@ -8414,6 +8598,75 @@ export interface components {
             hostId: string;
             behind: number;
           };
+        }
+      | {
+          /** @enum {string} */
+          kind: 'next_member_ready';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          parentItem?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          waitedOn: {
+            itemKey: string;
+            status: string;
+          }[];
+          reading: {
+            [key: string]: string | number | boolean | unknown;
+          };
+          startCommand: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'stale_ready';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          lastRun: {
+            runId: string;
+            workflow: string;
+            completedAt: string;
+          };
+          mergedSiblings: {
+            itemKey: string;
+            mergedAt: string;
+          }[];
         };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
@@ -8475,6 +8728,105 @@ export interface components {
       /** @enum {boolean} */
       recommended?: true;
       text?: string;
+      expectedRevision?: number;
+      as?: string;
+    };
+    AnswerAttentionBatchResponse: {
+      matched: number;
+      answered: {
+        ref: string;
+        /** @enum {string} */
+        kind: 'ask_answered' | 'answered';
+        runId?: string;
+        settled?: boolean;
+        /** @enum {boolean} */
+        nothingStarted?: true;
+        cancelled?: boolean;
+        continues?: boolean;
+      }[];
+      refused: {
+        ref: string;
+        reason: string;
+        expected?: number;
+        actual?: number;
+      }[];
+      skipped: {
+        ref: string;
+        /** @enum {string} */
+        reason: 'unchanged' | 'none' | 'moved';
+      }[];
+    };
+    AnswerAttentionBatchBody: {
+      project?: string;
+      all?: boolean;
+      labels: {
+        [key: string]: string;
+      };
+      choose?: string[];
+      /** @enum {boolean} */
+      recommended?: true;
+      text?: string;
+      revisions?: {
+        [key: string]: number;
+      };
+      as?: string;
+    };
+    OverturnAttentionItemResponse: {
+      ref: string;
+      targetRunId: string;
+      unchanged: boolean;
+      originalAnswerer:
+        | {
+            declared: string;
+          }
+        | {
+            userId: string;
+          }
+        | unknown;
+      labels: {
+        [key: string]: string;
+      };
+      overturnedBy:
+        | {
+            declared: string;
+          }
+        | {
+            userId: string;
+          }
+        | unknown;
+      reason?: string;
+    };
+    OverturnAttentionItemBody: {
+      ref: string;
+      reason?: string;
+      as?: string;
+    };
+    AttentionOverturnsResponse: {
+      totals: {
+        answered: number;
+        overturned: number;
+        overturnRate: number;
+      };
+      byAnswerer: {
+        answered: number;
+        overturned: number;
+        overturnRate: number;
+        answerer:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+      }[];
+      byLabel: {
+        answered: number;
+        overturned: number;
+        overturnRate: number;
+        key: string;
+        value: string;
+      }[];
     };
     WithdrawAttentionItemBody: {
       ref: string;
@@ -8933,6 +9285,75 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'next_member_ready';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            parentItem?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            waitedOn: {
+              itemKey: string;
+              status: string;
+            }[];
+            reading: {
+              [key: string]: string | number | boolean | unknown;
+            };
+            startCommand: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'stale_ready';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            lastRun: {
+              runId: string;
+              workflow: string;
+              completedAt: string;
+            };
+            mergedSiblings: {
+              itemKey: string;
+              mergedAt: string;
+            }[];
           }
         | unknown;
     };
@@ -9601,6 +10022,75 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'next_member_ready';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            parentItem?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            waitedOn: {
+              itemKey: string;
+              status: string;
+            }[];
+            reading: {
+              [key: string]: string | number | boolean | unknown;
+            };
+            startCommand: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'stale_ready';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            lastRun: {
+              runId: string;
+              workflow: string;
+              completedAt: string;
+            };
+            mergedSiblings: {
+              itemKey: string;
+              mergedAt: string;
+            }[];
           }
       )[];
       answers: (
@@ -10622,6 +11112,75 @@ export interface components {
                 behind: number;
               };
             }
+          | {
+              /** @enum {string} */
+              kind: 'next_member_ready';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string | null;
+              parentItem?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              waitedOn: {
+                itemKey: string;
+                status: string;
+              }[];
+              reading: {
+                [key: string]: string | number | boolean | unknown;
+              };
+              startCommand: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'stale_ready';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string | null;
+              lastRun: {
+                runId: string;
+                workflow: string;
+                completedAt: string;
+              };
+              mergedSiblings: {
+                itemKey: string;
+                mergedAt: string;
+              }[];
+            }
         )[];
         answers: (
           | {
@@ -11562,6 +12121,75 @@ export interface components {
                   hostId: string;
                   behind: number;
                 };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'next_member_ready';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                parentItem?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                waitedOn: {
+                  itemKey: string;
+                  status: string;
+                }[];
+                reading: {
+                  [key: string]: string | number | boolean | unknown;
+                };
+                startCommand: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'stale_ready';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                lastRun: {
+                  runId: string;
+                  workflow: string;
+                  completedAt: string;
+                };
+                mergedSiblings: {
+                  itemKey: string;
+                  mergedAt: string;
+                }[];
               };
         }
       | (

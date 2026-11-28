@@ -158,6 +158,8 @@ export const storedItemAskSchema = z
       .min(2),
     recommendation: attentionRecommendationSchema.loose().nullable(),
     no_recommendation: z.string().min(1).optional(),
+    labels: z.record(z.string(), z.string()).optional(),
+    revision: z.number().int().positive().optional(),
   })
   .superRefine(refineAsk);
 export type StoredAsk = z.infer<typeof storedItemAskSchema>;

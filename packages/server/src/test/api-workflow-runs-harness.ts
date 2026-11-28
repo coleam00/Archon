@@ -404,11 +404,15 @@ export const mockLabelAttentionWait = mock<
   typeof import('@archon/core/db/workflows')['labelAttentionWait']
 >(async () => ({ labeled: false }));
 
+export const mockGetWorkflowRunsByIds = mock<
+  typeof import('@archon/core/db/workflows')['getWorkflowRunsByIds']
+>(async () => []);
+
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
   requestOperatorPause: mock(async () => undefined),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
-  getWorkflowRunsByIds: mock(async () => []),
+  getWorkflowRunsByIds: mockGetWorkflowRunsByIds,
   listWorkflowRuns: mockListWorkflowRuns,
   listDashboardRuns: mockListDashboardRuns,
   listAttentionQueueRows: mockListAttentionQueueRows,
@@ -427,6 +431,7 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 export const mockCreateWorkflowEvent = mock(async (_event: unknown) => {});
+export const mockPersistWorkflowEvent = mock(async (_event: unknown) => {});
 
 export const mockListEventsForRuns = mock(
   async (runIds: readonly string[], _types: readonly string[]) =>
@@ -530,6 +535,7 @@ mock.module('@archon/core/db/item-links', () => ({
 
 type ItemAsksDb = typeof import('@archon/core/db/item-asks');
 export const mockListOpenItemAsks = mock<ItemAsksDb['listOpenItemAsks']>(async () => []);
+export const mockListAnsweredItemAsks = mock<ItemAsksDb['listAnsweredItemAsks']>(async () => []);
 export const mockListItemAsks = mock<ItemAsksDb['listItemAsks']>(async () => []);
 export const mockGetItemAsk = mock<ItemAsksDb['getItemAsk']>(async () => null);
 export const mockAnswerItemAsk = mock<ItemAsksDb['answerItemAsk']>(unexpected('answerItemAsk'));
@@ -539,16 +545,25 @@ export const mockWithdrawItemAsk = mock<ItemAsksDb['withdrawItemAsk']>(
 mock.module('@archon/core/db/item-asks', () => ({
   ...unusedItemAsks,
   listOpenItemAsks: mockListOpenItemAsks,
+  listAnsweredItemAsks: mockListAnsweredItemAsks,
   listItemAsks: mockListItemAsks,
   getItemAsk: mockGetItemAsk,
   answerItemAsk: mockAnswerItemAsk,
   withdrawItemAsk: mockWithdrawItemAsk,
 }));
 
+export {
+  mockListAttentionOutcomeEvents,
+  mockListAttentionWaitStarts,
+  mockListDerivedAttentionFacts,
+  mockListWorkflowNoticeRows,
+} from './api-workflow-runs-attention-mocks';
+
 mock.module('@archon/core/db/workflow-events', () => ({
   listWorkflowEvents: mockListWorkflowEvents,
   listEventsForRuns: mockListEventsForRuns,
   createWorkflowEvent: mockCreateWorkflowEvent,
+  persistWorkflowEvent: mockPersistWorkflowEvent,
   listProviderEvents: mockListProviderEvents,
   PROVIDER_EVENT_ROW_TYPES,
 }));

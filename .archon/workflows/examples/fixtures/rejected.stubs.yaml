@@ -4,6 +4,7 @@ classify: { route: investigate, reason: "stub: regression with a stack trace" }
 investigate: { comment: "stub: the cause is the null check in parser.ts" }
 review: { decision: reject, text: "wrong file" }
 fixture:
+  workflow: proactive-issue-investigation
   expect: cancelled
   reached: [review, drop]
   inputs:

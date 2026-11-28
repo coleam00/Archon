@@ -1,0 +1,95 @@
+name: attention-manager
+description: >-
+  Reference opt-in attention manager workflow. Reads a project's own attention
+  policy file, inspects the current attention queue and overturn-rate history via
+  the public Archon CLI, and answers only the label classes the project explicitly
+  opted into using `archon workflow answer --label ... --as attention-manager`.
+inputs:
+  policy_path:
+    required: true
+    description: path to the project's opt-in attention policy document (relative or absolute)
+  project:
+    required: false
+    default: ""
+    description: optional project id, name, or key (omit for current working-directory scope)
+
+nodes:
+  # Read only through the public CLI and the caller-supplied policy document; never read
+  # internal engine storage or hardcode label rules in the workflow.
+  - id: read-state
+    bash: |
+      set -euo pipefail
+      if [ ! -f "$INPUTS_POLICY_PATH" ]; then
+        echo "No opt-in policy file at $INPUTS_POLICY_PATH; skipping." >&2
+        exit 0
+      fi
+      cat "$INPUTS_POLICY_PATH"
+      echo "---QUEUE---"
+      if [ -n "${INPUTS_PROJECT:-}" ]; then
+        archon workflow attention --project "$INPUTS_PROJECT" --json
+        echo "---OVERTURNS---"
+        archon workflow attention --overturns --project "$INPUTS_PROJECT" --json
+      else
+        archon workflow attention --json
+        echo "---OVERTURNS---"
+        archon workflow attention --overturns --json
+      fi
+
+  - id: decide
+    depends_on: [read-state]
+    model: small
+    prompt: |
+      You are an opt-in attention manager acting only on classes permitted by the
+      project's own policy file.
+
+      Policy + Queue + Overturn snapshot:
+      $read-state.output
+
+      Rules:
+      1. If no policy document was present, or the policy grants no opt-in class for
+         any currently open item, return `action: "skip"`.
+      2. Never batch-answer `next_member_ready`, `stale_ready`, or any `needs: "look"`
+         item; those are read-only operational signals for the operator.
+      3. Only choose `action: "act"` when one or more open `attention` items match an
+         explicitly opted-in `k=v` label class in the policy and satisfy any overturn
+         or confidence constraint stated in that policy.
+      4. When acting, set `label_filter` (e.g. `stage=triage`), `use_recommended: true`
+         (or `choose_id`), and a brief `summary`.
+    output_format:
+      type: object
+      properties:
+        action: { type: string, enum: [act, skip] }
+        label_filter: { type: string }
+        use_recommended: { type: boolean }
+        choose_id: { type: string }
+        text: { type: string }
+        summary: { type: string }
+      required: [action, summary]
+      additionalProperties: false
+
+  - id: apply-class-answer
+    depends_on: [decide]
+    when: "$decide.output.action == 'act'"
+    bash: |
+      set -euo pipefail
+      ARGS=(workflow answer --label "$decide.output.label_filter" --as attention-manager --json)
+      if [ -n "${INPUTS_PROJECT:-}" ]; then
+        ARGS+=(--project "$INPUTS_PROJECT")
+      fi
+      if [ "$decide.output.use_recommended" = "true" ]; then
+        ARGS+=(--recommended)
+      elif [ -n "${decide.output.choose_id:-}" ]; then
+        ARGS+=(--choose "$decide.output.choose_id")
+      fi
+      if [ -n "${decide.output.text:-}" ]; then
+        ARGS+=(--text "$decide.output.text")
+      fi
+      archon "${ARGS[@]}"
+      archon workflow notice "Attention manager acted: $decide.output.summary" --label kind=attention_manager
+
+  - id: note-skip
+    depends_on: [decide]
+    when: "$decide.output.action == 'skip'"
+    bash: |
+      set -euo pipefail
+      archon workflow notice "Attention manager skipped: $decide.output.summary" --label kind=attention_manager

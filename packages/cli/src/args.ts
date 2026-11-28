@@ -144,6 +144,10 @@ export const cliArgOptions: CliArgOptions = {
   end: { type: 'string' },
   // `workflow answer --ref <ref>`: answer an attention item by the ref the queue gives it.
   ref: { type: 'string' },
+  // `workflow answer --overturn <ref>`: record an overturn against an answered ask or wait.
+  overturn: { type: 'string' },
+  // `workflow attention --overturns`: report per-answerer and per-label overturn rates.
+  overturns: { type: 'boolean' },
   inputs: { type: 'string' },
   owner: { type: 'string' },
   // `archon pack bindings`: the operator's choices a pack's binding declaration lacks. It

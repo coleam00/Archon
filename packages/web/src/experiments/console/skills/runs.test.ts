@@ -183,6 +183,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
     runs: [toRun(detailFixture.run)],
     ownerLost: [],
     asks: [ask],
+    unheldItems: [],
     answerRefusals: { 'ask:a1': 'No.' },
     itemIds: new Set(['item-1', 'item-2']),
     refs: new Set([ask.ref, 'run-1:pause-1']),

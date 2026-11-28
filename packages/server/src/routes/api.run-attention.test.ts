@@ -19,6 +19,10 @@ import {
   mockAnswerItemAsk,
   mockAnswerAttentionWait,
   mockWithdrawItemAsk,
+  mockListAnsweredItemAsks,
+  mockListAttentionOutcomeEvents,
+  mockPersistWorkflowEvent,
+  mockGetWorkflowRunsByIds,
   mockGetUserById,
   makeUser,
   setSessionUserId,
@@ -835,6 +839,126 @@ describe("answers to a paused run's attention wait by ref over HTTP", () => {
       expect(failed.status).toBe(500);
       expect(failed.body).not.toContain('db down');
     } finally {
+      mockGetWorkflowRun.mockReset();
+    }
+  });
+
+  test('expectedRevision mismatch returns 409 stale_revision', async () => {
+    const run = pausedAt({ revision: 4 });
+    const response = await answer(run, { choose: ['merge'], expectedRevision: 3 });
+    expect(response.status).toBe(409);
+    expect(response.body).toContain('revision 4');
+    mockGetWorkflowRun.mockReset();
+  });
+
+  test('POST /api/attention/answer-batch answers matching items with as attribution', async () => {
+    const run = pausedAt({
+      revision: 2,
+      labels: { stage: 'triage' },
+      recommendation: { option: 'merge', why: 'Ready to merge' },
+    });
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [makeDashboardWorkflowRun(run)]);
+    mockGetWorkflowRun.mockImplementation(async id => (id === run.id ? run : null));
+    mockAnswerAttentionWait.mockImplementationOnce(async () => ({ answered: true }));
+    try {
+      const response = await makeApp().app.request('/api/attention/answer-batch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          labels: { stage: 'triage' },
+          recommended: true,
+          as: 'attention-manager',
+        }),
+      });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        matched: number;
+        answered: Array<{ ref: string }>;
+      };
+      expect(body.matched).toBe(1);
+      expect(body.answered.map(item => item.ref)).toEqual([`${run.id}:pause-1`]);
+    } finally {
+      mockGetWorkflowRun.mockReset();
+    }
+  });
+
+  test('POST /api/attention/overturn and GET /api/runs/attention/overturns record and aggregate overturns', async () => {
+    const closedAsk: StoredItemAsk = {
+      id: 'ask-overturn-1',
+      runId: MOCK_RUNNING_RUN.id,
+      workflowName: 'deploy',
+      itemId: 'item-1',
+      position: 0,
+      openedAt: '2026-11-25T08:00:00.000Z',
+      ask: {
+        question: 'Ship?',
+        context: 'Ready to deploy.',
+        options: [{ id: 'ship', does: 'Ships it', cost: 'None' }],
+        recommendation: null,
+        artifacts: [],
+        labels: { stage: 'triage' },
+        revision: 1,
+      },
+      closed: {
+        as: 'answered',
+        answer: { decision: 'ship', text: '' },
+        act: {
+          at: '2026-11-25T09:00:00.000Z',
+          by: { declared: 'attention-manager' },
+          via: 'api',
+          fromRun: null,
+        },
+      },
+    };
+    mockGetItemAsk.mockImplementation(async id => (id === closedAsk.id ? closedAsk : null));
+    mockGetWorkflowRun.mockImplementation(async id =>
+      id === MOCK_RUNNING_RUN.id ? { ...MOCK_RUNNING_RUN, status: 'completed' } : null
+    );
+    mockPersistWorkflowEvent.mockClear();
+    try {
+      const overturnRes = await makeApp().app.request('/api/attention/overturn', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ref: `ask:${closedAsk.id}`,
+          reason: 'Should wait for tests',
+          as: 'operator',
+        }),
+      });
+      expect(overturnRes.status).toBe(200);
+      expect(mockPersistWorkflowEvent).toHaveBeenCalledTimes(1);
+
+      mockListAnsweredItemAsks.mockImplementationOnce(async () => [closedAsk]);
+      mockListAttentionOutcomeEvents.mockImplementationOnce(async () => ({
+        waitAnswered: [],
+        askAnswered: [],
+        overturned: [
+          {
+            runId: MOCK_RUNNING_RUN.id,
+            at: '2026-11-25T10:00:00.000Z',
+            data: {
+              ref: `ask:${closedAsk.id}`,
+              targetRunId: MOCK_RUNNING_RUN.id,
+              askId: closedAsk.id,
+              originalAnswerer: { declared: 'attention-manager' },
+              labels: { stage: 'triage' },
+              overturnedBy: { declared: 'operator' },
+            },
+          },
+        ],
+      }));
+      mockGetWorkflowRunsByIds.mockImplementationOnce(async () => [MOCK_RUNNING_RUN]);
+
+      const statsRes = await makeApp().app.request(
+        '/api/runs/attention/overturns?label=stage=triage'
+      );
+      expect(statsRes.status).toBe(200);
+      const stats = (await statsRes.json()) as {
+        totals: { answered: number; overturned: number; overturnRate: number };
+      };
+      expect(stats.totals).toEqual({ answered: 1, overturned: 1, overturnRate: 1 });
+    } finally {
+      mockGetItemAsk.mockReset();
       mockGetWorkflowRun.mockReset();
     }
   });

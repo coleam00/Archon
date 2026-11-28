@@ -42,6 +42,13 @@ export { workflowPriorityCommand, WORKFLOW_PRIORITY_USAGE } from './workflow-pri
 export { workflowLinkCommand, WORKFLOW_LINK_USAGE } from './workflow-link';
 export { workflowAnswerRefCommand, WORKFLOW_ANSWER_REF_USAGE } from './workflow-answer-ref';
 export {
+  batchAnswerInput,
+  overturnAnswerInput,
+  workflowAnswerBatchCommand,
+  workflowAnswerOverturnCommand,
+  WORKFLOW_ANSWER_BATCH_USAGE,
+} from './workflow-answer-batch';
+export {
   workflowAbandonCommand,
   workflowAnswerCommand,
   workflowApproveCommand,

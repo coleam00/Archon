@@ -137,6 +137,10 @@ export const workflowHelp: HelpGroup = {
           description:
             'With --watch --protocol: replay readable events after a cursor; gaps may remain',
         },
+        {
+          spec: '--overturns',
+          description: 'Report per-answerer and per-label-class answer and overturn rates',
+        },
       ],
     },
     {
@@ -274,6 +278,22 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--withdraw <ref>',
           description: 'Withdraw an ask a completed run left; it closes unanswered',
+        },
+        {
+          spec: '--label <k=v>',
+          description: 'Batch answer every open attention item matching these labels; repeatable',
+        },
+        {
+          spec: '--project <id|name|key>',
+          description: 'With --label: limit batch answering to another project',
+        },
+        {
+          spec: '--all',
+          description: 'With --label: batch answer across the whole install',
+        },
+        {
+          spec: '--overturn <ref>',
+          description: 'Record that a previously answered ask or attention wait was overturned',
         },
       ],
     },

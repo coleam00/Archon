@@ -2875,6 +2875,63 @@ declare module 'archon:script' {
         readonly hostId: string;
         readonly behind: number;
       };
+    } | {
+      readonly kind: 'next_member_ready';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly parentItem?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly waitedOn: ReadonlyArray<{
+        readonly itemKey: string;
+        readonly status: string;
+      }>;
+      readonly reading: Readonly<Record<string, string | number | boolean | null>>;
+      readonly startCommand: string;
+    } | {
+      readonly kind: 'stale_ready';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly lastRun: {
+        readonly runId: string;
+        readonly workflow: string;
+        readonly completedAt: string;
+      };
+      readonly mergedSiblings: ReadonlyArray<{
+        readonly itemKey: string;
+        readonly mergedAt: string;
+      }>;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -3683,6 +3740,63 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly behind: number;
         };
+      } | {
+        readonly kind: 'next_member_ready';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly parentItem?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly waitedOn: ReadonlyArray<{
+          readonly itemKey: string;
+          readonly status: string;
+        }>;
+        readonly reading: Readonly<Record<string, string | number | boolean | null>>;
+        readonly startCommand: string;
+      } | {
+        readonly kind: 'stale_ready';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly lastRun: {
+          readonly runId: string;
+          readonly workflow: string;
+          readonly completedAt: string;
+        };
+        readonly mergedSiblings: ReadonlyArray<{
+          readonly itemKey: string;
+          readonly mergedAt: string;
+        }>;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';

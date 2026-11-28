@@ -361,6 +361,8 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   refused_start: ['refused start', 'refused'],
   preparation_lost: ['preparer gone', 'claimed'],
   unreadable_start: ['unreadable start', 'queued'],
+  next_member_ready: ['next member ready', 'ready'],
+  stale_ready: ['stale ready', 'sibling merged'],
 };
 
 /** An item's heading line, then what its run is part of and its labels. */
@@ -454,11 +456,38 @@ function withoutRunBody(item: AttentionQueueItem): string[] {
       return preparationLostLines(item);
     case 'unreadable_start':
       return unreadableStartLines(item);
+    case 'next_member_ready':
+      return nextMemberReadyLines(item);
+    case 'stale_ready':
+      return staleReadyLines(item);
     case 'attention':
       return refItemLines(item);
     default:
       return [];
   }
+}
+
+function nextMemberReadyLines(
+  item: Extract<AttentionQueueItem, { kind: 'next_member_ready' }>
+): string[] {
+  const lines: string[] = [];
+  if (item.parentItem !== undefined) lines.push(`part of ${item.parentItem.key}`);
+  if (item.waitedOn.length > 0)
+    lines.push(
+      `waited on: ${item.waitedOn.map(wait => `${wait.itemKey} (${wait.status})`).join(', ')}`
+    );
+  const reading = Object.entries(item.reading).map(([key, value]) => `${key}=${String(value)}`);
+  if (reading.length > 0) lines.push(`reading: ${reading.join(', ')}`);
+  lines.push(`start: ${item.startCommand}`);
+  return lines;
+}
+
+function staleReadyLines(item: Extract<AttentionQueueItem, { kind: 'stale_ready' }>): string[] {
+  return [
+    `last run: ${item.lastRun.workflow} (${item.lastRun.runId}) completed at ${item.lastRun.completedAt}`,
+    `merged since then: ${item.mergedSiblings.map(sibling => `${sibling.itemKey} (${sibling.mergedAt})`).join(', ')}`,
+    `read the item: ${command(`runs --item-of ${item.lastRun.runId}`)}`,
+  ];
 }
 
 /**

@@ -273,8 +273,20 @@ function notAnswered(
           return `attention: item '${ref}' waits for ${result.item.waits.map(wait => `'${wait.event}' about ${wait.about}`).join(' or ')}, due ${result.item.deadline}. It takes no answer: the event meets it, a new run of ${result.item.waitingIn.workflow} on the item replaces it, or \`archon workflow answer --withdraw ${ref}\` closes it.`;
         case 'stopped':
           return stoppedText(ref, result.item);
+        case 'refused_start':
+          return `attention: item '${ref}' start of ${result.item.start.workflow ?? 'its workflow'} (binding ${result.item.start.bindingId}) was refused (${result.item.start.reason}). It takes no answer.`;
+        case 'preparation_lost':
+          return `attention: item '${ref}' preparation (${result.item.start.receiptId}) lost its preparer. It takes no answer.`;
+        case 'unreadable_start':
+          return `attention: item '${ref}' queued start (${result.item.start.requestId}) is unreadable. It takes no answer.`;
+        case 'next_member_ready':
+          return `attention: item '${ref}' is ready to start next work (${result.item.startCommand}). It takes no answer.`;
+        case 'stale_ready':
+          return `attention: item '${ref}' completed before sibling merge(s) (${result.item.mergedSiblings.map(s => s.itemKey).join(', ')}). It takes no answer.`;
       }
       return result.item satisfies never;
+    case 'stale_revision':
+      return `attention: item '${ref}' is at revision ${String(result.actual)}, expected ${String(result.expected)}.`;
     case 'refused':
       switch (result.reason) {
         case 'gate_has_no_recommendation':

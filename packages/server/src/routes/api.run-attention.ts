@@ -10,7 +10,7 @@ import {
   attentionQueueSource,
   resolveAttentionProject,
 } from '@archon/core/operations/attention-queue';
-import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
+import { RunActionForbiddenError, type RunActor } from '@archon/core/operations/run-authorization';
 import {
   answerAttentionItem,
   answerPermission,
@@ -18,6 +18,11 @@ import {
   withdrawAttentionItem,
   type AttentionItemAnswerResult,
 } from '@archon/core/operations/attention-items';
+import { answerAttentionClass } from '@archon/core/operations/attention-batch';
+import {
+  overturnAttentionAnswer,
+  readAttentionOverturnStats,
+} from '@archon/core/operations/attention-overturn';
 import {
   AttentionAnswerInvalidError,
   StaleGateAnswerError,
@@ -38,6 +43,7 @@ import {
 import { attentionWatchReader } from '@archon/workflows/attention-needs';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
+import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
 import { WorkflowEventCursorError, workflowEventCursor } from '@archon/workflows/store';
 import { checkedSSEWriter } from '../adapters/web/sse-writer';
 import { resolveRunActor } from './api-request-auth';
@@ -51,8 +57,12 @@ import {
 } from './api-route-kit';
 import { toApiDashboardWorkflowRun } from './api-serializers';
 import {
+  answerAttentionBatchBodySchema,
+  answerAttentionBatchResponseSchema,
   answerAttentionItemBodySchema,
   attentionItemActionResponseSchema,
+  attentionOverturnsQuerySchema,
+  attentionOverturnsResponseSchema,
   attentionQueueCountsResponseSchema,
   withdrawAttentionItemBodySchema,
   attentionQueueItemResponseSchema,
@@ -61,6 +71,8 @@ import {
   attentionStreamQuerySchema,
   labelAttentionBodySchema,
   labelAttentionResponseSchema,
+  overturnAttentionItemBodySchema,
+  overturnAttentionItemResponseSchema,
   runsNeedingAttentionResponseSchema,
 } from './schemas/workflow.schemas';
 
@@ -138,6 +150,59 @@ const answerAttentionItemRoute = createRoute({
     400: jsonError('Bad request: the answer does not fit the item'),
     404: jsonError('Nothing the caller may answer has this ref'),
     409: jsonError('The item is closed, moved, takes no answer, or was answered differently'),
+    500: jsonError('Server error'),
+  },
+});
+
+const answerAttentionBatchRoute = createRoute({
+  method: 'post',
+  path: '/api/attention/answer-batch',
+  tags: ['Workflows'],
+  summary: 'Answer every open attention item matching exact labels',
+  request: {
+    body: { content: { 'application/json': { schema: answerAttentionBatchBodySchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: answerAttentionBatchResponseSchema } },
+      description: 'Batch results with matched, answered, refused, and skipped refs',
+    },
+    400: jsonError('Bad request: invalid project or answer payload'),
+    500: jsonError('Server error'),
+  },
+});
+
+const overturnAttentionItemRoute = createRoute({
+  method: 'post',
+  path: '/api/attention/overturn',
+  tags: ['Workflows'],
+  summary: 'Record an operator overturn against an answered ask or wait',
+  request: {
+    body: { content: { 'application/json': { schema: overturnAttentionItemBodySchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: overturnAttentionItemResponseSchema } },
+      description: 'Overturned, or already marked overturned',
+    },
+    404: jsonError('Nothing the caller may overturn has this ref'),
+    409: jsonError('The item has not been answered'),
+    500: jsonError('Server error'),
+  },
+});
+
+const getAttentionOverturnsRoute = createRoute({
+  method: 'get',
+  path: '/api/runs/attention/overturns',
+  tags: ['Workflows'],
+  summary: 'Read per-answerer and per-label-class answer and overturn rates',
+  request: { query: attentionOverturnsQuerySchema },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: attentionOverturnsResponseSchema } },
+      description: 'Aggregated overturn rates',
+    },
+    400: jsonError('Bad request'),
     500: jsonError('Server error'),
   },
 });
@@ -349,6 +414,11 @@ function answerReply(ref: string, result: AttentionItemAnswerResult): AttentionI
       };
     case 'takes_no_answer':
       return { status: 409, error: `Item '${ref}' takes no answer` };
+    case 'stale_revision':
+      return {
+        status: 409,
+        error: `Item '${ref}' is at revision ${String(result.actual)}, expected ${String(result.expected)}`,
+      };
     case 'refused':
       return result.reason === 'already_answered'
         ? { status: 409, error: `Item '${ref}' was already answered differently` }
@@ -364,6 +434,12 @@ function answerRefusal(error: unknown): { status: 400 | 404 | 409; error: string
   return undefined;
 }
 
+function withDeclaredActor(requester: RunActor, as: string | undefined): RunActor {
+  return requester.kind === 'operator' && as !== undefined
+    ? { ...requester, declared: as }
+    : requester;
+}
+
 export function registerRunAttentionRoutes(
   app: OpenAPIHono,
   operations: Pick<
@@ -373,10 +449,8 @@ export function registerRunAttentionRoutes(
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
   const { assertRunActionAllowed, labelAttentionWait } = operations;
-  const attentionQueue = attentionQueueSource(
-    createWorkflowStore(),
-    createWorkflowHostStore().isolation
-  );
+  const workflowStore = createWorkflowStore();
+  const attentionQueue = attentionQueueSource(workflowStore, createWorkflowHostStore().isolation);
   const answerDeps = { queue: attentionQueue, operations };
 
   // GET /api/runs/attention - The attention queue. A server has no working directory, so
@@ -430,7 +504,7 @@ export function registerRunAttentionRoutes(
   registerOpenApiRoute(answerAttentionItemRoute, async c => {
     const body = getValidatedBody(c, answerAttentionItemBodySchema);
     try {
-      const actor = await resolveRunActor(c);
+      const actor = withDeclaredActor(await resolveRunActor(c), body.as);
       const text = body.text === undefined ? {} : { text: body.text };
       const answer =
         body.recommended === true
@@ -438,7 +512,16 @@ export function registerRunAttentionRoutes(
           : { choose: body.choose ?? [], ...text };
       const reply = answerReply(
         body.ref,
-        await answerAttentionItem(answerDeps, body.ref, answer, actor, 'api')
+        await answerAttentionItem(
+          answerDeps,
+          body.ref,
+          answer,
+          actor,
+          'api',
+          body.expectedRevision === undefined
+            ? undefined
+            : { expectedRevision: body.expectedRevision }
+        )
       );
       return 'body' in reply ? c.json(reply.body, 200) : apiError(c, reply.status, reply.error);
     } catch (error) {
@@ -446,6 +529,111 @@ export function registerRunAttentionRoutes(
       if (refusal !== undefined) return apiError(c, refusal.status, refusal.error);
       getLog().error({ err: error }, 'api.attention_answer_failed');
       return apiError(c, 500, 'Failed to answer the attention item');
+    }
+  });
+
+  // POST /api/attention/answer-batch - Answer a class of open attention items matching labels.
+  registerOpenApiRoute(answerAttentionBatchRoute, async c => {
+    const body = getValidatedBody(c, answerAttentionBatchBodySchema);
+    try {
+      let scope: AttentionQueueScope;
+      try {
+        scope =
+          body.project === undefined
+            ? { kind: 'all' }
+            : { kind: 'project', project: await resolveAttentionProject(codebaseDb, body.project) };
+      } catch (refusal) {
+        return apiError(c, 400, (refusal as Error).message);
+      }
+      const actor = withDeclaredActor(await resolveRunActor(c), body.as);
+      const text = body.text === undefined ? {} : { text: body.text };
+      const answer =
+        body.recommended === true
+          ? { recommended: true as const, ...text }
+          : { choose: body.choose ?? [], ...text };
+      const result = await answerAttentionClass(
+        answerDeps,
+        { scope, labels: body.labels, answer, revisions: body.revisions },
+        actor,
+        'api'
+      );
+      return c.json(result, 200);
+    } catch (error) {
+      getLog().error({ err: error }, 'api.attention_answer_batch_failed');
+      return apiError(c, 500, 'Failed to batch answer attention items');
+    }
+  });
+
+  // POST /api/attention/overturn - Record an overturn against an answered ask or wait.
+  registerOpenApiRoute(overturnAttentionItemRoute, async c => {
+    const body = getValidatedBody(c, overturnAttentionItemBodySchema);
+    try {
+      const actor = withDeclaredActor(await resolveRunActor(c), body.as);
+      const result = await overturnAttentionAnswer(
+        { store: workflowStore, operations },
+        { ref: body.ref, reason: body.reason },
+        actor,
+        'api'
+      );
+      switch (result.kind) {
+        case 'overturned':
+        case 'unchanged':
+          return c.json(
+            {
+              ref: result.ref,
+              targetRunId: result.targetRunId,
+              unchanged: result.kind === 'unchanged',
+              originalAnswerer: result.data.originalAnswerer,
+              labels: result.data.labels,
+              overturnedBy: result.data.overturnedBy,
+              ...(result.data.reason === undefined ? {} : { reason: result.data.reason }),
+            },
+            200
+          );
+        case 'not_found':
+        case 'unknown':
+          return apiError(c, 404, `Nothing you may overturn has ref '${body.ref}'`);
+        case 'not_answered':
+          return apiError(c, 409, `Item '${body.ref}' has not been answered (${result.state})`);
+      }
+    } catch (error) {
+      getLog().error({ err: error }, 'api.attention_overturn_failed');
+      return apiError(c, 500, 'Failed to overturn the attention item');
+    }
+  });
+
+  // GET /api/runs/attention/overturns - Per-answerer and per-label-class overturn rates.
+  registerOpenApiRoute(getAttentionOverturnsRoute, async c => {
+    try {
+      const query = getValidatedQuery(c, attentionOverturnsQuerySchema);
+      let scope: AttentionQueueScope;
+      let labels: Record<string, string>;
+      let since: Date | undefined;
+      try {
+        const parsed = await attentionHttpRequest(query);
+        scope = parsed.scope;
+        labels = parsed.request.labels;
+        since =
+          query.since === undefined
+            ? undefined
+            : resolveMetricsWindow({ since: query.since }).since;
+      } catch (refusal) {
+        if (refusal instanceof MetricsQueryError || refusal instanceof Error) {
+          return apiError(c, 400, refusal.message);
+        }
+        throw refusal;
+      }
+      return c.json(
+        await readAttentionOverturnStats(workflowStore, {
+          scope,
+          labels,
+          ...(since === undefined ? {} : { since }),
+        }),
+        200
+      );
+    } catch (error) {
+      getLog().error({ err: error }, 'api.attention_overturns_failed');
+      return apiError(c, 500, 'Failed to read attention overturn rates');
     }
   });
 

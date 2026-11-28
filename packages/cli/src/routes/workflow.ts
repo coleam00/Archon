@@ -469,59 +469,7 @@ export async function runWorkflowRespond(route: WorkflowRoute): Promise<number> 
   );
 }
 
-export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const ref = values.ref as string | undefined;
-  const withdraw = values.withdraw as string | undefined;
-  if (ref !== undefined || withdraw !== undefined) return await runWorkflowAnswerByRef(route);
-  const answerRunId = positionals[2];
-  const answerOccurrence = values.occurrence as string | undefined;
-  const choose = (values.choose as string[] | undefined) ?? [];
-  const recommended = values.recommended === true;
-  if (
-    !answerRunId ||
-    answerOccurrence === undefined ||
-    positionals[3] !== undefined ||
-    (recommended && choose.length > 0)
-  ) {
-    return await fail(
-      json,
-      'Usage: archon workflow answer <run-id> --occurrence <id> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]'
-    );
-  }
-  return await route.commands.workflowAnswerCommand(
-    route.host,
-    answerRunId,
-    answerOccurrence,
-    recommended ? { recommended: true } : { choose },
-    values.text as string | undefined,
-    json,
-    effectiveCwd,
-    values.as as string | undefined
-  );
-}
-
-/** `workflow answer --ref <ref>` or `--withdraw <ref>`: an item named by its queue ref. */
-async function runWorkflowAnswerByRef(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands } = route;
-  const ref = values.ref as string | undefined;
-  const withdraw = values.withdraw as string | undefined;
-  const choose = (values.choose as string[] | undefined) ?? [];
-  const recommended = values.recommended === true;
-  const text = values.text as string | undefined;
-  const as = values.as as string | undefined;
-  const extra = positionals[2] !== undefined || values.occurrence !== undefined;
-  const request =
-    withdraw !== undefined && ref === undefined && choose.length === 0 && !recommended && !extra
-      ? text === undefined
-        ? { withdraw, as }
-        : undefined
-      : ref !== undefined && withdraw === undefined && !extra && !(recommended && choose.length > 0)
-        ? { ref, selection: recommended ? { recommended: true as const } : { choose }, text, as }
-        : undefined;
-  if (request === undefined) return await fail(json, commands.WORKFLOW_ANSWER_REF_USAGE);
-  return await commands.workflowAnswerRefCommand(route.host, request, json);
-}
+export { runWorkflowAnswer } from './workflow-answer';
 
 export async function runWorkflowAttention(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd } = route;
@@ -543,6 +491,7 @@ export async function runWorkflowAttention(route: WorkflowRoute): Promise<number
     watch: values.watch as boolean | undefined,
     protocol: values.protocol as boolean | undefined,
     notices: values.notices as boolean | undefined,
+    overturns: values.overturns as boolean | undefined,
     after: values.after as string | undefined,
   });
 }

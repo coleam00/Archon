@@ -198,6 +198,14 @@ export async function listOpenItemAsks(): Promise<AttentionRead<StoredItemAsk>[]
   return readAsks(result.rows);
 }
 
+export async function listAnsweredItemAsks(): Promise<AttentionRead<StoredItemAsk>[]> {
+  const result = await pool.query<AskRow>(
+    `SELECT * FROM remote_agent_item_asks WHERE closed_as = 'answered'
+     ORDER BY closed_at, run_id, position`
+  );
+  return readAsks(result.rows);
+}
+
 export async function listItemAsks(itemId: string): Promise<AttentionRead<StoredItemAsk>[]> {
   const result = await pool.query<AskRow>(
     `SELECT * FROM remote_agent_item_asks WHERE item_id = $1

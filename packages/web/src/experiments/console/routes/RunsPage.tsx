@@ -403,6 +403,7 @@ export function RunsPage(): ReactElement {
           showProject
           onDismiss={pending.dismiss}
           itemAsks={pending.itemAsks}
+          unheldItems={pending.unheldItems}
         />
       ) : null}
 

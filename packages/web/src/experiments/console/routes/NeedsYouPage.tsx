@@ -11,7 +11,11 @@ import { ALL_SCOPE } from '../store/keys';
 
 export function NeedsYouPage(): ReactElement {
   const pending = usePendingInput([], ALL_SCOPE);
-  const count = pending.visible.length + pending.ownerLost.length + pending.itemAsks.asks.length;
+  const count =
+    pending.visible.length +
+    pending.ownerLost.length +
+    pending.itemAsks.asks.length +
+    pending.unheldItems.length;
   const shown = count + pending.itemAsks.answered.length;
   return (
     <section className="flex h-full min-h-0 flex-col">
@@ -36,6 +40,7 @@ export function NeedsYouPage(): ReactElement {
             showProject
             onDismiss={pending.dismiss}
             itemAsks={pending.itemAsks}
+            unheldItems={pending.unheldItems}
           />
         )}
       </div>

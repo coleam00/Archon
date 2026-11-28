@@ -615,11 +615,22 @@ export const answerAttentionItemBodySchema = z
     choose: z.array(z.string().min(1)).optional(),
     recommended: z.literal(true).optional(),
     text: z.string().optional(),
+    expectedRevision: z.number().int().positive().optional(),
+    as: declaredAnswererNameSchema.optional(),
   })
   .refine(body => !(body.recommended === true && (body.choose?.length ?? 0) > 0), {
     message: 'Use choose or recommended, not both',
   })
   .openapi('AnswerAttentionItemBody');
+
+export {
+  answerAttentionBatchBodySchema,
+  answerAttentionBatchResponseSchema,
+  attentionOverturnsQuerySchema,
+  attentionOverturnsResponseSchema,
+  overturnAttentionItemBodySchema,
+  overturnAttentionItemResponseSchema,
+} from './attention-batch.schemas';
 
 /** POST /api/attention/withdraw body: the ref of an ask a completed run left. */
 export const withdrawAttentionItemBodySchema = z

@@ -1,4 +1,5 @@
 import { askIdOfRef } from '@archon/workflows/attention-item-refs';
+import { readAttentionOverturnStats } from '@archon/core/operations/attention-overturn';
 import {
   splitAttentionRead,
   scopeAttentionDegraded,
@@ -73,6 +74,8 @@ export interface WorkflowAttentionOptions {
    * the notices emitted in that window, or count them with `countBy`.
    */
   notices?: boolean;
+  /** Report answer and overturn totals grouped by answerer and label value. */
+  overturns?: boolean;
   /** With `watch` and `protocol`: replay readable feed events strictly after this cursor. */
   after?: string;
 }
@@ -224,6 +227,9 @@ export async function workflowAttentionCommand(
 
     const { labels, order, countBy } = parseAttentionQueueRequest(opts);
     const scope = await attentionScope(host, cwd, opts);
+    if (opts.overturns) {
+      return await overturnsCommand(host, scope, labels, opts.since, opts.json);
+    }
     if (opts.notices && opts.since !== undefined)
       return await noticesCommand(host, scope, labels, countBy, opts.since, opts.json);
     if (opts.since !== undefined && countBy !== undefined) {
@@ -270,10 +276,58 @@ function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
   if (opts.notices && opts.protocol)
     throw new Error('workflow attention --watch takes --notices or --protocol, not both');
   if (opts.after !== undefined && !opts.protocol) needs('--after', '--watch --protocol');
-  if (opts.since !== undefined && opts.countBy === undefined && !opts.notices)
-    needs('--since', '--count-by or --notices');
+  if (opts.since !== undefined && opts.countBy === undefined && !opts.notices && !opts.overturns)
+    needs('--since', '--count-by, --notices or --overturns');
   if (opts.since !== undefined && opts.watch)
     throw new Error('workflow attention --watch takes no --since; the stream starts now');
+}
+
+async function overturnsCommand(
+  host: WorkflowHost,
+  scope: AttentionQueueScope,
+  labels: AttentionQueueItem['labels'],
+  sinceText: string | undefined,
+  json: boolean | undefined
+): Promise<number> {
+  const since =
+    sinceText === undefined ? undefined : resolveMetricsWindow({ since: sinceText }).since;
+  const stats = await readAttentionOverturnStats(host.deps.store, {
+    scope,
+    ...(Object.keys(labels).length > 0 ? { labels } : {}),
+    ...(since === undefined ? {} : { since }),
+  });
+  if (json) {
+    await writeJsonLine({
+      ok: true,
+      action: 'attention',
+      mode: 'overturns',
+      scope,
+      labels,
+      ...(since === undefined ? {} : { since: since.toISOString() }),
+      overturns: stats,
+    });
+    return 0;
+  }
+  console.log(
+    `Totals: ${String(stats.totals.overturned)}/${String(stats.totals.answered)} overturned (${(stats.totals.overturnRate * 100).toFixed(1)}%)`
+  );
+  for (const entry of stats.byAnswerer) {
+    const who =
+      entry.answerer === null
+        ? '(unattributed)'
+        : 'declared' in entry.answerer
+          ? `${entry.answerer.declared} (self-declared)`
+          : `user ${entry.answerer.userId}`;
+    console.log(
+      `  answerer  ${who}: ${String(entry.overturned)}/${String(entry.answered)} (${(entry.overturnRate * 100).toFixed(1)}%)`
+    );
+  }
+  for (const entry of stats.byLabel) {
+    console.log(
+      `  label     ${entry.key}=${entry.value}: ${String(entry.overturned)}/${String(entry.answered)} (${(entry.overturnRate * 100).toFixed(1)}%)`
+    );
+  }
+  return 0;
 }
 
 /**
@@ -324,6 +378,10 @@ function rejectConflictingAttentionOptions(
   const shaped = opts.sort !== undefined || opts.countBy !== undefined;
   if (opts.notices && !opts.watch && (runId !== undefined || opts.sort !== undefined))
     throw new Error('workflow attention --notices --since takes no run id or --sort');
+  if (opts.overturns && (runId !== undefined || opts.watch || opts.notices || shaped))
+    throw new Error(
+      'workflow attention --overturns takes no run id, --watch, --notices, --sort or --count-by'
+    );
   if (opts.watch && (runId !== undefined || shaped))
     throw new Error('workflow attention --watch takes no run id, --sort or --count-by');
   const scoped = opts.project !== undefined || opts.all || opts.labels.length > 0;

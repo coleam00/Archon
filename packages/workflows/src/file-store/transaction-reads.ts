@@ -30,6 +30,7 @@ type TransactionReads = Pick<
   | 'listMetricRecords'
   | 'listAttentionWaitStarts'
   | 'listWorkflowNoticeRows'
+  | 'listAttentionOutcomeEvents'
   | 'getDagResumeSnapshot'
   | 'findChildRuns'
   | 'getRunAncestry'
@@ -171,6 +172,22 @@ export function createTransactionReads(
           at: event.created_at,
           data: structuredClone(event.data),
         })),
+    listAttentionOutcomeEvents: async () => {
+      const byType = (type: string) =>
+        events
+          .filter(event => event.event_type === type && runs.has(event.workflow_run_id))
+          .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+          .map(event => ({
+            runId: event.workflow_run_id,
+            at: event.created_at,
+            data: structuredClone(event.data),
+          }));
+      return {
+        waitAnswered: byType('wait_answered'),
+        askAnswered: byType('ask_answered'),
+        overturned: byType('answer_overturned'),
+      };
+    },
     listMetricRecords: async () =>
       // event_order counts within one run's log here, so only time orders across runs.
       [...events]

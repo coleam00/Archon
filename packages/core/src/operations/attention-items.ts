@@ -53,6 +53,10 @@ export interface AttentionItemDeps {
 
 type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>;
 
+export interface AnswerAttentionItemOptions {
+  expectedRevision?: number;
+}
+
 /** What became of an answer to the item a ref names. */
 export type AttentionItemAnswerResult =
   /** Nothing the actor may answer has this ref: no such item, or one they may not answer. */
@@ -61,11 +65,25 @@ export type AttentionItemAnswerResult =
   | { kind: 'none' }
   /** The pause the ref named is over; its run now holds `item`. */
   | { kind: 'moved'; item: AttentionQueueItem }
+  /** The item's revision changed since the caller read it. */
+  | { kind: 'stale_revision'; expected: number; actual: number }
   | {
       kind: 'takes_no_answer';
       item: Extract<
         AttentionQueueItem,
-        { kind: 'usage_limit' | 'unreadable' | 'owner_lost' | 'overdue_wait' | 'stopped' }
+        {
+          kind:
+            | 'usage_limit'
+            | 'unreadable'
+            | 'owner_lost'
+            | 'overdue_wait'
+            | 'stopped'
+            | 'refused_start'
+            | 'preparation_lost'
+            | 'unreadable_start'
+            | 'next_member_ready'
+            | 'stale_ready';
+        }
       >;
     }
   /**
@@ -151,29 +169,54 @@ export async function answerPermission(
  * actor may not answer reads as `unknown`, so a guessed ref tells them nothing about it:
  * not its question and not its current ref.
  */
+async function ensureUnheldPermission(
+  deps: AttentionItemDeps,
+  item: AttentionQueueItem,
+  actor: RunActor
+): Promise<boolean> {
+  if (actor.kind === 'unidentified') return false;
+  if (leftByRun(item) === undefined) return true;
+  return (await answerPermission(deps, item, actor)).kind === 'allowed';
+}
+
 export async function answerAttentionItem(
   deps: AttentionItemDeps,
   ref: string,
   answer: AttentionAnswerRequest,
   actor: RunActor,
-  via: RecordSurface
+  via: RecordSurface,
+  options?: AnswerAttentionItemOptions
 ): Promise<AttentionItemAnswerResult> {
   const askId = askIdOfRef(ref);
-  if (askId !== undefined) return answerAsk(deps, askId, answer, actor, via);
+  if (askId !== undefined) return answerAsk(deps, askId, answer, actor, via, options);
   const read = await readAttentionQueueItemByRef(deps.queue, ref);
   if (read.kind === 'unknown' || read.kind === 'none') return read;
   const { item } = read;
+  if (!isHeldByRun(item) && item.kind !== 'attention') {
+    return (await ensureUnheldPermission(deps, item, actor))
+      ? { kind: 'takes_no_answer', item }
+      : { kind: 'unknown' };
+  }
   const permission = await answerPermission(deps, item, actor);
-  if (permission.kind === 'refused') return { kind: 'unknown' };
-  // An overdue wait is closed by its event, a new run of its workflow, or a withdrawal;
-  // a stopped item by any new run on the item.
-  if (item.kind === 'overdue_wait' || item.kind === 'stopped')
-    return { kind: 'takes_no_answer', item };
-  if (!isHeldByRun(item)) return { kind: 'unknown' };
-  const holder = permission.run;
+  if (permission.kind === 'refused' || !isHeldByRun(item)) return { kind: 'unknown' };
   if (read.kind === 'moved') return read;
-  if (item.kind === 'usage_limit' || item.kind === 'unreadable' || item.kind === 'owner_lost')
+  if (item.kind === 'usage_limit' || item.kind === 'unreadable' || item.kind === 'owner_lost') {
     return { kind: 'takes_no_answer', item };
+  }
+  if (options?.expectedRevision !== undefined && item.revision !== options.expectedRevision) {
+    return { kind: 'stale_revision', expected: options.expectedRevision, actual: item.revision };
+  }
+  return answerHeldRunItem(deps, item, permission.run, answer, actor, via);
+}
+
+async function answerHeldRunItem(
+  deps: AttentionItemDeps,
+  item: Answerable,
+  holder: WorkflowRun,
+  answer: AttentionAnswerRequest,
+  actor: RunActor,
+  via: RecordSurface
+): Promise<AttentionItemAnswerResult> {
   const { id, occurrence } = item.run;
   const origin = { via, expectedGate: expectedGateForOccurrence(holder, occurrence) };
   // Judged on the run as it was answered: a host may already have continued it afterwards.
@@ -224,11 +267,15 @@ async function answerAsk(
   askId: string,
   request: AttentionAnswerRequest,
   actor: RunActor,
-  via: RecordSurface
+  via: RecordSurface,
+  options?: AnswerAttentionItemOptions
 ): Promise<AttentionItemAnswerResult> {
   const found = await answerableAsk(deps, askId, actor);
   if (found === undefined) return { kind: 'unknown' };
   const { ask, item } = found;
+  if (options?.expectedRevision !== undefined && item.revision !== options.expectedRevision) {
+    return { kind: 'stale_revision', expected: options.expectedRevision, actual: item.revision };
+  }
   const text = request.text ?? '';
   const choose = 'recommended' in request ? [recommendedAskOption(ask, item)] : request.choose;
   const problem = attentionAnswerProblem(item, { choose, text });

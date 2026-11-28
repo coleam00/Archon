@@ -1,5 +1,6 @@
 import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
+import { EMPTY_DERIVED_ATTENTION_FACTS } from '../derived-attention-items';
 import { createAdmissionTransaction } from './admission-transaction';
 import {
   type ReusableCheckout,
@@ -355,6 +356,7 @@ export async function createFileWorkflowStore(
     listMetricRecords: () => query('all', view => view.listMetricRecords(), true),
     listAttentionWaitStarts: () => query('all', view => view.listAttentionWaitStarts(), true),
     listWorkflowNoticeRows: () => query('all', view => view.listWorkflowNoticeRows(), true),
+    listAttentionOutcomeEvents: () => query('all', view => view.listAttentionOutcomeEvents(), true),
     getDagResumeSnapshot: id => query([id], view => view.getDagResumeSnapshot(id), true),
     listProviderEvents: (id, queryOptions) =>
       query([id], view => view.listProviderEvents(id, queryOptions), true),
@@ -425,6 +427,7 @@ export async function createFileWorkflowStore(
     // An ask belongs to an item, and this store holds none, so it holds no asks: the
     // readers see an empty set rather than a failure that would break every queue read.
     listOpenItemAsks: async () => [],
+    listAnsweredItemAsks: async () => [],
     listItemAsks: async () => [],
     getItemAsk: async () => null,
     answerItemAsk: async () => {
@@ -436,6 +439,7 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
+    listDerivedAttentionFacts: async () => EMPTY_DERIVED_ATTENTION_FACTS,
     listStoppedItemRuns: () => query('all', view => view.listStoppedItemRuns()),
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));

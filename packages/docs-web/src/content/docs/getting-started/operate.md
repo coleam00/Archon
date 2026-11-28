@@ -345,7 +345,7 @@ Every JSON line carries `needs`, which says what the line asks of you:
 | `needs` | Meaning | Lines |
 |---|---|---|
 | `answer` | Someone has to answer | `attention` for an attention wait or a gate |
-| `look` | Someone has to look, and the action is run control | `attention` for an unreadable item or a `usage_limit` wait; a failed `terminal`; `owner_lost`; `degraded`; `error` |
+| `look` | Someone has to look, and the action is run control | `attention` for an unreadable item or a `usage_limit` wait; `next_member_ready` or `stale_ready` derived unheld items; a failed `terminal`; `owner_lost`; `degraded`; `error` |
 | `nothing` | Nobody has to act | every other line, including `resolved` and `unmatched`: a closed ask leaves nothing to do |
 
 `needs` says what someone must do; the level decides what is shown. The watch writes the `answer` and `look` lines, and the `resolved` or `unmatched` line of an item it wrote, so you stop working on an ask that closed. It writes nothing else. A run that completed with any other outcome or was cancelled, and a run that resumed, produce no line. A `usage_limit` wait is written when it opens and closes: it continues by itself, but it can last days and you can end it sooner. `--watch --notices` adds those `nothing` lines, for a reader that also wants to know what happened to the work: every run that ended or resumed, and the [notices](#notices-what-the-work-did) runs emit. It still leaves out `ready` and `bookmark`, which only a program on `--protocol` reads. To learn that one run finished, use `archon workflow wait <run-id>`; to see what finished, `archon workflow runs`.
@@ -434,3 +434,16 @@ The stream only reads. Stopping it affects no run.
 The event `id` is a cursor to resume from. A browser `EventSource` sends the last one back as `Last-Event-ID` when it reconnects, which works as `--after` does: the new stream sends the snapshot and `ready`, then replays readable changes after that cursor. The id is the cursor of the last event whose lines were all sent, so a reconnect can repeat lines of the event in progress but never skips one. Handle repeats as the notes above say. Some lines carry no `id`; the client keeps the one it has.
 
 On an `error` line the server ends the stream. Close the `EventSource` and open a new one without `Last-Event-ID`; the lines before `ready` are the open set. The stream ends when the client disconnects.
+
+### Unheld items in the seat
+
+The queue also surfaces two read-only items with `needs: "look"` when no run holds the item:
+
+- **`next_member_ready`** (`ref: next-member:<itemId>`): an unstarted item linked via `part_of` or `depends_on` whose active `depends_on` predecessors have all landed or ended cleanly, or that already has open waits/readings. It carries `parentItem`, `waitedOn`, objective `reading` metrics, a concrete `startCommand`, and a `revision` derived from those facts so changes re-emit on the stream.
+- **`stale_ready`** (`ref: stale-ready:<itemId>`): an unmerged, un-ended item whose latest completed ready run happened before a sibling item in the same project or parent merged (`lastRun` and `mergedSiblings`), giving a human or manager a signal to re-verify or re-run before merging.
+
+### Batch answering, overturns, and an attention manager
+
+- **Answer a label class in one call:** `archon workflow answer --label k=v [--label ...] [--project <id|name|key> | --all] (--choose <id>... | --recommended) [--text <text>] [--as <name>] [--json]` (HTTP: `POST /api/attention/answer-batch`). Every matched item goes through the same single-item validation, optional `expectedRevision` / `revisions` conflict check, and actor attribution path; read-only items such as `next_member_ready` or `stale_ready` refuse with `takes_no_answer`.
+- **Record and inspect overturns:** When an operator reverses a prior answer (for instance, an automated manager's choice), record an additive `answer_overturned` event with `archon workflow answer --overturn <ref> [--text <reason>] [--as <name>] [--json]` (`POST /api/attention/overturn`) without mutating closed ask records. Read per-answerer and per-label overturn rates with `archon workflow attention --overturns [--label k=v] [--since <window>] [--project <id|name|key> | --all] [--json]` (`GET /api/runs/attention/overturns`).
+- **Opt-in attention manager example:** See [`.archon/workflows/examples/attention-manager.yaml`](https://github.com/coleam00/Archon/blob/dev/.archon/workflows/examples/attention-manager.yaml) for a reference workflow that reads a repository's own policy file and uses only the public CLI to batch-answer opted-in label classes while leaving policy ownership with the user.

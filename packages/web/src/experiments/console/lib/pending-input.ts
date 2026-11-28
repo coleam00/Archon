@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useItemAsks, type ItemAsks } from '../components/ItemAsksSection';
-import type { OwnerLostHolder, Run } from '../primitives/run';
+import type { OwnerLostHolder, Run, UnheldAttentionItem } from '../primitives/run';
 import * as skill from '../skills';
 import { useEntity } from '../store/cache';
 import { K, type Scope } from '../store/keys';
@@ -21,6 +21,8 @@ export interface PendingInput {
   visible: Run[];
   /** In-scope runs holding their item while their owner is gone. */
   ownerLost: OwnerLostHolder[];
+  /** In-scope items waiting on the operator with no run holding them. */
+  unheldItems: UnheldAttentionItem[];
   promotedRunIds: ReadonlySet<string>;
   error: Error | undefined;
   dismiss: (runId: string) => void;
@@ -88,9 +90,17 @@ export function usePendingInput(demoRuns: Run[], scope: Scope): PendingInput {
       ),
     [attentionRuns, scope]
   );
+  const unheldItems = useMemo(
+    () =>
+      (attentionRuns?.unheldItems ?? []).filter(
+        item => scope === 'all' || item.project?.codebaseId === scope
+      ),
+    [attentionRuns, scope]
+  );
   return {
     visible,
     ownerLost,
+    unheldItems,
     promotedRunIds,
     degraded,
     error,

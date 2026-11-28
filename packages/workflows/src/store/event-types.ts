@@ -111,6 +111,9 @@ export const WORKFLOW_EVENT_TYPES = [
   // surface (`via`), who (`by`, `fromRun`) and, for an answer, the answer.
   'ask_answered',
   'ask_withdrawn',
+  // An operator overturned a previously answered attention wait or item ask (#6028).
+  // Written on the owning run; never mutates `closed_as` or `metadata.wait`.
+  'answer_overturned',
   // The last open ask of a run's set closed. Written once, on the run that left the set;
   // `data` counts the asks `answered` and `withdrawn`, so `answered: 0` means none was.
   'asks_settled',

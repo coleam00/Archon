@@ -72,6 +72,7 @@ function getLog(): ReturnType<typeof createLogger> {
 
 export const fixtureDeclarationSchema = z
   .object({
+    workflow: z.string().min(1).optional(),
     expect: z.enum(['completed', 'failed', 'paused', 'cancelled']).default('completed'),
     // The outcome the run completes with: `succeeded`/`failed` for a boolean
     // `returns.outcome`, the value itself for an enum one.
@@ -584,7 +585,11 @@ async function runOneFixture(
     ];
   }
 
-  const targets = fixture.workflowNames.filter(name => byName.has(name)).map(name => ({ name }));
+  const wantedWorkflow = parsed.declaration.workflow;
+  const targets = fixture.workflowNames
+    .filter(name => (wantedWorkflow === undefined ? true : name === wantedWorkflow))
+    .filter(name => byName.has(name))
+    .map(name => ({ name }));
   if (targets.length === 0) {
     return [
       {

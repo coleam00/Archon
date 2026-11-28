@@ -4,6 +4,7 @@
  * `countAttentionWaitStarts` and `listWorkflowNotices` in `@archon/workflows` own which
  * of them count.
  */
+import type { AttentionOutcomeEvents } from '@archon/workflows/attention-overturn-stats';
 import type { AttentionWaitStart, WorkflowNoticeRow } from '@archon/workflows/store';
 import { getDialect, pool } from './connection';
 import { toHydratedTimestamp } from './timestamps';
@@ -51,4 +52,14 @@ export async function listAttentionWaitStarts(): Promise<AttentionWaitStart[]> {
 /** Every `workflow_notice` row (see `IWorkflowStore.listWorkflowNoticeRows`). */
 export async function listWorkflowNoticeRows(): Promise<WorkflowNoticeRow[]> {
   return listEventRows('workflow_notice');
+}
+
+/** Recorded `wait_answered`, `ask_answered`, and `answer_overturned` rows across runs. */
+export async function listAttentionOutcomeEvents(): Promise<AttentionOutcomeEvents> {
+  const [waitAnswered, askAnswered, overturned] = await Promise.all([
+    listEventRows('wait_answered'),
+    listEventRows('ask_answered'),
+    listEventRows('answer_overturned'),
+  ]);
+  return { waitAnswered, askAnswered, overturned };
 }

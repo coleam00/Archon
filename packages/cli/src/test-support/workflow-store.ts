@@ -18,6 +18,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
 import { workflowStoreDouble } from '@archon/workflows/test-utils';
+import { EMPTY_DERIVED_ATTENTION_FACTS } from '@archon/workflows/derived-attention-items';
 import {
   createTransactionView,
   isConversationResetTarget,
@@ -412,6 +413,7 @@ export function createInMemoryWorkflowStore(
     listMetricRecords: () => write(view => view.listMetricRecords()),
     listAttentionWaitStarts: () => write(view => view.listAttentionWaitStarts()),
     listWorkflowNoticeRows: () => write(view => view.listWorkflowNoticeRows()),
+    listAttentionOutcomeEvents: () => write(view => view.listAttentionOutcomeEvents()),
     getDagResumeSnapshot: id => write(view => view.getDagResumeSnapshot(id)),
     listProviderEvents: (id, query) => write(view => view.listProviderEvents(id, query)),
     findChildRuns: id => write(view => view.findChildRuns(id)),
@@ -423,9 +425,11 @@ export function createInMemoryWorkflowStore(
     findAdoptingRuns: id => write(view => view.findAdoptingRuns(id)),
     findOpenWorkRuns: options => write(view => view.findOpenWorkRuns(options)),
     listOpenItemAsks: async () => [],
+    listAnsweredItemAsks: async () => [],
     listItemAsks: async () => [],
     getItemAsk: async () => null,
     listOpenItemWaits: async () => [],
+    listDerivedAttentionFacts: async () => EMPTY_DERIVED_ATTENTION_FACTS,
     listStoppedItemRuns: () => write(view => view.listStoppedItemRuns()),
     listWorkflowRuns: options => write(view => view.listWorkflowRuns(options)),
     listDueWorkflowContinuations: (now, limit) =>

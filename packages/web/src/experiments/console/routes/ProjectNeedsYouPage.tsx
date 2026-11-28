@@ -29,6 +29,7 @@ import {
   type ItemAsks,
 } from '../components/ItemAsksSection';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
+import { UnheldItemsSection } from '../components/UnheldItemsSection';
 import { useForgeTitles } from '../factory/FactoryCards';
 import { humaniseId, itemTitle } from '../factory/lib/item-card';
 import { useBoardItems } from '../factory/useBoardItems';
@@ -368,10 +369,16 @@ function filterEntry(
 }
 
 /** The header's status: the read's error, else that the asks are being read, else their count. */
-function statusLine(error: Error | undefined, read: boolean, count: number): string {
+function statusLine(
+  error: Error | undefined,
+  read: boolean,
+  count: number,
+  unheldCount = 0
+): string {
   if (error !== undefined) return error.message;
   if (!read) return 'Reading asks…';
-  return `${String(count)} open ${count === 1 ? 'ask' : 'asks'}`;
+  const base = `${String(count)} open ${count === 1 ? 'ask' : 'asks'}`;
+  return unheldCount === 0 ? base : `${base} · ${String(unheldCount)} unheld`;
 }
 
 function emptyTitle(entries: readonly FilterEntry[]): string {
@@ -414,6 +421,11 @@ export function ProjectNeedsYouPage(): ReactElement {
   );
   // Counted as a board card counts its "Needs you · N", so the link's N is this line's.
   const open = openAsksOf(itemAsks.asks, itemAsks.answered, wanted).length;
+  const unheldItems = (attention?.unheldItems ?? []).filter(
+    item =>
+      item.project?.codebaseId === projectId &&
+      (wanted.length === 0 || wanted.some(value => matchesItemFilter(item, value)))
+  );
   const linked = location.hash.replace(/^#/, '');
   // A filtered link to an item with one ask is a link to that ask, so it opens.
   const openOnly = wanted.length > 0 && rows.length === 1 && rows[0]?.asks.length === 1;
@@ -421,7 +433,7 @@ export function ProjectNeedsYouPage(): ReactElement {
     filterEntry(value, { asks, boardReads, readOf, titles, read: attention !== undefined })
   );
   const reading = attention === undefined && error === undefined;
-  const empty = rows.length === 0 && error === undefined;
+  const empty = rows.length === 0 && unheldItems.length === 0 && error === undefined;
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="flex flex-col gap-3 border-b border-border px-4 py-4 md:px-6">
@@ -430,7 +442,7 @@ export function ProjectNeedsYouPage(): ReactElement {
             {project?.name ?? 'Project'}
           </h1>
           <p role="status" className="text-xs text-text-tertiary">
-            {statusLine(error, attention !== undefined, open)}
+            {statusLine(error, attention !== undefined, open, unheldItems.length)}
           </p>
         </div>
         <ProjectViewTabs projectId={projectId} active="needs-you" />
@@ -445,18 +457,23 @@ export function ProjectNeedsYouPage(): ReactElement {
         ) : empty ? (
           <EmptyState title={emptyTitle(entries)} />
         ) : (
-          <ul className="flex flex-col gap-3">
-            {rows.map(row => (
-              <AskRow
-                key={row.key}
-                row={row}
-                read={readOf(row.newest)}
-                titles={titles}
-                itemAsks={itemAsks}
-                startOpen={linked === itemAsksAnchor(row.key) || openOnly}
-              />
-            ))}
-          </ul>
+          <>
+            {rows.length > 0 ? (
+              <ul className="flex flex-col gap-3">
+                {rows.map(row => (
+                  <AskRow
+                    key={row.key}
+                    row={row}
+                    read={readOf(row.newest)}
+                    titles={titles}
+                    itemAsks={itemAsks}
+                    startOpen={linked === itemAsksAnchor(row.key) || openOnly}
+                  />
+                ))}
+              </ul>
+            ) : null}
+            <UnheldItemsSection items={unheldItems} showProject={false} />
+          </>
         )}
       </div>
     </section>
