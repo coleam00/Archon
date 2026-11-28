@@ -10,7 +10,7 @@ import { execSync } from 'child_process';
 import { execFileAsync } from '@archon/git';
 import { validateProviderConcurrencyConfig } from '@archon/core/config';
 import { loadGlobalConfig } from '@archon/core/config/config-loader';
-import { PI_PROVIDER_ENV_VARS, primaryPiEnvVar } from '@archon/providers';
+import { piEnvVarNames, primaryPiEnvVar } from '@archon/providers';
 import { CODEX_SETUP_ENV } from '@archon/providers/codex/setup-env';
 import { parsePiModelRef } from '@archon/providers/pi/model-ref';
 import { getArchonHome as pathsGetArchonHome } from '@archon/paths';
@@ -198,6 +198,8 @@ export async function collectPiConfig(): Promise<{
    * for conflicts. Absent when Pi has no key variable for that backend.
    */
   apiKeyEnvVar?: string;
+  /** Every name Pi reads for that backend, primary first. */
+  apiKeyEnvVars: readonly string[];
   /** True when the user chose Pi's own login. */
   piLogin: boolean;
   apiKey?: string;
@@ -221,13 +223,14 @@ export async function collectPiConfig(): Promise<{
     backend.label
   );
   const provider = parsePiModelRef(model)?.provider;
-  const envVar = provider ? PI_PROVIDER_ENV_VARS[provider]?.[0] : undefined;
+  const envVar = provider ? primaryPiEnvVar(provider) : undefined;
   if (!provider || !envVar) {
     log.info(
       `Pi has no API key variable for ${provider ?? model}, so setup does not ask for a key. Pi uses its own credentials for it.`
     );
-    return { model, piLogin: false };
+    return { model, piLogin: false, apiKeyEnvVars: [] };
   }
+  const envVars = piEnvVarNames(provider);
   const label = PI_BACKENDS.find(b => b.id === provider)?.label ?? provider;
 
   const authType = await select({
@@ -246,7 +249,8 @@ export async function collectPiConfig(): Promise<{
   });
 
   if (isCancel(authType)) cancelSetup();
-  if (authType === 'piLogin') return { model, apiKeyEnvVar: envVar, piLogin: true };
+  if (authType === 'piLogin')
+    return { model, apiKeyEnvVar: envVar, apiKeyEnvVars: envVars, piLogin: true };
 
   const apiKey = await password({
     message: `Enter ${envVar} (press Enter to skip — you can set it later):`,
@@ -263,6 +267,7 @@ export async function collectPiConfig(): Promise<{
   return {
     model,
     apiKeyEnvVar: envVar,
+    apiKeyEnvVars: envVars,
     piLogin: false,
     ...(key.length > 0 ? { apiKey: key } : {}),
   };
