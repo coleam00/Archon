@@ -71,6 +71,7 @@ describe('run responses', () => {
           codebase_name: 'Archon',
           progress,
           item_key: 'crusader/crusader-engine#138',
+          item_title: '#138 Tune the engine',
           platform_type: 'cli',
           worker_platform_id: null,
           parent_platform_id: null,
@@ -91,6 +92,7 @@ describe('run responses', () => {
     expect(result.runs[0]).toMatchObject({
       projectName: 'Archon',
       itemKey: 'crusader/crusader-engine#138',
+      itemTitle: '#138 Tune the engine',
       progress,
       origin: 'cli',
       activeNodes: ['a', 'b'],

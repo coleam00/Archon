@@ -31,6 +31,8 @@ export interface Run {
    * client assembled rather than read from a dashboard payload.
    */
   itemKey?: components['schemas']['DashboardWorkflowRun']['item_key'];
+  /** What that item is called, as recorded. Null or absent when nobody titled it. */
+  itemTitle?: components['schemas']['DashboardWorkflowRun']['item_title'];
   /**
    * What an active run is doing, as the dashboard list serves it. Null or absent for a run
    * that is not running or paused, one whose node records the server could not read, and
@@ -172,6 +174,7 @@ type RawWorkflowRun = Pick<
       DashboardWorkflowRun,
       | 'codebase_name'
       | 'item_key'
+      | 'item_title'
       | 'platform_type'
       | 'active_nodes'
       | 'worker_platform_id'
@@ -302,6 +305,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     costUsd: readCost(raw.metadata),
     workflow: raw.workflow_name,
     itemKey: raw.item_key ?? null,
+    itemTitle: raw.item_title ?? null,
     progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
     ownerObservation: raw.owner_observation,

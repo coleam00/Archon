@@ -159,6 +159,24 @@ describe('ActiveRunCard', () => {
     expect(render(observed(11), true)).toContain('No activity for 11m. Check the');
   });
 
+  test("a card leads with its item's title as recorded, and with the key when the item has none", () => {
+    const visible = (html: string): string => html.replace(/<[^>]+>/g, '');
+
+    const title = '#3 Version history for jellies: list & restore';
+    const titled = render({ ...itemRun, itemTitle: title });
+    expect(visible(titled)).toContain('#3 Version history for jellies: list &amp; restore');
+    expect(visible(titled)).not.toContain('issue-42');
+    // The key stays reachable in the details.
+    expect(visible(render({ ...itemRun, itemTitle: title }, true))).toContain('Itemissue-42');
+
+    const plain = render({ ...itemRun, itemTitle: 'Version history' });
+    expect(plain).toContain('>Version history<');
+
+    const untitled = render({ ...itemRun, itemTitle: null });
+    expect(visible(untitled)).toContain('issue-42');
+    expect(visible(render(itemRun, true))).not.toContain('Itemissue-42');
+  });
+
   test('a run on no item shows its input in the item slot, and nothing when it has neither', () => {
     const noItem = render({ ...itemRun, itemKey: null }, true);
     expect(noItem).toContain('Implement the change');

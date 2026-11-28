@@ -15,7 +15,13 @@ import { runDetailPath, type Run } from '../primitives/run';
 import { shortRunId, formatClock, formatElapsed, elapsedSince, formatCost } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
 import { lastActivityLabel, quietMinutes, runQuietMs } from '../lib/run-activity';
-import { isRunLive, runElapsedLabel, statusTextClass, runStatusLabel } from '../lib/run-status';
+import {
+  isRunLive,
+  runElapsedLabel,
+  runStatusLabel,
+  statusLabel,
+  statusTextClass,
+} from '../lib/run-status';
 import { useNow } from '../lib/use-now';
 import { useRunActions } from '../lib/use-run-actions';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
@@ -131,27 +137,46 @@ function OpenInIdeButton({
   );
 }
 
+const HEADLINE_CLASS = 'min-w-0 truncate text-sm font-semibold tracking-tight text-text-primary';
+
 /**
- * The card's headline: the item the run is on, as its key is recorded, or the run's input
- * when it is on none. The key is opaque, so it is shown and never parsed. An item's title
- * and link, once something records them, fill this same slot.
+ * Where a title's opening reference ends (`#3` of `#3 Version history`), or 0 when it opens
+ * with none. Typography only: the reference is drawn muted, the title is still shown whole
+ * and as recorded, and nothing reads the reference's value.
+ */
+function leadingReferenceEnd(title: string): number {
+  const end = title.indexOf(' ');
+  return title.startsWith('#') && end > 1 ? end : 0;
+}
+
+/**
+ * The card's headline: what the run's item is called, else the item's key as recorded, else
+ * the run's input when it is on no item. A title is whatever was recorded for the item, and
+ * a key is opaque; neither is parsed, and no forge is read for either.
  */
 function ItemSlot({ run }: { run: Run }): ReactElement | null {
+  if (hasValue(run.itemTitle)) {
+    const referenceEnd = leadingReferenceEnd(run.itemTitle);
+    return (
+      <span className={HEADLINE_CLASS} title={run.itemTitle}>
+        {referenceEnd > 0 ? (
+          <span className="font-mono text-console-12 font-normal text-text-tertiary">
+            {run.itemTitle.slice(0, referenceEnd)}
+          </span>
+        ) : null}
+        {run.itemTitle.slice(referenceEnd)}
+      </span>
+    );
+  }
   if (hasValue(run.itemKey)) {
     return (
-      <span
-        className="min-w-0 truncate font-mono text-sm font-semibold text-text-primary"
-        title={run.itemKey}
-      >
+      <span className={`${HEADLINE_CLASS} font-mono`} title={run.itemKey}>
         {run.itemKey}
       </span>
     );
   }
   return run.userMessage !== '' ? (
-    <span
-      className="min-w-0 truncate text-sm font-medium text-text-primary"
-      title={run.userMessage}
-    >
+    <span className={HEADLINE_CLASS} title={run.userMessage}>
       {run.userMessage}
     </span>
   ) : null;
@@ -181,8 +206,8 @@ function RunClock({
 }): ReactElement {
   const lastObservedAt = run.status === 'running' ? run.progress?.last_observed_at : null;
   return (
-    <div className="ml-auto shrink-0 text-right font-mono text-console-11 tabular-nums">
-      <div className="text-sm font-semibold text-text-primary">
+    <div className="text-right text-console-11 tabular-nums">
+      <div className="text-sm font-semibold tracking-tight text-text-primary">
         {runElapsedLabel(run, formatElapsed(elapsedSince(run.startedAt)))}
       </div>
       {quietMs !== null ? (
@@ -214,55 +239,55 @@ function RunCardSummary({
   quietMs: number | null;
 }): ReactElement {
   const doing = doingLine(run);
+  const status = runStatusLabel(run);
   return (
-    <>
-      <div className="flex items-start gap-3">
-        <span className="mt-1.5 shrink-0">
-          <StatusDot run={run} isLive={isLive} />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <ItemSlot run={run} />
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-console-12">
-            <span className="rounded-full bg-accent-bright/15 px-2 py-px font-mono text-console-11 text-text-primary">
-              {run.workflow}
-            </span>
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3">
+      <span className="mt-1.5">
+        <StatusDot run={run} isLive={isLive} />
+      </span>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <ItemSlot run={run} />
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-console-12 text-text-secondary">
+          <span className="rounded-full bg-accent-bright/15 px-2 font-mono text-console-11 text-accent-bright">
+            {run.workflow}
+          </span>
+          {/* The dot already says a run is running; the label is for every other state. */}
+          {status !== statusLabel.running ? (
             <span
               className={`shrink-0 text-console-10 font-semibold uppercase tracking-console-label ${statusTextClass[run.status]}`}
             >
-              {runStatusLabel(run)}
+              {status}
             </span>
-            <RunOutcomeBadge outcome={run.outcome} />
-            {run.status === 'running' && run.activeNodes.length > 0 ? (
-              <span className="min-w-0 truncate font-mono">
-                <span className="text-text-tertiary">
-                  {activeNodesLabel(run.activeNodes.length, isLive)}
-                </span>{' '}
-                <span className="font-semibold text-text-primary">
-                  {run.activeNodes.join(', ')}
-                </span>
-              </span>
-            ) : null}
-            {showProject && run.projectName !== null ? (
-              <span className="truncate text-console-11 text-text-secondary">
-                · {run.projectName}
-              </span>
-            ) : null}
-          </div>
+          ) : null}
+          <RunOutcomeBadge outcome={run.outcome} />
+          {run.status === 'running' && run.activeNodes.length > 0 ? (
+            <span className="min-w-0 truncate">
+              <span className="text-text-tertiary">
+                {activeNodesLabel(run.activeNodes.length, isLive)}
+              </span>{' '}
+              <span className="font-semibold text-text-primary">{run.activeNodes.join(', ')}</span>
+            </span>
+          ) : null}
+          {showProject && run.projectName !== null ? (
+            <span className="truncate text-console-11">· {run.projectName}</span>
+          ) : null}
           {doing !== null ? (
-            <div className="truncate text-console-12 text-text-secondary">{doing}</div>
+            <span className="min-w-0 flex-1 basis-40 truncate">· {doing}</span>
           ) : null}
         </div>
-        <RunClock run={run} now={now} quietMs={quietMs} />
       </div>
+      <RunClock run={run} now={now} quietMs={quietMs} />
       {run.progress != null ? (
-        <RunStepStrip
-          steps={run.progress.steps}
-          named={expanded}
-          live={isLive}
-          paused={run.status === 'paused'}
-        />
+        <div className="col-span-2 col-start-2">
+          <RunStepStrip
+            steps={run.progress.steps}
+            named={expanded}
+            live={isLive}
+            paused={run.status === 'paused'}
+          />
+        </div>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -387,6 +412,9 @@ function RunInternals({ run, isLive }: { run: Run; isLive: boolean }): ReactElem
       <Fact label="Run">
         <span title={run.id}>{shortRunId(run.id)}</span> · {run.workflow}
       </Fact>
+      {hasValue(run.itemTitle) && hasValue(run.itemKey) ? (
+        <Fact label="Item">{run.itemKey}</Fact>
+      ) : null}
       {run.activeNodes.length > 0 ? (
         <Fact
           label={
