@@ -14,6 +14,7 @@ import {
   projectRefForRun,
 } from './attention-queue';
 import { OWNER_OBSERVATION_CONCURRENCY, OWNER_OBSERVATION_DEADLINE_MS } from './owner-observation';
+import { attentionAnswerProblem } from './schemas/run-wait';
 import { queuedRunAttention, type WorkflowRun } from './schemas/workflow-run';
 
 describe('attention queue arguments', () => {
@@ -332,5 +333,244 @@ describe('a continuation a host gave up on', () => {
         paused({ wait, continuation_given_up: givenUp('2026-11-25T08:30:00.000Z') })
       )
     ).toBeNull();
+  });
+});
+
+describe('pause timestamps, domain-agnostic staleness, and option evidence', () => {
+  const pausedRun = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
+    origin: null,
+    id: 'run-1',
+    workflow_name: 'deliver',
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: null,
+    status: 'paused',
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    metadata: {
+      approval: {
+        type: 'approval',
+        nodeId: 'review',
+        message: 'Merge PR?',
+        captureResponse: false,
+      },
+    },
+    active_phase_started_at: null,
+    started_at: new Date('2026-11-28T00:00:00.000Z'),
+    completed_at: null,
+    last_activity_at: null,
+    working_path: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    item_id: 'item-1',
+    ...overrides,
+  });
+
+  const baseSource = (): AttentionQueueSource => ({
+    store: {
+      listAttentionQueueRows: async () => [],
+      getWorkflowRun: async () => null,
+      getWorkflowRunForAttention: async () => null,
+      getCodebase: async () => null,
+      getItem: async () => ({
+        id: 'item-1',
+        projectKey: '_cwd/alpha',
+        key: 'issue-1',
+      }),
+      getItemPriority: async () => null,
+      listEventsForRuns: async () => new Map(),
+    },
+    branchOf: async () => null,
+  });
+
+  test('populates pausedAt on awaiting_response gates from approval/suspended events', async () => {
+    const src = baseSource();
+    src.store.listEventsForRuns = async () =>
+      new Map([
+        [
+          'run-1',
+          [
+            {
+              id: 'ev-1',
+              workflow_run_id: 'run-1',
+              event_type: 'node_suspended',
+              step_index: null,
+              step_name: 'review',
+              data: { point: 'approval' },
+              created_at: '2026-11-28T01:02:03.000Z',
+            },
+          ],
+        ],
+      ]);
+    const item = await attentionQueueItemForRun(src, pausedRun());
+    expect(item).toMatchObject({
+      kind: 'awaiting_response',
+      pausedAt: '2026-11-28T01:02:03.000Z',
+    });
+
+    src.store.listEventsForRuns = async () => new Map();
+    const withoutEvent = await attentionQueueItemForRun(src, pausedRun());
+    expect(withoutEvent).toMatchObject({ kind: 'awaiting_response', pausedAt: null });
+  });
+
+  test('marks stale deterministically on changed facts and newer item activity', async () => {
+    const now = Date.now();
+    const pausedAt = new Date(now - 60_000).toISOString();
+    const src = baseSource();
+    src.store.listEventsForRuns = async () =>
+      new Map([
+        [
+          'run-1',
+          [
+            {
+              id: 'ev-1',
+              workflow_run_id: 'run-1',
+              event_type: 'approval_requested',
+              step_index: null,
+              step_name: 'review',
+              data: {},
+              created_at: pausedAt,
+            },
+          ],
+        ],
+      ]);
+    src.store.getItemRuns = async () => ({
+      item: {
+        id: 'item-1',
+        projectKey: '_cwd/alpha',
+        key: 'issue-1',
+      },
+      runs: [
+        pausedRun({
+          id: 'run-newer',
+          status: 'completed',
+          completed_at: new Date(now - 10_000),
+        }),
+      ],
+      descendantIds: [],
+    });
+    src.store.getItemMerge = async () => ({
+      change: 'https://github.com/org/repo/pull/1',
+      commit: null,
+      at: new Date(now - 5_000).toISOString(),
+      recordedAt: new Date(now - 5_000).toISOString(),
+      via: 'cli',
+      fromRun: null,
+    });
+
+    const run = pausedRun({
+      metadata: {
+        wait: {
+          owner: 'node',
+          kind: 'attention',
+          nodeId: 'ask',
+          waitingSince: pausedAt,
+          message: 'Land PR?',
+          pauseId: 'p-1',
+          form: 'select',
+          options: [{ id: 'merge' }, { id: 'rework', requires_text: true }],
+        },
+      },
+    });
+    const srcWithAsk: AttentionQueueSource = {
+      ...src,
+      store: {
+        ...src.store,
+        listAttentionQueueRows: async () => [run],
+        getWorkflowRun: async () => run,
+        getWorkflowRunForAttention: async () => run,
+      },
+    };
+    const item = await attentionQueueItemForRun(srcWithAsk, run);
+    expect(item).toMatchObject({
+      kind: 'attention',
+      stale: {
+        reasons: ['item_activity_since_pause'],
+        detectedAt: new Date(now - 5_000).toISOString(),
+      },
+      options: [{ id: 'merge' }, { id: 'rework', requiresText: true }],
+    });
+    const secondRead = await attentionQueueItemForRun(srcWithAsk, run);
+    expect(secondRead).toEqual(item);
+  });
+
+  test('marks fact_changed:<key> when pause-time item ask facts differ from readCurrentFacts', async () => {
+    const pausedAt = '2026-11-28T01:00:00.000Z';
+    const src: AttentionQueueSource = {
+      ...baseSource(),
+      readCurrentFacts: async () => ({ pr_head_sha: 'new-sha', open_threads_count: 1 }),
+      itemsWithoutRun: async () => [
+        {
+          project: null,
+          priority: false,
+          revision: 1,
+          labels: {},
+          pausedAt,
+          kind: 'attention',
+          ref: 'ask:ask-1',
+          askedIn: { runId: 'run-origin', workflow: 'deliver' },
+          item: { id: 'item-1', key: 'issue-1', projectKey: '_cwd/alpha' },
+          message: 'Merge?',
+          form: 'select',
+          options: [{ id: 'merge' }, { id: 'hold', requiresText: true }],
+        },
+      ],
+      store: {
+        ...baseSource().store,
+        getItemAsk: async () => ({
+          id: 'ask-1',
+          runId: 'run-origin',
+          itemId: 'item-1',
+          workflowName: 'deliver',
+          position: 0,
+          openedAt: pausedAt,
+          ask: {
+            question: 'Merge?',
+            context: 'ctx',
+            options: [
+              { id: 'merge', does: 'Merge', cost: 'none' },
+              { id: 'hold', does: 'Hold', cost: 'wait', requires_text: true },
+            ],
+            recommendation: { option: 'merge', why: 'clean' },
+            artifacts: [],
+            facts: { pr_head_sha: 'old-sha', open_threads_count: 0 },
+          },
+          closed: null,
+        }),
+      },
+    };
+    const list = await listAttentionQueue(src, []);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({
+      ref: 'ask:ask-1',
+      stale: { reasons: ['fact_changed:open_threads_count', 'fact_changed:pr_head_sha'] },
+    });
+  });
+
+  test('attentionAnswerProblem requires text when a selected option has requiresText or requires_text', () => {
+    const wait = {
+      form: 'select' as const,
+      options: [{ id: 'merge' }, { id: 'rework', requires_text: true }],
+    };
+    expect(attentionAnswerProblem(wait, { choose: ['merge'], text: '' })).toBeUndefined();
+    expect(attentionAnswerProblem(wait, { choose: ['rework'], text: '   ' })).toBe(
+      "needs text with option 'rework'."
+    );
+    expect(
+      attentionAnswerProblem(
+        {
+          form: 'multi_select',
+          options: [{ id: 'a' }, { id: 'b', requiresText: true }],
+        },
+        { choose: ['a', 'b'], text: '' }
+      )
+    ).toBe("needs text with option 'b'.");
+    expect(
+      attentionAnswerProblem(wait, { choose: ['rework'], text: 'fix the typo' })
+    ).toBeUndefined();
   });
 });

@@ -21,6 +21,7 @@ import {
 } from './schemas/workflow-run';
 import type { IWorkflowStore, WorkflowEventPage } from './store';
 import type { StoredItemAsk } from './schemas/item-ask';
+import { computeAskAnsweredFollowUp, type FollowUpStore } from './attention-watch-followup';
 import { failedOutcomeReason, getTerminalRecord } from './terminal-record';
 
 function getLog(): ReturnType<typeof createLogger> {
@@ -128,23 +129,30 @@ export function terminalFacts(
  * says whether it was answered, withdrawn or replaced. Anything else, or a row that cannot
  * be read, is `no_longer_listed`: the stream saw it go, and nothing says why.
  */
-export async function closedWithoutRun(store: Pick<IWorkflowStore, 'getItemAsk'>, ref: string) {
+export async function closedWithoutRun(
+  store: Pick<IWorkflowStore, 'getItemAsk'> & FollowUpStore,
+  ref: string
+) {
   const askId = askIdOfRef(ref);
-  let closed: StoredItemAsk['closed'] = null;
+  let ask: StoredItemAsk | null = null;
   try {
-    closed = askId === undefined ? null : ((await store.getItemAsk(askId))?.closed ?? null);
+    ask = askId === undefined ? null : await store.getItemAsk(askId);
   } catch (error) {
     getLog().warn({ err: error as Error, ref }, 'workflow.attention_watch_ask_unreadable');
   }
+  const closed = ask?.closed ?? null;
   switch (closed?.as) {
-    case 'answered':
+    case 'answered': {
+      const followUp = ask === null ? undefined : await computeAskAnsweredFollowUp(store, ask);
       return {
         reason: 'answered',
         answeredVia: closed.act.via,
         answeredBy: closed.act.by,
         answeredFromRun: closed.act.fromRun,
         answeredAt: closed.act.at,
+        ...(followUp === undefined ? {} : { followUp }),
       } as const;
+    }
     case 'withdrawn':
       return { reason: 'withdrawn' } as const;
     case 'replaced':

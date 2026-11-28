@@ -104,7 +104,7 @@ const answer = (pauseId: string) => ({
 /** Starts a watch whose every line is checked against the published schema. */
 async function watch(
   store: IWorkflowStore,
-  options: Partial<AttentionWatchOptions> & { bookmarkIntervalMs?: number } = {},
+  options: Partial<AttentionWatchOptions> = {},
   watchHost: AttentionWatchHost = host
 ): Promise<{
   lines: AttentionStreamLine[];
@@ -168,7 +168,7 @@ describe('watchAttentionQueue', () => {
           }
           accepted.push(line);
         },
-        { scope: { kind: 'all' }, labels: { ci: 'pr' }, pollIntervalMs: 5, bookmarkIntervalMs: 0 }
+        { scope: { kind: 'all' }, labels: { ci: 'pr' }, pollIntervalMs: 5 }
       );
       const until = async (condition: () => boolean): Promise<void> => {
         const deadline = performance.now() + 15_000;
@@ -190,12 +190,17 @@ describe('watchAttentionQueue', () => {
             via: 'cli',
           });
         if (type === 'terminal') await store.failWorkflowRun(runId, 'failed');
-        const head = await store.getWorkflowEventHead();
         await until(() => rejected.length >= 3);
         expect(rejected.every(line => isDeepStrictEqual(line, rejected[0]))).toBe(true);
-        expect(accepted.some(line => 'cursor' in line && line.cursor === head)).toBe(false);
+        const eventCursor = 'cursor' in rejected[0] ? rejected[0].cursor : undefined;
+        expect(eventCursor).not.toBe(start);
+        expect(accepted.some(line => 'cursor' in line && line.cursor === eventCursor)).toBe(false);
         accepting = true;
-        await until(() => accepted.some(line => line.type === 'bookmark' && line.cursor === head));
+        await until(() =>
+          accepted.some(
+            line => line.type === type && 'cursor' in line && line.cursor === eventCursor
+          )
+        );
         expect(accepted).toContainEqual(rejected[0]);
         expect(
           accepted.filter(line => line.type === type && 'cursor' in line && line.cursor !== start)
@@ -474,7 +479,7 @@ describe('watchAttentionQueue', () => {
       }
       return store.getWorkflowRun(id);
     };
-    const stream = await watch(feed, { bookmarkIntervalMs: 0 });
+    const stream = await watch(feed);
     try {
       await stream.next(line => line.type === 'degraded' && scans.length >= 2);
       expect(scans.slice(0, 2).map(scan => [scan.get(a), scan.get(b), scan.get(c)])).toEqual([
@@ -520,7 +525,7 @@ describe('watchAttentionQueue', () => {
         }
         return store.getWorkflowRun(id);
       };
-      const stream = await watch(feed, { bookmarkIntervalMs: 0 });
+      const stream = await watch(feed);
       try {
         await store.failWorkflowRun(a, 'failed');
         const safe = (await store.readWorkflowEventsAfter(start, { limit: 1 })).events[0].cursor;
@@ -533,9 +538,7 @@ describe('watchAttentionQueue', () => {
           expect(warning).toEqual({ type: 'degraded', reason: 'run_unreadable', cursor: safe });
           expect(stream.lines.filter(line => line.type === 'terminal')).toHaveLength(1);
           expect(stream.lines.filter(line => line.type === 'degraded')).toHaveLength(1);
-          expect(stream.lines.some(line => line.type === 'bookmark' && line.cursor !== start)).toBe(
-            false
-          );
+          expect(stream.lines.some(line => line.type === 'bookmark')).toBe(false);
           down = false;
         }
         await stream.next(ofRun(c, 'terminal'));
@@ -781,14 +784,13 @@ describe('watchAttentionQueue', () => {
       held
         ? Promise.resolve({ events: [], next: cursor })
         : store.readWorkflowEventsAfter(cursor, options);
-    const stream = await watch(holding, { bookmarkIntervalMs: 0 });
+    const stream = await watch(holding);
     try {
       await store.resumeWorkflowRun(runId);
       await pause(to, 2);
       const expected = await readAttentionQueueItem({ store, branchOf: host.branchOf }, runId);
-      const head = await store.getWorkflowEventHead();
       held = false;
-      await stream.next(line => line.type === 'bookmark' && line.cursor === head);
+      await stream.next(() => stream.lines.filter(line => line.type === 'attention').length === 2);
       const items = stream.lines.filter(line => line.type === 'attention');
       expect(items).toHaveLength(2);
       expect(items[1]).toMatchObject({ snapshot: false, item: expected });
@@ -1037,12 +1039,25 @@ describe('watchAttentionQueue', () => {
     const store = await makeStore();
     const before = await running(store, 'alpha');
     const watched: string[] = [];
+    let seenHead = false;
+    let pollAfterHead = false;
+    const spied: IWorkflowStore = Object.create(store);
+    spied.readWorkflowEventsAfter = async (cursor, options) => {
+      const head = await store.getWorkflowEventHead();
+      const page = await store.readWorkflowEventsAfter(cursor, options);
+      if (page.next === head) seenHead = true;
+      return page;
+    };
+    spied.listWorkflowRuns = async options => {
+      const page = await store.listWorkflowRuns(options);
+      if (seenHead) pollAfterHead = true;
+      return page;
+    };
     const stream = await watch(
-      store,
+      spied,
       {
         scope: { kind: 'project', project: { key: '_cwd/beta', codebaseId: null, name: 'beta' } },
         labels: { ci: 'pr' },
-        bookmarkIntervalMs: 0,
       },
       {
         ...host,
@@ -1052,11 +1067,10 @@ describe('watchAttentionQueue', () => {
         },
       }
     );
-    // With a zero interval every read that reaches the head bookmarks it, so each alpha
-    // state below is read by the tail before the next replaces it.
     const caughtUp = async (): Promise<void> => {
-      const head = await store.getWorkflowEventHead();
-      await stream.next(line => line.type === 'bookmark' && line.cursor === head);
+      seenHead = false;
+      pollAfterHead = false;
+      while (!pollAfterHead) await Bun.sleep(5);
     };
     const runId = await running(store, 'alpha');
     await store.createWorkflowEvent({
@@ -1083,9 +1097,7 @@ describe('watchAttentionQueue', () => {
     await store.completeWorkflowRun(before, { duration_ms: 1 });
     await caughtUp();
     await stream.close();
-    expect(stream.lines.filter(line => line.type !== 'ready' && line.type !== 'bookmark')).toEqual(
-      []
-    );
+    expect(stream.lines.filter(line => line.type !== 'ready')).toEqual([]);
     expect(watched).toEqual([]);
   });
 
@@ -1134,7 +1146,7 @@ describe('watchAttentionQueue', () => {
         held
           ? Promise.resolve({ events: [], next: cursor })
           : store.readWorkflowEventsAfter(cursor, options);
-      const stream = await watch(holding, { labels: { ci: 'pr' }, bookmarkIntervalMs: 0 });
+      const stream = await watch(holding, { labels: { ci: 'pr' } });
       const runId = await running(store);
       try {
         await store.failWorkflowRun(runId, 'node failed');
@@ -1144,9 +1156,12 @@ describe('watchAttentionQueue', () => {
         if (batch === 'resume and complete')
           await store.completeWorkflowRun(runId, { duration_ms: 1 });
         const row = await store.getWorkflowRun(runId);
-        const head = await store.getWorkflowEventHead();
         held = false;
-        await stream.next(line => line.type === 'bookmark' && line.cursor === head);
+        if (batch === 'resume and complete') {
+          await stream.next(() => stream.lines.filter(ofRun(runId, 'terminal')).length >= 2);
+        } else {
+          await stream.next(ofRun(runId, 'resumed'));
+        }
         const changes = stream.lines.filter(line => 'runId' in line && line.runId === runId);
         expect(changes).toMatchObject([
           { type: 'terminal', status: 'failed' },
@@ -1159,9 +1174,13 @@ describe('watchAttentionQueue', () => {
         expect(resumed).toHaveProperty('cursor');
         expect(resumed).not.toHaveProperty('cursor', terminal.cursor);
 
-        const replay = await watch(store, { after: terminal.cursor, bookmarkIntervalMs: 0 });
+        const replay = await watch(store, { after: terminal.cursor });
         try {
-          await replay.next(line => line.type === 'bookmark' && line.cursor === head);
+          if (batch === 'resume and complete') {
+            await replay.next(ofRun(runId, 'terminal'));
+          } else {
+            await replay.next(ofRun(runId, 'resumed'));
+          }
           expect(replay.lines.filter(line => 'runId' in line && line.runId === runId)).toEqual(
             changes.slice(1)
           );
@@ -1439,7 +1458,7 @@ describe('watchAttentionQueue', () => {
     const store = await makeStore();
     const stream = await watch(
       store,
-      { bookmarkIntervalMs: 0 },
+      {},
       { ...host, ownerLoss: async () => ({ observedStatus: 'running' }) }
     );
     try {
@@ -1469,7 +1488,7 @@ describe('watchAttentionQueue', () => {
         : store.getCodebase(id);
     const stream = await watch(
       failing,
-      { bookmarkIntervalMs: 0 },
+      {},
       { ...host, ownerLoss: async () => ({ observedStatus: 'running' }) }
     );
     try {
@@ -1492,7 +1511,7 @@ describe('watchAttentionQueue', () => {
     let failing = false;
     const stream = await watch(
       store,
-      { bookmarkIntervalMs: 0 },
+      {},
       {
         ...host,
         itemsWithoutRun: async () => {
@@ -1533,15 +1552,18 @@ describe('watchAttentionQueue', () => {
       }
       const head = await store.getWorkflowEventHead();
       let held = true;
+      let replayed = false;
       const holding: IWorkflowStore = Object.create(store);
-      holding.readWorkflowEventsAfter = (cursor, options) =>
-        held
-          ? Promise.resolve({ events: [], next: cursor })
-          : store.readWorkflowEventsAfter(cursor, options);
+      holding.readWorkflowEventsAfter = async (cursor, options) => {
+        if (held) return { events: [], next: cursor };
+        const page = await store.readWorkflowEventsAfter(cursor, options);
+        if (page.next === head) replayed = true;
+        return page;
+      };
       let checks = 0;
       const stream = await watch(
         holding,
-        { after: start, bookmarkIntervalMs: 0 },
+        { after: start },
         {
           ...host,
           ownerLoss: async () => {
@@ -1553,7 +1575,8 @@ describe('watchAttentionQueue', () => {
       try {
         await stream.next(ofRun(runId, 'owner_lost'));
         held = false;
-        await stream.next(line => line.type === 'bookmark' && line.cursor === head);
+        while (!replayed) await Bun.sleep(5);
+        await Bun.sleep(15);
       } finally {
         await stream.close();
       }
@@ -1579,7 +1602,7 @@ describe('watchAttentionQueue', () => {
       let checks = 0;
       const stream = await watch(
         holding,
-        { bookmarkIntervalMs: 0 },
+        {},
         {
           ...host,
           ownerLoss: async () => {
@@ -1595,9 +1618,7 @@ describe('watchAttentionQueue', () => {
         else await store.updateWorkflowRun(runId, { status: 'paused' });
         const resumed = await store.resumeWorkflowRun(runId);
         expect(executionClaim(resumed.metadata)).not.toBe(executionClaim(original.metadata));
-        const head = await store.getWorkflowEventHead();
         held = false;
-        await stream.next(line => line.type === 'bookmark' && line.cursor === head);
         await stream.next(() => stream.lines.filter(ofRun(runId, 'owner_lost')).length >= 2);
       } finally {
         await stream.close();
@@ -1620,7 +1641,7 @@ describe('watchAttentionQueue', () => {
     const signals: AbortSignal[] = [];
     const stream = await watch(
       holding,
-      { bookmarkIntervalMs: 0 },
+      {},
       {
         ...host,
         ownerLoss: (_runId, signal) => {
@@ -1694,7 +1715,7 @@ describe('watchAttentionQueue', () => {
         },
       },
       line => void lines.push(line),
-      { scope: { kind: 'all' }, pollIntervalMs: 5, bookmarkIntervalMs: 0 }
+      { scope: { kind: 'all' }, pollIntervalMs: 5 }
     ).catch((error: unknown) => error);
     expect(rejected).toBeInstanceOf(Error);
     expect(signals).toHaveLength(1);
@@ -1725,35 +1746,234 @@ describe('watchAttentionQueue', () => {
     expect(stream.lines.at(-1)?.type).toBe('error');
   });
 
-  test('a stream that cannot read the store sends no bookmark until a read succeeds', async () => {
-    const store = await makeStore();
-    let reads = 0;
-    let down = true;
-    const failing: IWorkflowStore = Object.create(store);
-    failing.readWorkflowEventsAfter = (cursor, options) => {
-      reads += 1;
-      return down
-        ? Promise.reject(new Error('database unavailable'))
-        : store.readWorkflowEventsAfter(cursor, options);
-    };
-    const stream = await watch(failing, { bookmarkIntervalMs: 0 });
-    while (reads < 5) await Bun.sleep(5);
-    expect(stream.lines.map(line => line.type)).toEqual(['ready']);
-    down = false;
-    expect(await stream.next(line => line.type === 'bookmark')).toEqual({
-      type: 'bookmark',
-      cursor: await store.getWorkflowEventHead(),
-    });
-    await stream.close();
-  });
-
-  test('an idle stream sends a bookmark at the feed position', async () => {
+  test('an idle stream emits nothing after ready across a simulated hour', async () => {
     const store = await makeStore();
     await running(store);
-    const stream = await watch(store, { bookmarkIntervalMs: 20 });
-    const bookmark = await stream.next(line => line.type === 'bookmark');
-    await stream.close();
-    expect(bookmark).toEqual({ type: 'bookmark', cursor: await store.getWorkflowEventHead() });
+    let now = 1_700_000_000_000;
+    const nowSpy = spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const stream = await watch(store, { pollIntervalMs: 5 });
+      try {
+        await stream.next(line => line.type === 'ready');
+        for (let step = 0; step < 6; step++) {
+          now += 10 * 60_000;
+          await Bun.sleep(15);
+        }
+        expect(stream.lines.map(line => line.type)).toEqual(['ready']);
+      } finally {
+        await stream.close();
+      }
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  test('every emitted line carries a cursor and --after resumes without missing events', async () => {
+    const store = await makeStore();
+    const { runId, wait } = await pausedAtAsk(store);
+    const stream = await watch(store);
+    try {
+      const firstAttention = await stream.next(attentionOf(runId));
+      if (firstAttention.type !== 'attention') throw new Error('expected attention');
+      expect(typeof firstAttention.cursor).toBe('string');
+
+      await store.answerAttentionWait(runId, answer(wait.pauseId));
+      await store.resumeWorkflowRun(runId);
+      const resolved = await stream.next(ofRun(runId, 'resolved'));
+      if (resolved.type !== 'resolved') throw new Error('expected resolved');
+      expect(typeof resolved.cursor).toBe('string');
+
+      const secondId = await running(store);
+      await store.failWorkflowRun(secondId, 'node failed');
+      const failed = await stream.next(ofRun(secondId, 'terminal'));
+      expect('cursor' in failed && typeof failed.cursor === 'string').toBe(true);
+      await store.resumeWorkflowRun(secondId);
+      const resumed = await stream.next(ofRun(secondId, 'resumed'));
+      expect('cursor' in resumed && typeof resumed.cursor === 'string').toBe(true);
+      await store.completeWorkflowRun(secondId, { duration_ms: 1 });
+      const completed = await stream.next(
+        line => line.type === 'terminal' && line.runId === secondId && line.status === 'completed'
+      );
+      expect('cursor' in completed && typeof completed.cursor === 'string').toBe(true);
+
+      const replay = await watch(store, { after: resolved.cursor });
+      try {
+        await replay.next(
+          line => line.type === 'terminal' && line.runId === secondId && line.status === 'completed'
+        );
+        expect(replay.lines.filter(line => 'runId' in line && line.runId === secondId)).toEqual([
+          failed,
+          resumed,
+          completed,
+        ]);
+      } finally {
+        await replay.close();
+      }
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('resolved (answered) for an ask reports followUp from asks_settled and start receipts', async () => {
+    const store = await makeStore();
+    const runId = await running(store);
+    const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
+    const makeAskItem = (id: string): AttentionQueueItemWithoutRun => ({
+      kind: 'attention',
+      ref: `ask:${id}`,
+      priority: false,
+      project,
+      revision: 1,
+      labels: {},
+      pausedAt: '2026-11-13T00:00:00.000Z',
+      message: 'Ship it?',
+      form: 'select',
+      options: [{ id: 'yes' }, { id: 'no' }],
+      item: { id: 'item-1', key: 'issue-1', projectKey: '_cwd/alpha' },
+      askedIn: { runId, workflow: 'wf' },
+    });
+    const openIds = new Set(['a1', 'a2']);
+    const storedAsk = (id: string) => ({
+      id,
+      runId,
+      itemId: 'item-1',
+      workflowName: 'wf',
+      position: 0,
+      openedAt: '2026-11-13T00:00:00.000Z',
+      ask: {
+        question: 'Ship it?',
+        context: 'ctx',
+        options: [
+          { id: 'yes', does: 'Yes', cost: 'none' },
+          { id: 'no', does: 'No', cost: 'none' },
+        ],
+        recommendation: { option: 'yes', why: 'good' },
+        artifacts: [],
+      },
+      closed: openIds.has(id)
+        ? null
+        : ({
+            as: 'answered',
+            answer: { decision: 'yes', text: '' },
+            act: {
+              via: 'cli',
+              by: null,
+              fromRun: null,
+              at: '2026-11-13T00:05:00.000Z',
+            },
+          } as const),
+    });
+
+    let currentItems: AttentionQueueItemWithoutRun[] = [makeAskItem('a1'), makeAskItem('a2')];
+    let openAsks = [storedAsk('a1'), storedAsk('a2')];
+    const settledEvents: Array<Record<string, unknown>> = [];
+    const receipts = new Map<string, unknown>();
+
+    const askStore: IWorkflowStore = Object.create(store);
+    askStore.getItemAsk = async id =>
+      id === 'a1' || id === 'a2' || id === 'a3' ? storedAsk(id) : null;
+    askStore.listOpenItemAsks = async () => openAsks;
+    askStore.listEventsForRuns = async (runIds, types) => {
+      const base = await store.listEventsForRuns(runIds, types);
+      if (types?.includes('asks_settled') && runIds.includes(runId) && settledEvents.length > 0) {
+        base.set(
+          runId,
+          settledEvents.map((data, index) => ({
+            id: `ev-${String(index)}`,
+            workflow_run_id: runId,
+            event_type: 'asks_settled' as const,
+            step_index: null,
+            step_name: null,
+            data,
+            created_at: '2026-11-13T00:05:00.000Z',
+          }))
+        );
+      }
+      return base;
+    };
+    askStore.getStartReceipt = async id =>
+      (receipts.get(id) as Awaited<ReturnType<NonNullable<IWorkflowStore['getStartReceipt']>>>) ??
+      null;
+
+    const stream = await watch(
+      askStore,
+      {},
+      { ...host, itemsWithoutRun: async () => currentItems }
+    );
+    try {
+      // Case 1: answering a1 while a2 is still open -> waiting_for_other_asks
+      openIds.delete('a1');
+      openAsks = [storedAsk('a2')];
+      currentItems = [makeAskItem('a2')];
+      const firstResolved = await stream.next(
+        line => line.type === 'resolved' && line.ref === 'ask:a1'
+      );
+      expect(firstResolved).toMatchObject({
+        type: 'resolved',
+        reason: 'answered',
+        followUp: { status: 'skipped', reason: 'waiting_for_other_asks' },
+      });
+
+      // Case 2: answering a2 with no matching binding -> no_matching_binding
+      openIds.delete('a2');
+      openAsks = [];
+      settledEvents.push({ answered: 2, withdrawn: 0, receiptIds: [] });
+      currentItems = [];
+      const secondResolved = await stream.next(
+        line => line.type === 'resolved' && line.ref === 'ask:a2'
+      );
+      expect(secondResolved).toMatchObject({
+        type: 'resolved',
+        reason: 'answered',
+        followUp: { status: 'skipped', reason: 'no_matching_binding' },
+      });
+    } finally {
+      await stream.close();
+    }
+
+    // Case 3: settled with a receipt that started a run -> started
+    openIds.add('a3');
+    currentItems = [makeAskItem('a3')];
+    openAsks = [storedAsk('a3')];
+    settledEvents.length = 0;
+    receipts.set('rcpt-started', {
+      id: 'rcpt-started',
+      outcome: 'matched',
+      reason: null,
+      bindings: [
+        {
+          id: 'b-1',
+          status: 'dispatched',
+          error: null,
+          intent: { launch: { workflowName: 'deploy' } },
+          disposition: { status: 'admitted', runId: 'run-followup' },
+        },
+      ],
+    });
+    const stream2 = await watch(
+      askStore,
+      {},
+      { ...host, itemsWithoutRun: async () => currentItems }
+    );
+    try {
+      openIds.delete('a3');
+      openAsks = [];
+      settledEvents.push({ answered: 1, withdrawn: 0, receiptIds: ['rcpt-started'] });
+      currentItems = [];
+      const resolvedStarted = await stream2.next(
+        line => line.type === 'resolved' && line.ref === 'ask:a3'
+      );
+      expect(resolvedStarted).toMatchObject({
+        type: 'resolved',
+        reason: 'answered',
+        followUp: {
+          status: 'started',
+          runs: [{ runId: 'run-followup', workflow: 'deploy' }],
+        },
+      });
+    } finally {
+      await stream2.close();
+    }
   });
 });
 

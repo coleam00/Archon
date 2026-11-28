@@ -353,7 +353,9 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
         kind: 'refused',
         closedAs: 'answered',
       });
-      expect(await settledEvents(harness, runId)).toEqual([{ answered: 2, withdrawn: 0 }]);
+      expect(await settledEvents(harness, runId)).toEqual([
+        { answered: 2, withdrawn: 0, receiptIds: [] },
+      ]);
 
       // Who answered, from where, is recorded on the event and the row.
       const answered = (await harness.store.listWorkflowEvents(runId)).find(
@@ -397,7 +399,9 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
           withdrawAttentionItem(deps, c ?? '', operator, 'api'),
         ]);
         expect(results.filter(result => 'settled' in result && result.settled)).toHaveLength(1);
-        expect(await settledEvents(harness, runId)).toEqual([{ answered: 1, withdrawn: 2 }]);
+        expect(await settledEvents(harness, runId)).toEqual([
+          { answered: 1, withdrawn: 2, receiptIds: [] },
+        ]);
       }
     } finally {
       await harness.close();
@@ -421,7 +425,9 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
         kind: 'withdrawn',
         settled: true,
       });
-      expect(await settledEvents(harness, runId)).toEqual([{ answered: 0, withdrawn: 2 }]);
+      expect(await settledEvents(harness, runId)).toEqual([
+        { answered: 0, withdrawn: 2, receiptIds: [] },
+      ]);
       expect(
         await answerAttentionItem(deps, one ?? '', { choose: ['keep'] }, operator, 'cli')
       ).toEqual({
@@ -432,7 +438,9 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       const [a, b] = await openRefs(harness);
       await answerAttentionItem(deps, a ?? '', { choose: ['drop'] }, operator, 'cli');
       await withdrawAttentionItem(deps, b ?? '', operator, 'cli');
-      expect(await settledEvents(harness, mixed)).toEqual([{ answered: 1, withdrawn: 1 }]);
+      expect(await settledEvents(harness, mixed)).toEqual([
+        { answered: 1, withdrawn: 1, receiptIds: [] },
+      ]);
       // A run-held ref is answered, never withdrawn.
       expect(await withdrawAttentionItem(deps, mixed, operator, 'cli')).toEqual({
         kind: 'not_an_ask',

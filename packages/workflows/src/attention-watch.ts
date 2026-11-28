@@ -2,11 +2,8 @@
  * The attention queue as a stream (#3050), across runs including those started later.
  * Unreadable run deliveries may be omitted after a `degraded` warning, and an open ask
  * whose row turns unreadable stays open rather than reading as resolved.
- *
  * Queue items reflect the current row; lifecycle lines follow committed events so
- * transitions survive even when the row has already moved on. Out-of-process runs are
- * covered because the feed is the persisted store, not an in-process emitter.
- * The watch reads only.
+ * transitions survive even when the row has moved on. Read-only.
  */
 import { attentionDegradedBaseSchema, splitAttentionRead } from './schemas/attention-degraded';
 import { isDeepStrictEqual } from 'node:util';
@@ -47,6 +44,8 @@ import {
   type Resolution,
   closedWithoutRun,
 } from './attention-watch-events';
+import { attentionResolvedFollowUpSchema } from './attention-watch-followup';
+import { withItemsStaleness } from './attention-staleness';
 import { recordSurfaceSchema } from './schemas/record-surface';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
@@ -75,7 +74,6 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 1000;
-const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
 const RUNNING_PAGE_LIMIT = 100;
 
 const cursorSchema = z.string().min(1).transform(workflowEventCursor);
@@ -130,6 +128,8 @@ export const attentionStreamLineSchema = z.discriminatedUnion('type', [
       answeredFromRun: attentionAnsweringRunSchema.nullable(),
       /** Null when the row had already moved past the answer when the stream read it. */
       answeredAt: z.string().nullable(),
+      /** For an answered `ask:<id>`, whether its settlement started a follow-up or skipped. */
+      followUp: attentionResolvedFollowUpSchema.optional(),
     }),
     z.object({
       type: z.literal('resolved'),
@@ -220,7 +220,7 @@ export type RunOwnerLossWatch = (
 
 /** What a host gives the watch beyond the store. */
 export interface AttentionWatchHost
-  extends Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
+  extends Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun' | 'readCurrentFacts'> {
   /** Without it the stream reports no `owner_lost`. */
   ownerLoss?: RunOwnerLossWatch;
   doorbell?: WorkflowEventDoorbell;
@@ -240,7 +240,8 @@ export type AttentionWatchStore = Pick<
   | 'getItemAsk'
   | 'listWorkflowRuns'
   | 'listEventsForRuns'
->;
+> &
+  Partial<Pick<IWorkflowStore, 'getStartReceipt' | 'listOpenItemAsks' | 'listWorkflowEvents'>>;
 
 /** What the queue reports for one run now: its row, its own item, its project. */
 interface RunView {
@@ -314,7 +315,7 @@ export async function watchAttentionQueue(
   store: AttentionWatchStore,
   host: AttentionWatchHost,
   listener: (line: AttentionStreamLine) => void | Promise<void>,
-  options: AttentionWatchOptions & { bookmarkIntervalMs?: number }
+  options: AttentionWatchOptions
 ): Promise<AttentionWatch> {
   const { scope } = options;
   const labels = options.labels ?? {};
@@ -323,8 +324,8 @@ export async function watchAttentionQueue(
     store,
     branchOf: host.branchOf,
     ...(host.itemsWithoutRun === undefined ? {} : { itemsWithoutRun: host.itemsWithoutRun }),
+    ...(host.readCurrentFacts === undefined ? {} : { readCurrentFacts: host.readCurrentFacts }),
   };
-  const bookmarkIntervalMs = options.bookmarkIntervalMs ?? DEFAULT_BOOKMARK_INTERVAL_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 
   const start = options.after ?? (await store.getWorkflowEventHead());
@@ -340,14 +341,12 @@ export async function watchAttentionQueue(
   let follower: WorkflowEventFeedFollower | undefined;
   let closed = false;
   let chain: Promise<void> = Promise.resolve();
-  let lastLineAt = Date.now();
   const position = (): WorkflowEventCursor => follower?.cursor() ?? start;
 
   // Every line, including asynchronous liveness lines, goes through one chain so the
   // listener sees one line at a time. Feed handlers await the original delivery.
   function emit(line: AttentionStreamLine): Promise<void> {
     if (closed) return Promise.resolve();
-    lastLineAt = Date.now();
     const delivery = chain.then(() => listener(line));
     chain = delivery.catch(error => {
       getLog().warn(
@@ -676,7 +675,8 @@ export async function watchAttentionQueue(
     if (source.itemsWithoutRun === undefined) return;
     const cursor = position();
     const read = splitAttentionRead(await source.itemsWithoutRun());
-    const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
+    const annotated = splitAttentionRead(await withItemsStaleness(source, read.values)).values;
+    const now = new Map(annotated.filter(inQuery).map(item => [item.ref, item]));
     const unreadable = new Set(read.degraded.map(report => report.runId));
     if ([...unreadable].some(runId => !unreadableAskRuns.has(runId)))
       await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
@@ -831,8 +831,6 @@ export async function watchAttentionQueue(
         } finally {
           await armRunning(true);
         }
-        if (Date.now() - lastLineAt >= bookmarkIntervalMs)
-          emit({ type: 'bookmark', cursor: position() });
       },
       onStopped: () => {
         emit({ type: 'error', error: 'cursor_invalid' });

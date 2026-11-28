@@ -85,7 +85,9 @@ function offerLines(ask: Ask): string[] {
     const label = option.label === undefined ? '' : ` (${option.label})`;
     const does = option.does === undefined ? '' : `: ${oneLine(option.does)}`;
     const cost = option.cost === undefined ? '' : ` (cost: ${oneLine(option.cost)})`;
-    lines.push(`option ${option.id}${label}${does}${cost}`);
+    const needsText =
+      option.requiresText === true || option.requires_text === true ? ' (needs text)' : '';
+    lines.push(`option ${option.id}${label}${does}${cost}${needsText}`);
   }
   return lines;
 }
@@ -335,6 +337,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
 function headingLine(item: AttentionQueueItem): string {
   const project = item.project?.name ?? '(no project)';
   const mark = item.priority ? '  priority' : '';
+  const stale = item.stale === undefined ? '' : '  stale';
   if (isHeldByRun(item)) {
     const paused =
       item.kind === 'owner_lost'
@@ -342,7 +345,7 @@ function headingLine(item: AttentionQueueItem): string {
         : item.pausedAt === null
           ? 'pause time not recorded'
           : `paused ${formatAge(item.pausedAt)} ago`;
-    return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${paused}${mark}`;
+    return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${paused}${mark}${stale}`;
   }
   const key = item.item === undefined ? '' : `  item ${item.item.key}`;
   const [what, event] = withoutRunHeading[item.kind];
@@ -350,7 +353,7 @@ function headingLine(item: AttentionQueueItem): string {
     item.pausedAt === null
       ? `${event} time not recorded`
       : `${event} ${formatAge(item.pausedAt)} ago`;
-  return `  ${item.ref}  ${what}  ${project}${key}  ${at}${mark}`;
+  return `  ${item.ref}  ${what}  ${project}${key}  ${at}${mark}${stale}`;
 }
 
 /** What the heading of an item no run holds calls it, and the event its time is of. */
@@ -367,6 +370,7 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
 function headLines(item: AttentionQueueItem): string[] {
   const run = isHeldByRun(item) ? item.run : undefined;
   const lines = [headingLine(item)];
+  if (item.stale !== undefined) lines.push(`    stale: ${item.stale.reasons.join(', ')}`);
   if (run !== undefined && run.fanOut !== null)
     lines.push(`    fan-out item ${String(run.fanOut.index)} of run ${run.fanOut.parentRunId}`);
   else if (run !== undefined && run.parentRunId !== null)
@@ -570,11 +574,35 @@ export function noticeText(notice: Pick<WorkflowNotice, 'at' | 'labels' | 'text'
   return [at, notice.text, ...(labels.length > 0 ? [labels.join(' ')] : [])].join('  ');
 }
 
+/** How an answered ask's follow-up fared, as a trailing sentence; empty when absent. */
+function followUpText(
+  followUp: Extract<AttentionStreamLine, { type: 'resolved'; reason: 'answered' }>['followUp']
+): string {
+  if (followUp === undefined) return '';
+  switch (followUp.status) {
+    case 'started':
+      return ` Started ${followUp.runs.map(run => `${run.workflow} (${run.runId})`).join(', ')}.`;
+    case 'pending':
+      return ` Follow-up start pending (receipt ${followUp.receiptIds.join(', ')}).`;
+    case 'skipped':
+      switch (followUp.reason) {
+        case 'no_matching_binding':
+          return ' Nothing started: no trigger binding matched.';
+        case 'waiting_for_other_asks':
+          return ' Nothing started yet: waiting for other open asks.';
+        case 'start_refused':
+          return ` Follow-up start refused${followUp.details?.length ? `: ${followUp.details.join('; ')}` : '.'}`;
+        case 'no_continuation':
+          return ' Nothing started: no continuation.';
+      }
+  }
+}
+
 /** How an item closed, as the rest of the sentence that names it. */
 function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): string {
   switch (line.reason) {
     case 'answered':
-      return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
+      return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.${followUpText(line.followUp)}`;
     case 'withdrawn':
       return 'no longer needs attention.';
     case 'replaced':

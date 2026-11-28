@@ -486,3 +486,66 @@ test('a missing file setting points the fix at whoever owns the value', () => {
   expect(refused('supplied')).not.toContain('.archon/packs');
   expect(refused('project')).toContain('.archon/packs');
 });
+
+test('marks options requiring text, stale items, and answered follow-up outcomes', () => {
+  const staleItem: Extract<AttentionQueueItem, { kind: 'attention' }> = {
+    ...ask,
+    pausedAt: '2026-11-28T00:00:00.000Z',
+    stale: { reasons: ['fact_changed:pr_head_sha', 'item_activity_since_pause'] },
+    options: [
+      { id: 'merge', does: 'Squash-merge it.' },
+      { id: 'rework', label: 'Request changes', requiresText: true },
+    ],
+  };
+  const rendered = attentionItemLines(staleItem, 'brief').join('\n');
+  expect(rendered).toContain('  stale');
+  expect(rendered).toContain('    stale: fact_changed:pr_head_sha, item_activity_since_pause');
+  expect(rendered).toContain('option rework (Request changes) (needs text)');
+  expect(rendered).not.toContain('option merge: Squash-merge it. (needs text)');
+
+  const resolvedBase = {
+    type: 'resolved' as const,
+    cursor,
+    project: null,
+    ref: 'ask:ask-1',
+    item: 'issue-42',
+    workflow: null,
+    parentRunId: null,
+    occurrence: null,
+    reason: 'answered' as const,
+    answeredBy: null,
+    answeredVia: 'cli',
+    answeredFromRun: { runId: 'run-1', nodePath: 'ask' },
+    answeredAt: '2026-11-28T00:00:00.000Z',
+  };
+  expect(
+    text({
+      ...resolvedBase,
+      followUp: { status: 'started', runs: [{ runId: 'run-2', workflow: 'ship' }] },
+    })
+  ).toContain('Started ship (run-2).');
+  expect(
+    text({
+      ...resolvedBase,
+      followUp: { status: 'pending', receiptIds: ['rcpt-1'] },
+    })
+  ).toContain('Follow-up start pending (receipt rcpt-1).');
+  expect(
+    text({
+      ...resolvedBase,
+      followUp: { status: 'skipped', reason: 'no_matching_binding' },
+    })
+  ).toContain('Nothing started: no trigger binding matched.');
+  expect(
+    text({
+      ...resolvedBase,
+      followUp: { status: 'skipped', reason: 'waiting_for_other_asks' },
+    })
+  ).toContain('Nothing started yet: waiting for other open asks.');
+  expect(
+    text({
+      ...resolvedBase,
+      followUp: { status: 'skipped', reason: 'start_refused', details: ['cooldown active'] },
+    })
+  ).toContain('Follow-up start refused: cooldown active');
+});

@@ -2517,6 +2517,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly run?: {
         readonly id: string;
         readonly workflow: string;
@@ -2542,7 +2546,9 @@ declare module 'archon:script' {
         readonly label?: string;
         readonly does?: string;
         readonly value?: unknown;
+        readonly requires_text?: boolean;
         readonly cost?: string;
+        readonly requiresText?: boolean;
       }>;
       readonly other?: true;
       readonly recommendation?: {
@@ -2579,6 +2585,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly run: {
         readonly id: string;
         readonly workflow: string;
@@ -2616,6 +2626,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly run: {
         readonly id: string;
         readonly workflow: string;
@@ -2653,6 +2667,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly run: {
         readonly id: string;
         readonly workflow: string;
@@ -2689,6 +2707,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly run: {
         readonly id: string;
         readonly workflow: string;
@@ -2728,6 +2750,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly waitingIn: {
         readonly runId: string;
         readonly workflow: string;
@@ -2755,6 +2781,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly stoppedIn: {
         readonly runId: string;
         readonly workflow: string;
@@ -2804,6 +2834,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly start: {
         readonly receiptId: string;
         readonly bindingId: string;
@@ -2843,6 +2877,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly start: {
         readonly receiptId: string;
         readonly bindingId: string;
@@ -2869,6 +2907,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly start: {
         readonly requestId: string;
         readonly resource: string;
@@ -3325,6 +3367,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly run?: {
           readonly id: string;
           readonly workflow: string;
@@ -3350,7 +3396,9 @@ declare module 'archon:script' {
           readonly label?: string;
           readonly does?: string;
           readonly value?: unknown;
+          readonly requires_text?: boolean;
           readonly cost?: string;
+          readonly requiresText?: boolean;
         }>;
         readonly other?: true;
         readonly recommendation?: {
@@ -3387,6 +3435,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly run: {
           readonly id: string;
           readonly workflow: string;
@@ -3424,6 +3476,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly run: {
           readonly id: string;
           readonly workflow: string;
@@ -3461,6 +3517,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly run: {
           readonly id: string;
           readonly workflow: string;
@@ -3497,6 +3557,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly run: {
           readonly id: string;
           readonly workflow: string;
@@ -3536,6 +3600,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly waitingIn: {
           readonly runId: string;
           readonly workflow: string;
@@ -3563,6 +3631,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly stoppedIn: {
           readonly runId: string;
           readonly workflow: string;
@@ -3612,6 +3684,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly start: {
           readonly receiptId: string;
           readonly bindingId: string;
@@ -3651,6 +3727,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly start: {
           readonly receiptId: string;
           readonly bindingId: string;
@@ -3677,6 +3757,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly start: {
           readonly requestId: string;
           readonly resource: string;

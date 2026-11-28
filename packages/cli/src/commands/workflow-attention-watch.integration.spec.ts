@@ -321,7 +321,7 @@ test('the quiet watch writes an open ask to a pipe while it is still running', a
 }, 120_000);
 
 test('a run launched after the watch reaches it from the store alone, and --after replays it', async () => {
-  const fixture = makeFixture({ 'watch-ask': ASK });
+  const fixture = makeFixture({ 'watch-ask': ASK, 'watch-red': RED });
   const watch = startWatch(fixture);
   await watch.next('ready', line => line.type === 'ready');
 
@@ -366,6 +366,20 @@ test('a run launched after the watch reaches it from the store alone, and --afte
   expect(replayed).toEqual(terminal);
   expect(replay.lines.filter(ofRun(runId, 'attention'))).toEqual([]);
   await replay.stop();
+
+  // `--after` also works directly with `--watch` without `--protocol`.
+  const redId = await launchDetached(fixture, 'watch-red');
+  await statusOf(fixture, redId, 'completed');
+  activeRunIds.delete(redId);
+  const quietReplay = startWatch(fixture, ['--after', String(opened.cursor)]);
+  expect(await quietReplay.next('quiet replayed terminal', ofRun(redId, 'terminal'))).toMatchObject(
+    {
+      status: 'completed',
+      outcome: 'failed',
+      needs: 'look',
+    }
+  );
+  await quietReplay.stop();
 }, 180_000);
 
 test('the text stream reports a failed run resuming', async () => {
@@ -529,5 +543,78 @@ test('fan-out questions have independent stream identities and resolve second fi
   });
   await statusOf(fixture, parentId, 'completed');
   activeRunIds.delete(parentId);
+  await watch.stop();
+}, 60_000);
+
+test('answering an ask without a matching binding emits resolved with followUp skipped', async () => {
+  const askSpec = JSON.stringify({
+    summary: 'planned',
+    asks: [
+      {
+        question: 'Keep the flag?',
+        context: 'No trigger binding watches asks in this project.',
+        options: [
+          { id: 'keep', does: 'Keep it.', cost: 'None.' },
+          { id: 'drop', does: 'Drop it.', cost: 'Breaks callers.' },
+        ],
+        recommendation: { option: 'keep', why: 'Safe.' },
+        artifacts: [],
+      },
+    ],
+  });
+  const fixture = makeFixture({
+    'leave-ask':
+      'name: leave-ask\ndescription: Leaves one ask.\nmutates_checkout: false\n' +
+      'returns: { node: decide, asks: asks }\nnodes:\n' +
+      `  - id: decide\n    bash: |\n      echo '${askSpec}'\n` +
+      '    output_format:\n      type: object\n      properties:\n        summary: { type: string }\n      required: [summary]\n',
+  });
+  // Initialize schema before starting the watcher so the SQLite store exists.
+  const pre = await runCli(fixture, ['workflow', 'attention', '--all', '--json']);
+  expect(pre.exitCode).toBe(0);
+
+  const watch = startWatch(fixture);
+  await watch.next('ready', line => line.type === 'ready');
+
+  const runResult = await runCli(fixture, [
+    'workflow',
+    'run',
+    'leave-ask',
+    'go',
+    '--folder',
+    '--item',
+    'issue-1',
+  ]);
+  expect(runResult.exitCode).toBe(0);
+
+  const opened = await watch.next(
+    'ask attention',
+    line =>
+      line.type === 'attention' &&
+      typeof (line.item as { ref?: unknown } | undefined)?.ref === 'string' &&
+      (line.item as { ref: string }).ref.startsWith('ask:')
+  );
+  const askRef = (opened.item as { ref: string }).ref;
+
+  const answered = await runCli(fixture, [
+    'workflow',
+    'answer',
+    '--ref',
+    askRef,
+    '--choose',
+    'keep',
+  ]);
+  expect(answered, answered.stdout + answered.stderr).toMatchObject({ exitCode: 0 });
+
+  const resolved = await watch.next(
+    'ask resolved',
+    line => line.type === 'resolved' && line.ref === askRef
+  );
+  expect(resolved).toMatchObject({
+    type: 'resolved',
+    ref: askRef,
+    reason: 'answered',
+    followUp: { status: 'skipped', reason: 'no_matching_binding' },
+  });
   await watch.stop();
 }, 60_000);

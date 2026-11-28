@@ -129,13 +129,12 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--protocol',
           description:
-            'With --watch: the full sync protocol for programs (ready, bookmark,\n' +
+            'With --watch: the full sync protocol for programs (ready,\n' +
             'every run end and resume)',
         },
         {
           spec: '--after <cursor>',
-          description:
-            'With --watch --protocol: replay readable events after a cursor; gaps may remain',
+          description: 'With --watch: replay readable events after a cursor; gaps may remain',
         },
       ],
     },

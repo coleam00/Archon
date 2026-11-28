@@ -425,13 +425,28 @@ test('watch writes only open items in the label filter and failed runs', async (
   ]);
   expect(lines).toHaveLength(2);
 
-  // The protocol flags belong to the watch, and a replay cursor to the protocol.
-  for (const opts of [{ protocol: true }, { watch: true, after: 'x' }]) {
+  // `--protocol` belongs to `--watch`, and `--after` belongs to `--watch` (with or without `--protocol`).
+  for (const opts of [{ protocol: true }, { after: 'x' }]) {
     const refused = await captured(() =>
       workflowAttentionCommand(host, dir, undefined, { json: true, labels: [], ...opts })
     );
     expect(refused).toMatchObject({ code: 1, json: { ok: false } });
   }
+  const replay = await streamed(
+    () =>
+      workflowAttentionCommand(host, dir, undefined, {
+        json: true,
+        labels: ['merge=pr'],
+        watch: true,
+        after: lines[0]?.cursor as string,
+      }),
+    seen => seen.some(line => line.type === 'terminal')
+  );
+  expect(replay.code).toBe(0);
+  expect(replay.lines).toMatchObject([
+    { type: 'attention', item: { run: { id: asked }, labels: { merge: 'pr' } } },
+    { type: 'terminal', runId: failing, status: 'failed' },
+  ]);
 });
 
 test('--recommended answers as the declared answerer, and the notices watch says what each line needs', async () => {

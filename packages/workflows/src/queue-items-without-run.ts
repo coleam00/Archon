@@ -116,6 +116,7 @@ export async function askQueueItem(
         ...(option.label === undefined ? {} : { label: option.label }),
         does: option.does,
         cost: option.cost,
+        ...(option.requires_text === true ? { requiresText: true } : {}),
       })),
       OTHER_ATTENTION_OPTION,
     ],

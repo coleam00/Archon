@@ -222,7 +222,6 @@ test.each([1, 2])(
         return files.getWorkflowRun(id);
       },
     });
-    let head = after;
     const stream = await watchAttentionQueue(
       holding,
       {
@@ -237,10 +236,9 @@ test.each([1, 2])(
       },
       line => {
         lines.push(line);
-        if (line.type === 'bookmark' && line.cursor === head && !held && finished === 2)
-          caughtUp.resolve();
+        if (line.type === 'resumed' && line.cursor !== after && !held) caughtUp.resolve();
       },
-      { scope: { kind: 'all' }, after, pollIntervalMs: 5, bookmarkIntervalMs: 0 }
+      { scope: { kind: 'all' }, after, pollIntervalMs: 5 }
     );
     try {
       await reading.promise;
@@ -248,11 +246,11 @@ test.each([1, 2])(
       const resumed = await files.resumeWorkflowRun(run.id);
       expect(executionClaim(resumed.metadata)).not.toBeNull();
       await files.updateWorkflowRun(run.id, { metadata: { ...resumed.metadata, ...localOwner } });
-      head = await files.getWorkflowEventHead();
       release.resolve();
       await checked.promise;
       held = false;
       await caughtUp.promise;
+      await Bun.sleep(25);
     } finally {
       release.resolve();
       await stream.close();

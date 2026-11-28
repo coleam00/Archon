@@ -130,10 +130,11 @@ export function attentionQueueSource<
 /** What the attention watch takes from a host's queue source: everything but the store. */
 export function watchSource(
   source: AttentionQueueSource
-): Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
+): Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun' | 'readCurrentFacts'> {
   return {
     branchOf: source.branchOf,
     ...(source.itemsWithoutRun === undefined ? {} : { itemsWithoutRun: source.itemsWithoutRun }),
+    ...(source.readCurrentFacts === undefined ? {} : { readCurrentFacts: source.readCurrentFacts }),
   };
 }
 

@@ -739,8 +739,13 @@ export function resolveAttentionDeclaration(
     ...(condition.other === true ? { other: true } : {}),
   });
   if (problem !== undefined) throw new Error(`Wait node '${nodeId}': ${problem}`);
+  // Persist `requires_text` only when true so older binaries still read ordinary options.
+  const normalized = declared?.map(({ requires_text, ...option }) => ({
+    ...option,
+    ...(requires_text === true ? { requires_text: true } : {}),
+  }));
   const options =
-    condition.other === true ? [...(declared ?? []), OTHER_ATTENTION_OPTION] : declared;
+    condition.other === true ? [...(normalized ?? []), OTHER_ATTENTION_OPTION] : normalized;
   return {
     ...(options !== undefined ? { options } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),

@@ -33,6 +33,7 @@ export const attentionOptionSchema = z.strictObject({
   label: z.string().min(1).optional(),
   does: z.string().min(1).optional(),
   value: jsonValueSchema.optional(),
+  requires_text: z.boolean().optional(),
 });
 export type AttentionOption = z.infer<typeof attentionOptionSchema>;
 
