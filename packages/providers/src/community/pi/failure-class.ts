@@ -7,6 +7,12 @@
  * never the body, and never a vendor's wording. The class then comes from the shared status
  * table, never from the text.
  *
+ * The position is the SDK's in every path but one: `openai-completions` re-throws a
+ * provider-supplied `errorMessage`, so a stream error whose own text begins with three digits
+ * reads as a status that was never there. Nothing separates the two — the same string is what
+ * the SDK writes for a real status — so the residual is recorded here rather than guessed at
+ * by shape.
+ *
  * This one read is the deliberate exception to "a token from provider output never decides a
  * retry", granted for this adapter alone while the SDK exposes nothing better. Delete this file
  * and use the typed field when https://github.com/earendil-works/pi/issues/11071 lands one.
