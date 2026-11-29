@@ -641,6 +641,55 @@ describe('recorded usage coverage', () => {
     });
   });
 
+  it('reads a later loop start as AI-backed from an earlier provider observation on its path', () => {
+    const provider = finishNodeExecution(
+      startNodeExecution({
+        runId: 'run',
+        path: 'loop',
+        node: {
+          id: 'loop',
+          kind: 'loop',
+          loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+        },
+        invocation: newNodeInvocation(),
+        provider: 'claude',
+      }),
+      {
+        status: 'skipped',
+        reason: 'trigger_rule',
+        cause: { kind: 'upstream_failed', origin: 'peer' },
+      },
+      {}
+    );
+    const rerun = startNodeExecution({
+      runId: 'run',
+      path: 'loop',
+      node: {
+        id: 'loop',
+        kind: 'loop',
+        loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+      },
+      invocation: newNodeInvocation(),
+    });
+    const completed = finishNodeExecution(
+      rerun,
+      { status: 'completed' },
+      { costUsd: 0.5, tokens: { input: 3, output: 2 } }
+    );
+    const result = report([
+      serializeNodeStateRecord(provider),
+      serializeNodeStateRecord(rerun),
+      serializeNodeStateRecord(completed),
+    ]);
+    expect(result.totals).toEqual({ usd: 0.5, inputTokens: 3, outputTokens: 2 });
+    expect(result.coverage.usd).toEqual({
+      state: 'complete',
+      recordedNodes: 1,
+      expectedNodes: 1,
+      gaps: [],
+    });
+  });
+
   it('does not let an aggregate amendment create another consumption gap', () => {
     const record = agent('build', measured);
     const amendment = finishNodeExecution(
