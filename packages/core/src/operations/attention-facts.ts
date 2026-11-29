@@ -76,12 +76,6 @@ function parsePositiveInt(value: unknown): number | null {
   return null;
 }
 
-function apiBaseUrlForWebOrigin(origin: string, hostname: string): string {
-  const host = hostname.toLowerCase();
-  if (host === 'github.com' || host === 'www.github.com') return 'https://api.github.com';
-  return `${origin}/api/v3`;
-}
-
 /** A PR URL is read only when its host is the operator's configured GitHub host. */
 function isTrustedHost(hostname: string, trustedHost: string): boolean {
   const host = hostname.toLowerCase();
@@ -89,7 +83,11 @@ function isTrustedHost(hostname: string, trustedHost: string): boolean {
   return trustedHost === 'github.com' && (host === 'www.github.com' || host === 'api.github.com');
 }
 
-function parsePrUrl(raw: unknown, trustedHost: string): PrCoordinates | null {
+function parsePrUrl(
+  raw: unknown,
+  defaultApiBaseUrl: string,
+  trustedHost: string
+): PrCoordinates | null {
   if (typeof raw !== 'string') return null;
   try {
     const url = new URL(raw);
@@ -101,7 +99,7 @@ function parsePrUrl(raw: unknown, trustedHost: string): PrCoordinates | null {
       owner,
       repo,
       number: Number(prText),
-      apiBaseUrl: apiBaseUrlForWebOrigin(url.origin, url.hostname),
+      apiBaseUrl: defaultApiBaseUrl,
     };
   } catch {
     return null;
@@ -129,7 +127,7 @@ function parseRepoSlug(
       return {
         owner: parts[0],
         repo: parts[1],
-        apiBaseUrl: apiBaseUrlForWebOrigin(url.origin, url.hostname),
+        apiBaseUrl: defaultApiBaseUrl,
       };
     } catch {
       return null;
@@ -142,7 +140,7 @@ function parseRepoSlug(
   return {
     owner,
     repo,
-    apiBaseUrl: apiBaseUrlForWebOrigin(`https://${host}`, host),
+    apiBaseUrl: defaultApiBaseUrl,
   };
 }
 
@@ -189,7 +187,7 @@ function prCoordsFromFacts(
   defaultApiBaseUrl: string,
   trustedHost: string
 ): PrCoordinates | null {
-  const fromUrl = parsePrUrl(facts.pr_url, trustedHost);
+  const fromUrl = parsePrUrl(facts.pr_url, defaultApiBaseUrl, trustedHost);
   if (fromUrl) return fromUrl;
   const prNumber = parsePositiveInt(facts.pr_number);
   if (prNumber === null) return null;
@@ -212,11 +210,15 @@ function prNumberFromRunInputs(run: WorkflowRun | null): number | null {
   return parsePositiveInt(record.pr_number ?? record.pr ?? record.pull_request);
 }
 
-function prUrlFromRunInputs(run: WorkflowRun | null, trustedHost: string): PrCoordinates | null {
+function prUrlFromRunInputs(
+  run: WorkflowRun | null,
+  defaultApiBaseUrl: string,
+  trustedHost: string
+): PrCoordinates | null {
   const inputs = run?.metadata.inputs;
   if (typeof inputs !== 'object' || inputs === null || Array.isArray(inputs)) return null;
   const record = inputs as Record<string, unknown>;
-  return parsePrUrl(record.pr_url ?? record.url, trustedHost);
+  return parsePrUrl(record.pr_url ?? record.url, defaultApiBaseUrl, trustedHost);
 }
 
 async function resolvePrCoordinates(
@@ -231,11 +233,12 @@ async function resolvePrCoordinates(
   if (direct) return direct;
 
   const merge = await getMergeCached(store, passCache, item.item?.id);
-  const fromMerge = merge && !('type' in merge) ? parsePrUrl(merge.change, trustedHost) : null;
+  const fromMerge =
+    merge && !('type' in merge) ? parsePrUrl(merge.change, defaultApiBaseUrl, trustedHost) : null;
   if (fromMerge) return fromMerge;
 
   const run = await getRunCached(store, passCache, ask.runId);
-  const fromRunUrl = prUrlFromRunInputs(run, trustedHost);
+  const fromRunUrl = prUrlFromRunInputs(run, defaultApiBaseUrl, trustedHost);
   if (fromRunUrl) return fromRunUrl;
 
   const prNumber =

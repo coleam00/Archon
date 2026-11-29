@@ -260,7 +260,7 @@ describe('attentionQueueSource and readCurrentFacts', () => {
     const store = makeFakeStore({
       getItemAsk: async id =>
         makeStoredAsk(id, {
-          pr_url: 'https://github.example.com/org/app/pull/108',
+          pr_url: 'http://github.example.com/org/app/pull/108',
           pr_state: 'open',
         }),
     });
