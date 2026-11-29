@@ -65,6 +65,9 @@ function overviewOf(host: string, path: string, facts: Partial<RepoOverview> = {
   };
 }
 
+/** The user a test names for a caller whose identity could not be resolved. */
+const UNIDENTIFIED = 'unidentified';
+
 /** What a test breaks before the overview is read. */
 interface Faults {
   discovery?: Error;
@@ -75,7 +78,9 @@ interface Faults {
 /** A fake forge: two plugins, and an `repo.overview` answer the test chooses. */
 function forgeWorld(
   overview: (request: ForgeRequest) => RepoOverview | ForgeError,
-  faults: Faults = {}
+  faults: Faults = {},
+  /** Each plugin's `token_env` from Archon's config, which replaces the plugin's own. */
+  pluginTokenEnv: ReadonlyMap<string, string> = new Map()
 ) {
   const plugins = [github, gitlab].map(metadata => ({
     metadata,
@@ -89,7 +94,7 @@ function forgeWorld(
     unavailable: [],
     byHost: new Map(plugins.flatMap(plugin => plugin.metadata.hosts.map(host => [host, plugin]))),
     hostConfig: new Map(),
-    pluginTokenEnv: new Map(),
+    pluginTokenEnv,
   };
   const calls: { op: string; user: string | undefined }[] = [];
   let now = NOW;
@@ -136,7 +141,12 @@ function forgeWorld(
   const app = new OpenAPIHono();
   registerProjectForgeRoute(app, {
     getCodebase: async id => codebases[id] ?? null,
-    userId: async c => c.req.header('x-test-user'),
+    caller: async c => {
+      const user = c.req.header('x-test-user');
+      return user === UNIDENTIFIED
+        ? { error: c.json({ error: 'The caller could not be identified' }, 503) }
+        : { userId: user };
+    },
     readProjectForge: read,
   });
   const get = async (id: string, user?: string, query = '') => {
@@ -258,6 +268,18 @@ describe('GET /api/codebases/{id}/forge', () => {
     expect(body).toMatchObject({ overview: { status: 'failed', remedy: 'Set GH_TOKEN.' } });
   });
 
+  test('a missing credential names the token_env Archon is configured with, not the plugin default', async () => {
+    const configured = forgeWorld(
+      () => ({ kind: 'no_credential', message: 'credential environment ACME_TOKEN is not set' }),
+      {},
+      new Map([['github', 'ACME_TOKEN']])
+    );
+    const { body } = await configured.get('archon');
+    if (body.kind !== 'forge' || body.overview.status !== 'failed') throw new Error('no failure');
+    expect(body.overview.remedy).toContain('ACME_TOKEN');
+    expect(body.overview.remedy).not.toContain('GH_TOKEN');
+  });
+
   test('a plugin process failure never returns what the process printed', async () => {
     const { body } = await failing({
       kind: 'process_failed',
@@ -351,6 +373,12 @@ describe('GET /api/codebases/{id}/forge', () => {
     const later = await world.get('archon', 'ada');
     expect(world.overviews()).toHaveLength(2);
     expect(syncedAt(later.body)).toBe('2026-11-27T12:00:10.000Z');
+
+    // A refresh after the first has settled reads again rather than repeating it.
+    world.advance(10_000);
+    const again = await world.refresh('archon', 'ada');
+    expect(world.overviews()).toHaveLength(3);
+    expect(syncedAt(again.body)).toBe('2026-11-27T12:00:30.000Z');
   });
 
   test('refreshes asked for together cost the forge one read', async () => {
@@ -394,6 +422,13 @@ describe('GET /api/codebases/{id}/forge', () => {
     // The next ordinary read asks the forge, rather than answering the earlier success.
     expect((await world.get('archon')).body).toMatchObject({ overview: { status: 'failed' } });
     expect(world.overviews()).toHaveLength(3);
+  });
+
+  test('a caller who could not be identified is refused before any forge read or refresh', async () => {
+    const world = answering();
+    expect((await world.get('archon', UNIDENTIFIED)).status).toBe(503);
+    expect((await world.refresh('archon', UNIDENTIFIED)).status).toBe(503);
+    expect(world.discoveries()).toBe(0);
   });
 
   test('an unknown codebase is not found', async () => {

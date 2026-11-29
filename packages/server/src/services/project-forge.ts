@@ -4,7 +4,7 @@ import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import type { Codebase } from '@archon/core';
 import type { ForgeError, ForgeRequest } from '@archon/forge/operations';
 import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
-import { dispatchForge, type ForgeDispatchResult } from '@archon/forge/dispatch';
+import { dispatchForge, readRefusalRemedy, type ForgeDispatchResult } from '@archon/forge/dispatch';
 import { readForgeConfig, sourceForgePlugins } from '@archon/forge/host-plugins';
 import { forgePluginConfigSchema } from '@archon/forge/plugin-config';
 import type { ProjectForge } from '../routes/schemas/forge.schemas';
@@ -160,7 +160,9 @@ async function readProjectForge(
     const { kind } = overview.error;
     return failed(
       overview.error,
-      kind === 'unsupported_op' || kind === 'no_credential' ? metadata?.remedies?.[kind] : undefined
+      kind === 'unsupported_op' || kind === 'no_credential'
+        ? readRefusalRemedy(kind, forge.repo, discovery)
+        : undefined
     );
   }
   if (overview.result.op !== 'repo.overview')

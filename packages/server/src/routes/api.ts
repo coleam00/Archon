@@ -218,7 +218,12 @@ export function registerApiRoutes(
   registerCodebaseEnvironmentRoute(app);
   registerProjectForgeRoute(app, {
     getCodebase: codebaseDb.getCodebase,
-    userId: resolveWebUserId,
+    // The read uses the caller's own credential. Where every request must be identified, an
+    // identity that fails to resolve here refuses the read instead of using the shared one.
+    caller: async c =>
+      isApiGateEnabled()
+        ? requireWebUser(c, 'Authentication required')
+        : { userId: await resolveWebUserId(c) },
     readProjectForge: createProjectForgeReader({
       ...hostForgeAccess(),
       // The credential a run for this user on this project would get: the App installation

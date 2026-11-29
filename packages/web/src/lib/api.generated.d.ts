@@ -5213,6 +5213,15 @@ export interface paths {
             'application/json': components['schemas']['ProjectForge'];
           };
         };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Codebase not found */
         404: {
           headers: {
@@ -5224,6 +5233,15 @@ export interface paths {
         };
         /** @description Server error */
         500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be identified */
+        503: {
           headers: {
             [name: string]: unknown;
           };

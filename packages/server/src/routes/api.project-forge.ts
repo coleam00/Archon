@@ -23,8 +23,10 @@ const getProjectForgeRoute = createRoute({
       description:
         'The forge state. A project with no forge and a failed forge read are states of this resource, not errors.',
     },
+    401: jsonError('Authentication required'),
     404: jsonError('Codebase not found'),
     500: jsonError('Server error'),
+    503: jsonError('The caller could not be identified'),
   },
 });
 
@@ -32,18 +34,24 @@ export function registerProjectForgeRoute(
   app: OpenAPIHono,
   deps: {
     getCodebase: (id: string) => Promise<ProjectCodebase | null>;
-    userId: (c: Context) => Promise<string | undefined>;
+    /**
+     * Whose credential reads the forge: a user, no one on an install that does not require
+     * one, or the response refusing a request whose caller could not be identified.
+     */
+    caller: (c: Context) => Promise<{ userId?: string } | { error: Response }>;
     readProjectForge: ProjectForgeReader;
   }
 ): void {
   openApiRouteRegistrar(app)(getProjectForgeRoute, async c => {
     const id = c.req.param('id') ?? '';
+    const caller = await deps.caller(c);
+    if ('error' in caller) return caller.error;
     try {
       const codebase = await deps.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
       const { refresh } = getValidatedQuery(c, projectForgeQuerySchema);
       return c.json(
-        await deps.readProjectForge(codebase, await deps.userId(c), { refresh: refresh === 'true' })
+        await deps.readProjectForge(codebase, caller.userId, { refresh: refresh === 'true' })
       );
     } catch (error) {
       getLog().error({ err: error, codebaseId: id }, 'codebases.forge_read_failed');
