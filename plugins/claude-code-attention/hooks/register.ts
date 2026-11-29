@@ -15,6 +15,7 @@ import {
   isAnswerableItem,
   nextBackoffMs,
   parseStreamLine,
+  replayBufferedStreamLines,
   splitJsonLines,
   validateAnswerSubmission,
 } from './queue-state';
@@ -332,9 +333,7 @@ async function applySnapshotSafely($: ModApi): Promise<void> {
     // A `ready` during the read already installed the watch's open set; the older list must
     // not resurrect an item that `ready` removed.
     if (!applySnapshotIfCurrent(state, snapshot, epochAtReadStart)) return;
-    for (const line of buffer) {
-      applyStreamLine(state, line);
-    }
+    replayBufferedStreamLines(state, buffer);
   } finally {
     if (inFlightSnapshotStreamBuffer === buffer) {
       inFlightSnapshotStreamBuffer = null;

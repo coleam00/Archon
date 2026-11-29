@@ -378,6 +378,21 @@ export function splitJsonLines(
   return { lines, remainder };
 }
 
+/**
+ * Replay stream lines buffered while a list read was in flight. A watch that ended before
+ * `ready` dropped its staged open set, so its buffered snapshot lines must not install items
+ * the fresh list omitted.
+ */
+export function replayBufferedStreamLines(
+  state: QueueState,
+  lines: readonly AttentionStreamLine[]
+): void {
+  for (const line of lines) {
+    if (line.snapshot === true && state.pendingWatchSnapshot === null) continue;
+    applyStreamLine(state, line);
+  }
+}
+
 export function parseStreamLine(rawLine: string): AttentionStreamLine | null {
   try {
     const parsed = JSON.parse(rawLine) as AttentionStreamLine;

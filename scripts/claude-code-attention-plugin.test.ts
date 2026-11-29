@@ -32,6 +32,7 @@ import {
   nextBackoffMs,
   parseSnapshotJson,
   parseStreamLine,
+  replayBufferedStreamLines,
   splitJsonLines,
   validateAnswerChoice,
   validateAnswerSubmission,
@@ -39,13 +40,25 @@ import {
 import {
   type ModApi,
   type ModHookRegistrar,
+  type ModProcessChunk,
+  type ModProcessSpawnResult,
+  type ModProcessStream,
   type ModToolCallEvent,
   type ModUiRenderEvent,
   classifyProcessChunk,
   register,
 } from '../plugins/claude-code-attention/hooks/register.ts';
+import type {
+  HookStream as ModsHookStream,
+  ProcessSpawnChunk as ModsProcessSpawnChunk,
+  ProcessSpawnResult as ModsProcessSpawnResult,
+} from './fixtures/claude-code-mods';
 
 const PLUGIN_ROOT = join(import.meta.dir, '..', 'plugins', 'claude-code-attention');
+
+type AssertAssignable<From, To> = [From] extends [To] ? true : false;
+type AssertMutuallyAssignable<A, B> =
+  AssertAssignable<A, B> extends true ? AssertAssignable<B, A> : false;
 
 const PAUSED_RUN_ITEM = {
   kind: 'attention',
@@ -191,6 +204,20 @@ function projectStreamLine(line: EngineAttentionStreamLine): AttentionStreamLine
 void projectStreamLine;
 
 describe('claude-code-attention conformance with @archon/workflows', () => {
+  test('copied Claude Code mod process types match the pinned declaration fixture', () => {
+    // Compile-time only: a local declaration that stops matching
+    // scripts/fixtures/claude-code-mods.d.ts fails `tsc -b scripts/tsconfig.json`.
+    const conformance: [
+      AssertMutuallyAssignable<ModProcessChunk, ModsProcessSpawnChunk>,
+      AssertMutuallyAssignable<ModProcessSpawnResult, ModsProcessSpawnResult>,
+      AssertAssignable<
+        ModsHookStream<ModsProcessSpawnChunk | string, ModsProcessSpawnResult>,
+        ModProcessStream
+      >,
+    ] = [true, true, true];
+    expect(conformance).toEqual([true, true, true]);
+  });
+
   test('sample queue items and watch lines conform to engine Zod schemas', () => {
     expect(attentionQueueItemSchema.parse(PAUSED_RUN_ITEM)).toBeDefined();
     expect(attentionQueueItemSchema.parse(ASK_ITEM)).toBeDefined();
@@ -575,6 +602,28 @@ describe('claude-code-attention stream state & cursor tracking', () => {
       applySnapshotIfCurrent(steady, { ok: true, items: [PAUSED_RUN_ITEM] }, steady.watchEpoch)
     ).toBe(true);
     expect(steady.items.has(PAUSED_RUN_ITEM.ref)).toBe(true);
+  });
+
+  test('a list read that outlives a pre-ready watch cannot resurrect the watch snapshot items', () => {
+    const state = createQueueState();
+    beginWatchConnection(state);
+    const bufferedSnapshotLine: AttentionStreamLine = {
+      type: 'attention',
+      cursor: 'sql:40',
+      snapshot: true,
+      item: ASK_ITEM,
+    };
+    applyStreamLine(state, bufferedSnapshotLine);
+    // The watch ended before `ready`, so its staged set was dropped.
+    endWatchConnection(state);
+
+    // The list read that was in flight returns without A.
+    expect(
+      applySnapshotIfCurrent(state, { ok: true, items: [MESSAGE_ITEM] }, state.watchEpoch)
+    ).toBe(true);
+    replayBufferedStreamLines(state, [bufferedSnapshotLine]);
+    expect(state.items.has(ASK_ITEM.ref)).toBe(false);
+    expect(state.items.has(MESSAGE_ITEM.ref)).toBe(true);
   });
 
   test('fetchAttentionSnapshot and submitAttentionAnswer handle CLI runs', async () => {
