@@ -226,13 +226,15 @@ function RunClock({
 
 /**
  * The nodes a running run is in, and the models its running steps use: the first, and
- * how many others when parallel steps run on different ones.
+ * how many others when parallel steps run on different ones. One flex item, so the meta
+ * row wraps it whole: it stays on the row's line while 10rem remain there, and the node
+ * names truncate before the model leaves their line.
  */
 function CurrentStep({ run, isLive }: { run: Run; isLive: boolean }): ReactElement | null {
   if (run.status !== 'running' || run.activeNodes.length === 0) return null;
   const models = runningModels(run.progress?.steps ?? []);
   return (
-    <>
+    <span className="flex min-w-0 max-w-max flex-1 basis-40 items-baseline gap-x-1.5">
       <span className="min-w-0 truncate">
         <span className="text-text-tertiary">
           {activeNodesLabel(run.activeNodes.length, isLive)}
@@ -248,7 +250,7 @@ function CurrentStep({ run, isLive }: { run: Run; isLive: boolean }): ReactEleme
           {models.length > 1 ? ` +${(models.length - 1).toString()}` : ''}
         </span>
       ) : null}
-    </>
+    </span>
   );
 }
 

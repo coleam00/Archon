@@ -223,6 +223,19 @@ describe('ActiveRunCard', () => {
     expect(details).toContain('>test</li>');
   });
 
+  test('a step left to its provider default model shows the provider, compact and in the details', () => {
+    const run: Run = {
+      ...itemRun,
+      activeNodes: ['implement'],
+      progress: progressOf({
+        steps: [{ node_id: 'implement', state: 'running', provider: 'pi', tier: 'large' }],
+      }),
+    };
+
+    expect(visible(render(run))).toContain('implement· pi');
+    expect(visible(render(run, true))).toContain('implementpi ← large');
+  });
+
   test("a card leads with its item's title as recorded, and with the key when the item has none", () => {
     const title = '#3 Version history for jellies: list & restore';
     const titled = render({ ...itemRun, itemTitle: title });
