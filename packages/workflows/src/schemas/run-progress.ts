@@ -22,13 +22,16 @@ export type RunStepBinding = z.infer<typeof runStepBindingSchema>;
  * One top-level node of a run, as a run list shows its progress, with its recorded
  * binding. `started_at` is when the node's first attempt started; `duration_ms` sums every
  * attempt's recorded duration and is present only on a node that has ended, so a node
- * suspended at a gate has none.
+ * suspended at a gate has none. `command` is present when the node's latest execution
+ * recorded a `bash:` or `script:` node, and absent on any other step, including a pending
+ * one, a `workflow:` step waiting on its child run, and a gate or wait.
  */
 export const runStepSchema = z.object({
   node_id: z.string(),
   state: nodeStateSchema,
   started_at: z.string().datetime({ offset: true }).optional(),
   duration_ms: z.number().optional(),
+  command: z.literal(true).optional(),
   ...runStepBindingSchema.shape,
 });
 export type RunStep = z.infer<typeof runStepSchema>;

@@ -795,6 +795,7 @@ describe('run steps', () => {
       {
         node_id: 'discover',
         state: 'completed',
+        command: true,
         started_at: '2026-11-16T10:00:00Z',
         duration_ms: 1500,
       },
@@ -843,6 +844,7 @@ describe('run steps', () => {
     expect(steps.find(step => step.node_id === 'build')).toEqual({
       node_id: 'build',
       state: 'running',
+      command: true,
       started_at: '2026-11-16T12:00:00Z',
     });
   });
@@ -855,6 +857,7 @@ describe('run steps', () => {
     expect(steps.find(step => step.node_id === 'build')).toEqual({
       node_id: 'build',
       state: 'running',
+      command: true,
       started_at: '2026-11-16T10:00:00Z',
     });
   });
@@ -891,6 +894,22 @@ describe('run steps', () => {
         invocation('node_started', 'build', [], agent),
       ])
     ).toBe(false);
+  });
+
+  it('marks a step whose latest execution is a command, and no other', () => {
+    // `invocation` records an exec node unless told otherwise.
+    const { steps } = buildRunSteps(run, [
+      invocation('node_started', 'discover', []),
+      invocation('node_completed', 'discover', []),
+      invocation('node_started', 'build', [], agent),
+      invocation('node_started', 'report', [], { node: { id: 'report', kind: 'workflow' } }),
+    ]);
+    expect(steps.map(({ node_id, command }) => ({ node_id, command }))).toEqual([
+      { node_id: 'discover', command: true },
+      { node_id: 'build', command: undefined },
+      { node_id: 'report', command: undefined },
+      { node_id: 'untouched', command: undefined },
+    ]);
   });
 
   it('drops the timing of a step reset for a re-run', () => {

@@ -1074,7 +1074,7 @@ describe('GET /api/dashboard/runs', () => {
       expect(readable?.steps).toEqual([{ node_id: 'build', state: 'running' }]);
     });
 
-    test('serves each step the model binding its start recorded, and a command none', async () => {
+    test('serves each step the model binding its start recorded, and a command none but its mark', async () => {
       const running = {
         ...MOCK_RUNNING_RUN,
         metadata: { [RUN_GRAPH_METADATA_KEY]: { node_ids: ['test', 'implement', 'review'] } },
@@ -1135,7 +1135,13 @@ describe('GET /api/dashboard/runs', () => {
       const [progress] = await listProgress();
 
       expect(progress?.steps).toEqual([
-        { node_id: 'test', state: 'completed', started_at: startedAt, duration_ms: 10 },
+        {
+          node_id: 'test',
+          state: 'completed',
+          command: true,
+          started_at: startedAt,
+          duration_ms: 10,
+        },
         {
           node_id: 'implement',
           state: 'running',

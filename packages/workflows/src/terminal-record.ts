@@ -319,10 +319,12 @@ export function buildRunSteps(
     if (state === 'pending') return { node_id, state };
     const timing = timings.get(node_id);
     const durationMs = state === 'running' ? undefined : invocationDurationMs(timing);
+    const execution = executions.get(node_id);
     return {
       node_id,
       state,
-      ...executions.get(node_id)?.binding,
+      ...(execution?.kind === 'exec' ? { command: true as const } : {}),
+      ...execution?.binding,
       ...(timing ? { started_at: timing.startedAt } : {}),
       ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
     };

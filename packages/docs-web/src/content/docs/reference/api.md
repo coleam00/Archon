@@ -583,7 +583,8 @@ state, once it has started its start time, and its duration once it has ended. A
 also carries the `provider`, `model`, `tier` and `effort` its latest start recorded, each only
 when recorded: the configuration the run resolved then, not the current one. A `bash:`,
 `script:` or `workflow:` step runs no model and carries none, and an agent step left to its
-provider's default model carries no `model`. `model` is the requested model, not the id the
+provider's default model carries no `model`. A started `bash:` or `script:` step carries
+`command: true`; no other step does. `model` is the requested model, not the id the
 provider reports back. `progress.last_observed_at` is the later of the run's heartbeat
 (`last_activity_at`) and the time of its newest event. Some work records neither while it
 runs: a `bash:` or `script:` node, and a `workflow:` node waiting on its child run.

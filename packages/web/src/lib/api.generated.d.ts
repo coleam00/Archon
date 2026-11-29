@@ -7973,6 +7973,8 @@ export interface components {
         /** Format: date-time */
         started_at?: string;
         duration_ms?: number;
+        /** @enum {boolean} */
+        command?: true;
         provider?: string;
         model?: string;
         /** @enum {string} */
