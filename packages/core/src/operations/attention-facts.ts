@@ -79,8 +79,14 @@ function parsePositiveInt(value: unknown): number | null {
 /** A PR URL is read only when its host is the operator's configured GitHub host. */
 function isTrustedHost(hostname: string, trustedHost: string): boolean {
   const host = hostname.toLowerCase();
-  if (host === trustedHost) return true;
-  return trustedHost === 'github.com' && (host === 'www.github.com' || host === 'api.github.com');
+  const trusted = trustedHost.toLowerCase();
+  if (host === trusted) return true;
+  const trustedName = trusted.split(':')[0] ?? trusted;
+  const hostName = host.split(':')[0] ?? host;
+  if (hostName === trustedName) return true;
+  return (
+    trustedName === 'github.com' && (hostName === 'www.github.com' || hostName === 'api.github.com')
+  );
 }
 
 function parsePrUrl(

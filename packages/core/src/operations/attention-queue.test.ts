@@ -265,7 +265,10 @@ describe('attentionQueueSource and readCurrentFacts', () => {
         }),
     });
     const readCurrentFacts = createCurrentFactsReader(store, {
-      env: { GITHUB_URL: 'https://github.example.com', GITHUB_TOKEN: 'gh_test_token' },
+      env: {
+        GITHUB_URL: 'https://github.example.com:8443',
+        GITHUB_TOKEN: 'gh_test_token',
+      },
       createOctokit,
     });
 
@@ -273,7 +276,7 @@ describe('attentionQueueSource and readCurrentFacts', () => {
     expect(facts).toEqual({ pr_state: 'open' });
     expect(createOctokit).toHaveBeenCalledWith({
       auth: 'gh_test_token',
-      baseUrl: 'https://github.example.com/api/v3',
+      baseUrl: 'https://github.example.com:8443/api/v3',
     });
   });
 
