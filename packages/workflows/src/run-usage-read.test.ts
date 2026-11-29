@@ -615,6 +615,27 @@ describe('item usage', () => {
     expect(usage.aggregate.coverage.inputTokens.state).toBe('unknown');
   });
 
+  it('treats an invalid token axis as unusable for the item sum while keeping the run input', async () => {
+    const single = run('one', { total_cost_usd: 0.25, total_tokens_in: 4, total_tokens_out: -1 });
+    const fixture = source([single], [agentEvent('one')]);
+    const usage = await readItemUsage(fixture.store, [single], []);
+    expect(usage.reports[0].totals).toEqual({
+      usd: 0.25,
+      inputTokens: 4,
+      outputTokens: null,
+    });
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: null, outputTokens: null });
+  });
+
+  it('reports an admitted run that never started as not applicable, not unknown spend', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const fixture = source([pending], []);
+    const usage = await readItemUsage(fixture.store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('not_applicable');
+    expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.usd.state).toBe('not_applicable');
+  });
+
   it("does not add a child run's usage to the item total twice", async () => {
     const parent = run('parent', {
       total_cost_usd: 0.25,

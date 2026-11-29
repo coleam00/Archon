@@ -541,7 +541,7 @@ export function printRunDetail(
   printRefusedStart(run);
   printReason(terminalRecord);
   console.log(`  Age:    ${formatAge(run.started_at)}`);
-  for (const line of formatRunUsage(run.metadata, detail.usage)) console.log(line);
+  for (const line of formatRunUsage(run.metadata, detail.usage, run.id)) console.log(line);
   printRunThroughput(detail.throughput);
   printRunPauseLines(run);
   // Only a failed run's stop reason describes how it ended. A run can leave 'failed'

@@ -507,22 +507,20 @@ function wrapperPartial(
 ): UsageNodeIdentity[] {
   if (metric !== 'usd') return partial;
   const next = [...partial];
+  const seen = new Set(next.map(nodeIdentityKey));
   for (const contribution of allContributions(fold.usageContributions)) {
     if (contribution.costPartial !== true || contribution.evidence === undefined) continue;
     const node = identity(runId, contribution.evidence);
-    if (next.some(item => sameNode(item, node))) continue;
+    const key = nodeIdentityKey(node);
+    if (seen.has(key)) continue;
+    seen.add(key);
     next.push(node);
   }
   return next;
 }
 
-function sameNode(left: UsageNodeIdentity, right: UsageNodeIdentity): boolean {
-  return (
-    left.runId === right.runId &&
-    left.path === right.path &&
-    left.invocationId === right.invocationId &&
-    left.attemptId === right.attemptId
-  );
+function nodeIdentityKey(node: UsageNodeIdentity): string {
+  return JSON.stringify([node.runId, node.path, node.invocationId, node.attemptId]);
 }
 
 function buildMetricEvidence(
@@ -794,6 +792,20 @@ export function unknownRunUsageReport(
   return toRunUsageReport(unknownRunUsageEvidence(run, reason));
 }
 
+/** A run whose start has not executed: no AI node ran, so no metric applies yet. */
+export function notStartedUsageReport(): RunUsageReport {
+  const metric = (): MetricCoverage => ({
+    state: 'not_applicable',
+    recordedNodes: 0,
+    expectedNodes: 0,
+    gaps: [],
+  });
+  return {
+    totals: { usd: null, inputTokens: null, outputTokens: null },
+    coverage: { usd: metric(), inputTokens: metric(), outputTokens: metric() },
+  };
+}
+
 /**
  * A run's report as an item lists it. The item shows several runs, so a gap the run's own
  * report leaves unqualified names this run. Totals are the run row's; children were folded
@@ -834,8 +846,13 @@ function aggregateMetric(
       ? members.reduce((sum, member) => sum + (member.expectedNodes ?? 0), 0)
       : null;
   const recordedNodes = members.reduce((sum, member) => sum + member.recordedNodes, 0);
+  // A run with unknown coverage recorded a figure but certified no contributor.
+  const certifiedNodes = members.reduce(
+    (sum, member) => sum + (member.state === 'unknown' ? 0 : member.recordedNodes),
+    0
+  );
   return {
-    state: coverageState(total, expectedNodes, recordedNodes, gaps.length, 0, 0),
+    state: coverageState(total, expectedNodes, certifiedNodes, gaps.length, 0, 0),
     recordedNodes,
     expectedNodes,
     gaps,

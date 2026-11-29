@@ -51,8 +51,11 @@ function nodeCountText(coverage: MetricCoverage): string {
   } AI nodes`;
 }
 
-/** One line per node that is a gap, naming every metric it is a gap for. */
-function nodeGapLines(coverage: UsageCoverage): string[] {
+/**
+ * One line per node that is a gap, naming every metric it is a gap for. A gap is a child's
+ * only when its run is not one of the runs the report covers.
+ */
+function nodeGapLines(coverage: UsageCoverage, ownRunIds?: ReadonlySet<string>): string[] {
   const groups = new Map<
     string,
     { path: string; child: boolean; metrics: string[]; reason: UsageGapReason }
@@ -64,7 +67,7 @@ function nodeGapLines(coverage: UsageCoverage): string[] {
       const key = JSON.stringify([gap.runId ?? '', gap.path, gap.reason]);
       const group = groups.get(key) ?? {
         path: gap.path,
-        child: gap.runId !== undefined,
+        child: gap.runId !== undefined && !(ownRunIds?.has(gap.runId) ?? false),
         metrics: [],
         reason: gap.reason,
       };
@@ -106,7 +109,10 @@ function runGapLines(coverage: UsageCoverage): string[] {
  * Otherwise each metric carries its state and counts, and one short line follows per gap.
  * No run, invocation or attempt id appears: the JSON report has them where they exist.
  */
-export function formatUsageReport(report: RunUsageReport): string[] {
+export function formatUsageReport(
+  report: RunUsageReport,
+  ownRunIds?: ReadonlySet<string>
+): string[] {
   const coverage = report.coverage;
   const applicable = USAGE_METRICS.filter(metric => coverage[metric].state !== 'not_applicable');
   if (applicable.length === 0) return [];
@@ -124,5 +130,9 @@ export function formatUsageReport(report: RunUsageReport): string[] {
     if (state === 'not_applicable') return `${amounts[index]} (no AI nodes)`;
     return `${amounts[index]} (${state}; ${nodeCountText(coverage[metric])} recorded)`;
   });
-  return [`  Usage: ${parts.join(', ')}.`, ...nodeGapLines(coverage), ...runGapLines(coverage)];
+  return [
+    `  Usage: ${parts.join(', ')}.`,
+    ...nodeGapLines(coverage, ownRunIds),
+    ...runGapLines(coverage),
+  ];
 }

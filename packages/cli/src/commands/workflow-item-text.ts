@@ -127,7 +127,7 @@ function runLines(run: ItemRun): string[] {
   const ended = run.completedAt === null ? '' : ` → ${minute(run.completedAt)}`;
   const lines = [
     `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${causeText(run.cause)}`,
-    ...formatUsageReport({ totals: run.spend, coverage: run.spend.coverage }),
+    ...formatUsageReport({ totals: run.spend, coverage: run.spend.coverage }, new Set([run.id])),
   ];
   // A result can hold at a commit without being readable (a truncated untyped result).
   const holds = run.resultCommit ? `holds at ${run.resultCommit.slice(0, 12)}` : null;
@@ -392,7 +392,10 @@ export function itemReadLines(read: ItemRead, served: ReadonlySet<string>): stri
   const lines = [
     `Item ${read.item.key} (${read.item.projectKey})${title}`,
     ...itemFactLines(read),
-    ...formatUsageReport({ totals: read.spend, coverage: read.spend.coverage }),
+    ...formatUsageReport(
+      { totals: read.spend, coverage: read.spend.coverage },
+      new Set(read.runs.map(run => run.id))
+    ),
   ];
   lines.push('', 'Runs:');
   if (read.runs.length === 0) lines.push('  none');
