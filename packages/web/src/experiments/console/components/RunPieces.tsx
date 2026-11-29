@@ -55,9 +55,20 @@ function leadingReferenceEnd(title: string): number {
 }
 
 /**
- * What the run works on: its item's title as recorded, else the item's key, else the run's
- * input when it is on no item. One line, truncated, with the whole text as its tooltip. A
- * title and a key are shown as recorded; neither is parsed, and no forge is read.
+ * What the run works on, and where that came from: its item's title as recorded, else the
+ * item's key, else the run's input when it is on no item; null when it has none of them. The
+ * one place that makes this choice: the item line shows it, and the facts list the input
+ * only when the item line shows something else.
+ */
+function runHeadline(run: Run): { source: 'title' | 'key' | 'input'; text: string } | null {
+  if (hasValue(run.itemTitle)) return { source: 'title', text: run.itemTitle };
+  if (hasValue(run.itemKey)) return { source: 'key', text: run.itemKey };
+  return run.userMessage !== '' ? { source: 'input', text: run.userMessage } : null;
+}
+
+/**
+ * The run's headline (`runHeadline`) on one line, truncated, with the whole text as its
+ * tooltip. A title and a key are shown as recorded; neither is parsed, and no forge is read.
  */
 export function RunItemLine({
   run,
@@ -66,32 +77,21 @@ export function RunItemLine({
   run: Run;
   className: string;
 }): ReactElement | null {
-  const line = `block min-w-0 truncate ${className}`;
-  if (hasValue(run.itemTitle)) {
-    const referenceEnd = leadingReferenceEnd(run.itemTitle);
-    return (
-      <span className={line} title={run.itemTitle}>
-        {referenceEnd > 0 ? (
-          <span className="font-normal text-text-tertiary">
-            {run.itemTitle.slice(0, referenceEnd)}
-          </span>
-        ) : null}
-        {run.itemTitle.slice(referenceEnd)}
-      </span>
-    );
-  }
-  if (hasValue(run.itemKey)) {
-    return (
-      <span className={`${line} font-mono font-medium`} title={run.itemKey}>
-        {run.itemKey}
-      </span>
-    );
-  }
-  return run.userMessage !== '' ? (
-    <span className={line} title={run.userMessage}>
-      {run.userMessage}
+  const headline = runHeadline(run);
+  if (headline === null) return null;
+  const { source, text } = headline;
+  const referenceEnd = source === 'title' ? leadingReferenceEnd(text) : 0;
+  return (
+    <span
+      className={`block min-w-0 truncate ${className}${source === 'key' ? ' font-mono font-medium' : ''}`}
+      title={text}
+    >
+      {referenceEnd > 0 ? (
+        <span className="font-normal text-text-tertiary">{text.slice(0, referenceEnd)}</span>
+      ) : null}
+      {text.slice(referenceEnd)}
     </span>
-  ) : null;
+  );
 }
 
 const Strong = ({ children }: { children: ReactNode }): ReactElement => (
@@ -451,7 +451,8 @@ export function runFacts(run: Run): Partial<Record<RunFactKey, ReactNode>> {
     );
   }
   if (run.origin !== 'unknown') facts.origin = <OriginBadge origin={run.origin} />;
-  if ((hasValue(run.itemTitle) || hasValue(run.itemKey)) && run.userMessage !== '') {
+  const headline = runHeadline(run);
+  if (headline !== null && headline.source !== 'input' && run.userMessage !== '') {
     facts.input = run.userMessage;
   }
   return facts;
