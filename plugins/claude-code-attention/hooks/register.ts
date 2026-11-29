@@ -34,7 +34,6 @@ interface PendingConfirmation {
 
 import { watchExitDiagnostic } from './process-types';
 import type {
-  ModProcessChunk,
   ModProcessRunResult,
   ModProcessSpawnRequest,
   ModProcessSpawnResult,

@@ -462,7 +462,7 @@ export function applyStreamLine(
   }
   advancePendingCursor(state, line.cursor);
   if (line.type === 'attention' && line.item && typeof line.item.ref === 'string')
-    return applyAttentionLine(state, line);
+    return applyAttentionLine(state, { item: line.item, snapshot: line.snapshot });
   if ((line.type === 'resolved' || line.type === 'unmatched') && typeof line.ref === 'string')
     return removeStreamItem(state, line.ref);
   return { cursorInvalid: false, changed: false };
@@ -470,9 +470,8 @@ export function applyStreamLine(
 
 function applyAttentionLine(
   state: QueueState,
-  line: Extract<AttentionStreamLine, { type: 'attention' }>
+  line: { item: AttentionQueueItem; snapshot?: boolean }
 ): { cursorInvalid: boolean; changed: boolean } {
-  if (line.item === undefined) return { cursorInvalid: false, changed: false };
   if (line.snapshot === true && state.pendingWatchSnapshot !== null) {
     state.pendingWatchSnapshot.set(line.item.ref, line.item);
     return { cursorInvalid: false, changed: false };
