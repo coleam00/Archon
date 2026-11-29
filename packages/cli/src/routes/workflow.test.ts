@@ -190,3 +190,17 @@ test('answer --ref refuses a revision that is not a positive integer', async () 
     errorSpy.mockRestore();
   }
 });
+
+test('answer --revision without --ref is refused before dispatch', async () => {
+  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const { context, commands } = route(['answer'], {
+      revision: '3',
+      recommended: true,
+    });
+    expect(await runWorkflowAnswer(context)).toBe(1);
+    expect(commands.workflowAnswerBatchCommand).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
