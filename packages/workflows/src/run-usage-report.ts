@@ -496,6 +496,9 @@ function childMetricCoverage(
   }
   for (const path of fold.unattributedChildUsagePaths)
     result.limitations.push({ runId: fold.runId, path, reason: 'scope_unattributed' });
+  for (const [path, metrics] of fold.unreconciledChildUsagePaths)
+    if (metrics.has(metric))
+      result.limitations.push({ runId: fold.runId, path, reason: 'scope_unattributed' });
   return result;
 }
 
