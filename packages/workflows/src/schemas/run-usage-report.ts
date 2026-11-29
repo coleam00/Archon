@@ -4,8 +4,8 @@ import {
   nodeInvocationSchema,
   unavailableMeasurementSchema,
 } from './node-execution';
-import { serializedNodeDataSchema } from '../node-record-serialization';
 
+/** Which run and node a usage record is about. Internal to the report builder. */
 export const usageNodeIdentitySchema = z.object({
   runId: z.string(),
   path: z.string(),
@@ -17,6 +17,7 @@ export const usageNodeIdentitySchema = z.object({
 });
 export type UsageNodeIdentity = z.infer<typeof usageNodeIdentitySchema>;
 
+/** What the report builder found about evidence it could not use. */
 export const usageLimitationReasonSchema = z.enum([
   'history_unavailable',
   'history_absent',
@@ -32,61 +33,77 @@ export const usageLimitationReasonSchema = z.enum([
   'child_usage_mismatch',
   'child_cycle',
 ]);
-export const usageLimitationSchema = z.object({
-  runId: z.string(),
-  path: z.string().optional(),
-  reason: usageLimitationReasonSchema,
-});
-export type UsageLimitation = z.infer<typeof usageLimitationSchema>;
+export type UsageLimitationReason = z.infer<typeof usageLimitationReasonSchema>;
 
-export const usageGapSchema = z.discriminatedUnion('source', [
-  usageNodeIdentitySchema.extend({
-    source: z.literal('node'),
-    reason: unavailableMeasurementSchema.shape.reason,
-  }),
-  usageNodeIdentitySchema.extend({
-    source: z.literal('coverage'),
-    reason: usageLimitationReasonSchema,
-  }),
+/** One finding of the report builder: a run, optionally a node in it, and what is wrong. */
+export interface UsageLimitation {
+  runId: string;
+  path?: string;
+  reason: UsageLimitationReason;
+}
+export type UnavailableMeasurementReason = z.infer<
+  typeof unavailableMeasurementSchema.shape.reason
+>;
+
+/**
+ * Why a node, a run or a child run has no usable figure for a metric: what the node itself
+ * recorded about its measurement, or what the report found about the evidence.
+ */
+export const usageGapReasonSchema = z.enum([
+  ...unavailableMeasurementSchema.shape.reason.options,
+  ...usageLimitationReasonSchema.options,
+  'partial_measurement',
 ]);
+export type UsageGapReason = z.infer<typeof usageGapReasonSchema>;
+
+/**
+ * One gap. A node gap names its node and one reason it has no usable figure; a node with
+ * two reasons has two gaps. A run-level gap has no path. `runId` is present only for a gap
+ * in a child run: the report's own run is known to the reader.
+ */
+export const usageGapSchema = z.object({
+  path: z.string().optional(),
+  reason: usageGapReasonSchema,
+  runId: z.string().optional(),
+});
+export type UsageGap = z.infer<typeof usageGapSchema>;
+
+/**
+ * Coverage of one metric. `expectedNodes` is how many executed AI nodes should have recorded
+ * the metric, null when the evidence cannot establish that count; `recordedNodes` is how many
+ * of them did. Nodes that recorded are not listed: only gaps are.
+ */
 export const metricCoverageSchema = z.object({
   state: z.enum(['complete', 'partial', 'unknown', 'not_applicable']),
-  aiNodes: z.number().int().nonnegative().nullable(),
-  observedAiNodes: z.number().int().nonnegative(),
-  contributedAiNodes: z.number().int().nonnegative(),
-  contributors: z.array(usageNodeIdentitySchema),
-  recordedNodes: z.array(usageNodeIdentitySchema),
+  recordedNodes: z.number().int().nonnegative(),
+  expectedNodes: z.number().int().nonnegative().nullable(),
   gaps: z.array(usageGapSchema),
-  partial: z.array(usageNodeIdentitySchema.extend({ partial: z.literal(true) })),
-  limitations: z.array(usageLimitationSchema),
 });
 export type MetricCoverage = z.infer<typeof metricCoverageSchema>;
 
-export const usageCoverageSchema = z.object({
-  usd: metricCoverageSchema,
-  inputTokens: metricCoverageSchema,
-  outputTokens: metricCoverageSchema,
-  excluded: z.array(
-    usageNodeIdentitySchema.extend({
-      reason: z.enum(['skipped', 'replayed', 'not_applicable']),
-      lifecycleReason: serializedNodeDataSchema.shape.reason,
-      tokensReason: unavailableMeasurementSchema.shape.reason.optional(),
-      costReason: unavailableMeasurementSchema.shape.reason.optional(),
-    })
-  ),
-});
-export type UsageCoverage = z.infer<typeof usageCoverageSchema>;
 export const usageTotalsSchema = z.object({
-  usd: z.number().nullable(),
-  inputTokens: z.number().nullable(),
-  outputTokens: z.number().nullable(),
+  usd: z.number().nonnegative().nullable(),
+  inputTokens: z.number().int().nonnegative().nullable(),
+  outputTokens: z.number().int().nonnegative().nullable(),
 });
 export type UsageTotals = z.infer<typeof usageTotalsSchema>;
 export type UsageMetric = keyof UsageTotals;
 export const USAGE_METRICS = usageTotalsSchema.keyof().options;
+// Keyed by the totals schema, so coverage cannot gain or lose a metric the totals lack.
+// Enumerated rather than a record: a script's declaration names these keys, and a record
+// states them only as `propertyNames`, which is not an object type.
+const coverageShape: Record<UsageMetric, typeof metricCoverageSchema> = {
+  usd: metricCoverageSchema,
+  inputTokens: metricCoverageSchema,
+  outputTokens: metricCoverageSchema,
+};
+export const usageCoverageSchema = z.object(coverageShape);
+export type UsageCoverage = z.infer<typeof usageCoverageSchema>;
 export const runUsageReportSchema = z.object({
   totals: usageTotalsSchema,
   coverage: usageCoverageSchema,
 });
 export type RunUsageReport = z.infer<typeof runUsageReportSchema>;
+
+/** What a run or an item spent, beside what each figure's coverage can claim. */
 export const recordedSpendSchema = usageTotalsSchema.extend({ coverage: usageCoverageSchema });

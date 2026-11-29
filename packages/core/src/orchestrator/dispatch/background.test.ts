@@ -749,7 +749,7 @@ describe('dispatchBackgroundWorkflow', () => {
   });
 
   test.each([false, true])(
-    'settled background result cards preserve the summary and measured coverage, partial=%s',
+    'settled background result cards keep the summary and state their usage coverage, partial=%s',
     async partial => {
       const recorded = makeRun({
         id: 'run-1',
@@ -795,10 +795,8 @@ describe('dispatchBackgroundWorkflow', () => {
         call => call[2]?.category === 'workflow_result'
       );
       expect(card?.[1]).toContain('Authored summary');
-      expect(card?.[1]).toContain('2/2 AI nodes');
-      expect(card?.[1]).not.toContain('completeness unknown');
-      if (partial) expect(card?.[1]).toContain('node unsupported');
-      else expect(card?.[1]).toContain('all executed AI nodes recorded this metric');
+      if (partial) expect(card?.[1]).toContain('review: cost not recorded (unsupported)');
+      else expect(card?.[1]).toContain('recorded by all 2/2 AI nodes');
       expect(card?.[2]?.workflowResult).toEqual({
         workflowName: 'bg-workflow',
         runId: recorded.id,
@@ -827,12 +825,20 @@ describe('dispatchBackgroundWorkflow', () => {
       expect(cards).toHaveLength(1);
       expect(cards[0]?.[1]).toContain('Authored summary');
       expect(cards[0]?.[1]).toContain('Usage: unavailable (persisted run unavailable)');
-      expect(cards[0]?.[1]).not.toContain('Workflow **bg-workflow** failed');
       expect(cards[0]?.[2]?.workflowResult).toEqual({
         workflowName: 'bg-workflow',
         runId: 'run-1',
       });
       expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+      expect(
+        mockLogger.warn.mock.calls.some(
+          ([fields]) =>
+            typeof fields === 'object' &&
+            fields !== null &&
+            'runId' in fields &&
+            fields.runId === 'run-1'
+        )
+      ).toBe(true);
       if (failure === 'rejected')
         expect(
           mockLogger.warn.mock.calls.some(

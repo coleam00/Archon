@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'bun:test';
+// @archon-test-isolated
+import { describe, expect, it, spyOn } from 'bun:test';
+import * as paths from '@archon/paths';
 import {
+  readItemUsage,
   readRunUsageReport,
   readRunUsageReports,
   USAGE_REPORT_EVENT_TYPES,
@@ -10,6 +13,20 @@ import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-rec
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { USAGE_METRICS } from './schemas/run-usage-report';
+
+/**
+ * Every warning the reader logs. The reader caches its logger on first use, so this file runs in
+ * its own process (`@archon-test-isolated`): a shared process would either hand the reader the
+ * real logger first or leak this `createLogger` spy into other tests.
+ */
+const loggedWarnings: Record<string, unknown>[] = [];
+{
+  const logger = paths.createLogger('test');
+  spyOn(paths, 'createLogger').mockReturnValue(logger);
+  spyOn(logger, 'warn').mockImplementation((...args: Parameters<typeof logger.warn>) => {
+    loggedWarnings.push(args[0] as Record<string, unknown>);
+  });
+}
 
 function run(
   id: string,
@@ -45,7 +62,13 @@ function run(
   };
 }
 
-function agentEvent(runId: string): WorkflowEventRow {
+function agentEvent(
+  runId: string,
+  usage: { costUsd: number; tokens: { input: number; output: number } } = {
+    costUsd: 0.25,
+    tokens: { input: 4, output: 2 },
+  }
+): WorkflowEventRow {
   const started = startNodeExecution({
     runId,
     path: 'build',
@@ -58,7 +81,7 @@ function agentEvent(runId: string): WorkflowEventRow {
     finishNodeExecution(
       started,
       { status: 'completed' },
-      { costUsd: 0.25, tokens: { input: 4, output: 2 }, output: { text: 'PRIVATE_OUTPUT' } }
+      { ...usage, output: { text: 'PRIVATE_OUTPUT' } }
     )
   );
   return {
@@ -148,13 +171,10 @@ describe('strict usage history reads', () => {
       expect(report?.totals.usd).toBe(0.25);
       expect(report?.coverage.usd).toMatchObject({
         state: 'unknown',
-        aiNodes: null,
-        contributedAiNodes: 0,
+        recordedNodes: 0,
+        expectedNodes: null,
       });
-      expect(report?.coverage.usd.limitations).toContainEqual({
-        runId: root.id,
-        reason: 'history_unavailable',
-      });
+      expect(report?.coverage.usd.gaps).toContainEqual({ reason: 'history_unavailable' });
     }
   });
 
@@ -167,8 +187,7 @@ describe('strict usage history reads', () => {
     };
     const reports = await readRunUsageReports(fixture.store, roots);
     expect(reports.get('good')?.coverage.usd.state).toBe('complete');
-    expect(reports.get('bad')?.coverage.usd.limitations).toContainEqual({
-      runId: 'bad',
+    expect(reports.get('bad')?.coverage.usd.gaps).toContainEqual({
       reason: 'history_unavailable',
     });
   });
@@ -187,27 +206,64 @@ describe('strict usage history reads', () => {
       fixture.store,
       run('parent', { total_cost_usd: 0.5, total_tokens_in: 8, total_tokens_out: 4 })
     );
-    expect(report.coverage.usd.contributors).toContainEqual(
-      expect.objectContaining({ runId: 'good', path: 'build' })
-    );
-    expect(report.coverage.usd.limitations).toContainEqual({
+    expect(report.coverage.usd).toMatchObject({ recordedNodes: 1, expectedNodes: null });
+    expect(report.coverage.usd.gaps).toContainEqual({
       runId: 'bad',
       reason: 'history_unavailable',
     });
   });
 
-  it('degrades only the run carrying malformed typed metadata', async () => {
+  it('degrades only the run carrying malformed typed metadata, and logs why', async () => {
     const roots = [run('bad'), run('good')];
     const malformed = agentEvent('bad');
     malformed.data = { ...malformed.data, invocation: { invalid: true } };
     const fixture = source(roots, [malformed, agentEvent('good')]);
+    const before = loggedWarnings.length;
     const reports = await readRunUsageReports(fixture.store, roots);
-    expect(reports.get('bad')?.coverage.usd.limitations).toContainEqual({
-      runId: 'bad',
+    expect(reports.get('bad')?.coverage.usd.gaps).toContainEqual({
       path: 'build',
       reason: 'record_unreadable',
     });
     expect(reports.get('good')?.coverage.usd.state).toBe('complete');
+    // A validation error names the field that failed and never its value, so it is logged whole.
+    const warnings = loggedWarnings.slice(before);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ path: 'build', err: { name: 'ZodError' } });
+  });
+
+  it('keeps the text a store read error quotes out of its warnings', async () => {
+    const fixture = source([run('one'), run('two')], []);
+    fixture.store.listEventsForRuns = async () => {
+      throw new Error(
+        'Failed to list events for runs: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
+      );
+    };
+    const before = loggedWarnings.length;
+    const reports = await readRunUsageReports(fixture.store, [run('one'), run('two')]);
+    expect(reports.get('one')?.coverage.usd.gaps).toContainEqual({
+      reason: 'history_unavailable',
+    });
+    const warnings = loggedWarnings.slice(before);
+    expect(warnings).toHaveLength(3);
+    for (const warning of warnings) {
+      expect(warning).not.toHaveProperty('err');
+      expect(warning).toMatchObject({ errorName: 'Error' });
+    }
+    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_ROW');
+  });
+
+  it('keeps the text a child row error quotes out of its warnings', async () => {
+    const fixture = source([], [parentEvent(['child'])]);
+    fixture.store.getWorkflowRunsByIds = async () => {
+      throw new Error(
+        'Failed to get workflow runs by id: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
+      );
+    };
+    const before = loggedWarnings.length;
+    await readRunUsageReport(fixture.store, run('parent'));
+    const warnings = loggedWarnings.slice(before);
+    expect(warnings.map(warning => warning.err)).toEqual([undefined, undefined]);
+    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_ROW');
   });
 
   it('strict malformed JSON remains unavailable instead of an empty certified population', async () => {
@@ -218,10 +274,7 @@ describe('strict usage history reads', () => {
     };
     const report = await readRunUsageReport(fixture.store, run('bad'));
     expect(report.coverage.usd.state).toBe('unknown');
-    expect(report.coverage.usd.limitations).toContainEqual({
-      runId: 'bad',
-      reason: 'history_unavailable',
-    });
+    expect(report.coverage.usd.gaps).toContainEqual({ reason: 'history_unavailable' });
   });
 
   it.each([null, ''])('names a node usage row whose path is %s', async stepName => {
@@ -229,8 +282,7 @@ describe('strict usage history reads', () => {
     missing.step_name = stepName;
     const fixture = source([run('bad'), run('good')], [missing, agentEvent('good')]);
     const reports = await readRunUsageReports(fixture.store, [run('bad'), run('good')]);
-    expect(reports.get('bad')?.coverage.usd.limitations).toContainEqual({
-      runId: 'bad',
+    expect(reports.get('bad')?.coverage.usd.gaps).toContainEqual({
       reason: 'record_unreadable',
     });
     expect(reports.get('bad')?.coverage.usd.state).not.toBe('complete');
@@ -267,11 +319,9 @@ describe('strict usage history reads', () => {
     };
     const fixture = source([run('bad')], [missing, completed]);
     const report = await readRunUsageReport(fixture.store, run('bad'));
-    expect(
-      report.coverage.usd.limitations.filter(
-        limitation => limitation.reason === 'record_unreadable'
-      )
-    ).toEqual([{ runId: 'bad', reason: 'record_unreadable' }]);
+    expect(report.coverage.usd.gaps.filter(gap => gap.reason === 'record_unreadable')).toEqual([
+      { reason: 'record_unreadable' },
+    ]);
   });
 
   it('expands matching child baselines using qualified nodes without adding child totals', async () => {
@@ -279,14 +329,11 @@ describe('strict usage history reads', () => {
     const report = await readRunUsageReport(fixture.store, run('parent'));
     expect(report.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
     for (const metric of USAGE_METRICS) {
-      expect(report.coverage[metric]).toMatchObject({
+      expect(report.coverage[metric]).toEqual({
         state: 'complete',
-        aiNodes: 1,
-        contributedAiNodes: 1,
-      });
-      expect(report.coverage[metric].contributors[0]).toMatchObject({
-        runId: 'child',
-        path: 'build',
+        recordedNodes: 1,
+        expectedNodes: 1,
+        gaps: [],
       });
     }
     expect(fixture.childBatches).toEqual([['child']]);
@@ -302,8 +349,8 @@ describe('strict usage history reads', () => {
     );
     expect(report.coverage.usd).toMatchObject({
       state: 'complete',
-      aiNodes: 2,
-      contributedAiNodes: 2,
+      recordedNodes: 2,
+      expectedNodes: 2,
     });
     expect(fixture.childBatches).toEqual([['one', 'two']]);
   });
@@ -315,8 +362,7 @@ describe('strict usage history reads', () => {
     expect(report.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
     for (const metric of USAGE_METRICS) {
       expect(report.coverage[metric].state).not.toBe('complete');
-      expect(report.coverage[metric].contributedAiNodes).toBe(0);
-      expect(report.coverage[metric].limitations).toContainEqual({
+      expect(report.coverage[metric].gaps).toContainEqual({
         runId: 'child',
         path: 'children',
         reason: 'child_usage_mismatch',
@@ -336,11 +382,10 @@ describe('strict usage history reads', () => {
     expect(report.totals.usd).toBe(0.5);
     expect(report.coverage.usd).toMatchObject({
       state: 'partial',
-      aiNodes: null,
-      observedAiNodes: 1,
-      contributedAiNodes: 1,
+      recordedNodes: 1,
+      expectedNodes: null,
     });
-    expect(report.coverage.usd.limitations).toContainEqual({
+    expect(report.coverage.usd.gaps).toContainEqual({
       runId: 'old',
       path: 'children',
       reason: 'child_unavailable',
@@ -355,11 +400,43 @@ describe('strict usage history reads', () => {
     const fixture = source([], [event]);
     const report = await readRunUsageReport(fixture.store, run('parent'));
     expect(report.totals.usd).toBe(0.25);
-    expect(report.coverage.usd.aiNodes).toBeNull();
-    expect(report.coverage.usd.limitations).toContainEqual({
-      runId: 'parent',
+    expect(report.coverage.usd.expectedNodes).toBeNull();
+    expect(report.coverage.usd.gaps).toContainEqual({
       path: 'children',
       reason: 'scope_unattributed',
+    });
+  });
+
+  it('reads a child a legacy completion names while recording a zero increment for it', async () => {
+    const legacy: WorkflowEventRow = {
+      id: 'legacy',
+      workflow_run_id: 'parent',
+      event_type: 'node_completed',
+      step_name: 'children',
+      step_index: null,
+      created_at: new Date().toISOString(),
+      data: {
+        type: 'workflow',
+        cost_usd: 0,
+        tokens: { input: 0, output: 0 },
+        child_run_id: 'child',
+      },
+    };
+    const child = run('child', { total_cost_usd: 0, total_tokens_in: 0, total_tokens_out: 0 });
+    const fixture = source(
+      [child],
+      [legacy, agentEvent('child', { costUsd: 0, tokens: { input: 0, output: 0 } })]
+    );
+    const report = await readRunUsageReport(
+      fixture.store,
+      run('parent', { total_cost_usd: 0, total_tokens_in: 0, total_tokens_out: 0 })
+    );
+    expect(fixture.childBatches).toEqual([['child']]);
+    expect(report.coverage.usd).toEqual({
+      state: 'complete',
+      recordedNodes: 1,
+      expectedNodes: 1,
+      gaps: [],
     });
   });
 
@@ -368,8 +445,7 @@ describe('strict usage history reads', () => {
     const fixture = source([], [event]);
     const report = await readRunUsageReport(fixture.store, run('parent'));
     expect(fixture.childBatches).toEqual([]);
-    expect(report.coverage.usd.limitations).toContainEqual({
-      runId: 'parent',
+    expect(report.coverage.usd.gaps).toContainEqual({
       path: 'children',
       reason: 'child_cycle',
     });
@@ -388,7 +464,7 @@ describe('strict usage history reads', () => {
       const isolated = await readRunUsageReport(fixture.store, root);
       expect(batch.get(root.id)).toEqual(isolated);
     }
-    expect(batch.get('d')?.coverage.usd.limitations).toContainEqual({
+    expect(batch.get('d')?.coverage.usd.gaps).toContainEqual({
       runId: 'b',
       path: 'children',
       reason: 'child_cycle',
@@ -402,7 +478,7 @@ describe('strict usage history reads', () => {
     };
     const report = await readRunUsageReport(fixture.store, run('parent'));
     expect(report.totals.usd).toBe(0.25);
-    expect(report.coverage.usd.limitations).toContainEqual({
+    expect(report.coverage.usd.gaps).toContainEqual({
       runId: 'missing',
       path: 'children',
       reason: 'child_unavailable',
@@ -417,10 +493,8 @@ describe('strict usage history reads', () => {
     };
     const report = await readRunUsageReport(fixture.store, run('parent'));
     expect(report.totals.usd).toBe(0.25);
-    expect(report.coverage.usd.contributors).toContainEqual(
-      expect.objectContaining({ runId: 'good', path: 'build' })
-    );
-    expect(report.coverage.usd.limitations).toContainEqual({
+    expect(report.coverage.usd.recordedNodes).toBe(1);
+    expect(report.coverage.usd.gaps).toContainEqual({
       runId: 'bad',
       path: 'children',
       reason: 'child_unavailable',
@@ -450,10 +524,9 @@ describe('strict usage history reads', () => {
       run('parent', { total_cost_usd: 5, total_tokens_in: 40, total_tokens_out: 20 })
     );
     expect(report.totals.usd).toBe(5);
-    expect(report.coverage.usd.contributedAiNodes).toBe(0);
-    expect(report.coverage.usd.observedAiNodes).toBe(1);
-    expect(report.coverage.usd.limitations).toContainEqual({
-      runId: 'parent',
+    expect(report.coverage.usd.state).not.toBe('complete');
+    expect(report.coverage.usd.expectedNodes).toBeNull();
+    expect(report.coverage.usd.gaps).toContainEqual({
       path: 'fan__item',
       reason: 'scope_unattributed',
     });
@@ -484,13 +557,118 @@ describe('strict usage history reads', () => {
       fixture.store,
       run('parent', { total_cost_usd: 5.25, total_tokens_in: 44, total_tokens_out: 22 })
     );
-    expect(report.coverage.usd.contributors).toContainEqual(
-      expect.objectContaining({ runId: 'child', path: 'build' })
-    );
-    expect(report.coverage.usd.limitations).toContainEqual({
-      runId: 'parent',
+    expect(report.coverage.usd.recordedNodes).toBe(1);
+    // Attribution survives: without it the cleared contributors would make this unknown.
+    expect(report.coverage.usd.state).toBe('partial');
+    expect(report.coverage.usd.gaps).toContainEqual({
       path: 'fan__item',
       reason: 'scope_unattributed',
+    });
+  });
+});
+
+describe('item usage', () => {
+  it('sums the own-run totals once and leaves a missing run out of the sum, not the coverage', async () => {
+    const roots = [run('one'), run('two')];
+    const fixture = source(
+      roots,
+      roots.map(root => agentEvent(root.id))
+    );
+    const usage = await readItemUsage(fixture.store, roots, ['deleted']);
+    expect(fixture.calls).toHaveLength(1);
+    expect(usage.reports.map(report => report.totals)).toEqual([
+      { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+      { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+    ]);
+    expect(usage.aggregate.totals).toEqual({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+    expect(usage.aggregate.coverage.usd).toMatchObject({
+      state: 'partial',
+      recordedNodes: 2,
+      expectedNodes: null,
+    });
+    expect(usage.aggregate.coverage.usd.gaps).toContainEqual({
+      runId: 'deleted',
+      reason: 'history_unavailable',
+    });
+  });
+
+  it('reads an item whose every run is unreadable as unknown, not empty', async () => {
+    const fixture = source([], []);
+    const usage = await readItemUsage(fixture.store, [], ['gone']);
+    expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.usd).toMatchObject({
+      state: 'unknown',
+      recordedNodes: 0,
+      expectedNodes: null,
+      gaps: [{ runId: 'gone', reason: 'history_unavailable' }],
+    });
+  });
+
+  it('leaves the item token total unknown when a run recorded only one axis, without repairing its own figure', async () => {
+    const single = run('one', { total_cost_usd: 0.25, total_tokens_in: 4 });
+    const fixture = source([single], [agentEvent('one')]);
+    const usage = await readItemUsage(fixture.store, [single], []);
+    expect(usage.reports[0].totals).toEqual({
+      usd: 0.25,
+      inputTokens: 4,
+      outputTokens: null,
+    });
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.inputTokens.state).toBe('unknown');
+  });
+
+  it('treats an invalid token axis as unusable for the item sum while keeping the run input', async () => {
+    const single = run('one', { total_cost_usd: 0.25, total_tokens_in: 4, total_tokens_out: -1 });
+    const fixture = source([single], [agentEvent('one')]);
+    const usage = await readItemUsage(fixture.store, [single], []);
+    expect(usage.reports[0].totals).toEqual({
+      usd: 0.25,
+      inputTokens: 4,
+      outputTokens: null,
+    });
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: null, outputTokens: null });
+  });
+
+  it('reports an admitted run that never started as not applicable, not unknown spend', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const fixture = source([pending], []);
+    const usage = await readItemUsage(fixture.store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('not_applicable');
+    expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.usd.state).toBe('not_applicable');
+  });
+
+  it('keeps a pending run unknown when its history cannot be read', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const store: RunUsageReadStore = {
+      listEventsForRuns: async () => {
+        throw new Error('database down');
+      },
+      getWorkflowRunsByIds: async () => [],
+    };
+    const usage = await readItemUsage(store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('unknown');
+  });
+
+  it("does not add a child run's usage to the item total twice", async () => {
+    const parent = run('parent', {
+      total_cost_usd: 0.25,
+      total_tokens_in: 4,
+      total_tokens_out: 2,
+    });
+    const child = run('child', {
+      parent_run_id: 'parent',
+      total_cost_usd: 0.25,
+      total_tokens_in: 4,
+      total_tokens_out: 2,
+    });
+    const fixture = source([child], [parentEvent(['child']), agentEvent('child')]);
+    const usage = await readItemUsage(fixture.store, [parent], []);
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    expect(usage.reports[0].coverage.usd).toMatchObject({
+      state: 'complete',
+      recordedNodes: 1,
+      expectedNodes: 1,
     });
   });
 });

@@ -7,13 +7,13 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight';
+import { readRunUsageReport } from '@archon/workflows/run-usage-read';
+import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import type { Conversation } from '../../types';
 import { toError } from '../../utils/error';
 import type { createWorkflowDeps } from '../../workflows/store-adapter';
 import type { createCodebaseChildResolver } from '../../workflows/child-isolation-resolver';
 import type { WorkflowRoutingContext } from './background';
-import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import { formatUsageReport } from '@archon/workflows/run-usage-report';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -138,13 +138,16 @@ async function surfaceResult(run: BackgroundRun, result: SubmitResult): Promise<
     return;
   }
   try {
+    // Only a settled card reports usage; a handed-off run has nothing to read back yet.
     if (!('handedOff' in result)) {
-      const store = run.store;
-      const persisted = await store.getWorkflowRun(card.runId);
+      const persisted = await run.store.getWorkflowRun(card.runId);
       if (persisted !== null) {
-        const usage = await readRunUsageReport(store, persisted);
-        card.message += `\n\n${formatUsageReport(usage).join('\n')}`;
-      } else card.message += '\n\nUsage: unavailable (persisted run unavailable)';
+        const usage = await readRunUsageReport(run.store, persisted);
+        card.message += `\n\n${formatUsageReport(usage, new Set([persisted.id])).join('\n')}`;
+      } else {
+        card.message += '\n\nUsage: unavailable (persisted run unavailable)';
+        getLog().warn({ runId: card.runId }, 'workflow_output_usage_unavailable');
+      }
     }
   } catch (error) {
     card.message += '\n\nUsage: unavailable (persisted run unavailable)';

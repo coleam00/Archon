@@ -209,7 +209,7 @@ export async function presentRunResult(
         conversationId,
         workflow.name,
         result.workflowRunId,
-        `${result.summary}\n\n${runUsageLines(run, usage).join('\n')}`
+        result.summary
       );
     }
     if (!printRunFacts(workflow, run, '\nWorkflow finished.')) {
@@ -324,7 +324,7 @@ async function readPresentationUsage(
 function runUsageLines(run: WorkflowRun | null, usage?: RunUsageReport): string[] {
   return run === null
     ? ['  Usage: unavailable (persisted run unavailable)']
-    : formatRunUsage(run.metadata, usage);
+    : formatRunUsage(run.metadata, usage, run.id);
 }
 
 function printRunUsage(run: WorkflowRun | null, usage?: RunUsageReport): void {

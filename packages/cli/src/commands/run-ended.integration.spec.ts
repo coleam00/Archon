@@ -402,7 +402,10 @@ describe('a run-ended binding', () => {
     mkdirSync(join(pack, '.pack'), { recursive: true });
     writeFileSync(
       join(pack, '.pack', 'pack.yaml'),
-      `bindings:
+      `inputs:
+  greeting: { default: hi, description: How the pack greets. }
+  farewell: { default: bye }
+bindings:
   build:
     workflow: chain-build
     resource: build
@@ -435,8 +438,24 @@ describe('a run-ended binding', () => {
     expect(written.runEnded).toEqual([]);
     const graph = async () =>
       packGraphSchema.parse(JSON.parse(await fixture.cli(['pack', 'graph', 'chain', '--json'])));
+    // The project sets one of the pack's two settings.
+    mkdirSync(join(fixture.projectRoot, '.archon', 'packs'), { recursive: true });
+    writeFileSync(
+      join(fixture.projectRoot, '.archon', 'packs', 'chain.yaml'),
+      'settings:\n  greeting: hello\n'
+    );
     const declared = await graph();
     expect(declared.stages.map(stage => stage.name).sort()).toEqual(['chain-build', 'chain-plan']);
+    expect(
+      declared.settings.map(({ name, default: fallback, value }) => [name, fallback, value])
+    ).toEqual([
+      ['greeting', 'hi', 'hello'],
+      ['farewell', 'bye', null],
+    ]);
+    expect(declared.settingsFile).toEqual({
+      path: join('.archon', 'packs', 'chain.yaml'),
+      problems: [],
+    });
     expect(declared.arrows).toEqual([
       {
         from: { stage: 'chain-plan', outcome: 'planned' },
@@ -457,6 +476,10 @@ describe('a run-ended binding', () => {
       runEnded: { workflowName: string; problems: string[] }[];
     };
     expect(listed.runEnded).toMatchObject([{ workflowName: 'chain-build', problems: [] }]);
+    // The registered binding's resource is listed with the stage it starts; nothing runs yet.
+    expect((await graph()).capacity.map(slot => [slot.stages, slot.held, slot.limit])).toEqual([
+      [['chain-build'], 0, null],
+    ]);
     const [arrow] = (await graph()).arrows;
     expect(arrow).toMatchObject({ active: true, declared: { binding: 'build', problems: [] } });
     if (!arrow?.active) throw new Error('the copied file did not activate the arrow');
@@ -491,6 +514,8 @@ describe('a run-ended binding', () => {
       runId: runs[0]?.id,
       sourceInstanceId: arrowId,
     });
+    // The build's start recorded its slot's capacity, and the ended run holds it no longer.
+    expect((await graph()).capacity.map(slot => [slot.held, slot.limit])).toEqual([[0, 1]]);
   }, 90_000);
 
   test('a linked binding starts the stage on the order each time a member ends, naming the member', async () => {
@@ -580,6 +605,44 @@ describe('a run-ended binding', () => {
     ]);
     const runs = await waitFor(() => completedRuns(fixture, 2), 'A and the B its end started');
     expect(runs.map(run => run.workflow_name)).toEqual(['stage-a', 'stage-b']);
+  }, 90_000);
+
+  test('the end of a step that starts only an observing stage stops its item; one that starts a step does not', async () => {
+    const fixture = await makeFixture('observer-only');
+    writeFileSync(
+      join(fixture.projectRoot, '.archon', 'workflows', 'shadow-b.yaml'),
+      STAGE_B.replace('name: stage-b', 'name: shadow-b\nobserves: true')
+    );
+    fixture.bind('shadow-after-plan', RUN_ENDED, { workflowName: 'shadow-b' });
+    const stopped = async () =>
+      (
+        JSON.parse(await fixture.cli(['workflow', 'attention', '--json'])) as {
+          items: { kind: string; item?: { key: string }; stoppedIn?: { workflow: string } }[];
+        }
+      ).items
+        .filter(item => item.kind === 'stopped')
+        .map(item => [item.item?.key ?? '', item.stoppedIn?.workflow ?? ''])
+        // Attention orders ties by ref, which holds a random run id; the item key does not.
+        .sort(([a], [b]) => a.localeCompare(b));
+    const runA = (issue: string) =>
+      fixture.cli([
+        ...['workflow', 'run', 'stage-a', '--no-worktree', '--item', issue],
+        ...['--input', 'plan=p1', '--input', `issue=${issue}`],
+      ]);
+
+    await runA('issue-1');
+    await waitFor(() => completedRuns(fixture, 2), 'A and the observing stage its end started');
+    expect(await stopped()).toEqual([['issue-1', 'stage-a']]);
+
+    // Bound to a step instead, the started stage moves the item on. That stage declares no
+    // outcome and starts nothing, so it stops the item in its turn.
+    fixture.bind('shadow-after-plan', RUN_ENDED);
+    await runA('issue-2');
+    await waitFor(() => completedRuns(fixture, 4), 'A and the step its end started');
+    expect(await stopped()).toEqual([
+      ['issue-1', 'stage-a'],
+      ['issue-2', 'stage-b'],
+    ]);
   }, 90_000);
 
   test('a hand run starts the stage its end caused even behind a page of older pending work on the host', async () => {
@@ -1625,7 +1688,12 @@ describe('a start refused before launch', () => {
 
     await cli(['ai', 'default', 'claude']);
     await run('stage-ai');
-    expect(await stopped()).toEqual({ onItem: [], inAttention: [] });
+    // The later run closes that stop. It declares no outcome and starts nothing, so it stops
+    // the item itself, with nothing refused.
+    const after = await stopped();
+    expect(after.onItem.map(item => [item.stoppedIn.workflow, item.refused])).toEqual([
+      ['stage-ai', undefined],
+    ]);
   }, 90_000);
 
   test('for a pack file setting the started stage reads that names no file, naming the setting and path, until the file is restored', async () => {
@@ -1696,7 +1764,10 @@ describe('a start refused before launch', () => {
       ['chain-plan', 'completed'],
       ['chain-build', 'completed'],
     ]);
-    expect(await stoppedOnItem()).toEqual([]);
+    // The refused start's stop is closed; the run that declares no outcome stops the item.
+    expect((await stoppedOnItem()).map(item => [item.stoppedIn.workflow, item.refused])).toEqual([
+      ['chain-build', undefined],
+    ]);
   }, 90_000);
 
   test('is recorded on a run that also left an ask, and stops its item once the ask is answered', async () => {

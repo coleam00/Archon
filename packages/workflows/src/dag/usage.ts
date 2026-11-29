@@ -101,8 +101,8 @@ const RECONCILED_TOKEN_AXES = tokenUsageSchema
  * usage reconciliation tests and the debug-level check in `persistRunUsage` both judge
  * with it, so a blind comparison would blind both.
  *
- * Reconciliation intentionally treats absent cost as zero. Tokens compare per
- * reconciled schema axis.
+ * Absent cost equals `0`, because the fold reports `0` when no row carried cost. Tokens
+ * compare per reconciled schema axis.
  */
 export function runUsageMismatch(a: RunUsageFigures, b: RunUsageFigures): ('cost' | 'tokens')[] {
   const mismatched: ('cost' | 'tokens')[] = [];

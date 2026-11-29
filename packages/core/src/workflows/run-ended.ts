@@ -13,6 +13,7 @@
  * The same files hold asks-settled bindings (`asks-settled.ts`); this module reads both
  * forms and builds the receipt either form writes.
  */
+import { observesItem } from '@archon/workflows/schemas/item-role';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
@@ -33,6 +34,7 @@ import {
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
   type TriggerConfig,
+  withCheckoutFrom,
 } from '@archon/workflows/schemas/resource-start';
 import {
   ITEM_KEY_MAX_LENGTH,
@@ -41,7 +43,6 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { declaredOutcome, outcomeValues } from '@archon/workflows/completed-outcome';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
@@ -60,6 +61,7 @@ import {
 } from '@archon/workflows/schemas/binding-input-source';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
+import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
 import { itemAnswers, type ItemAnswers } from './item-answers';
 
 /** `ARCHON_HOME/triggers`: where run-ended trigger files are read from. */
@@ -281,11 +283,9 @@ export function runEndedBindingProblems(
     problems.push(
       `outcome '${runEnded.outcome}' is not one '${runEnded.workflowName}' completes with (${values.map(value => `'${value}'`).join(', ')})`
     );
-  for (const [target, source] of Object.entries(runEnded.inputs ?? {}))
-    if ('input' in source && !ended.declaredInputs.includes(source.input))
-      problems.push(
-        `input '${target}' reads '${source.input}', which '${runEnded.workflowName}' does not declare`
-      );
+  problems.push(
+    ...undeclaredInputReads(runEnded.inputs, runEnded.workflowName, ended.declaredInputs)
+  );
   return problems;
 }
 
@@ -824,22 +824,14 @@ export function bindingReceipt(
         },
       ],
     });
-  const binding: ResourceStartBindingIntent = {
-    ...candidate.binding,
-    bindingRevision,
-    ...(Object.keys(inputs).length > 0 ? { eventInputs: inputs } : {}),
-    // `launch.isolation` names the branch for an older binary, which reads no hand-off: it
-    // runs the stage on that branch or fails to check it out, never on the base branch.
-    ...(handoff
-      ? {
-          launch: {
-            ...candidate.binding.launch,
-            isolation: { kind: 'worktree' as const, branch: handoff.branch },
-          },
-          checkoutFrom: handoff,
-        }
-      : {}),
-  };
+  const binding: ResourceStartBindingIntent = withCheckoutFrom(
+    {
+      ...candidate.binding,
+      bindingRevision,
+      ...(Object.keys(inputs).length > 0 ? { eventInputs: inputs } : {}),
+    },
+    handoff
+  );
   return sourceReceiptAcceptanceSchema.parse({ receipt, outcome: 'matched', bindings: [binding] });
 }
 
@@ -866,27 +858,24 @@ export function startRevision(candidate: OnBinding): string {
   });
 }
 
-/** The input names a workflow declares: its own `inputs:` and its pack's settings. */
-export function declaredInputNames(workflow: Pick<ResolvedWorkflow, 'inputs' | 'pack'>): string[] {
-  return [...Object.keys(workflow.inputs ?? {}), ...Object.keys(workflow.pack?.settings ?? {})];
-}
-
 /**
  * Every problem with a run-ended binding, read against the workflows of the project it
  * launches in: the ended workflow exists and declares the outcome and every input the
  * binding reads, and the started workflow exists and accepts its inputs as a start would:
  * `launch.inputs` and the mapped names, none undeclared and no required one missing. With
- * `checkout: "ended-run"`, neither workflow may be pinned in place. The
- * check a run gets before it starts; `runEndedTriggerCheck` reports it with the rest.
+ * `checkout: "ended-run"`, neither workflow may be pinned in place. The check a run gets
+ * before it starts; `runEndedTriggerCheck` reports it with the rest. `startsStep` says whether
+ * the started workflow, as resolved, is a step of its item (`observesItem`), as the static
+ * readers count a start; one that does not resolve is a problem and counted as a step.
  */
 export async function runEndedBindingCheck(
   { binding, runEnded }: RunEndedBinding,
   deps: BindingDefinitionsDeps,
   /** The run starting now whose end or asks may fire the binding; see `discoverBindingWorkflows`. */
   launchRun?: Pick<WorkflowRun, 'metadata'>
-): Promise<string[]> {
+): Promise<{ problems: string[]; startsStep: boolean }> {
   const read = await discoverBindingWorkflows(binding.launch, deps, launchRun);
-  if ('refused' in read) return [read.refused];
+  if ('refused' in read) return { problems: [read.refused], startsStep: true };
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
   const problems: string[] = [];
@@ -923,7 +912,7 @@ export async function runEndedBindingCheck(
       mapped: Object.keys(runEnded.inputs ?? {}),
     })
   );
-  return problems;
+  return { problems, startsStep: !('workflow' in started && observesItem(started.workflow)) };
 }
 
 /**
@@ -961,7 +950,7 @@ export async function runEndedTriggerCheck(
       link ? { kind: link.kind, holder: link.holder } : null,
     ]);
     stages.set(stage, [...(stages.get(stage) ?? []), index]);
-    const found = await runEndedBindingCheck(candidate, deps);
+    const found = (await runEndedBindingCheck(candidate, deps)).problems;
     if (!runEnded.linked && binding.launch.workflowName === runEnded.workflowName)
       found.push(
         `binding starts '${runEnded.workflowName}', the workflow whose end fires it: each run that completes with '${runEnded.outcome}' starts another on the same item`
@@ -1000,7 +989,7 @@ export function createRunEndedPreflight(
     for (const candidate of candidates) {
       if ((await bindingProjectKey(candidate, dependencies)) !== item.projectKey) continue;
       // Checked against the definitions this run executes.
-      const problems = await runEndedBindingCheck(candidate, dependencies, run);
+      const { problems } = await runEndedBindingCheck(candidate, dependencies, run);
       if (problems.length > 0)
         throw new Error(`Trigger file ${candidate.file}: ${problems.join('; ')}`);
     }

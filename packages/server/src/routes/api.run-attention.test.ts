@@ -458,12 +458,13 @@ describe('reading an item over HTTP', () => {
     expect(page.items[0].spend).toMatchObject({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
     expect(page.items[0].spend.coverage.usd).toMatchObject({
       state: 'complete',
-      aiNodes: 1,
-      contributedAiNodes: 1,
+      recordedNodes: 1,
+      expectedNodes: 1,
     });
-    expect(page.items[0].runs[0].spend.coverage.usd.contributors[0]).toMatchObject({
-      runId: run.id,
-      path: 'build',
+    expect(page.items[0].runs[0].spend.coverage.usd).toMatchObject({
+      state: 'complete',
+      recordedNodes: 1,
+      expectedNodes: 1,
     });
     mockListEventsForRuns.mockImplementation(async ids => new Map(ids.map(id => [id, []])));
     expect((await app.request(`/api/items/window?project=${project}&after=nope`)).status).toBe(400);

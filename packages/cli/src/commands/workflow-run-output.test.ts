@@ -36,11 +36,12 @@ import {
   startNodeExecution,
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
+import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import type { NodeStateRecord } from '@archon/workflows/schemas/node-execution';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import { usageEvents } from '../test-support/usage-fixtures';
 import { workflowRunCommand } from './workflow-run-owned';
 import { presentRunResult } from './workflow-run-output';
-import { usageEvents } from '../test-support/usage-fixtures';
 import { deadlineWaitCursor } from '@archon/workflows/store';
 import { resolveCliExitCode, WorkflowRunFailedError } from '../utils/workflow-exit-code';
 
@@ -126,7 +127,7 @@ describe('workflowRunCommand — progress rendering', () => {
         // The CLI reads completed_outcome; the legacy column stays empty so it cannot stand in.
         outcome: null,
         completed_outcome: outcome,
-        metadata: { total_cost_usd: 0.024, total_tokens_in: 8420, total_tokens_out: 2180 },
+        metadata: serializeRunUsage({ costUsd: 0.024, tokens: { input: 8420, output: 2180 } }),
       });
     }
 
@@ -438,9 +439,9 @@ describe('workflowRunCommand — progress rendering', () => {
     await runOutcomeFixture({ success: true, workflowRunId: 'run-1' }, 'completed', 'succeeded');
 
     const text = consoleSpy.mock.calls.flat().join('\n');
-    expect(text).toContain('Cost: $0.024');
-    expect(text).toContain('Input tokens: 8420');
-    expect(text).toContain('Output tokens: 2180');
+    expect(text).toContain('cost $0.024');
+    expect(text).toContain('input tokens 8420');
+    expect(text).toContain('output tokens 2180');
     expect(consoleSpy).toHaveBeenCalledWith(
       '\nWorkflow finished.\n  Status: completed\n  Authored outcome: succeeded'
     );
@@ -461,7 +462,7 @@ describe('workflowRunCommand — progress rendering', () => {
     );
 
     expect(resolveCliExitCode(thrown)).toBe(1);
-    expect(consoleSpy.mock.calls.flat().join('\n')).toContain('Cost: $0.024');
+    expect(consoleSpy.mock.calls.flat().join('\n')).toContain('cost $0.024');
   });
 
   it('preserves the existing completion text when authored outcome is null', async () => {
@@ -698,25 +699,24 @@ describe('workflowRunCommand — progress rendering', () => {
     expect(consoleSpy.mock.calls.flat().join('\n')).not.toContain('waiting for approval');
   });
 
+  const unrecordedLine = '    cost, input tokens and output tokens: no run history was recorded';
+
   const completionUsageCases = [
     {
       kind: 'numbers',
-      metadata: { total_cost_usd: 0, total_tokens_in: 12, total_tokens_out: 4 },
+      metadata: serializeRunUsage({ costUsd: 0, tokens: { input: 12, output: 4 } }),
       expected: [
-        '  Usage (recorded totals):',
-        '    Cost: $0',
-        '    Input tokens: 12',
-        '    Output tokens: 4',
+        '  Usage: cost $0 (unknown; 0/? AI nodes recorded), input tokens 12 (unknown; 0/? AI nodes recorded), output tokens 4 (unknown; 0/? AI nodes recorded).',
+        unrecordedLine,
       ],
     },
     {
       kind: 'empty',
       metadata: {},
       expected: [
-        '  Usage (recorded totals):',
-        '    Cost: unknown',
-        '    Input tokens: unknown',
-        '    Output tokens: unknown',
+        '  Usage: cost unknown (unknown; 0/? AI nodes recorded), input tokens unknown (unknown; 0/? AI nodes recorded), output tokens unknown (unknown; 0/? AI nodes recorded).',
+        unrecordedLine,
+        '    cost, input tokens and output tokens: total was not recorded',
       ],
     },
     {
@@ -761,8 +761,8 @@ describe('workflowRunCommand — progress rendering', () => {
       await workflowRunCommand(host, '/test/path', 'plan', 'hello', {});
       expect(lookup.mock.calls.length - readsBefore).toBe(1);
       expect(consoleSpy).toHaveBeenCalledWith('\nWorkflow completed successfully.');
-      expect(consoleSpy.mock.calls.flat().join('\n')).not.toContain('Authored outcome');
       const text = consoleSpy.mock.calls.flat().join('\n');
+      expect(text).not.toContain('Authored outcome');
       for (const line of expected) expect(text).toContain(line);
     }
   );
@@ -1047,7 +1047,7 @@ describe('workflowRunCommand — progress rendering', () => {
   });
 
   it.each([false, true])(
-    'prints measured coverage and preserves completed cards or failure semantics, failure=%s',
+    'prints recorded coverage on completion and keeps failure semantics, failure=%s',
     async failure => {
       const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
         '../test-support/workflow-store'
@@ -1065,35 +1065,27 @@ describe('workflowRunCommand — progress rendering', () => {
       const host = createTestWorkflowHost();
       host.deps.store = store;
       const { CLIAdapter } = await import('../adapters/cli-adapter');
-      const adapter = new CLIAdapter();
-      const sent = spyOn(adapter, 'sendMessage').mockResolvedValue(undefined);
-      try {
-        const result = failure
-          ? { success: false as const, workflowRunId: run.id, error: 'failed' }
-          : { success: true as const, workflowRunId: run.id, summary: 'Authored summary' };
-        const promise = presentRunResult({
-          host,
-          workflow: resolveWorkflow({ name: 'usage', description: '', nodes: [] }),
-          result,
-          adapter,
-          conversationId: 'conversation',
-          destination: { kind: 'headless', correlationId: 'fixture' },
-          detachedProcessOwner: false,
-        });
-        if (failure) await expect(promise).rejects.toBeInstanceOf(WorkflowRunFailedError);
-        else await promise;
-        const text = consoleSpy.mock.calls.flat().join('\n');
-        expect(text).toContain('Cost: $0.25 (1/2 AI nodes; partial)');
-        expect(text).toContain('Input tokens: 8 (2/2 AI nodes');
-        expect(text).toContain('node unsupported');
-        expect(text).not.toContain('completeness unknown');
-        if (!failure) {
-          expect(sent.mock.calls[0]?.[1]).toContain('Authored summary');
-          expect(sent.mock.calls[0]?.[1]).toContain('1/2 AI nodes');
-        }
-      } finally {
-        sent.mockRestore();
-      }
+      const result = failure
+        ? { success: false as const, workflowRunId: run.id, error: 'failed' }
+        : { success: true as const, workflowRunId: run.id, summary: 'Authored summary' };
+      const promise = presentRunResult({
+        host,
+        workflow: resolveWorkflow({ name: 'usage', description: '', nodes: [] }),
+        result,
+        adapter: new CLIAdapter(),
+        conversationId: 'conversation',
+        destination: { kind: 'headless', correlationId: 'fixture' },
+        detachedProcessOwner: false,
+      });
+      if (failure) await expect(promise).rejects.toBeInstanceOf(WorkflowRunFailedError);
+      else await promise;
+      const text = consoleSpy.mock.calls.flat().join('\n');
+      expect(text).toContain(
+        '  Usage: cost $0.25 (partial; 1/2 AI nodes recorded), input tokens 8 (complete; 2/2 AI nodes recorded), output tokens 4 (complete; 2/2 AI nodes recorded).'
+      );
+      expect(text).toContain('    review: cost not recorded (unsupported)');
+      expect(text).not.toContain('completeness unknown');
+      expect(text).not.toContain('Usage (recorded totals)');
     }
   );
 
@@ -1567,7 +1559,7 @@ describe('workflowRunCommand — dispatch and result cards', () => {
 
     expect(sendMessage).toHaveBeenCalledWith(
       expect.any(String),
-      expect.stringContaining('All steps completed. Branch pushed.'),
+      'All steps completed. Branch pushed.',
       expect.objectContaining({
         category: 'workflow_result',
         workflowResult: { workflowName: 'assist', runId: 'run-42' },

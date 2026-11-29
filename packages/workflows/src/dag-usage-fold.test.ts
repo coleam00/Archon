@@ -1,8 +1,24 @@
-import { describe, expect, it } from 'bun:test';
+// @archon-test-isolated
+import { describe, expect, it, spyOn } from 'bun:test';
+import * as paths from '@archon/paths';
 import { countedUsage, foldDagUsage } from './dag-usage-fold';
 import { foldDagResumeSnapshot, type DagResumeEvent } from './dag-resume-snapshot';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
+
+/**
+ * Every warning the fold logs. The fold caches its logger on first use, so this file runs in
+ * its own process (`@archon-test-isolated`): a warning in another file would otherwise hand the
+ * fold the real logger before this spy is installed.
+ */
+const loggedWarnings: Record<string, unknown>[] = [];
+{
+  const logger = paths.createLogger('test');
+  spyOn(paths, 'createLogger').mockReturnValue(logger);
+  spyOn(logger, 'warn').mockImplementation((...args: Parameters<typeof logger.warn>) => {
+    loggedWarnings.push(args[0] as Record<string, unknown>);
+  });
+}
 
 const started = (path: string, provider = 'claude') =>
   startNodeExecution({
@@ -278,6 +294,37 @@ describe('shared usage selection', () => {
     expect(snapshot.completedNodeOutputs.get('build')?.output).toBe('private-output');
   });
 
+  it('skips a node row whose data is not JSON, as the resume snapshot does', async () => {
+    const measured = serializeNodeStateRecord(
+      finishNodeExecution(
+        startNodeExecution({
+          runId: 'run',
+          path: 'build',
+          node: {
+            id: 'build',
+            kind: 'agent',
+            source: { kind: 'inline', prompt: 'PRIVATE_PROMPT' },
+          },
+          invocation: newNodeInvocation(),
+          provider: 'claude',
+        }),
+        { status: 'completed' },
+        { costUsd: 0.25, tokens: { input: 4, output: 2 } }
+      )
+    );
+    // Malformed JSON that carries text a user wrote; a JSON.parse error message quotes it.
+    const unreadable = { ...measured, data: '{"output":"PRIVATE_OUTPUT' };
+    const before = loggedWarnings.length;
+    const fold = foldDagUsage([unreadable, measured], 'run');
+    expect(countedUsage(fold)).toMatchObject({ costUsd: 0.25 });
+    expect(fold.observations).toHaveLength(1);
+    const warnings = loggedWarnings.slice(before);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ errorName: 'SyntaxError', stepName: 'build' });
+    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_OUTPUT');
+    expect(warnings[0]).not.toHaveProperty('err');
+  });
+
   it('does not weaken strict malformed execution handling', async () => {
     const row: DagResumeEvent = {
       step_name: 'build',
@@ -292,5 +339,17 @@ describe('shared usage selection', () => {
     await expect(
       foldDagResumeSnapshot([{ ...row, event_type: 'node_deferred_usage', data: '{' }], 'run')
     ).rejects.toThrow();
+  });
+});
+
+describe('legacy workflow increments', () => {
+  it('does not treat a partial cost of zero as an exact zero increment', () => {
+    const row: DagResumeEvent = {
+      event_type: 'node_completed',
+      step_name: 'fan',
+      data: { type: 'workflow', cost_usd: 0, cost_partial: true, tokens: { input: 0, output: 0 } },
+    };
+    const fold = foldDagUsage([row], 'run');
+    expect(fold.unattributedChildUsagePaths.has('fan')).toBe(true);
   });
 });

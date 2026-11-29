@@ -1,25 +1,23 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '@archon/workflows/item-read';
-import { itemReadLines } from './workflow-item-text';
 import { unknownRunUsageReport } from '@archon/workflows/run-usage-report';
+import { itemReadLines } from './workflow-item-text';
 
 // The hosts this install drains; the fixture's starts wait on 'host'.
 const SERVED: ReadonlySet<string> = new Set(['host']);
 
+const noHistory = unknownRunUsageReport(
+  {
+    id: 'run-done-1',
+    metadata: { total_cost_usd: 0.5, total_tokens_in: 100, total_tokens_out: 20 },
+  },
+  'history_absent'
+).coverage;
+
 const read: ItemRead = {
   item: { id: 'item-row', projectKey: 'acme/web', key: 'issue-7' },
-  spend: {
-    usd: 0.5,
-    inputTokens: 100,
-    outputTokens: 20,
-    coverage: unknownRunUsageReport(
-      {
-        id: 'run-done-1',
-        metadata: { total_cost_usd: 0.5, total_tokens_in: 100, total_tokens_out: 20 },
-      },
-      'history_absent'
-    ).coverage,
-  },
+  spend: { usd: 0.5, inputTokens: 100, outputTokens: 20, coverage: noHistory },
+  standing: { runId: null, state: 'resting', pack: null },
   runs: [
     {
       id: 'run-done-1',
@@ -36,13 +34,7 @@ const read: ItemRead = {
         usd: 0.5,
         inputTokens: 100,
         outputTokens: 20,
-        coverage: unknownRunUsageReport(
-          {
-            id: 'run-done-1',
-            metadata: { total_cost_usd: 0.5, total_tokens_in: 100, total_tokens_out: 20 },
-          },
-          'history_absent'
-        ).coverage,
+        coverage: noHistory,
       },
       heldBehind: null,
       operatorPause: null,
@@ -74,6 +66,7 @@ const read: ItemRead = {
     {
       kind: 'awaiting_response',
       project: null,
+      priority: false,
       revision: 1,
       labels: {},
       pausedAt: null,
@@ -181,6 +174,10 @@ const read: ItemRead = {
     branch: 'feat/order',
     from: { kind: 'part_of', item: { id: 'wo-row', projectKey: 'acme/web', key: 'WO-12' } },
   },
+  priority: {
+    own: false,
+    inheritedFrom: [{ id: 'wo-row', projectKey: 'acme/web', key: 'WO-12' }],
+  },
   ended: {
     kind: 'ended',
     id: 'end-1',
@@ -191,6 +188,7 @@ const read: ItemRead = {
     fromRun: null,
   },
   workOrder: null,
+  dependsOn: [],
   merged: {
     change: 'https://github.com/acme/web/pull/12',
     commit: null,
@@ -227,6 +225,21 @@ test('a work order prints its state and names the members that keep it open', ()
   expect(workOrderText(null)).toBeUndefined();
 });
 
+test('an item names the items it depends on with their states', () => {
+  const item = (key: string, projectKey = 'acme/web') => ({ id: `${key}-row`, projectKey, key });
+  const lines = itemReadLines(
+    {
+      ...read,
+      dependsOn: [
+        { item: item('issue-a'), state: 'open' },
+        { item: item('issue-b', 'acme/api'), state: 'merged' },
+      ],
+    },
+    SERVED
+  );
+  expect(lines).toContain('Depends on: issue-a (open), acme/api/issue-b (merged)');
+});
+
 test('an unreadable member part prints under an open work order too, naming the member', () => {
   const lost = { id: 'issue-d-row', projectKey: 'acme/web', key: 'issue-d' };
   const lines = itemReadLines(
@@ -256,7 +269,7 @@ test('an unreadable member part prints under an open work order too, naming the 
 
 test('an item read prints its runs, open questions and answers', () => {
   const lines = itemReadLines(read, SERVED);
-  const runLine = lines.find(line => line.includes('run-done') && line.includes('deliver'));
+  const runLine = lines.find(line => line.includes('run-done'));
   expect(runLine).toContain('deliver');
   expect(runLine).toContain('completed');
   expect(runLine).toContain('succeeded');
@@ -265,6 +278,7 @@ test('an item read prints its runs, open questions and answers', () => {
   const text = lines.join('\n');
   expect(text).toContain('Merged 2026-11-01T11:00Z: https://github.com/acme/web/pull/12');
   expect(text).toContain('Lands on: feat/order (part_of WO-12)');
+  expect(text).toContain('Priority: part_of WO-12');
   const endLine = lines.find(line => line.includes('Done by hand elsewhere.'));
   expect(endLine).toContain('2026-11-01T12:00Z');
   expect(endLine).toContain('alice');
@@ -289,6 +303,24 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(lines[ruling]).toContain('by operator-agent (self-declared)');
   expect(lines[ruling]).toContain('(withdrawn 2026-11-01T10:05Z)');
   expect(text).toContain('1 ruling(s) on this item could not be read: ruling-lost');
+});
+
+test('an item and each of its runs print their spend beside its coverage', () => {
+  const lines = itemReadLines(read, SERVED);
+  const at = lines.flatMap((line, index) => (line.startsWith('  Usage:') ? [index] : []));
+  expect(at).toHaveLength(2);
+  for (const index of at) {
+    const line = lines[index]!;
+    expect(line).toContain('cost $0.5');
+    expect(line).toContain('input tokens 100');
+    expect(line).toContain('output tokens 20');
+    expect(line).toContain('unknown');
+  }
+  expect(lines.filter(line => line.includes('no run history was recorded'))).toHaveLength(2);
+  // The item's total sits above its runs; a run's own spend sits under its line.
+  expect(at[0]!).toBeLessThan(lines.indexOf('Runs:'));
+  const runLine = lines.findIndex(line => line.includes('deliver'));
+  expect(at[1]!).toBeGreaterThan(runLine);
 });
 
 test('a start held behind a run whose owner is gone prints both actions on that run', () => {

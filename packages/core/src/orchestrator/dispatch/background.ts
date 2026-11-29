@@ -1,3 +1,4 @@
+import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { continuationInheritsEstate } from '@archon/workflows/schemas/workflow-run';
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 // Background dispatch: run a workflow in a hidden worker conversation, bridged to the
@@ -238,10 +239,10 @@ async function dispatchBackgroundWorkflowOwned(
     await announceDispatch(ctx, workflow, workerPlatformId);
 
     const backgroundExecution = runInBackground({
-      store: workflowDeps.store,
       ctx,
       workflow,
       engine,
+      store: workflowDeps.store,
       workerPlatformId,
       workerConv,
       preCreatedRun,
@@ -462,6 +463,7 @@ function preCreateRun(
       ...(ctx.declaredContinuation
         ? { [CONTINUATION_METADATA_KEY]: ctx.declaredContinuation.stamp }
         : {}),
+      ...observesItemMetadata(workflow),
     },
     ...(ctx.declaredContinuation ? { adopted_from_run_id: ctx.declaredContinuation.run.id } : {}),
   });

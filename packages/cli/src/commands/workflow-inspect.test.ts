@@ -11,6 +11,7 @@ import {
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
 import { PROVIDER_EVENT_ROW_TYPES } from '@archon/workflows/store';
+import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -914,27 +915,69 @@ describe('workflowGetCommand', () => {
       stdoutSpy.mockClear();
       expect(await workflowGetCommand(host, run.id, true, verbose, undefined, rawEvents)).toBe(0);
       const body = JSON.parse(firstJsonPayload(stdoutSpy));
+      // Check the emitted payload before schema parsing strips unknown keys.
+      for (const marker of ['PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
+        expect(JSON.stringify(body.usage)).not.toContain(marker);
       const usage = runUsageReportSchema.parse(body.usage);
       expect(usage.totals).toEqual({ usd: mixed ? 0.25 : 0.5, inputTokens: 8, outputTokens: 4 });
-      expect(usage.coverage.inputTokens).toMatchObject({
+      expect(usage.coverage.inputTokens).toEqual({
         state: 'complete',
-        aiNodes: 2,
-        contributedAiNodes: 2,
+        recordedNodes: 2,
+        expectedNodes: 2,
+        gaps: [],
       });
-      expect(usage.coverage.usd).toMatchObject({
-        state: mixed ? 'partial' : 'complete',
-        aiNodes: 2,
-        contributedAiNodes: mixed ? 1 : 2,
-      });
-      expect(usage.coverage.usd.gaps.map(gap => [gap.path, gap.source, gap.reason])).toEqual(
-        mixed ? [['review', 'node', 'unsupported']] : []
+      expect(usage.coverage.usd).toEqual(
+        mixed
+          ? {
+              state: 'partial',
+              recordedNodes: 1,
+              expectedNodes: 2,
+              gaps: [{ path: 'review', reason: 'unsupported' }],
+            }
+          : { state: 'complete', recordedNodes: 2, expectedNodes: 2, gaps: [] }
       );
+      expect(Object.keys(usage.coverage.usd)).toEqual([
+        'state',
+        'recordedNodes',
+        'expectedNodes',
+        'gaps',
+      ]);
       expect(body.metadata.total_cost_usd).toBe(mixed ? 0.25 : 0.5);
       expect(body.terminal_record).toBeDefined();
-      for (const marker of ['PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
-        expect(JSON.stringify(usage)).not.toContain(marker);
     }
   );
+
+  it('prints one usage line for a fully recorded run and a line per gap otherwise', async () => {
+    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
+      '../test-support/workflow-store'
+    );
+    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    for (const mixed of [false, true]) {
+      const run = await store.createWorkflowRun({
+        workflow_name: 'usage',
+        user_message: '',
+        metadata: { total_cost_usd: mixed ? 0.25 : 0.5, total_tokens_in: 8, total_tokens_out: 4 },
+      });
+      await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+      for (const event of usageEvents(run.id, mixed)) await store.persistWorkflowEvent(event);
+      await store.completeWorkflowRun(run.id, { duration_ms: 1 });
+      const host = createTestWorkflowHost();
+      host.deps.store = store;
+      consoleSpy.mockClear();
+      expect(await workflowGetCommand(host, run.id)).toBe(0);
+      const usageLines = consoleSpy.mock.calls
+        .map(([chunk]: readonly unknown[]) => String(chunk))
+        .filter((line: string) => line.includes('Usage:') || /^    review:/.test(line));
+      expect(usageLines).toEqual(
+        mixed
+          ? [
+              '  Usage: cost $0.25 (partial; 1/2 AI nodes recorded), input tokens 8 (complete; 2/2 AI nodes recorded), output tokens 4 (complete; 2/2 AI nodes recorded).',
+              '    review: cost not recorded (unsupported)',
+            ]
+          : ['  Usage: cost $0.5, input tokens 8, output tokens 4, recorded by all 2/2 AI nodes.']
+      );
+    }
+  });
 
   it('reports creation age and JSON creation time after an actual store resume', async () => {
     const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
@@ -1174,35 +1217,35 @@ describe('workflowGetCommand', () => {
   const usageCases: [string, Record<string, unknown>, string, string, string][] = [
     [
       'recorded numbers',
-      { total_cost_usd: 0.024, total_tokens_in: 8420, total_tokens_out: 2180 },
+      serializeRunUsage({ costUsd: 0.024, tokens: { input: 8420, output: 2180 } }),
       '$0.024',
       '8420',
       '2180',
     ],
     [
       'reported zero',
-      { total_cost_usd: 0, total_tokens_in: 0, total_tokens_out: 0 },
+      serializeRunUsage({ costUsd: 0, tokens: { input: 0, output: 0 } }),
       '$0',
       '0',
       '0',
     ],
     [
       'tiny cost',
-      { total_cost_usd: 0.00000001, total_tokens_in: 2, total_tokens_out: 3 },
+      serializeRunUsage({ costUsd: 0.00000001, tokens: { input: 2, output: 3 } }),
       '$0.00000001',
       '2',
       '3',
     ],
     [
       'summed cost',
-      { total_cost_usd: 0.1 + 0.2, total_tokens_in: 2, total_tokens_out: 3 },
+      serializeRunUsage({ costUsd: 0.1 + 0.2, tokens: { input: 2, output: 3 } }),
       '$0.3',
       '2',
       '3',
     ],
     [
       'large cost',
-      { total_cost_usd: 1e21, total_tokens_in: 2, total_tokens_out: 3 },
+      serializeRunUsage({ costUsd: 1e21, tokens: { input: 2, output: 3 } }),
       '$1000000000000000000000',
       '2',
       '3',
@@ -1224,7 +1267,10 @@ describe('workflowGetCommand', () => {
     ],
     [
       'unknown tokens',
-      { total_cost_usd: 1, total_tokens_in: 2, total_tokens_out: 3, total_tokens_unknown: true },
+      {
+        ...serializeRunUsage({ costUsd: 1, tokens: { input: 2, output: 3 } }),
+        total_tokens_unknown: true,
+      },
       '$1',
       'unknown',
       'unknown',
@@ -1253,14 +1299,14 @@ describe('workflowGetCommand', () => {
     ['valid input axis', { total_tokens_in: 2, total_tokens_out: [] }, 'unknown', '2', 'unknown'],
     [
       'negative cost, fractional input and negative output',
-      { total_cost_usd: -1, total_tokens_in: 1.5, total_tokens_out: -2 },
+      { ...serializeRunUsage({ costUsd: -1 }), total_tokens_in: 1.5, total_tokens_out: -2 },
       'unknown',
       'unknown',
       'unknown',
     ],
     [
       'negative input and fractional output',
-      { total_cost_usd: 0.5, total_tokens_in: -2, total_tokens_out: 1.5 },
+      { ...serializeRunUsage({ costUsd: 0.5 }), total_tokens_in: -2, total_tokens_out: 1.5 },
       '$0.5',
       'unknown',
       'unknown',
@@ -1282,9 +1328,10 @@ describe('workflowGetCommand', () => {
       });
       expect(await workflowGetCommand(createTestWorkflowHost(), 'run-usage')).toBe(0);
       const text = consoleSpy.mock.calls.flat().join('\n');
-      expect(text).toContain(`Cost: ${cost}`);
-      expect(text).toContain(`Input tokens: ${input}`);
-      expect(text).toContain(`Output tokens: ${output}`);
+      expect(text).toContain(`cost ${cost} (`);
+      expect(text).toContain(`input tokens ${input} (`);
+      expect(text).toContain(`output tokens ${output} (`);
+      expect(text).toContain('no run history was recorded');
     }
   );
 
@@ -1699,7 +1746,7 @@ describe('workflowGetCommand', () => {
   it('emits the raw run as a single clean JSON object', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     const metadata = {
-      total_cost_usd: 0.024,
+      ...serializeRunUsage({ costUsd: 0.024 }),
       total_tokens_in: null,
       total_tokens_out: 'historical',
       total_tokens_unknown: null,

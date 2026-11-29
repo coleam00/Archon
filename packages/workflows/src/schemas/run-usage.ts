@@ -9,7 +9,7 @@ export const runUsageSchema = z.object({
 });
 export type RunUsageFigures = z.infer<typeof runUsageSchema>;
 
-export function hasUnknownTokenTotal(metadata: WorkflowRun['metadata']): boolean {
+function hasUnknownTokenTotal(metadata: WorkflowRun['metadata']): boolean {
   return Object.hasOwn(metadata, fields.unknown) && metadata[fields.unknown] !== false;
 }
 
@@ -18,12 +18,18 @@ const fields = {
   unknown: 'total_tokens_unknown',
 } as const;
 
+export const runCostMetadataShape = { [fields.cost]: runUsageSchema.shape.costUsd };
+
 const persistedTokensSchema = tokenUsageSchema.omit({
   total: true,
   cost: true,
   calls: true,
   callsPartial: true,
 });
+const partialTokensSchema = persistedTokensSchema.partial();
+type PartialRunUsageFigures = Omit<RunUsageFigures, 'tokens'> & {
+  tokens?: z.infer<typeof partialTokensSchema>;
+};
 const tokenAxes = persistedTokensSchema.keyof().options;
 const tokenFields = {
   input: 'total_tokens_in',
@@ -32,6 +38,13 @@ const tokenFields = {
   cacheWrite: 'total_cache_write_tokens',
   cachePartial: 'total_cache_partial',
 } as const satisfies Record<keyof z.infer<typeof persistedTokensSchema>, string>;
+
+/** Where a run stores each total a usage report shows. */
+export const runUsageTotalFields = {
+  usd: fields.cost,
+  inputTokens: tokenFields.input,
+  outputTokens: tokenFields.output,
+} as const;
 
 export function serializeRunUsage(usage: RunUsageFigures): Record<string, unknown> {
   const metadata: Record<string, unknown> = {};
@@ -48,18 +61,25 @@ export function serializeRunUsage(usage: RunUsageFigures): Record<string, unknow
   return metadata;
 }
 
-export function parseRunUsage(metadata: WorkflowRun['metadata']): RunUsageFigures {
-  const input = metadata[tokenFields.input];
-  const output = metadata[tokenFields.output];
+export function parseRunUsage(metadata: WorkflowRun['metadata']): RunUsageFigures;
+/** Present a valid recorded axis independently; aggregation still requires both axes. */
+export function parseRunUsage(
+  metadata: WorkflowRun['metadata'],
+  options: { partialTokens: true }
+): PartialRunUsageFigures;
+export function parseRunUsage(
+  metadata: WorkflowRun['metadata'],
+  options?: { partialTokens: true }
+): PartialRunUsageFigures {
   const cost = metadata[fields.cost];
-  const tokensUnknown =
-    hasUnknownTokenTotal(metadata) ||
-    ((Object.hasOwn(metadata, tokenFields.input) || Object.hasOwn(metadata, tokenFields.output)) &&
-      (typeof input !== 'number' ||
-        !Number.isFinite(input) ||
-        typeof output !== 'number' ||
-        !Number.isFinite(output)));
-  const parsedTokens = persistedTokensSchema.safeParse(
+  const recordedAxis = (field: string): boolean => Object.hasOwn(metadata, field);
+  const validAxis = (field: string): boolean => {
+    const value = metadata[field];
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+  };
+  const parsedTokens = (
+    options?.partialTokens ? partialTokensSchema : persistedTokensSchema
+  ).safeParse(
     Object.fromEntries(
       tokenAxes.flatMap(axis => {
         const parsed = persistedTokensSchema.shape[axis].safeParse(metadata[tokenFields[axis]]);
@@ -67,9 +87,15 @@ export function parseRunUsage(metadata: WorkflowRun['metadata']): RunUsageFigure
       })
     )
   );
+  // A present but unusable axis leaves the pair unusable, exactly like a missing one.
+  const tokensUnknown =
+    hasUnknownTokenTotal(metadata) ||
+    (!options?.partialTokens &&
+      (recordedAxis(tokenFields.input) || recordedAxis(tokenFields.output)) &&
+      !(validAxis(tokenFields.input) && validAxis(tokenFields.output) && parsedTokens.success));
   const tokens = !tokensUnknown && parsedTokens.success ? parsedTokens.data : undefined;
   return {
-    costUsd: typeof cost === 'number' ? cost : undefined,
+    costUsd: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : undefined,
     ...(tokensUnknown ? { tokensUnknown: true } : { tokens }),
   };
 }

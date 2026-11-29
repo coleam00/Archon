@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { ItemWindowQueryError, readItemWindow, type ItemWindowSource } from './item-window';
-import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeNodeStateRecord } from './node-record-serialization';
+import type { AttentionRead } from './schemas/attention-degraded';
+import type { ItemLink } from './schemas/item-link';
 import type { WorkflowEventRow } from './schemas/workflow-event';
+import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
 
 const PROJECT = 'acme/web';
-const items: WorkflowItem[] = ['a', 'b', 'c'].map(key => ({
+const defaultItems: WorkflowItem[] = ['a', 'b', 'c'].map(key => ({
   id: `item-${key}`,
   projectKey: PROJECT,
   key,
@@ -41,7 +43,7 @@ function run(id: string, itemId: string, workflow: string, startedAt: string): W
 
 // The window is November. Item a and c have runs in it; b only before it. Every item's
 // runs are listed in start order, including the one before the window.
-const runsByItem = new Map<string, WorkflowRun[]>([
+const defaultRuns = new Map<string, WorkflowRun[]>([
   [
     'item-a',
     [
@@ -59,12 +61,59 @@ const runsByItem = new Map<string, WorkflowRun[]>([
   ],
 ]);
 
-function source(unreadable: string[] = []): ItemWindowSource {
+interface World {
+  unreadable?: string[];
+  statuses?: Record<string, WorkflowRun['status']>;
+  queuedOn?: string[];
+  mergedIds?: string[];
+  /** Item ids the engine recorded a stop for: the attention queue's `stopped` item. */
+  stoppedOn?: string[];
+  /** Metadata by run id, in place of the run's own. */
+  metadata?: Record<string, Record<string, unknown>>;
+  /** Items and runs in place of the module's. */
+  items?: WorkflowItem[];
+  runsByItem?: Map<string, WorkflowRun[]>;
+  links?: ItemLink[];
+}
+
+function source(world: World = {}): ItemWindowSource {
+  const {
+    unreadable = [],
+    statuses = {},
+    queuedOn = [],
+    mergedIds = [],
+    stoppedOn = [],
+    metadata = {},
+    items = defaultItems,
+    runsByItem = defaultRuns,
+    links = [],
+  } = world;
   return {
     branchOf: async () => null,
+    itemsWithoutRun: async () =>
+      items
+        .filter(item => stoppedOn.includes(item.id))
+        .map(item => {
+          const last = (runsByItem.get(item.id) ?? []).at(-1);
+          return {
+            kind: 'stopped' as const,
+            ref: `stopped-${item.id}`,
+            project: null,
+            item,
+            priority: false,
+            revision: 1,
+            labels: {},
+            pausedAt: null,
+            stoppedIn: {
+              runId: last?.id ?? 'none',
+              workflow: last?.workflow_name ?? 'none',
+              outcome: last?.completed_outcome ?? null,
+            },
+            summary: null,
+            checkout: null,
+          };
+        }),
     store: {
-      getWorkflowRunsByIds: async ids =>
-        [...runsByItem.values()].flat().filter(run => ids.includes(run.id)),
       listItemsInWindow: async query =>
         items
           .filter(item => query.afterItemId === null || item.id > query.afterItemId)
@@ -77,32 +126,59 @@ function source(unreadable: string[] = []): ItemWindowSource {
       getItemRuns: async (_project, key) => {
         const item = items.find(entry => entry.key === key);
         if (!item) return null;
-        const runs = (runsByItem.get(item.id) ?? []).map(row =>
-          unreadable.includes(row.id)
-            ? ({ type: 'degraded', reason: 'run_unreadable', runId: row.id } as const)
-            : row
-        );
+        const runs = (runsByItem.get(item.id) ?? [])
+          .map(row => ({
+            ...row,
+            status: statuses[row.id] ?? row.status,
+            metadata: metadata[row.id] ?? row.metadata,
+          }))
+          .map(row =>
+            unreadable.includes(row.id)
+              ? ({ type: 'degraded', reason: 'run_unreadable', runId: row.id } as const)
+              : row
+          );
         return { item, runs, descendantIds: [] };
       },
       listEventsForRuns: async () => new Map(),
+      getWorkflowRunsByIds: async () => [],
       listAttentionQueueRows: async () => [],
       getWorkflowRun: async () => null,
       getWorkflowRunForAttention: async () => null,
       getCodebase: async () => null,
       getItem: async () => null,
       listItemRulings: async () => [],
-      getItemMerge: async () => null,
+      getItemMerge: async itemId =>
+        mergedIds.includes(itemId)
+          ? { type: 'degraded', reason: 'merge_unreadable', itemId }
+          : null,
       getItemLanding: async () => null,
+      getItemPriority: async () => null,
       getHoldingItemEnd: async () => null,
-      listItemLinks: async () => [],
+      listItemLinks: async itemId =>
+        links.filter(link => link.from.id === itemId || link.to.id === itemId),
       listItemAsks: async () => [],
       listOpenItemWaits: async () => [],
-      listQueuedItemStarts: async () => [],
+      listQueuedItemStarts: async itemId =>
+        queuedOn.includes(itemId)
+          ? [
+              {
+                requestId: `start-${itemId}`,
+                workflow: 'review',
+                resource: 'review',
+                hostId: 'host',
+                queuedAt: '2026-11-04T00:00:00.000Z',
+                ahead: 0,
+                blockedBy: null,
+              },
+            ]
+          : [],
       listSkippedItemStarts: async () => [],
       readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
       getInstallHold: async () => null,
       getRunLimit: async () => null,
       listHeldItemStarts: async () => [],
+      listAllHeldItemStarts: async () => [],
+      listItemStarts: async () => [],
       getResourceStartRequest: async () => null,
       getStartReceipt: async () => null,
     },
@@ -113,8 +189,7 @@ const NOVEMBER = { since: '2026-11-01T00:00:00Z', until: '2026-12-01T00:00:00Z' 
 
 describe('reading items over a window', () => {
   test('sums full item histories outside the window and names only unreadable own runs as coverage gaps', async () => {
-    const scoped = source(['a1']);
-    const rows = (runsByItem.get('item-a') ?? []).map(row => ({
+    const rows = (defaultRuns.get('item-a') ?? []).map(row => ({
       ...row,
       metadata: { total_cost_usd: 0.25, total_tokens_in: 4, total_tokens_out: 2 },
     }));
@@ -139,7 +214,14 @@ describe('reading items over a window', () => {
         created_at: '2026-11-25T00:00:00Z',
       };
     });
-    scoped.store.getItemRuns = async () => ({ item: items[0], runs: rows, descendantIds: [] });
+    const scoped = source();
+    let runs: AttentionRead<WorkflowRun>[] = rows;
+    scoped.store.getItemRuns = async (_project, key) => {
+      const entry = defaultItems.find(item => item.key === key);
+      return entry === undefined
+        ? null
+        : { item: entry, runs: key === 'a' ? runs : [], descendantIds: [] };
+    };
     scoped.store.listEventsForRuns = async (ids, types) =>
       new Map(
         ids.map(id => [
@@ -153,26 +235,24 @@ describe('reading items over a window', () => {
     expect(complete.items[0].spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
     expect(complete.items[0].spend.coverage.usd).toMatchObject({
       state: 'complete',
-      aiNodes: 2,
-      contributedAiNodes: 2,
+      recordedNodes: 2,
+      expectedNodes: 2,
+      gaps: [],
     });
-    scoped.store.getItemRuns = async () => ({
-      item: items[0],
-      runs: [{ type: 'degraded', reason: 'run_unreadable', runId: 'a1' }, rows[1]],
-      descendantIds: [],
-    });
+    runs = [{ type: 'degraded', reason: 'run_unreadable', runId: 'a1' }, rows[1]];
     const partial = await readItemWindow(scoped, PROJECT, NOVEMBER);
     expect(partial.items[0].spend.usd).toBe(0.25);
     expect(partial.items[0].spend.coverage.usd).toMatchObject({
       state: 'partial',
-      aiNodes: null,
-      contributedAiNodes: 1,
+      recordedNodes: 1,
+      expectedNodes: null,
     });
-    expect(partial.items[0].spend.coverage.usd.limitations).toContainEqual({
+    expect(partial.items[0].spend.coverage.usd.gaps).toContainEqual({
       runId: 'a1',
       reason: 'history_unavailable',
     });
   });
+
   test('returns exactly the items with a run in the window, each with all its runs in start order', async () => {
     const page = await readItemWindow(source(), PROJECT, NOVEMBER);
     expect(page.window).toEqual({
@@ -218,8 +298,205 @@ describe('reading items over a window', () => {
     expect(pages).toBe(3);
   });
 
+  test('each item says where it stands, and states keeps the ones asked for', async () => {
+    const wide = { since: '2026-10-01T00:00:00Z', until: '2027-01-01T00:00:00Z' };
+    // a: its first run still runs after a later one ended. b: its only run failed.
+    // c: every run ended, and a start waits for admission.
+    const moving = (): ItemWindowSource =>
+      source({ statuses: { a1: 'running', b1: 'failed' }, queuedOn: ['item-c'] });
+    const all = await readItemWindow(moving(), PROJECT, wide);
+    expect(all.items.map(read => [read.item.key, read.standing])).toEqual([
+      ['a', { runId: 'a1', state: 'running', pack: null }],
+      ['b', { runId: 'b1', state: 'failed', pack: null }],
+      ['c', { runId: 'c2', state: 'queued', pack: null }],
+    ]);
+    // An item the engine recorded a stop for is stopped, not done. Done is a recorded merge,
+    // whatever the last run did.
+    const ended = (): ItemWindowSource =>
+      source({
+        statuses: { b1: 'failed' },
+        mergedIds: ['item-b', 'item-c'],
+        stoppedOn: ['item-a'],
+      });
+    const rested = await readItemWindow(ended(), PROJECT, wide);
+    expect(rested.items.map(read => [read.item.key, read.standing])).toEqual([
+      ['a', { runId: 'a2', state: 'stopped', pack: null }],
+      ['b', { runId: 'b1', state: 'done', pack: null }],
+      ['c', { runId: 'c2', state: 'done', pack: null }],
+    ]);
+
+    // The filter holds across pages, most recently active first: c's last run ended after b's.
+    const keys = async (states: ('done' | 'stopped')[]): Promise<string[]> => {
+      const found: string[] = [];
+      let page = await readItemWindow(ended(), PROJECT, { ...wide, states, limit: 1 });
+      for (;;) {
+        found.push(...page.items.map(read => read.item.key));
+        if (page.next === null) return found;
+        page = await readItemWindow(ended(), PROJECT, { after: page.next, states, limit: 1 });
+      }
+    };
+    expect(await keys(['stopped'])).toEqual(['a']);
+    expect(await keys(['done'])).toEqual(['c', 'b']);
+    // The totals count the whole window, whatever the page holds.
+    const first = await readItemWindow(ended(), PROJECT, { ...wide, states: ['done'], limit: 1 });
+    expect(first.totals).toMatchObject({ done: 2, stopped: 1, running: 0 });
+    // No run here recorded a pack, so no item is a pack's.
+    const ofPack = await readItemWindow(source(), PROJECT, { ...wide, pack: 'flow' });
+    expect([ofPack.items, ofPack.totals?.done]).toEqual([[], 0]);
+  });
+
+  test('the pack filter keeps an item whose standing run recorded the pack key alone', async () => {
+    const wide = { since: '2026-10-01T00:00:00Z', until: '2027-01-01T00:00:00Z' };
+    // a stands at a2, which an older build dispatched with the pack key alone. b and c
+    // recorded no pack. (The fallback to an item's other runs is itemStanding's own test.)
+    const world: World = {
+      mergedIds: ['item-a', 'item-c'],
+      metadata: { a2: { dispatch: { base_branch: 'dev', pack: 'flow' } } },
+    };
+    const page = await readItemWindow(source(world), PROJECT, { ...wide, pack: 'flow' });
+    expect(page.items.map(read => [read.item.key, read.standing.pack])).toEqual([['a', 'flow']]);
+    expect(page.totals?.done).toBe(1);
+  });
+
+  test('an item stands by the items linked to it: done by its parts, waiting on what it depends on', async () => {
+    const wide = { since: '2026-10-01T00:00:00Z', until: '2027-01-01T00:00:00Z' };
+    type Link = [from: string, to: string, kind?: 'part_of' | 'depends_on' | 'ended'];
+    const states = async (
+      keys: string[],
+      links: Link[],
+      merged: string[],
+      queuedOn: string[] = []
+    ): Promise<[string, string][]> => {
+      const items = keys.map(key => ({ id: `item-${key}`, projectKey: PROJECT, key }));
+      const byKey = (key: string): WorkflowItem =>
+        items.find(item => item.key === key) as WorkflowItem;
+      const act = { at: '2026-11-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null };
+      const read = source({
+        items,
+        // Each item's one run ended with an outcome, nothing followed, and the engine
+        // recorded the stop.
+        stoppedOn: items.map(item => item.id),
+        runsByItem: new Map(
+          items.map(item => [
+            item.id,
+            [run(`${item.key}1`, item.id, 'build', '2026-11-02T00:00:00.000Z')],
+          ])
+        ),
+        mergedIds: merged.map(key => `item-${key}`),
+        queuedOn: queuedOn.map(key => `item-${key}`),
+        links: links.map(([from, to, kind = 'part_of'], index) => ({
+          id: `link-${String(index)}`,
+          kind: kind === 'ended' ? 'part_of' : kind,
+          from: byKey(from),
+          to: byKey(to),
+          ...act,
+          ended: kind === 'ended' ? act : null,
+        })),
+      });
+      return (await readItemWindow(read, PROJECT, wide)).items.map(item => [
+        item.item.key,
+        item.standing.state,
+      ]);
+    };
+    const split: Link[] = [
+      ['x', 'p'],
+      ['y', 'p'],
+    ];
+    // p was split into x and y, both merged; x has a later start queued, and is still merged.
+    expect(await states(['p', 'x', 'y'], split, ['x', 'y'], ['x'])).toEqual([
+      ['p', 'done'],
+      ['x', 'queued'],
+      ['y', 'done'],
+    ]);
+    // y is not merged, so p is not done; its work goes on in y, so it needs no decision.
+    expect(await states(['p', 'x', 'y'], split, ['x'])).toEqual([
+      ['p', 'resting'],
+      ['x', 'done'],
+      ['y', 'stopped'],
+    ]);
+    // An ended link joins no part: y's no longer counts against p.
+    expect(
+      await states(
+        ['p', 'x', 'y'],
+        [
+          ['x', 'p'],
+          ['y', 'p', 'ended'],
+        ],
+        ['x']
+      )
+    ).toEqual([
+      ['p', 'done'],
+      ['x', 'done'],
+      ['y', 'stopped'],
+    ]);
+    // A part is not done by its merged parent, and an item is not done by an item that
+    // depends on it.
+    expect(await states(['p', 'x'], [['x', 'p']], ['p'])).toEqual([
+      ['p', 'done'],
+      ['x', 'stopped'],
+    ]);
+    expect(await states(['p', 'x'], [['x', 'p', 'depends_on']], ['x'])).toEqual([
+      ['p', 'stopped'],
+      ['x', 'done'],
+    ]);
+    // x depends on p: while p is not done x waits for it, and once p merged x's stop is its own.
+    expect(await states(['p', 'x'], [['x', 'p', 'depends_on']], [])).toEqual([
+      ['p', 'stopped'],
+      ['x', 'waiting'],
+    ]);
+    expect(await states(['p', 'x'], [['x', 'p', 'depends_on']], ['p'])).toEqual([
+      ['p', 'done'],
+      ['x', 'stopped'],
+    ]);
+    // A part split again is done by its own parts, and so is the item it is part of.
+    expect(
+      await states(
+        ['p', 'x', 'z'],
+        [
+          ['z', 'x'],
+          ['x', 'p'],
+        ],
+        ['z']
+      )
+    ).toEqual([
+      ['p', 'done'],
+      ['x', 'done'],
+      ['z', 'done'],
+    ]);
+    // Two items part of each other: the read ends, neither is done, and both rest.
+    expect(
+      await states(
+        ['a', 'b'],
+        [
+          ['a', 'b'],
+          ['b', 'a'],
+        ],
+        []
+      )
+    ).toEqual([
+      ['a', 'resting'],
+      ['b', 'resting'],
+    ]);
+    // One window read shares what it learned of linked items across them, but never an
+    // answer a cycle cut (#286). Placing t meets d inside the cycle t, d and finds it not
+    // done; placed on its own for u, d is done through t, whose part m merged, so u's wait
+    // is over.
+    const [t, d, m, u] = ['t', 'd', 'm', 'u'];
+    const cycleRead = await states(
+      [t, d, m, u],
+      [
+        [t, d, 'depends_on'],
+        [t, d],
+        [m, t],
+        [u, d, 'depends_on'],
+      ],
+      [m]
+    );
+    expect(cycleRead.find(([key]) => key === u)).toEqual([u, 'stopped']);
+  });
+
   test('an item whose runs cannot all be read is reported as degraded, and the rest of it reads', async () => {
-    const page = await readItemWindow(source(['a1']), PROJECT, NOVEMBER);
+    const page = await readItemWindow(source({ unreadable: ['a1'] }), PROJECT, NOVEMBER);
     const a = page.items.find(read => read.item.key === 'a');
     expect(a?.runs.map(row => row.id)).toEqual(['a2']);
     expect(a?.degraded).toEqual([{ type: 'degraded', reason: 'run_unreadable', runId: 'a1' }]);

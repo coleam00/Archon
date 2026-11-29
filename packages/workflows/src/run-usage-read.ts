@@ -9,13 +9,21 @@ import { readNodeRecordEvent } from './node-record-reader';
 import { DEFERRED_NODE_USAGE_EVENT_TYPE } from './node-record-serialization';
 import {
   aggregateUsageReports,
-  buildRunUsageReport,
+  collectRunUsageEvidence,
   itemRunUsageReport,
+  notStartedUsageReport,
+  toRunUsageReport,
+  unknownRunUsageEvidence,
   unknownRunUsageReport,
   type ChildUsageReport,
+  type UsageEvidence,
 } from './run-usage-report';
-import { hasUnknownTokenTotal, parseRunUsage } from './schemas/run-usage';
-import type { RunUsageReport, UsageLimitation } from './schemas/run-usage-report';
+import {
+  USAGE_METRICS,
+  type RunUsageReport,
+  type UsageLimitation,
+} from './schemas/run-usage-report';
+import { parseRunUsage } from './schemas/run-usage';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
@@ -28,7 +36,6 @@ function getLog(): ReturnType<typeof createLogger> {
 export const USAGE_REPORT_EVENT_TYPES = [
   ...NODE_STATE_EVENT_TYPES,
   DEFERRED_NODE_USAGE_EVENT_TYPE,
-  'workflow_completed',
 ] as const;
 export type RunUsageReadStore = Pick<IWorkflowStore, 'getWorkflowRunsByIds' | 'listEventsForRuns'>;
 
@@ -38,13 +45,35 @@ interface UsageHistory {
   limitations: UsageLimitation[];
 }
 
+/**
+ * What a warning may carry about a record that failed to decode. A JSON.parse error's message
+ * quotes the rejected text, which may be a user's, so only its name is logged, also when a
+ * reader wrapped it as a cause. A validation error names the field that failed, never its value.
+ */
+function decodeFailure(error: unknown): Record<string, unknown> {
+  const cause = error instanceof Error ? error.cause : undefined;
+  const parse =
+    error instanceof SyntaxError ? error : cause instanceof SyntaxError ? cause : undefined;
+  return parse === undefined ? { err: error } : { errorName: parse.name };
+}
+
+/**
+ * What a warning may carry about a store read that failed. The store logs the cause at its own
+ * boundary, and the error it rethrows carries that message, which can quote a row's text.
+ */
+function storeReadFailure(error: unknown): Record<string, unknown> {
+  return { errorName: error instanceof Error ? error.name : typeof error };
+}
+
+/** A read keeps each run's evidence, so a parent folds its children in before any report exists. */
+type EvidenceReport = { evidence: UsageEvidence };
+
 function readHistory(run: WorkflowRun, events: readonly WorkflowEventRow[]): UsageHistory {
   const fold = newDagUsageFold(run.id);
   const limitations: UsageLimitation[] = [];
   for (const event of events) {
     if (!event.step_name) {
-      if (event.event_type !== 'workflow_completed')
-        limitations.push({ runId: run.id, reason: 'record_unreadable' });
+      limitations.push({ runId: run.id, reason: 'record_unreadable' });
       continue;
     }
     const row = { ...event, step_name: event.step_name };
@@ -56,7 +85,7 @@ function readHistory(run: WorkflowRun, events: readonly WorkflowEventRow[]): Usa
       }
     } catch (error) {
       getLog().warn(
-        { err: error, workflowRunId: run.id, path: row.step_name },
+        { ...decodeFailure(error), workflowRunId: run.id, path: row.step_name },
         'run_usage.record_unreadable'
       );
       limitations.push({ runId: run.id, path: row.step_name, reason: 'record_unreadable' });
@@ -69,7 +98,7 @@ async function loadHistories(
   store: RunUsageReadStore,
   runs: readonly WorkflowRun[],
   histories: Map<string, UsageHistory>,
-  unavailable: Map<string, RunUsageReport>
+  unavailable: Map<string, UsageEvidence>
 ): Promise<void> {
   if (runs.length === 0) return;
   let events: Map<string, WorkflowEventRow[]>;
@@ -81,7 +110,7 @@ async function loadHistories(
     );
   } catch (batchError) {
     getLog().warn(
-      { err: batchError, workflowRunIds: runs.map(run => run.id) },
+      { ...storeReadFailure(batchError), workflowRunIds: runs.map(run => run.id) },
       'run_usage.history_batch_unavailable'
     );
     for (const run of runs) {
@@ -91,8 +120,11 @@ async function loadHistories(
         });
         histories.set(run.id, readHistory(run, events.get(run.id) ?? []));
       } catch (error) {
-        getLog().warn({ err: error, workflowRunId: run.id }, 'run_usage.history_unavailable');
-        unavailable.set(run.id, unknownRunUsageReport(run, 'history_unavailable'));
+        getLog().warn(
+          { ...storeReadFailure(error), workflowRunId: run.id },
+          'run_usage.history_unavailable'
+        );
+        unavailable.set(run.id, unknownRunUsageEvidence(run, 'history_unavailable'));
       }
     }
     return;
@@ -104,7 +136,7 @@ async function loadReferencedChildren(
   store: RunUsageReadStore,
   roots: readonly WorkflowRun[],
   histories: Map<string, UsageHistory>,
-  unavailable: Map<string, RunUsageReport>
+  unavailable: Map<string, UsageEvidence>
 ): Promise<void> {
   const attempted = new Set(roots.map(run => run.id));
   let level = roots.map(run => run.id);
@@ -121,7 +153,7 @@ async function loadReferencedChildren(
       children = await store.getWorkflowRunsByIds(childIds);
     } catch (error) {
       getLog().warn(
-        { err: error, childRunIds: childIds },
+        { ...storeReadFailure(error), childRunIds: childIds },
         'run_usage.child_lookup_batch_unavailable'
       );
       // One malformed row rejects the combined lookup. Read each child on its
@@ -133,7 +165,10 @@ async function loadReferencedChildren(
           const rows = await store.getWorkflowRunsByIds([id]);
           children.push(...rows.filter(row => row.id === id));
         } catch (childError) {
-          getLog().warn({ err: childError, childRunId: id }, 'run_usage.child_lookup_unavailable');
+          getLog().warn(
+            { ...storeReadFailure(childError), childRunId: id },
+            'run_usage.child_lookup_unavailable'
+          );
         }
       }
     }
@@ -142,39 +177,39 @@ async function loadReferencedChildren(
   }
 }
 
-interface ResolvedUsageReport {
-  result: ChildUsageReport;
+interface ResolvedEvidence {
+  result: EvidenceReport | ChildUsageReport;
   cycleCut: boolean;
 }
 
-function resolveReport(
+function resolveEvidence(
   runId: string,
   histories: ReadonlyMap<string, UsageHistory>,
-  unavailable: ReadonlyMap<string, RunUsageReport>,
-  cache: Map<string, RunUsageReport>,
+  unavailable: ReadonlyMap<string, UsageEvidence>,
+  cache: Map<string, UsageEvidence>,
   ancestors: ReadonlySet<string>
-): ResolvedUsageReport {
+): ResolvedEvidence {
   if (ancestors.has(runId)) return { result: { reason: 'child_cycle' }, cycleCut: true };
   const cached = cache.get(runId) ?? unavailable.get(runId);
-  if (cached !== undefined) return { result: { report: cached }, cycleCut: false };
+  if (cached !== undefined) return { result: { evidence: cached }, cycleCut: false };
   const history = histories.get(runId);
   if (history === undefined) return { result: { reason: 'child_unavailable' }, cycleCut: false };
   const next = new Set([...ancestors, runId]);
   const children = new Map<string, ChildUsageReport>();
   let cycleCut = false;
   for (const id of history.fold.reportedChildUsage.keys()) {
-    const child = resolveReport(id, histories, unavailable, cache, next);
+    const child = resolveEvidence(id, histories, unavailable, cache, next);
     children.set(id, child.result);
     cycleCut ||= child.cycleCut;
   }
-  const report = buildRunUsageReport(history.run, history.fold, {
+  const evidence = collectRunUsageEvidence(history.run, history.fold, {
     children,
     limitations: history.limitations,
   });
   // A cycle cut depends on the ancestor set. Caching it would make a later root
-  // in the same request reuse a report that was built for a different cut.
-  if (!cycleCut) cache.set(runId, report);
-  return { result: { report }, cycleCut };
+  // in the same request reuse evidence that was collected for a different cut.
+  if (!cycleCut) cache.set(runId, evidence);
+  return { result: { evidence }, cycleCut };
 }
 
 export async function readRunUsageReports(
@@ -182,17 +217,17 @@ export async function readRunUsageReports(
   roots: readonly WorkflowRun[]
 ): Promise<Map<string, RunUsageReport>> {
   const histories = new Map<string, UsageHistory>();
-  const unavailable = new Map<string, RunUsageReport>();
+  const unavailable = new Map<string, UsageEvidence>();
   await loadHistories(store, roots, histories, unavailable);
   await loadReferencedChildren(store, roots, histories, unavailable);
-  const cache = new Map<string, RunUsageReport>();
+  const cache = new Map<string, UsageEvidence>();
   const result = new Map<string, RunUsageReport>();
   for (const root of roots) {
-    const resolved = resolveReport(root.id, histories, unavailable, cache, new Set());
+    const resolved = resolveEvidence(root.id, histories, unavailable, cache, new Set());
     result.set(
       root.id,
-      'report' in resolved.result
-        ? resolved.result.report
+      'evidence' in resolved.result
+        ? toRunUsageReport(resolved.result.evidence)
         : unknownRunUsageReport(root, 'history_unavailable')
     );
   }
@@ -207,21 +242,34 @@ export async function readRunUsageReport(
   return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
 }
 
+/**
+ * The usage of an item's own runs: one report per run, built once from the run histories,
+ * and their sum. An own run the item read could not load reports itself as unavailable, so
+ * the sum stays unknown for what it would have contributed instead of reading as zero.
+ */
 export async function readItemUsage(
   store: RunUsageReadStore,
   runs: readonly WorkflowRun[],
   missingRunIds: readonly string[]
 ): Promise<{ reports: RunUsageReport[]; aggregate: RunUsageReport }> {
   const read = await readRunUsageReports(store, runs);
-  const reports = runs.map(run =>
-    itemRunUsageReport(run, read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable'))
-  );
+  const reports = runs.map(run => {
+    const resolved = read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+    // An admitted run that never started has no AI node to account for. A readable but empty
+    // history is the evidence; an unreadable one stays unknown.
+    const notStarted =
+      run.status === 'pending' &&
+      Object.values(resolved.totals).every(amount => amount === null) &&
+      USAGE_METRICS.every(metric =>
+        resolved.coverage[metric].gaps.some(gap => gap.reason === 'history_absent')
+      );
+    return itemRunUsageReport(run, notStarted ? notStartedUsageReport() : resolved);
+  });
   const aggregate = aggregateUsageReports(reports, {
     missingRunIds,
-    unknownTokens: runs.some(
-      run =>
-        hasUnknownTokenTotal(run.metadata) || parseRunUsage(run.metadata).tokensUnknown === true
-    ),
+    // A recorded figure with only one token axis says the token totals are unknown, as the
+    // item's spend is the sum of whole runs.
+    unknownTokens: runs.some(run => parseRunUsage(run.metadata).tokensUnknown === true),
   });
   return { reports, aggregate };
 }

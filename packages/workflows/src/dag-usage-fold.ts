@@ -1,6 +1,6 @@
 import { createLogger } from '@archon/paths';
 import { mergeTokenUsage, modelCallUsageSchema, type TokenUsage } from '@archon/provider-contract';
-import { sumFanOutTokens, sumReportedCost } from './dag/usage';
+import { COST_TOLERANCE_USD, sumFanOutTokens, sumReportedCost } from './dag/usage';
 import {
   readDeferredNodeUsageEvent,
   readNodeRecordEvent,
@@ -25,11 +25,15 @@ function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('workflow.dag-usage-fold'));
 }
 
-export interface DagUsageRow {
-  step_name: string;
+/** A persisted workflow event row, as the store returns it. */
+export interface DagUsageEventRow {
+  step_name?: string | null;
   event_type: string;
   data?: string | Record<string, unknown>;
 }
+
+/** A row that names its node. */
+export type DagUsageRow = DagUsageEventRow & { step_name: string };
 
 export interface DagUsageMeasurement {
   tokens:
@@ -61,6 +65,8 @@ export interface DagUsageFold {
   readonly childUsagePaths: Map<string, Set<string>>;
   readonly opaqueChildUsagePaths: Map<string, Set<string>>;
   readonly unattributedChildUsagePaths: Set<string>;
+  /** Metrics whose row amount its own `child_usage` baselines do not account for. */
+  readonly unreconciledChildUsagePaths: Map<string, Set<'usd' | 'inputTokens' | 'outputTokens'>>;
   readonly latestNodeKindByPath: Map<string, NodeDescriptor['kind']>;
 }
 
@@ -73,6 +79,7 @@ export function newDagUsageFold(runId: string): DagUsageFold {
     childUsagePaths: new Map(),
     opaqueChildUsagePaths: new Map(),
     unattributedChildUsagePaths: new Set(),
+    unreconciledChildUsagePaths: new Map(),
     latestNodeKindByPath: new Map(),
   };
 }
@@ -161,14 +168,7 @@ export function foldDagUsageRecord(
   foldNodeUsage(fold, row, record, evidence);
 }
 
-export function foldDagUsage(
-  rows: readonly {
-    step_name?: string | null;
-    event_type: string;
-    data?: string | Record<string, unknown>;
-  }[],
-  runId: string
-): DagUsageFold {
+export function foldDagUsage(rows: readonly DagUsageEventRow[], runId: string): DagUsageFold {
   const fold = newDagUsageFold(runId);
   for (const row of rows) {
     if (!row.step_name) continue;
@@ -176,6 +176,9 @@ export function foldDagUsage(
     if (row.event_type === DEFERRED_NODE_USAGE_EVENT_TYPE) {
       foldDeferredUsage(fold, usageRow);
     } else if (NODE_STATE_EVENT_TYPES.some(type => type === row.event_type)) {
+      // The resume snapshot skips a node row whose data is not JSON, with a warning, and
+      // keeps the rows after it. This entry point does the same.
+      if (dataIsNotJson(runId, usageRow)) continue;
       const record = readNodeRecordEvent({
         workflow_run_id: runId,
         ...usageRow,
@@ -185,6 +188,27 @@ export function foldDagUsage(
     }
   }
   return fold;
+}
+
+function dataIsNotJson(runId: string, row: DagUsageRow): boolean {
+  if (typeof row.data !== 'string') return false;
+  try {
+    JSON.parse(row.data);
+    return false;
+  } catch (parseErr) {
+    // A JSON.parse error message quotes the rejected input, which may hold user text, so the
+    // warning carries the error's name and the data's length, never the error or the data.
+    getLog().warn(
+      {
+        errorName: (parseErr as Error).name,
+        dataLength: row.data.length,
+        runId,
+        stepName: row.step_name,
+      },
+      'db.workflow_dag_node_output_parse_failed'
+    );
+    return true;
+  }
 }
 
 export interface UsageContribution {
@@ -213,9 +237,19 @@ function isReportedTokens(
   );
 }
 
+/** What kind of thing a value that failed its shape check is, for a warning that must not repeat it. */
+function typeOf(value: unknown): string {
+  return value === null ? 'null' : typeof value;
+}
+
 function readTokens(runId: string, stepName: string, tokens: unknown): TokenUsage | undefined {
   if (!isReportedTokens(tokens)) {
-    getLog().warn({ runId, stepName, tokens }, 'db.workflow_dag_node_tokens_invalid_ignored');
+    // The value failed its shape check, so it may be any text a provider or an older binary
+    // wrote. Log what kind of thing it is, not the thing.
+    getLog().warn(
+      { runId, stepName, tokenType: typeOf(tokens) },
+      'db.workflow_dag_node_tokens_invalid_ignored'
+    );
     return undefined;
   }
   const normalized: TokenUsage = { input: tokens.input, output: tokens.output };
@@ -226,7 +260,7 @@ function readTokens(runId: string, stepName: string, tokens: unknown): TokenUsag
       normalized[axis] = value;
     } else {
       getLog().warn(
-        { runId, stepName, axis, value },
+        { runId, stepName, axis, valueType: typeOf(value) },
         'db.workflow_dag_node_optional_tokens_invalid_ignored'
       );
     }
@@ -247,7 +281,10 @@ function readCost(runId: string, stepName: string, costUsd: unknown): number | u
   // silently poison the total (NaN > 0 is false, which would drop the run's
   // cost from the persisted metadata with no trace).
   if (typeof costUsd === 'number' && Number.isFinite(costUsd)) return costUsd;
-  getLog().warn({ runId, stepName, costUsd }, 'db.workflow_dag_node_cost_invalid_ignored');
+  getLog().warn(
+    { runId, stepName, costType: typeOf(costUsd) },
+    'db.workflow_dag_node_cost_invalid_ignored'
+  );
   return undefined;
 }
 
@@ -469,20 +506,31 @@ function foldReportedChildUsage(
 function foldChildUsage(fold: DagUsageFold, record: ReadNodeRecordEvent): void {
   const { data, path } = record;
   if (data.child_usage !== undefined) {
+    const prior = new Map(
+      data.child_usage.map(usage => [
+        usage.childRunId,
+        fold.reportedChildUsage.get(usage.childRunId),
+      ])
+    );
+    const own = readUsage(fold, path, record.rawUsage);
     foldReportedChildUsage(fold, data.child_usage);
     for (const usage of data.child_usage) recordChildUsagePath(fold, usage.childRunId, path);
+    // A row that keeps an increment in the total must be the increment its children
+    // report. A total already replaces the segment it covers, so it need not equal them.
+    if (nodeCostScope(data) !== 'total')
+      recordUnreconciledChildUsage(fold, path, own, data.child_usage, prior);
     return;
   }
   if (data.type !== 'workflow') return;
   const usage = readUsage(fold, path, record.rawUsage);
-  if (
+  // A zero increment has no amount to allocate among children.
+  const zeroIncrement =
+    usage.costPartial !== true &&
     (usage.costUsd ?? 0) === 0 &&
     !usage.tokensUnknown &&
     Object.values(usage.tokens ?? {}).every(
       value => value === undefined || value === 0 || (Array.isArray(value) && value.length === 0)
-    )
-  )
-    return;
+    );
   const ids = new Set(
     data.fan_out_outcome?.slots.flatMap(slot => ('child_run_id' in slot ? [slot.child_run_id] : []))
   );
@@ -490,10 +538,11 @@ function foldChildUsage(fold: DagUsageFold, record: ReadNodeRecordEvent): void {
   // Historical fan-out increments cannot be allocated among children. Keep their
   // node-level spend readable without inventing cumulative child baselines.
   if (ids.size !== 1) {
-    fold.unattributedChildUsagePaths.add(path);
+    if (!zeroIncrement) fold.unattributedChildUsagePaths.add(path);
     return;
   }
   // Legacy workflow rows report increments, unlike child_usage's cumulative baselines.
+  // A zero increment still names its child, which the usage report reads through this map.
   for (const id of ids) {
     recordChildUsagePath(fold, id, path);
     const contributions = [fold.reportedChildUsage.get(id) ?? {}, usage];
@@ -503,6 +552,60 @@ function foldChildUsage(fold: DagUsageFold, record: ReadNodeRecordEvent): void {
       tokensUnknown: contributions.some(value => value.tokensUnknown),
     });
   }
+}
+
+type ChildUsageBaseline = { costUsd?: number; tokens?: TokenUsage; tokensUnknown?: boolean };
+
+/** What the row's `child_usage` baselines gained over the ones the fold already holds. */
+function childUsageDeltas(
+  reported: NonNullable<ReadNodeRecordEvent['data']['child_usage']>,
+  prior: ReadonlyMap<string, ChildUsageBaseline | undefined>
+): { costUsd?: number; input?: number; output?: number } {
+  let costUsd = 0;
+  let input = 0;
+  let output = 0;
+  for (const usage of reported) {
+    const before = prior.get(usage.childRunId);
+    if (usage.costUsd === undefined) costUsd = Number.NaN;
+    else if (!Number.isNaN(costUsd)) costUsd += Math.max(0, usage.costUsd - (before?.costUsd ?? 0));
+    if (usage.tokens === undefined || usage.tokensUnknown === true) {
+      input = Number.NaN;
+      output = Number.NaN;
+    } else if (!Number.isNaN(input)) {
+      input += Math.max(0, usage.tokens.input - (before?.tokens?.input ?? 0));
+      output += Math.max(0, usage.tokens.output - (before?.tokens?.output ?? 0));
+    }
+  }
+  return {
+    ...(Number.isNaN(costUsd) ? {} : { costUsd }),
+    ...(Number.isNaN(input) ? {} : { input, output }),
+  };
+}
+
+function recordUnreconciledChildUsage(
+  fold: DagUsageFold,
+  path: string,
+  own: UsageContribution,
+  reported: NonNullable<ReadNodeRecordEvent['data']['child_usage']>,
+  prior: ReadonlyMap<string, ChildUsageBaseline | undefined>
+): void {
+  const deltas = childUsageDeltas(reported, prior);
+  const missed: ('usd' | 'inputTokens' | 'outputTokens')[] = [];
+  if (
+    own.costUsd !== undefined &&
+    own.costPartial !== true &&
+    deltas.costUsd !== undefined &&
+    Math.abs(own.costUsd - deltas.costUsd) > COST_TOLERANCE_USD
+  )
+    missed.push('usd');
+  if (own.tokens !== undefined && own.tokensUnknown !== true && deltas.input !== undefined) {
+    if (own.tokens.input !== deltas.input) missed.push('inputTokens');
+    if (own.tokens.output !== deltas.output) missed.push('outputTokens');
+  }
+  if (missed.length === 0) return;
+  const metrics = fold.unreconciledChildUsagePaths.get(path) ?? new Set();
+  for (const metric of missed) metrics.add(metric);
+  fold.unreconciledChildUsagePaths.set(path, metrics);
 }
 
 export function countedUsage(

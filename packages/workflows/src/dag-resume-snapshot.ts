@@ -5,6 +5,7 @@ import {
   foldDagUsageRecord,
   foldDeferredUsage,
   newDagUsageFold,
+  type DagUsageEventRow,
   type DagUsageFold,
 } from './dag-usage-fold';
 import type { FanOutInstanceSnapshot } from './fan-out-identity';
@@ -34,11 +35,7 @@ function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('workflow.dag-resume-snapshot'));
 }
 
-export interface DagResumeEvent {
-  step_name?: string | null;
-  event_type: string;
-  data?: string | Record<string, unknown>;
-}
+export type DagResumeEvent = DagUsageEventRow;
 
 /**
  * Keep the failure a `node_failed` row records, as a later pass replays it. Every other
@@ -147,8 +144,14 @@ function parseRowData(fold: ResumeFold, row: FoldedRow): Record<string, unknown>
   try {
     return typeof row.data === 'string' ? JSON.parse(row.data) : (row.data ?? {});
   } catch (parseErr) {
+    // A JSON.parse error message quotes the rejected input, which may hold user text.
     getLog().warn(
-      { err: parseErr as Error, runId: fold.runId, stepName: row.step_name },
+      {
+        errorName: (parseErr as Error).name,
+        dataLength: row.data?.length,
+        runId: fold.runId,
+        stepName: row.step_name,
+      },
       'db.workflow_dag_node_output_parse_failed'
     );
     return undefined;

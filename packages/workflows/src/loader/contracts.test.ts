@@ -583,7 +583,60 @@ nodes:${node}
   });
 });
 
+describe('display: is no part of the result contract', () => {
+  it('passes a definition whose display names an outcome it cannot take, as dispatch checks it', () => {
+    const { workflow, error } = parseWorkflow(
+      `
+name: decides
+description: decides
+returns: { node: decide, outcome: outcome }
+nodes:
+  - id: decide
+    bash: echo '{"outcome":"go"}'
+    output_format:
+      type: object
+      properties: { outcome: { type: string, enum: [go, stop] } }
+      required: [outcome]
+`,
+      'decides.yaml'
+    );
+    expect(error).toBeNull();
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    // Built by hand, past the loader that drops stale words: words never refuse a run.
+    const stale = resolveWorkflow({
+      ...workflow,
+      display: {
+        label: 'Decides',
+        outcomes: { gone: { label: 'Gone' } },
+        phases: [
+          {
+            label: 'P',
+            cards: [{ title: 'A', text: 'a', icon: 'send', kind: 'script', covers: ['nope'] }],
+          },
+        ],
+      },
+    });
+    expect(validateWorkflowResultContract(stale)).toBeNull();
+  });
+});
+
 describe('workflow result contract: returns.options', () => {
+  it('loads labelled options; the label stays out of the schema the model writes to', () => {
+    const { workflow, error } = parse(`{ node: decide, asks: asks, options: [
+      { id: send-back, label: sent back, does: The builder continues., cost: A round. },
+      { id: take-as-is, does: The change goes on as it is., cost: Nothing more is built. }
+    ] }`);
+    expect(error).toBeNull();
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    const declared = workflow.result?.options ?? [];
+    expect(declared[0]?.label).toBe('sent back');
+    const resolved = resolveWorkflow(workflow);
+    expect(validateWorkflowResultContract(resolved)).toBeNull();
+    expect(itemAsksJsonSchema(declared)).toEqual(
+      itemAsksJsonSchema(declared.map(({ label: _label, ...option }) => option))
+    );
+  });
+
   const OPTIONS = `[
       { id: send-back, does: The builder continues., cost: A round. },
       { id: take-as-is, does: The change goes on as it is., cost: Nothing more is built. }
@@ -697,10 +750,11 @@ nodes:
     if (workflow === null) throw new Error('Expected the workflow to load');
     const resolved = resolveWorkflow(workflow);
     const node = resolved.nodes.find(candidate => candidate.id === 'host');
-    expect(node?.output_format?.properties).toEqual({
+    if (node === undefined) throw new Error('Expected the host node');
+    expect(node.output_format?.properties).toEqual({
       summary: { type: 'string' },
       asks: itemAsksJsonSchema(),
-      waits: itemWaitsJsonSchema(),
+      waits: itemWaitsJsonSchema(node),
     });
     expect(node?.output_format?.required).toEqual(['asks', 'waits']);
     expect(validateWorkflowResultContract(resolved)).toBeNull();
@@ -716,7 +770,7 @@ nodes:
   });
 });
 
-describe('workflow result contract: returns.final and returns.summary', () => {
+describe('workflow result contract: returns.ends, observes and returns.summary', () => {
   const parse = (
     declaration: string,
     properties = `stage: { type: string, enum: [approve, replan, landed] }
@@ -740,17 +794,38 @@ nodes:
       'deliver.yaml'
     );
 
-  it('loads final outcomes of an enum and a declared string summary', () => {
+  it('loads finishing outcomes of an enum and a declared string summary', () => {
     const { workflow, error } = parse(
-      'returns: { node: result, outcome: stage, final: [landed], summary: why }'
+      'returns: { node: result, outcome: stage, ends: [landed], summary: why }'
     );
     expect(error).toBeNull();
-    expect(workflow?.result).toEqual({ outcome: 'stage', final: ['landed'], summary: 'why' });
+    expect(workflow?.result).toEqual({ outcome: 'stage', ends: ['landed'], summary: 'why' });
+  });
+
+  it('loads observes: true on a workflow', () => {
+    const { workflow, error } = parse('observes: true\nreturns: { node: result, outcome: stage }');
+    expect(error).toBeNull();
+    expect(workflow?.observes).toBe(true);
+  });
+
+  it('refuses returns.final, naming both declarations that replace it', () => {
+    const message = parse('returns: { node: result, outcome: stage, final: [landed] }').error
+      ?.error;
+    expect(message).toContain('returns.final was removed');
+    expect(message).toContain('returns.ends');
+    expect(message).toContain('observes: true');
+  });
+
+  it('refuses an observing workflow that ends its item', () => {
+    expect(
+      parse('observes: true\nreturns: { node: result, outcome: stage, ends: [landed] }').error
+        ?.error
+    ).toContain('both observes: true and returns.ends');
   });
 
   it('takes the boolean form by its outcome names', () => {
     const { error } = parse(
-      'returns: { node: result, outcome: green, final: [succeeded] }',
+      'returns: { node: result, outcome: green, ends: [succeeded] }',
       'green: { type: boolean }',
       'green'
     );
@@ -758,9 +833,9 @@ nodes:
   });
 
   it.each([
-    ['a value the outcome cannot take', 'outcome: stage, final: [merged]', "names 'merged'"],
-    ['a value named twice', 'outcome: stage, final: [landed, landed]', "'landed' twice"],
-    ['final without an outcome', 'final: [landed]', 'needs returns.outcome'],
+    ['a value the outcome cannot take', 'outcome: stage, ends: [merged]', "names 'merged'"],
+    ['a value named twice', 'outcome: stage, ends: [landed, landed]', "'landed' twice"],
+    ['ends without an outcome', 'ends: [landed]', 'needs returns.outcome'],
     ['an undeclared summary', 'outcome: stage, summary: reason', "returns.summary: 'reason'"],
     [
       'a summary that is not a string',
