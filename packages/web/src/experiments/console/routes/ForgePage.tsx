@@ -21,7 +21,14 @@ import { K } from '../store/keys';
 
 type Stats = ForgeOverview['stats'];
 type Stat = NonNullable<Stats[keyof Stats]>;
-type ForgeRefresh = ReturnType<typeof useForgeRefresh>;
+
+/** The project's workflows, which decide the Review and Ship actions, and their read's failure. */
+interface ProjectWorkflows {
+  list: readonly Workflow[];
+  /** Set when the list could not be read, so no action can be offered. */
+  failure: Error | undefined;
+  retry: () => void;
+}
 
 /**
  * The workflow each row's action starts, and the input that takes the item. The draft card
@@ -50,10 +57,9 @@ export function ForgePage(): ReactElement {
     skill.getProject(projectId)
   );
   const forge = useProjectForge(projectId);
-  const refresh = useForgeRefresh(projectId);
   // Read beside the forge, not after it: a row whose action has not loaded yet looks like
   // a row that has none.
-  const { data: listed } = useEntity(
+  const listed = useEntity(
     project === undefined ? 'noop:forge-workflows' : K.workflows(project.path),
     () => (project === undefined ? Promise.resolve(undefined) : skill.listWorkflows(project.path))
   );
@@ -69,11 +75,13 @@ export function ForgePage(): ReactElement {
       <div className="flex-1 overflow-y-auto px-4 pb-7.5 pt-5.5 md:px-7.5">
         <ForgeBody
           projectId={projectId}
-          workflows={listed?.workflows ?? []}
+          workflows={{
+            list: listed.data?.workflows ?? [],
+            failure: listed.data === undefined ? listed.error : undefined,
+            retry: listed.refetch,
+          }}
           forge={forge.data}
           error={forge.error}
-          retry={forge.refetch}
-          refresh={refresh}
         />
       </div>
     </section>
@@ -85,27 +93,13 @@ function ForgeBody({
   workflows,
   forge,
   error,
-  retry,
-  refresh,
 }: {
   projectId: string;
-  workflows: readonly Workflow[];
+  workflows: ProjectWorkflows;
   forge: Exclude<ProjectForge, { kind: 'none' }> | undefined;
   error: Error | undefined;
-  retry: () => void;
-  refresh: ForgeRefresh;
 }): ReactElement {
-  // The server does not keep a failed read, so reading again is the repair for a failure
-  // that has passed.
-  const tryAgain = (
-    <button
-      type="button"
-      onClick={retry}
-      className="rounded border border-border px-2.5 py-1 text-console-12 text-text-primary hover:bg-surface-hover"
-    >
-      Try again
-    </button>
-  );
+  const tryAgain = <TryAgain projectId={projectId} />;
   if (forge === undefined)
     return error === undefined ? (
       <EmptyState title="Loading the repository…" />
@@ -146,9 +140,27 @@ function ForgeBody({
       forge={forge}
       overview={forge.overview.value}
       syncedAt={forge.overview.syncedAt}
-      refresh={refresh}
       rereadError={error}
     />
+  );
+}
+
+/**
+ * Reads the forge again. The server does not keep a failed read, so reading again is the
+ * repair for a failure that has passed.
+ */
+function TryAgain({ projectId }: { projectId: string }): ReactElement {
+  const { refreshing, refresh } = useForgeRefresh(projectId);
+  return (
+    <button
+      type="button"
+      onClick={refresh}
+      aria-disabled={refreshing}
+      aria-busy={refreshing}
+      className="rounded border border-border px-2.5 py-1 text-console-12 text-text-primary hover:bg-surface-hover aria-disabled:opacity-50"
+    >
+      {refreshing ? 'Trying again…' : 'Try again'}
+    </button>
   );
 }
 
@@ -158,15 +170,13 @@ function ForgeOverviewView({
   forge,
   overview,
   syncedAt,
-  refresh,
   rereadError,
 }: {
   projectId: string;
-  workflows: readonly Workflow[];
+  workflows: ProjectWorkflows;
   forge: ForgeProject;
   overview: ForgeOverview;
   syncedAt: string;
-  refresh: ForgeRefresh;
   rereadError: Error | undefined;
 }): ReactElement {
   const { stats, actor } = overview;
@@ -175,10 +185,10 @@ function ForgeOverviewView({
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6">
       <RepoCard
+        projectId={projectId}
         forge={forge}
         overview={overview}
         syncedAt={syncedAt}
-        refresh={refresh}
         rereadError={rereadError}
       />
       <TileGroup
@@ -205,17 +215,32 @@ function ForgeOverviewView({
           ['Issues closed', stats.issues_closed_since],
         ]}
       />
+      {workflows.failure === undefined ? null : (
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          <p className="min-w-0 text-console-12 text-error">
+            The project's workflows could not be listed, so Review and Ship are not offered:{' '}
+            {workflows.failure.message}
+          </p>
+          <button
+            type="button"
+            onClick={workflows.retry}
+            className="rounded border border-border px-2.5 py-1 text-console-12 text-text-primary hover:bg-surface-hover"
+          >
+            Try again
+          </button>
+        </div>
+      )}
       <ItemList
         title="Newest open pull/merge requests"
         items={overview.pull_requests}
         projectId={projectId}
-        workflows={workflows}
+        workflows={workflows.list}
       />
       <ItemList
         title="Newest open issues"
         items={overview.issues}
         projectId={projectId}
-        workflows={workflows}
+        workflows={workflows.list}
       />
     </div>
   );
@@ -235,19 +260,20 @@ function Section({ title, children }: { title: string; children: ReactNode }): R
 const external = { target: '_blank', rel: 'noreferrer' } as const;
 
 function RepoCard({
+  projectId,
   forge,
   overview,
   syncedAt,
-  refresh,
   rereadError,
 }: {
+  projectId: string;
   forge: ForgeProject;
   overview: ForgeOverview;
   syncedAt: string;
-  refresh: ForgeRefresh;
   /** Set when a later read failed and the card still shows the one from `syncedAt`. */
   rereadError: Error | undefined;
 }): ReactElement {
+  const refresh = useForgeRefresh(projectId);
   const facts: [string, ReactNode][] = [];
   if (overview.stars !== undefined) facts.push(['Stars', overview.stars.toLocaleString('en-US')]);
   if (overview.forks !== undefined) facts.push(['Forks', overview.forks.toLocaleString('en-US')]);
@@ -299,17 +325,17 @@ function RepoCard({
         </dl>
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <p className="text-console-11 text-text-tertiary">
+        <p aria-live="polite" className="text-console-11 text-text-tertiary">
           Synced {formatDateTime(syncedAt)} through the {forge.plugin.name} plugin{' '}
           {forge.plugin.version}
         </p>
         <button
           type="button"
           onClick={refresh.refresh}
-          disabled={refresh.refreshing}
+          aria-disabled={refresh.refreshing}
           aria-busy={refresh.refreshing}
           title={`Read the repository from ${forge.forge.name} again`}
-          className="rounded border border-border px-2 py-0.5 text-console-11 text-text-primary hover:bg-surface-hover disabled:opacity-50"
+          className="rounded border border-border px-2 py-0.5 text-console-11 text-text-primary hover:bg-surface-hover aria-disabled:opacity-50"
         >
           {refresh.refreshing ? 'Refreshing…' : 'Refresh'}
         </button>

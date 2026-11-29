@@ -23,13 +23,15 @@ export function useProjectForge(projectId: string): EntityView<ProjectForge> {
 /**
  * Reads the project's forge again, past the server's cache, into the key every reader of
  * `useProjectForge` shares. What is on screen stays until the answer lands; a request that
- * fails leaves it there with the key's `error` set.
+ * fails leaves it there with the key's `error` set. While one runs, `refresh` does nothing,
+ * so its button can be `aria-disabled` rather than `disabled`, which would drop keyboard focus.
  */
 export function useForgeRefresh(projectId: string): { refreshing: boolean; refresh: () => void } {
   const [refreshing, setRefreshing] = useState(false);
   return {
     refreshing,
     refresh: (): void => {
+      if (refreshing) return;
       setRefreshing(true);
       void reload(K.projectForge(projectId), () =>
         skill.getProjectForge(projectId, { refresh: true })

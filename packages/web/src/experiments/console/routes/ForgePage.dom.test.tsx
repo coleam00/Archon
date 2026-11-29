@@ -1,6 +1,7 @@
 /**
- * The forge tab mounted, for its Refresh button: the read on screen stays while a refresh
- * runs, and a refresh that fails is never shown as one that worked. The static renders in
+ * The forge tab mounted, for what it reads again: the read on screen stays while a refresh
+ * runs, a refresh that fails is never shown as one that worked, and a failed read of the
+ * forge or of the project's workflows can be tried again. The static renders in
  * `ForgePage.test.tsx` cover what the tab draws.
  */
 import { afterEach, expect, test } from 'bun:test';
@@ -60,16 +61,29 @@ const json = (body: unknown, status = 200): Response =>
   });
 
 const BEFORE = forgeRead('2026-11-27T12:00:07.000Z', 217);
-/** How the server answers `?refresh=true`; each test sets it. */
+const REFUSED = forge({
+  status: 'failed',
+  error: { kind: 'rate_limited', message: 'The forge said to slow down.' },
+});
+/** What the page's ordinary read of the forge gets. */
+let shown: ForgeProject = BEFORE;
+/** How the server answers `?refresh=true`; each test that refreshes sets it. */
 let answerRefresh: () => Promise<Response>;
 let refreshes = 0;
+/** How the server answers the workflow list, for a test that does not seed it. */
+let answerWorkflows: () => Promise<Response>;
+let workflowReads = 0;
 globalThis.fetch = Object.assign(
   async (input: RequestInfo | URL): Promise<Response> => {
     const url = String(input);
-    if (url === '/api/codebases/p1/forge') return json(BEFORE);
+    if (url === '/api/codebases/p1/forge') return json(shown);
     if (url === '/api/codebases/p1/forge?refresh=true') {
       refreshes++;
       return answerRefresh();
+    }
+    if (url.startsWith('/api/workflows?')) {
+      workflowReads++;
+      return answerWorkflows();
     }
     throw new Error(`the test fetched ${url}`);
   },
@@ -81,17 +95,19 @@ afterEach(async () => {
   await unmount?.();
   unmount = undefined;
   refreshes = 0;
+  workflowReads = 0;
+  shown = BEFORE;
   for (const prefix of ['project', 'workflows', 'project-forge']) invalidate(prefix);
 });
 
-async function mountForge(): Promise<{
+async function mountForge({ seedWorkflows = true } = {}): Promise<{
   page: HTMLElement;
-  button: () => HTMLButtonElement;
+  button: (label?: string) => HTMLButtonElement;
   synced: () => string;
 }> {
   set(K.project(PROJECT.id), PROJECT);
-  set(K.projectForge(PROJECT.id), BEFORE);
-  set(K.workflows(PROJECT.path), { workflows: [], recommended: [] });
+  set(K.projectForge(PROJECT.id), shown);
+  if (seedWorkflows) set(K.workflows(PROJECT.path), { workflows: [], recommended: [] });
   const mounted = await mount(
     <MemoryRouter initialEntries={[`/console/p/${PROJECT.id}/forge`]}>
       <Routes>
@@ -104,11 +120,11 @@ async function mountForge(): Promise<{
   const page = mounted.container;
   return {
     page,
-    button: () => {
+    button: (label = 'Refresh') => {
       const found = [...page.querySelectorAll('button')].find(button =>
-        button.textContent?.startsWith('Refresh')
+        button.textContent?.startsWith(label)
       );
-      if (found === undefined) throw new Error('no Refresh button');
+      if (found === undefined) throw new Error(`no ${label} button`);
       return found;
     },
     synced: () =>
@@ -135,7 +151,7 @@ test('Refresh is busy and unclickable while it runs, keeps the read on screen, t
 
   await click(button());
   expect(button().textContent).toBe('Refreshing…');
-  expect(button().disabled).toBe(true);
+  expect(button().getAttribute('aria-disabled')).toBe('true');
   await click(button());
   expect(refreshes).toBe(1);
   // No blank flash: the earlier read is still drawn.
@@ -149,7 +165,7 @@ test('Refresh is busy and unclickable while it runs, keeps the read on screen, t
   expect(synced()).not.toBe(syncedBefore);
   expect(synced()).toContain(':42');
   expect(button().textContent).toBe('Refresh');
-  expect(button().disabled).toBe(false);
+  expect(button().getAttribute('aria-disabled')).toBe('false');
   expect(page.querySelector('[role="alert"]')).toBeNull();
 });
 
@@ -165,15 +181,11 @@ test('a refresh the server could not answer keeps the earlier read and says the 
   );
   expect(page.textContent).toContain('217');
   expect(synced()).toBe(syncedBefore);
-  expect(button().disabled).toBe(false);
+  expect(button().getAttribute('aria-disabled')).toBe('false');
 });
 
 test('a refresh the forge refused shows the failed read, not the earlier counts', async () => {
-  const refused = forge({
-    status: 'failed',
-    error: { kind: 'rate_limited', message: 'The forge said to slow down.' },
-  });
-  answerRefresh = async () => json(refused);
+  answerRefresh = async () => json(REFUSED);
   const { page, button } = await mountForge();
 
   await click(button());
@@ -182,4 +194,40 @@ test('a refresh the forge refused shows the failed read, not the earlier counts'
   expect(page.textContent).toContain('The forge said to slow down.');
   expect(page.textContent).not.toContain('217');
   expect(page.textContent).not.toContain('Synced');
+});
+
+test('Try again is busy while it reads the forge again, then shows the read', async () => {
+  shown = REFUSED;
+  let answer = (_response: Response): void => undefined;
+  answerRefresh = () =>
+    new Promise(resolve => {
+      answer = resolve;
+    });
+  const { page, button } = await mountForge();
+  expect(page.textContent).toContain('GitLab could not be read (rate_limited)');
+
+  await click(button('Try again'));
+  expect(button('Trying again').getAttribute('aria-disabled')).toBe('true');
+  await click(button('Trying again'));
+  expect(refreshes).toBe(1);
+
+  answer(json(BEFORE));
+  await settle();
+  expect(page.textContent).toContain('217');
+  expect(page.textContent).not.toContain('could not be read');
+});
+
+test('a workflow list that failed says Review and Ship are not offered, and can be read again', async () => {
+  answerWorkflows = async () => json({ error: 'Failed to list workflows' }, 500);
+  const { page, button } = await mountForge({ seedWorkflows: false });
+  expect(page.querySelector('[role="alert"]')?.textContent).toContain(
+    'Review and Ship are not offered'
+  );
+  expect(page.textContent).toContain('217');
+
+  answerWorkflows = async () => json({ workflows: [], recommended: [] });
+  await click(button('Try again'));
+  await settle();
+  expect(workflowReads).toBe(2);
+  expect(page.querySelector('[role="alert"]')).toBeNull();
 });
