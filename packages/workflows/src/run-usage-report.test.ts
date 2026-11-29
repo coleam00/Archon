@@ -626,6 +626,45 @@ describe('recorded usage coverage', () => {
     });
   });
 
+  it('records a workflow row whose increment its child baselines do not account for', () => {
+    const childFold = foldDagUsage([serializeNodeStateRecord(agent('build', measured))], 'child');
+    const child = collectRunUsageEvidence(
+      { id: 'child', metadata: serializeRunUsage(countedUsage(childFold)) },
+      childFold
+    );
+    const row = (data: Record<string, unknown> = {}): DagResumeEvent => ({
+      event_type: 'node_completed',
+      step_name: 'children',
+      data: {
+        type: 'workflow',
+        cost_usd: 5,
+        tokens: { input: 80, output: 40 },
+        child_usage: [{ childRunId: 'child', costUsd: 0.25, tokens: measured.tokens }],
+        ...data,
+      },
+    });
+    const build = (events: DagResumeEvent[]) =>
+      buildRunUsageReport(
+        {
+          id: 'run',
+          metadata: serializeRunUsage(countedUsage(foldDagUsage(events, 'run'))),
+        },
+        foldDagUsage(events, 'run'),
+        { children: new Map([['child', { evidence: child }]]) }
+      );
+
+    const unreconciled = build([row()]);
+    expect(unreconciled.coverage.usd.state).toBe('partial');
+    expect(unreconciled.coverage.usd.gaps).toContainEqual({
+      path: 'children',
+      reason: 'scope_unattributed',
+    });
+
+    // A total already covers the segment it replaces; only the increment must reconcile.
+    const covered = row({ cost_usd: 0.25, tokens: measured.tokens });
+    expect(build([covered, row({ aggregate: true })]).coverage.usd.state).toBe('complete');
+  });
+
   it('lets a node limitation explain a partial wrapper instead of listing both', () => {
     const leaf = serializeNodeStateRecord(agent('fan__item__build', measured));
     const wrapper: DagResumeEvent = {
