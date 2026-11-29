@@ -50,6 +50,7 @@ export {
   ChildRunRedirectError,
   expectedGateForOccurrence,
   StaleGateAnswerError,
+  StaleRevisionError,
   workflowOperationErrorMessage,
   type GateAnswerOrigin,
 } from './workflow/answer-admission';
@@ -152,7 +153,8 @@ export interface WorkflowOperations {
     runId: string,
     request: AttentionAnswerRequest,
     actor: RunActor,
-    origin: GateAnswerOrigin
+    origin: GateAnswerOrigin,
+    options?: { expectedRevision?: number }
   ) => Promise<AttentionAnswerOperationResult>;
   labelAttentionWait: (
     runId: string,
@@ -187,8 +189,8 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
       rejectWorkflow(ctx, runId, reason, actor, origin),
     respondToWorkflow: (runId, decision, text, actor, origin) =>
       respondToWorkflow(ctx, runId, decision, text, actor, origin),
-    answerWorkflow: (runId, request, actor, origin) =>
-      answerWorkflow(ctx, runId, request, actor, origin),
+    answerWorkflow: (runId, request, actor, origin, options) =>
+      answerWorkflow(ctx, runId, request, actor, origin, options),
     labelAttentionWait: (runId, request, actor, via) =>
       labelAttentionWait(ctx, runId, request, actor, via),
     resetWorkflowNodeSessions: filter => resetWorkflowNodeSessions(ctx, filter),

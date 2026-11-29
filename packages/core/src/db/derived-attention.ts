@@ -154,14 +154,10 @@ function resolveProjectKeyForBinding(
     cached = !existsSync(cwd)
       ? Promise.resolve(null)
       : (async () => {
-          try {
-            const canonical = await canonicalizeProjectPath(cwd);
-            return (
-              projectsByCwd.get(canonical) ?? (await registeredProjectKeyForPath(cwd, codebaseDb))
-            );
-          } catch {
-            return null;
-          }
+          const canonical = await canonicalizeProjectPath(cwd);
+          return (
+            projectsByCwd.get(canonical) ?? (await registeredProjectKeyForPath(cwd, codebaseDb))
+          );
         })();
     resolvedCache.set(cwd, cached);
   }

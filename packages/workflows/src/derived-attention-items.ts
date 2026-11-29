@@ -82,6 +82,8 @@ export interface DerivedAttentionLinkedBinding {
   linkKind: 'part_of' | 'depends_on';
   holder: 'from' | 'to';
   targetWorkflow: string;
+  /** True when the binding supplies target inputs the plain start command cannot carry. */
+  suppliesInputs?: boolean;
 }
 
 export interface DerivedAttentionFacts {
@@ -223,9 +225,10 @@ function hasLiveOrPendingWork(itemId: string, idx: IndexedFacts): boolean {
   return runs.some(r => r.status === 'pending' || r.status === 'running' || r.status === 'paused');
 }
 
-function closeStatus(itemId: string, idx: IndexedFacts): 'merged' | 'ended' | 'open' {
+function closeStatus(itemId: string, idx: IndexedFacts): 'merged' | 'ended' | 'open' | 'unknown' {
   if (idx.mergedIds.has(itemId)) return 'merged';
   if (idx.holdingEndIds.has(itemId)) return 'ended';
+  if (idx.unreadableEndIds.has(itemId)) return 'unknown';
   return 'open';
 }
 
@@ -273,6 +276,8 @@ function collectNextMemberInputs(item: WorkflowItem, idx: IndexedFacts): NextMem
   }));
   const parentItem = partOf[0]?.to;
   const relevantWaits = itemWaitsForNextMember(item.id, parentItem, idx);
+  // An unreadable end cannot prove a predecessor closed, so the item is not ready yet.
+  if (depEntries.some(dep => dep.status === 'unknown')) return null;
   if (depEntries.some(dep => dep.status === 'open') && relevantWaits.length === 0) return null;
   const siblings = parentItem ? (idx.partOfByTo.get(parentItem.id) ?? []) : [];
   const landedSiblings = siblings.filter(link => closeStatus(link.from.id, idx) === 'merged');
@@ -287,6 +292,7 @@ function bindingTarget(
   idx: IndexedFacts
 ): string | null {
   if (binding.projectKey !== item.projectKey) return null;
+  if (binding.suppliesInputs === true) return null;
   for (const link of facts.links) {
     if (link.kind !== binding.linkKind) continue;
     const holderId = binding.holder === 'from' ? link.from.id : link.to.id;
@@ -345,8 +351,10 @@ function buildNextMemberReady(
   ];
   const reading: Record<string, string | number | boolean | null> = {
     predecessorCount: depEntries.length,
-    closedPredecessorCount: depEntries.filter(d => d.status !== 'open').length,
+    closedPredecessorCount: depEntries.filter(d => d.status === 'merged' || d.status === 'ended')
+      .length,
     openPredecessorCount: depEntries.filter(d => d.status === 'open').length,
+    unknownPredecessorCount: depEntries.filter(d => d.status === 'unknown').length,
     siblingCount: siblings.length,
     landedSiblingCount: landedSiblings.length,
     openWaitCount: relevantWaits.length,

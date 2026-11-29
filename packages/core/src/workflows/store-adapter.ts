@@ -303,7 +303,7 @@ async function configuredLinkedBinding(
   if (typeof binding !== 'object' || binding === null || !('runEnded' in binding)) return null;
   const trigger = binding as {
     runEnded: { linked?: unknown; workflowName: string; outcome: string };
-    launch: { cwd: string; workflowName: string };
+    launch: { cwd: string; workflowName: string; inputs?: Record<string, unknown> };
     file: string;
   };
   const { runEnded } = trigger;
@@ -330,6 +330,7 @@ async function configuredLinkedBinding(
     linkKind: linked.kind,
     holder: linked.holder,
     targetWorkflow: trigger.launch.workflowName,
+    suppliesInputs: Object.keys(trigger.launch.inputs ?? {}).length > 0,
   };
 }
 

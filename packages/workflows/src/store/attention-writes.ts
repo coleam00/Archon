@@ -100,7 +100,11 @@ export function waitAnsweredEvent(
 export type AttentionAnswerWrite = Required<
   Pick<WorkflowAttentionWaitContext, 'pauseId' | 'answer' | 'answeredVia' | 'answeredAt'>
 > &
-  Pick<WorkflowAttentionWaitContext, 'answeredBy'> & { fromRun?: AttentionAnsweringRun };
+  Pick<WorkflowAttentionWaitContext, 'answeredBy'> & {
+    fromRun?: AttentionAnsweringRun;
+    /** The revision the caller read; the write refuses when the wait moved on since. */
+    expectedRevision?: number;
+  };
 
 /**
  * The wait `run` sits at once `write` lands: the stored wait, labels and revision

@@ -7,6 +7,9 @@ import type { WorkflowRoute } from './workflow';
 
 export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd, commands } = route;
+  if (values.revision !== undefined && values.ref === undefined) {
+    return await fail(json, 'Usage: archon workflow answer --ref <ref> --revision <n>');
+  }
   const overturn = values.overturn as string | undefined;
   const labels = (values.label as string[] | undefined) ?? [];
   if (overturn !== undefined) {

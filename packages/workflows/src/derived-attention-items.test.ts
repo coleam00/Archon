@@ -58,6 +58,7 @@ describe('next_member_ready derivation', () => {
       predecessorCount: 1,
       closedPredecessorCount: 1,
       openPredecessorCount: 0,
+      unknownPredecessorCount: 0,
       siblingCount: 2,
       landedSiblingCount: 1,
       openWaitCount: 0,
@@ -65,6 +66,24 @@ describe('next_member_ready derivation', () => {
     });
     expect(ready?.startCommand).toBeNull();
     expect(ready?.labels).toEqual({});
+  });
+
+  test('does not derive next_member_ready while a dependency end is unreadable', () => {
+    const items = deriveAttentionItems(
+      baseFacts({
+        links: [
+          { from: DEP, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T00:00:00.000Z' },
+          { from: CHILD, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T01:00:00.000Z' },
+          { from: CHILD, to: DEP, kind: 'depends_on', createdAt: '2026-11-20T02:00:00.000Z' },
+        ],
+        unreadableEndItemIds: [DEP.id],
+      }),
+      new Date('2026-11-22T00:00:00.000Z')
+    );
+
+    expect(
+      items.some(item => item.kind === 'next_member_ready' && item.item?.id === CHILD.id)
+    ).toBe(false);
   });
 
   test('resolves startCommand from owning linkedBindings and returns null when ambiguous', () => {

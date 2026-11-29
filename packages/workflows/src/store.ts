@@ -496,7 +496,10 @@ export interface IWorkflowStore
    * lifecycle. Writes nothing, and returns `answered: false`, when the run is no longer
    * paused at that unanswered wait.
    */
-  answerAttentionWait(id: string, write: AttentionAnswerWrite): Promise<{ answered: boolean }>;
+  answerAttentionWait(
+    id: string,
+    write: AttentionAnswerWrite
+  ): Promise<{ answered: boolean; staleRevision?: boolean; actualRevision?: number }>;
   /**
    * Atomically apply one label write to an open attention wait (`labeledAttentionWait`)
    * and commit its `attention_labeled` audit row (`attentionLabeledEvent`). Writes

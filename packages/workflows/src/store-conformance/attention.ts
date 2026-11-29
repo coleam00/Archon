@@ -285,6 +285,33 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         answered: false,
       });
     });
+
+    test('a stale expected revision refuses the answer at the write', async () => {
+      const run = await running(store);
+      await store.pauseWorkflowRunForWait(run.id, attentionWait, {
+        kind: 'started',
+        stepName: 'ask',
+      });
+      await store.labelAttentionWait(run.id, {
+        pauseId: 'ask-1',
+        set: { state: 'ready' },
+        unset: [],
+        via: 'cli',
+      });
+      const stale = await store.answerAttentionWait(run.id, {
+        ...attentionAnswer('use-main'),
+        expectedRevision: 1,
+      });
+      expect(stale).toEqual({
+        answered: false,
+        staleRevision: true,
+        actualRevision: 2,
+      });
+      expect(await store.answerAttentionWait(run.id, attentionAnswer('use-main'))).toEqual({
+        answered: true,
+      });
+    });
+
     test('a label write merges, bumps the revision with its audit row, and refuses another pause', async () => {
       const run = await running(store);
       await store.pauseWorkflowRunForWait(

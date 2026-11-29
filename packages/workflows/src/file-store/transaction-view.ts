@@ -25,6 +25,7 @@ import {
   toolCallAttentionArraySchema,
 } from '../schemas/workflow-run';
 import { replaceStreamToolCallAttention } from '../schemas/run-attention';
+import { attentionRevision, pausedAttentionWait } from '../schemas/run-wait';
 import { randomUUID } from 'node:crypto';
 import {
   WorkflowNotResumableError,
@@ -299,6 +300,18 @@ export function createTransactionView(
     },
     answerAttentionWait: async (id, write) => {
       const run = runs.get(id);
+      const current = run === undefined ? undefined : pausedAttentionWait(run);
+      if (
+        write.expectedRevision !== undefined &&
+        current !== undefined &&
+        attentionRevision(current) !== write.expectedRevision
+      ) {
+        return {
+          answered: false,
+          staleRevision: true,
+          actualRevision: attentionRevision(current),
+        };
+      }
       const answered = run && answeredAttentionWait(run, write);
       if (!run || !answered) return { answered: false };
       const stored = workflowWaitContextSchema.parse(answered);

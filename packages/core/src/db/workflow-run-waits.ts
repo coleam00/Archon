@@ -17,6 +17,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/schemas/pause-cause';
+import { attentionRevision, pausedAttentionWait } from '@archon/workflows/schemas/run-wait';
 import {
   answeredAttentionWait,
   attentionLabeledEvent,
@@ -340,10 +341,28 @@ export async function deferWorkflowContinuation(
 export async function answerAttentionWait(
   id: string,
   write: AttentionAnswerWrite
-): Promise<{ answered: boolean }> {
+): Promise<{ answered: boolean; staleRevision?: boolean; actualRevision?: number }> {
   try {
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
+      const currentWait =
+        row === undefined
+          ? undefined
+          : pausedAttentionWait({
+              status: row.status,
+              metadata: normalizeMetadata(row.metadata),
+            });
+      if (
+        write.expectedRevision !== undefined &&
+        currentWait !== undefined &&
+        attentionRevision(currentWait) !== write.expectedRevision
+      ) {
+        return {
+          answered: false,
+          staleRevision: true,
+          actualRevision: attentionRevision(currentWait),
+        };
+      }
       const answered =
         row &&
         answeredAttentionWait(

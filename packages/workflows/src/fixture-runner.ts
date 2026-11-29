@@ -509,11 +509,15 @@ export async function runFixtures(options: RunFixturesOptions): Promise<FixtureR
   });
 }
 
-async function fixtureDeclaredWorkflow(path: string): Promise<string | undefined | 'unreadable'> {
+const FIXTURE_UNREADABLE = Symbol('fixture unreadable');
+
+async function fixtureDeclaredWorkflow(
+  path: string
+): Promise<string | undefined | typeof FIXTURE_UNREADABLE> {
   try {
     return parseFixtureFile(await Bun.file(path).text(), path).declaration.workflow;
   } catch {
-    return 'unreadable';
+    return FIXTURE_UNREADABLE;
   }
 }
 
@@ -528,7 +532,7 @@ async function fixtureSelection(
   if (dirOrPathMatch) return { fixture };
   if (!targetIsLoadedWorkflow || !fixture.workflowNames.includes(targetName)) return undefined;
   const declared = await fixtureDeclaredWorkflow(fixture.path);
-  if (declared === 'unreadable' || declared === targetName || declared === undefined) {
+  if (declared === FIXTURE_UNREADABLE || declared === targetName || declared === undefined) {
     return { fixture, targetWorkflow: targetName };
   }
   return undefined;

@@ -8,7 +8,7 @@ import { answerAttentionItem } from './attention-items';
 import { answerAttentionClass, AttentionBatchPartialError } from './attention-batch';
 import { overturnAttentionAnswer, readAttentionOverturnStats } from './attention-overturn';
 import type { RunActor } from './run-authorization';
-import type { GateAnswerOrigin } from './workflow-operations';
+import { StaleRevisionError, type GateAnswerOrigin } from './workflow-operations';
 
 function makeRun(id: string, status: WorkflowRun['status'], waitOccurrence?: string): WorkflowRun {
   return {
@@ -319,6 +319,26 @@ describe('attention revision checks, batch answer, and overturns', () => {
         'cli'
       )
     ).toMatchObject({ kind: 'takes_no_answer', item: { kind: 'next_member_ready' } });
+  });
+
+  test('propagates a stale revision refused by the answer write', async () => {
+    const { queue, operations } = makeFixture();
+    const manager: RunActor = { kind: 'operator', declared: 'attention-manager' };
+    const deps = {
+      queue,
+      operations: {
+        ...operations,
+        answerWorkflow: async () => {
+          throw new StaleRevisionError(3, 4);
+        },
+      },
+    };
+
+    expect(
+      await answerAttentionItem(deps, 'run-paused:occ-1', { recommended: true }, manager, 'cli', {
+        expectedRevision: 3,
+      })
+    ).toEqual({ kind: 'stale_revision', expected: 3, actual: 4 });
   });
 
   test('batch answers matching labeled items and overturns keep closed ask intact', async () => {

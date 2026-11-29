@@ -17,6 +17,7 @@ import {
   assertAnswerAdmissible,
   ChildRunRedirectError,
   lostGateError,
+  StaleRevisionError,
   type GateAnswerOrigin,
 } from './answer-admission';
 import type { ApprovalOperationResult } from './approve';
@@ -161,7 +162,8 @@ export async function answerRun(
   request: AttentionAnswerRequest,
   actor: RunActor,
   origin: GateAnswerOrigin,
-  action: RunAction
+  action: RunAction,
+  options?: { expectedRevision?: number }
 ): Promise<AttentionAnswerOperationResult> {
   await ctx.assertMayAct(run, actor, action);
   assertAnswerAdmissible(run, origin);
@@ -175,14 +177,20 @@ export async function answerRun(
     throw new Error(
       `The answer comes from inside run ${fromRun.runId}, which this store does not know.`
     );
-  const { answered } = await ctx.store.answerAttentionWait(run.id, {
+  const { answered, staleRevision, actualRevision } = await ctx.store.answerAttentionWait(run.id, {
     pauseId: wait.pauseId,
     answer,
     answeredVia: origin.via,
     ...(answeredBy === undefined ? {} : { answeredBy }),
     ...(fromRun === undefined ? {} : { fromRun }),
     answeredAt: new Date().toISOString(),
+    ...(options?.expectedRevision === undefined
+      ? {}
+      : { expectedRevision: options.expectedRevision }),
   });
+  if (staleRevision) {
+    throw new StaleRevisionError(options?.expectedRevision ?? 0, actualRevision ?? 0);
+  }
   if (!answered) {
     throw await lostGateError(ctx, run.id, {
       nodeId: workflowWaitStepName(wait),
@@ -205,8 +213,9 @@ export async function answerWorkflow(
   runId: string,
   request: AttentionAnswerRequest,
   actor: RunActor,
-  origin: GateAnswerOrigin
+  origin: GateAnswerOrigin,
+  options?: { expectedRevision?: number }
 ): Promise<AttentionAnswerOperationResult> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_answer_lookup_failed');
-  return answerRun(ctx, run, request, actor, origin, 'respond');
+  return answerRun(ctx, run, request, actor, origin, 'respond', options);
 }

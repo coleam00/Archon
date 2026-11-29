@@ -32,6 +32,7 @@ import {
   AttentionAnswerInvalidError,
   expectedGateForOccurrence,
   RecommendationRefusedError,
+  StaleRevisionError,
   type AttentionAnswerRequest,
   type WorkflowOperations,
 } from './workflow-operations';
@@ -206,7 +207,15 @@ export async function answerAttentionItem(
   if (options?.expectedRevision !== undefined && item.revision !== options.expectedRevision) {
     return { kind: 'stale_revision', expected: options.expectedRevision, actual: item.revision };
   }
-  return answerHeldRunItem(deps, item, permission.run, answer, actor, via);
+  return answerHeldRunItem(
+    deps,
+    item,
+    permission.run,
+    answer,
+    actor,
+    via,
+    options?.expectedRevision
+  );
 }
 
 async function answerHeldRunItem(
@@ -215,14 +224,24 @@ async function answerHeldRunItem(
   holder: WorkflowRun,
   answer: AttentionAnswerRequest,
   actor: RunActor,
-  via: RecordSurface
+  via: RecordSurface,
+  expectedRevision: number | undefined
 ): Promise<AttentionItemAnswerResult> {
   const { id, occurrence } = item.run;
   const origin = { via, expectedGate: expectedGateForOccurrence(holder, occurrence) };
   // Judged on the run as it was answered: a host may already have continued it afterwards.
   const continues = continuablePause(holder) !== undefined;
   if (item.kind === 'attention') {
-    await deps.operations.answerWorkflow(id, answer, actor, origin);
+    try {
+      await deps.operations.answerWorkflow(id, answer, actor, origin, {
+        ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      });
+    } catch (error) {
+      if (error instanceof StaleRevisionError) {
+        return { kind: 'stale_revision', expected: error.expected, actual: error.actual };
+      }
+      throw error;
+    }
     return { kind: 'answered', item, cancelled: false, continues };
   }
   if ('recommended' in answer) return { kind: 'refused', reason: 'gate_has_no_recommendation' };
@@ -276,6 +295,8 @@ async function answerAsk(
   if (options?.expectedRevision !== undefined && item.revision !== options.expectedRevision) {
     return { kind: 'stale_revision', expected: options.expectedRevision, actual: item.revision };
   }
+  // An ask's queue revision is always 1 (no label write advances it), so this read is the
+  // revision check; the closing write still refuses a closed or replaced ask.
   const text = request.text ?? '';
   const choose = 'recommended' in request ? [recommendedAskOption(ask, item)] : request.choose;
   const problem = attentionAnswerProblem(item, { choose, text });

@@ -81,6 +81,19 @@ export class StaleGateAnswerError extends Error {
   }
 }
 
+/** An answer whose revision moved between the caller's read and the write. */
+export class StaleRevisionError extends Error {
+  constructor(
+    readonly expected: number,
+    readonly actual: number
+  ) {
+    super(
+      `Workflow run revision moved from ${String(expected)} to ${String(actual)} before the answer was written.`
+    );
+    this.name = 'StaleRevisionError';
+  }
+}
+
 /** The refusal for an answer whose occurrence is not the run's open one, naming the one it is at now. */
 export function staleGateError(runId: string, current: WorkflowRun | null): StaleGateAnswerError {
   const attention = current ? runAttention(current) : null;
