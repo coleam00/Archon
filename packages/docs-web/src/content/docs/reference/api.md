@@ -572,7 +572,9 @@ workflow's total node count. This state describes node lifecycle, not process-ow
 Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
 `null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
 has titled it (`archon workflow title` sets it). The key is opaque: nothing derives a title or
-a link from it, and the title is served as it was recorded.
+a link from it, and the title is served as it was recorded. A `workflow:` child run records no
+item of its own, so both fields are `null` on it even though it works on its root run's item;
+read them from the root run.
 
 A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of
 `GET /api/runs/attention`, and for a run whose node records could not be read. `progress.steps`
