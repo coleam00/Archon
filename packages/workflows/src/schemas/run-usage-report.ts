@@ -82,9 +82,9 @@ export const metricCoverageSchema = z.object({
 export type MetricCoverage = z.infer<typeof metricCoverageSchema>;
 
 export const usageTotalsSchema = z.object({
-  usd: z.number().nullable(),
-  inputTokens: z.number().nullable(),
-  outputTokens: z.number().nullable(),
+  usd: z.number().nonnegative().nullable(),
+  inputTokens: z.number().int().nonnegative().nullable(),
+  outputTokens: z.number().int().nonnegative().nullable(),
 });
 export type UsageTotals = z.infer<typeof usageTotalsSchema>;
 export type UsageMetric = keyof UsageTotals;
