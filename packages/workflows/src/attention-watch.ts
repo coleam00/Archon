@@ -23,9 +23,7 @@ import {
   type AttentionQueueSource,
   type ProjectRef,
   type RunAttentionQueueItem,
-  heldRunOf,
   itemOccurrence,
-  leftByRun,
 } from './attention-queue';
 import type {
   AttentionWatch,
@@ -36,16 +34,23 @@ import type {
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
 import {
   answerKey,
+  closedItemFields,
+  closedWithoutRun,
+  evaluateWithoutRunItems,
   indexAnswers,
+  itemContext,
+  itemKeyOf,
+  lifecycleFields,
+  refreshHeldItems,
   rowResolution,
+  runContext,
   terminalFacts,
   type Answered,
   type AnswerOrigin,
   type Resolution,
-  closedWithoutRun,
+  type RunView,
 } from './attention-watch-events';
 import { attentionResolvedFollowUpSchema } from './attention-watch-followup';
-import { withItemsStaleness } from './attention-staleness';
 import { recordSurfaceSchema } from './schemas/record-surface';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
@@ -243,67 +248,6 @@ export type AttentionWatchStore = Pick<
 > &
   Partial<Pick<IWorkflowStore, 'getStartReceipt' | 'listOpenItemAsks' | 'listWorkflowEvents'>>;
 
-/** What the queue reports for one run now: its row, its own item, its project. */
-interface RunView {
-  run: WorkflowRun;
-  item: AttentionQueueItem | null;
-  project: ProjectRef | null;
-}
-
-interface RunContext {
-  workflow: string | null;
-  parentRunId: string | null;
-}
-
-function runContext(run: WorkflowRun | null): RunContext {
-  return { workflow: run?.workflow_name ?? null, parentRunId: run?.parent_run_id ?? null };
-}
-
-/** The fields of a line about the delivered event's run, from the row the stream read. */
-function lifecycleFields(
-  { cursor, event }: WorkflowRunDelivery,
-  view: RunView | null
-): { cursor: WorkflowEventCursor; project: ProjectRef | null; runId: string } & RunContext {
-  return {
-    cursor,
-    project: view?.project ?? null,
-    runId: event.workflow_run_id,
-    ...runContext(view?.run ?? null),
-  };
-}
-
-/** The run fields of a line about `item`, from the run that holds it or the run that left it. */
-function itemContext(item: AttentionQueueItem): RunContext {
-  const run = heldRunOf(item);
-  return {
-    workflow: run?.workflow ?? leftByRun(item)?.workflow ?? null,
-    parentRunId: run?.parentRunId ?? null,
-  };
-}
-
-/** The key of `run`'s item; null for none, or when unreadable so the line still goes out. */
-async function itemKeyOf(store: AttentionWatchStore, run: WorkflowRun): Promise<string | null> {
-  if (run.item_id === null) return null;
-  try {
-    return (await store.getItem(run.item_id))?.key ?? null;
-  } catch (error) {
-    getLog().warn(
-      { err: error as Error, runId: run.id },
-      'workflow.attention_watch_item_read_failed'
-    );
-    return null;
-  }
-}
-
-/** How a line names an item that closed. */
-function closedItemFields(item: AttentionQueueItem): { ref: string; runId?: string } & RunContext {
-  return {
-    ref: item.ref,
-    ...(isHeldByRun(item) ? { runId: item.run.id } : {}),
-    ...itemContext(item),
-  };
-}
-
 /**
  * Start a watch: snapshot the open items in scope, emit `ready`, then follow the feed.
  * Resolves once the snapshot and `ready` were accepted by the listener; an initial
@@ -458,6 +402,8 @@ export async function watchAttentionQueue(
   }
   // Runs with an unreadable row, already reported: a reconcile warns again only for a new one.
   let unreadableAskRuns = new Set(degraded.map(report => report.runId));
+  let degradedWithoutRunStalenessRefs = new Set<string>();
+  let degradedHeldStalenessRefs = new Set<string>();
   await emit({ type: 'ready', cursor: start });
 
   // 2. Arm liveness for every run running in scope, at start and on every caught-up read:
@@ -674,44 +620,54 @@ export async function watchAttentionQueue(
   const reconcileItemsWithoutRun = async (): Promise<void> => {
     if (source.itemsWithoutRun === undefined) return;
     const cursor = position();
-    const read = splitAttentionRead(await source.itemsWithoutRun());
-    const annotated = splitAttentionRead(await withItemsStaleness(source, read.values)).values;
-    const now = new Map(annotated.filter(inQuery).map(item => [item.ref, item]));
-    const unreadable = new Set(read.degraded.map(report => report.runId));
-    if ([...unreadable].some(runId => !unreadableAskRuns.has(runId)))
-      await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
+    const { now, unreadable, degradedRefs, shouldEmitDegraded } = await evaluateWithoutRunItems(
+      source,
+      await source.itemsWithoutRun(),
+      open,
+      inQuery,
+      unreadableAskRuns,
+      degradedWithoutRunStalenessRefs
+    );
+    if (shouldEmitDegraded) await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
     unreadableAskRuns = unreadable;
-    for (const prev of [...open.values()])
-      if (!isHeldByRun(prev) && !now.has(prev.ref)) {
-        // A degraded row names only its run, so any open ask of that run may be the one
-        // that cannot be read: the watch cannot say it closed.
-        if (prev.kind === 'attention' && unreadable.has(prev.askedIn?.runId ?? '')) continue;
-        await emit({
-          type: 'resolved',
-          cursor,
-          project: prev.project,
-          ...closedItemFields(prev),
-          occurrence: null,
-          ...(await closedWithoutRun(store, prev.ref)),
-        });
-        open.delete(prev.ref);
-      }
+    degradedWithoutRunStalenessRefs = degradedRefs;
+    for (const prev of [...open.values()]) {
+      if (isHeldByRun(prev) || now.has(prev.ref)) continue;
+      // A degraded row names only its run, so any open ask of that run may be the one
+      // that cannot be read: the watch cannot say it closed.
+      if (prev.kind === 'attention' && unreadable.has(prev.askedIn?.runId ?? '')) continue;
+      const closed = await closedWithoutRun(store, prev.ref);
+      await emit({
+        type: 'resolved',
+        cursor,
+        project: prev.project,
+        ...closedItemFields(prev),
+        occurrence: null,
+        ...closed.resolution,
+      });
+      if (closed.degraded) await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
+      open.delete(prev.ref);
+    }
     for (const item of now.values())
       if (!isDeepStrictEqual(open.get(item.ref), item)) await emitOpen(item, cursor, false);
   };
 
   /**
-   * Setting or clearing an item's priority commits no event, so each paused run's open item
-   * on an item is read for its priority each time the tail reaches the head, and sent again
-   * when it changed. Items no run holds are read whole by `reconcileItemsWithoutRun`.
+   * Setting or clearing an item's priority, and later item activity or changed facts,
+   * commit no event on a held run, so each held open item is refreshed for priority and
+   * staleness each time the tail reaches the head, and sent again only when it changed.
    */
   const refreshPriorities = async (): Promise<void> => {
     const cursor = position();
-    for (const item of [...open.values()]) {
-      if (!isHeldByRun(item) || item.item === undefined) continue;
-      const priority = (await store.getItemPriority(item.item.id)) !== null;
-      if (priority !== item.priority) await emitOpen({ ...item, priority }, cursor, false);
-    }
+    const { updated, degradedRefs, shouldEmitDegraded } = await refreshHeldItems(
+      source,
+      store,
+      open,
+      degradedHeldStalenessRefs
+    );
+    for (const item of updated) await emitOpen(item, cursor, false);
+    if (shouldEmitDegraded) await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
+    degradedHeldStalenessRefs = degradedRefs;
   };
 
   // Only the events before the delivered terminal event count, so a replayed line keeps

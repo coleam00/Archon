@@ -21,6 +21,7 @@ import {
   watchAttentionQueue,
   type AttentionStreamLine,
   type AttentionWatchHost,
+  type AttentionWatchStore,
 } from './attention-watch';
 import { terminalFacts } from './attention-watch-events';
 import type { AttentionWatchOptions } from './engine-port';
@@ -103,7 +104,7 @@ const answer = (pauseId: string) => ({
 
 /** Starts a watch whose every line is checked against the published schema. */
 async function watch(
-  store: IWorkflowStore,
+  store: AttentionWatchStore,
   options: Partial<AttentionWatchOptions> = {},
   watchHost: AttentionWatchHost = host
 ): Promise<{
@@ -1973,6 +1974,297 @@ describe('watchAttentionQueue', () => {
       });
     } finally {
       await stream2.close();
+    }
+  });
+
+  test('resolved (answered) emits degraded without dropping resolved when follow-up read throws, and keeps unavailable method distinct', async () => {
+    const store = await makeStore();
+    const runId = await running(store);
+    const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
+    const makeAskItem = (id: string): AttentionQueueItemWithoutRun => ({
+      kind: 'attention',
+      ref: `ask:${id}`,
+      priority: false,
+      project,
+      revision: 1,
+      labels: {},
+      pausedAt: '2026-11-13T00:00:00.000Z',
+      message: 'Ship it?',
+      form: 'select',
+      options: [{ id: 'yes' }, { id: 'no' }],
+      item: { id: 'item-1', key: 'issue-1', projectKey: '_cwd/alpha' },
+      askedIn: { runId, workflow: 'wf' },
+    });
+    const storedAsk = (id: string, isClosed: boolean) => ({
+      id,
+      runId,
+      itemId: 'item-1',
+      workflowName: 'wf',
+      position: 0,
+      openedAt: '2026-11-13T00:00:00.000Z',
+      ask: {
+        question: 'Ship it?',
+        context: 'ctx',
+        options: [
+          { id: 'yes', does: 'Yes', cost: 'none' },
+          { id: 'no', does: 'No', cost: 'none' },
+        ],
+        recommendation: { option: 'yes', why: 'good' },
+        artifacts: [],
+      },
+      closed: isClosed
+        ? ({
+            as: 'answered',
+            answer: { decision: 'yes', text: '' },
+            act: {
+              via: 'cli',
+              by: null,
+              fromRun: null,
+              at: '2026-11-13T00:05:00.000Z',
+            },
+          } as const)
+        : null,
+    });
+
+    // 1. Thrown getStartReceipt -> still emits resolved(answered), AND emits degraded(run_unreadable).
+    let items1: AttentionQueueItemWithoutRun[] = [makeAskItem('a-err')];
+    let closed1 = false;
+    const throwingStore: IWorkflowStore = Object.create(store);
+    throwingStore.getItemAsk = async () => storedAsk('a-err', closed1);
+    throwingStore.listOpenItemAsks = async () => (closed1 ? [] : [storedAsk('a-err', false)]);
+    throwingStore.listEventsForRuns = async (runIds, types) => {
+      const base = await store.listEventsForRuns(runIds, types);
+      if (types?.includes('asks_settled') && runIds.includes(runId)) {
+        base.set(runId, [
+          {
+            id: 'ev-settled',
+            workflow_run_id: runId,
+            event_type: 'asks_settled' as const,
+            step_index: null,
+            step_name: null,
+            data: { answered: 1, withdrawn: 0, receiptIds: ['rcpt-bad'] },
+            created_at: '2026-11-13T00:05:00.000Z',
+          },
+        ]);
+      }
+      return base;
+    };
+    throwingStore.getStartReceipt = async () => {
+      throw new Error('receipt read error');
+    };
+
+    const stream1 = await watch(
+      throwingStore,
+      {},
+      { ...host, itemsWithoutRun: async () => items1 }
+    );
+    try {
+      closed1 = true;
+      items1 = [];
+      const degradedLine = await stream1.next(line => line.type === 'degraded');
+      expect(degradedLine).toMatchObject({ type: 'degraded', reason: 'run_unreadable' });
+      const resolvedLine = stream1.lines.find(
+        line => line.type === 'resolved' && line.ref === 'ask:a-err'
+      );
+      expect(resolvedLine).toMatchObject({ type: 'resolved', reason: 'answered' });
+      expect(
+        resolvedLine && 'followUp' in resolvedLine ? resolvedLine.followUp : undefined
+      ).toBeUndefined();
+    } finally {
+      await stream1.close();
+    }
+
+    // 2. Unavailable getStartReceipt (undefined) -> pending without degraded.
+    let items2: AttentionQueueItemWithoutRun[] = [makeAskItem('a-pending')];
+    let closed2 = false;
+    const unavailableStore: AttentionWatchStore = Object.assign(Object.create(store), {
+      getItemAsk: async () => storedAsk('a-pending', closed2),
+      listOpenItemAsks: async () => (closed2 ? [] : [storedAsk('a-pending', false)]),
+      listEventsForRuns: throwingStore.listEventsForRuns,
+      getStartReceipt: undefined,
+    });
+
+    const stream2 = await watch(
+      unavailableStore,
+      {},
+      { ...host, itemsWithoutRun: async () => items2 }
+    );
+    try {
+      closed2 = true;
+      items2 = [];
+      const resolvedPending = await stream2.next(
+        line => line.type === 'resolved' && line.ref === 'ask:a-pending'
+      );
+      expect(resolvedPending).toMatchObject({
+        type: 'resolved',
+        reason: 'answered',
+        followUp: { status: 'pending', receiptIds: ['rcpt-bad'] },
+      });
+      expect(stream2.lines.some(line => line.type === 'degraded')).toBe(false);
+    } finally {
+      await stream2.close();
+    }
+  });
+
+  test('held item caught-up refresh updates staleness on new activity, stays quiet when unchanged, and degrades safely on read errors', async () => {
+    const store = await makeStore();
+    const runId = await running(store, 'alpha');
+    const pausedAt = new Date('2026-11-13T00:00:00.000Z').toISOString();
+    const wait = { ...ask(), waitingSince: pausedAt };
+    await store.pauseWorkflowRunForWait(runId, wait, { kind: 'started', stepName: 'ask' });
+
+    let merge: Awaited<ReturnType<NonNullable<IWorkflowStore['getItemMerge']>>> = null;
+    let shouldFailMerge = false;
+    const withItem = <T extends { item_id?: string | null }>(row: T): T => ({
+      ...row,
+      item_id: 'item-1',
+    });
+    const watchStore: IWorkflowStore = Object.create(store);
+    watchStore.listAttentionQueueRows = async () =>
+      (await store.listAttentionQueueRows()).map(entry =>
+        'id' in entry ? withItem(entry) : entry
+      );
+    watchStore.getWorkflowRun = async id => {
+      const row = await store.getWorkflowRun(id);
+      return row === null ? null : withItem(row);
+    };
+    watchStore.getWorkflowRunForAttention = async id => {
+      const row = await store.getWorkflowRunForAttention(id);
+      return row === null || !('id' in row) ? row : withItem(row);
+    };
+    watchStore.getItem = async id =>
+      id === 'item-1' ? { id: 'item-1', projectKey: '_cwd/alpha', key: 'issue-1' } : null;
+    watchStore.getItemPriority = async () => null;
+    watchStore.getItemRuns = async () => null;
+    watchStore.getItemMerge = async () => {
+      if (shouldFailMerge) throw new Error('merge table unavailable');
+      return merge;
+    };
+
+    const stream = await watch(watchStore, { pollIntervalMs: 15 }, host);
+    try {
+      const initialAttention = stream.lines.filter(line => line.type === 'attention');
+      expect(initialAttention).toHaveLength(1);
+      expect(initialAttention[0]).not.toHaveProperty('item.stale');
+
+      // Wait a couple of polls while unchanged -> no duplicate attention lines emitted.
+      await new Promise(resolve => setTimeout(resolve, 60));
+      expect(stream.lines.filter(line => line.type === 'attention')).toHaveLength(1);
+
+      // Now simulate an external merge recorded after pausedAt -> held item receives stale update.
+      const mergedAt = '2026-11-13T00:10:00.000Z';
+      merge = {
+        change: 'https://github.com/org/repo/pull/99',
+        commit: null,
+        at: mergedAt,
+        recordedAt: mergedAt,
+        via: 'cli',
+        fromRun: null,
+      };
+      const staleUpdate = await stream.next(
+        line => line.type === 'attention' && !line.snapshot && line.item.stale !== undefined
+      );
+      expect(staleUpdate).toMatchObject({
+        type: 'attention',
+        snapshot: false,
+        item: {
+          ref: `${runId}:${wait.pauseId}`,
+          stale: {
+            reasons: ['item_activity_since_pause'],
+            detectedAt: mergedAt,
+          },
+        },
+      });
+
+      // Subsequent unchanged polls stay quiet.
+      const countAfterStale = stream.lines.filter(line => line.type === 'attention').length;
+      await new Promise(resolve => setTimeout(resolve, 60));
+      expect(stream.lines.filter(line => line.type === 'attention')).toHaveLength(countAfterStale);
+
+      // Now fail getItemMerge -> preserves prior stale (no unstale emission!) and emits degraded once.
+      merge = null;
+      shouldFailMerge = true;
+      const degradedLine = await stream.next(line => line.type === 'degraded');
+      expect(degradedLine).toMatchObject({ type: 'degraded', reason: 'run_unreadable' });
+      await new Promise(resolve => setTimeout(resolve, 60));
+      expect(stream.lines.filter(line => line.type === 'attention')).toHaveLength(countAfterStale);
+      expect(stream.lines.filter(line => line.type === 'degraded')).toHaveLength(1);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('ask item without run preserves stale and emits degraded once when readCurrentFacts throws after marking stale', async () => {
+    const store = await makeStore();
+    const runId = await running(store, 'alpha');
+    const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
+    const askItem: AttentionQueueItemWithoutRun = {
+      kind: 'attention',
+      ref: 'ask:ask-facts',
+      priority: false,
+      project,
+      revision: 1,
+      labels: {},
+      pausedAt: '2026-11-13T00:00:00.000Z',
+      message: 'Ship it?',
+      form: 'select',
+      options: [{ id: 'yes' }, { id: 'no' }],
+      item: { id: 'item-1', key: 'issue-1', projectKey: '_cwd/alpha' },
+      askedIn: { runId, workflow: 'wf' },
+    };
+    const watchStore: IWorkflowStore = Object.create(store);
+    watchStore.getItemRuns = async () => null;
+    watchStore.getItemMerge = async () => null;
+    watchStore.getItemAsk = async () => ({
+      id: 'ask-facts',
+      runId,
+      itemId: 'item-1',
+      workflowName: 'wf',
+      position: 0,
+      openedAt: '2026-11-13T00:00:00.000Z',
+      ask: {
+        question: 'Ship it?',
+        context: 'ctx',
+        options: [
+          { id: 'yes', does: 'Yes', cost: 'none' },
+          { id: 'no', does: 'No', cost: 'none' },
+        ],
+        recommendation: { option: 'yes', why: 'good' },
+        artifacts: [],
+        facts: { pr_head_sha: 'sha-1' },
+      },
+      closed: null,
+    });
+
+    let failFacts = false;
+    const stream = await watch(
+      watchStore,
+      { pollIntervalMs: 15 },
+      {
+        ...host,
+        itemsWithoutRun: async () => [askItem],
+        readCurrentFacts: async () => {
+          if (failFacts) throw new Error('github down');
+          return { pr_head_sha: 'sha-2' };
+        },
+      }
+    );
+    try {
+      expect(stream.lines[0]).toMatchObject({
+        type: 'attention',
+        snapshot: true,
+        item: { ref: 'ask:ask-facts', stale: { reasons: ['fact_changed:pr_head_sha'] } },
+      });
+
+      failFacts = true;
+      const degraded = await stream.next(line => line.type === 'degraded');
+      expect(degraded).toMatchObject({ type: 'degraded', reason: 'run_unreadable' });
+      await new Promise(resolve => setTimeout(resolve, 60));
+      // Must NOT emit a fresh (unstale) attention line nor spam degraded lines.
+      expect(stream.lines.filter(line => line.type === 'attention')).toHaveLength(1);
+      expect(stream.lines.filter(line => line.type === 'degraded')).toHaveLength(1);
+    } finally {
+      await stream.close();
     }
   });
 });

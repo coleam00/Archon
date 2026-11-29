@@ -107,15 +107,20 @@ function inspectStartReceipts(
   return { status: 'skipped', reason: 'no_matching_binding' };
 }
 
+export type FollowUpReadResult = {
+  followUp?: AttentionResolvedFollowUp;
+  degraded: boolean;
+};
+
 /**
  * Compute what became of answering `ask` once it closed: whether other asks in the same
- * set remain open, or what `asks_settled` and its receipts started. Returns undefined when
- * the store lacks the read methods or a read fails.
+ * set remain open, or what `asks_settled` and its receipts started. Keeps missing optional
+ * store methods distinct from thrown reads (`degraded: true`).
  */
 export async function computeAskAnsweredFollowUp(
   store: FollowUpStore,
   ask: StoredItemAsk
-): Promise<AttentionResolvedFollowUp | undefined> {
+): Promise<FollowUpReadResult> {
   try {
     if (store.listOpenItemAsks !== undefined) {
       const openAsks = await store.listOpenItemAsks();
@@ -125,30 +130,41 @@ export async function computeAskAnsweredFollowUp(
           candidate.runId === ask.runId &&
           candidate.id !== ask.id
       );
-      if (hasOtherOpen) return { status: 'skipped', reason: 'waiting_for_other_asks' };
+      if (hasOtherOpen) {
+        return {
+          followUp: { status: 'skipped', reason: 'waiting_for_other_asks' },
+          degraded: false,
+        };
+      }
     }
-    if (store.listEventsForRuns === undefined) return undefined;
+    if (store.listEventsForRuns === undefined) return { degraded: false };
     const events = (await store.listEventsForRuns([ask.runId], ['asks_settled'])).get(ask.runId);
     const settledEvent = events?.at(-1);
-    if (settledEvent === undefined) return undefined;
+    if (settledEvent === undefined) return { degraded: false };
     const parsed = asksSettledDataSchema.safeParse(settledEvent.data);
-    if (!parsed.success) return undefined;
+    if (!parsed.success) return { degraded: false };
     const receiptIds = parsed.data.receiptIds ?? [];
     const refusedReasons = parsed.data.refusedReasons ?? [];
     if (receiptIds.length === 0) {
-      return refusedReasons.length > 0
-        ? { status: 'skipped', reason: 'start_refused', details: refusedReasons }
-        : { status: 'skipped', reason: 'no_matching_binding' };
+      return {
+        followUp:
+          refusedReasons.length > 0
+            ? { status: 'skipped', reason: 'start_refused', details: refusedReasons }
+            : { status: 'skipped', reason: 'no_matching_binding' },
+        degraded: false,
+      };
     }
     const { getStartReceipt } = store;
-    if (getStartReceipt === undefined) return { status: 'pending', receiptIds };
+    if (getStartReceipt === undefined) {
+      return { followUp: { status: 'pending', receiptIds }, degraded: false };
+    }
     const receipts = await Promise.all(receiptIds.map(id => getStartReceipt(id)));
-    return inspectStartReceipts(receipts, refusedReasons);
+    return { followUp: inspectStartReceipts(receipts, refusedReasons), degraded: false };
   } catch (error) {
     getLog().warn(
       { err: error as Error, askId: ask.id, runId: ask.runId },
       'workflow.attention_watch_followup_read_failed'
     );
-    return undefined;
+    return { degraded: true };
   }
 }

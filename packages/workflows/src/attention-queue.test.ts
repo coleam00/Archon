@@ -472,7 +472,8 @@ describe('pause timestamps, domain-agnostic staleness, and option evidence', () 
           message: 'Land PR?',
           pauseId: 'p-1',
           form: 'select',
-          options: [{ id: 'merge' }, { id: 'rework', requires_text: true }],
+          options: [{ id: 'merge' }, { id: 'rework' }],
+          requiresTextOptions: ['rework'],
         },
       },
     });
@@ -572,5 +573,77 @@ describe('pause timestamps, domain-agnostic staleness, and option evidence', () 
     expect(
       attentionAnswerProblem(wait, { choose: ['rework'], text: 'fix the typo' })
     ).toBeUndefined();
+  });
+
+  test('persisted metadata.wait keeps requiresTextOptions outside strict 4-key options[] for older readers while preserving requires_text validation', async () => {
+    const { z } = await import('zod');
+    const { resolveAttentionDeclaration } = await import('./dag/references');
+    const { pausedAttentionWait } = await import('./schemas/run-wait');
+    const { runAttention } = await import('./schemas/run-attention');
+
+    const resolved = resolveAttentionDeclaration(
+      'ask',
+      {
+        kind: 'attention',
+        message: 'Deploy?',
+        form: 'select',
+        options: [{ id: 'approve' }, { id: 'reject', requires_text: true }],
+      },
+      new Map()
+    );
+    expect(resolved.options).toEqual([{ id: 'approve' }, { id: 'reject' }]);
+    expect(resolved.requiresTextOptions).toEqual(['reject']);
+
+    const persistedWait = {
+      owner: 'node' as const,
+      kind: 'attention' as const,
+      nodeId: 'ask',
+      waitingSince: '2026-11-28T01:00:00.000Z',
+      message: 'Deploy?',
+      pauseId: 'p-compat',
+      form: 'select' as const,
+      ...resolved,
+    };
+
+    // Simulate an upstream/dev reader that filters top-level keys to its known key set and
+    // validates each option strictly with only { id, label, does, value }.
+    const upstreamOptionSchema = z.strictObject({
+      id: z.string().min(1),
+      label: z.string().min(1).optional(),
+      does: z.string().min(1).optional(),
+      value: z.unknown().optional(),
+    });
+    const upstreamWaitSchema = z.strictObject({
+      owner: z.literal('node'),
+      kind: z.literal('attention'),
+      nodeId: z.string().min(1),
+      waitingSince: z.string().datetime(),
+      message: z.string().trim().min(1),
+      pauseId: z.string().min(1).optional(),
+      form: z.enum(['message', 'approval', 'select', 'multi_select']).optional(),
+      options: z.array(upstreamOptionSchema).optional(),
+    });
+    const upstreamKnownKeys = new Set(Object.keys(upstreamWaitSchema.shape));
+    const filteredForUpstream = Object.fromEntries(
+      Object.entries(persistedWait).filter(([key]) => upstreamKnownKeys.has(key))
+    );
+    expect(upstreamWaitSchema.safeParse(filteredForUpstream).success).toBe(true);
+
+    const run = pausedRun({ metadata: { wait: persistedWait } });
+    const parsedWait = pausedAttentionWait(run);
+    expect(parsedWait).toBeDefined();
+    expect(attentionAnswerProblem(parsedWait!, { choose: ['reject'], text: '' })).toBe(
+      "needs text with option 'reject'."
+    );
+    expect(
+      attentionAnswerProblem(parsedWait!, { choose: ['reject'], text: 'needs tests' })
+    ).toBeUndefined();
+    expect(attentionAnswerProblem(parsedWait!, { choose: ['approve'], text: '' })).toBeUndefined();
+
+    const attn = runAttention(run);
+    expect(attn).toMatchObject({
+      kind: 'attention',
+      options: [{ id: 'approve' }, { id: 'reject', requires_text: true }],
+    });
   });
 });

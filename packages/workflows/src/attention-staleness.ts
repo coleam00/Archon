@@ -6,7 +6,6 @@
  * Staleness output is kept deterministic across polls (no wall-clock `detectedAt` on fact
  * comparisons) because `attention-watch.ts` compares items with `isDeepStrictEqual`.
  */
-import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { askIdOfRef } from './attention-item-refs';
 import {
@@ -16,26 +15,22 @@ import {
   type AttentionQueueSource,
 } from './attention-queue';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
+import {
+  attentionFactsSchema,
+  attentionStaleSchema,
+  type AttentionFacts,
+  type AttentionStale,
+} from './schemas/attention-staleness';
 import type { StoredItemAsk } from './schemas/item-ask';
 import type { ItemMerge, ItemMergeDegraded } from './schemas/item-merge';
 import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 
+export { attentionFactsSchema, attentionStaleSchema, type AttentionFacts, type AttentionStale };
+
 function getLog(): ReturnType<typeof createLogger> {
   return createLogger('workflow.attention_staleness');
 }
-
-export const attentionStaleSchema = z.object({
-  reasons: z.array(z.string().min(1)).min(1),
-  detectedAt: z.string().datetime().optional(),
-});
-export type AttentionStale = z.infer<typeof attentionStaleSchema>;
-
-export const attentionFactsSchema = z.record(
-  z.string(),
-  z.union([z.string(), z.number(), z.boolean(), z.null()])
-);
-export type AttentionFacts = z.infer<typeof attentionFactsSchema>;
 
 /** Read the timestamp a paused `awaiting_response` gate opened at, or null when unrecorded. */
 export async function gatePausedAt(
@@ -73,9 +68,26 @@ type ItemRunsResult = {
   descendantIds: string[];
 } | null;
 
+export interface StalenessAnnotationOptions {
+  previousStale?: AttentionStale;
+}
+
+export interface StalenessAnnotationResult<T extends AttentionQueueItem> {
+  item: T;
+  degraded: boolean;
+}
+
 export interface StalenessContext {
-  annotate<T extends AttentionQueueItem>(item: T): Promise<T>;
-  annotateRead<T extends AttentionQueueItem>(entry: AttentionRead<T>): Promise<AttentionRead<T>>;
+  readonly degraded: boolean;
+  annotate<T extends AttentionQueueItem>(item: T, options?: StalenessAnnotationOptions): Promise<T>;
+  annotateDetailed<T extends AttentionQueueItem>(
+    item: T,
+    options?: StalenessAnnotationOptions
+  ): Promise<StalenessAnnotationResult<T>>;
+  annotateRead<T extends AttentionQueueItem>(
+    entry: AttentionRead<T>,
+    options?: StalenessAnnotationOptions
+  ): Promise<AttentionRead<T>>;
 }
 
 function factChangedReasons(pauseFacts: AttentionFacts, currentFacts: AttentionFacts): string[] {
@@ -121,123 +133,197 @@ function mergeRecordedAfter(
   return !Number.isNaN(recordedMs) && recordedMs > pausedAtMs ? merge.recordedAt : undefined;
 }
 
+type ReadOutcome<T> = { value: T; degraded: boolean };
+
+function isFileStoreUnsupportedError(error: unknown): boolean {
+  return (error as { name?: string } | null)?.name === 'FileStoreUnsupportedError';
+}
+
+function withoutStale<T extends AttentionQueueItem>(item: T): T {
+  if (!('stale' in item) || item.stale === undefined) return item;
+  const { stale: _, ...rest } = item;
+  return rest as T;
+}
+
 /** Per-read cache for staleness checks across all items in one queue read. */
 export function createStalenessContext(source: AttentionQueueSource): StalenessContext {
-  const mergeCache = new Map<string, Promise<ItemMerge | ItemMergeDegraded | null>>();
-  const runsCache = new Map<string, Promise<ItemRunsResult>>();
-  const askCache = new Map<string, Promise<StoredItemAsk | null>>();
+  const mergeCache = new Map<string, Promise<ReadOutcome<ItemMerge | ItemMergeDegraded | null>>>();
+  const runsCache = new Map<string, Promise<ReadOutcome<ItemRunsResult>>>();
+  const askCache = new Map<string, Promise<ReadOutcome<StoredItemAsk | null>>>();
+  const factsPassCache = new Map<string, Promise<unknown>>();
+  let anyDegraded = false;
 
-  const cachedMerge = (itemId: string): Promise<ItemMerge | ItemMergeDegraded | null> => {
+  const cachedMerge = (
+    itemId: string
+  ): Promise<ReadOutcome<ItemMerge | ItemMergeDegraded | null>> => {
     let entry = mergeCache.get(itemId);
     if (entry === undefined) {
       entry = source.store.getItemMerge
-        ? source.store.getItemMerge(itemId).catch((error: unknown) => {
-            if ((error as { name?: string })?.name !== 'FileStoreUnsupportedError') {
+        ? source.store
+            .getItemMerge(itemId)
+            .then(merge => ({ value: merge, degraded: merge !== null && 'type' in merge }))
+            .catch((error: unknown) => {
+              if (isFileStoreUnsupportedError(error)) return { value: null, degraded: false };
               getLog().warn(
                 { err: error as Error, itemId },
                 'attention_staleness.merge_read_failed'
               );
-            }
-            return null;
-          })
-        : Promise.resolve(null);
+              return { value: null, degraded: true };
+            })
+        : Promise.resolve({ value: null, degraded: false });
       mergeCache.set(itemId, entry);
     }
     return entry;
   };
 
-  const cachedRuns = (projectKey: string, key: string): Promise<ItemRunsResult> => {
+  const cachedRuns = (projectKey: string, key: string): Promise<ReadOutcome<ItemRunsResult>> => {
     const cacheKey = `${projectKey}\u0000${key}`;
     let entry = runsCache.get(cacheKey);
     if (entry === undefined) {
       entry = source.store.getItemRuns
-        ? source.store.getItemRuns(projectKey, key).catch((error: unknown) => {
-            if ((error as { name?: string })?.name !== 'FileStoreUnsupportedError') {
+        ? source.store
+            .getItemRuns(projectKey, key)
+            .then(result => ({
+              value: result,
+              degraded: result !== null && result.runs.some(isAttentionDegraded),
+            }))
+            .catch((error: unknown) => {
+              if (isFileStoreUnsupportedError(error)) return { value: null, degraded: false };
               getLog().warn(
                 { err: error as Error, projectKey, key },
                 'attention_staleness.runs_read_failed'
               );
-            }
-            return null;
-          })
-        : Promise.resolve(null);
+              return { value: null, degraded: true };
+            })
+        : Promise.resolve({ value: null, degraded: false });
       runsCache.set(cacheKey, entry);
     }
     return entry;
   };
 
-  const cachedAsk = (askId: string): Promise<StoredItemAsk | null> => {
+  const cachedAsk = (askId: string): Promise<ReadOutcome<StoredItemAsk | null>> => {
     let entry = askCache.get(askId);
     if (entry === undefined) {
       entry = source.store.getItemAsk
-        ? source.store.getItemAsk(askId).catch(error => {
-            getLog().warn({ err: error as Error, askId }, 'attention_staleness.ask_read_failed');
-            return null;
-          })
-        : Promise.resolve(null);
+        ? source.store
+            .getItemAsk(askId)
+            .then(ask => ({ value: ask, degraded: false }))
+            .catch((error: unknown) => {
+              if (isFileStoreUnsupportedError(error)) return { value: null, degraded: false };
+              getLog().warn({ err: error as Error, askId }, 'attention_staleness.ask_read_failed');
+              return { value: null, degraded: true };
+            })
+        : Promise.resolve({ value: null, degraded: false });
       askCache.set(askId, entry);
     }
     return entry;
   };
 
-  const readFactReasons = async (item: AttentionQueueItem): Promise<string[]> => {
-    if (source.readCurrentFacts === undefined) return [];
+  const readFactReasons = async (
+    item: AttentionQueueItem
+  ): Promise<{ reasons: string[]; degraded: boolean }> => {
+    if (source.readCurrentFacts === undefined) return { reasons: [], degraded: false };
     const askId = askIdOfRef(item.ref);
-    if (askId === undefined) return [];
-    const pauseFacts = (await cachedAsk(askId))?.ask.facts;
-    if (pauseFacts === undefined || Object.keys(pauseFacts).length === 0) return [];
+    if (askId === undefined) return { reasons: [], degraded: false };
+    const askResult = await cachedAsk(askId);
+    if (askResult.degraded) return { reasons: [], degraded: true };
+    const pauseFacts = askResult.value?.ask.facts;
+    if (pauseFacts === undefined || Object.keys(pauseFacts).length === 0) {
+      return { reasons: [], degraded: false };
+    }
     try {
-      const currentFacts = await source.readCurrentFacts(item);
-      return currentFacts === null ? [] : factChangedReasons(pauseFacts, currentFacts);
+      const currentFacts = await source.readCurrentFacts(item, factsPassCache);
+      return {
+        reasons: currentFacts === null ? [] : factChangedReasons(pauseFacts, currentFacts),
+        degraded: false,
+      };
     } catch (error) {
       getLog().warn(
         { err: error as Error, ref: item.ref },
         'attention_staleness.current_facts_failed'
       );
-      return [];
+      return { reasons: [], degraded: true };
     }
   };
 
   const readActivitySincePause = async (
     item: AttentionQueueItem
-  ): Promise<{ stale: boolean; detectedAt?: string }> => {
-    if (item.item === undefined || item.pausedAt === null) return { stale: false };
+  ): Promise<{ stale: boolean; detectedAt?: string; degraded: boolean }> => {
+    if (item.item === undefined || item.pausedAt === null) {
+      return { stale: false, degraded: false };
+    }
     const pausedAtMs = Date.parse(item.pausedAt);
-    if (Number.isNaN(pausedAtMs)) return { stale: false };
+    if (Number.isNaN(pausedAtMs)) return { stale: false, degraded: false };
     const originRunId = isHeldByRun(item) ? item.run.id : leftByRun(item)?.runId;
 
-    const mergedAt = mergeRecordedAfter(await cachedMerge(item.item.id), pausedAtMs);
-    if (mergedAt !== undefined) return { stale: true, detectedAt: mergedAt };
+    const mergeResult = await cachedMerge(item.item.id);
+    const mergedAt = mergeRecordedAfter(mergeResult.value, pausedAtMs);
+    if (mergedAt !== undefined) {
+      return { stale: true, detectedAt: mergedAt, degraded: mergeResult.degraded };
+    }
 
-    const completedAt = latestCompletedRunAfter(
-      await cachedRuns(item.item.projectKey, item.item.key),
-      originRunId,
-      pausedAtMs
-    );
-    return completedAt === undefined ? { stale: false } : { stale: true, detectedAt: completedAt };
+    const runsResult = await cachedRuns(item.item.projectKey, item.item.key);
+    const completedAt = latestCompletedRunAfter(runsResult.value, originRunId, pausedAtMs);
+    const degraded = mergeResult.degraded || runsResult.degraded;
+    return completedAt === undefined
+      ? { stale: false, degraded }
+      : { stale: true, detectedAt: completedAt, degraded };
   };
 
-  const annotate = async <T extends AttentionQueueItem>(item: T): Promise<T> => {
-    const [factReasons, activity] = await Promise.all([
+  const annotateDetailed = async <T extends AttentionQueueItem>(
+    item: T,
+    options?: StalenessAnnotationOptions
+  ): Promise<StalenessAnnotationResult<T>> => {
+    const [factResult, activity] = await Promise.all([
       readFactReasons(item),
       readActivitySincePause(item),
     ]);
-    const reasons = [...factReasons, ...(activity.stale ? ['item_activity_since_pause'] : [])];
-    if (reasons.length === 0) return item;
-    return {
-      ...item,
-      stale: {
-        reasons,
-        ...(activity.detectedAt === undefined ? {} : { detectedAt: activity.detectedAt }),
-      },
-    };
+    const degraded = factResult.degraded || activity.degraded;
+    if (degraded) anyDegraded = true;
+    const reasons = [
+      ...factResult.reasons,
+      ...(activity.stale ? ['item_activity_since_pause'] : []),
+    ];
+    if (reasons.length > 0) {
+      return {
+        item: {
+          ...item,
+          stale: {
+            reasons,
+            ...(activity.detectedAt === undefined ? {} : { detectedAt: activity.detectedAt }),
+          },
+        },
+        degraded,
+      };
+    }
+    if (degraded) {
+      const preserved = options?.previousStale ?? item.stale;
+      return {
+        item: preserved === undefined ? withoutStale(item) : { ...item, stale: preserved },
+        degraded: true,
+      };
+    }
+    return { item: withoutStale(item), degraded: false };
   };
 
-  const annotateRead = async <T extends AttentionQueueItem>(
-    entry: AttentionRead<T>
-  ): Promise<AttentionRead<T>> => (isAttentionDegraded(entry) ? entry : annotate(entry));
+  const annotate = async <T extends AttentionQueueItem>(
+    item: T,
+    options?: StalenessAnnotationOptions
+  ): Promise<T> => (await annotateDetailed(item, options)).item;
 
-  return { annotate, annotateRead };
+  const annotateRead = async <T extends AttentionQueueItem>(
+    entry: AttentionRead<T>,
+    options?: StalenessAnnotationOptions
+  ): Promise<AttentionRead<T>> => (isAttentionDegraded(entry) ? entry : annotate(entry, options));
+
+  return {
+    get degraded() {
+      return anyDegraded;
+    },
+    annotate,
+    annotateDetailed,
+    annotateRead,
+  };
 }
 
 export async function withItemStaleness<T extends AttentionQueueItem>(
@@ -247,10 +333,18 @@ export async function withItemStaleness<T extends AttentionQueueItem>(
   return createStalenessContext(source).annotate(item);
 }
 
+export async function withItemsStalenessDetailed<T extends AttentionQueueItem>(
+  source: AttentionQueueSource,
+  items: readonly AttentionRead<T>[]
+): Promise<{ items: AttentionRead<T>[]; degraded: boolean }> {
+  const context = createStalenessContext(source);
+  const annotated = await Promise.all(items.map(entry => context.annotateRead(entry)));
+  return { items: annotated, degraded: context.degraded };
+}
+
 export async function withItemsStaleness<T extends AttentionQueueItem>(
   source: AttentionQueueSource,
   items: readonly AttentionRead<T>[]
 ): Promise<AttentionRead<T>[]> {
-  const context = createStalenessContext(source);
-  return Promise.all(items.map(entry => context.annotateRead(entry)));
+  return (await withItemsStalenessDetailed(source, items)).items;
 }

@@ -7750,8 +7750,8 @@ export interface components {
             label?: string;
             does?: string;
             value?: unknown;
-            requires_text?: boolean;
           }[];
+          requiresTextOptions?: string[];
           /** @enum {boolean} */
           other?: true;
           recommendation?: {
@@ -7908,8 +7908,8 @@ export interface components {
             label?: string;
             does?: string;
             value?: unknown;
-            requires_text?: boolean;
           }[];
+          requiresTextOptions?: string[];
           /** @enum {boolean} */
           other?: true;
           recommendation?: {

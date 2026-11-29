@@ -227,6 +227,7 @@ async function recordSettlement(
   startsOnSettle: StartsOnSettle | undefined
 ): Promise<readonly SourceReceiptAcceptance[]> {
   let receipts: readonly SourceReceiptAcceptance[] = [];
+  const storedIds = new Map<SourceReceiptAcceptance, string>();
   if (startsOnSettle !== undefined) {
     // Read after this close, so the closing ask carries its answer.
     const settledSet = await query<AskRow>(
@@ -239,12 +240,14 @@ async function recordSettlement(
       await readRunMetadataIn(query, runId),
       itemId === undefined ? [] : await readItemAsksIn(query, itemId)
     );
-    for (const receipt of receipts) await insertStartReceipt(query, receipt);
+    for (const receipt of receipts) {
+      storedIds.set(receipt, (await insertStartReceipt(query, receipt)).receiptId);
+    }
     await recordRefusedHandoffStops(query, receipts);
   }
   const receiptIds = receipts
     .filter(acceptance => acceptance.bindings.length > 0)
-    .map(acceptance => acceptance.receipt.id);
+    .map(acceptance => storedIds.get(acceptance) ?? acceptance.receipt.id);
   const refusedReasons = receipts.flatMap(acceptance =>
     (acceptance.evaluatedBindings ?? []).flatMap(evaluated =>
       evaluated.status === 'rejected' ? [evaluated.reason] : []

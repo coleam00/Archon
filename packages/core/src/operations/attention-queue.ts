@@ -35,6 +35,7 @@ import {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
+import { createCurrentFactsReader } from './attention-facts';
 
 // Lazy logger: never at module scope.
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -73,6 +74,7 @@ export function attentionQueueSource<
 } {
   return {
     store,
+    readCurrentFacts: createCurrentFactsReader(store),
     itemsWithoutRun: async () => [
       ...(await openAskItems(store)),
       ...(await overdueWaitItems(store)),

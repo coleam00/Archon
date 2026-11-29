@@ -54,12 +54,11 @@ import type { AttentionQueueCounts } from './attention-counts';
 import type { IWorkflowStore } from './store';
 import { isItemWithoutRunRef } from './attention-item-refs';
 import { limitFailureProvider } from './node-record-reader';
+import { attentionStaleSchema, type AttentionFacts } from './schemas/attention-staleness';
 import {
-  attentionStaleSchema,
   createStalenessContext,
   gatePausedAt,
   withItemStaleness,
-  type AttentionFacts,
   type StalenessContext,
 } from './attention-staleness';
 
@@ -516,7 +515,10 @@ export interface AttentionQueueSource {
   /** Without it the queue lists no `owner_lost` items and an item read observes no owners. */
   ownerLost?: OwnerObserver;
   /** Optional current domain facts for staleness detection against stored pause-time facts. */
-  readCurrentFacts?(item: AttentionQueueItem): Promise<AttentionFacts | null>;
+  readCurrentFacts?(
+    item: AttentionQueueItem,
+    passCache?: Map<string, Promise<unknown>>
+  ): Promise<AttentionFacts | null>;
 }
 
 /** The item `itemId` names and whether it has priority, as a queue item carries them. */
