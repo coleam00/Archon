@@ -18,10 +18,10 @@ import {
 } from './api';
 import { CardsContext, useFactoryCards, type FactoryCards } from './cards-context';
 import { graphWords } from './lib/graph-view';
-import { issueNumber } from '../lib/item-key';
 import { itemAsksOf, type AskRead } from './lib/item-asks';
 import {
   cardProgress,
+  fallbackIssue,
   OUTPUT_KEYS,
   packOf,
   resultKeys,
@@ -94,12 +94,6 @@ export function FactoryCardsProvider({
       {children}
     </CardsContext.Provider>
   );
-}
-
-/** The issue an item's key names whose title the card needs: none when the item has its own. */
-function titleIssue(read: ItemRead): number[] {
-  const number = issueNumber(read.item.key);
-  return number === null || (read.item.title ?? '').trim() !== '' ? [] : [Number(number)];
 }
 
 /** What one card list reads: its cards' runs to read and the result keys their pointers name. */
@@ -190,7 +184,9 @@ export function useForgeTitles(
   projectId: string | null,
   reads: readonly ItemRead[]
 ): ForgeSubjects['issues'] | null {
-  const issues = [...new Set(reads.flatMap(titleIssue))].sort((a, b) => a - b);
+  const issues = [...new Set(reads.flatMap(read => fallbackIssue(read) ?? []))].sort(
+    (a, b) => a - b
+  );
   const enabled = projectId !== null && issues.length > 0;
   return (
     useForgeRead(

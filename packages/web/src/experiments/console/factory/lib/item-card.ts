@@ -270,16 +270,29 @@ export function humaniseId(id: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+function keyTextOf(read: ItemRead): string {
+  return displayItemKey(read.item.key, orderKey(read));
+}
+
+/**
+ * The issue whose title, as the forge names it, an item's card falls back to: its key's issue
+ * when the item has no title of its own beside its key; null otherwise. The page asks the
+ * forge for exactly these, so every card that falls back has its title read.
+ */
+export function fallbackIssue(read: ItemRead): number | null {
+  if (titleBesideKey(read.item.title, keyTextOf(read)) !== null) return null;
+  const number = issueNumber(read.item.key);
+  return number === null ? null : Number(number);
+}
+
 /**
  * The item's own title, else its issue's title as the forge names it, as either reads beside
  * the key; null when neither is known.
  */
 function titleOf(read: ItemRead, issues: ForgeIssues, keyText: string): string | null {
-  const own = titleBesideKey(read.item.title, keyText);
-  if (own !== null) return own;
-  const number = issueNumber(read.item.key);
-  if (number === null) return null;
-  const issue = issues?.find(entry => String(entry.number) === number);
+  const number = fallbackIssue(read);
+  if (number === null) return titleBesideKey(read.item.title, keyText);
+  const issue = issues?.find(entry => entry.number === number);
   return titleBesideKey(issue?.title, keyText);
 }
 
@@ -294,7 +307,7 @@ export function itemTitle(
   read: ItemRead,
   issues: ForgeIssues
 ): Pick<CardProgress, 'title' | 'titleIsKey' | 'keyText'> {
-  const keyText = displayItemKey(read.item.key, orderKey(read));
+  const keyText = keyTextOf(read);
   const title = titleOf(read, issues, keyText);
   return { title: title ?? keyText, titleIsKey: title === null, keyText };
 }
