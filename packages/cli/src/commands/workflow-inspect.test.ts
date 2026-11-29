@@ -915,6 +915,9 @@ describe('workflowGetCommand', () => {
       stdoutSpy.mockClear();
       expect(await workflowGetCommand(host, run.id, true, verbose, undefined, rawEvents)).toBe(0);
       const body = JSON.parse(firstJsonPayload(stdoutSpy));
+      // Check the emitted payload before schema parsing strips unknown keys.
+      for (const marker of ['PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
+        expect(JSON.stringify(body.usage)).not.toContain(marker);
       const usage = runUsageReportSchema.parse(body.usage);
       expect(usage.totals).toEqual({ usd: mixed ? 0.25 : 0.5, inputTokens: 8, outputTokens: 4 });
       expect(usage.coverage.inputTokens).toEqual({
@@ -941,8 +944,6 @@ describe('workflowGetCommand', () => {
       ]);
       expect(body.metadata.total_cost_usd).toBe(mixed ? 0.25 : 0.5);
       expect(body.terminal_record).toBeDefined();
-      for (const marker of ['PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
-        expect(JSON.stringify(usage)).not.toContain(marker);
     }
   );
 
