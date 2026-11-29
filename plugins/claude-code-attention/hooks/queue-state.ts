@@ -203,10 +203,82 @@ export interface AnswerSubmissionInput {
   text?: string;
 }
 
+function validateMessageSubmission(
+  item: AttentionQueueItem,
+  input: AnswerSubmissionInput,
+  normalizedText: string | undefined
+): { ok: true; submission: AnswerSubmission } | { ok: false; error: string } {
+  const hasChoice = (input.choice ?? '').trim().length > 0 || (input.choices?.length ?? 0) > 0;
+  if (hasChoice) {
+    return {
+      ok: false,
+      error: `Item '${item.ref}' takes free-form ruling text rather than a choice id.`,
+    };
+  }
+  if (normalizedText === undefined) {
+    return { ok: false, error: `Item '${item.ref}' requires non-empty ruling text.` };
+  }
+  return { ok: true, submission: { kind: 'message', text: normalizedText } };
+}
+
+function normalizeSubmittedChoices(input: AnswerSubmissionInput): string[] {
+  const raw: string[] = [...(input.choices ?? [])];
+  if (input.choice !== undefined && input.choice.trim().length > 0) {
+    raw.push(input.choice);
+  }
+  const cleaned = raw.map(value => value.trim()).filter(value => value.length > 0);
+  return [...new Set(cleaned)];
+}
+
+function validateDeclaredSelection(
+  ref: string,
+  declared: readonly AttentionOption[],
+  chosen: string,
+  normalizedText: string | undefined
+): string | undefined {
+  const matched = declared.find(opt => opt.id === chosen);
+  if (!matched) {
+    const allowed = declared.map(opt => opt.id).join(', ');
+    return `Choice '${chosen}' is not declared for '${ref}'. Allowed choices: ${allowed || '(none)'}.`;
+  }
+  if ((chosen === 'other' || matched.requiresText === true) && normalizedText === undefined) {
+    return `Choice '${chosen}' on '${ref}' requires non-empty ruling text.`;
+  }
+  return undefined;
+}
+
+function validateChoicesList(
+  item: AttentionQueueItem,
+  distinctChoices: string[],
+  normalizedText: string | undefined
+): { ok: true; submission: AnswerSubmission } | { ok: false; error: string } {
+  const declared = declaredChoicesForItem(item);
+  for (const chosen of distinctChoices) {
+    const err = validateDeclaredSelection(item.ref, declared, chosen, normalizedText);
+    if (err !== undefined) {
+      return { ok: false, error: err };
+    }
+  }
+  const isMulti = item.kind === 'attention' && item.form === 'multi_select';
+  if (!isMulti && distinctChoices.length > 1) {
+    return {
+      ok: false,
+      error: `Item '${item.ref}' accepts a single choice, not multiple choices (${distinctChoices.join(', ')}).`,
+    };
+  }
+  const textField = normalizedText === undefined ? {} : { text: normalizedText };
+  return {
+    ok: true,
+    submission: isMulti
+      ? { kind: 'choices', choices: distinctChoices, ...textField }
+      : { kind: 'choice', choice: distinctChoices[0], ...textField },
+  };
+}
+
 export function validateAnswerSubmission(
   item: AttentionQueueItem,
   input: AnswerSubmissionInput
-): ChoiceValidationResult {
+): { ok: true; submission: AnswerSubmission } | { ok: false; error: string } {
   if (!isAnswerableItem(item)) {
     return {
       ok: false,
@@ -217,91 +289,13 @@ export function validateAnswerSubmission(
   const normalizedText = trimmedText.length > 0 ? trimmedText : undefined;
 
   if (item.kind === 'attention' && item.form === 'message') {
-    if ((input.choice ?? '').trim().length > 0 || (input.choices?.length ?? 0) > 0) {
-      return {
-        ok: false,
-        error: `Item '${item.ref}' takes free-form ruling text rather than a choice id.`,
-      };
-    }
-    if (normalizedText === undefined) {
-      return { ok: false, error: `Item '${item.ref}' requires non-empty ruling text.` };
-    }
-    return { ok: true, submission: { kind: 'message', text: normalizedText } };
+    return validateMessageSubmission(item, input, normalizedText);
   }
-
-  const declared = declaredChoicesForItem(item);
-  const rawChoices = [
-    ...(input.choices ?? []),
-    ...(input.choice !== undefined && input.choice.trim().length > 0 ? [input.choice] : []),
-  ]
-    .map(value => value.trim())
-    .filter(value => value.length > 0);
-  const distinctChoices = [...new Set(rawChoices)];
-
+  const distinctChoices = normalizeSubmittedChoices(input);
   if (distinctChoices.length === 0) {
     return { ok: false, error: 'At least one non-empty choice is required.' };
   }
-
-  if (item.kind === 'attention' && item.form === 'multi_select') {
-    for (const chosen of distinctChoices) {
-      const matched = declared.find(opt => opt.id === chosen);
-      if (!matched) {
-        const allowed = declared.map(opt => opt.id).join(', ');
-        return {
-          ok: false,
-          error: `Choice '${chosen}' is not declared for '${item.ref}'. Allowed choices: ${allowed || '(none)'}.`,
-        };
-      }
-      if ((chosen === 'other' || matched.requiresText === true) && normalizedText === undefined) {
-        return {
-          ok: false,
-          error: `Choice '${chosen}' on '${item.ref}' requires non-empty ruling text.`,
-        };
-      }
-    }
-    return {
-      ok: true,
-      submission: {
-        kind: 'choices',
-        choices: distinctChoices,
-        ...(normalizedText === undefined ? {} : { text: normalizedText }),
-      },
-    };
-  }
-
-  if (distinctChoices.length > 1) {
-    return {
-      ok: false,
-      error: `Item '${item.ref}' accepts a single choice, not multiple choices (${distinctChoices.join(', ')}).`,
-    };
-  }
-
-  const trimmedChoice = distinctChoices[0];
-  const matched = declared.find(opt => opt.id === trimmedChoice);
-  if (!matched) {
-    const allowed = declared.map(opt => opt.id).join(', ');
-    return {
-      ok: false,
-      error: `Choice '${trimmedChoice}' is not declared for '${item.ref}'. Allowed choices: ${allowed || '(none)'}.`,
-    };
-  }
-  if (
-    (trimmedChoice === 'other' || matched.requiresText === true) &&
-    normalizedText === undefined
-  ) {
-    return {
-      ok: false,
-      error: `Choice '${trimmedChoice}' on '${item.ref}' requires non-empty ruling text.`,
-    };
-  }
-  return {
-    ok: true,
-    submission: {
-      kind: 'choice',
-      choice: trimmedChoice,
-      ...(normalizedText === undefined ? {} : { text: normalizedText }),
-    },
-  };
+  return validateChoicesList(item, distinctChoices, normalizedText);
 }
 
 export function validateAnswerChoice(

@@ -1,6 +1,7 @@
 import { buildWatchArgv, fetchAttentionSnapshot, submitAttentionAnswer } from './archon-cli';
 import {
   type AnswerSubmission,
+  type AttentionOption,
   type AttentionQueueItem,
   type AttentionStreamLine,
   applySnapshot,
@@ -437,23 +438,108 @@ function toggleMultiSelectOption(itemRef: string, optionId: string): void {
   multiSelectDrafts.set(itemRef, current);
 }
 
+function formatOptionDescription(opt: AttentionOption): string {
+  const detailParts = [opt.id];
+  if (opt.label && opt.label !== opt.id) detailParts.push(`(${opt.label})`);
+  if (opt.does) detailParts.push(`— ${opt.does}`);
+  if (opt.cost) detailParts.push(`[cost: ${opt.cost}]`);
+  return `• ${detailParts.join(' ')}`;
+}
+
+function stagePendingSubmission(
+  $: ModApi,
+  item: AttentionQueueItem,
+  input: { choice?: string; choices?: string[]; text?: string },
+  displayLabel: string
+): void {
+  const check = validateAnswerSubmission(item, input);
+  if (!check.ok) {
+    state.lastError = check.error;
+    $.ui.invalidate('ui.render');
+    return;
+  }
+  state.lastError = null;
+  pendingConfirm = {
+    ref: item.ref,
+    submission: check.submission,
+    displayLabel,
+  };
+  $.ui.invalidate('ui.render');
+}
+
+function renderMessageSubmitRow($: ModApi, ui: ModUiElements, item: AttentionQueueItem): unknown {
+  const { Box, Button } = ui;
+  return Box({
+    flexDirection: 'row',
+    columnGap: 1,
+    children: [
+      Button({
+        key: `submit-message-${item.ref}`,
+        label: 'Submit reply',
+        variant: 'primary',
+        onPress: () => {
+          stagePendingSubmission($, item, { text: rulingDrafts.get(item.ref) ?? '' }, 'reply');
+        },
+      }),
+    ],
+  });
+}
+
+function renderMultiSelectRow(
+  $: ModApi,
+  ui: ModUiElements,
+  item: AttentionQueueItem,
+  choices: readonly AttentionOption[]
+): unknown {
+  const { Box, Button } = ui;
+  const selected = multiSelectDrafts.get(item.ref) ?? new Set<string>();
+  return Box({
+    flexDirection: 'row',
+    columnGap: 1,
+    children: [
+      ...choices.map(opt => {
+        const isChecked = selected.has(opt.id);
+        return Button({
+          key: `toggle-${item.ref}-${opt.id}`,
+          label: `${isChecked ? '[x] ' : '[ ] '}${opt.label ?? opt.id}`,
+          variant: isChecked ? 'primary' : 'secondary',
+          onPress: () => {
+            toggleMultiSelectOption(item.ref, opt.id);
+            state.lastError = null;
+            $.ui.invalidate('ui.render');
+          },
+        });
+      }),
+      Button({
+        key: `submit-multi-${item.ref}`,
+        label: `Submit (${selected.size})`,
+        variant: 'primary',
+        onPress: () => {
+          const picked = choices.map(o => o.id).filter(id => selected.has(id));
+          stagePendingSubmission(
+            $,
+            item,
+            { choices: picked, text: rulingDrafts.get(item.ref) ?? '' },
+            picked.join(', ')
+          );
+        },
+      }),
+    ],
+  });
+}
+
 function renderChoiceControls($: ModApi, ui: ModUiElements, item: AttentionQueueItem): unknown[] {
   const { Box, Text, Button, Input } = ui;
   if (!isAnswerableItem(item)) {
     return [Text({ dimColor: true, children: [`Kind: ${item.kind} (inspect in CLI/console)`] })];
   }
-  const controls: unknown[] = [];
   const isMessageForm = item.kind === 'attention' && item.form === 'message';
   const isMultiSelectForm = item.kind === 'attention' && item.form === 'multi_select';
   const choices = isMessageForm ? [] : declaredChoicesForItem(item);
 
-  for (const opt of choices) {
-    const detailParts = [opt.id];
-    if (opt.label && opt.label !== opt.id) detailParts.push(`(${opt.label})`);
-    if (opt.does) detailParts.push(`— ${opt.does}`);
-    if (opt.cost) detailParts.push(`[cost: ${opt.cost}]`);
-    controls.push(Text({ dimColor: true, children: [`• ${detailParts.join(' ')}`] }));
-  }
+  const controls: unknown[] = choices.map(opt =>
+    Text({ dimColor: true, children: [formatOptionDescription(opt)] })
+  );
 
   controls.push(
     Input({
@@ -470,19 +556,10 @@ function renderChoiceControls($: ModApi, ui: ModUiElements, item: AttentionQueue
       onSubmit: (value: string) => {
         rulingDrafts.set(item.ref, value);
         if (isMessageForm) {
-          const check = validateAnswerSubmission(item, { text: value });
-          if (!check.ok) {
-            state.lastError = check.error;
-          } else {
-            state.lastError = null;
-            pendingConfirm = {
-              ref: item.ref,
-              submission: check.submission,
-              displayLabel: 'reply',
-            };
-          }
+          stagePendingSubmission($, item, { text: value }, 'reply');
+        } else {
+          $.ui.invalidate('ui.render');
         }
-        $.ui.invalidate('ui.render');
       },
     })
   );
@@ -491,88 +568,12 @@ function renderChoiceControls($: ModApi, ui: ModUiElements, item: AttentionQueue
     controls.push(renderConfirmationRow($, ui, item, pendingConfirm));
     return controls;
   }
-
   if (isMessageForm) {
-    controls.push(
-      Box({
-        flexDirection: 'row',
-        columnGap: 1,
-        children: [
-          Button({
-            key: `submit-message-${item.ref}`,
-            label: 'Submit reply',
-            variant: 'primary',
-            onPress: () => {
-              const draft = rulingDrafts.get(item.ref) ?? '';
-              const check = validateAnswerSubmission(item, { text: draft });
-              if (!check.ok) {
-                state.lastError = check.error;
-                $.ui.invalidate('ui.render');
-                return;
-              }
-              state.lastError = null;
-              pendingConfirm = {
-                ref: item.ref,
-                submission: check.submission,
-                displayLabel: 'reply',
-              };
-              $.ui.invalidate('ui.render');
-            },
-          }),
-        ],
-      })
-    );
+    controls.push(renderMessageSubmitRow($, ui, item));
     return controls;
   }
-
   if (isMultiSelectForm) {
-    const selected = multiSelectDrafts.get(item.ref) ?? new Set<string>();
-    controls.push(
-      Box({
-        flexDirection: 'row',
-        columnGap: 1,
-        children: [
-          ...choices.map(opt => {
-            const isChecked = selected.has(opt.id);
-            const prefix = isChecked ? '[x] ' : '[ ] ';
-            return Button({
-              key: `toggle-${item.ref}-${opt.id}`,
-              label: `${prefix}${opt.label ?? opt.id}`,
-              variant: isChecked ? 'primary' : 'secondary',
-              onPress: () => {
-                toggleMultiSelectOption(item.ref, opt.id);
-                state.lastError = null;
-                $.ui.invalidate('ui.render');
-              },
-            });
-          }),
-          Button({
-            key: `submit-multi-${item.ref}`,
-            label: `Submit (${selected.size})`,
-            variant: 'primary',
-            onPress: () => {
-              const picked = choices.map(o => o.id).filter(id => selected.has(id));
-              const check = validateAnswerSubmission(item, {
-                choices: picked,
-                text: rulingDrafts.get(item.ref) ?? '',
-              });
-              if (!check.ok) {
-                state.lastError = check.error;
-                $.ui.invalidate('ui.render');
-                return;
-              }
-              state.lastError = null;
-              pendingConfirm = {
-                ref: item.ref,
-                submission: check.submission,
-                displayLabel: picked.join(', '),
-              };
-              $.ui.invalidate('ui.render');
-            },
-          }),
-        ],
-      })
-    );
+    controls.push(renderMultiSelectRow($, ui, item, choices));
     return controls;
   }
 

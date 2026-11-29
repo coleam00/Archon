@@ -55,6 +55,39 @@ function normalizeSubmission(
   };
 }
 
+function answerTargetArgv(item: AttentionQueueItem, binary: string): string[] {
+  if (item.run === undefined) {
+    return [binary, 'workflow', 'answer', '--ref', item.ref];
+  }
+  const occ = item.run.occurrence ? ['--occurrence', item.run.occurrence] : [];
+  return [binary, 'workflow', 'answer', item.run.id, ...occ];
+}
+
+function appendOptionalText(argv: string[], text?: string): string[] {
+  const trimmed = (text ?? '').trim();
+  if (trimmed.length > 0) {
+    argv.push('--text', trimmed);
+  }
+  argv.push('--json');
+  return argv;
+}
+
+function buildRespondArgv(
+  item: AttentionQueueItem,
+  choice: string,
+  text: string | undefined,
+  binary: string
+): string[] {
+  if (item.run === undefined) {
+    return appendOptionalText(
+      [binary, 'workflow', 'answer', '--ref', item.ref, '--choose', choice],
+      text
+    );
+  }
+  const occ = item.run.occurrence ? ['--occurrence', item.run.occurrence] : [];
+  return appendOptionalText([binary, 'workflow', 'respond', item.run.id, choice, ...occ], text);
+}
+
 export function buildAnswerArgv(
   item: AttentionQueueItem,
   submissionOrChoice: string | AnswerSubmission,
@@ -62,64 +95,14 @@ export function buildAnswerArgv(
   binary = 'archon'
 ): string[] {
   const submission = normalizeSubmission(submissionOrChoice, text);
-
   if (submission.kind === 'message') {
-    const argv =
-      item.run !== undefined
-        ? [
-            binary,
-            'workflow',
-            'answer',
-            item.run.id,
-            ...(item.run.occurrence ? ['--occurrence', item.run.occurrence] : []),
-          ]
-        : [binary, 'workflow', 'answer', '--ref', item.ref];
-    argv.push('--text', submission.text, '--json');
-    return argv;
+    return [...answerTargetArgv(item, binary), '--text', submission.text, '--json'];
   }
-
   if (submission.kind === 'choices') {
-    const argv =
-      item.run !== undefined
-        ? [
-            binary,
-            'workflow',
-            'answer',
-            item.run.id,
-            ...(item.run.occurrence ? ['--occurrence', item.run.occurrence] : []),
-          ]
-        : [binary, 'workflow', 'answer', '--ref', item.ref];
-    for (const chosen of submission.choices) {
-      argv.push('--choose', chosen);
-    }
-    if (submission.text) {
-      argv.push('--text', submission.text);
-    }
-    argv.push('--json');
-    return argv;
+    const chooseFlags = submission.choices.flatMap(chosen => ['--choose', chosen]);
+    return appendOptionalText([...answerTargetArgv(item, binary), ...chooseFlags], submission.text);
   }
-
-  const trimmedChoice = submission.choice.trim();
-  const trimmedText = (submission.text ?? '').trim();
-
-  if (item.run !== undefined) {
-    const argv = [binary, 'workflow', 'respond', item.run.id, trimmedChoice];
-    if (item.run.occurrence) {
-      argv.push('--occurrence', item.run.occurrence);
-    }
-    if (trimmedText.length > 0) {
-      argv.push('--text', trimmedText);
-    }
-    argv.push('--json');
-    return argv;
-  }
-
-  const argv = [binary, 'workflow', 'answer', '--ref', item.ref, '--choose', trimmedChoice];
-  if (trimmedText.length > 0) {
-    argv.push('--text', trimmedText);
-  }
-  argv.push('--json');
-  return argv;
+  return buildRespondArgv(item, submission.choice.trim(), submission.text, binary);
 }
 
 function summaryLabelForSubmission(submission: AnswerSubmission): {
@@ -136,6 +119,30 @@ function summaryLabelForSubmission(submission: AnswerSubmission): {
   }
 }
 
+function buildAnswerOutcome(
+  ok: boolean,
+  ref: string,
+  choice: string,
+  choices: string[] | undefined,
+  message: string,
+  raw?: Record<string, unknown>
+): AnswerCommandResult {
+  return {
+    ok,
+    ref,
+    choice,
+    ...(choices === undefined ? {} : { choices }),
+    message,
+    ...(raw === undefined ? {} : { raw }),
+  };
+}
+
+function extractParsedError(parsed: Record<string, unknown>, exitCode: number): string {
+  if (typeof parsed.message === 'string') return parsed.message;
+  if (typeof parsed.error === 'string') return parsed.error;
+  return `Command failed with exit code ${exitCode}`;
+}
+
 export function parseAnswerResult(
   ref: string,
   choice: string,
@@ -147,51 +154,20 @@ export function parseAnswerResult(
   if (stdout.length > 0) {
     try {
       const parsed = JSON.parse(stdout) as Record<string, unknown>;
-      if (parsed.ok === true) {
-        return {
-          ok: true,
-          ref,
-          choice,
-          ...(choices === undefined ? {} : { choices }),
-          message: `Recorded '${choice}' for ${ref}.`,
-          raw: parsed,
-        };
-      }
-      const errText =
-        typeof parsed.message === 'string'
-          ? parsed.message
-          : typeof parsed.error === 'string'
-            ? parsed.error
-            : `Command failed with exit code ${result.exitCode}`;
-      return {
-        ok: false,
-        ref,
-        choice,
-        ...(choices === undefined ? {} : { choices }),
-        message: errText,
-        raw: parsed,
-      };
+      const msg =
+        parsed.ok === true
+          ? `Recorded '${choice}' for ${ref}.`
+          : extractParsedError(parsed, result.exitCode);
+      return buildAnswerOutcome(parsed.ok === true, ref, choice, choices, msg, parsed);
     } catch {
       // Fall through to plain text fallback
     }
   }
-
   if (result.exitCode === 0) {
-    return {
-      ok: true,
-      ref,
-      choice,
-      ...(choices === undefined ? {} : { choices }),
-      message: `Recorded '${choice}' for ${ref}.`,
-    };
+    return buildAnswerOutcome(true, ref, choice, choices, `Recorded '${choice}' for ${ref}.`);
   }
-  return {
-    ok: false,
-    ref,
-    choice,
-    ...(choices === undefined ? {} : { choices }),
-    message: stderr || stdout || `archon exited with code ${result.exitCode}`,
-  };
+  const fallbackError = stderr || stdout || `archon exited with code ${result.exitCode}`;
+  return buildAnswerOutcome(false, ref, choice, choices, fallbackError);
 }
 
 export async function fetchAttentionSnapshot(
