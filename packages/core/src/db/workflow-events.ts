@@ -301,6 +301,19 @@ export async function listActiveWorkflowNodeIds(
 }
 
 /**
+ * A row for a strict reader. A JSON.parse error quotes the rejected text, which may be a
+ * user's, so the rejection names only the row and the cause never reaches a log.
+ */
+function decodeStrictEventRow(row: WorkflowEventRow): WorkflowEventRow {
+  if (typeof row.data !== 'string') return row;
+  try {
+    return { ...row, data: JSON.parse(row.data) };
+  } catch {
+    throw new Error(`Event row ${String(row.id)} has unreadable data`);
+  }
+}
+
+/**
  * Rows of the given event types, data included, for several runs in one query: each
  * run's rows in durable event order, and an entry (possibly empty) for every requested run.
  * Legacy rows without a sequence precede sequenced rows, ordered by timestamp then id. A
@@ -322,9 +335,7 @@ export async function listEventsForRuns(
       [...workflowRunIds, ...eventTypes]
     );
     for (const row of result.rows) {
-      const parsed = options.strict
-        ? { ...row, data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data }
-        : parseEventRow(row);
+      const parsed = options.strict ? decodeStrictEventRow(row) : parseEventRow(row);
       byRun.get(row.workflow_run_id)?.push(parsed);
     }
     return byRun;
