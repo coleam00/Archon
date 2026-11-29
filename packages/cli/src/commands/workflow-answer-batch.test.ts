@@ -3,7 +3,7 @@ import { EMPTY_DERIVED_ATTENTION_FACTS } from '@archon/workflows/derived-attenti
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { workflowStoreDouble } from '@archon/workflows/test-utils';
-import { spyOnJsonStdout } from '../test-support/workflow-command-harness';
+import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
 import { workflowAnswerBatchCommand } from './workflow-answer-batch';
 
 function pausedRun(id: string, pauseId: string): WorkflowRun {
