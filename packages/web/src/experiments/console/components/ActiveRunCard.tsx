@@ -226,17 +226,18 @@ function RunClock({
 
 /**
  * The nodes a running run is in, and the models its running steps use: the first, and
- * how many others when parallel steps run on different ones. One flex item, so the meta
- * row wraps it whole: it stays on the row's line while 10rem remain there, and takes the
- * line's free space ahead of the doing line, up to its content. When it still lacks room,
- * the node names and the model, capped at 10rem so a long id cannot crowd the names out,
- * truncate in proportion, and the count of other models stays visible.
+ * how many others when parallel steps run on different ones. One flex item sized by its
+ * content, so the meta row moves it whole to the next line rather than truncating it at
+ * the end of a line. The model never shrinks: it shows in full up to 10rem, and its id up
+ * to half the meta row (the query container), past which a long id truncates so it cannot
+ * crowd the names out, while the count stays visible. Only a pair wider than the whole row
+ * truncates, and then only its node names.
  */
 function CurrentStep({ run, isLive }: { run: Run; isLive: boolean }): ReactElement | null {
   if (run.status !== 'running' || run.activeNodes.length === 0) return null;
   const models = runningModels(run.progress?.steps ?? []);
   return (
-    <span className="flex min-w-0 max-w-max grow-999 basis-40 items-baseline gap-x-1.5">
+    <span className="flex min-w-0 items-baseline gap-x-1.5">
       <span className="min-w-0 truncate">
         <span className="text-text-tertiary">
           {activeNodesLabel(run.activeNodes.length, isLive)}
@@ -245,10 +246,10 @@ function CurrentStep({ run, isLive }: { run: Run; isLive: boolean }): ReactEleme
       </span>
       {models.length > 0 ? (
         <span
-          className="flex min-w-0 items-baseline gap-x-1 font-mono text-console-11 text-text-tertiary"
+          className="flex max-w-40 shrink-0 items-baseline gap-x-1 font-mono text-console-11 text-text-tertiary"
           title={models.join(', ')}
         >
-          <span className="max-w-40 truncate">· {models[0]}</span>
+          <span className="max-w-[50cqw] truncate">· {models[0]}</span>
           {models.length > 1 ? (
             <span className="shrink-0">{`+${(models.length - 1).toString()}`}</span>
           ) : null}
@@ -286,7 +287,7 @@ function RunCardSummary({
       </span>
       <div className="flex min-w-0 flex-col gap-0.5">
         <ItemSlot run={run} expanded={expanded} />
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-console-12 text-text-secondary">
+        <div className="@container flex flex-wrap items-center gap-x-1.5 gap-y-1 text-console-12 text-text-secondary">
           <span className="rounded-full bg-accent-bright/15 px-2 font-mono text-console-11 text-accent-bright">
             {run.workflow}
           </span>
