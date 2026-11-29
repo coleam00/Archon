@@ -654,7 +654,12 @@ describe('reading installed jobs back', () => {
     try {
       await expect(readFile(unrelated)).rejects.toMatchObject({ code: 'EACCES' });
       expect(
-        await findNativeScheduleTargets(archonHome, () => id, scheduler, 'workflow-wake-')
+        await findNativeScheduleTargets(
+          archonHome,
+          () => id,
+          scheduler,
+          wakeId => wakeId.startsWith('workflow-wake-')
+        )
       ).toEqual([{ id, archonHome }]);
     } finally {
       await chmod(unrelated, 0o600);
@@ -734,7 +739,7 @@ describe('reading installed jobs back', () => {
           archonHome,
           idForHome,
           scheduler,
-          'workflow-wake-'
+          wakeId => wakeId.startsWith('workflow-wake-')
         ).catch((error: unknown) => error);
         expect(failure).toBeInstanceOf(Error);
         expect(failure).toMatchObject({ message: expect.stringContaining(definition) });

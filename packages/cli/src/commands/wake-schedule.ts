@@ -54,7 +54,7 @@ export async function workflowWakeScheduleTargets(
     archonHome,
     home => workflowWakeScheduleTarget(home).id,
     schedules,
-    WAKE_SCHEDULE_ID_PREFIX
+    id => id.startsWith(WAKE_SCHEDULE_ID_PREFIX)
   );
 }
 

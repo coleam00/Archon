@@ -148,7 +148,7 @@ async function runOperation(
     archonHome,
     isolationCleanupScheduleId,
     schedules,
-    ISOLATION_CLEANUP_ID_PREFIX
+    id => id.startsWith(ISOLATION_CLEANUP_ID_PREFIX)
   );
   const { result, text } =
     operation === 'install'

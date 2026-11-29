@@ -524,7 +524,7 @@ export async function findNativeScheduleTargets(
   archonHome: string,
   idForHome: (archonHome: string) => string,
   options: NativeScheduleOptions = {},
-  idPrefix?: string
+  idMatches?: (id: string) => boolean
 ): Promise<[NativeScheduleTarget, ...NativeScheduleTarget[]]> {
   const current = { id: idForHome(archonHome), archonHome };
   const found: NativeScheduleTarget[] = [];
@@ -532,7 +532,7 @@ export async function findNativeScheduleTargets(
     archonHome,
     options,
     (entry, label) => label === scheduleLabel(idForHome(entry.archonHome)),
-    idPrefix === undefined ? undefined : label => label.startsWith(`${LABEL_PREFIX}${idPrefix}`)
+    idMatches === undefined ? undefined : label => idMatches(label.slice(LABEL_PREFIX.length))
   )) {
     if ('unreadable' in job) {
       if (job.label === scheduleLabel(current.id)) continue;

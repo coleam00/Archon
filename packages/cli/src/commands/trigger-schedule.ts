@@ -37,13 +37,17 @@ function timerId(archonHome: string, config: TriggerConfig): string {
     .digest('hex');
 }
 
+/** A sha256 id, so a label in this shape is a trigger timer, never a wake or cleanup job. */
+const timerIdMatches = (id: string): boolean => /^[0-9a-f]{64}$/.test(id);
+
 export async function scheduleTimer(request: ScheduleRequest): Promise<void> {
   const { operation, config, schedules } = request;
   const archonHome = getArchonHome();
   const targets = await findNativeScheduleTargets(
     archonHome,
     home => timerId(home, config),
-    schedules
+    schedules,
+    timerIdMatches
   );
   const bindingId = config.binding.bindingId;
   if (operation === 'status')

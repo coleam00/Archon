@@ -246,6 +246,44 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
   );
 
   test.skipIf(process.platform === 'win32')(
+    'a malformed wake or cleanup definition does not block trigger scheduling',
+    async () => {
+      const { schedule, timerPrefix } = await scheduleFixture();
+      await schedule('install');
+      const directory = dirname(timerPrefix);
+      const malformed = [
+        join(directory, `${scheduleLabel('workflow-wake-malformed')}.plist`),
+        join(directory, `${scheduleLabel(`isolation-cleanup-${'0'.repeat(64)}`)}.plist`),
+      ];
+      for (const path of malformed) await writeFile(path, '<plist/>');
+
+      expect(await schedule('status')).toMatchObject({ installed: true, registered: true });
+      await schedule('install');
+      expect(await schedule('remove')).toMatchObject({ removed: true });
+      for (const path of malformed) expect(await readFile(path, 'utf8')).toBe('<plist/>');
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'a malformed trigger timer still refuses scheduling with its recovery command',
+    async () => {
+      const { schedule, timerPrefix, scheduled } = await scheduleFixture();
+      const definition = join(dirname(timerPrefix), `${scheduleLabel('a'.repeat(64))}.plist`);
+      await mkdir(dirname(timerPrefix), { recursive: true });
+      await writeFile(definition, '<plist/>');
+
+      for (const operation of ['status', 'remove', 'install']) {
+        const failure: unknown = await schedule(operation).catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(Error);
+        expect((failure as Error).message).toContain(definition);
+        expect((failure as Error).message).toContain('remove the job by hand');
+      }
+      expect(scheduled).toEqual([]);
+      expect(await readFile(definition, 'utf8')).toBe('<plist/>');
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
     'remove reaches an unreadable current timer beside a readable alternate',
     async () => {
       const { archonHome, schedules, schedule, timerFiles } = await scheduleFixture();
