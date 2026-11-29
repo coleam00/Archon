@@ -20,6 +20,12 @@ export function unrecordedSpend(): Spend {
     coverage: { usd: none(), inputTokens: none(), outputTokens: none() },
   };
 }
+const unknownCoverage: Detail['run']['usage']['coverage']['usd'] = {
+  state: 'unknown',
+  recordedNodes: 0,
+  expectedNodes: null,
+  gaps: [{ runId: 'run-1', reason: 'history_absent' }],
+};
 
 export function terminalRecord(
   returns: TerminalRecord['returns'],
@@ -57,6 +63,14 @@ export const detailFixture: Detail = {
     completed_outcome: 'failed',
     user_message: '',
     metadata: {},
+    usage: {
+      totals: { usd: null, inputTokens: null, outputTokens: null },
+      coverage: {
+        usd: unknownCoverage,
+        inputTokens: unknownCoverage,
+        outputTokens: unknownCoverage,
+      },
+    },
     supplied_inputs: {},
     started_at: '2026-10-05T10:00:00Z',
     active_phase_started_at: null,
