@@ -18,7 +18,11 @@ import {
   type ChildUsageReport,
   type UsageEvidence,
 } from './run-usage-report';
-import type { RunUsageReport, UsageLimitation } from './schemas/run-usage-report';
+import {
+  USAGE_METRICS,
+  type RunUsageReport,
+  type UsageLimitation,
+} from './schemas/run-usage-report';
 import { parseRunUsage } from './schemas/run-usage';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -251,9 +255,14 @@ export async function readItemUsage(
   const read = await readRunUsageReports(store, runs);
   const reports = runs.map(run => {
     const resolved = read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
-    // An admitted run that never started has no AI node to account for.
+    // An admitted run that never started has no AI node to account for. A readable but empty
+    // history is the evidence; an unreadable one stays unknown.
     const notStarted =
-      run.status === 'pending' && Object.values(resolved.totals).every(amount => amount === null);
+      run.status === 'pending' &&
+      Object.values(resolved.totals).every(amount => amount === null) &&
+      USAGE_METRICS.every(metric =>
+        resolved.coverage[metric].gaps.some(gap => gap.reason === 'history_absent')
+      );
     return itemRunUsageReport(run, notStarted ? notStartedUsageReport() : resolved);
   });
   const aggregate = aggregateUsageReports(reports, {
