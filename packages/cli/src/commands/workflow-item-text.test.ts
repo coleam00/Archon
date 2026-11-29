@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '@archon/workflows/item-read';
+import { aggregateUsageReports } from '@archon/workflows/run-usage-report';
 import { itemReadLines } from './workflow-item-text';
 
 // The hosts this install drains; the fixture's starts wait on 'host'.
@@ -7,6 +8,7 @@ const SERVED: ReadonlySet<string> = new Set(['host']);
 
 const read: ItemRead = {
   item: { id: 'item-row', projectKey: 'acme/web', key: 'issue-7' },
+  spend: { ...aggregateUsageReports([]).totals, coverage: aggregateUsageReports([]).coverage },
   standing: { runId: null, state: 'resting', pack: null },
   runs: [
     {
@@ -20,7 +22,12 @@ const read: ItemRead = {
       cause: null,
       awaitingExecution: null,
       startLimit: null,
-      spend: { usd: 0.5, inputTokens: 100, outputTokens: 20 },
+      spend: {
+        usd: 0.5,
+        inputTokens: 100,
+        outputTokens: 20,
+        coverage: aggregateUsageReports([]).coverage,
+      },
       heldBehind: null,
       operatorPause: null,
       hasResult: true,
