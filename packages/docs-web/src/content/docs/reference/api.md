@@ -579,8 +579,12 @@ read them from the root run.
 A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of
 `GET /api/runs/attention`, and for a run whose node records could not be read. `progress.steps`
 lists one entry per top-level node of the run's recorded graph, in authored order, with its
-state, and once it has started its start time and requested model, and its duration once it
-has ended. `progress.last_observed_at` is the later of the run's heartbeat
+state, once it has started its start time, and its duration once it has ended. A started step
+also carries the `provider`, `model`, `tier` and `effort` its latest start recorded, each only
+when recorded: the configuration the run resolved then, not the current one. A `bash:`,
+`script:` or `workflow:` step runs no model and carries none, and an agent step left to its
+provider's default model carries no `model`. `model` is the requested model, not the id the
+provider reports back. `progress.last_observed_at` is the later of the run's heartbeat
 (`last_activity_at`) and the time of its newest event. Some work records neither while it
 runs: a `bash:` or `script:` node, and a `workflow:` node waiting on its child run.
 `progress.silent_by_design` is `true` while the run has running nodes and all of them, nested
