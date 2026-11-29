@@ -699,7 +699,7 @@ describe('workflowRunCommand — progress rendering', () => {
     expect(consoleSpy.mock.calls.flat().join('\n')).not.toContain('waiting for approval');
   });
 
-  const unrecordedLine = '    no run history was recorded';
+  const unrecordedLine = '    cost, input tokens and output tokens: no run history was recorded';
 
   const completionUsageCases = [
     {
@@ -716,7 +716,7 @@ describe('workflowRunCommand — progress rendering', () => {
       expected: [
         '  Usage: cost unknown (unknown; 0/? AI nodes recorded), input tokens unknown (unknown; 0/? AI nodes recorded), output tokens unknown (unknown; 0/? AI nodes recorded).',
         unrecordedLine,
-        '    total was not recorded',
+        '    cost, input tokens and output tokens: total was not recorded',
       ],
     },
     {
