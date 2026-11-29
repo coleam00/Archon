@@ -74,6 +74,11 @@ export interface Message {
   dispatch: WorkflowDispatchMeta | null;
   /** Parsed workflowResult payload — present on `workflow_result` messages. */
   workflowResult: WorkflowResultMeta | null;
+  /**
+   * The message relays this step's agent text, which the run also records as provider
+   * events (`WorkflowMessageMetadata.nodeText`). Null on every other message.
+   */
+  nodeText: { stepName: string } | null;
 }
 
 interface ParsedMetadata {
@@ -99,6 +104,7 @@ interface ParsedMetadata {
     workflowName: string;
     runId: string;
   };
+  nodeText?: unknown;
 }
 
 function parseMetadata(raw: string): ParsedMetadata {
@@ -168,5 +174,12 @@ export function toMessage(raw: RawMessage): Message {
     category: meta.category ?? null,
     dispatch,
     workflowResult,
+    nodeText: readNodeText(meta.nodeText),
   };
+}
+
+function readNodeText(value: unknown): Message['nodeText'] {
+  if (typeof value !== 'object' || value === null || !('stepName' in value)) return null;
+  const { stepName } = value;
+  return typeof stepName === 'string' && stepName.length > 0 ? { stepName } : null;
 }

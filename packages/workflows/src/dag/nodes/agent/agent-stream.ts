@@ -265,6 +265,8 @@ function createPassEventHandler(
 ): ProviderEventHandler {
   const { ctx, nodeContext } = pc;
   const { platform, conversationId } = ctx;
+  // Marks the sends that relay this node's text; see `WorkflowMessageMetadata.nodeText`.
+  const nodeText = { nodeText: { stepName: pc.stepName } };
   return createProviderEventHandler({
     toolAttention: ctx.toolAttention.createStream({
       nodeId: pc.stepName,
@@ -292,7 +294,7 @@ function createPassEventHandler(
     onMessageText: async text => {
       state.outputText += text; // ALWAYS capture for $node_id.output
       if (pc.streamingMode === 'stream') {
-        await safeSendMessage(platform, conversationId, text, nodeContext);
+        await safeSendMessage(platform, conversationId, text, nodeContext, nodeText);
       } else {
         state.batchMessages.push(text);
       }
@@ -306,7 +308,8 @@ function createPassEventHandler(
         platform,
         conversationId,
         state.batchMessages.join('\n\n'),
-        nodeContext
+        nodeContext,
+        nodeText
       );
       state.batchMessages.length = 0;
     },

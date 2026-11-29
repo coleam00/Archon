@@ -189,6 +189,21 @@ describe('MessagePersistence', () => {
       expect(mockAddMessage).not.toHaveBeenCalled();
     });
 
+    test("keeps each node's relayed text in its own segment, apart from engine notices", async () => {
+      persistence.setConversationDbId('conv-1', 'db-uuid-1');
+      persistence.appendText('conv-1', 'a1 ', { nodeText: { stepName: 'a' } });
+      persistence.appendText('conv-1', 'a2', { nodeText: { stepName: 'a' } });
+      persistence.appendText('conv-1', 'b1', { nodeText: { stepName: 'b' } });
+      persistence.appendText('conv-1', 'Node b failed');
+      await persistence.flush('conv-1');
+
+      expect(mockAddMessage.mock.calls.map(call => [call[2], call[3]])).toEqual([
+        ['a1 a2', { nodeText: { stepName: 'a' } }],
+        ['b1', { nodeText: { stepName: 'b' } }],
+        ['Node b failed', {}],
+      ]);
+    });
+
     test('skips isolation_context category', () => {
       persistence.appendText('conv-1', 'skip me', { category: 'isolation_context' });
       persistence.setConversationDbId('conv-1', 'db-uuid-1');

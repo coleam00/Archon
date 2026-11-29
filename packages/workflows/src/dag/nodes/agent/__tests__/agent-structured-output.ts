@@ -539,5 +539,40 @@ export function registerStreamingTests() {
         rawInput: { path: '/bar', content: 'x' },
       });
     });
+
+    for (const mode of ['stream', 'batch'] as const) {
+      it(`marks only the sends that relay the node's text (${mode})`, async () => {
+        const platform = createMockPlatform();
+        platform.getStreamingMode.mockReturnValue(mode);
+        mockSendQueryDag.mockImplementation(async function* () {
+          yield { type: 'agent_message_chunk', text: 'Reading.' };
+          yield { type: 'warning', code: 'test.notice', message: 'A provider warning' };
+          yield { type: 'agent_message_chunk', text: 'Done.' };
+          yield { type: 'result', sessionId: 'dag-session-relay' };
+        });
+
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(createMockStore()),
+            platform,
+            conversationId: 'conv-relay',
+            cwd: testDir,
+            workflow: { name: 'relay-test', nodes: [node('my-cmd')] },
+            workflowRun: makeWorkflowRun(),
+          })
+        );
+
+        const calls = platform.sendMessage.mock.calls.map(([, message, metadata]) => ({
+          message,
+          nodeText: metadata?.nodeText,
+        }));
+        // Stream mode relays each block; batch mode flushes before the warning and at the end.
+        expect(calls).toEqual([
+          { message: 'Reading.', nodeText: { stepName: 'my-cmd' } },
+          { message: '⚠️ A provider warning', nodeText: undefined },
+          { message: 'Done.', nodeText: { stepName: 'my-cmd' } },
+        ]);
+      });
+    }
   });
 }

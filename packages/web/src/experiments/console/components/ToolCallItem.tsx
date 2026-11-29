@@ -1,13 +1,27 @@
 import { useState, type ReactElement } from 'react';
-import { formatRelativeToBaseline, formatClock } from '../lib/format';
+import { formatRelativeToBaseline, formatClock, formatCallDuration } from '../lib/format';
 import { useStreamContext } from '../lib/stream-context';
+import { shortenText, stripWorktreeCd, type KnownPath } from '../lib/run-paths';
 import type { InlineToolCall } from '../primitives/message';
 
 interface ToolCallItemProps {
   call: InlineToolCall;
   /** Carried from the parent message since metadata tool calls don't track their own timestamp. */
   timestamp: string;
+  /**
+   * `chat` (default): name, args preview and duration on one line. `log`: the run log's
+   * row, where the agent's description of the call leads and the command, with the
+   * run's known paths shortened, is a second line.
+   */
+  variant?: 'chat' | 'log';
+  /** `log` only: the run's directories to shorten. */
+  knownPaths?: readonly KnownPath[];
+  /** `log` only: show commands exactly as recorded. */
+  fullPaths?: boolean;
 }
+
+/** A call slower than this is marked in the log. */
+export const SLOW_CALL_MS = 5000;
 
 function argsSummary(input: InlineToolCall['input']): string {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
@@ -25,12 +39,16 @@ function argsSummary(input: InlineToolCall['input']): string {
   return parts.join(' ');
 }
 
+export function ToolCallItem(props: ToolCallItemProps): ReactElement {
+  return props.variant === 'log' ? <LogToolCallRow {...props} /> : <ChatToolCallRow {...props} />;
+}
+
 /**
  * Tool-call row, design v3 (.log-row.tool): offset gutter · purple TOOL tag ·
  * name + args preview · duration · chevron. When there is detail to show, the
  * row is a button that toggles the args/result detail below it.
  */
-export function ToolCallItem({ call, timestamp }: ToolCallItemProps): ReactElement {
+function ChatToolCallRow({ call, timestamp }: ToolCallItemProps): ReactElement {
   const [expanded, setExpanded] = useState(false);
   const { runStartedAt } = useStreamContext();
   const displayed = formatRelativeToBaseline(timestamp, runStartedAt);
@@ -70,17 +88,7 @@ export function ToolCallItem({ call, timestamp }: ToolCallItemProps): ReactEleme
           </span>
         ) : null}
       </span>
-      {call.status === 'failed' || call.status === 'cancelled' ? (
-        <span className="shrink-0 font-mono text-console-12 text-error">
-          {call.status}
-          {call.exitCode !== undefined ? ` (exit ${call.exitCode.toString()})` : ''}
-        </span>
-      ) : null}
-      {call.outcomeUnrecorded === true ? (
-        <span className="shrink-0 font-mono text-console-12 text-text-tertiary">
-          no result recorded
-        </span>
-      ) : null}
+      <CallOutcome call={call} />
       {call.durationMs !== undefined ? (
         <span className="shrink-0 font-mono text-console-12 tabular-nums text-text-tertiary">
           {call.durationMs.toString()}ms
@@ -114,19 +122,156 @@ export function ToolCallItem({ call, timestamp }: ToolCallItemProps): ReactEleme
       ) : (
         <div className="flex items-center gap-4">{row}</div>
       )}
-      {expanded && hasDetails ? <ToolCallDetails call={call} hasInput={hasInput} /> : null}
+      {expanded && hasDetails ? (
+        <ToolCallDetails call={call} hasInput={hasInput} className="ml-18 mt-2" />
+      ) : null}
     </div>
+  );
+}
+
+function inputField(input: InlineToolCall['input'], key: string): string | null {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return null;
+  const value = input[key];
+  return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+/** How a call ended, when it did not simply complete. */
+function CallOutcome({ call }: Pick<ToolCallItemProps, 'call'>): ReactElement | null {
+  if (call.status === 'failed' || call.status === 'cancelled') {
+    return (
+      <span className="shrink-0 font-mono text-console-12 text-error">
+        {call.status}
+        {call.exitCode !== undefined ? ` (exit ${call.exitCode.toString()})` : ''}
+      </span>
+    );
+  }
+  if (call.outcomeUnrecorded === true) {
+    return (
+      <span className="shrink-0 font-mono text-console-12 text-text-tertiary">
+        no result recorded
+      </span>
+    );
+  }
+  return null;
+}
+
+/**
+ * The run log's tool row: the agent's description (or the call's name) leads, the command
+ * follows on a truncated second line, and the row expands to the recorded command and
+ * the call's input and result.
+ */
+function LogToolCallRow({
+  call,
+  timestamp,
+  knownPaths = [],
+  fullPaths = false,
+}: ToolCallItemProps): ReactElement {
+  const [expanded, setExpanded] = useState(false);
+  const description = inputField(call.input, 'description');
+  const command = inputField(call.input, 'command');
+  const recorded = command ?? argsSummary(call.input);
+  const shown = fullPaths ? recorded : stripWorktreeCd(recorded, knownPaths).command;
+  const lead = description ?? call.name;
+  const slow = call.durationMs !== undefined && call.durationMs >= SLOW_CALL_MS;
+
+  return (
+    <div className="flex flex-col py-1.5">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        title={formatClock(timestamp)}
+        onClick={() => {
+          setExpanded(v => !v);
+        }}
+        className="flex w-full items-start gap-3 rounded px-2 py-1 text-left transition-colors hover:bg-surface-hover/50"
+      >
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-baseline gap-2">
+            {description !== null ? (
+              <span className="shrink-0 font-mono text-console-11 text-text-tertiary">
+                {call.name}
+              </span>
+            ) : null}
+            <span className="min-w-0 truncate text-console-13 font-medium text-text-primary">
+              {lead}
+            </span>
+          </span>
+          {shown.length > 0 && shown !== lead ? (
+            <span className="min-w-0 truncate font-mono text-console-11 text-text-tertiary">
+              <PathText text={shown} knownPaths={fullPaths ? [] : knownPaths} />
+            </span>
+          ) : null}
+        </span>
+        <CallOutcome call={call} />
+        {call.durationMs !== undefined ? (
+          <span
+            title={slow ? 'over 5 s' : undefined}
+            className={`shrink-0 font-mono text-console-12 tabular-nums ${slow ? 'text-warning' : 'text-text-tertiary'}`}
+          >
+            {formatCallDuration(call.durationMs)}
+          </span>
+        ) : null}
+        <span
+          aria-hidden
+          className="shrink-0 font-mono text-console-11 text-text-tertiary transition-transform"
+          style={{ transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)' }}
+        >
+          ▸
+        </span>
+      </button>
+      {expanded ? (
+        <div className="ml-2 mt-1.5 flex flex-col gap-1.5">
+          {command !== null ? (
+            <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded border border-border bg-surface-inset p-2 font-mono text-console-11 leading-relaxed text-text-primary">
+              {command}
+            </pre>
+          ) : null}
+          <ToolCallDetails call={call} hasInput={argsSummary(call.input).length > 0} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Text with the run's known paths drawn as tokens, each holding its full path on hover. */
+export function PathText({
+  text,
+  knownPaths,
+}: {
+  text: string;
+  knownPaths: readonly KnownPath[];
+}): ReactElement {
+  return (
+    <>
+      {shortenText(text, knownPaths).map((part, idx) =>
+        typeof part === 'string' ? (
+          part
+        ) : (
+          <span
+            // Parts are positional and never reorder.
+            key={idx}
+            title={part.path}
+            className="rounded-sm px-0.5 text-[color:var(--brand-magenta)]"
+            style={{ background: 'color-mix(in oklch, var(--brand-magenta), transparent 88%)' }}
+          >
+            {part.token}
+          </span>
+        )
+      )}
+    </>
   );
 }
 
 function ToolCallDetails({
   call,
   hasInput,
+  className = '',
 }: Pick<ToolCallItemProps, 'call'> & {
   hasInput: boolean;
+  className?: string;
 }): ReactElement {
   return (
-    <div className="ml-18 mt-2 space-y-1.5">
+    <div className={`${className} space-y-1.5`}>
       {hasInput ? (
         <pre className="max-h-80 overflow-auto rounded border border-border bg-surface-inset p-2 font-mono text-console-11 leading-relaxed text-text-secondary">
           {JSON.stringify(call.input, null, 2)}

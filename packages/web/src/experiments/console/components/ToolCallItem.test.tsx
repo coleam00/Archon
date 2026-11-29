@@ -21,3 +21,39 @@ describe('ToolCallItem disclosure', () => {
     expect(render({ name: 'Bash', input: {} })).not.toContain('<button');
   });
 });
+
+describe('ToolCallItem variants', () => {
+  const call: InlineToolCall = {
+    name: 'Bash',
+    input: { command: 'cd "C:/ws/task-1" && git status', description: 'Check the tree' },
+    status: 'completed',
+    durationMs: 850,
+  };
+  const renderVariant = (variant: 'chat' | 'log'): string =>
+    renderToStaticMarkup(
+      <StreamContextProvider value={{ runStartedAt: '2026-10-02T09:59:00.000Z' }}>
+        <ToolCallItem
+          call={call}
+          timestamp="2026-10-02T10:00:00.000Z"
+          variant={variant}
+          knownPaths={[{ kind: 'worktree', path: 'C:/ws/task-1' }]}
+        />
+      </StreamContextProvider>
+    );
+
+  test('the chat row keeps its tag, name, argument preview and duration', () => {
+    const html = renderVariant('chat');
+    expect(html).toContain('Tool</span>');
+    expect(html).toContain('command=&quot;cd &quot;C:/ws/task-1&quot; &amp;&amp; git status&quot;');
+    expect(html).toContain('850ms');
+    expect(html).toBe(render(call));
+  });
+
+  test('the log row leads with the description, then the command without the worktree cd', () => {
+    const html = renderVariant('log');
+    expect(html.indexOf('Check the tree')).toBeLessThan(html.indexOf('git status'));
+    expect(html).not.toContain('cd &quot;');
+    expect(html).toContain('850 ms');
+    expect(html).not.toContain('over 5 s');
+  });
+});

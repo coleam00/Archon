@@ -87,6 +87,13 @@ export interface WorkflowMessageMetadata {
   segment?: 'new' | 'auto';
   workflowDispatch?: { workerConversationId: string; workflowName: string };
   workflowResult?: { workflowName: string; runId: string };
+  /**
+   * The message relays an agent node's own text, which the engine also records as
+   * `agent_message_chunk` provider events under `stepName`. A reader that shows those
+   * events can leave the message out instead of drawing the text twice. Engine notices,
+   * warnings and failures never carry it.
+   */
+  nodeText?: { stepName: string };
 }
 
 // ---------------------------------------------------------------------------

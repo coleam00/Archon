@@ -297,6 +297,17 @@ export const workflowRunDetailSchema = z
         description:
           'Each round of each loop_group the run has entered, in order: the body nodes it reached, with state, timing and output. Absent when the run ran no loop.',
       }),
+      known_paths: z
+        .array(
+          z.object({
+            kind: z.enum(['worktree', 'run_artifacts', 'artifact_runs', 'workflow_source']),
+            path: z.string(),
+          })
+        )
+        .openapi({
+          description:
+            "Directories the run's record names, for display only: derived per request and never stored, so a client can shorten them in the run log. `worktree` is the run's working path, `run_artifacts` its artifacts directory, `artifact_runs` the directory that holds the artifacts of the project's runs, and `workflow_source` its captured workflow source. A kind is absent when the run does not record that directory.",
+        }),
     }),
     events: z.array(workflowEventSchema),
   })

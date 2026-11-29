@@ -1,0 +1,478 @@
+/**
+ * The run log's model: one section per node, each holding the agent's turns in the order
+ * the engine emitted them, with every turn's tool calls and hooks under it.
+ *
+ * Order inside a node comes only from the node's provider events, one `(attemptId, seq)`
+ * sequence per step. Conversation messages and workflow events carry no node, so they
+ * stay cards between the sections, placed by time. Node status comes only from the
+ * engine's node states, through `foldNodeRuns`.
+ */
+import type { InlineToolCall, Message } from '../primitives/message';
+import { isSystemCategory } from '../primitives/message';
+import { foldNodeRuns } from '../primitives/event';
+import type {
+  ArtifactEvent,
+  ErrorEvent,
+  NodeRun,
+  RunEvent,
+  RunNodeState,
+  SystemEvent,
+  TextEvent,
+} from '../primitives/event';
+import type { ProviderEvent, ProviderEventRecord, RunProviderEvents } from './provider-events';
+import { stripWorktreeCd, type KnownPath } from './run-paths';
+
+interface PairedToolCall {
+  record: ProviderEventRecord;
+  id: string;
+  timestamp: string;
+  /** The node that made the call: the record's `stepName`. */
+  nodeId: string;
+  call: InlineToolCall;
+}
+
+/**
+ * One entry per `tool_call`, in emission order, completed by the `tool_call_update`
+ * with the same `toolCallId` in the same attempt. Concurrent calls of one tool pair
+ * correctly because the id, not the name or the order, joins them. A call with no
+ * update yet is still running.
+ */
+export function pairProviderToolCalls(providerEvents: RunProviderEvents): PairedToolCall[] {
+  const paired: PairedToolCall[] = [];
+  for (const [stepName, records] of providerEvents) {
+    const byId = new Map<string, PairedToolCall>();
+    for (const record of records) {
+      const { event } = record;
+      const key = JSON.stringify([record.attemptId, 'toolCallId' in event ? event.toolCallId : '']);
+      if (event.type === 'tool_call') {
+        const entry = openedToolCall(record, event, stepName, key);
+        byId.set(key, entry);
+        paired.push(entry);
+      } else if (event.type === 'tool_call_update') {
+        const entry = byId.get(key);
+        if (entry !== undefined) entry.call = completedToolCall(entry, record, event);
+      }
+    }
+  }
+  return paired;
+}
+
+function openedToolCall(
+  record: ProviderEventRecord,
+  event: Extract<ProviderEvent, { type: 'tool_call' }>,
+  stepName: string,
+  key: string
+): PairedToolCall {
+  return {
+    record,
+    id: `${stepName}:${key}`,
+    timestamp: record.observedAt,
+    nodeId: stepName,
+    call: {
+      name: event.title || event.name,
+      input: event.rawInput === undefined ? {} : event.rawInput,
+    },
+  };
+}
+
+function completedToolCall(
+  entry: PairedToolCall,
+  record: ProviderEventRecord,
+  event: Extract<ProviderEvent, { type: 'tool_call_update' }>
+): InlineToolCall {
+  return {
+    ...entry.call,
+    status: event.status,
+    ...(event.output !== undefined ? { output: event.output } : {}),
+    ...(event.outputTruncated === true ? { outputTruncated: true } : {}),
+    ...(event.exitCode !== undefined ? { exitCode: event.exitCode } : {}),
+    // A translated legacy row's time is its row's `created_at`, 1 s apart on
+    // SQLite, so it cannot time a call.
+    ...(record.attemptId !== null
+      ? { durationMs: Date.parse(record.observedAt) - Date.parse(entry.timestamp) }
+      : {}),
+  };
+}
+
+/**
+ * The tool calls a run view shows. Provider events record every provider's calls with
+ * their node; message-inline calls (`message.metadata.toolCalls`) carry no node and are
+ * shown only for a run that recorded no tool events, so no call is shown twice.
+ */
+export function runToolCalls(
+  messages: readonly Message[],
+  providerEvents: RunProviderEvents
+): { fromProviderEvents: PairedToolCall[]; showInline: boolean; count: number } {
+  const fromProviderEvents = pairProviderToolCalls(providerEvents);
+  const showInline = fromProviderEvents.length === 0;
+  return {
+    fromProviderEvents,
+    showInline,
+    count: showInline
+      ? messages.reduce((acc, m) => acc + m.toolCalls.length, 0)
+      : fromProviderEvents.length,
+  };
+}
+
+/** What a turn did, in the order it did it. */
+export type TurnItem =
+  | { kind: 'tool'; key: string; call: InlineToolCall; timestamp: string }
+  | {
+      kind: 'hook';
+      key: string;
+      event: Extract<ProviderEvent, { type: 'hook' }>;
+      timestamp: string;
+    };
+
+/** One agent turn: the text it said (when shown) and the calls that followed it. */
+export interface Turn {
+  key: string;
+  text: string | null;
+  timestamp: string;
+  items: TurnItem[];
+}
+
+/**
+ * A step's turns, from its records in held order. A text block opens a turn unless the
+ * open turn has no calls yet, in which case it joins that turn's text; a call or hook
+ * belongs to the open turn. A new attempt always opens a turn. `finished` marks a call
+ * with no recorded outcome as such, not as still running.
+ */
+export function nodeTurns(
+  stepName: string,
+  records: readonly ProviderEventRecord[],
+  finished: boolean
+): Turn[] {
+  const paired = new Map(
+    pairProviderToolCalls(new Map([[stepName, records]])).map(p => [p.record, p])
+  );
+  const turns: Turn[] = [];
+  let current: { turn: Turn; attemptId: string | null } | undefined;
+  const openTurn = (record: ProviderEventRecord, text: string | null): Turn => {
+    const turn: Turn = {
+      key: `${stepName}:${JSON.stringify([record.attemptId, record.seq])}`,
+      text,
+      timestamp: record.observedAt,
+      items: [],
+    };
+    turns.push(turn);
+    current = { turn, attemptId: record.attemptId };
+    return turn;
+  };
+  // The turn a record continues: the open one, unless the record starts a new attempt.
+  const openIn = (record: ProviderEventRecord): Turn | undefined =>
+    current?.attemptId === record.attemptId ? current.turn : undefined;
+
+  for (const record of records) {
+    const { event } = record;
+    if (event.type === 'agent_message_chunk') {
+      const open = openIn(record);
+      if (open === undefined || open.items.length > 0) openTurn(record, event.text);
+      else if (open.text === null) open.text = event.text;
+      else open.text += event.continuesPreviousBlock === true ? event.text : `\n\n${event.text}`;
+    } else if (event.type === 'tool_call') {
+      const tool = paired.get(record);
+      if (tool === undefined) continue;
+      const call =
+        finished && tool.call.status === undefined
+          ? { ...tool.call, outcomeUnrecorded: true as const }
+          : tool.call;
+      (openIn(record) ?? openTurn(record, null)).items.push({
+        kind: 'tool',
+        key: `pt:${tool.id}`,
+        call,
+        timestamp: tool.timestamp,
+      });
+    } else if (event.type === 'hook') {
+      (openIn(record) ?? openTurn(record, null)).items.push({
+        kind: 'hook',
+        key: `ph:${JSON.stringify([stepName, record.attemptId, record.seq])}`,
+        event,
+        timestamp: record.observedAt,
+      });
+    }
+  }
+  return turns;
+}
+
+export const LOG_FILTERS = ['all', 'said', 'tools'] as const;
+export type LogFilter = (typeof LOG_FILTERS)[number];
+
+export interface LogSection {
+  kind: 'section';
+  key: string;
+  stepName: string;
+  /** The engine's node; null for a step that recorded events under no node of that id. */
+  node: NodeRun | null;
+  /** The run is paused at this node; the engine still reports it as running. */
+  waiting: boolean;
+  turns: Turn[];
+  toolCallCount: number;
+  /** A call of this node starts with `cd <worktree> && `. */
+  inWorktree: boolean;
+  at: number;
+}
+
+export interface SystemRow {
+  label: string;
+  detail: string;
+  timestamp: string;
+}
+
+export type LogEntry =
+  | LogSection
+  | { kind: 'fold'; key: string; sections: LogSection[] }
+  /** A node-blind conversation message, with its inline calls when the run recorded no tool events. */
+  | { kind: 'message'; key: string; at: number; message: Message; items: TurnItem[] }
+  | { kind: 'text'; key: string; at: number; event: TextEvent }
+  | { kind: 'artifact'; key: string; at: number; event: ArtifactEvent }
+  | { kind: 'system'; key: string; at: number; event: SystemEvent | ErrorEvent }
+  | { kind: 'system_row'; key: string; at: number; row: SystemRow };
+
+export interface RunLog {
+  entries: LogEntry[];
+  /** Agent text the log draws: turns with text and message cards, before any filter. */
+  messageCount: number;
+  toolCallCount: number;
+}
+
+export interface RunLogInput {
+  messages: readonly Message[];
+  events: RunEvent[];
+  /** The engine's node states (`run.nodes`); the only source of node status. */
+  nodes: readonly RunNodeState[];
+  providerEvents: RunProviderEvents;
+  knownPaths: readonly KnownPath[];
+  /** null shows every node; otherwise one node's section and what falls in its window. */
+  selectedNodeId: string | null;
+  filter: LogFilter;
+  showSystem: boolean;
+  /** The node a paused run waits at. */
+  waitingNodeId: string | null;
+}
+
+/** A node that did no work worth a section of its own: skipped, or done in under 5 s. */
+export const TRIVIAL_NODE_MS = 5000;
+
+function isTrivial(section: LogSection): boolean {
+  const node = section.node;
+  if (node === null) return false;
+  if (node.status === 'skipped') return true;
+  return (
+    node.status === 'completed' && node.durationMs !== null && node.durationMs < TRIVIAL_NODE_MS
+  );
+}
+
+function isEmpty(m: Message): boolean {
+  return m.content.trim().length === 0 && m.toolCalls.length === 0 && m.error === null;
+}
+
+function section(
+  stepName: string,
+  node: NodeRun | null,
+  turns: Turn[],
+  at: number,
+  input: RunLogInput
+): LogSection {
+  let toolCallCount = 0;
+  let inWorktree = false;
+  for (const turn of turns) {
+    for (const item of turn.items) {
+      if (item.kind !== 'tool') continue;
+      toolCallCount += 1;
+      const { input: callInput } = item.call;
+      if (
+        !inWorktree &&
+        typeof callInput === 'object' &&
+        callInput !== null &&
+        !Array.isArray(callInput) &&
+        typeof callInput.command === 'string'
+      ) {
+        inWorktree = stripWorktreeCd(callInput.command, input.knownPaths).stripped;
+      }
+    }
+  }
+  return {
+    kind: 'section',
+    key: `n:${stepName}`,
+    stepName,
+    node,
+    waiting: node !== null && node.nodeId === input.waitingNodeId && node.status === 'running',
+    turns,
+    toolCallCount,
+    inWorktree,
+    at,
+  };
+}
+
+function systemRow(m: Message, at: number): LogEntry {
+  // Framework chatter is a compact row behind System; a dispatch names its workflow.
+  return {
+    kind: 'system_row',
+    key: m.dispatch !== null ? `sm:dispatch:${m.id}` : `sm:${m.id}`,
+    at,
+    row:
+      m.dispatch !== null
+        ? { label: 'Workflow dispatch', detail: m.dispatch.workflowName, timestamp: m.timestamp }
+        : {
+            label: m.category ?? 'System',
+            detail: m.content.split('\n')[0]?.slice(0, 160) ?? '',
+            timestamp: m.timestamp,
+          },
+  };
+}
+
+function runEventEntries(events: RunEvent[]): LogEntry[] {
+  const entries: LogEntry[] = [];
+  for (const e of events) {
+    const at = new Date(e.timestamp).getTime();
+    if (e.kind === 'artifact') entries.push({ kind: 'artifact', key: `a:${e.id}`, at, event: e });
+    else if (e.kind === 'text') entries.push({ kind: 'text', key: `text:${e.id}`, at, event: e });
+    else if (e.kind === 'system' || e.kind === 'error') {
+      entries.push({ kind: 'system', key: `s:${e.id}`, at, event: e });
+    }
+  }
+  return entries;
+}
+
+/**
+ * Where agent text comes from. A run whose relays carry `nodeText` (a run recorded by
+ * an engine that marks them) draws text from its provider events and leaves the marked
+ * copies out; a marked message whose step recorded no text is shown in its place, so no
+ * text is lost. An older run has no marked message, so its turns draw no text and its
+ * messages stay cards: drawing both would show its text twice.
+ */
+function sectionsAndMessages(
+  input: RunLogInput,
+  nodeRuns: readonly NodeRun[],
+  showInline: boolean
+): { sections: LogSection[]; messages: LogEntry[] } {
+  const providerText = input.messages.some(m => m.nodeText !== null);
+  const hasText = (step: string): boolean =>
+    (input.providerEvents.get(step) ?? []).some(r => r.event.type === 'agent_message_chunk');
+  const fallback = new Map<string, Turn[]>();
+  const messages: LogEntry[] = [];
+  const steps = new Set([...nodeRuns.map(r => r.nodeId), ...input.providerEvents.keys()]);
+
+  for (const m of input.messages) {
+    const at = new Date(m.timestamp).getTime();
+    if (providerText && m.nodeText !== null && steps.has(m.nodeText.stepName)) {
+      if (hasText(m.nodeText.stepName) || isEmpty(m)) continue;
+      const turns = fallback.get(m.nodeText.stepName) ?? [];
+      turns.push({ key: `m:${m.id}`, text: m.content, timestamp: m.timestamp, items: [] });
+      fallback.set(m.nodeText.stepName, turns);
+    } else if (isSystemCategory(m.category) || m.role === 'system') {
+      messages.push(systemRow(m, at));
+    } else if (!isEmpty(m)) {
+      const items: TurnItem[] = showInline
+        ? m.toolCalls.map((call, idx) => ({
+            kind: 'tool',
+            key: `t:${m.id}:${idx.toString()}`,
+            call,
+            timestamp: m.timestamp,
+          }))
+        : [];
+      messages.push({ kind: 'message', key: `m:${m.id}`, at, message: m, items });
+    }
+  }
+
+  const turnsOf = (step: string, finished: boolean): Turn[] => {
+    const turns = nodeTurns(step, input.providerEvents.get(step) ?? [], finished)
+      .map(turn => (providerText ? turn : { ...turn, text: null }))
+      .filter(turn => turn.text !== null || turn.items.length > 0);
+    return [...(fallback.get(step) ?? []), ...turns];
+  };
+  const sections = nodeRuns.map(node =>
+    section(
+      node.nodeId,
+      node,
+      turnsOf(node.nodeId, node.status !== 'running'),
+      new Date(node.startedAt).getTime(),
+      input
+    )
+  );
+  const known = new Set(nodeRuns.map(r => r.nodeId));
+  for (const [step, records] of input.providerEvents) {
+    if (known.has(step)) continue;
+    const turns = turnsOf(step, false);
+    if (turns.length === 0) continue;
+    const first = records[0]?.observedAt ?? turns[0]?.timestamp ?? '';
+    sections.push(section(step, null, turns, new Date(first).getTime(), input));
+  }
+  return { sections, messages };
+}
+
+/** Consecutive trivial sections, two or more, become one fold. */
+function foldTrivial(entries: LogEntry[]): LogEntry[] {
+  const out: LogEntry[] = [];
+  let run: LogSection[] = [];
+  const flush = (): void => {
+    if (run.length >= 2) out.push({ kind: 'fold', key: `fold:${run[0].key}`, sections: run });
+    else out.push(...run);
+    run = [];
+  };
+  for (const entry of entries) {
+    if (entry.kind === 'section' && isTrivial(entry)) {
+      run.push(entry);
+      continue;
+    }
+    flush();
+    out.push(entry);
+  }
+  flush();
+  return out;
+}
+
+export function buildRunLog(input: RunLogInput): RunLog {
+  const nodeRuns = foldNodeRuns(input.events, input.nodes);
+  const tools = runToolCalls(input.messages, input.providerEvents);
+  const { sections, messages } = sectionsAndMessages(input, nodeRuns, tools.showInline);
+
+  // Sections first, so a card at the same instant as a node's start follows its section.
+  const all: LogEntry[] = [...sections, ...messages, ...runEventEntries(input.events)];
+  all.sort((a, b) => entryAt(a) - entryAt(b));
+
+  const messageCount =
+    sections.reduce((acc, s) => acc + s.turns.filter(t => t.text !== null).length, 0) +
+    messages.filter(e => e.kind === 'message').length;
+
+  // The selected node's slice `[startedAt, nextNode.startedAt)`, for the entries that
+  // carry no node.
+  let window: { start: number; end: number } | null = null;
+  if (input.selectedNodeId !== null) {
+    const idx = nodeRuns.findIndex(r => r.nodeId === input.selectedNodeId);
+    if (idx !== -1) {
+      const next = nodeRuns[idx + 1];
+      window = {
+        start: new Date(nodeRuns[idx].startedAt).getTime(),
+        end: next !== undefined ? new Date(next.startedAt).getTime() : Infinity,
+      };
+    }
+  }
+
+  const visible = all.flatMap((e): LogEntry[] => {
+    if ((e.kind === 'system' || e.kind === 'system_row') && !input.showSystem) return [];
+    if (input.selectedNodeId !== null) {
+      const inNode =
+        e.kind === 'section'
+          ? e.stepName === input.selectedNodeId
+          : window !== null && entryAt(e) >= window.start && entryAt(e) < window.end;
+      if (!inNode) return [];
+    }
+    if (input.filter === 'tools') {
+      if (e.kind === 'message' && e.items.length === 0) return [];
+      if (e.kind === 'section') return [{ ...e, turns: e.turns.filter(t => t.items.length > 0) }];
+    }
+    return [e];
+  });
+
+  return {
+    entries: input.selectedNodeId === null ? foldTrivial(visible) : visible,
+    messageCount,
+    toolCallCount: tools.count,
+  };
+}
+
+function entryAt(e: LogEntry): number {
+  return e.kind === 'fold' ? (e.sections[0]?.at ?? 0) : e.at;
+}
