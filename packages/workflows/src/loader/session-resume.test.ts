@@ -648,3 +648,76 @@ describe('context: same', () => {
     });
   });
 });
+
+describe('CHECK-10 INTEG-4 flattened session-provider validation', () => {
+  const root = useTempWorkflowRoot();
+  it('checks included, returned and unresolved providers after flattening', async () => {
+    registerNoResumeProvider('plain-provider');
+    try {
+      const add = async (
+        directory: string,
+        name: string,
+        nodes: unknown[],
+        fields: Record<string, unknown> = {}
+      ) => {
+        const { mkdir, writeFile } = await import('fs/promises');
+        const { join } = await import('path');
+        const folder = join(root(), '.archon', 'workflows', 'pack', directory);
+        await mkdir(folder, { recursive: true });
+        await writeFile(
+          join(folder, `${name}.yaml`),
+          JSON.stringify({ name, description: name, nodes, ...fields })
+        );
+      };
+      for (const [name, provider] of [
+        ['claude-block', 'claude'],
+        ['plain-block', 'plain-provider'],
+        ['implicit-block', undefined],
+      ] as const) {
+        await add(
+          name,
+          name,
+          [{ id: 'fix', prompt: 'Fix', provider, context: { resume: '$INPUTS.implementor' } }],
+          { inputs: { implementor: { session: true } } }
+        );
+      }
+      const caller = (target: string, provider?: string) => [
+        { id: 'audit', prompt: 'Audit', provider },
+        { id: 'apply', include: target, depends_on: ['audit'], with: { implementor: 'audit' } },
+      ];
+      await add('match', 'match', caller('claude-block', 'claude'));
+      await add('mismatch', 'mismatch', caller('claude-block', 'codex'));
+      await add('source-only', 'source-only', caller('implicit-block', 'plain-provider'));
+      await add('resumer-only', 'resumer-only', caller('plain-block'));
+      await add('unknown', 'unknown', caller('implicit-block'));
+      await add('report', 'report', [{ id: 'audit', prompt: 'Audit', provider: 'codex' }], {
+        returns: 'audit',
+      });
+      await add('same-file', 'same-file', [
+        { id: 'audit', include: 'report' },
+        {
+          id: 'consume',
+          prompt: 'Use',
+          provider: 'claude',
+          depends_on: ['audit'],
+          context: { resume: 'audit' },
+        },
+      ]);
+      const discovered = await discoverFiles(root(), {});
+      expect(discovered.workflows.map(item => item.workflow.name)).toEqual(
+        expect.arrayContaining(['match', 'unknown'])
+      );
+      const error = (name: string) =>
+        discovered.errors.find(item => item.filename === `${name}.yaml`)?.error;
+      expect(error('mismatch')).toMatch(/apply__fix.*audit.*codex.*claude/);
+      expect(error('source-only')).toMatch(/apply__fix.*audit.*plain-provider.*sessionFork/);
+      expect(error('resumer-only')).toMatch(/apply__fix.*audit.*plain-provider.*sessionFork/);
+      expect(error('same-file')).toMatch(/consume.*audit__audit.*codex.*claude/);
+      expect(error('match')).toBeUndefined();
+      expect(error('unknown')).toBeUndefined();
+    } finally {
+      clearRegistry();
+      registerBuiltinProviders();
+    }
+  });
+});

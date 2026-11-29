@@ -4,7 +4,7 @@ import { formatDryRunTrace } from './dry-run';
 import type { DryRunResolution } from './dry-run';
 import { buildAiProfile } from './model-validation';
 import { resolveWorkflowModelScope } from './node-model-resolution';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import { dryRunWorkflow } from './dry-run-test-utils';
 
 describe('dryRunWorkflow — effective provider/model per node', () => {

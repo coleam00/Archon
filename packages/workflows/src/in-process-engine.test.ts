@@ -674,6 +674,35 @@ describe('InProcessWorkflowEngine', () => {
     expect(await store.getWorkflowRun(pending.id)).toEqual(before);
   });
 
+  it('CHECK-12 INTEG-3 refuses direct submissions whether the block reads its session input or not', async () => {
+    const { engine, store } = await makeEngine();
+    const createRun = spyOn(store, 'createWorkflowRun');
+    let executed = false;
+    dagBody = async () => {
+      executed = true;
+      return undefined;
+    };
+    const used = { ...child.nodes[0]!, context: { resume: '$INPUTS.implementor' } };
+    for (const nodes of [child.nodes, [used]]) {
+      const workflow = resolveWorkflow({
+        ...child,
+        nodes: [...nodes],
+        inputs: { implementor: { session: true } },
+      });
+      await expect(
+        engine.submit({
+          platform,
+          conversationId: 'conv-1',
+          cwd: '/tmp/ops',
+          workflow,
+          userMessage: '',
+        })
+      ).rejects.toThrow(/session input 'implementor'.*must be included/);
+    }
+    expect(executed).toBe(false);
+    expect(createRun).not.toHaveBeenCalled();
+  });
+
   const lifecycle = (deliveries: WorkflowRunDelivery[]): string[] =>
     deliveries
       .filter(({ event }) => event.event_type.startsWith('workflow_') || event.step_name)

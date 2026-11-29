@@ -14,11 +14,13 @@ import {
 } from '../compiled-command';
 import { IncludeExpansionError } from './expansion-error';
 import { OUTPUT_REF_PATTERN } from './output-refs';
+import { sessionInputNames } from '../workflow-inputs';
+import { referencedSessionInput } from '../loader/session-inputs';
 
 /** One command node inside an included block, and the ids its body may reference. */
 interface BlockCommandScope {
   includeNode: IncludeDirective;
-  child: Pick<WorkflowDefinition, 'name'>;
+  child: Pick<WorkflowDefinition, 'name' | 'inputs'>;
   commandContents: ReadonlyMap<string, IncludeCommandContent>;
   currentIds: ReadonlySet<string>;
   enclosingIds: ReadonlySet<string>;
@@ -40,7 +42,7 @@ interface BlockCommandScope {
 export function materializeBlockCommandPrompts(
   node: DagNode,
   includeNode: IncludeDirective,
-  child: Pick<WorkflowDefinition, 'name'>,
+  child: Pick<WorkflowDefinition, 'name' | 'inputs'>,
   commandContents: ReadonlyMap<string, IncludeCommandContent>,
   currentIds: ReadonlySet<string>,
   enclosingIds: ReadonlySet<string>,
@@ -148,6 +150,12 @@ function compileBlockCommand(
     };
   }
 
+  const session = referencedSessionInput(content, sessionInputNames(child.inputs));
+  if (session !== undefined) {
+    throw new IncludeExpansionError(
+      `Node '${includeNode.id}': included workflow '${child.name}' node '${nodePath}' command '${commandName}' reads session input '${session}' as a value`
+    );
+  }
   const prompt = resolveIncludeOutputAliases(node, content);
   const offendingRef = firstRefOutsideScope(prompt, scope);
   if (offendingRef !== undefined) {

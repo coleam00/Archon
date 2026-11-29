@@ -51,6 +51,8 @@ import {
   unknownProviderError,
 } from './loader/provider-checks';
 import { validateDagStructure } from './loader/dag-structure';
+import { sessionInputNames } from './workflow-inputs';
+import { sessionValueError, unusedSessionInputWarnings } from './loader/session-inputs';
 
 /**
  * Parse workflow YAML with Bun's parser. Every reader of a workflow file goes through here.
@@ -120,9 +122,10 @@ function parseWorkflowHeader(
 /** The first graph-level error in the parsed nodes: structure, output formats, prose completion. */
 function nodeGraphError(
   dagNodes: readonly (DagNode | IncludeDirective)[],
-  filename: string
+  filename: string,
+  sessionInputs: ReadonlySet<string>
 ): string | null {
-  const structureError = validateDagStructure(dagNodes);
+  const structureError = validateDagStructure(dagNodes, { sessionInputs });
   if (structureError) {
     getLog().debug({ filename, structureError }, 'dag_structure_invalid');
     return structureError;
@@ -171,21 +174,34 @@ function parseWorkflowDocument(
   configuredEnvNames: ReadonlySet<string> | undefined,
   pack: WorkflowPack | undefined
 ): ParseResult {
-  const reject = (error: string): ParseResult => ({
+  const reject = (error: string, workflowName?: string): ParseResult => ({
     workflow: null,
-    error: { filename, error, errorType: 'validation_error' },
+    error: {
+      filename,
+      error,
+      errorType: 'validation_error',
+      ...(workflowName !== undefined ? { workflowName } : {}),
+    },
   });
 
   const header = parseWorkflowHeader(raw, filename);
   if (typeof header === 'string') return reject(header);
+  // Once the header parses, an error keeps the authored name, so an include, a run or a
+  // child run that names this workflow reports why it failed rather than "not found".
+  const rejectNamed = (error: string): ParseResult => reject(error, header.name);
 
   const parsedNodes = parseDagNodes(header.nodes, filename);
-  if (typeof parsedNodes === 'string') return reject(parsedNodes);
+  if (typeof parsedNodes === 'string') return rejectNamed(parsedNodes);
   const { nodes: dagNodes, warnings: parseWarnings } = parsedNodes;
 
-  const graphError = nodeGraphError(dagNodes, filename);
-  if (graphError !== null) return reject(graphError);
+  const inputs = parseInputs(raw.inputs, filename);
+  if ('error' in inputs) return rejectNamed(inputs.error);
+  const sessionInputs = sessionInputNames(inputs.value);
+  const graphError =
+    sessionValueError(dagNodes, sessionInputs) ?? nodeGraphError(dagNodes, filename, sessionInputs);
+  if (graphError !== null) return rejectNamed(graphError);
 
+  parseWarnings.push(...unusedSessionInputWarnings(header.name, dagNodes, sessionInputs));
   collectConditionalJoinWarnings(dagNodes, parseWarnings);
   collectLegacyPauseWarnings(dagNodes, header.nodes, parseWarnings);
   warnInteractiveDeprecated(raw, header.name, filename, parseWarnings);
@@ -196,9 +212,10 @@ function parseWorkflowDocument(
     dagNodes,
     filename,
     providers,
-    parseWarnings
+    parseWarnings,
+    inputs.value
   );
-  if (typeof fields === 'string') return reject(fields);
+  if (typeof fields === 'string') return rejectNamed(fields);
 
   collectUnknownWorkflowKeys(raw, header.name, parseWarnings);
 
@@ -206,7 +223,7 @@ function parseWorkflowDocument(
   parseWarnings.push(...words.warnings);
   const workflow = words.workflow;
   const contractError = workflowContractError(workflow, configuredEnvNames, parseWarnings);
-  if (contractError !== null) return reject(contractError);
+  if (contractError !== null) return rejectNamed(contractError);
 
   return {
     workflow,
@@ -266,7 +283,8 @@ function parseWorkflowFields(
   dagNodes: readonly (DagNode | IncludeDirective)[],
   filename: string,
   providers: ProviderRegistry,
-  parseWarnings: string[]
+  parseWarnings: string[],
+  inputs: WorkflowDefinition['inputs']
 ): WorkflowFields | string {
   const provider =
     typeof raw.provider === 'string' && raw.provider.length > 0 ? raw.provider : undefined;
@@ -310,8 +328,6 @@ function parseWorkflowFields(
   if ('error' in resource) return resource.error;
   const tags = parseTags(raw.tags, filename);
   const requires = parseRequires(raw.requires, filename);
-  const inputs = parseInputs(raw.inputs, filename);
-  if ('error' in inputs) return inputs.error;
   const returns = parseReturns(raw.returns, dagNodes, filename);
   if ('error' in returns) return returns.error;
   const observes = parseObserves(raw.observes);
@@ -347,7 +363,7 @@ function parseWorkflowFields(
     budget: budget.value,
     tags,
     requires,
-    inputs: inputs.value,
+    inputs,
     returns: returns.value?.node,
     result: returns.value?.result,
     observes: observes.value,

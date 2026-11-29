@@ -21,7 +21,7 @@ import {
 import { executeDagWorkflow } from '../../dag-executor';
 import type { DagNode, LoopGroupNode, WorkflowDefinition } from '../../schemas';
 import { dagNodeSchema } from '../../schemas';
-import { expandWorkflowIncludes } from '../../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../../test-utils';
 import type { WorkflowConfig, WorkflowDeps } from '../../deps';
 import {
   buildAiProfile,

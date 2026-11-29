@@ -14,6 +14,7 @@ import { workflowRunCommand } from './workflow-run-owned';
 describe('workflowRunCommand — dry-run', () => {
   let stdoutSpy: ReturnType<typeof spyOn>;
   let consoleSpy: ReturnType<typeof spyOn>;
+  const fixture = { inputs: undefined as { implementor: { session: true } } | undefined };
 
   beforeEach(async () => {
     stdoutSpy = spyOnJsonStdout();
@@ -36,15 +37,30 @@ describe('workflowRunCommand — dry-run', () => {
       summary: 'done',
     });
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'plan' }, 'project')],
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockImplementationOnce(async () => ({
+      workflows: [makeTestWorkflowWithSource({ name: 'plan', inputs: fixture.inputs }, 'project')],
       errors: [],
-    });
+    }));
   });
 
   afterEach(() => {
+    fixture.inputs = undefined;
     stdoutSpy.mockRestore();
     consoleSpy.mockRestore();
+  });
+
+  it('CHECK-12 INTEG-3 refuses a session-input block before dry-run simulation', async () => {
+    fixture.inputs = { implementor: { session: true } };
+    const { executeWorkflow } = await import('@archon/workflows/executor');
+    const { dryRunWorkflow } = await import('@archon/workflows/dry-run');
+    const { WorkflowInputContractError } = await import('@archon/workflows/workflow-inputs');
+    const result = workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'goal', {
+      dryRun: true,
+    });
+    await expect(result).rejects.toBeInstanceOf(WorkflowInputContractError);
+    await expect(result).rejects.toThrow(/session input 'implementor'.*must be included/);
+    expect(executeWorkflow).not.toHaveBeenCalled();
+    expect(dryRunWorkflow).not.toHaveBeenCalled();
   });
 
   it('runs the simulator before real-run setup and writes one JSON document', async () => {

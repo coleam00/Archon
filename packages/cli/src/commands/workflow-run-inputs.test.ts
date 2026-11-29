@@ -36,6 +36,31 @@ describe('workflowRunCommand — --input declared inputs (#2554)', () => {
     });
   }
 
+  it('CHECK-12 INTEG-3 refuses a session-input block before CLI run dispatch', async () => {
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    const { executeWorkflow } = await import('@archon/workflows/executor');
+    const { WorkflowInputContractError } = await import('@archon/workflows/workflow-inputs');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [
+        makeTestWorkflowWithSource(
+          { name: 'review-block', inputs: { implementor: { session: true } } },
+          'project'
+        ),
+      ],
+      errors: [],
+    });
+    const result = workflowRunCommand(
+      createTestWorkflowHost(),
+      '/repo/root',
+      'review-block',
+      'goal',
+      { noWorktree: true }
+    );
+    await expect(result).rejects.toBeInstanceOf(WorkflowInputContractError);
+    await expect(result).rejects.toThrow(/session input 'implementor'.*must be included/);
+    expect(executeWorkflow).not.toHaveBeenCalled();
+  });
+
   it('runs a required-input workflow when --input supplies the value', async () => {
     const { executeWorkflow } = await import('@archon/workflows/executor');
     await stubInputWorkflow();

@@ -10,7 +10,7 @@ import { createFileWorkflowStore } from '../../../file-store/store';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { listAttentionQueue } from '../../../attention-queue';
 import { dagNodeSchema, workflowDefinitionSchema } from '../../../schemas';
-import { expandWorkflowIncludes } from '../../../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../../../test-utils';
 import { createMockDeps, createMockPlatform, dagOptions, mockSendQueryDag } from '../../test-utils';
 
 for (const [name, suspension] of [

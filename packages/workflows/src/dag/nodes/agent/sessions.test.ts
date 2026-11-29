@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { describe } from 'bun:test';
+import { registerComposedSessionInputTests } from './__tests__/sessions-composed-inputs';
 import {
   registerNamedForkTests,
   registerSessionCheckpointTests,
@@ -28,6 +29,7 @@ describe('executeDagWorkflow -- addressable session resume', () => {
   registerOwnerBranchTests(fixture);
   registerOwnerResumeTests(fixture);
   registerNamedForkTests(fixture);
+  registerComposedSessionInputTests(fixture);
   registerSessionCheckpointTests(fixture);
 });
 registerProviderThreadingTests();

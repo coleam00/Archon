@@ -13,7 +13,11 @@ import type { WorkflowRequirement, WorkflowInputSpec } from '../schemas/workflow
 import type { WorkflowPack } from '../schemas/pack-settings';
 import type { JsonValue } from '../output-ref';
 import { packSettingValue } from '../pack-settings';
-import { resolveDeclaredInputs, WorkflowInputContractError } from '../workflow-inputs';
+import {
+  includeOnlyRefusal,
+  resolveDeclaredInputs,
+  WorkflowInputContractError,
+} from '../workflow-inputs';
 
 /** Minimal shape needed to evaluate requirements — avoids a full WorkflowDefinition dep. */
 export interface RequirementBearingWorkflow {
@@ -152,6 +156,7 @@ export function resolveInvocationInputs(
   supplied: Readonly<Record<string, JsonValue>>
 ): Record<string, JsonValue> {
   const context = `Cannot run workflow '${workflow.name ?? 'unknown'}'`;
+  includeOnlyRefusal(workflow.inputs, context);
   const settings = workflow.pack?.settings ?? {};
   const resolved: Record<string, JsonValue> = {};
   const forWorkflow: Record<string, JsonValue> = {};

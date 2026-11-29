@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import type { WorkflowDefinition } from './schemas';
 import type { DagNode } from './schemas';
 import { wf, mapOf, nodeById } from './include-expander.fixtures';

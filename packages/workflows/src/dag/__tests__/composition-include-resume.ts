@@ -7,7 +7,7 @@ import { createMockDeps, createMockPlatform, dagOptions, makeWorkflowRun } from 
 import { executeDagWorkflow } from '../../dag-executor';
 import type { DagNode, ResolvedWorkflow, SkipCause, WorkflowDefinition } from '../../schemas';
 import { dagNodeSchema } from '../../schemas';
-import { expandWorkflowIncludes } from '../../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../../test-utils';
 import type { WorkflowDeps } from '../../deps';
 import type { PersistedNodeOutput } from '../../store';
 

@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import { wf, mapOf, nodeById, inlinePrompt, bashScript } from './include-expander.fixtures';
 
 describe('expandWorkflowIncludes — shorthand when: refs', () => {

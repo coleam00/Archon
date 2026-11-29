@@ -2392,6 +2392,43 @@ body must read the variable.
 `workflow:` sub-runs deliver the same `INPUTS_<UPPER_SNAKE>` variables, from inputs persisted
 in the child's run metadata.
 
+### Resuming a caller's session from a block
+
+Declare a session input in the included workflow and name it in `context.resume`:
+
+```yaml
+inputs:
+  reviewer:
+    session: true
+nodes:
+  - id: follow-up
+    prompt: Address the remaining review findings.
+    context: { resume: $INPUTS.reviewer }
+```
+
+The caller passes a source it declares in scope:
+
+```yaml
+nodes:
+  - id: review
+    prompt: Review the change.
+  - id: fix
+    include: review-follow-up
+    depends_on: [review]
+    with: { reviewer: review }
+```
+
+A source may be a node id or an include id. An include id uses that block's `returns:` node,
+or its first sink if it has no `returns:`. A block can forward its own session input to a nested
+block with `with: { reviewer: $INPUTS.reviewer }`. In a `loop_group` body, a source follows the
+same scope and ancestry rules as an inline `context.resume`. The engine checks the resolved
+upstream node produces a session and checks known providers for compatibility and fork support.
+A block that declares a session input but never resumes it or passes it on loads with a warning.
+
+Session inputs can cross static includes. An `include:` with `fan_out:` refuses session inputs
+at its boundary. A nested static include inside a fan-out block can still resume a source from
+its own instance.
+
 ### Limits of `include:`
 
 - **No deep access.** A parent can read `$includeId.output` (the terminal) but not the
@@ -2443,7 +2480,7 @@ nodes:
     depends_on: [synthesize]
 ```
 
-- **`inputs:`**: a map of input name → `{ required?, default?, description?, result_of?, at? }`. `required: true`
+- **`inputs:`**: a map of input name → `{ required?, default?, description?, result_of?, at?, session? }`. `required: true`
   and `default:` are mutually exclusive (a required input has no default; declaring both drops
   the key at load with a warning). `result_of: <workflow>` fills an unsupplied input with what
   the latest completed run of that workflow on the run's item returned (in a pack, a bare name
@@ -2884,6 +2921,18 @@ left-hand form is a `workflow:`/direct-run feature: those callers resolve `$INPU
 evaluation time, while an included block is inlined into the caller's own run and has no
 input scope left to resolve against.
 :::
+
+### Session input declarations
+
+`session: true` declares a required session reference. It cannot be combined with `default:`,
+`required: false`, `result_of:`, or `at:`. `session: false` declares an ordinary input.
+A session input is available only in `context.resume` and in a static include's `with:` argument
+for another session input. It cannot be read from prompts, conditions, command or script bodies,
+other value positions, or the environment.
+
+A workflow with a session input runs only through a static include. Run, dry-run, child workflow,
+trigger, and fixture entry points refuse it on its own. To test the block, target a workflow
+that includes it. Workflow validation still checks the block's resources.
 
 ### Running a workflow that declares inputs
 

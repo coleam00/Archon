@@ -69,6 +69,24 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     expect(ctx.inputs).toEqual({ diff: 'D1' });
   });
 
+  test('CHECK-12 INTEG-3 dispatch gates refuse a session-input block', async () => {
+    mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+    mockHandleCommand.mockResolvedValueOnce(
+      fixture.makeWorkflowResult({
+        inputs: { implementor: { session: true } },
+      })
+    );
+    const platform = makeForegroundPlatform();
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    expect(platform.sendMessage).toHaveBeenCalledWith(
+      'conv-1',
+      expect.stringMatching(/session input 'implementor'.*must be included/)
+    );
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+  });
+
   test('threads context.workflowInputs into executeWorkflow for a fresh foreground run', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));

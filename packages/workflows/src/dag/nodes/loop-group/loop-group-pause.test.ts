@@ -36,7 +36,7 @@ import {
   workflowDefinitionSchema,
   workflowWaitContextSchema,
 } from '../../../schemas';
-import { expandWorkflowIncludes } from '../../../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../../../test-utils';
 import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 
 function seedIncompleteGroup(store: MockWorkflowStore, runId: string): void {

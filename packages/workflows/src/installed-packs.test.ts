@@ -34,6 +34,7 @@ import {
 } from './workflow-source';
 import { WORKFLOW_SOURCE_METADATA_KEY } from './schemas/workflow-run';
 import { isAgentNode, type ResolvedWorkflow, type WorkflowPack } from './schemas';
+import { findWorkflowLoadError } from './schemas/workflow';
 import type { WorkflowDeps } from './deps';
 import * as bundleInventory from './defaults/bundle-inventory';
 
@@ -489,6 +490,25 @@ describe('installed pack boundaries', () => {
     expect(names(workflows)).not.toContain('reach');
     expect(errors.some(error => error.filename.startsWith('other/borrower/go'))).toBe(true);
     expect(names(workflows)).toContain(REVIEW);
+  });
+
+  test('a broken support workflow is known by its qualified name outside its pack', async () => {
+    const kit = reviewKit();
+    kit.files['helper/helper.yaml'] =
+      'name: helper\ndescription: Support workflow\nnodes:\n  - id: summarize\n    command: summarize\n    depends_on: [nowhere]\n';
+    await install(kit);
+    await writeFile(
+      join(project, '.archon', 'workflows', 'helper.yaml'),
+      'name: helper\ndescription: d\nnodes:\n  - id: h\n    include: missing\n'
+    );
+    const { errors } = await discover();
+    expect(findWorkflowLoadError(errors, 'helper')?.error).toContain(
+      "include target 'missing' not found"
+    );
+    expect(findWorkflowLoadError(errors, HELPER)?.error).toContain('nowhere');
+    expect(findWorkflowLoadError(errors, REVIEW)?.error).toContain(
+      "include target 'helper' failed to load from acme/review-kit/helper/helper.yaml"
+    );
   });
 
   test('a workflow: child inside a pack may launch an entrypoint but not a support workflow', async () => {
