@@ -7,11 +7,10 @@ import {
   liveSourceRoots,
   capturedSourceReadGuard,
   assertCapturedFilesPresent,
-  packagedWorkflowDirectory,
   workflowSourceConfigForRoots,
   type WorkflowSourceRoots,
 } from './workflow-source';
-import { BUNDLED_COMMANDS, isBinaryBuild } from './defaults/bundled-defaults';
+import { isBinaryBuild } from './defaults/bundled-defaults';
 import { bundlesPackagedResources } from './defaults/bundle-inventory';
 import { isValidCommandName } from './command-validation';
 import type { LoadCommandResult } from './schemas';
@@ -19,6 +18,12 @@ import {
   parsePackagedResourceReference,
   type PackagedResourceReference,
 } from './packaged-workflow';
+import {
+  bundledPackagedCommand,
+  packagedCommandPaths,
+  packagedCommandProblem,
+  resolvePackagedCommandFile,
+} from './packaged-command';
 
 /** Lazy-initialized logger, under the executor-shared name these events have always carried. */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -73,7 +78,7 @@ export async function loadCommandPrompt(
 
   const packaged = parsePackagedResourceReference(commandName);
   if (packaged !== null) {
-    return loadPackagedCommand(commandName, packaged, roots, loadDefaultCommands, verifiedFiles);
+    return loadPackagedCommand(packaged, roots, loadDefaultCommands, verifiedFiles);
   }
 
   // Use command folder paths with optional configured folder.
@@ -140,100 +145,44 @@ async function configuredLoadDefaultCommands(
 }
 
 async function loadPackagedCommand(
-  commandName: string,
   packaged: PackagedResourceReference,
   roots: WorkflowSourceRoots,
   loadDefaultCommands: boolean,
   verifiedFiles: ReadonlySet<string> | undefined
 ): Promise<LoadCommandResult> {
-  if (packaged.owner.source === 'bundled') {
-    if (
-      !loadDefaultCommands ||
+  const bundled = packaged.owner.source === 'bundled';
+  if (
+    bundled &&
+    (!loadDefaultCommands ||
       (roots.kind === 'live' &&
         !isBinaryBuild() &&
-        !(await bundlesPackagedResources(packaged.owner.pack)))
-    ) {
-      return {
-        success: false,
-        reason: 'not_found',
-        message: `Packaged command not found: ${packaged.name}.md`,
-      };
-    }
-    // A captured run reads the bundled bytes IT froze, even in a binary: the capture
-    // materialized the constants to files, and those are what its digest covers.
-    if (isBinaryBuild() && roots.kind === 'live') {
-      return embeddedBundledCommand(commandName, packaged.name);
-    }
+        !(await bundlesPackagedResources(packaged.owner.pack))))
+  ) {
+    return {
+      success: false,
+      reason: 'not_found',
+      message: `Packaged command not found: ${packaged.name}.md`,
+    };
   }
 
-  const workflowDir = await packagedWorkflowDirectory(roots, packaged.owner);
+  const file = (bundled && isBinaryBuild() && roots.kind === 'live'
+    ? bundledPackagedCommand(packaged)
+    : await resolvePackagedCommandFile(roots, packaged, verifiedFiles)) ?? {
+    kind: 'not_found',
+    tried: packagedCommandPaths(packaged, packaged.owner.pack),
+  };
   await assertCapturedFilesPresent(verifiedFiles);
-  if (workflowDir === null) {
+  if (file.kind === 'found') return { success: true, content: file.content };
+  const message = packagedCommandProblem(packaged.name, file);
+  if (file.kind === 'unreadable') {
     return {
       success: false,
-      reason: 'not_found',
-      message: `Packaged command not found (no ${packaged.owner.source} source): ${packaged.name}.md`,
+      reason: file.cause.code === 'EACCES' ? 'permission_denied' : 'read_error',
+      cause: file.cause,
+      message,
     };
   }
-  return readPackagedCommandFile(commandName, join(workflowDir, 'commands', `${packaged.name}.md`));
-}
-
-function embeddedBundledCommand(commandName: string, name: string): LoadCommandResult {
-  const content = BUNDLED_COMMANDS[commandName];
-  if (content === undefined) {
-    return {
-      success: false,
-      reason: 'not_found',
-      message: `Packaged command not found: ${name}.md`,
-    };
-  }
-  if (!content.trim()) {
-    return {
-      success: false,
-      reason: 'empty_file',
-      message: `Command file is empty: ${name}.md`,
-    };
-  }
-  return { success: true, content };
-}
-
-async function readPackagedCommandFile(
-  commandName: string,
-  filePath: string
-): Promise<LoadCommandResult> {
-  try {
-    const content = await readFile(filePath, 'utf-8');
-    if (!content.trim()) {
-      return {
-        success: false,
-        reason: 'empty_file',
-        message: `Command file is empty: ${filePath}`,
-      };
-    }
-    return { success: true, content };
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    let reason: 'permission_denied' | 'not_found' | 'read_error';
-    if (err.code === 'EACCES') {
-      reason = 'permission_denied';
-    } else if (err.code === 'ENOENT') {
-      reason = 'not_found';
-    } else {
-      reason = 'read_error';
-    }
-    if (err.code !== 'ENOENT') {
-      getLog().error({ err, commandName, filePath }, 'packaged_command_file_read_error');
-    }
-    return {
-      success: false,
-      reason,
-      cause: error,
-      message:
-        err.code === 'ENOENT'
-          ? `Packaged command not found: ${filePath}`
-          : `Error reading packaged command ${filePath}: ${err.message}`,
-    };
-  }
+  return { success: false, reason: file.kind === 'empty' ? 'empty_file' : 'not_found', message };
 }
 
 /** The first search directory holding the command decides; undefined when none holds it. */

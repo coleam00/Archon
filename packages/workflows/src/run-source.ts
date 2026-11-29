@@ -214,7 +214,7 @@ export async function withCapturedSource<T>(
  * the same roots.
  */
 export async function resolveContinuationWorkflow(
-  deps: WorkflowDeps,
+  deps: Pick<WorkflowDeps, 'loadConfig' | 'providers'>,
   run: Pick<WorkflowRun, 'workflow_name' | 'metadata'>,
   /** Target workspace — owns config; never the source. */
   cwd: string
