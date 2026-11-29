@@ -196,7 +196,7 @@ function foldNodeRecord(
     foldTiming(timings, key, record.metadata);
     executions.set(key, {
       kind: record.metadata.node.kind,
-      binding: runStepBindingSchema.parse(record.data),
+      binding: runStepBindingSchema.parse(record.data satisfies RunStepBinding),
     });
   }
   failedOutputs.delete(key);
