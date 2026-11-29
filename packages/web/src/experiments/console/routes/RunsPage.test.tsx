@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { RunsFeed } from '../components/RunsFeed';
+import { RUNS_VIEWS, RunsFeed, type RunsView } from '../components/RunsFeed';
 import { RunsPage, filterRuns } from './RunsPage';
 import { invalidate, set, subscribeKey } from '../store/cache';
 import { K } from '../store/keys';
@@ -232,7 +232,7 @@ test('search finds a run by what its card leads with: item title, item key or in
   expect(ids('nothing like this')).toEqual([]);
 });
 
-function renderFeed(runs: Run[], expanded: boolean): string {
+function renderFeed(runs: Run[], expanded: boolean, view: RunsView = 'cards'): string {
   return renderToStaticMarkup(
     <MemoryRouter>
       <RunsFeed
@@ -242,6 +242,7 @@ function renderFeed(runs: Run[], expanded: boolean): string {
         selectedRunId={null}
         promotedRunIds={new Set()}
         recentLabel="Finished recently"
+        view={view}
         expanded={expanded}
         notice={null}
       />
@@ -249,24 +250,44 @@ function renderFeed(runs: Run[], expanded: boolean): string {
   );
 }
 
-test('the page-level details setting expands every active card, and compact shows none', () => {
-  const running = ['first-run', 'second-run'].map(id =>
-    toRun({
-      id,
-      workflow_name: 'implement',
-      codebase_id: null,
-      status: 'running',
-      started_at: '2026-10-12T00:00:00.000Z',
-    })
-  );
-  expect(renderFeed(running, false)).not.toContain('>Cancel<');
-  const expanded = renderFeed(running, true);
-  expect(expanded.match(/>Cancel</g)).toHaveLength(2);
-  expect(expanded).toContain('title="first-run"');
-  expect(expanded).toContain('title="second-run"');
+test.each([...RUNS_VIEWS])(
+  'the page-level details setting expands every active run in the %s view, and compact shows none',
+  view => {
+    const running = ['first-run', 'second-run'].map(id =>
+      toRun({
+        id,
+        workflow_name: 'implement',
+        codebase_id: null,
+        status: 'running',
+        started_at: '2026-10-12T00:00:00.000Z',
+      })
+    );
+    expect(renderFeed(running, false, view)).not.toContain('>Cancel<');
+    const expanded = renderFeed(running, true, view);
+    expect(expanded.match(/>Cancel</g)).toHaveLength(2);
+    expect(expanded).toContain('title="first-run"');
+    expect(expanded).toContain('title="second-run"');
+  }
+);
+
+test('the cards view caps its width and the rows view lays the active runs out as one table', () => {
+  const running = toRun({
+    id: 'only-run',
+    workflow_name: 'implement',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-10-12T00:00:00.000Z',
+  });
+  const cards = renderFeed([running], false, 'cards');
+  expect(cards).toContain('max-w-280');
+  expect(cards).toContain('<article');
+  const rows = renderFeed([running], false, 'rows');
+  expect(rows).not.toContain('max-w-280');
+  expect(rows).not.toContain('<article');
+  expect(rows).toContain('>Progress<');
 });
 
-test('the runs page starts compact and offers one details switch', () => {
+test('the runs page starts as compact cards, with a view toggle and one details switch', () => {
   set(K.runs('all'), {
     runs: [
       toRun({
@@ -289,6 +310,9 @@ test('the runs page starts compact and offers one details switch', () => {
   expect(html.match(/role="switch"/g)).toHaveLength(1);
   expect(html).toContain('aria-checked="false"');
   expect(html).toContain('Show details');
+  expect(html).toContain('aria-label="Runs view"');
+  expect(html).toMatch(/aria-pressed="true"[^>]*>Cards</);
+  expect(html).toMatch(/aria-pressed="false"[^>]*>Rows</);
   expect(html).toContain('data-run-id="only-run"');
   expect(html).not.toContain('>Cancel<');
 });

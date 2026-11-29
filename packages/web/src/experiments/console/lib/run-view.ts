@@ -1,0 +1,65 @@
+import type { Run } from '../primitives/run';
+import { lastActivityLabel, quietMinutes, runQuietMs } from './run-activity';
+import { runsOnlyCommands } from './step-model';
+
+/**
+ * Where an active run is in its workflow, as both run views say it. Read only from what
+ * the run recorded: its steps when the list served progress, else the nodes it last
+ * reported active.
+ */
+export type RunPosition =
+  /** The run has a graph (or none yet) and no step has left `pending`. */
+  | { kind: 'starting' }
+  /** One step is running; `index` is its 1-based place among `total` steps. */
+  | { kind: 'step'; index: number; total: number; name: string }
+  /** Two or more steps are running at once. */
+  | { kind: 'parallel'; names: string[] }
+  /** Steps have started but none is running right now. */
+  | { kind: 'between'; done: number; total: number }
+  /** The list served no progress for the run, only the nodes it reports active. */
+  | { kind: 'nodes'; names: string[] };
+
+export function runPosition(run: Pick<Run, 'progress' | 'activeNodes'>): RunPosition | null {
+  const steps = run.progress?.steps;
+  if (steps === undefined) {
+    return run.activeNodes.length > 0 ? { kind: 'nodes', names: run.activeNodes } : null;
+  }
+  if (steps.every(step => step.state === 'pending')) return { kind: 'starting' };
+  const running = steps.filter(step => step.state === 'running');
+  const [only] = running;
+  if (running.length === 1 && only !== undefined) {
+    return {
+      kind: 'step',
+      index: steps.indexOf(only) + 1,
+      total: steps.length,
+      name: only.node_id,
+    };
+  }
+  if (running.length > 1) return { kind: 'parallel', names: running.map(step => step.node_id) };
+  const done = steps.filter(step => step.state === 'completed').length;
+  return { kind: 'between', done, total: steps.length };
+}
+
+/** What a running run's recent activity says, as both run views show it beside the time. */
+export type RunActivity =
+  /** Live, and has recorded nothing for long enough to flag (`runQuietMs`). */
+  | { kind: 'quiet'; minutes: number }
+  /** No step has started yet. */
+  | { kind: 'starting' }
+  /** Every running step is a shell command, which records nothing until it ends. */
+  | { kind: 'command' }
+  /** How long ago the run last recorded anything. */
+  | { kind: 'active'; label: string };
+
+export function runActivity(run: Run, now: number): RunActivity | null {
+  if (run.status !== 'running') return null;
+  const quietMs = runQuietMs(run, now);
+  if (quietMs !== null) return { kind: 'quiet', minutes: quietMinutes(quietMs) };
+  const progress = run.progress;
+  if (progress == null) return null;
+  if (runPosition(run)?.kind === 'starting') return { kind: 'starting' };
+  if (progress.silent_by_design && runsOnlyCommands(progress.steps)) return { kind: 'command' };
+  return progress.last_observed_at !== null
+    ? { kind: 'active', label: lastActivityLabel(progress.last_observed_at, now) }
+    : null;
+}

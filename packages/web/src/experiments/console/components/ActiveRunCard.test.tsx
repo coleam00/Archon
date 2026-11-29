@@ -4,77 +4,20 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import type { Run } from '../primitives/run';
 import { ActiveRunCard } from './ActiveRunCard';
+import { activeRuns, minutesAgo, progressOf, running, visible } from './run-views.test-fixtures';
 
-const parallelRun: Run = {
-  id: 'run-parallel',
-  projectId: null,
-  projectName: 'Archon',
-  costUsd: null,
-  conversationId: null,
-  conversationPlatformId: null,
-  workerPlatformId: null,
-  workflow: 'implement',
-  origin: 'cli',
-  status: 'running',
-  attention: null,
-  outcome: null,
-  terminalRecord: null,
-  startedAt: '2026-09-01T10:00:00.000Z',
-  finishedAt: null,
-  workingPath: null,
-  userMessage: 'Implement the change',
-  activeNodes: ['parallel-a', 'parallel-b'],
-};
-
-type Progress = NonNullable<Run['progress']>;
-
-const minutesAgo = (minutes: number): string =>
-  new Date(Date.now() - minutes * 60_000).toISOString();
-
-function progressOf(overrides: Partial<Progress> = {}): Progress {
-  return {
-    steps: [
-      {
-        node_id: 'plan',
-        state: 'completed',
-        duration_ms: 83_000,
-        provider: 'claude',
-        model: 'sonnet',
-        tier: 'medium',
-      },
-      {
-        node_id: 'parallel-a',
-        state: 'running',
-        provider: 'claude',
-        model: 'opus',
-        tier: 'large',
-        effort: 'high',
-      },
-      { node_id: 'report', state: 'pending' },
-    ],
-    silent_by_design: false,
-    last_observed_at: minutesAgo(4),
-    last_message: {
-      node_id: 'plan',
-      at: minutesAgo(4),
-      text: ['Reading the failing test.', 'Then the parser.'].join('\n'),
-    },
-    branch: 'archon/task-42',
-    base_branch: 'dev',
-    ...overrides,
-  };
-}
-
-const itemRun: Run = {
-  ...parallelRun,
-  id: '0f3a9c1e-run',
-  itemKey: 'issue-42',
-  workingPath: '/work/trees/task-42',
-  costUsd: 1.5,
-  progress: progressOf(),
-};
-
-const visible = (html: string): string => html.replace(/<[^>]+>/g, '');
+const {
+  attentionRun,
+  bareRun,
+  commandRun,
+  keyOnlyRun,
+  noItemRun,
+  parallelRun,
+  quietRun,
+  startingRun,
+  titledRun,
+  unreportedRun,
+} = activeRuns();
 
 function render(run: Run, expanded = false): string {
   return renderToStaticMarkup(
@@ -84,205 +27,203 @@ function render(run: Run, expanded = false): string {
   );
 }
 
-describe('ActiveRunCard', () => {
-  test('renders every active node for a parallel run', () => {
-    const html = render(parallelRun);
+describe('a compact card', () => {
+  test('leads with a titled item, its reference muted, and says where the run is on what', () => {
+    const html = render(titledRun);
 
-    expect(html).toContain('nodes');
-    expect(html).toContain('parallel-a, parallel-b');
+    expect(html).toContain('title="#42 Fix the parser"');
+    expect(html).toMatch(/<span class="[^"]*text-text-tertiary[^"]*">#42<\/span> Fix the parser/);
+    expect(visible(html)).toContain('Step 3 of 7 · implement');
+    expect(html).toContain('>implement</b>');
+    expect(visible(html)).toContain('archon-ship');
+    expect(html.match(/>opus</g)).toHaveLength(1);
+    expect(html).toContain('title="claude/opus ← large · high effort"');
+    expect(html).toContain('active 4m ago');
+    expect(html).toContain('aria-label="2 of 7 steps done"');
+    expect(html).toContain('style="border-color:var(--border)"');
+    expect(html).not.toContain('node');
   });
 
-  test('a compact card shows the item, workflow, phase, strip and times, and no details', () => {
-    const html = render(itemRun);
+  test('shows a key-only item in mono, an item-less run its input, and a run with neither nothing', () => {
+    expect(render(keyOnlyRun)).toMatch(
+      /<span class="[^"]*font-mono[^"]*" title="issue-42">issue-42</
+    );
+    expect(render(noItemRun)).toContain('title="Implement the change"');
 
-    expect(html).toContain('issue-42');
-    expect(html).toContain('implement');
-    expect(html).toContain('parallel-a, parallel-b');
-    expect(html).toContain('Reading the failing test.');
-    expect(html).not.toContain('Then the parser.');
-    expect(html).toContain('aria-label="1 of 3 steps done"');
-    expect(html.match(/title="[^"]+ · (completed|running|pending)"/g)).toHaveLength(3);
-    expect(html).toContain('active 4m ago');
-    expect(visible(html)).toContain('parallel-a, parallel-b· claude/opus');
+    const neither = render({ ...noItemRun, userMessage: '' });
+    expect(neither).toContain('archon-ship');
+    expect(neither).not.toContain('title=""');
+  });
 
+  test('parallel steps on two models say how many run at once and chip each model once', () => {
+    const html = render(parallelRun);
+
+    expect(visible(html)).toContain('3 steps at once · code, tests, docs');
+    expect(html.match(/>opus</g)).toHaveLength(1);
+    expect(html.match(/>sonnet</g)).toHaveLength(1);
+    expect(html).toContain(
+      'title="claude/opus ← large · high effort, claude/sonnet ← large · high effort"'
+    );
+
+    const three = render({
+      ...parallelRun,
+      progress: progressOf({
+        steps: [
+          running('a', 'claude', 'opus'),
+          running('b', 'codex', 'gpt-5.5'),
+          running('c', 'claude', 'sonnet'),
+        ],
+      }),
+    });
+    expect(visible(three)).toContain('opusgpt-5.5+1');
+    expect(three).not.toContain('>sonnet<');
+  });
+
+  test('a running shell command shows a shell-command chip and that it is running one', () => {
+    const html = render(commandRun);
+
+    expect(visible(html)).toContain('Step 3 of 4 · build');
+    expect(html).toContain('>shell command<');
+    expect(html).toContain('running a command');
+    expect(html).not.toContain('quiet');
+  });
+
+  test('a quiet run is the only one drawn amber, and says for how long', () => {
+    const html = render(quietRun);
+
+    expect(html).toContain('quiet 13m');
+    expect(html).not.toContain('active 13m ago');
+    expect(html).toContain('border-color:color-mix(in oklch, var(--warning), transparent 50%)');
+    expect(html).toContain('bg-warning/10');
+    expect(html).not.toContain('Running, but nothing has happened');
+
+    const active = render({
+      ...titledRun,
+      progress: progressOf({ last_observed_at: minutesAgo(9) }),
+    });
+    expect(active).toContain('active 9m ago');
+    expect(active).not.toContain('bg-warning/10');
+  });
+
+  test('a run that has just started says so and keeps the strip as a placeholder', () => {
+    const html = render(startingRun);
+
+    expect(html).toContain('Starting…');
+    expect(html).toContain('aria-label="No step has started"');
+    expect(html).toContain('>starting<');
+    expect(html).not.toContain('steps done');
+  });
+
+  test('shows none of the details', () => {
+    const html = render(titledRun);
     for (const detail of [
       'Cancel',
       'Log',
-      'claude/sonnet',
-      '← large',
+      '← medium',
       'archon/task-42',
       'Reported cost',
       '/work/trees/task-42',
-      'title="0f3a9c1e-run"',
       'last message',
+      'Reading the failing test.',
       '01:23',
     ]) {
       expect(html).not.toContain(detail);
     }
   });
 
-  test('an expanded card adds step times, the last message, facts, actions and internals', () => {
+  test('a run whose list served no progress still names the nodes it reports active', () => {
+    const html = render({ ...bareRun, activeNodes: ['parallel-a', 'parallel-b'] });
+
+    expect(html).toContain('>parallel-a, parallel-b</b>');
+    expect(html).not.toContain('steps done');
+  });
+});
+
+describe('an expanded card', () => {
+  test('names each step under the strip with its time and model, and quotes the last message', () => {
+    const html = render(titledRun, true);
+
+    expect(visible(html)).toContain('triage01:23sonnet ← medium');
+    expect(visible(html)).toContain('implementopus ← large');
+    expect(html).toContain('Then the parser.');
+    expect(visible(html)).toContain('last message · implement · ');
+  });
+
+  test('lists the branch, model, cost and origin, the actions, and the internals', () => {
     const html = render(
-      { ...itemRun, parentRunId: 'parent-run-id', adoptedFromRunId: 'earlier-run-id' },
+      { ...titledRun, parentRunId: 'parent-run-id', adoptedFromRunId: 'earlier-run-id' },
       true
     );
 
-    expect(html).toContain('01:23');
-    expect(html).toContain('Then the parser.');
-    expect(html).toContain('last message · plan');
     expect(html).toContain('archon/task-42');
-    expect(visible(html)).toContain('plan01:23claude/sonnet ← medium');
-    expect(visible(html)).toContain('parallel-aclaude/opus ← large · high effort');
+    expect(html).toContain('claude/opus ← large · high effort');
     expect(html).toContain('Reported cost $1.50 (may be partial)');
     expect(html).toContain('Origin: CLI');
-    expect(html).toContain('Cancel');
+    expect(html).toContain('>Cancel<');
     expect(html).toContain('href="/console/r/0f3a9c1e-run"');
+    expect(visible(html)).toContain('Run0f3a9c1e · archon-ship');
     expect(html).toContain('title="0f3a9c1e-run"');
+    expect(visible(html)).toContain('Itemissue-42');
+    expect(visible(html)).toContain('InputImplement the change');
+    expect(visible(html)).toContain('Base branchdev');
     expect(html).toContain('/work/trees/task-42');
-    expect(html).toContain('Base branch');
     expect(html).toContain('child of parentru');
     expect(html).toContain('continues earlierr');
-    expect(html).toContain('Implement the change');
-    expect(html).not.toContain('Issue');
+  });
+
+  test('a run on no item does not repeat its input as a fact', () => {
+    expect(visible(render(noItemRun, true))).not.toContain('InputImplement the change');
   });
 
   test('a run with no branch of its own names the base it works from', () => {
-    const html = render({ ...itemRun, progress: progressOf({ branch: null }) }, true);
+    expect(render({ ...titledRun, progress: progressOf({ branch: null }) }, true)).toContain(
+      'from dev'
+    );
+  });
 
-    expect(html).toContain('from dev');
+  test('a shell command says why there is no message, and labels its steps as commands', () => {
+    const html = render(commandRun, true);
+
+    expect(html).toContain('No agent message yet: this run is in a shell command.');
+    expect(visible(html)).toContain('build');
+    expect(html.match(/>command</g)).toHaveLength(2);
+    expect(html).not.toContain('last message');
+  });
+
+  test('a quiet run points to the log', () => {
+    expect(visible(render(quietRun, true))).toContain(
+      'Running, but nothing has happened for 13 minutes. Check the log.'
+    );
+  });
+
+  test('a missing cost and a missing message render nothing in their place', () => {
+    const html = render(unreportedRun, true);
+
+    expect(html).not.toContain('Reported cost');
+    expect(html).not.toContain('$');
+    expect(html).not.toContain('last message');
+    expect(html).not.toContain('No agent message');
+    expect(html).not.toContain('message yet');
+  });
+
+  test('a run without progress shows no strip, message or activity, and keeps its actions', () => {
+    const html = render({ ...titledRun, progress: null }, true);
+
+    expect(html).not.toContain('steps done');
+    expect(html).not.toContain('last message');
+    expect(html).not.toContain('active ');
+    expect(html).toContain('>Cancel<');
   });
 
   test('a paused card offers the log but no cancel', () => {
-    const html = render({ ...itemRun, status: 'paused' }, true);
+    const html = render({ ...titledRun, status: 'paused' }, true);
 
     expect(html).toContain('href="/console/r/0f3a9c1e-run"');
     expect(html).not.toContain('Cancel');
   });
 
-  test('a run goes quiet once it has recorded nothing for ten minutes', () => {
-    const observed = (minutes: number): Run => ({
-      ...itemRun,
-      progress: progressOf({ last_observed_at: minutesAgo(minutes) }),
-    });
-
-    const active = render(observed(9), true);
-    expect(active).toContain('active 9m ago');
-    expect(active).not.toContain('quiet');
-    expect(active).not.toContain('No activity for');
-
-    const quiet = render(observed(11));
-    expect(quiet).toContain('quiet 11m');
-    expect(quiet).not.toContain('active 11m ago');
-    expect(quiet).not.toContain('No activity for');
-
-    expect(render(observed(11), true)).toContain('No activity for 11m. Check the');
-  });
-
-  test('parallel steps on different models show the first and how many others', () => {
-    const running = (
-      node_id: string,
-      provider: string,
-      model: string
-    ): Progress['steps'][number] => ({
-      node_id,
-      state: 'running',
-      provider,
-      model,
-    });
-    const html = render({
-      ...itemRun,
-      activeNodes: ['review-a', 'review-b', 'review-c'],
-      progress: progressOf({
-        steps: [
-          running('review-a', 'claude', 'opus'),
-          running('review-b', 'codex', 'gpt-5.5'),
-          running('review-c', 'claude', 'opus'),
-        ],
-      }),
-    });
-
-    expect(visible(html)).toContain('· claude/opus+1');
-    expect(html).toContain('title="claude/opus, codex/gpt-5.5"');
-  });
-
-  test('a step that runs no model shows none, compact or in the details', () => {
-    const run: Run = {
-      ...itemRun,
-      activeNodes: ['test'],
-      progress: progressOf({
-        steps: [
-          { node_id: 'plan', state: 'completed', provider: 'claude', model: 'sonnet' },
-          { node_id: 'test', state: 'running' },
-        ],
-      }),
-    };
-
-    expect(visible(render(run))).not.toContain('claude/sonnet');
-    const details = render(run, true);
-    expect(visible(details)).toContain('planclaude/sonnet');
-    expect(details).toContain('>test</li>');
-  });
-
-  test('a step left to its provider default model shows the provider, compact and in the details', () => {
-    const run: Run = {
-      ...itemRun,
-      activeNodes: ['implement'],
-      progress: progressOf({
-        steps: [{ node_id: 'implement', state: 'running', provider: 'pi', tier: 'large' }],
-      }),
-    };
-
-    expect(visible(render(run))).toContain('implement· pi');
-    expect(visible(render(run, true))).toContain('implementpi ← large');
-  });
-
-  test("a card leads with its item's title as recorded, and with the key when the item has none", () => {
-    const title = '#3 Version history for jellies: list & restore';
-    const titled = render({ ...itemRun, itemTitle: title });
-    expect(visible(titled)).toContain('#3 Version history for jellies: list &amp; restore');
-    expect(visible(titled)).not.toContain('issue-42');
-    // The key stays reachable in the details.
-    expect(visible(render({ ...itemRun, itemTitle: title }, true))).toContain('Itemissue-42');
-
-    const plain = render({ ...itemRun, itemTitle: 'Version history' });
-    expect(plain).toContain('>Version history<');
-
-    const untitled = render({ ...itemRun, itemTitle: null });
-    expect(visible(untitled)).toContain('issue-42');
-    expect(visible(render(itemRun, true))).not.toContain('Itemissue-42');
-  });
-
-  test('a run on no item shows its input in the item slot, and nothing when it has neither', () => {
-    const noItem = render({ ...itemRun, itemKey: null }, true);
-    expect(noItem).toContain('Implement the change');
-    expect(noItem).not.toContain('issue-42');
-    expect(noItem).not.toContain('>input<');
-
-    const neither = render({ ...itemRun, itemKey: null, userMessage: '' });
-    expect(neither).toContain('implement');
-    expect(neither).not.toContain('issue-42');
-    expect(neither).not.toContain('title=""');
-  });
-
-  test('a run with no agent message yet says so, and one without progress says nothing', () => {
-    const noMessage = render({ ...itemRun, progress: progressOf({ last_message: null }) }, true);
-    expect(noMessage).toContain('no message yet');
-    expect(noMessage).not.toContain('last message');
-
-    const noProgress = render({ ...itemRun, progress: null }, true);
-    expect(noProgress).not.toContain('no message yet');
-    expect(noProgress).not.toContain('last message');
-    expect(noProgress).not.toContain('steps done');
-    expect(noProgress).not.toContain('active ');
-    expect(noProgress).toContain('Cancel');
-  });
-
   test('a run whose origin is not known shows no origin badge', () => {
-    expect(render({ ...itemRun, origin: 'unknown' }, true)).not.toContain('Origin:');
-  });
-
-  test('a run that has reported no cost shows none', () => {
-    expect(render({ ...itemRun, costUsd: null }, true)).not.toContain('Reported cost');
+    expect(render({ ...titledRun, origin: 'unknown' }, true)).not.toContain('Origin:');
   });
 });
 
@@ -304,7 +245,7 @@ function buttonClick(node: ReactNode, label: string): Click | undefined {
 test("a card's Cancel asks first, and sends one cancel request only once confirmed", async () => {
   let click: Click | undefined;
   function Probe(): ReactElement {
-    const card = ActiveRunCard({ run: itemRun, expanded: true });
+    const card = ActiveRunCard({ run: titledRun, expanded: true });
     click = buttonClick(card, 'Cancel');
     return card;
   }
@@ -355,7 +296,7 @@ test("a card's Cancel asks first, and sends one cancel request only once confirm
 test('a paused run draws the step it waits at as waiting, with the time it has been there', () => {
   const html = render(
     {
-      ...itemRun,
+      ...titledRun,
       status: 'paused',
       progress: progressOf({
         steps: [{ node_id: 'approve', state: 'running', started_at: minutesAgo(5) }],
@@ -365,35 +306,29 @@ test('a paused run draws the step it waits at as waiting, with the time it has b
   );
 
   expect(html).toContain('title="approve · waiting"');
-  expect(html).toMatch(/approve<span[^>]*>05:0\d</);
-  expect(html).toContain('>last recorded nodes<');
-  expect(html).not.toContain('Active last recorded');
+  expect(html).toMatch(/approve<\/span><span[^>]*>05:0\d</);
+  expect(visible(html)).toContain('Step 1 of 1 · approve');
+  expect(html).not.toContain('last recorded');
 });
 
 test('a running card displays overdue tools without offering resume', () => {
-  const html = renderToStaticMarkup(
-    <MemoryRouter>
-      <ActiveRunCard
-        run={{
-          ...parallelRun,
-          toolCallAttention: [
-            {
-              streamId: 's',
-              nodeId: 'parallel-a',
-              provider: 'codex',
-              toolCallId: 'call',
-              name: 'bash',
-              title: 'bun test [REDACTED]',
-              startedAt: new Date(Date.now() - 1800000).toISOString(),
-              lastProgressAt: new Date(Date.now() - 1800000).toISOString(),
-              raisedAt: new Date().toISOString(),
-              thresholdMs: 1800000,
-            },
-          ],
-        }}
-      />
-    </MemoryRouter>
-  );
+  const html = render({
+    ...bareRun,
+    toolCallAttention: [
+      {
+        streamId: 's',
+        nodeId: 'implement',
+        provider: 'codex',
+        toolCallId: 'call',
+        name: 'bash',
+        title: 'bun test [REDACTED]',
+        startedAt: new Date(Date.now() - 1800000).toISOString(),
+        lastProgressAt: new Date(Date.now() - 1800000).toISOString(),
+        raisedAt: new Date().toISOString(),
+        thresholdMs: 1800000,
+      },
+    ],
+  });
   expect(html).toContain('Work remains running');
   expect(html).toContain('bun test [REDACTED]');
   expect(html).toContain('no progress');
@@ -401,37 +336,14 @@ test('a running card displays overdue tools without offering resume', () => {
 });
 
 test('promoting an attention wait replaces its inline actions with the banner pointer', () => {
-  const run: Run = {
-    ...parallelRun,
-    status: 'paused',
-    attention: {
-      kind: 'attention',
-      runId: parallelRun.id,
-      nodeId: 'hold',
-      message: 'Rotate the key',
-      occurrence: 'legacy:hold',
-      form: 'message',
-      options: [],
-    },
-    wait: {
-      kind: 'attention',
-      nodeId: 'hold',
-      message: 'Rotate the key',
-      waitingSince: '2026-10-12T00:00:00.000Z',
-    },
-  };
   const promoted = renderToStaticMarkup(
     <MemoryRouter>
-      <ActiveRunCard run={run} inputPromoted />
+      <ActiveRunCard run={attentionRun} inputPromoted />
     </MemoryRouter>
   );
   expect(promoted).toContain('see the banner at the top');
   expect(promoted).not.toContain('Resume');
-  const inline = renderToStaticMarkup(
-    <MemoryRouter>
-      <ActiveRunCard run={run} />
-    </MemoryRouter>
-  );
+  const inline = render(attentionRun);
   expect(inline).toContain('Rotate the key');
   expect(inline).toContain('Resume');
 });
@@ -439,29 +351,23 @@ test('promoting an attention wait replaces its inline actions with the banner po
 test.each(['unreachable', 'unknown'] as const)(
   'a running card whose owner is %s keeps its status but stops looking live',
   observation => {
-    const html = renderToStaticMarkup(
-      <MemoryRouter>
-        <ActiveRunCard run={{ ...parallelRun, ownerObservation: observation }} />
-      </MemoryRouter>
-    );
+    const html = render({ ...titledRun, ownerObservation: observation });
 
     expect(html).toContain(
       observation === 'unreachable' ? 'Running · owner not answering' : 'Running · owner unknown'
     );
     expect(html).toContain('since launch');
-    expect(html).toContain('last recorded nodes');
+    expect(visible(html)).toContain('last recorded Step 3 of 7');
     expect(html).not.toContain('animate-ping');
     expect(html).not.toContain('animate-pulse');
+    expect(html).not.toContain('animate-step-stripe');
   }
 );
 
-test('a running card whose owner answers stays live', () => {
-  const html = renderToStaticMarkup(
-    <MemoryRouter>
-      <ActiveRunCard run={{ ...parallelRun, ownerObservation: 'reachable' }} />
-    </MemoryRouter>
-  );
+test('a running card whose owner answers stays live, its running step moving', () => {
+  const html = render({ ...titledRun, ownerObservation: 'reachable' });
 
   expect(html).toContain('animate-ping');
+  expect(html).toContain('animate-step-stripe');
   expect(html).not.toContain('since launch');
 });

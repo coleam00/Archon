@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { EmptyState } from '../components/EmptyState';
 import { FilterChips, FILTER_ORDER, type Filter } from '../components/FilterChips';
-import { RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
+import { RUNS_VIEWS, RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { PendingInputBanner } from '../components/PendingInputBanner';
+import { SegmentedControl } from '../factory/ui/SegmentedControl';
+import { useBrowserPreference } from '../lib/browser-preference';
+import { buildDemoRuns } from '../lib/demo-runs';
 import { usePendingInput } from '../lib/pending-input';
 import { invalidate, useEntity } from '../store/cache';
 import { K, type Scope } from '../store/keys';
@@ -30,118 +33,6 @@ const EMPTY_COUNTS: RunCounts = {
   cancelled: 0,
   pending: 0,
 };
-
-/**
- * Demo runs injected when `?demo=1` is in the URL. Lets us eyeball card colors
- * in context against whatever real runs exist. Ids start with `demo-` so the
- * detail-page navigation can be made a no-op later if needed.
- */
-function buildDemoRuns(scope: Scope, projectName: string | null): Run[] {
-  const now = Date.now();
-  const iso = (secondsAgo: number): string => new Date(now - secondsAgo * 1000).toISOString();
-  const project = scope === 'all' ? 'archon-core' : scope;
-  const projName = projectName ?? 'archon-core';
-  const base = {
-    projectId: project,
-    projectName: projName,
-    costUsd: null as number | null,
-    conversationId: null as string | null,
-    conversationPlatformId: null as string | null,
-    workerPlatformId: null as string | null,
-    attention: null,
-    outcome: null,
-    terminalRecord: null,
-    workingPath: null,
-    userMessage: '',
-    activeNodes: [] as string[],
-    finishedAt: null as string | null,
-  };
-  return [
-    {
-      ...base,
-      id: 'demo-running-1',
-      workflow: 'plan',
-      origin: 'cli',
-      status: 'running',
-      startedAt: iso(4 * 60 + 12),
-      activeNodes: ['plan/draft'],
-    },
-    {
-      ...base,
-      id: 'demo-running-2',
-      workflow: 'implement',
-      origin: 'web',
-      status: 'running',
-      startedAt: iso(9 * 60 + 38),
-      activeNodes: ['implement/loop'],
-    },
-    {
-      ...base,
-      id: 'demo-paused-1',
-      attention: {
-        kind: 'awaiting_response',
-        runId: 'demo-paused-1',
-        respondTo: { runId: 'demo-paused-1', nodeId: 'foundation-gate' },
-        message: 'Demo gate',
-        occurrence: 'demo',
-      },
-      workflow: 'prd-intake',
-      origin: 'web',
-      status: 'paused',
-      startedAt: iso(14 * 60 + 22),
-      approval: {
-        nodeId: 'foundation-gate',
-        message:
-          'Answer the foundation questions above. Your answers will guide the research phase.',
-        completionSignaled: false,
-        decisions: [{ id: 'approve' }, { id: 'reject' }],
-        decisionsAuthored: false,
-      },
-    },
-    {
-      ...base,
-      id: 'demo-paused-2',
-      attention: {
-        kind: 'awaiting_response',
-        runId: 'demo-paused-2',
-        respondTo: { runId: 'demo-paused-2', nodeId: 'review/approve' },
-        message: 'Demo gate',
-        occurrence: 'demo',
-      },
-      workflow: 'review',
-      origin: 'slack',
-      status: 'paused',
-      outcome: 'succeeded',
-      startedAt: iso(4 * 60 + 2),
-      approval: {
-        nodeId: 'review/approve',
-        message: 'Approve changes before opening PR?',
-        completionSignaled: false,
-        decisions: [{ id: 'approve' }, { id: 'reject' }],
-        decisionsAuthored: false,
-      },
-    },
-    {
-      ...base,
-      id: 'demo-failed-1',
-      workflow: 'test',
-      origin: 'github',
-      status: 'failed',
-      startedAt: iso(2 * 60 + 41),
-      finishedAt: iso(0),
-    },
-    {
-      ...base,
-      id: 'demo-completed-1',
-      workflow: 'assist',
-      origin: 'telegram',
-      status: 'completed',
-      outcome: 'failed',
-      startedAt: iso(8 * 60 + 14),
-      finishedAt: iso(0),
-    },
-  ] satisfies Run[];
-}
 
 function mergeCounts(a: RunCounts, b: RunCounts): RunCounts {
   return {
@@ -211,8 +102,13 @@ export function RunsPage(): ReactElement {
   // retrospective view, not the first thing to see.
   const [filter, setFilter] = useState<Filter>('running');
   const [query, setQuery] = useState('');
-  // Not persisted: a reload returns to the compact list.
-  const [showDetails, setShowDetails] = useState(false);
+  // Both remembered by this browser: an operator who prefers rows or details keeps them.
+  const [view, setView] = useBrowserPreference('archon.console.runsView', RUNS_VIEWS, 'cards');
+  const [details, setDetails] = useBrowserPreference(
+    'archon.console.runsDetails',
+    ['on', 'off'] as const,
+    'off'
+  );
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   const { data, loading, error } = useEntity<FeedData>(K.runs(scope), () =>
@@ -283,7 +179,17 @@ export function RunsPage(): ReactElement {
         <div className="-mb-px min-w-0 flex-1 overflow-x-auto pb-px">
           <FilterChips value={filter} onChange={setFilter} counts={counts} />
         </div>
-        <DetailsSwitch on={showDetails} onChange={setShowDetails} />
+        <div className="flex shrink-0 items-center gap-2">
+          <SegmentedControl
+            label="Runs view"
+            active={view}
+            segments={[
+              { key: 'cards', label: 'Cards', onSelect: () => setView('cards') },
+              { key: 'rows', label: 'Rows', onSelect: () => setView('rows') },
+            ]}
+          />
+          <DetailsSwitch on={details === 'on'} onChange={on => setDetails(on ? 'on' : 'off')} />
+        </div>
       </div>
 
       {pending.error !== undefined ? (
@@ -328,7 +234,8 @@ export function RunsPage(): ReactElement {
           draftProject={draftProject}
           selectedRunId={selectedRunId}
           promotedRunIds={pending.promotedRunIds}
-          expanded={showDetails}
+          view={view}
+          expanded={details === 'on'}
         />
       </div>
     </section>
@@ -355,7 +262,7 @@ export function useRunsRefresh(scope: Scope, hasRunning: boolean): void {
   }, [scope, hasRunning]);
 }
 
-/** The one switch that expands every active card; there is none per card. */
+/** The one switch that expands every active run, in either view; there is none per run. */
 function DetailsSwitch({
   on,
   onChange,
@@ -621,6 +528,7 @@ function RunsFeedBody({
   draftProject,
   selectedRunId,
   promotedRunIds,
+  view,
   expanded,
 }: RunsFeedBodyProps): ReactElement {
   const notice =
@@ -648,6 +556,7 @@ function RunsFeedBody({
       selectedRunId={selectedRunId}
       promotedRunIds={promotedRunIds}
       recentLabel={filter === 'running' ? 'Finished recently' : 'Recent'}
+      view={view}
       expanded={expanded}
       notice={notice}
     />

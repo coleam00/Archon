@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { ActiveRunCard } from './ActiveRunCard';
+import { ActiveRunRows } from './ActiveRunRows';
 import { DraftRunCard } from './DraftRunCard';
 import { RecentRunRow } from './RecentRunRow';
 import type { Run } from '../primitives/run';
@@ -27,6 +28,9 @@ function SectionHeader({ label, count }: SectionHeaderProps): ReactElement {
   );
 }
 
+export const RUNS_VIEWS = ['cards', 'rows'] as const;
+export type RunsView = (typeof RUNS_VIEWS)[number];
+
 export interface RunsFeedProps {
   runs: Run[];
   showProject: boolean;
@@ -36,7 +40,9 @@ export interface RunsFeedProps {
   promotedRunIds: ReadonlySet<string>;
   /** Heading of the finished runs: on the Running tab they are the ones that just ended. */
   recentLabel: string;
-  /** Whether every active card shows its details; one page-level switch sets it. */
+  /** How the active runs are laid out: a card each, or a row each in one table. */
+  view: RunsView;
+  /** Whether every active run shows its details, in either view; one page-level switch sets it. */
   expanded: boolean;
   /** Shown in place of the runs while none are known (loading, or the load failed). */
   notice: ReactElement | null;
@@ -51,6 +57,9 @@ export interface RunsFeedProps {
  * When a project is scoped, a DraftRunCard sits at the top of Active — same
  * card shape as a paused-approval card, just waiting for YOU instead of
  * the agent. Starting a new run is "another card in the list."
+ *
+ * The Cards view caps the feed's width, so a card on a wide screen is not mostly empty
+ * space; the Rows view is a table and uses the width it has.
  */
 export function RunsFeed({
   runs,
@@ -59,6 +68,7 @@ export function RunsFeed({
   selectedRunId,
   promotedRunIds,
   recentLabel,
+  view,
   expanded,
   notice,
 }: RunsFeedProps): ReactElement {
@@ -70,7 +80,7 @@ export function RunsFeed({
   const showActiveSection = active.length > 0 || draftProject !== null;
 
   return (
-    <div className="flex flex-col gap-6.5">
+    <div className={`flex flex-col gap-6.5 ${view === 'cards' ? 'max-w-280' : ''}`}>
       {showActiveSection ? (
         <section>
           <SectionHeader label="Active" count={notice !== null ? null : active.length} />
@@ -78,16 +88,26 @@ export function RunsFeed({
             {draftProject !== null ? (
               <DraftRunCard projectId={draftProject.id} projectCwd={draftProject.path} />
             ) : null}
-            {active.map(run => (
-              <ActiveRunCard
-                key={run.id}
-                run={run}
+            {view === 'rows' ? (
+              <ActiveRunRows
+                runs={active}
                 showProject={showProject}
-                selected={run.id === selectedRunId}
-                inputPromoted={promotedRunIds.has(run.id)}
+                selectedRunId={selectedRunId}
+                promotedRunIds={promotedRunIds}
                 expanded={expanded}
               />
-            ))}
+            ) : (
+              active.map(run => (
+                <ActiveRunCard
+                  key={run.id}
+                  run={run}
+                  showProject={showProject}
+                  selected={run.id === selectedRunId}
+                  inputPromoted={promotedRunIds.has(run.id)}
+                  expanded={expanded}
+                />
+              ))
+            )}
           </div>
         </section>
       ) : null}
