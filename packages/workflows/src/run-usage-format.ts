@@ -104,12 +104,16 @@ function runGapLines(coverage: UsageCoverage, ownRunIds?: ReadonlySet<string>): 
       groups.set(key, group);
     }
   }
-  return [...groups.values()].map(
-    group =>
-      `    ${joinLabels(group.metrics)}${group.child ? ' (child run)' : ''}: ${
-        GAP_TEXT[group.reason]
-      }`
-  );
+  return [
+    ...new Set(
+      [...groups.values()].map(
+        group =>
+          `    ${joinLabels(group.metrics)}${group.child ? ' (child run)' : ''}: ${
+            GAP_TEXT[group.reason]
+          }`
+      )
+    ),
+  ];
 }
 
 /**
