@@ -210,6 +210,28 @@ test('the Running tab keeps a run that finished while the page was open, and onl
   expect(filterRuns(runs, 'paused', '', opened)).toEqual([]);
 });
 
+test('search finds a run by what its card leads with: item title, item key or input', () => {
+  const run = (id: string, extra: Record<string, string>) =>
+    toRun({
+      id,
+      workflow_name: 'build',
+      codebase_id: null,
+      status: 'running',
+      started_at: '2026-10-12T00:00:00.000Z',
+      ...extra,
+    });
+  const runs = [
+    run('titled', { item_key: 'issue-3', item_title: '#3 Version history for jellies' }),
+    run('keyed', { item_key: 'issue-12' }),
+    run('input', { user_message: 'Rotate the staging key' }),
+  ];
+  const ids = (query: string) => filterRuns(runs, 'all', query, 0).map(r => r.id);
+  expect(ids('JELLIES')).toEqual(['titled']);
+  expect(ids('issue-12')).toEqual(['keyed']);
+  expect(ids('staging key')).toEqual(['input']);
+  expect(ids('nothing like this')).toEqual([]);
+});
+
 function renderFeed(runs: Run[], expanded: boolean): string {
   return renderToStaticMarkup(
     <MemoryRouter>

@@ -191,6 +191,9 @@ export function filterRuns(
     }
     if (q.length === 0) return true;
     return (
+      (r.itemTitle ?? '').toLowerCase().includes(q) ||
+      (r.itemKey ?? '').toLowerCase().includes(q) ||
+      r.userMessage.toLowerCase().includes(q) ||
       r.workflow.toLowerCase().includes(q) ||
       (r.projectName ?? '').toLowerCase().includes(q) ||
       r.id.toLowerCase().startsWith(q)
@@ -583,7 +586,7 @@ function RunsHeader({
               }
             }}
             aria-label="Search runs"
-            placeholder="Search workflow, project, run id…"
+            placeholder="Search item, input, workflow, project, run id…"
             spellCheck={false}
             className="min-w-0 flex-1 bg-transparent font-mono text-console-13 text-text-primary outline-none placeholder:text-text-tertiary"
           />
