@@ -7,11 +7,13 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
+import type { AttentionFacts } from '@archon/workflows/attention-staleness';
 import { createStalenessContext } from '@archon/workflows/attention-staleness';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import type { AttentionFactsDeps } from './attention-facts';
 import { createCurrentFactsReader } from './attention-facts';
 import { attentionQueueSource, watchSource } from './attention-queue';
 
@@ -89,6 +91,33 @@ function makeFakeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowStore 
     getItemRuns: async () => null,
     ...overrides,
   } as unknown as IWorkflowStore;
+}
+
+function makePrOctokit() {
+  const restGet = mock(async () => ({
+    data: {
+      head: { sha: 'sha-1' },
+      base: { sha: 'base-1', ref: 'dev' },
+      state: 'open',
+      merged: false,
+    },
+  }));
+  const createOctokit = mock(
+    () => ({ rest: { pulls: { get: restGet } }, graphql: mock(async () => ({})) }) as never
+  );
+  return { restGet, createOctokit };
+}
+
+/** Reads facts for an ask whose only PR evidence is `pr_url`; falls back to the item key. */
+function readPrUrlFacts(
+  prUrl: string,
+  env: NodeJS.ProcessEnv,
+  createOctokit: AttentionFactsDeps['createOctokit']
+): Promise<AttentionFacts | null> {
+  const store = makeFakeStore({
+    getItemAsk: async id => makeStoredAsk(id, { pr_url: prUrl, pr_state: 'open' }),
+  });
+  return createCurrentFactsReader(store, { env, createOctokit })(makeAskItem());
 }
 
 describe('attentionQueueSource and readCurrentFacts', () => {
@@ -278,6 +307,61 @@ describe('attentionQueueSource and readCurrentFacts', () => {
       auth: 'gh_test_token',
       baseUrl: 'https://github.example.com:8443/api/v3',
     });
+  });
+
+  test('matches an IPv6 GitHub host by hostname, not by splitting on colons', async () => {
+    const { restGet, createOctokit } = makePrOctokit();
+    const env = { GITHUB_URL: 'https://[2001:db8::1]:8443', GH_ENTERPRISE_TOKEN: 'gh_test_token' };
+
+    expect(
+      await readPrUrlFacts('https://[2001:db8::1]:8443/org/app/pull/108', env, createOctokit)
+    ).toEqual({ pr_state: 'open' });
+    expect(restGet).toHaveBeenLastCalledWith({ owner: 'org', repo: 'app', pull_number: 108 });
+    expect(createOctokit).toHaveBeenLastCalledWith({
+      auth: 'gh_test_token',
+      baseUrl: 'https://[2001:db8::1]:8443/api/v3',
+    });
+
+    // A different IPv6 host must not collapse to the configured one via its leading '['.
+    expect(
+      await readPrUrlFacts('https://[2001:db8::2]/org/app/pull/108', env, createOctokit)
+    ).toEqual({ pr_state: 'open' });
+    expect(restGet).toHaveBeenLastCalledWith({ owner: 'acme', repo: 'web', pull_number: 42 });
+  });
+
+  test('matches an IPv4 host with a port on the configured host and the PR URL', async () => {
+    const { restGet, createOctokit } = makePrOctokit();
+    const env = {
+      GITHUB_URL: 'https://10.0.0.5:8443',
+      GH_ENTERPRISE_TOKEN: 'gh_test_token',
+    };
+
+    expect(
+      await readPrUrlFacts('https://10.0.0.5:8443/org/app/pull/108', env, createOctokit)
+    ).toEqual({ pr_state: 'open' });
+    expect(restGet).toHaveBeenCalledWith({ owner: 'org', repo: 'app', pull_number: 108 });
+    expect(createOctokit).toHaveBeenCalledWith({
+      auth: 'gh_test_token',
+      baseUrl: 'https://10.0.0.5:8443/api/v3',
+    });
+  });
+
+  test('accepts the github.com www/api aliases only for github.com', async () => {
+    for (const host of ['www.github.com', 'api.github.com']) {
+      const { restGet, createOctokit } = makePrOctokit();
+      const env = { GH_TOKEN: 'gh_test_token' };
+      expect(await readPrUrlFacts(`https://${host}/org/app/pull/108`, env, createOctokit)).toEqual({
+        pr_state: 'open',
+      });
+      expect(restGet).toHaveBeenCalledWith({ owner: 'org', repo: 'app', pull_number: 108 });
+    }
+
+    const { restGet: ghesRestGet, createOctokit: ghesOctokit } = makePrOctokit();
+    const env = { GITHUB_URL: 'https://github.example.com', GITHUB_TOKEN: 'gh_test_token' };
+    expect(
+      await readPrUrlFacts('https://www.github.com/org/app/pull/108', env, ghesOctokit)
+    ).toEqual({ pr_state: 'open' });
+    expect(ghesRestGet).toHaveBeenCalledWith({ owner: 'acme', repo: 'web', pull_number: 42 });
   });
 
   test('returns null cleanly when no GitHub token or supported coordinates exist', async () => {

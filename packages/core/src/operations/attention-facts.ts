@@ -76,16 +76,26 @@ function parsePositiveInt(value: unknown): number | null {
   return null;
 }
 
+/**
+ * The hostname of a URL host or authority: `URL` keeps IPv6 brackets and drops the
+ * port, so `[2001:db8::1]:8443` and a split-on-colon `[` never compare equal.
+ */
+function toHostname(host: string): string | null {
+  try {
+    return new URL(`https://${host}`).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 /** A PR URL is read only when its host is the operator's configured GitHub host. */
 function isTrustedHost(hostname: string, trustedHost: string): boolean {
-  const host = hostname.toLowerCase();
-  const trusted = trustedHost.toLowerCase();
-  if (host === trusted) return true;
-  const trustedName = trusted.split(':')[0] ?? trusted;
-  const hostName = host.split(':')[0] ?? host;
-  if (hostName === trustedName) return true;
+  const host = toHostname(hostname);
+  const trusted = toHostname(trustedHost);
+  if (host === null || trusted === null) return false;
   return (
-    trustedName === 'github.com' && (hostName === 'www.github.com' || hostName === 'api.github.com')
+    host === trusted ||
+    (trusted === 'github.com' && (host === 'www.github.com' || host === 'api.github.com'))
   );
 }
 
