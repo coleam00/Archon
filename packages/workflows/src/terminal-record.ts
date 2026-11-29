@@ -45,7 +45,7 @@ import {
 import type { FanOutOutcome } from './schemas/fan-out-outcome';
 import type { SerializedNodeData } from './node-record-serialization';
 import type { LoopRound, LoopRoundNode } from './schemas/loop-rounds';
-import type { RunProgress, RunStep } from './schemas/run-progress';
+import type { RunProgress, RunStep, RunStepBinding } from './schemas/run-progress';
 
 export interface TerminalRecordEvent {
   event_type: string;
@@ -72,7 +72,7 @@ interface NodeEventFold {
   /** Each key's invocation timing, folded from its attempts; a cache record carries none. */
   timings: Map<string, InvocationTiming>;
   /** What each key's latest execution record says ran it. */
-  executions: Map<string, { kind: NodeDescriptor['kind']; model?: string }>;
+  executions: Map<string, { kind: NodeDescriptor['kind']; binding: RunStepBinding }>;
 }
 
 /**
@@ -171,6 +171,15 @@ function keepFailedExecOutput(
   });
 }
 
+function recordedBinding({ provider, model, tier, effort }: SerializedNodeData): RunStepBinding {
+  return {
+    ...(provider !== undefined ? { provider } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(tier !== undefined ? { tier } : {}),
+    ...(effort !== undefined ? { effort } : {}),
+  };
+}
+
 function foldNodeRecord(
   {
     nodes,
@@ -189,10 +198,7 @@ function foldNodeRecord(
   // under the top-level key, which no loop round reads.
   if (record.metadata) {
     foldTiming(timings, key, record.metadata);
-    executions.set(key, {
-      kind: record.metadata.node.kind,
-      ...(record.data.model !== undefined ? { model: record.data.model } : {}),
-    });
+    executions.set(key, { kind: record.metadata.node.kind, binding: recordedBinding(record.data) });
   }
   failedOutputs.delete(key);
   switch (record.eventType) {
@@ -314,11 +320,10 @@ export function buildRunSteps(
     if (state === 'pending') return { node_id, state };
     const timing = timings.get(node_id);
     const durationMs = state === 'running' ? undefined : invocationDurationMs(timing);
-    const model = executions.get(node_id)?.model;
     return {
       node_id,
       state,
-      ...(model !== undefined ? { model } : {}),
+      ...executions.get(node_id)?.binding,
       ...(timing ? { started_at: timing.startedAt } : {}),
       ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
     };

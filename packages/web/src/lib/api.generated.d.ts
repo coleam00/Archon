@@ -7973,7 +7973,12 @@ export interface components {
         /** Format: date-time */
         started_at?: string;
         duration_ms?: number;
+        provider?: string;
         model?: string;
+        /** @enum {string} */
+        tier?: 'small' | 'medium' | 'large';
+        /** @enum {string} */
+        effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
       }[];
       last_observed_at: string | null;
       silent_by_design: boolean;

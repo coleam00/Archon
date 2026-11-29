@@ -1073,6 +1073,81 @@ describe('GET /api/dashboard/runs', () => {
       expect(unreadable).toBeNull();
       expect(readable?.steps).toEqual([{ node_id: 'build', state: 'running' }]);
     });
+
+    test('serves each step the model binding its start recorded, and a command none', async () => {
+      const running = {
+        ...MOCK_RUNNING_RUN,
+        metadata: { [RUN_GRAPH_METADATA_KEY]: { node_ids: ['test', 'implement', 'review'] } },
+      };
+      const startedAt = NOW_DATE.toISOString();
+      const start = (
+        path: string,
+        node: Parameters<typeof startNodeExecution>[0]['node'],
+        binding: Pick<
+          Parameters<typeof startNodeExecution>[0],
+          'provider' | 'model' | 'tier' | 'effort'
+        >
+      ) =>
+        startNodeExecution({
+          runId: running.id,
+          path,
+          node,
+          invocation: newNodeInvocation([], startedAt),
+          now: startedAt,
+          ...binding,
+        });
+      const agent = (id: string) => ({
+        id,
+        kind: 'agent' as const,
+        source: { kind: 'inline' as const, prompt: 'work' },
+      });
+      const records = [
+        finishNodeExecution(
+          start('test', { id: 'test', kind: 'exec', runtime: 'sh', script: 'bun test' }, {}),
+          { status: 'completed' },
+          { durationMs: 10 }
+        ),
+        start('implement', agent('implement'), {
+          provider: 'codex',
+          model: 'gpt-5.5',
+          tier: 'large',
+          effort: 'high',
+        }),
+        // A provider left to pick its own default model records none.
+        start('review', agent('review'), { provider: 'pi' }),
+      ];
+      mockListDashboardRuns.mockImplementationOnce(async () =>
+        makeDashboardRunsResult({ runs: [makeDashboardWorkflowRun(running)] })
+      );
+      mockListEventsForRuns.mockImplementationOnce(
+        async () =>
+          new Map([
+            [
+              running.id,
+              records.map(record => {
+                const { event_type, step_name, data } = serializeNodeStateRecord(record);
+                return nodeEvent(running.id, event_type, step_name, data);
+              }),
+            ],
+          ])
+      );
+
+      const [progress] = await listProgress();
+
+      expect(progress?.steps).toEqual([
+        { node_id: 'test', state: 'completed', started_at: startedAt, duration_ms: 10 },
+        {
+          node_id: 'implement',
+          state: 'running',
+          started_at: startedAt,
+          provider: 'codex',
+          model: 'gpt-5.5',
+          tier: 'large',
+          effort: 'high',
+        },
+        { node_id: 'review', state: 'running', started_at: startedAt, provider: 'pi' },
+      ]);
+    });
   });
 
   test('returns paginated runs with total and counts', async () => {
