@@ -594,13 +594,16 @@ function recordUnreconciledChildUsage(
   if (
     own.costUsd !== undefined &&
     own.costPartial !== true &&
-    deltas.costUsd !== undefined &&
-    Math.abs(own.costUsd - deltas.costUsd) > COST_TOLERANCE_USD
+    (deltas.costUsd === undefined || Math.abs(own.costUsd - deltas.costUsd) > COST_TOLERANCE_USD)
   )
     missed.push('usd');
-  if (own.tokens !== undefined && own.tokensUnknown !== true && deltas.input !== undefined) {
-    if (own.tokens.input !== deltas.input) missed.push('inputTokens');
-    if (own.tokens.output !== deltas.output) missed.push('outputTokens');
+  if (own.tokens !== undefined && own.tokensUnknown !== true) {
+    if (deltas.input === undefined || deltas.output === undefined)
+      missed.push('inputTokens', 'outputTokens');
+    else {
+      if (own.tokens.input !== deltas.input) missed.push('inputTokens');
+      if (own.tokens.output !== deltas.output) missed.push('outputTokens');
+    }
   }
   if (missed.length === 0) return;
   const metrics = fold.unreconciledChildUsagePaths.get(path) ?? new Set();
