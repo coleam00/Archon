@@ -632,14 +632,17 @@ describe('recorded usage coverage', () => {
       { id: 'child', metadata: serializeRunUsage(countedUsage(childFold)) },
       childFold
     );
-    const row = (data: Record<string, unknown> = {}): DagResumeEvent => ({
+    const row = (
+      data: Record<string, unknown> = {},
+      childUsage: unknown[] = [{ childRunId: 'child', costUsd: 0.25, tokens: measured.tokens }]
+    ): DagResumeEvent => ({
       event_type: 'node_completed',
       step_name: 'children',
       data: {
         type: 'workflow',
         cost_usd: 5,
         tokens: { input: 80, output: 40 },
-        child_usage: [{ childRunId: 'child', costUsd: 0.25, tokens: measured.tokens }],
+        child_usage: childUsage,
         ...data,
       },
     });
@@ -663,6 +666,14 @@ describe('recorded usage coverage', () => {
     // A total already covers the segment it replaces; only the increment must reconcile.
     const covered = row({ cost_usd: 0.25, tokens: measured.tokens });
     expect(build([covered, row({ aggregate: true })]).coverage.usd.state).toBe('complete');
+
+    // A child entry that omits the figure leaves that increment unreconciled too.
+    const silent = row({ cost_usd: 0.25, tokens: measured.tokens }, [
+      { childRunId: 'child', tokens: measured.tokens },
+    ]);
+    expect(
+      [...(foldDagUsage([silent], 'run').unreconciledChildUsagePaths.get('children') ?? [])].sort()
+    ).toEqual(['usd']);
   });
 
   it('lets a node limitation explain a partial wrapper instead of listing both', () => {
