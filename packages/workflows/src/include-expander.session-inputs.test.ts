@@ -9,7 +9,7 @@ import { expandWorkflowIncludes } from './include-expander';
 import { composedInputs, mapOf, wf } from './include-expander.fixtures';
 import { parseWorkflow } from './loader';
 import { resolveDeclaredInputs } from './workflow-inputs';
-import { readComposedMeta } from './compiled-command';
+import { readComposedBindings, readComposedMeta } from './compiled-command';
 import { inputEnvVars } from './dag/references';
 import { commandBodies } from './test-utils';
 import { createDryRunStubScaffold } from './dry-run-test-utils';
@@ -143,6 +143,23 @@ test('CHECK-4 rejects session references inside command and loop command files',
       "node 'read' command 'check' reads session input 'implementor'"
     );
   }
+});
+
+test("CHECK-4 a command node's own with: binding shadows a session input of the same name", () => {
+  const block = wf(
+    'block',
+    [source, { id: 'read', command: 'check', depends_on: ['audit'], with: { implementor: 'x' } }],
+    { inputs }
+  );
+  const caller = wf('caller', [source, include('use', 'block', 'audit')]);
+  const { workflows, errors } = expandWorkflowIncludes(
+    mapOf(block, caller),
+    providerRegistry,
+    commandBodies([['check', 'Read $INPUTS.implementor']])
+  );
+  expect(errors).toEqual([]);
+  const read = workflows.get('caller')!.nodes.find(node => node.id.endsWith('read'))!;
+  expect(readComposedBindings(read)).toEqual({ implementor: 'x' });
 });
 
 test('CHECK-5 rejects code input reads before accepting a configured name or pack setting', async () => {
