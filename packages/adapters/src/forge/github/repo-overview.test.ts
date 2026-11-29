@@ -127,6 +127,15 @@ describe('repo.overview', () => {
     );
   });
 
+  test('a window starting inside a second counts from the next whole second', async () => {
+    const github = fakeGitHub(() => document());
+    await invoke(github)({ ...request, since: '2026-11-20T08:00:00.500Z' });
+    expect(github.calls[0]).toMatchObject({
+      prs_merged_since: 'repo:archon/test is:pr is:merged merged:>=2026-11-20T08:00:01Z',
+      issues_closed_since: 'repo:archon/test is:issue is:closed closed:>=2026-11-20T08:00:01Z',
+    });
+  });
+
   test('a repository with no bug label or release reports neither as zero', async () => {
     const github = fakeGitHub(() =>
       document({

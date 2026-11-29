@@ -117,9 +117,13 @@ const overviewSchema = z.object({
 });
 type Overview = z.infer<typeof overviewSchema>;
 
-/** GitHub's search takes a time to the second; the request's offset becomes UTC. */
+/**
+ * GitHub's search takes a time to the second; the request's offset becomes UTC. A fraction
+ * of a second rounds up, so `>=` never counts an event from before `since`.
+ */
 function searchTime(since: string): string {
-  return new Date(since).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const seconds = Math.ceil(Date.parse(since) / 1000);
+  return new Date(seconds * 1000).toISOString().replace(/\.000Z$/, 'Z');
 }
 
 /**
