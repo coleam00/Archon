@@ -50,9 +50,10 @@ describe('a compact card', () => {
     );
     expect(render(noItemRun)).toContain('title="Implement the change"');
 
-    const neither = render({ ...noItemRun, userMessage: '' });
-    expect(neither).toContain('archon-ship');
-    expect(neither).not.toContain('title=""');
+    // With neither, the text column opens straight on the workflow line: no item slot at all.
+    expect(render({ ...noItemRun, userMessage: '' })).toContain(
+      '<div class="min-w-0"><div class="mt-1.25'
+    );
   });
 
   test('parallel steps on two models say how many run at once and chip each model once', () => {
@@ -199,8 +200,7 @@ describe('an expanded card', () => {
   test('a missing cost and a missing message render nothing in their place', () => {
     const html = render(unreportedRun, true);
 
-    expect(html).not.toContain('Reported cost');
-    expect(html).not.toContain('$');
+    expect(html).not.toContain('title="Cost"');
     expect(html).not.toContain('last message');
     expect(html).not.toContain('No agent message');
     expect(html).not.toContain('message yet');

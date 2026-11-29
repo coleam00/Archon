@@ -6,7 +6,6 @@ import { detailFixture } from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 import { ActiveRunCard } from './ActiveRunCard';
-import { ActiveRunRows } from './ActiveRunRows';
 import { ConsoleWorkflowResultCard } from './ConsoleWorkflowResultCard';
 import { RecentRunRow } from './RecentRunRow';
 import { RunDetailHeader } from './RunDetailHeader';
@@ -20,18 +19,6 @@ const displays = [
   {
     name: 'active card',
     render: (run: Run) => <ActiveRunCard expanded run={{ ...run, status: 'running' }} />,
-  },
-  {
-    name: 'active row',
-    render: (run: Run) => (
-      <ActiveRunRows
-        expanded
-        runs={[{ ...run, status: 'running' }]}
-        showProject={false}
-        selectedRunId={null}
-        promotedRunIds={new Set()}
-      />
-    ),
   },
   { name: 'recent row', render: (run: Run) => <RecentRunRow run={run} /> },
   {

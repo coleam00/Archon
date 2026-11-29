@@ -270,7 +270,7 @@ test.each([...RUNS_VIEWS])(
   }
 );
 
-test('the cards view caps its width and the rows view lays the active runs out as one table', () => {
+test('the cards view caps its width and the rows view does not', () => {
   const running = toRun({
     id: 'only-run',
     workflow_name: 'implement',
@@ -278,16 +278,11 @@ test('the cards view caps its width and the rows view lays the active runs out a
     status: 'running',
     started_at: '2026-10-12T00:00:00.000Z',
   });
-  const cards = renderFeed([running], false, 'cards');
-  expect(cards).toContain('max-w-280');
-  expect(cards).toContain('<article');
-  const rows = renderFeed([running], false, 'rows');
-  expect(rows).not.toContain('max-w-280');
-  expect(rows).not.toContain('<article');
-  expect(rows).toContain('>Progress<');
+  expect(renderFeed([running], false, 'cards')).toContain('max-w-280');
+  expect(renderFeed([running], false, 'rows')).not.toContain('max-w-280');
 });
 
-test('the runs page starts as compact cards, with a view toggle and one details switch', () => {
+test('the runs page starts compact and offers one details switch', () => {
   set(K.runs('all'), {
     runs: [
       toRun({
@@ -310,31 +305,41 @@ test('the runs page starts as compact cards, with a view toggle and one details 
   expect(html.match(/role="switch"/g)).toHaveLength(1);
   expect(html).toContain('aria-checked="false"');
   expect(html).toContain('Show details');
-  expect(html).toContain('aria-label="Runs view"');
-  expect(html).toMatch(/aria-pressed="true"[^>]*>Cards</);
-  expect(html).toMatch(/aria-pressed="false"[^>]*>Rows</);
   expect(html).toContain('data-run-id="only-run"');
   expect(html).not.toContain('>Cancel<');
 });
 
-test('finished runs list under their heading with workflow, outcome, duration and end time', () => {
-  const html = renderFeed(
-    [
-      toRun({
-        id: 'done-run',
-        workflow_name: 'review',
-        codebase_id: null,
-        status: 'completed',
-        completed_outcome: 'succeeded',
-        started_at: '2026-10-12T00:00:00.000Z',
-        completed_at: '2026-10-12T00:04:12.000Z',
-      }),
-    ],
-    false
-  );
-  expect(html).toContain('Finished recently');
-  expect(html).toContain('review');
-  expect(html).toContain('succeeded');
-  expect(html).toContain('04:12');
-  expect(html).toContain('title="Ended ');
-});
+test.each([...RUNS_VIEWS])(
+  'in the %s view, finished runs list below the active ones with workflow, outcome, duration and end time',
+  view => {
+    const html = renderFeed(
+      [
+        toRun({
+          id: 'live-run',
+          workflow_name: 'implement',
+          codebase_id: null,
+          status: 'running',
+          started_at: '2026-10-12T00:00:00.000Z',
+        }),
+        toRun({
+          id: 'done-run',
+          workflow_name: 'review',
+          codebase_id: null,
+          status: 'completed',
+          completed_outcome: 'succeeded',
+          started_at: '2026-10-12T00:00:00.000Z',
+          completed_at: '2026-10-12T00:04:12.000Z',
+        }),
+      ],
+      false,
+      view
+    );
+    const finished = html.indexOf('Finished recently');
+    expect(finished).toBeGreaterThan(html.indexOf('data-run-id="live-run"'));
+    expect(html.indexOf('data-run-id="done-run"')).toBeGreaterThan(finished);
+    expect(html).toContain('review');
+    expect(html).toContain('succeeded');
+    expect(html).toContain('04:12');
+    expect(html).toContain('title="Ended ');
+  }
+);

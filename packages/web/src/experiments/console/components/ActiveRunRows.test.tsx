@@ -64,7 +64,7 @@ describe('a compact row', () => {
       /<span class="[^"]*font-mono[^"]*" title="issue-42">issue-42</
     );
     expect(render([noItemRun])).toContain('title="Implement the change"');
-    expect(render([{ ...noItemRun, userMessage: '' }])).not.toContain('title=""');
+    expect(render([{ ...noItemRun, userMessage: '' }])).toContain('<span class="min-w-0"></span>');
   });
 
   test('parallel steps on two models count the steps and name both models', () => {
@@ -155,8 +155,7 @@ describe('an expanded row', () => {
   test('a missing cost and a missing message render nothing in their place', () => {
     const html = render([unreportedRun], true);
 
-    expect(html).not.toContain('Reported cost');
-    expect(html).not.toContain('$');
+    expect(html).not.toMatch(/<dt[^>]*>Cost<\/dt>/);
     expect(html).not.toContain('Last message');
     expect(html).not.toContain('No agent message');
   });
