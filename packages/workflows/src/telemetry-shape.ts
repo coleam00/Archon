@@ -17,7 +17,7 @@ import {
   BUNDLED_WORKFLOW_PATHS,
 } from './defaults/bundled-defaults';
 import { expandWorkflowIncludes } from './include-expander';
-import { parseWorkflow } from './loader';
+import { parseBundledWorkflow } from './workflow-discovery/scopes';
 import { qualifyWorkflowResources, unqualifiedResourceName } from './packaged-workflow';
 import type { DagNode } from './schemas/dag-node';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
@@ -122,9 +122,14 @@ function getBundledSignatures(providers: ProviderRegistry): readonly BundledSign
   const rawByName = new Map<string, WorkflowDefinition>();
   for (const [key, content] of Object.entries(BUNDLED_WORKFLOWS)) {
     const path = BUNDLED_WORKFLOW_PATHS[key];
-    const { workflow } = parseWorkflow(content, path ? basename(path) : `${key}.yaml`, providers);
-    if (!workflow || rawByName.has(workflow.name)) continue;
     const owner = BUNDLED_WORKFLOW_OWNERS[key];
+    const { workflow } = parseBundledWorkflow(
+      { providers },
+      content,
+      path ? basename(path) : `${key}.yaml`,
+      owner
+    );
+    if (!workflow || rawByName.has(workflow.name)) continue;
     if (owner) qualifyWorkflowResources(workflow, { source: 'bundled', ...owner });
     rawByName.set(workflow.name, workflow);
   }

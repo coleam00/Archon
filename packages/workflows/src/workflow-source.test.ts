@@ -46,7 +46,7 @@ import {
 } from './schemas/workflow-run';
 import { discoverScriptsForCwd } from './script-discovery';
 import { loadCommandPrompt } from './load-command-prompt';
-import { withCapturedSource } from './run-source';
+import { resolveContinuationWorkflow, withCapturedSource } from './run-source';
 import { discoverWorkflows } from './workflow-discovery';
 import type { WorkflowDeps } from './deps';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
@@ -615,6 +615,56 @@ describe("a run's own source versus a child's discovery root", () => {
     const metadata = recorded(capture!.anchor.root, source, capture!.manifest.digest);
 
     expect((await resolveRunSourceCapture(metadata))?.anchor.root).toBe(capture!.anchor.root);
+  });
+
+  async function captureSharedSchema() {
+    const { source, target, runArtifacts } = await createSandbox();
+    const pack = join(source, '.archon', 'workflows', 'pack');
+    const schema = join(pack, '.shared', 'schemas', 'check.yaml');
+    const command = join(pack, 'flow', 'commands', 'repair.md');
+    const files = {
+      [schema]: 'type: object\nproperties:\n  yes: { type: boolean }\nrequired: [yes]\n',
+      [command]: 'original command',
+      [join(pack, 'flow', 'flow.yaml')]:
+        'name: flow\ndescription: Captured flow\nnodes:\n  - id: work\n    command: repair\n    output_format: check\n',
+      [join(pack, 'caller', 'caller.yaml')]:
+        'name: caller\ndescription: Captures a block\nnodes:\n  - id: block\n    include: flow\n',
+    };
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, text);
+    }
+    const sourceConfig = { ...DEFAULT_WORKFLOW_SOURCE_CONFIG, load_default_workflows: false };
+    const capture = await captureWorkflowSource({
+      sourceRoot: source,
+      captureRoot: captureRootIn(runArtifacts),
+      sourceConfig,
+    });
+    const metadata = recorded(capture.anchor.root, source, capture.manifest.digest, sourceConfig);
+    const continuation = () =>
+      resolveContinuationWorkflow(
+        { ...deps, providers: providerRegistry },
+        { workflow_name: 'caller', metadata },
+        target
+      );
+    return { schema, command, continuation };
+  }
+
+  test('CHECK-23 INTEG-7 continuation rediscovery uses the captured shared schema', async () => {
+    const fixture = await captureSharedSchema();
+    await writeFile(fixture.schema, 'type: boolean');
+    await writeFile(fixture.command, 'edited command');
+    const continuation = await fixture.continuation();
+    expect(continuation?.errors).toEqual([]);
+    expect(continuation?.workflow.nodes[0]).toMatchObject({
+      id: 'block__work',
+      source: { kind: 'inline', prompt: 'original command' },
+      output_format: {
+        type: 'object',
+        required: ['yes'],
+        properties: { yes: { type: 'boolean' } },
+      },
+    });
   });
 
   test('new and pre-change version-1 records both remain readable', async () => {

@@ -423,7 +423,10 @@ async function discoverBundledPackagedScripts(
   if (roots.kind === 'captured')
     return discoverPackagedScripts(roots.bundledWorkflows, 'bundled', requestedNames, onMissing);
   if (isBinaryBuild()) return materializeBundledScripts();
-  const files = (await collectInstalledBundleSources(roots.bundledWorkflows)) ?? [];
+  const files =
+    (await collectInstalledBundleSources(roots.bundledWorkflows, {
+      loadSchemasSeparately: true,
+    })) ?? [];
   const scripts = new Map<string, ScriptDefinition>();
   for (const file of files) {
     if (file.kind !== 'pack-file') continue;

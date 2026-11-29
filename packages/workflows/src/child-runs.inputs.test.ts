@@ -699,6 +699,85 @@ nodes:
     expect(run?.metadata?.inputs).toEqual({ style: 'strict' });
   });
 
+  it('CHECK-23 INTEG-7 a paused run sends the captured shared schema to the provider', async () => {
+    const { dirname } = await import('path');
+    const { prepareWorkflowSource, resolveContinuationWorkflow } = await import('./run-source');
+    const pack = join(cwd, '.archon', 'workflows', 'schema-pack');
+    const command = join(pack, 'block', 'commands', 'repair.md');
+    const schemaPath = join(pack, '.shared', 'schemas', 'check.yaml');
+    const schema = {
+      type: 'object',
+      properties: { ok: { type: 'boolean' } },
+      required: ['ok'],
+      additionalProperties: false,
+    };
+    for (const [file, text] of Object.entries({
+      [command]: 'original prompt',
+      [schemaPath]: JSON.stringify(schema),
+      [join(pack, 'block', 'block.yaml')]:
+        'name: shared-block\ndescription: Block\nnodes:\n  - id: work\n    command: repair\n    output_format: check\n',
+      [join(pack, 'caller', 'caller.yaml')]:
+        'name: caller\ndescription: Parent\nnodes:\n  - id: gate\n    approval: { message: Continue? }\n  - id: compose\n    include: shared-block\n    depends_on: [gate]\n',
+    })) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, text);
+    }
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const agent = deps.getAgentProvider('claude');
+    const sendQuery = mock<typeof agent.sendQuery>(async function* () {
+      yield { type: 'agent_message_chunk', text: '{"ok":true}' };
+      yield { type: 'result', sessionId: 'shared-session', structuredOutput: { ok: true } };
+      yield { type: 'settled' };
+    });
+    deps.getAgentProvider = () => ({ ...agent, sendQuery });
+    const platform = makePlatform();
+    const prepared = await prepareWorkflowSource(deps, { sourceRoot: cwd });
+    const discovered = await discoverWorkflows(cwd, {
+      providers: providerRegistry,
+      sourceRoots: prepared.roots,
+      loadDefaults: false,
+    });
+    expect(discovered.errors).toEqual([]);
+    const caller = discovered.workflows.find(entry => entry.workflow.name === 'caller')!;
+    await executeWorkflow(
+      deps,
+      platform,
+      'conv-plat',
+      cwd,
+      caller.workflow,
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main', preparedSource: prepared }
+    );
+    const run = [...store.runs.values()].find(row => row.workflow_name === 'caller');
+    expect(run?.status).toBe('paused');
+    expect(sendQuery).not.toHaveBeenCalled();
+
+    await writeFile(command, 'edited prompt');
+    await writeFile(schemaPath, 'type: string');
+    store.approveGate(run!.id);
+    const approved = (await store.getWorkflowRun(run!.id))!;
+    const continuation = await resolveContinuationWorkflow(deps, approved, cwd);
+    expect(continuation).toBeDefined();
+    const hydrated = await hydrateResumableRun(deps, approved);
+    const resumed = await executeWorkflow(
+      deps,
+      platform,
+      'conv-plat',
+      cwd,
+      continuation!.workflow,
+      'goal',
+      { conversationId: 'conv-db' },
+      { ...hydrated!, baseBranch: 'main' }
+    );
+    expect(resumed).toMatchObject({ success: true });
+    expect((await store.getWorkflowRun(run!.id))?.status).toBe('completed');
+    expect(sendQuery).toHaveBeenCalledTimes(1);
+    expect(sendQuery.mock.calls[0]?.[0]).toContain('original prompt');
+    expect(sendQuery.mock.calls[0]?.[3]?.outputFormat).toEqual({ type: 'json_schema', schema });
+  });
+
   it('reconstitutes directly-supplied inputs on a COLD resume of a top-level run', async () => {
     // The invocation channel is gone by resume time — the CLI process exited, the HTTP
     // request completed. Only the run row can carry the values forward.
