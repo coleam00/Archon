@@ -21,6 +21,7 @@ import {
   type AttentionQueueItem,
   type AttentionStreamLine,
   applySnapshot,
+  applySnapshotIfCurrent,
   applyStreamLine,
   beginWatchConnection,
   createQueueState,
@@ -165,11 +166,29 @@ function _checkItemConformance(item: EngineAttentionQueueItem): AttentionQueueIt
 }
 void _checkItemConformance;
 
-function _checkStreamConformance(line: EngineAttentionStreamLine): AttentionStreamLine {
-  // Engine protocol lines widen to plugin AttentionStreamLine
-  return line as unknown as AttentionStreamLine;
+/**
+ * The subset of the watch protocol the plugin consumes. Assigning an engine line to this
+ * projection (no cast) makes a drifted shared field fail to compile; the `terminal` case
+ * carries the engine's `reason: string[]`, so a plugin that only accepts `string` is rejected.
+ */
+function projectStreamLine(line: EngineAttentionStreamLine): AttentionStreamLine {
+  switch (line.type) {
+    case 'attention':
+      return { type: 'attention', cursor: line.cursor, snapshot: line.snapshot, item: line.item };
+    case 'resolved':
+    case 'unmatched':
+      return { type: line.type, cursor: line.cursor, ref: line.ref };
+    case 'terminal':
+      return { type: 'terminal', cursor: line.cursor, reason: line.reason };
+    case 'degraded':
+      return { type: 'degraded', cursor: line.cursor, reason: line.reason };
+    case 'error':
+      return { type: 'error', error: line.error };
+    default:
+      return { type: line.type, cursor: line.cursor };
+  }
 }
-void _checkStreamConformance;
+void projectStreamLine;
 
 describe('claude-code-attention conformance with @archon/workflows', () => {
   test('sample queue items and watch lines conform to engine Zod schemas', () => {
@@ -204,7 +223,19 @@ describe('claude-code-attention conformance with @archon/workflows', () => {
       answeredAt: '2026-11-28T10:05:00.000Z',
     };
     const degradedLine = { type: 'degraded', reason: 'run_unreadable', cursor: 'sql:4' };
-    for (const line of [readyLine, attnLine, resolvedLine, degradedLine]) {
+    const terminalLine = {
+      type: 'terminal',
+      cursor: 'sql:5',
+      project: PAUSED_RUN_ITEM.project,
+      runId: 'run-123',
+      workflow: 'archon-review',
+      parentRunId: null,
+      status: 'failed',
+      outcome: null,
+      cause: null,
+      reason: ['failed node: build'],
+    };
+    for (const line of [readyLine, attnLine, resolvedLine, degradedLine, terminalLine]) {
       expect(attentionStreamLineSchema.parse(line)).toBeDefined();
     }
   });
@@ -422,7 +453,7 @@ describe('claude-code-attention stream state & cursor tracking', () => {
     expect(state.items.size).toBe(1);
 
     // Fresh connection without cursor reconciles open items at ready
-    beginWatchConnection(state, false);
+    beginWatchConnection(state);
     applyStreamLine(state, {
       type: 'attention',
       cursor: 'sql:10',
@@ -473,7 +504,7 @@ describe('claude-code-attention stream state & cursor tracking', () => {
     expect(state.degradedReason).toBe('run_unreadable');
 
     // Failed pre-ready reconnect keeps existing items intact
-    beginWatchConnection(state, false);
+    beginWatchConnection(state);
     applyStreamLine(state, {
       type: 'attention',
       cursor: 'sql:13',
@@ -490,6 +521,60 @@ describe('claude-code-attention stream state & cursor tracking', () => {
     expect(nextBackoffMs(0)).toBe(1000);
     expect(nextBackoffMs(2)).toBe(4000);
     expect(nextBackoffMs(20)).toBe(30_000);
+  });
+
+  test('stages the open set on cursor reconnects too and drops items absent from it at ready', () => {
+    const state = createQueueState();
+    applySnapshot(state, { ok: true, items: [PAUSED_RUN_ITEM, ASK_ITEM] });
+
+    // A reconnect resumes from a cursor, yet the watch still sends its current open set first.
+    beginWatchConnection(state);
+    applyStreamLine(state, {
+      type: 'attention',
+      cursor: 'sql:21',
+      snapshot: true,
+      item: ASK_ITEM,
+    });
+    // Before ready the installed set is untouched.
+    expect(state.items.has(PAUSED_RUN_ITEM.ref)).toBe(true);
+    applyStreamLine(state, { type: 'ready', cursor: 'sql:21' });
+    // PAUSED_RUN_ITEM closed before the watch read its open set, so replay never sent a resolved line.
+    expect(state.items.has(PAUSED_RUN_ITEM.ref)).toBe(false);
+    expect(state.items.has(ASK_ITEM.ref)).toBe(true);
+  });
+
+  test('a list read from before a cursorless ready cannot restore an item that ready removed', () => {
+    const state = createQueueState();
+    applySnapshot(state, { ok: true, items: [PAUSED_RUN_ITEM, ASK_ITEM] });
+    const epochAtReadStart = state.watchEpoch;
+
+    beginWatchConnection(state);
+    applyStreamLine(state, {
+      type: 'attention',
+      cursor: 'sql:30',
+      snapshot: true,
+      item: ASK_ITEM,
+    });
+    applyStreamLine(state, { type: 'ready', cursor: 'sql:30' });
+    expect(state.items.has(PAUSED_RUN_ITEM.ref)).toBe(false);
+
+    // The list read started before ready and still lists the closed item.
+    const applied = applySnapshotIfCurrent(
+      state,
+      { ok: true, items: [PAUSED_RUN_ITEM, ASK_ITEM] },
+      epochAtReadStart
+    );
+    expect(applied).toBe(false);
+    expect(state.items.has(PAUSED_RUN_ITEM.ref)).toBe(false);
+    expect(state.items.has(ASK_ITEM.ref)).toBe(true);
+
+    // With no ready during the read, the same snapshot applies.
+    const steady = createQueueState();
+    applySnapshot(steady, { ok: true, items: [ASK_ITEM] });
+    expect(
+      applySnapshotIfCurrent(steady, { ok: true, items: [PAUSED_RUN_ITEM] }, steady.watchEpoch)
+    ).toBe(true);
+    expect(steady.items.has(PAUSED_RUN_ITEM.ref)).toBe(true);
   });
 
   test('fetchAttentionSnapshot and submitAttentionAnswer handle CLI runs', async () => {
@@ -552,6 +637,7 @@ interface RenderedNode {
     children?: unknown[];
     onPress?: () => unknown;
     onSubmit?: (value: string) => unknown;
+    onInput?: (value: string) => unknown;
   };
 }
 
@@ -640,6 +726,7 @@ describe('claude-code-attention mod register(on) integration', () => {
         spawn: req => {
           spawnRequests.push(req);
           return {
+            result: Promise.resolve({ code: 0, signal: null }),
             async *[Symbol.asyncIterator]() {
               yield {
                 stream: 'stdout' as const,
@@ -765,16 +852,48 @@ describe('claude-code-attention mod register(on) integration', () => {
       )
     ).toBe(true);
 
-    // 3. Message form input + submit + confirm flow
+    // 3. Message form: editing the draft after a confirmation opens must drop that confirmation.
     const tree6 = await invokeRender({ requestId: 'archon-attention' });
     const msgInput = findElement(
       tree6,
       n => n.type === 'Input' && n.props?.key === 'ruling-run-msg:occ-msg1'
     );
+    expect(msgInput).toBeDefined();
     msgInput?.props?.onSubmit?.('Ship release v0.18');
     const tree7 = await invokeRender({ requestId: 'archon-attention' });
-    await findElement(
+    expect(
+      findElement(
+        tree7,
+        n => n.type === 'Button' && n.props?.key === 'confirm-run-msg:occ-msg1-message'
+      )
+    ).toBeDefined();
+
+    // Editing the visible draft drops the stale confirmation that would send the old text.
+    findElement(
       tree7,
+      n => n.type === 'Input' && n.props?.key === 'ruling-run-msg:occ-msg1'
+    )?.props?.onInput?.('rewritten draft');
+    const afterEdit = await invokeRender({ requestId: 'archon-attention' });
+    expect(
+      findElement(
+        afterEdit,
+        n => n.type === 'Button' && n.props?.key === 'confirm-run-msg:occ-msg1-message'
+      )
+    ).toBeUndefined();
+
+    // Re-submitting the exact text, then leaving it unchanged, keeps the confirmation.
+    findElement(
+      afterEdit,
+      n => n.type === 'Input' && n.props?.key === 'ruling-run-msg:occ-msg1'
+    )?.props?.onSubmit?.('Ship release v0.18');
+    const restaged = await invokeRender({ requestId: 'archon-attention' });
+    findElement(
+      restaged,
+      n => n.type === 'Input' && n.props?.key === 'ruling-run-msg:occ-msg1'
+    )?.props?.onInput?.('Ship release v0.18');
+    const unchanged = await invokeRender({ requestId: 'archon-attention' });
+    await findElement(
+      unchanged,
       n => n.type === 'Button' && n.props?.key === 'confirm-run-msg:occ-msg1-message'
     )?.props?.onPress?.();
     expect(
@@ -783,9 +902,15 @@ describe('claude-code-attention mod register(on) integration', () => {
       )
     ).toBe(true);
 
-    // 4. Tool call validation & mid-snapshot race guard
+    // 4. answer_attention answers only at tool.run; tool.call would run before the permission prompt.
+    expect(
+      handlers.some(
+        h =>
+          h.event === 'tool.call' && h.matcher?.tool === 'mcp__archon-attention__answer_attention'
+      )
+    ).toBe(false);
     const toolHook = handlers.find(
-      h => h.event === 'tool.call' && h.matcher?.tool === 'mcp__archon-attention__answer_attention'
+      h => h.event === 'tool.run' && h.matcher?.tool === 'mcp__archon-attention__answer_attention'
     );
     expect(toolHook).toBeDefined();
     executedArgvs.length = 0;
@@ -794,6 +919,10 @@ describe('claude-code-attention mod register(on) integration', () => {
     const callTool = (ev: ModToolCallEvent) =>
       Promise.resolve(toolHook?.fn($, ev, async x => x) as { result: string });
 
+    // Refused call: the operator denies before tool.run, so the handler never runs.
+    expect(executedArgvs.length).toBe(0);
+
+    // Allowed call reaches the handler and is validated.
     const refusedRes = JSON.parse(
       (await callTool({ ref: 'ask:ask-99', choice: 'nonexistent' })).result
     ) as { ok: boolean; error: string };

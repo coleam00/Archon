@@ -115,7 +115,7 @@ export interface AttentionStreamLine {
   ref?: string;
   runId?: string;
   occurrence?: string | null;
-  reason?: string;
+  reason?: string | string[];
   error?: string;
   needs?: 'answer' | 'look' | 'nothing';
 }
@@ -138,6 +138,8 @@ export interface QueueState {
   items: Map<string, AttentionQueueItem>;
   pendingWatchSnapshot: Map<string, AttentionQueueItem> | null;
   watchReady: boolean;
+  /** Increments each time a watch `ready` installs its staged open set. */
+  watchEpoch: number;
   committedCursor: string | undefined;
   pendingCursor: string | undefined;
   connected: boolean;
@@ -150,6 +152,7 @@ export function createQueueState(): QueueState {
     items: new Map(),
     pendingWatchSnapshot: null,
     watchReady: false,
+    watchEpoch: 0,
     committedCursor: undefined,
     pendingCursor: undefined,
     connected: false,
@@ -159,14 +162,15 @@ export function createQueueState(): QueueState {
 }
 
 /**
- * Prepare queue state for a new watch connection. A fresh watch without `--after` stages
- * pre-`ready` `snapshot: true` items separately and replaces `state.items` atomically once
- * `ready` arrives, so items that closed before the watch started are reconciled cleanly while
- * interrupted pre-`ready` connections preserve the existing queue.
+ * Prepare queue state for a new watch connection. Every connection, fresh or resumed from a
+ * cursor, sends its current open set as `snapshot: true` lines before `ready`; those stage in
+ * `pendingWatchSnapshot` and replace `state.items` atomically once `ready` arrives. A stream
+ * that ends before `ready` drops the staged set and keeps the installed one, so an item that
+ * closed before the watch read its open set is still removed at `ready`.
  */
-export function beginWatchConnection(state: QueueState, usedCursor: boolean): void {
+export function beginWatchConnection(state: QueueState): void {
   state.watchReady = false;
-  state.pendingWatchSnapshot = usedCursor ? null : new Map();
+  state.pendingWatchSnapshot = new Map();
 }
 
 export function endWatchConnection(state: QueueState): void {
@@ -347,6 +351,22 @@ export function applySnapshot(state: QueueState, snapshot: AttentionSnapshotResp
   state.lastError = null;
 }
 
+/**
+ * Apply a list read only if no watch `ready` installed a newer open set while the read was in
+ * flight. A list read that started before `ready` can still contain an item that `ready` has
+ * since removed; refreshing from it would resurrect the closed item. The caller captures the
+ * epoch before the read and replays any buffered stream lines itself when this returns true.
+ */
+export function applySnapshotIfCurrent(
+  state: QueueState,
+  snapshot: AttentionSnapshotResponse,
+  epochAtReadStart: number
+): boolean {
+  if (state.watchEpoch !== epochAtReadStart) return false;
+  applySnapshot(state, snapshot);
+  return true;
+}
+
 export function splitJsonLines(
   buffer: string,
   chunk: string
@@ -404,6 +424,7 @@ function applyStreamHeartbeat(
       state.items = state.pendingWatchSnapshot;
       state.pendingWatchSnapshot = null;
     }
+    state.watchEpoch += 1;
     state.watchReady = true;
     state.connected = true;
     state.lastError = null;
@@ -417,7 +438,8 @@ export function applyStreamLine(
 ): { cursorInvalid: boolean; changed: boolean } {
   if (line.type === 'error') return applyStreamError(state, line.error);
   if (line.type === 'degraded') {
-    state.degradedReason = line.reason ?? 'run_unreadable';
+    const reason = Array.isArray(line.reason) ? line.reason.join(', ') : line.reason;
+    state.degradedReason = reason ?? 'run_unreadable';
     return { cursorInvalid: false, changed: true };
   }
   if (line.type === 'ready' || line.type === 'bookmark') {

@@ -4,7 +4,7 @@ import {
   type AttentionOption,
   type AttentionQueueItem,
   type AttentionStreamLine,
-  applySnapshot,
+  applySnapshotIfCurrent,
   applyStreamLine,
   beginWatchConnection,
   createQueueState,
@@ -48,6 +48,18 @@ export interface ModProcessChunk {
   text: string;
 }
 
+export interface ModProcessSpawnResult {
+  /** The child's exit status, or null when a signal ended it. */
+  code: number | null;
+  /** What ended the child from outside, or null when it exited on its own. */
+  signal: string | null;
+}
+
+export interface ModProcessStream extends AsyncIterable<ModProcessChunk | string> {
+  /** Resolves with how the child ended once the stream has been read to its end. */
+  result: Promise<ModProcessSpawnResult>;
+}
+
 export interface ModUiOpenOptions {
   id: string;
   title: string;
@@ -78,7 +90,7 @@ export interface ModApi {
   };
   process: {
     run(argv: string[], init?: { cwd?: string; timeoutMs?: number }): Promise<ModProcessRunResult>;
-    spawn(req: ModProcessSpawnRequest): AsyncIterable<ModProcessChunk | string>;
+    spawn(req: ModProcessSpawnRequest): ModProcessStream;
   };
   clock: {
     after(ms: number, fn: () => void): { cancel(): void };
@@ -121,7 +133,7 @@ export interface ModHookRegistrar {
     ) => Promise<unknown> | unknown
   ): void;
   (
-    event: 'tool.call',
+    event: 'tool.run',
     matcher: { tool: string },
     handler: (
       $: ModApi,
@@ -248,16 +260,17 @@ function scheduleWatchReconnect(
 async function consumeWatchStream(
   $: ModApi,
   generation: number
-): Promise<{ sawCursorInvalid: boolean; stderr: string }> {
-  const usedCursor = state.committedCursor !== undefined && state.committedCursor.trim().length > 0;
-  beginWatchConnection(state, usedCursor);
+): Promise<{ sawCursorInvalid: boolean; stderr: string; exit: ModProcessSpawnResult | null }> {
+  beginWatchConnection(state);
   const argv = buildWatchArgv(state.committedCursor);
   let buffer = '';
   let stderr = '';
   let sawCursorInvalid = false;
   const stream = $.process.spawn({ argv });
   for await (const chunk of stream) {
-    if (generation !== watchGeneration) return { sawCursorInvalid, stderr };
+    if (generation !== watchGeneration) {
+      return { sawCursorInvalid, stderr: stderr.trim(), exit: null };
+    }
     const classified = classifyProcessChunk(chunk);
     if (classified.stderr.length > 0) {
       stderr = (stderr + classified.stderr).slice(-MAX_STDERR_CHARS);
@@ -268,7 +281,21 @@ async function consumeWatchStream(
     if (processed.sawCursorInvalid) sawCursorInvalid = true;
     if (processed.shouldRedraw) $.ui.invalidate('ui.render');
   }
-  return { sawCursorInvalid, stderr: stderr.trim() };
+  // The active stream drained; read how it ended so a crash is not silent.
+  const exit = await stream.result;
+  return { sawCursorInvalid, stderr: stderr.trim(), exit };
+}
+
+function watchExitDiagnostic(exit: ModProcessSpawnResult | null, stderr: string): string | null {
+  if (exit === null) return null;
+  const ended =
+    exit.signal !== null
+      ? `signal ${exit.signal}`
+      : exit.code !== null && exit.code !== 0
+        ? `exit code ${String(exit.code)}`
+        : null;
+  if (ended === null) return null;
+  return stderr.length > 0 ? `watch ended with ${ended}: ${stderr}` : `watch ended with ${ended}`;
 }
 
 async function runWatchConnection($: ModApi, generation: number, attempt: number): Promise<void> {
@@ -276,8 +303,13 @@ async function runWatchConnection($: ModApi, generation: number, attempt: number
   let sawCursorInvalid = false;
   try {
     const outcome = await consumeWatchStream($, generation);
+    // A stale watch's diagnostics must not overwrite the replacement's state.
+    if (generation !== watchGeneration) return;
     sawCursorInvalid = outcome.sawCursorInvalid;
-    if (!state.watchReady && outcome.stderr.length > 0) {
+    const exitError = watchExitDiagnostic(outcome.exit, outcome.stderr);
+    if (exitError !== null) {
+      state.lastError = exitError;
+    } else if (!state.watchReady && outcome.stderr.length > 0) {
       state.lastError = outcome.stderr;
     }
   } catch (error) {
@@ -294,9 +326,12 @@ async function applySnapshotSafely($: ModApi): Promise<void> {
   const buffer: AttentionStreamLine[] = [];
   inFlightSnapshotStreamBuffer = buffer;
   try {
+    const epochAtReadStart = state.watchEpoch;
     const snapshot = await fetchAttentionSnapshot($);
     if (inFlightSnapshotStreamBuffer !== buffer) return;
-    applySnapshot(state, snapshot);
+    // A `ready` during the read already installed the watch's open set; the older list must
+    // not resurrect an item that `ready` removed.
+    if (!applySnapshotIfCurrent(state, snapshot, epochAtReadStart)) return;
     for (const line of buffer) {
       applyStreamLine(state, line);
     }
@@ -552,6 +587,15 @@ function renderChoiceControls($: ModApi, ui: ModUiElements, item: AttentionQueue
       submitLabel: isMessageForm ? 'review reply' : 'save note',
       onInput: (value: string) => {
         rulingDrafts.set(item.ref, value);
+        // An edited draft no longer matches the confirmation opened for the earlier text.
+        if (
+          pendingConfirm !== null &&
+          pendingConfirm.ref === item.ref &&
+          (pendingConfirm.submission.text ?? '') !== value.trim()
+        ) {
+          pendingConfirm = null;
+          $.ui.invalidate('ui.render');
+        }
       },
       onSubmit: (value: string) => {
         rulingDrafts.set(item.ref, value);
@@ -723,7 +767,9 @@ export function register(on: ModHookRegistrar): void {
     return {};
   });
 
-  on('tool.call', { tool: FULL_TOOL_NAME }, async ($, e) => {
+  // tool.run fires only after Claude Code has authorized the call; tool.call runs before its
+  // permission prompt, so answering there would record a ruling the operator never approved.
+  on('tool.run', { tool: FULL_TOOL_NAME }, async ($, e) => {
     const ref = typeof e.ref === 'string' ? e.ref.trim() : undefined;
     const runId = typeof e.run_id === 'string' ? e.run_id.trim() : undefined;
     const choice = typeof e.choice === 'string' ? e.choice : undefined;
