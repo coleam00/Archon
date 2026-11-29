@@ -102,6 +102,23 @@ describe('classifyTurnError', () => {
   );
 
   test.each([
+    ['other', 'stream disconnected before completion: idle timeout waiting for SSE'],
+    ['other', 'stream disconnected before completion: stream closed before response.completed'],
+    [null, 'stream disconnected before completion: idle timeout waiting for SSE'],
+  ])('a stream disconnect Codex collapsed to %p is transient: %s — #6450', (info, message) => {
+    expect(classifyTurnError(info, undefined, message)).toEqual({ failureClass: 'transient' });
+  });
+
+  test.each([
+    ['other', 'unexpected status 502 Bad Gateway'],
+    ['other', 'the stream was disconnected before completion: idle timeout'],
+    ['badRequest', 'stream disconnected before completion: idle timeout waiting for SSE'],
+    ['other', undefined],
+  ])('%p with message %p stays unknown — #6450', (info, message) => {
+    expect(classifyTurnError(info, undefined, message).failureClass).toBe('unknown');
+  });
+
+  test.each([
     [
       'an object variant that carries no status',
       { activeTurnNotSteerable: { turnKind: 'review' } },

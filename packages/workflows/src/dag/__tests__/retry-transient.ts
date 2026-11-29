@@ -340,6 +340,7 @@ export function registerTransientTests() {
       calls: number;
       failedKinds: unknown[];
       failedErrors: unknown[];
+      retryWaits: unknown[];
       runFailed: boolean;
     }> {
       const realSetTimeout = globalThis.setTimeout;
@@ -389,10 +390,15 @@ export function registerTransientTests() {
         const failedEvents = store.persistWorkflowEvent.mock.calls
           .map(([event]) => event)
           .filter(event => event.event_type === 'node_failed');
+        const retryWaits = store.createWorkflowEvent.mock.calls
+          .map(([event]) => event)
+          .filter(event => event.event_type === 'node_retry_scheduled')
+          .map(event => event.data);
         return {
           calls,
           failedKinds: failedEvents.map(event => event.data?.failure_kind),
           failedErrors: failedEvents.map(event => event.data?.error),
+          retryWaits,
           runFailed: store.failWorkflowRun.mock.calls.length > 0,
         };
       } finally {
@@ -662,6 +668,25 @@ export function registerTransientTests() {
       });
       expect(result.calls).toBe(2);
       expect(result.failedKinds).toEqual(['transient']);
+      expect(result.runFailed).toBe(false);
+    });
+
+    it('retries a stream disconnect the provider classified transient and records it — #6450', async () => {
+      const result = await attemptsForTypedFailure({
+        class: 'transient',
+        evidence: 'stream disconnected before completion: idle timeout waiting for SSE',
+      });
+      expect(result.calls).toBe(2);
+      expect(result.failedKinds).toEqual(['transient']);
+      expect(result.retryWaits).toEqual([
+        {
+          nodeId: 'my-node',
+          retry_class: 'transient',
+          retry_attempt: 1,
+          max_retries: 1,
+          delay_ms: 1,
+        },
+      ]);
       expect(result.runFailed).toBe(false);
     });
 

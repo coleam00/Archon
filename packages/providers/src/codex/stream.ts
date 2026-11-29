@@ -905,7 +905,11 @@ function failedResult(
   request: TurnRequest,
   rateLimits: RateLimitSnapshot | undefined
 ): ResultChunk {
-  const { failureClass, resetAt } = classifyTurnError(error.codexErrorInfo, rateLimits);
+  const { failureClass, resetAt } = classifyTurnError(
+    error.codexErrorInfo,
+    rateLimits,
+    error.message
+  );
   const vendorText = [error.message, error.additionalDetails].filter(Boolean).join('\n');
   getLog().error({ failureClass, codexErrorInfo: error.codexErrorInfo }, 'codex.turn_failed');
   const evidence = withModelAccessAdvice(vendorText, request.model);
