@@ -582,6 +582,24 @@ function childUsageDeltas(
   };
 }
 
+function costUnreconciled(own: UsageContribution, reported: number | undefined): boolean {
+  if (own.costUsd === undefined || own.costPartial === true) return false;
+  return reported === undefined || Math.abs(own.costUsd - reported) > COST_TOLERANCE_USD;
+}
+
+function tokensUnreconciled(
+  own: UsageContribution,
+  input: number | undefined,
+  output: number | undefined
+): ('inputTokens' | 'outputTokens')[] {
+  if (own.tokens === undefined || own.tokensUnknown === true) return [];
+  if (input === undefined || output === undefined) return ['inputTokens', 'outputTokens'];
+  return [
+    ...(own.tokens.input === input ? [] : ['inputTokens' as const]),
+    ...(own.tokens.output === output ? [] : ['outputTokens' as const]),
+  ];
+}
+
 function recordUnreconciledChildUsage(
   fold: DagUsageFold,
   path: string,
@@ -590,21 +608,10 @@ function recordUnreconciledChildUsage(
   prior: ReadonlyMap<string, ChildUsageBaseline | undefined>
 ): void {
   const deltas = childUsageDeltas(reported, prior);
-  const missed: ('usd' | 'inputTokens' | 'outputTokens')[] = [];
-  if (
-    own.costUsd !== undefined &&
-    own.costPartial !== true &&
-    (deltas.costUsd === undefined || Math.abs(own.costUsd - deltas.costUsd) > COST_TOLERANCE_USD)
-  )
-    missed.push('usd');
-  if (own.tokens !== undefined && own.tokensUnknown !== true) {
-    if (deltas.input === undefined || deltas.output === undefined)
-      missed.push('inputTokens', 'outputTokens');
-    else {
-      if (own.tokens.input !== deltas.input) missed.push('inputTokens');
-      if (own.tokens.output !== deltas.output) missed.push('outputTokens');
-    }
-  }
+  const missed = [
+    ...(costUnreconciled(own, deltas.costUsd) ? (['usd'] as const) : []),
+    ...tokensUnreconciled(own, deltas.input, deltas.output),
+  ];
   if (missed.length === 0) return;
   const metrics = fold.unreconciledChildUsagePaths.get(path) ?? new Set();
   for (const metric of missed) metrics.add(metric);
