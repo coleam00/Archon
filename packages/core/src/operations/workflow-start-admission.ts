@@ -43,7 +43,6 @@ async function resolveAdoptionRefusal(
   adoptedRunId: string,
   codebase: Awaited<ReturnType<typeof codebaseDb.getCodebase>>
 ): Promise<string | undefined> {
-  if (!codebase) return undefined;
   try {
     const { store } = createWorkflowDeps();
     await resolveWorkflowAdoption({
@@ -54,9 +53,9 @@ async function resolveAdoptionRefusal(
           sqlIsolation.findLatestByCodebaseAndWorkingPath(...args),
       },
       adoptedRunId,
-      codebaseId: codebase.id,
-      codebasePath: codebase.default_cwd,
-      codebaseKind: codebase.kind,
+      codebaseId: codebase?.id ?? null,
+      codebasePath: codebase?.default_cwd,
+      codebaseKind: codebase?.kind ?? null,
     });
     return undefined;
   } catch (error) {

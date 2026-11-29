@@ -326,3 +326,30 @@ test('shows server refusal inline when continuing a run is rejected', async () =
   await start();
   expect(container.textContent).toContain("Cannot adopt run 'run-live-1': it is still running.");
 });
+
+test('preserves unavailable continuation workflow and disables start instead of substituting a default', async () => {
+  offer({ name: 'a-other', inputs: {} }, { name: 'build', inputs: {} });
+  const prior = toRun({
+    id: 'run-removed-wf',
+    workflow_name: 'retired-plan',
+    codebase_id: 'p1',
+    status: 'completed',
+    outcome: 'failed',
+    started_at: '2026-11-24T10:00:00Z',
+    supplied_inputs: {},
+  });
+  const memory = createMemoryRouter([{ path: '/console/p/:projectId', element: <RunsPage /> }], {
+    initialEntries: [continuePath({ ...prior, projectId: 'p1' })],
+  });
+  router = memory;
+  root = createRoot(container);
+  await act(async () => root?.render(<RouterProvider router={memory} />));
+
+  expect(container.textContent).toContain('Continuing run runremov');
+  expect(container.textContent).toContain(
+    'Workflow "retired-plan" is not available in this project.'
+  );
+  expect(startButton()?.disabled).toBe(true);
+  await start();
+  expect(started.length).toBe(0);
+});

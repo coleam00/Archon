@@ -12684,8 +12684,8 @@ export interface components {
     AdoptedByRunSummary: {
       id: string;
       workflow_name: string;
-      status: components['schemas']['WorkflowRunStatus'];
       started_at: string;
+      status: components['schemas']['WorkflowRunStatus'];
     };
     /** @enum {string} */
     WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';

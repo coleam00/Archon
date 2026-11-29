@@ -276,13 +276,9 @@ export const runRecordsResponseSchema = z
   })
   .meta({ id: 'RunRecords' });
 
-export const adoptedByRunSummarySchema = z
-  .object({
-    id: z.string(),
-    workflow_name: z.string(),
-    status: workflowRunStatusSchema,
-    started_at: z.string(),
-  })
+export const adoptedByRunSummarySchema = workflowRunSchema
+  .pick({ id: true, workflow_name: true, started_at: true })
+  .extend({ status: workflowRunStatusSchema })
   .openapi('AdoptedByRunSummary');
 
 /** GET /api/workflows/runs/:runId response. */

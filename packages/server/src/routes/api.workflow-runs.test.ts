@@ -1057,7 +1057,7 @@ describe('GET /api/workflows/runs/by-worker/:platformId', () => {
 });
 
 describe('GET /api/workflows/runs/:runId adoption lineage', () => {
-  test('includes adopted_by forward links when later runs adopted this run', async () => {
+  test('includes adopted_by forward links oldest-first when later runs adopted this run', async () => {
     const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
     mockGetWorkflowRun.mockResolvedValueOnce({
       ...MOCK_COMPLETED_RUN,
@@ -1065,13 +1065,23 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
       adopted_from_run_id: null,
     });
     mockListWorkflowEvents.mockResolvedValueOnce([]);
+    const olderStart = new Date('2026-11-28T10:00:00.000Z');
+    const newerStart = new Date('2026-11-28T11:00:00.000Z');
+    // findAdoptingRuns returns newest-first; route must project documented oldest-first order.
     mockFindAdoptingRuns.mockResolvedValueOnce([
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-plan-3',
+        workflow_name: 'archon-plan',
+        status: 'running',
+        started_at: newerStart,
+      },
       {
         ...MOCK_COMPLETED_RUN,
         id: 'run-plan-2',
         workflow_name: 'archon-plan',
-        status: 'running',
-        started_at: NOW_DATE,
+        status: 'completed',
+        started_at: olderStart,
       },
     ]);
 
@@ -1094,8 +1104,14 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
       {
         id: 'run-plan-2',
         workflow_name: 'archon-plan',
+        status: 'completed',
+        started_at: olderStart.toISOString(),
+      },
+      {
+        id: 'run-plan-3',
+        workflow_name: 'archon-plan',
         status: 'running',
-        started_at: NOW_DATE.toISOString(),
+        started_at: newerStart.toISOString(),
       },
     ]);
   });

@@ -105,7 +105,15 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockResolveWorkflowSourceRoot.mockResolvedValueOnce('/repos/test-repo');
     expect(await workflowStartRefusal(start)).toBeUndefined();
-    // An adopting start is the dispatch's to judge: its branch can carry its own workflow.
+    // An adopting start is refused at admission when the conversation has no project.
+    expect(
+      await workflowStartRefusal({
+        ...start,
+        conversation: null,
+        adoptRunId: 'run-to-adopt',
+      })
+    ).toContain('different project');
+    // An adopting start is the dispatch's to judge when the project is present.
     expect(await workflowStartRefusal({ ...start, adoptRunId: 'run-to-adopt' })).toBeUndefined();
     // Asking changes nothing: no run is resumed, started or queued.
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();

@@ -260,12 +260,14 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
       const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
-      const adoptedBy = adoptingRuns.map(adopter => ({
-        id: adopter.id,
-        workflow_name: adopter.workflow_name,
-        status: adopter.status,
-        started_at: adopter.started_at.toISOString(),
-      }));
+      const adoptedBy = [...adoptingRuns]
+        .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
+        .map(adopter => ({
+          id: adopter.id,
+          workflow_name: adopter.workflow_name,
+          status: adopter.status,
+          started_at: adopter.started_at.toISOString(),
+        }));
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
