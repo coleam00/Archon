@@ -7,8 +7,9 @@
  * recorded, and one that does not wait for a round, with the reason. A closed issue goes
  * to `closed`, which apply parks without an agent.
  *
- * Every round titles the item after the issue as it reads then (`titleIssueItem`), so a
- * renamed issue's item follows at its next round.
+ * Every round that reads the issue titles the item after the issue as it reads then
+ * (`titleIssueItem`), so a renamed issue's item follows at its next such round. A round
+ * that only applies an answer and stops reads no issue and titles nothing.
  *
  * It also resolves the item's pull request as the forge reports it now. An open one
  * whose head is in the item's repository is the candidate the round continues;
