@@ -148,7 +148,9 @@ test('CHECK-17 INTEG-5 invalid schema names and files fail with resource diagnos
   }
   expect(diagnostic('list')).toMatch(/list\.yaml.*mapping/);
   expect(diagnostic('broken')).toMatch(/Invalid YAML.*broken\.yaml.*1:/);
-  expect(diagnostic('bad-path')).toContain("invalid schema name '../other/check'");
+  expect(diagnostic('bad-path')).toMatch(
+    /invalid schema name '\.\.\/other\/check'.*\.shared\/schemas'/
+  );
 });
 
 test('CHECK-18 INTEG-5 unused broken schemas warn once per workflow only in pack discovery', async () => {

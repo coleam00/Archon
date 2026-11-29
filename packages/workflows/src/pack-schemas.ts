@@ -127,10 +127,12 @@ function resolveNodeOutputSchema(
   const label = typeof node.id === 'string' ? `Node '${node.id}'` : 'Node';
   if (context === undefined)
     return `${label}: output_format names schema '${name}', but named schemas need a packaged workflow`;
-  if (!isValidWorkflowFolderSegment(name)) return `${label}: invalid schema name '${name}'`;
+  const folder = `${context.pack.key}/${PACK_SHARED_SCHEMAS_PATH}`;
+  if (!isValidWorkflowFolderSegment(name))
+    return `${label}: invalid schema name '${name}': name a file in '${folder}' without its .yaml extension`;
   const entry = context.schemas.get(name);
   if (entry === undefined)
-    return `${label}: schema '${name}' not found at '${context.pack.key}/${PACK_SHARED_SCHEMAS_PATH}/${name}.yaml'`;
+    return `${label}: schema '${name}' not found at '${folder}/${name}.yaml'`;
   if ('error' in entry) return `${label}: ${entry.error}`;
   node.output_format = structuredClone(entry.schema);
   return null;
