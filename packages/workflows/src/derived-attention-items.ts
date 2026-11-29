@@ -284,15 +284,19 @@ function collectNextMemberInputs(item: WorkflowItem, idx: IndexedFacts): NextMem
   return { partOf, parentItem, depEntries, relevantWaits, siblings, landedSiblings };
 }
 
+interface BindingTarget {
+  workflow: string;
+  suppliesInputs: boolean;
+}
+
 /** The target workflow one binding makes ready, or null when its member has not completed. */
 function bindingTarget(
   binding: DerivedAttentionLinkedBinding,
   item: WorkflowItem,
   facts: DerivedAttentionFacts,
   idx: IndexedFacts
-): string | null {
+): BindingTarget | null {
   if (binding.projectKey !== item.projectKey) return null;
-  if (binding.suppliesInputs === true) return null;
   for (const link of facts.links) {
     if (link.kind !== binding.linkKind) continue;
     const holderId = binding.holder === 'from' ? link.from.id : link.to.id;
@@ -304,33 +308,30 @@ function bindingTarget(
         run.workflowName === binding.sourceWorkflow &&
         run.completedOutcome === binding.outcome
     );
-    if (completed) return binding.targetWorkflow;
+    if (completed) {
+      return { workflow: binding.targetWorkflow, suppliesInputs: binding.suppliesInputs === true };
+    }
   }
   return null;
 }
 
-/** The target workflows a completed linked run on this item makes ready to start. */
-function targetWorkflowCandidates(
-  item: WorkflowItem,
-  facts: DerivedAttentionFacts,
-  idx: IndexedFacts
-): Set<string> {
-  const candidates = new Set<string>();
-  for (const binding of facts.linkedBindings ?? []) {
-    const target = bindingTarget(binding, item, facts, idx);
-    if (target !== null) candidates.add(target);
-  }
-  return candidates;
-}
-
+/** The single unambiguous target a completed linked run makes ready, or null. */
 function resolveNextMemberWorkflow(
   item: WorkflowItem,
   facts: DerivedAttentionFacts,
   idx: IndexedFacts
 ): string | null {
-  const candidates = targetWorkflowCandidates(item, facts, idx);
-  if (candidates.size === 0) return null;
-  return candidates.size === 1 ? ([...candidates][0] ?? null) : null;
+  const targets = new Set<string>();
+  let suppliesInputs = false;
+  for (const binding of facts.linkedBindings ?? []) {
+    const target = bindingTarget(binding, item, facts, idx);
+    if (target === null) continue;
+    targets.add(target.workflow);
+    if (target.suppliesInputs) suppliesInputs = true;
+  }
+  // A plain command cannot carry inputs, so one input-bearing match keeps it null.
+  if (targets.size !== 1 || suppliesInputs) return null;
+  return [...targets][0] ?? null;
 }
 
 function buildNextMemberReady(

@@ -5,6 +5,7 @@ import {
   derivedRevision,
   EMPTY_DERIVED_ATTENTION_FACTS,
   type DerivedAttentionFacts,
+  type DerivedAttentionLinkedBinding,
 } from './derived-attention-items';
 
 const PROJECT_KEY = 'acme/widgets';
@@ -147,6 +148,50 @@ describe('next_member_ready derivation', () => {
         item.kind === 'next_member_ready' && item.item?.id === CHILD.id
     );
     expect(ambiguous?.startCommand).toBeNull();
+  });
+
+  test('keeps startCommand null when a matching binding supplies inputs', () => {
+    const facts = baseFacts({
+      links: [
+        { from: DEP, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T00:00:00.000Z' },
+        { from: CHILD, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T01:00:00.000Z' },
+        { from: CHILD, to: DEP, kind: 'depends_on', createdAt: '2026-11-20T02:00:00.000Z' },
+      ],
+      merges: [{ item: DEP, mergedAt: '2026-11-21T00:00:00.000Z' }],
+      stepRuns: [
+        {
+          id: 'run-dep-1',
+          itemId: DEP.id,
+          item: DEP,
+          workflowName: 'plan',
+          status: 'completed',
+          completedOutcome: 'ready',
+          startedAt: '2026-11-20T03:00:00.000Z',
+          completedAt: '2026-11-20T04:00:00.000Z',
+          stopped: false,
+        },
+      ],
+    });
+    const binding = (suppliesInputs?: boolean) => ({
+      projectKey: PROJECT_KEY,
+      sourceWorkflow: 'plan',
+      outcome: 'ready',
+      linkKind: 'depends_on' as const,
+      holder: 'from' as const,
+      targetWorkflow: 'build',
+      ...(suppliesInputs === undefined ? {} : { suppliesInputs }),
+    });
+    const startCommand = (linkedBindings: DerivedAttentionLinkedBinding[]) =>
+      deriveAttentionItems({ ...facts, linkedBindings }, new Date('2026-11-22T00:00:00.000Z')).find(
+        (item): item is Extract<typeof item, { kind: 'next_member_ready' }> =>
+          item.kind === 'next_member_ready' && item.item?.id === CHILD.id
+      )?.startCommand;
+
+    expect(startCommand([binding()])).toBe(
+      'archon workflow run build --item issue-10-b --cwd /srv/widgets'
+    );
+    expect(startCommand([binding(true)])).toBeNull();
+    expect(startCommand([binding(), binding(true)])).toBeNull();
   });
 
   test('counts only merged siblings in landedSiblingCount, excluding ended siblings', () => {
