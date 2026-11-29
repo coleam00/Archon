@@ -46,7 +46,6 @@ import { itemDependencySchema, readDependsOn } from './item-depends-on';
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
 import { recordSurfaceSchema } from './schemas/record-surface';
-import { parseRunUsage } from './schemas/run-usage';
 import { itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowRunStatusSchema } from './schemas/run-status';
 import {
@@ -87,6 +86,8 @@ import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } fro
 import { readLinked } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
 import { askAnswers, itemAnswer } from './item-answers';
+import { recordedSpendSchema, type RunUsageReport } from './schemas/run-usage-report';
+import { readItemUsage } from './run-usage-read';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -138,11 +139,7 @@ export const itemRunSchema = z.object({
    */
   startLimit: z.string().nullable(),
   /** The totals recorded on the run row; null where the run recorded no figure. */
-  spend: z.object({
-    usd: z.number().nullable(),
-    inputTokens: z.number().nullable(),
-    outputTokens: z.number().nullable(),
-  }),
+  spend: recordedSpendSchema,
   /**
    * Set while the run is a pending start waiting for another run of its workflow on the
    * item, and kept on a start that was refused for it (`--no-wait`), which is cancelled.
@@ -336,6 +333,7 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * where the item stands: see `itemStandingSchema`.
  */
 export const itemReadSchema = z.object({
+  spend: recordedSpendSchema,
   item: workflowItemSchema,
   standing: itemStandingSchema,
   runs: z.array(itemRunSchema),
@@ -375,6 +373,7 @@ export interface ItemReadSource extends AttentionQueueSource {
     Pick<
       IWorkflowStore,
       | 'getItemRuns'
+      | 'getWorkflowRunsByIds'
       | 'listEventsForRuns'
       | 'listItemRulings'
       | 'getItemMerge'
@@ -433,12 +432,12 @@ async function itemRun(
   request: ResourceStartRequestInspection | null,
   heldBehind: ItemHeldBehind | null,
   terminalEvents: ReadonlyMap<string, WorkflowEventRow[]>,
-  startLimit: string | null
+  startLimit: string | null,
+  report: RunUsageReport
 ): Promise<ItemRun> {
   // The receipt stays the one owner of why a start happened; this only reads it.
   const receiptId = readResourceStartReceiptId(run.metadata);
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
-  const usage = parseRunUsage(run.metadata);
   return {
     id: run.id,
     workflow: run.workflow_name,
@@ -450,11 +449,7 @@ async function itemRun(
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,
-    spend: {
-      usd: usage.costUsd ?? null,
-      inputTokens: usage.tokens?.input ?? null,
-      outputTokens: usage.tokens?.output ?? null,
-    },
+    spend: { ...report.totals, coverage: report.coverage },
     heldBehind,
     operatorPause: operatorPause(run),
     ...readResult(run, terminalEvents.get(run.id) ?? []),
@@ -773,6 +768,11 @@ export async function placeItem(
       ...facts
     } = await readItemFacts(source, found.item, merge, linkReads, end);
     const terminalEvents = await completionEvents(source, own.values);
+    const usage = await readItemUsage(
+      source.store,
+      own.values,
+      own.degraded.map(report => report.runId)
+    );
     const asks = splitAttentionRead(await source.store.listItemAsks(found.item.id));
     const answers = [
       ...[...events.values()].flat().map(itemAnswer),
@@ -800,17 +800,19 @@ export async function placeItem(
         heldBehind: (await holds.skippedHeldBehind(start)) ?? null,
       });
     return {
+      spend: { ...usage.aggregate.totals, coverage: usage.aggregate.coverage },
       item: found.item,
       standing,
       runs: await Promise.all(
-        own.values.map(async run =>
+        own.values.map(async (run, index) =>
           itemRun(
             source,
             run,
             holds.request(run.id),
             (await holds.runHeldBehind(run)) ?? null,
             terminalEvents,
-            startLimits.countedUnder[run.id] ?? null
+            startLimits.countedUnder[run.id] ?? null,
+            usage.reports[index]
           )
         )
       ),

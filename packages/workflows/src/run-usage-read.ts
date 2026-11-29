@@ -8,7 +8,9 @@ import {
 import { readNodeRecordEvent } from './node-record-reader';
 import { DEFERRED_NODE_USAGE_EVENT_TYPE } from './node-record-serialization';
 import {
+  aggregateUsageReports,
   collectRunUsageEvidence,
+  itemRunUsageReport,
   toRunUsageReport,
   unknownRunUsageEvidence,
   unknownRunUsageReport,
@@ -16,6 +18,7 @@ import {
   type UsageEvidence,
 } from './run-usage-report';
 import type { RunUsageReport, UsageLimitation } from './schemas/run-usage-report';
+import { parseRunUsage } from './schemas/run-usage';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
@@ -234,4 +237,27 @@ export async function readRunUsageReport(
 ): Promise<RunUsageReport> {
   const reports = await readRunUsageReports(store, [run]);
   return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+}
+
+/**
+ * The usage of an item's own runs: one report per run, built once from the run histories,
+ * and their sum. An own run the item read could not load reports itself as unavailable, so
+ * the sum stays unknown for what it would have contributed instead of reading as zero.
+ */
+export async function readItemUsage(
+  store: RunUsageReadStore,
+  runs: readonly WorkflowRun[],
+  missingRunIds: readonly string[]
+): Promise<{ reports: RunUsageReport[]; aggregate: RunUsageReport }> {
+  const read = await readRunUsageReports(store, runs);
+  const reports = runs.map(run =>
+    itemRunUsageReport(run, read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable'))
+  );
+  const aggregate = aggregateUsageReports(reports, {
+    missingRunIds,
+    // A recorded figure with only one token axis says the token totals are unknown, as the
+    // item's spend is the sum of whole runs.
+    unknownTokens: runs.some(run => parseRunUsage(run.metadata).tokensUnknown === true),
+  });
+  return { reports, aggregate };
 }

@@ -432,19 +432,19 @@ function contradictoryTerminals(fold: DagUsageFold, metric: UsageMetric): UsageL
 function coverageState(
   total: number | null,
   population: number | null,
-  contributors: readonly UsageNodeIdentity[],
-  gaps: readonly EvidenceGap[],
-  partial: readonly UsageNodeIdentity[],
-  limitations: readonly UsageLimitation[]
+  recorded: number,
+  gapCount: number,
+  partialCount: number,
+  limitationCount: number
 ): MetricCoverage['state'] {
-  if (population === 0 && limitations.length === 0 && gaps.length === 0) return 'not_applicable';
-  if (total === null || contributors.length === 0) return 'unknown';
+  if (population === 0 && limitationCount === 0 && gapCount === 0) return 'not_applicable';
+  if (total === null || recorded === 0) return 'unknown';
   if (
     population !== null &&
-    gaps.length === 0 &&
-    partial.length === 0 &&
-    limitations.length === 0 &&
-    contributors.length === population
+    gapCount === 0 &&
+    partialCount === 0 &&
+    limitationCount === 0 &&
+    recorded === population
   )
     return 'complete';
   return 'partial';
@@ -623,7 +623,14 @@ function buildMetricEvidence(
     ...child.reports.flatMap(report => report.recordedNodes),
   ]);
   return {
-    state: coverageState(totals[metric], aiNodes, uniqueContributors, gaps, partial, limitations),
+    state: coverageState(
+      totals[metric],
+      aiNodes,
+      uniqueContributors.length,
+      gaps.length,
+      partial.length,
+      limitations.length
+    ),
     aiNodes,
     population,
     contributors: uniqueContributors,
@@ -785,6 +792,83 @@ export function unknownRunUsageReport(
   reason: UsageLimitation['reason']
 ): RunUsageReport {
   return toRunUsageReport(unknownRunUsageEvidence(run, reason));
+}
+
+/**
+ * A run's report as an item lists it. The item shows several runs, so a gap the run's own
+ * report leaves unqualified names this run. Totals are the run row's; children were folded
+ * into its coverage, never its totals.
+ */
+export function itemRunUsageReport(run: ReportRun, report: RunUsageReport): RunUsageReport {
+  const metric = (key: UsageMetric): MetricCoverage => ({
+    ...report.coverage[key],
+    gaps: report.coverage[key].gaps.map(gap =>
+      gap.runId === undefined ? { ...gap, runId: run.id } : gap
+    ),
+  });
+  return {
+    totals: report.totals,
+    coverage: {
+      usd: metric('usd'),
+      inputTokens: metric('inputTokens'),
+      outputTokens: metric('outputTokens'),
+    },
+  };
+}
+
+function aggregateMetric(
+  reports: readonly RunUsageReport[],
+  metric: UsageMetric,
+  total: number | null,
+  missingRunIds: readonly string[]
+): MetricCoverage {
+  const members = reports.map(report => report.coverage[metric]);
+  const gaps: UsageGap[] = [
+    ...members.flatMap(member => member.gaps),
+    ...missingRunIds.map(runId => ({ runId, reason: 'history_unavailable' as const })),
+  ];
+  // A missing run leaves the item's node count unknown; children already counted in their
+  // parent's report are not added again.
+  const expectedNodes =
+    missingRunIds.length === 0 && members.every(member => member.expectedNodes !== null)
+      ? members.reduce((sum, member) => sum + (member.expectedNodes ?? 0), 0)
+      : null;
+  const recordedNodes = members.reduce((sum, member) => sum + member.recordedNodes, 0);
+  return {
+    state: coverageState(total, expectedNodes, recordedNodes, gaps.length, 0, 0),
+    recordedNodes,
+    expectedNodes,
+    gaps,
+  };
+}
+
+/** Sums the recorded own-run totals of an item's runs; a missing or unknown figure stays missing. */
+export function aggregateUsageReports(
+  reports: readonly RunUsageReport[],
+  options: { missingRunIds?: readonly string[]; unknownTokens?: boolean } = {}
+): RunUsageReport {
+  const amount = (metric: UsageMetric): number | null => {
+    if (metric !== 'usd' && options.unknownTokens) return null;
+    const values = reports.flatMap(report =>
+      validUsageAmount(metric, report.totals[metric]) ? [report.totals[metric]] : []
+    );
+    return values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0);
+  };
+  const totals: UsageTotals = {
+    usd: amount('usd'),
+    inputTokens: amount('inputTokens'),
+    outputTokens: amount('outputTokens'),
+  };
+  const metric = (key: UsageMetric): MetricCoverage =>
+    aggregateMetric(reports, key, totals[key], options.missingRunIds ?? []);
+  return {
+    totals,
+    coverage: {
+      usd: metric('usd'),
+      inputTokens: metric('inputTokens'),
+      outputTokens: metric('outputTokens'),
+    },
+  };
 }
 
 export function buildRunUsageReport(

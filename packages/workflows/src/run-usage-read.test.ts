@@ -2,6 +2,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import * as paths from '@archon/paths';
 import {
+  readItemUsage,
   readRunUsageReport,
   readRunUsageReports,
   USAGE_REPORT_EVENT_TYPES,
@@ -560,6 +561,79 @@ describe('strict usage history reads', () => {
     expect(report.coverage.usd.gaps).toContainEqual({
       path: 'fan__item',
       reason: 'scope_unattributed',
+    });
+  });
+});
+
+describe('item usage', () => {
+  it('sums the own-run totals once and leaves a missing run out of the sum, not the coverage', async () => {
+    const roots = [run('one'), run('two')];
+    const fixture = source(
+      roots,
+      roots.map(root => agentEvent(root.id))
+    );
+    const usage = await readItemUsage(fixture.store, roots, ['deleted']);
+    expect(fixture.calls).toHaveLength(1);
+    expect(usage.reports.map(report => report.totals)).toEqual([
+      { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+      { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+    ]);
+    expect(usage.aggregate.totals).toEqual({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+    expect(usage.aggregate.coverage.usd).toMatchObject({
+      state: 'partial',
+      recordedNodes: 2,
+      expectedNodes: null,
+    });
+    expect(usage.aggregate.coverage.usd.gaps).toContainEqual({
+      runId: 'deleted',
+      reason: 'history_unavailable',
+    });
+  });
+
+  it('reads an item whose every run is unreadable as unknown, not empty', async () => {
+    const fixture = source([], []);
+    const usage = await readItemUsage(fixture.store, [], ['gone']);
+    expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.usd).toMatchObject({
+      state: 'unknown',
+      recordedNodes: 0,
+      expectedNodes: null,
+      gaps: [{ runId: 'gone', reason: 'history_unavailable' }],
+    });
+  });
+
+  it('leaves the item token total unknown when a run recorded only one axis, without repairing its own figure', async () => {
+    const single = run('one', { total_cost_usd: 0.25, total_tokens_in: 4 });
+    const fixture = source([single], [agentEvent('one')]);
+    const usage = await readItemUsage(fixture.store, [single], []);
+    expect(usage.reports[0].totals).toEqual({
+      usd: 0.25,
+      inputTokens: 4,
+      outputTokens: null,
+    });
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.inputTokens.state).toBe('unknown');
+  });
+
+  it("does not add a child run's usage to the item total twice", async () => {
+    const parent = run('parent', {
+      total_cost_usd: 0.25,
+      total_tokens_in: 4,
+      total_tokens_out: 2,
+    });
+    const child = run('child', {
+      parent_run_id: 'parent',
+      total_cost_usd: 0.25,
+      total_tokens_in: 4,
+      total_tokens_out: 2,
+    });
+    const fixture = source([child], [parentEvent(['child']), agentEvent('child')]);
+    const usage = await readItemUsage(fixture.store, [parent], []);
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    expect(usage.reports[0].coverage.usd).toMatchObject({
+      state: 'complete',
+      recordedNodes: 1,
+      expectedNodes: 1,
     });
   });
 });
