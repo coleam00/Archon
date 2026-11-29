@@ -830,6 +830,15 @@ describe('dispatchBackgroundWorkflow', () => {
         runId: 'run-1',
       });
       expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+      expect(
+        mockLogger.warn.mock.calls.some(
+          ([fields]) =>
+            typeof fields === 'object' &&
+            fields !== null &&
+            'runId' in fields &&
+            fields.runId === 'run-1'
+        )
+      ).toBe(true);
       if (failure === 'rejected')
         expect(
           mockLogger.warn.mock.calls.some(
