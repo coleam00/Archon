@@ -32,50 +32,28 @@ interface PendingConfirmation {
   displayLabel: string;
 }
 
-export interface ModProcessRunResult {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-}
+import { watchExitDiagnostic } from './process-types';
+import type {
+  ModProcessChunk,
+  ModProcessRunResult,
+  ModProcessSpawnRequest,
+  ModProcessSpawnResult,
+  ModProcessStream,
+  ModUiElements,
+  ModUiOpenOptions,
+  ModUiRenderEvent,
+} from './process-types';
 
-export interface ModProcessSpawnRequest {
-  argv: string[];
-  cwd?: string;
-  env?: Record<string, string>;
-}
-
-export interface ModProcessChunk {
-  stream: 'stdout' | 'stderr';
-  text: string;
-}
-
-export interface ModProcessSpawnResult {
-  /** The child's exit status, or null when a signal ended it. */
-  code: number | null;
-  /** What ended the child from outside, or null when it exited on its own. */
-  signal: string | null;
-}
-
-export interface ModProcessStream extends AsyncIterable<ModProcessChunk | string> {
-  /** Resolves with how the child ended once the stream has been read to its end. */
-  result: Promise<ModProcessSpawnResult>;
-}
-
-export interface ModUiOpenOptions {
-  id: string;
-  title: string;
-  focus?: boolean;
-  closeOnEscape?: boolean;
-  placement?: 'dock' | 'inline';
-  rows?: number;
-}
-
-export interface ModUiElements {
-  Box: (props: Record<string, unknown>) => unknown;
-  Text: (props: Record<string, unknown>) => unknown;
-  Button: (props: Record<string, unknown>) => unknown;
-  Input: (props: Record<string, unknown>) => unknown;
-}
+export type {
+  ModProcessChunk,
+  ModProcessRunResult,
+  ModProcessSpawnRequest,
+  ModProcessSpawnResult,
+  ModProcessStream,
+  ModUiElements,
+  ModUiOpenOptions,
+  ModUiRenderEvent,
+} from './process-types';
 
 export interface ModApi {
   command: {
@@ -102,11 +80,6 @@ export interface ModApi {
     toast(message: string): void;
     resolve(event: ModUiRenderEvent): ModUiElements;
   };
-}
-
-export interface ModUiRenderEvent {
-  requestId?: string;
-  component?: string;
 }
 
 export interface ModToolCallEvent {
@@ -285,18 +258,6 @@ async function consumeWatchStream(
   // The active stream drained; read how it ended so a crash is not silent.
   const exit = await stream.result;
   return { sawCursorInvalid, stderr: stderr.trim(), exit };
-}
-
-function watchExitDiagnostic(exit: ModProcessSpawnResult | null, stderr: string): string | null {
-  if (exit === null) return null;
-  const ended =
-    exit.signal !== null
-      ? `signal ${exit.signal}`
-      : exit.code !== null && exit.code !== 0
-        ? `exit code ${String(exit.code)}`
-        : null;
-  if (ended === null) return null;
-  return stderr.length > 0 ? `watch ended with ${ended}: ${stderr}` : `watch ended with ${ended}`;
 }
 
 async function runWatchConnection($: ModApi, generation: number, attempt: number): Promise<void> {

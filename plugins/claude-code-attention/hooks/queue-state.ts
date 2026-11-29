@@ -461,20 +461,33 @@ export function applyStreamLine(
     return applyStreamHeartbeat(state, line);
   }
   advancePendingCursor(state, line.cursor);
-  if (line.type === 'attention' && line.item && typeof line.item.ref === 'string') {
-    if (line.snapshot === true && state.pendingWatchSnapshot !== null) {
-      state.pendingWatchSnapshot.set(line.item.ref, line.item);
-      return { cursorInvalid: false, changed: false };
-    }
-    state.items.set(line.item.ref, line.item);
-    return { cursorInvalid: false, changed: true };
-  }
-  if ((line.type === 'resolved' || line.type === 'unmatched') && typeof line.ref === 'string') {
-    const deletedStaged = state.pendingWatchSnapshot?.delete(line.ref) ?? false;
-    const deletedLive = state.items.delete(line.ref);
-    return { cursorInvalid: false, changed: deletedLive || deletedStaged };
-  }
+  if (line.type === 'attention' && line.item && typeof line.item.ref === 'string')
+    return applyAttentionLine(state, line);
+  if ((line.type === 'resolved' || line.type === 'unmatched') && typeof line.ref === 'string')
+    return removeStreamItem(state, line.ref);
   return { cursorInvalid: false, changed: false };
+}
+
+function applyAttentionLine(
+  state: QueueState,
+  line: Extract<AttentionStreamLine, { type: 'attention' }>
+): { cursorInvalid: boolean; changed: boolean } {
+  if (line.item === undefined) return { cursorInvalid: false, changed: false };
+  if (line.snapshot === true && state.pendingWatchSnapshot !== null) {
+    state.pendingWatchSnapshot.set(line.item.ref, line.item);
+    return { cursorInvalid: false, changed: false };
+  }
+  state.items.set(line.item.ref, line.item);
+  return { cursorInvalid: false, changed: true };
+}
+
+function removeStreamItem(
+  state: QueueState,
+  ref: string
+): { cursorInvalid: boolean; changed: boolean } {
+  const deletedStaged = state.pendingWatchSnapshot?.delete(ref) ?? false;
+  const deletedLive = state.items.delete(ref);
+  return { cursorInvalid: false, changed: deletedLive || deletedStaged };
 }
 
 export function findItemByRefOrRunId(
