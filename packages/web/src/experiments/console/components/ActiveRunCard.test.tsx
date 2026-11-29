@@ -201,7 +201,7 @@ describe('ActiveRunCard', () => {
       }),
     });
 
-    expect(visible(html)).toContain('· claude/opus +1');
+    expect(visible(html)).toContain('· claude/opus+1');
     expect(html).toContain('title="claude/opus, codex/gpt-5.5"');
   });
 
