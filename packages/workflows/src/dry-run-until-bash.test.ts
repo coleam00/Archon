@@ -442,6 +442,37 @@ ${ending}`,
     }
   );
 
+  test('executed probes see pending graph nodes and their running invocation', async () => {
+    const cwd = temporaryDirectory();
+    const until_bash = `
+grep -A1 '"node_id": "later"' "$NODE_OUTCOMES_FILE" | grep -q '"state": "pending"'
+grep -A1 '"node_id": "probe"' "$NODE_OUTCOMES_FILE" | grep -q '"state": "running"'
+grep -q '"runId":"dry-run"' <<< "$ARCHON_NODE_EXECUTION"
+grep -q '"path":"probe"' <<< "$ARCHON_NODE_EXECUTION"
+grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
+`;
+    const result = await dryRunWorkflow({
+      cwd,
+      execCode: true,
+      workflow: makeTestWorkflow({
+        name: 'probe-live-state',
+        nodes: [
+          {
+            id: 'probe',
+            loop_group: {
+              max_iterations: 1,
+              until_bash,
+              nodes: [{ id: 'body', prompt: 'review' }],
+            },
+          },
+          { id: 'later', prompt: 'review', depends_on: ['probe'] },
+        ],
+      }),
+      stubs: { probe: 'continue', body: 'continue', later: 'continue' },
+    });
+    expect(result.outcome).toBe('completed');
+  });
+
   test.each([false, true])(
     'a generated verdict retains provenance through checkout metadata (defaultStubs: %s)',
     async defaultStubs => {
@@ -1121,13 +1152,22 @@ ${ending}`,
     );
     expect(first.nodes).toEqual([
       {
+        node_id: 'rounds',
+        state: 'running',
+      },
+      {
         node_id: 'rounds.verdict',
         state: 'completed',
         loop_group_path: [{ groupId: 'rounds', iteration: 1 }],
         output: { done: false, note: 'revise' },
       },
     ]);
-    expect(second.nodes).toHaveLength(2);
+    expect(second.nodes).toHaveLength(3);
+    expect(second.nodes.map(node => node.node_id)).toEqual([
+      'rounds',
+      'rounds.verdict',
+      'rounds.verdict',
+    ]);
     const typed = nodeArtifactsListingSchema.parse(
       JSON.parse(readFileSync(join(cwd, 'typed-1.json'), 'utf8'))
     );

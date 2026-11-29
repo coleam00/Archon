@@ -7,6 +7,7 @@ import { bashInvocation } from '../bash-invocation';
 import { type LoopBodyScope } from '../dag/loop-scope';
 import { inputEnvVars, type RequiredOutputRefContext } from '../dag/references';
 import { readComposedMeta } from '../compiled-command';
+import { executionMetadata, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { substituteTemplate, templateToken } from '../output-ref';
 import { formatHostSpawnFailure, formatSubprocessFailure } from '../executor-shared';
 import { type LoopNode, type LoopGroupNode, type NodeOutput } from '../schemas';
@@ -65,7 +66,7 @@ export async function evaluateLoopCompletion(
       { ...bindingShellContext(ctx, outputs), loopBodyScopes },
       ctx.inputs
     );
-    const { listings, previousText, requiredContext } = await prepareProbeData(
+    const { listings, previousText, requiredContext, execution } = await prepareProbeData(
       node,
       hydrated,
       outputs,
@@ -77,7 +78,7 @@ export async function evaluateLoopCompletion(
     const { env, credentialValues: preparedCredentials } = await prepareCodeExecution(
       ctx,
       inputEnv,
-      undefined,
+      execution,
       { ...listings, loopPrevOutput: previousText }
     );
     credentialValues = preparedCredentials;
@@ -126,9 +127,35 @@ async function prepareProbeData(
   const previousText =
     previous !== undefined && !ctx.generatedOutputs.has(previous) ? previous.output : '';
   const listings = observationsAvailable
-    ? await writeDryRunInvocationListings(ctx)
+    ? await writeDryRunInvocationListings(ctx, {
+        nodeId: node.id,
+        loopGroupPath: ctx.loopGroupPath,
+      })
     : { typedArtifactsFile: '', nodeOutcomesFile: '' };
-  return { listings, previousText, requiredContext };
+  return { listings, previousText, requiredContext, execution: probeExecution(node, ctx) };
+}
+
+/**
+ * The invocation a real run would hand this probe through `ARCHON_NODE_EXECUTION`: the
+ * loop node taking the probe is running, at the enclosing loop frames the simulation holds.
+ */
+function probeExecution(
+  node: LoopNode | LoopGroupNode,
+  ctx: DryRunContext
+): ReturnType<typeof executionMetadata> {
+  return executionMetadata(
+    startNodeExecution({
+      runId: 'dry-run',
+      path: [...ctx.loopGroupPath.map(frame => frame.groupId), node.id].join('.'),
+      node,
+      invocation: newNodeInvocation(
+        ctx.loopGroupPath.map(frame => ({
+          groupId: frame.groupId,
+          iteration: frame.iteration,
+        }))
+      ),
+    })
+  );
 }
 
 function assertProbeOutputs(
