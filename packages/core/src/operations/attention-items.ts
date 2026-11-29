@@ -233,9 +233,11 @@ async function answerHeldRunItem(
   const continues = continuablePause(holder) !== undefined;
   if (item.kind === 'attention') {
     try {
-      await deps.operations.answerWorkflow(id, answer, actor, origin, {
-        ...(expectedRevision === undefined ? {} : { expectedRevision }),
-      });
+      if (expectedRevision === undefined) {
+        await deps.operations.answerWorkflow(id, answer, actor, origin);
+      } else {
+        await deps.operations.answerWorkflow(id, answer, actor, origin, { expectedRevision });
+      }
     } catch (error) {
       if (error instanceof StaleRevisionError) {
         return { kind: 'stale_revision', expected: error.expected, actual: error.actual };
