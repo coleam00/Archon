@@ -94,6 +94,7 @@ function forgeWorld(
   const calls: { op: string; user: string | undefined }[] = [];
   let now = NOW;
   let discoveries = 0;
+  let held: Promise<void> | undefined;
   const deps: ProjectForgeDeps = {
     discover: async () => {
       discoveries++;
@@ -119,6 +120,7 @@ function forgeWorld(
           : { kind: 'none', forge: 'none' };
         return answer({ ok: true, result: { op: 'resolve', value } });
       }
+      await held;
       const result = overview(request);
       return 'kind' in result
         ? answer({ ok: false, error: result })
@@ -137,17 +139,27 @@ function forgeWorld(
     userId: async c => c.req.header('x-test-user'),
     readProjectForge: read,
   });
+  const get = async (id: string, user?: string, query = '') => {
+    const response = await app.request(`/api/codebases/${id}/forge${query}`, {
+      headers: user ? { 'x-test-user': user } : {},
+    });
+    return { status: response.status, body: (await response.json()) as ProjectForge };
+  };
   return {
-    get: async (id: string, user?: string) => {
-      const response = await app.request(`/api/codebases/${id}/forge`, {
-        headers: user ? { 'x-test-user': user } : {},
-      });
-      return { status: response.status, body: (await response.json()) as ProjectForge };
-    },
+    get,
+    refresh: (id: string, user?: string) => get(id, user, '?refresh=true'),
     overviews: () => calls.filter(call => call.op === 'repo.overview'),
     discoveries: () => discoveries,
     advance: (ms: number) => {
       now += ms;
+    },
+    /** Keeps every `repo.overview` unanswered until the returned function is called. */
+    hold: (): (() => void) => {
+      let release = (): void => undefined;
+      held = new Promise(resolve => {
+        release = resolve;
+      });
+      return () => release();
     },
   };
 }
@@ -321,6 +333,67 @@ describe('GET /api/codebases/{id}/forge', () => {
     await broken.get('archon');
     await broken.get('archon');
     expect(broken.overviews()).toHaveLength(2);
+  });
+
+  const syncedAt = (body: ProjectForge): string | undefined =>
+    body.kind === 'forge' && body.overview.status === 'ok' ? body.overview.syncedAt : undefined;
+
+  test('a refresh reads the forge inside the minute, and its answer is the one kept', async () => {
+    const world = answering();
+    const first = await world.get('archon', 'ada');
+    world.advance(10_000);
+    const refreshed = await world.refresh('archon', 'ada');
+    expect(world.overviews()).toHaveLength(2);
+    expect(syncedAt(refreshed.body)).toBe('2026-11-27T12:00:10.000Z');
+    expect(syncedAt(refreshed.body)).not.toBe(syncedAt(first.body));
+
+    world.advance(10_000);
+    const later = await world.get('archon', 'ada');
+    expect(world.overviews()).toHaveLength(2);
+    expect(syncedAt(later.body)).toBe('2026-11-27T12:00:10.000Z');
+  });
+
+  test('refreshes asked for together cost the forge one read', async () => {
+    const world = answering();
+    await world.get('archon', 'ada');
+    const release = world.hold();
+    const both = Promise.all([world.refresh('archon', 'ada'), world.refresh('archon', 'ada')]);
+    // Both requests reach the reader before the forge answers either.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    release();
+    const [one, other] = await both;
+    expect(world.overviews()).toHaveLength(2);
+    expect(one.body).toEqual(other.body);
+  });
+
+  test('a refresh does not join an ordinary read already in flight', async () => {
+    const world = answering();
+    const release = world.hold();
+    const ordinary = world.get('archon', 'ada');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const refreshed = world.refresh('archon', 'ada');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    release();
+    await Promise.all([ordinary, refreshed]);
+    expect(world.overviews()).toHaveLength(2);
+    await world.get('archon', 'ada');
+    expect(world.overviews()).toHaveLength(2);
+  });
+
+  test('a refresh that fails is answered as failed, and the read it replaced is not kept', async () => {
+    let failure: ForgeError | undefined;
+    const world = forgeWorld(request => {
+      if (request.op !== 'repo.overview') throw new Error('unexpected operation');
+      return failure ?? overviewOf(request.repo.host, request.repo.path);
+    });
+    await world.get('archon');
+    failure = { kind: 'rate_limited', message: 'slow down' };
+    expect((await world.refresh('archon')).body).toMatchObject({
+      overview: { status: 'failed', error: { kind: 'rate_limited' } },
+    });
+    // The next ordinary read asks the forge, rather than answering the earlier success.
+    expect((await world.get('archon')).body).toMatchObject({ overview: { status: 'failed' } });
+    expect(world.overviews()).toHaveLength(3);
   });
 
   test('an unknown codebase is not found', async () => {

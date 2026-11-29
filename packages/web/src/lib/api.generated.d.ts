@@ -5192,7 +5192,10 @@ export interface paths {
     /** A project's repository on its forge: facts, counts and the newest open items */
     get: {
       parameters: {
-        query?: never;
+        query?: {
+          /** @description 'true' reads the forge again instead of answering from a read of the last minute, and later requests get the new answer. */
+          refresh?: 'true' | 'false';
+        };
         header?: never;
         path: {
           id: string;

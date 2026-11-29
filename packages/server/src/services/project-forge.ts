@@ -27,7 +27,9 @@ export interface ProjectForgeDeps {
 
 export type ProjectForgeReader = (
   codebase: ProjectCodebase,
-  userId: string | undefined
+  userId: string | undefined,
+  /** `refresh` asks the forge again instead of answering from an earlier read. */
+  options?: { refresh?: boolean }
 ) => Promise<ProjectForge>;
 
 /** The window of an overview's "merged since" and "closed since" counts. */
@@ -182,27 +184,37 @@ function cacheable(forge: ProjectForge): boolean {
  * Reads a project's forge, answering repeats for the same project, remote and user from
  * one read for a minute. The user is part of the key because the credential is the
  * user's: one user's counts and access never answer another's request.
+ *
+ * A refresh reads the forge again and its read takes the cache entry, so later requests
+ * get its answer. It joins only a refresh still in flight: any other read began before
+ * the refresh was asked for and may miss what the caller wants to see. A refresh that
+ * fails leaves no entry, so the answer it replaced is not served as current afterwards.
  */
 export function createProjectForgeReader(deps: ProjectForgeDeps): ProjectForgeReader {
-  const cache = new Map<string, { expires: number; read: Promise<ProjectForge> }>();
-  return (codebase, userId) => {
+  const cache = new Map<
+    string,
+    { expires: number; read: Promise<ProjectForge>; refreshing: boolean }
+  >();
+  return (codebase, userId, { refresh = false } = {}) => {
     const remote = codebase.repository_url;
     if (codebase.kind === 'folder' || !remote) return Promise.resolve({ kind: 'none' });
     const key = JSON.stringify([codebase.id, remote, userId ?? null]);
     const at = deps.now().getTime();
     for (const [stale, entry] of cache) if (entry.expires <= at) cache.delete(stale);
     const cached = cache.get(key);
-    if (cached) return cached.read;
+    if (cached && (!refresh || cached.refreshing)) return cached.read;
 
     const entry = {
       expires: at + CACHE_MS,
       read: readProjectForge(deps, codebase, remote, userId),
+      refreshing: refresh,
     };
     cache.set(key, entry);
     const drop = (): void => {
       if (cache.get(key) === entry) cache.delete(key);
     };
     void entry.read.then(forge => {
+      entry.refreshing = false;
       if (!cacheable(forge)) drop();
     }, drop);
     return entry.read;

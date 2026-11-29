@@ -48,3 +48,10 @@ export const projectForgeSchema = z
   ])
   .meta({ id: 'ProjectForge' });
 export type ProjectForge = z.infer<typeof projectForgeSchema>;
+
+export const projectForgeQuerySchema = z.object({
+  refresh: z.enum(['true', 'false']).optional().openapi({
+    description:
+      "'true' reads the forge again instead of answering from a read of the last minute, and later requests get the new answer.",
+  }),
+});

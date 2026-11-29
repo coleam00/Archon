@@ -1,4 +1,5 @@
-import { useEntity, type EntityView } from '../store/cache';
+import { useState } from 'react';
+import { reload, useEntity, type EntityView } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import type { ProjectForge } from '../skills/forge';
@@ -17,6 +18,26 @@ export function useProjectForge(projectId: string): EntityView<ProjectForge> {
     () => skill.getProjectForge(projectId),
     { revalidateOnSubscribe: true }
   );
+}
+
+/**
+ * Reads the project's forge again, past the server's cache, into the key every reader of
+ * `useProjectForge` shares. What is on screen stays until the answer lands; a request that
+ * fails leaves it there with the key's `error` set.
+ */
+export function useForgeRefresh(projectId: string): { refreshing: boolean; refresh: () => void } {
+  const [refreshing, setRefreshing] = useState(false);
+  return {
+    refreshing,
+    refresh: (): void => {
+      setRefreshing(true);
+      void reload(K.projectForge(projectId), () =>
+        skill.getProjectForge(projectId, { refresh: true })
+      ).finally(() => {
+        setRefreshing(false);
+      });
+    },
+  };
 }
 
 /** The overview when the project has a forge and its read succeeded. */

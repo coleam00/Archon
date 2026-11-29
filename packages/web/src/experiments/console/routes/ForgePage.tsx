@@ -5,6 +5,7 @@ import { ForgeIcon } from '../components/ForgeIcon';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { formatDateTime } from '../lib/format';
 import {
+  useForgeRefresh,
   useProjectForge,
   type ForgeItem,
   type ForgeOverview,
@@ -20,6 +21,7 @@ import { K } from '../store/keys';
 
 type Stats = ForgeOverview['stats'];
 type Stat = NonNullable<Stats[keyof Stats]>;
+type ForgeRefresh = ReturnType<typeof useForgeRefresh>;
 
 /**
  * The workflow each row's action starts, and the input that takes the item. The draft card
@@ -48,6 +50,7 @@ export function ForgePage(): ReactElement {
     skill.getProject(projectId)
   );
   const forge = useProjectForge(projectId);
+  const refresh = useForgeRefresh(projectId);
   // Read beside the forge, not after it: a row whose action has not loaded yet looks like
   // a row that has none.
   const { data: listed } = useEntity(
@@ -70,6 +73,7 @@ export function ForgePage(): ReactElement {
           forge={forge.data}
           error={forge.error}
           retry={forge.refetch}
+          refresh={refresh}
         />
       </div>
     </section>
@@ -82,12 +86,14 @@ function ForgeBody({
   forge,
   error,
   retry,
+  refresh,
 }: {
   projectId: string;
   workflows: readonly Workflow[];
   forge: Exclude<ProjectForge, { kind: 'none' }> | undefined;
   error: Error | undefined;
   retry: () => void;
+  refresh: ForgeRefresh;
 }): ReactElement {
   // The server does not keep a failed read, so reading again is the repair for a failure
   // that has passed.
@@ -140,6 +146,8 @@ function ForgeBody({
       forge={forge}
       overview={forge.overview.value}
       syncedAt={forge.overview.syncedAt}
+      refresh={refresh}
+      rereadError={error}
     />
   );
 }
@@ -150,19 +158,29 @@ function ForgeOverviewView({
   forge,
   overview,
   syncedAt,
+  refresh,
+  rereadError,
 }: {
   projectId: string;
   workflows: readonly Workflow[];
   forge: ForgeProject;
   overview: ForgeOverview;
   syncedAt: string;
+  refresh: ForgeRefresh;
+  rereadError: Error | undefined;
 }): ReactElement {
   const { stats, actor } = overview;
   const you = actor === undefined ? 'you' : `@${actor.login}`;
   const days = Math.round((Date.parse(syncedAt) - Date.parse(overview.since)) / 86_400_000);
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6">
-      <RepoCard forge={forge} overview={overview} syncedAt={syncedAt} />
+      <RepoCard
+        forge={forge}
+        overview={overview}
+        syncedAt={syncedAt}
+        refresh={refresh}
+        rereadError={rereadError}
+      />
       <TileGroup
         title="Issues"
         tiles={[
@@ -220,10 +238,15 @@ function RepoCard({
   forge,
   overview,
   syncedAt,
+  refresh,
+  rereadError,
 }: {
   forge: ForgeProject;
   overview: ForgeOverview;
   syncedAt: string;
+  refresh: ForgeRefresh;
+  /** Set when a later read failed and the card still shows the one from `syncedAt`. */
+  rereadError: Error | undefined;
 }): ReactElement {
   const facts: [string, ReactNode][] = [];
   if (overview.stars !== undefined) facts.push(['Stars', overview.stars.toLocaleString('en-US')]);
@@ -275,10 +298,28 @@ function RepoCard({
           ))}
         </dl>
       )}
-      <p className="text-console-11 text-text-tertiary">
-        Synced {formatDateTime(syncedAt)} through the {forge.plugin.name} plugin{' '}
-        {forge.plugin.version}
-      </p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <p className="text-console-11 text-text-tertiary">
+          Synced {formatDateTime(syncedAt)} through the {forge.plugin.name} plugin{' '}
+          {forge.plugin.version}
+        </p>
+        <button
+          type="button"
+          onClick={refresh.refresh}
+          disabled={refresh.refreshing}
+          aria-busy={refresh.refreshing}
+          title={`Read the repository from ${forge.forge.name} again`}
+          className="rounded border border-border px-2 py-0.5 text-console-11 text-text-primary hover:bg-surface-hover disabled:opacity-50"
+        >
+          {refresh.refreshing ? 'Refreshing…' : 'Refresh'}
+        </button>
+      </div>
+      {rereadError === undefined ? null : (
+        <p role="alert" className="text-console-11 text-error">
+          The repository could not be read again, so this is still the read from the time above:{' '}
+          {rereadError.message}
+        </p>
+      )}
     </div>
   );
 }

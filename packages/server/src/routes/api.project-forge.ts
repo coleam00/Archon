@@ -1,16 +1,22 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { ProjectCodebase, ProjectForgeReader } from '../services/project-forge';
-import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
+import {
+  apiError,
+  getLog,
+  getValidatedQuery,
+  jsonError,
+  openApiRouteRegistrar,
+} from './api-route-kit';
 import { codebaseIdParamsSchema } from './schemas/codebase.schemas';
-import { projectForgeSchema } from './schemas/forge.schemas';
+import { projectForgeQuerySchema, projectForgeSchema } from './schemas/forge.schemas';
 
 const getProjectForgeRoute = createRoute({
   method: 'get',
   path: '/api/codebases/{id}/forge',
   tags: ['Codebases'],
   summary: "A project's repository on its forge: facts, counts and the newest open items",
-  request: { params: codebaseIdParamsSchema },
+  request: { params: codebaseIdParamsSchema, query: projectForgeQuerySchema },
   responses: {
     200: {
       content: { 'application/json': { schema: projectForgeSchema } },
@@ -35,7 +41,10 @@ export function registerProjectForgeRoute(
     try {
       const codebase = await deps.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      return c.json(await deps.readProjectForge(codebase, await deps.userId(c)));
+      const { refresh } = getValidatedQuery(c, projectForgeQuerySchema);
+      return c.json(
+        await deps.readProjectForge(codebase, await deps.userId(c), { refresh: refresh === 'true' })
+      );
     } catch (error) {
       getLog().error({ err: error, codebaseId: id }, 'codebases.forge_read_failed');
       return apiError(c, 500, 'Failed to read the project forge');
