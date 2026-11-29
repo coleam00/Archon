@@ -53,9 +53,17 @@ function HeaderRow(): ReactElement {
 
 const PANEL_FACTS: readonly RunFactKey[] = ['branch', 'cost', 'origin', 'started', 'run', 'input'];
 
-function PanelSection({ title, children }: { title: string; children: ReactNode }): ReactElement {
+function PanelSection({
+  title,
+  className = '',
+  children,
+}: {
+  title: string;
+  className?: string;
+  children: ReactNode;
+}): ReactElement {
   return (
-    <section className="min-w-0">
+    <section className={`min-w-0 ${className}`}>
       <h4 className={`mb-1.5 ${LABEL_CLASS}`}>{title}</h4>
       {children}
     </section>
@@ -102,13 +110,14 @@ function RunRowDetails({
           ) : null}
         </PanelSection>
       ) : null}
-      <PanelSection title="Run">
+      {/* Always the third column, so it stays put when a run has no steps or message. */}
+      <PanelSection title="Run" className="md:col-start-3">
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.75 text-console-11">
           {PANEL_FACTS.map(key =>
             facts[key] !== undefined ? (
               <div key={key} className="contents">
                 <dt className="text-text-tertiary">{RUN_FACT_LABEL[key]}</dt>
-                <dd className="min-w-0 truncate font-mono text-text-secondary">{facts[key]}</dd>
+                <dd className="min-w-0 break-words font-mono text-text-secondary">{facts[key]}</dd>
               </div>
             ) : null
           )}

@@ -46,18 +46,16 @@ describe('runPosition', () => {
 });
 
 describe('runActivity', () => {
-  const now = Date.now();
-
   test('a live run that recorded something lately is active', () => {
-    expect(runActivity(titledRun, now)).toEqual({ kind: 'active', label: 'active 4m ago' });
+    expect(runActivity(titledRun, Date.now())).toEqual({ kind: 'active', label: 'active 4m ago' });
   });
 
   test('a live run silent past the threshold is quiet', () => {
-    expect(runActivity(quietRun, now)).toEqual({ kind: 'quiet', minutes: 13 });
+    expect(runActivity(quietRun, Date.now())).toEqual({ kind: 'quiet', minutes: 13 });
   });
 
   test('a run in a shell command is running one, however long it has been silent', () => {
-    expect(runActivity(commandRun, now)).toEqual({ kind: 'command' });
+    expect(runActivity(commandRun, Date.now())).toEqual({ kind: 'command' });
   });
 
   test('a child-run wait is silent by design but no shell command, so it reads as active', () => {
@@ -68,16 +66,16 @@ describe('runActivity', () => {
         silent_by_design: true,
       }),
     };
-    expect(runActivity(waiting, now)).toEqual({ kind: 'active', label: 'active 4m ago' });
+    expect(runActivity(waiting, Date.now())).toEqual({ kind: 'active', label: 'active 4m ago' });
   });
 
   test('a run with no step started is starting', () => {
-    expect(runActivity(startingRun, now)).toEqual({ kind: 'starting' });
+    expect(runActivity(startingRun, Date.now())).toEqual({ kind: 'starting' });
   });
 
   test('a paused run, and one without progress, has no activity to show', () => {
-    expect(runActivity({ ...titledRun, status: 'paused' }, now)).toBeNull();
-    expect(runActivity(bareRun, now)).toBeNull();
+    expect(runActivity({ ...titledRun, status: 'paused' }, Date.now())).toBeNull();
+    expect(runActivity(bareRun, Date.now())).toBeNull();
   });
 });
 
