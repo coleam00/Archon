@@ -341,3 +341,15 @@ describe('shared usage selection', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('legacy workflow increments', () => {
+  it('does not treat a partial cost of zero as an exact zero increment', () => {
+    const row: DagResumeEvent = {
+      event_type: 'node_completed',
+      step_name: 'fan',
+      data: { type: 'workflow', cost_usd: 0, cost_partial: true, tokens: { input: 0, output: 0 } },
+    };
+    const fold = foldDagUsage([row], 'run');
+    expect(fold.unattributedChildUsagePaths.has('fan')).toBe(true);
+  });
+});

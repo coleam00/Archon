@@ -181,6 +181,63 @@ describe('recorded usage coverage', () => {
     );
   });
 
+  it('names the metrics a run-level gap affects and its own run', () => {
+    const report = {
+      totals: { usd: null, inputTokens: 4, outputTokens: 2 },
+      coverage: {
+        usd: {
+          state: 'unknown' as const,
+          recordedNodes: 0,
+          expectedNodes: null,
+          gaps: [{ runId: 'run', reason: 'total_unavailable' as const }],
+        },
+        inputTokens: {
+          state: 'complete' as const,
+          recordedNodes: 1,
+          expectedNodes: 1,
+          gaps: [],
+        },
+        outputTokens: {
+          state: 'complete' as const,
+          recordedNodes: 1,
+          expectedNodes: 1,
+          gaps: [],
+        },
+      },
+    };
+    expect(formatUsageReport(report, new Set(['run']))).toContain(
+      '    cost: total was not recorded'
+    );
+    expect(formatUsageReport(report)).toContain('    cost (child run): total was not recorded');
+  });
+
+  it('rejects totals the report validator would not accept', () => {
+    const base = {
+      coverage: {
+        usd: { state: 'unknown' as const, recordedNodes: 0, expectedNodes: null, gaps: [] },
+        inputTokens: { state: 'unknown' as const, recordedNodes: 0, expectedNodes: null, gaps: [] },
+        outputTokens: {
+          state: 'unknown' as const,
+          recordedNodes: 0,
+          expectedNodes: null,
+          gaps: [],
+        },
+      },
+    };
+    expect(
+      runUsageReportSchema.safeParse({
+        ...base,
+        totals: { usd: -1, inputTokens: 1, outputTokens: 0 },
+      }).success
+    ).toBe(false);
+    expect(
+      runUsageReportSchema.safeParse({
+        ...base,
+        totals: { usd: 1, inputTokens: 1.5, outputTokens: 0 },
+      }).success
+    ).toBe(false);
+  });
+
   it('certifies a node only when its usage figure and typed spend agree', () => {
     const event = serializeNodeStateRecord(agent('build', measured));
     event.data.cost_usd = 0.5;
@@ -357,7 +414,7 @@ describe('recorded usage coverage', () => {
     expect(formatUsageReport(result)).toEqual([
       '  Usage: cost unknown (unknown; 0/1 AI nodes recorded), input tokens unknown (unknown; 0/1 AI nodes recorded), output tokens unknown (unknown; 0/1 AI nodes recorded).',
       '    in-flight: cost, input tokens and output tokens execution has no recorded end',
-      '    total was not recorded',
+      '    cost, input tokens and output tokens: total was not recorded',
     ]);
   });
 
