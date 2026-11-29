@@ -768,11 +768,8 @@ export async function placeItem(
       ...facts
     } = await readItemFacts(source, found.item, merge, linkReads, end);
     const terminalEvents = await completionEvents(source, own.values);
-    const usage = await readItemUsage(
-      source.store,
-      own.values,
-      own.degraded.map(report => report.runId)
-    );
+    const missing = own.degraded.map(r => r.runId);
+    const usage = await readItemUsage(source.store, own.values, missing);
     const asks = splitAttentionRead(await source.store.listItemAsks(found.item.id));
     const answers = [
       ...[...events.values()].flat().map(itemAnswer),
