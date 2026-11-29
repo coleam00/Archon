@@ -34,8 +34,22 @@ const minutesAgo = (minutes: number): string =>
 function progressOf(overrides: Partial<Progress> = {}): Progress {
   return {
     steps: [
-      { node_id: 'plan', state: 'completed', duration_ms: 83_000 },
-      { node_id: 'parallel-a', state: 'running', model: 'opus-test' },
+      {
+        node_id: 'plan',
+        state: 'completed',
+        duration_ms: 83_000,
+        provider: 'claude',
+        model: 'sonnet',
+        tier: 'medium',
+      },
+      {
+        node_id: 'parallel-a',
+        state: 'running',
+        provider: 'claude',
+        model: 'opus',
+        tier: 'large',
+        effort: 'high',
+      },
       { node_id: 'report', state: 'pending' },
     ],
     silent_by_design: false,
@@ -59,6 +73,8 @@ const itemRun: Run = {
   costUsd: 1.5,
   progress: progressOf(),
 };
+
+const visible = (html: string): string => html.replace(/<[^>]+>/g, '');
 
 function render(run: Run, expanded = false): string {
   return renderToStaticMarkup(
@@ -87,11 +103,13 @@ describe('ActiveRunCard', () => {
     expect(html).toContain('aria-label="1 of 3 steps done"');
     expect(html.match(/title="[^"]+ · (completed|running|pending)"/g)).toHaveLength(3);
     expect(html).toContain('active 4m ago');
+    expect(visible(html)).toContain('parallel-a, parallel-b· claude/opus');
 
     for (const detail of [
       'Cancel',
       'Log',
-      'opus-test',
+      'claude/sonnet',
+      '← large',
       'archon/task-42',
       'Reported cost',
       '/work/trees/task-42',
@@ -113,7 +131,8 @@ describe('ActiveRunCard', () => {
     expect(html).toContain('Then the parser.');
     expect(html).toContain('last message · plan');
     expect(html).toContain('archon/task-42');
-    expect(html).toContain('opus-test');
+    expect(visible(html)).toContain('plan01:23claude/sonnet ← medium');
+    expect(visible(html)).toContain('parallel-aclaude/opus ← large · high effort');
     expect(html).toContain('Reported cost $1.50 (may be partial)');
     expect(html).toContain('Origin: CLI');
     expect(html).toContain('Cancel');
@@ -159,9 +178,52 @@ describe('ActiveRunCard', () => {
     expect(render(observed(11), true)).toContain('No activity for 11m. Check the');
   });
 
-  test("a card leads with its item's title as recorded, and with the key when the item has none", () => {
-    const visible = (html: string): string => html.replace(/<[^>]+>/g, '');
+  test('parallel steps on different models show the first and how many others', () => {
+    const running = (
+      node_id: string,
+      provider: string,
+      model: string
+    ): Progress['steps'][number] => ({
+      node_id,
+      state: 'running',
+      provider,
+      model,
+    });
+    const html = render({
+      ...itemRun,
+      activeNodes: ['review-a', 'review-b', 'review-c'],
+      progress: progressOf({
+        steps: [
+          running('review-a', 'claude', 'opus'),
+          running('review-b', 'codex', 'gpt-5.5'),
+          running('review-c', 'claude', 'opus'),
+        ],
+      }),
+    });
 
+    expect(visible(html)).toContain('· claude/opus +1');
+    expect(html).toContain('title="claude/opus, codex/gpt-5.5"');
+  });
+
+  test('a step that runs no model shows none, compact or in the details', () => {
+    const run: Run = {
+      ...itemRun,
+      activeNodes: ['test'],
+      progress: progressOf({
+        steps: [
+          { node_id: 'plan', state: 'completed', provider: 'claude', model: 'sonnet' },
+          { node_id: 'test', state: 'running' },
+        ],
+      }),
+    };
+
+    expect(visible(render(run))).not.toContain('claude/sonnet');
+    const details = render(run, true);
+    expect(visible(details)).toContain('planclaude/sonnet');
+    expect(details).toContain('>test</li>');
+  });
+
+  test("a card leads with its item's title as recorded, and with the key when the item has none", () => {
     const title = '#3 Version history for jellies: list & restore';
     const titled = render({ ...itemRun, itemTitle: title });
     expect(visible(titled)).toContain('#3 Version history for jellies: list &amp; restore');

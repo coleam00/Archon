@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { elapsedSince, formatElapsed } from '../lib/format';
+import { stepModelDetail } from '../lib/step-model';
 import type { Run } from '../primitives/run';
 
 type RunStep = NonNullable<Run['progress']>['steps'][number];
@@ -32,7 +33,7 @@ function stepDuration(step: RunStep): string | null {
 
 /**
  * A run's steps as one status-coloured segment each, in workflow order. `named` adds
- * each step's name and duration below the strip.
+ * each step's name, duration and model below the strip.
  */
 export function RunStepStrip({
   steps,
@@ -69,6 +70,7 @@ export function RunStepStrip({
         <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-console-11">
           {steps.map(step => {
             const duration = stepDuration(step);
+            const model = stepModelDetail(step);
             return (
               <li
                 key={step.node_id}
@@ -79,6 +81,11 @@ export function RunStepStrip({
                 {step.node_id}
                 {duration !== null ? (
                   <span className="ml-1 tabular-nums text-text-tertiary">{duration}</span>
+                ) : null}
+                {model !== null ? (
+                  <span className={step.state === 'running' ? 'ml-1' : 'ml-1 text-text-tertiary'}>
+                    {model}
+                  </span>
                 ) : null}
               </li>
             );

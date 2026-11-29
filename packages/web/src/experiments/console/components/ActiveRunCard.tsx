@@ -15,6 +15,7 @@ import { runDetailPath, type Run } from '../primitives/run';
 import { shortRunId, formatClock, formatElapsed, elapsedSince, formatCost } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
 import { lastActivityLabel, quietMinutes, runQuietMs } from '../lib/run-activity';
+import { runningModels } from '../lib/step-model';
 import {
   isRunLive,
   runElapsedLabel,
@@ -224,6 +225,34 @@ function RunClock({
 }
 
 /**
+ * The nodes a running run is in, and the models its running steps use: the first, and
+ * how many others when parallel steps run on different ones.
+ */
+function CurrentStep({ run, isLive }: { run: Run; isLive: boolean }): ReactElement | null {
+  if (run.status !== 'running' || run.activeNodes.length === 0) return null;
+  const models = runningModels(run.progress?.steps ?? []);
+  return (
+    <>
+      <span className="min-w-0 truncate">
+        <span className="text-text-tertiary">
+          {activeNodesLabel(run.activeNodes.length, isLive)}
+        </span>{' '}
+        <span className="font-semibold text-text-primary">{run.activeNodes.join(', ')}</span>
+      </span>
+      {models.length > 0 ? (
+        <span
+          className="shrink-0 font-mono text-console-11 text-text-tertiary"
+          title={models.join(', ')}
+        >
+          · {models[0]}
+          {models.length > 1 ? ` +${(models.length - 1).toString()}` : ''}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/**
  * What every card shows: the item, the workflow and where it is, what the agent last
  * said, the step strip, and the time.
  */
@@ -264,14 +293,7 @@ function RunCardSummary({
             </span>
           ) : null}
           <RunOutcomeBadge outcome={run.outcome} />
-          {run.status === 'running' && run.activeNodes.length > 0 ? (
-            <span className="min-w-0 truncate">
-              <span className="text-text-tertiary">
-                {activeNodesLabel(run.activeNodes.length, isLive)}
-              </span>{' '}
-              <span className="font-semibold text-text-primary">{run.activeNodes.join(', ')}</span>
-            </span>
-          ) : null}
+          <CurrentStep run={run} isLive={isLive} />
           {showProject && run.projectName !== null ? (
             <span className="truncate text-console-11">· {run.projectName}</span>
           ) : null}
@@ -330,14 +352,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }): Reac
       </span>
     </div>
   );
-}
-
-/** The models the run's running steps asked for; empty when none recorded one. */
-function runningModels(progress: RunProgress | null): string[] {
-  const models = (progress?.steps ?? []).flatMap(step =>
-    step.state === 'running' && step.model !== undefined ? [step.model] : []
-  );
-  return [...new Set(models)];
 }
 
 const ACTION_CLASS =
@@ -479,7 +493,6 @@ function RunCardDetails({
   quietMs: number | null;
 }): ReactElement {
   const progress = run.progress ?? null;
-  const models = runningModels(progress);
   const branch = branchLabel(progress);
   return (
     <div className="mt-2">
@@ -501,7 +514,6 @@ function RunCardDetails({
       ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-console-11 text-text-secondary">
         {branch !== null ? <span title="Branch">{branch}</span> : null}
-        {models.length > 0 ? <span title="Model">{models.join(', ')}</span> : null}
         {typeof run.costUsd === 'number' ? (
           <span className="tabular-nums" title="Reported agent cost; may be partial">
             {`Reported cost ${formatCost(run.costUsd)} (may be partial)`}
