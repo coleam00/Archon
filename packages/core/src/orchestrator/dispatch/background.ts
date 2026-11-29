@@ -242,6 +242,7 @@ async function dispatchBackgroundWorkflowOwned(
       ctx,
       workflow,
       engine,
+      store: workflowDeps.store,
       workerPlatformId,
       workerConv,
       preCreatedRun,

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Run results, settled result cards, `workflow get --json` (`usage`) and run-detail API responses (`run.usage`) report recorded cost and gross-token totals with executed AI-node contributor counts, named measurement gaps and read limitations. Complete coverage replaces the unconditional completeness warning; missing amounts stay missing. Item reads add `spend.coverage` per own run and aggregate `spend` across those runs without adding child totals twice. Coverage is read-only and also applies to historical runs; provider reporting and persisted shapes are unchanged. (Refs #5793)
+
 ## [0.17.0] - 2026-11-28
 
 A project running a pack gets a Factory section in the Console, and every word it shows comes from the pack itself.
