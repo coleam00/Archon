@@ -32,11 +32,12 @@ type RunDetailView = Awaited<ReturnType<typeof skill.getRun>>;
  * Run detail — the "logs" page, promoted out of a hidden tab.
  *
  * Data sources:
- *   - skill.getRun(id)     → run metadata + workflow_events
+ *   - skill.getRun(id)     → run metadata + workflow_events + known paths
  *   - skill.listMessages() → conversation messages (assistant text, user input,
  *                            persisted tool calls in metadata)
+ *   - provider events      → each node's turns and tool calls (lib/provider-events.ts)
  *
- * RunStream merges both into one timeline. Paused runs render the
+ * `buildRunLog` (lib/run-log.ts) builds the log from all three. Paused runs render the
  * ApprovalContext + ApprovalPanel at the bottom of the stream so the user can
  * answer the gate in place.
  *
