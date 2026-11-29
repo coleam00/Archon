@@ -724,13 +724,16 @@ function reportedCoverage(runId: string, evidence: MetricEvidence): MetricCovera
   const populationKeys = new Set(evidence.population.map(nodeKey));
   const gaps: UsageGap[] = [];
   const seen = new Set<string>();
+  const nodeGapKeys = new Set<string>();
   const addGap = (gap: UsageGap, onlyIfNewNode = false): void => {
     const key = JSON.stringify([gap.runId ?? '', gap.path ?? null, gap.reason]);
     if (seen.has(key)) return;
-    if (onlyIfNewNode && gaps.some(item => item.path === gap.path && item.runId === gap.runId))
-      return;
+    const nodeGapKey =
+      gap.path === undefined ? undefined : JSON.stringify([gap.runId ?? '', gap.path]);
+    if (onlyIfNewNode && nodeGapKey !== undefined && nodeGapKeys.has(nodeGapKey)) return;
     seen.add(key);
     gaps.push(gap);
+    if (nodeGapKey !== undefined) nodeGapKeys.add(nodeGapKey);
   };
   // The report's own run is known to the reader, so its gaps carry no run id.
   const childRunId = (nodeRunId: string | undefined): string | undefined =>

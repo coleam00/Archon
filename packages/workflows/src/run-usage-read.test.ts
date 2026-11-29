@@ -558,6 +558,8 @@ describe('strict usage history reads', () => {
       run('parent', { total_cost_usd: 5.25, total_tokens_in: 44, total_tokens_out: 22 })
     );
     expect(report.coverage.usd.recordedNodes).toBe(1);
+    // Attribution survives: without it the cleared contributors would make this unknown.
+    expect(report.coverage.usd.state).toBe('partial');
     expect(report.coverage.usd.gaps).toContainEqual({
       path: 'fan__item',
       reason: 'scope_unattributed',
@@ -634,6 +636,18 @@ describe('item usage', () => {
     expect(usage.reports[0].coverage.usd.state).toBe('not_applicable');
     expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
     expect(usage.aggregate.coverage.usd.state).toBe('not_applicable');
+  });
+
+  it('keeps a pending run unknown when its history cannot be read', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const store: RunUsageReadStore = {
+      listEventsForRuns: async () => {
+        throw new Error('database down');
+      },
+      getWorkflowRunsByIds: async () => [],
+    };
+    const usage = await readItemUsage(store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('unknown');
   });
 
   it("does not add a child run's usage to the item total twice", async () => {

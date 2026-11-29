@@ -511,6 +511,7 @@ function foldChildUsage(fold: DagUsageFold, record: ReadNodeRecordEvent): void {
   const usage = readUsage(fold, path, record.rawUsage);
   // A zero increment has no amount to allocate among children.
   const zeroIncrement =
+    usage.costPartial !== true &&
     (usage.costUsd ?? 0) === 0 &&
     !usage.tokensUnknown &&
     Object.values(usage.tokens ?? {}).every(

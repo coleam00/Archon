@@ -88,20 +88,28 @@ function joinLabels(labels: readonly string[]): string {
   return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
 }
 
-/** One line per distinct gap about a run rather than a node, after the node lines. */
-function runGapLines(coverage: UsageCoverage): string[] {
-  const seen = new Set<string>();
-  const lines: string[] = [];
+/** One line per run-level gap, grouped by run and reason, naming the metrics it affects. */
+function runGapLines(coverage: UsageCoverage, ownRunIds?: ReadonlySet<string>): string[] {
+  const groups = new Map<string, { child: boolean; reason: UsageGapReason; metrics: string[] }>();
   for (const metric of USAGE_METRICS) {
     for (const gap of coverage[metric].gaps) {
       if (gap.path !== undefined) continue;
       const key = JSON.stringify([gap.runId ?? '', gap.reason]);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      lines.push(`    ${gap.runId === undefined ? '' : 'child run: '}${GAP_TEXT[gap.reason]}`);
+      const group = groups.get(key) ?? {
+        child: gap.runId !== undefined && !(ownRunIds?.has(gap.runId) ?? false),
+        reason: gap.reason,
+        metrics: [],
+      };
+      group.metrics.push(METRIC_LABELS[metric]);
+      groups.set(key, group);
     }
   }
-  return lines;
+  return [...groups.values()].map(
+    group =>
+      `    ${joinLabels(group.metrics)}${group.child ? ' (child run)' : ''}: ${
+        GAP_TEXT[group.reason]
+      }`
+  );
 }
 
 /**
@@ -133,6 +141,6 @@ export function formatUsageReport(
   return [
     `  Usage: ${parts.join(', ')}.`,
     ...nodeGapLines(coverage, ownRunIds),
-    ...runGapLines(coverage),
+    ...runGapLines(coverage, ownRunIds),
   ];
 }
