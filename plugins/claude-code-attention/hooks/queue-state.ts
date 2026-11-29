@@ -2,6 +2,7 @@ export interface AttentionOption {
   id: string;
   label?: string;
   does?: string;
+  value?: unknown;
   cost?: string;
   requiresText?: boolean;
 }
@@ -19,34 +20,53 @@ export interface AttentionArtifactRef {
 }
 
 export interface AttentionRunContext {
-  artifactsDir?: string | null;
-  transcript?: string | null;
-  workingPath?: string | null;
-  branch?: string | null;
+  artifactsDir: string | null;
+  transcript: string | null;
+  workingPath: string | null;
+  branch: string | null;
+}
+
+export interface AttentionFanOutPosition {
+  parentRunId: string;
+  nodeId: string;
+  index: number;
 }
 
 export interface AttentionRunInfo {
   id: string;
   workflow: string;
-  parentRunId?: string | null;
+  parentRunId: string | null;
+  fanOut?: AttentionFanOutPosition | null;
   node?: string;
   occurrence?: string;
-  context?: AttentionRunContext;
+  context: AttentionRunContext;
 }
 
+export type AttentionForm = 'message' | 'approval' | 'select' | 'multi_select';
+
 export interface AttentionQueueItem {
-  kind: string;
+  kind:
+    | 'attention'
+    | 'awaiting_response'
+    | 'usage_limit'
+    | 'unreadable'
+    | 'owner_lost'
+    | 'overdue_wait'
+    | 'stopped'
+    | 'refused_start'
+    | 'preparation_lost'
+    | 'unreadable_start';
   ref: string;
-  project: { key: string; codebaseId?: string | null; name: string } | null;
+  project: { key: string; codebaseId: string | null; name: string } | null;
   item?: { id: string; projectKey: string; key: string; title?: string | null };
-  priority?: boolean;
-  revision?: number;
-  labels?: Record<string, string>;
-  pausedAt?: string | null;
+  priority: boolean;
+  revision: number;
+  labels: Record<string, string>;
+  pausedAt: string | null;
   run?: AttentionRunInfo;
   askedIn?: { runId: string; workflow: string };
   message?: string;
-  form?: 'message' | 'approval' | 'select' | 'multi_select';
+  form?: AttentionForm;
   options?: AttentionOption[];
   other?: true;
   recommendation?: AttentionRecommendation;
@@ -56,34 +76,68 @@ export interface AttentionQueueItem {
   summary?: string | null;
   deadline?: string;
   resetAt?: string;
+  provider?: string;
+  reason?: string;
   detail?: string;
+  observedStatus?: string;
+  waitingIn?: { runId: string; workflow: string };
+  waits?: Array<{ event: string; about: string }>;
+  stoppedIn?: { runId: string; workflow: string; outcome: string | null };
+  checkout?: string | null;
 }
 
 export interface AttentionSnapshotResponse {
   ok: boolean;
   items?: AttentionQueueItem[];
-  degraded?: Array<{ type: string; reason: string; runId?: string }>;
+  degraded?: Array<{ type: 'degraded'; reason: string; runId?: string }>;
   error?: string;
 }
 
 export interface AttentionStreamLine {
-  type: string;
+  type:
+    | 'attention'
+    | 'resolved'
+    | 'unmatched'
+    | 'terminal'
+    | 'resumed'
+    | 'notice'
+    | 'owner_lost'
+    | 'ready'
+    | 'bookmark'
+    | 'degraded'
+    | 'error';
   cursor?: string;
   snapshot?: boolean;
+  project?: { key: string; codebaseId: string | null; name: string } | null;
+  workflow?: string | null;
+  parentRunId?: string | null;
   item?: AttentionQueueItem;
   ref?: string;
+  runId?: string;
+  occurrence?: string | null;
   reason?: string;
   error?: string;
   needs?: 'answer' | 'look' | 'nothing';
 }
 
-export interface ChoiceValidationResult {
-  ok: boolean;
-  error?: string;
-}
+export type AnswerSubmission =
+  | { kind: 'message'; text: string }
+  | { kind: 'choice'; choice: string; text?: string }
+  | { kind: 'choices'; choices: string[]; text?: string };
+
+export type ChoiceValidationResult =
+  | { ok: true; submission: AnswerSubmission }
+  | { ok: false; error: string };
+
+export type FindItemResult =
+  | { kind: 'found'; item: AttentionQueueItem }
+  | { kind: 'not_found' }
+  | { kind: 'ambiguous'; refs: string[] };
 
 export interface QueueState {
   items: Map<string, AttentionQueueItem>;
+  pendingWatchSnapshot: Map<string, AttentionQueueItem> | null;
+  watchReady: boolean;
   committedCursor: string | undefined;
   pendingCursor: string | undefined;
   connected: boolean;
@@ -94,12 +148,30 @@ export interface QueueState {
 export function createQueueState(): QueueState {
   return {
     items: new Map(),
+    pendingWatchSnapshot: null,
+    watchReady: false,
     committedCursor: undefined,
     pendingCursor: undefined,
     connected: false,
     degradedReason: null,
     lastError: null,
   };
+}
+
+/**
+ * Prepare queue state for a new watch connection. A fresh watch without `--after` stages
+ * pre-`ready` `snapshot: true` items separately and replaces `state.items` atomically once
+ * `ready` arrives, so items that closed before the watch started are reconciled cleanly while
+ * interrupted pre-`ready` connections preserve the existing queue.
+ */
+export function beginWatchConnection(state: QueueState, usedCursor: boolean): void {
+  state.watchReady = false;
+  state.pendingWatchSnapshot = usedCursor ? null : new Map();
+}
+
+export function endWatchConnection(state: QueueState): void {
+  state.connected = false;
+  state.pendingWatchSnapshot = null;
 }
 
 export function isAnswerableItem(item: AttentionQueueItem): boolean {
@@ -125,10 +197,15 @@ export function declaredChoicesForItem(item: AttentionQueueItem): AttentionOptio
   return declared;
 }
 
-export function validateAnswerChoice(
+export interface AnswerSubmissionInput {
+  choice?: string;
+  choices?: readonly string[];
+  text?: string;
+}
+
+export function validateAnswerSubmission(
   item: AttentionQueueItem,
-  choice: string,
-  text?: string
+  input: AnswerSubmissionInput
 ): ChoiceValidationResult {
   if (!isAnswerableItem(item)) {
     return {
@@ -136,18 +213,70 @@ export function validateAnswerChoice(
       error: `Item '${item.ref}' (kind '${item.kind}') does not accept an answer.`,
     };
   }
-  const trimmedChoice = choice.trim();
-  if (trimmedChoice.length === 0) {
-    return { ok: false, error: 'A non-empty choice is required.' };
-  }
-  const trimmedText = (text ?? '').trim();
+  const trimmedText = (input.text ?? '').trim();
+  const normalizedText = trimmedText.length > 0 ? trimmedText : undefined;
+
   if (item.kind === 'attention' && item.form === 'message') {
-    if (trimmedText.length === 0) {
+    if ((input.choice ?? '').trim().length > 0 || (input.choices?.length ?? 0) > 0) {
+      return {
+        ok: false,
+        error: `Item '${item.ref}' takes free-form ruling text rather than a choice id.`,
+      };
+    }
+    if (normalizedText === undefined) {
       return { ok: false, error: `Item '${item.ref}' requires non-empty ruling text.` };
     }
-    return { ok: true };
+    return { ok: true, submission: { kind: 'message', text: normalizedText } };
   }
+
   const declared = declaredChoicesForItem(item);
+  const rawChoices = [
+    ...(input.choices ?? []),
+    ...(input.choice !== undefined && input.choice.trim().length > 0 ? [input.choice] : []),
+  ]
+    .map(value => value.trim())
+    .filter(value => value.length > 0);
+  const distinctChoices = [...new Set(rawChoices)];
+
+  if (distinctChoices.length === 0) {
+    return { ok: false, error: 'At least one non-empty choice is required.' };
+  }
+
+  if (item.kind === 'attention' && item.form === 'multi_select') {
+    for (const chosen of distinctChoices) {
+      const matched = declared.find(opt => opt.id === chosen);
+      if (!matched) {
+        const allowed = declared.map(opt => opt.id).join(', ');
+        return {
+          ok: false,
+          error: `Choice '${chosen}' is not declared for '${item.ref}'. Allowed choices: ${allowed || '(none)'}.`,
+        };
+      }
+      if ((chosen === 'other' || matched.requiresText === true) && normalizedText === undefined) {
+        return {
+          ok: false,
+          error: `Choice '${chosen}' on '${item.ref}' requires non-empty ruling text.`,
+        };
+      }
+    }
+    return {
+      ok: true,
+      submission: {
+        kind: 'choices',
+        choices: distinctChoices,
+        ...(normalizedText === undefined ? {} : { text: normalizedText }),
+      },
+    };
+  }
+
+  if (distinctChoices.length > 1) {
+    return {
+      ok: false,
+      error: `Item '${item.ref}' accepts a single choice, not multiple choices (${distinctChoices.join(', ')}).`,
+    };
+  }
+
+  const trimmedChoice = distinctChoices[0];
   const matched = declared.find(opt => opt.id === trimmedChoice);
   if (!matched) {
     const allowed = declared.map(opt => opt.id).join(', ');
@@ -156,13 +285,35 @@ export function validateAnswerChoice(
       error: `Choice '${trimmedChoice}' is not declared for '${item.ref}'. Allowed choices: ${allowed || '(none)'}.`,
     };
   }
-  if ((trimmedChoice === 'other' || matched.requiresText === true) && trimmedText.length === 0) {
+  if (
+    (trimmedChoice === 'other' || matched.requiresText === true) &&
+    normalizedText === undefined
+  ) {
     return {
       ok: false,
       error: `Choice '${trimmedChoice}' on '${item.ref}' requires non-empty ruling text.`,
     };
   }
-  return { ok: true };
+  return {
+    ok: true,
+    submission: {
+      kind: 'choice',
+      choice: trimmedChoice,
+      ...(normalizedText === undefined ? {} : { text: normalizedText }),
+    },
+  };
+}
+
+export function validateAnswerChoice(
+  item: AttentionQueueItem,
+  choice: string,
+  text?: string
+): { ok: boolean; error?: string } {
+  const result = validateAnswerSubmission(
+    item,
+    item.kind === 'attention' && item.form === 'message' ? { text } : { choice, text }
+  );
+  return result.ok ? { ok: true } : { ok: false, error: result.error };
 }
 
 export function parseSnapshotJson(stdout: string): AttentionSnapshotResponse {
@@ -255,6 +406,11 @@ function applyStreamHeartbeat(
     state.pendingCursor = undefined;
   }
   if (line.type === 'ready') {
+    if (state.pendingWatchSnapshot !== null) {
+      state.items = state.pendingWatchSnapshot;
+      state.pendingWatchSnapshot = null;
+    }
+    state.watchReady = true;
     state.connected = true;
     state.lastError = null;
   }
@@ -275,11 +431,17 @@ export function applyStreamLine(
   }
   advancePendingCursor(state, line.cursor);
   if (line.type === 'attention' && line.item && typeof line.item.ref === 'string') {
+    if (line.snapshot === true && state.pendingWatchSnapshot !== null) {
+      state.pendingWatchSnapshot.set(line.item.ref, line.item);
+      return { cursorInvalid: false, changed: false };
+    }
     state.items.set(line.item.ref, line.item);
     return { cursorInvalid: false, changed: true };
   }
   if ((line.type === 'resolved' || line.type === 'unmatched') && typeof line.ref === 'string') {
-    return { cursorInvalid: false, changed: state.items.delete(line.ref) };
+    const deletedStaged = state.pendingWatchSnapshot?.delete(line.ref) ?? false;
+    const deletedLive = state.items.delete(line.ref);
+    return { cursorInvalid: false, changed: deletedLive || deletedStaged };
   }
   return { cursorInvalid: false, changed: false };
 }
@@ -288,18 +450,25 @@ export function findItemByRefOrRunId(
   state: QueueState,
   ref?: string,
   runId?: string
-): AttentionQueueItem | undefined {
-  if (ref && state.items.has(ref)) {
-    return state.items.get(ref);
+): FindItemResult {
+  const trimmedRef = ref?.trim();
+  if (trimmedRef) {
+    const exact = state.items.get(trimmedRef);
+    return exact ? { kind: 'found', item: exact } : { kind: 'not_found' };
   }
-  if (runId) {
-    for (const item of state.items.values()) {
-      if (item.run?.id === runId || item.askedIn?.runId === runId) {
-        return item;
-      }
+  const trimmedRunId = runId?.trim();
+  if (trimmedRunId) {
+    const matches = [...state.items.values()].filter(
+      item => item.run?.id === trimmedRunId || item.askedIn?.runId === trimmedRunId
+    );
+    if (matches.length === 1 && matches[0]) {
+      return { kind: 'found', item: matches[0] };
+    }
+    if (matches.length > 1) {
+      return { kind: 'ambiguous', refs: matches.map(match => match.ref) };
     }
   }
-  return undefined;
+  return { kind: 'not_found' };
 }
 
 export function getSortedOpenItems(state: QueueState): AttentionQueueItem[] {

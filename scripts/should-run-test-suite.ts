@@ -30,6 +30,7 @@ const EMPTY_GIT_SHA = '0000000000000000000000000000000000000000';
  */
 const BUILD_INPUTS = [
   '.claude/skills/',
+  'plugins/claude-code-attention/skills/',
   '.archon/architecture.md',
   '.archon/workflow-language-constitution.md',
   '.claude/commands/execute.md',

@@ -1,49 +1,169 @@
 import { buildWatchArgv, fetchAttentionSnapshot, submitAttentionAnswer } from './archon-cli';
 import {
+  type AnswerSubmission,
   type AttentionQueueItem,
+  type AttentionStreamLine,
   applySnapshot,
   applyStreamLine,
+  beginWatchConnection,
   createQueueState,
   declaredChoicesForItem,
+  endWatchConnection,
   findItemByRefOrRunId,
   getSortedOpenItems,
   isAnswerableItem,
   nextBackoffMs,
   parseStreamLine,
   splitJsonLines,
-  validateAnswerChoice,
+  validateAnswerSubmission,
 } from './queue-state';
 
 const PANE_ID = 'archon-attention';
 const COMMAND_NAME = 'archon-attention';
 const TOOL_NAME = 'answer_attention';
 const FULL_TOOL_NAME = 'mcp__archon-attention__answer_attention';
+const MAX_STDERR_CHARS = 1024;
 
 interface PendingConfirmation {
   ref: string;
-  choice: string;
+  submission: AnswerSubmission;
+  displayLabel: string;
 }
 
-interface UiElements {
+export interface ModProcessRunResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface ModProcessSpawnRequest {
+  argv: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
+export interface ModProcessChunk {
+  stream: 'stdout' | 'stderr';
+  text: string;
+}
+
+export interface ModUiOpenOptions {
+  id: string;
+  title: string;
+  focus?: boolean;
+  closeOnEscape?: boolean;
+  placement?: 'dock' | 'inline';
+  rows?: number;
+}
+
+export interface ModUiElements {
   Box: (props: Record<string, unknown>) => unknown;
   Text: (props: Record<string, unknown>) => unknown;
   Button: (props: Record<string, unknown>) => unknown;
   Input: (props: Record<string, unknown>) => unknown;
 }
 
+export interface ModApi {
+  command: {
+    register(def: { name: string; description: string; immediate?: boolean }): Promise<void>;
+  };
+  tool: {
+    register(def: {
+      name: string;
+      description: string;
+      isDeferred?: boolean;
+      inputSchema: Record<string, unknown>;
+    }): Promise<void>;
+  };
+  process: {
+    run(argv: string[], init?: { cwd?: string; timeoutMs?: number }): Promise<ModProcessRunResult>;
+    spawn(req: ModProcessSpawnRequest): AsyncIterable<ModProcessChunk | string>;
+  };
+  clock: {
+    after(ms: number, fn: () => void): { cancel(): void };
+  };
+  ui: {
+    open(opts: ModUiOpenOptions): Promise<{ isPlaced?: boolean } | undefined>;
+    invalidate(event: string): void;
+    toast(message: string): void;
+    resolve(event: ModUiRenderEvent): ModUiElements;
+  };
+}
+
+export interface ModUiRenderEvent {
+  requestId?: string;
+  component?: string;
+}
+
+export interface ModToolCallEvent {
+  ref?: unknown;
+  run_id?: unknown;
+  choice?: unknown;
+  choices?: unknown;
+  text?: unknown;
+}
+
+export type ModNextFn<TEvent = Record<string, unknown>> = (e: TEvent) => Promise<unknown> | unknown;
+
+export interface ModHookRegistrar {
+  (
+    event: 'session.start' | 'session.end',
+    handler: ($: ModApi, e: Record<string, unknown>, next: ModNextFn) => Promise<unknown> | unknown
+  ): void;
+  (
+    event: 'command.run',
+    matcher: { command: string },
+    handler: (
+      $: ModApi,
+      e: { args?: string },
+      next: ModNextFn<{ args?: string }>
+    ) => Promise<unknown> | unknown
+  ): void;
+  (
+    event: 'tool.call',
+    matcher: { tool: string },
+    handler: (
+      $: ModApi,
+      e: ModToolCallEvent,
+      next: ModNextFn<ModToolCallEvent>
+    ) => Promise<unknown> | unknown
+  ): void;
+  (
+    event: 'ui.render',
+    matcher: { component: string },
+    handler: (
+      $: ModApi,
+      e: ModUiRenderEvent,
+      next: ModNextFn<ModUiRenderEvent>
+    ) => Promise<unknown> | unknown
+  ): void;
+}
+
 const state = createQueueState();
 const rulingDrafts = new Map<string, string>();
+const multiSelectDrafts = new Map<string, Set<string>>();
 let pendingConfirm: PendingConfirmation | null = null;
 let statusNotice: string | null = null;
 let watchGeneration = 0;
 let reconnectTimer: { cancel(): void } | null = null;
+let inFlightSnapshotStreamBuffer: AttentionStreamLine[] | null = null;
 
 function formatPlainSummary(): string {
   const items = getSortedOpenItems(state);
-  if (items.length === 0) {
-    return 'No open Archon attention items.';
+  const lines: string[] = [];
+  if (state.degradedReason) {
+    lines.push(`Degraded: ${state.degradedReason}`);
   }
-  const lines = [`Open Archon attention items (${items.length}):`];
+  if (state.lastError) {
+    lines.push(`Error: ${state.lastError}`);
+  }
+  if (items.length === 0) {
+    if (lines.length === 0) {
+      return 'No open Archon attention items.';
+    }
+    return lines.join('\n');
+  }
+  lines.push(`Open Archon attention items (${items.length}):`);
   for (const item of items) {
     const label = item.item?.key ?? item.run?.workflow ?? item.askedIn?.workflow ?? item.ref;
     const summary = item.message ?? item.summary ?? item.detail ?? item.kind;
@@ -76,15 +196,17 @@ function stopWatchLoop(): void {
     reconnectTimer.cancel();
     reconnectTimer = null;
   }
+  inFlightSnapshotStreamBuffer = null;
 }
 
-function extractChunkText(chunk: unknown): string {
-  if (typeof chunk === 'string') return chunk;
-  if (chunk === null || typeof chunk !== 'object') return '';
-  const record = chunk as { stdout?: unknown; data?: unknown };
-  if (typeof record.stdout === 'string') return record.stdout;
-  if (typeof record.data === 'string') return record.data;
-  return '';
+export function classifyProcessChunk(chunk: unknown): { stdout: string; stderr: string } {
+  if (typeof chunk === 'string') return { stdout: chunk, stderr: '' };
+  if (chunk === null || typeof chunk !== 'object') return { stdout: '', stderr: '' };
+  const record = chunk as { stream?: unknown; text?: unknown };
+  if (typeof record.text !== 'string') return { stdout: '', stderr: '' };
+  if (record.stream === 'stdout') return { stdout: record.text, stderr: '' };
+  if (record.stream === 'stderr') return { stdout: '', stderr: record.text };
+  return { stdout: '', stderr: '' };
 }
 
 function processWatchChunk(
@@ -97,6 +219,9 @@ function processWatchChunk(
   for (const rawLine of split.lines) {
     const parsed = parseStreamLine(rawLine);
     if (!parsed) continue;
+    if (inFlightSnapshotStreamBuffer !== null) {
+      inFlightSnapshotStreamBuffer.push(parsed);
+    }
     const outcome = applyStreamLine(state, parsed);
     if (outcome.cursorInvalid) sawCursorInvalid = true;
     if (outcome.changed) shouldRedraw = true;
@@ -105,7 +230,7 @@ function processWatchChunk(
 }
 
 function scheduleWatchReconnect(
-  $: any,
+  $: ModApi,
   generation: number,
   attempt: number,
   sawCursorInvalid: boolean
@@ -119,64 +244,107 @@ function scheduleWatchReconnect(
   });
 }
 
-async function consumeWatchStream($: any, generation: number): Promise<boolean> {
+async function consumeWatchStream(
+  $: ModApi,
+  generation: number
+): Promise<{ sawCursorInvalid: boolean; stderr: string }> {
+  const usedCursor = state.committedCursor !== undefined && state.committedCursor.trim().length > 0;
+  beginWatchConnection(state, usedCursor);
   const argv = buildWatchArgv(state.committedCursor);
   let buffer = '';
+  let stderr = '';
   let sawCursorInvalid = false;
-  const stream = $.process.spawn(argv);
+  const stream = $.process.spawn({ argv });
   for await (const chunk of stream) {
-    if (generation !== watchGeneration) return sawCursorInvalid;
-    const text = extractChunkText(chunk);
-    if (text.length === 0) continue;
-    const processed = processWatchChunk(buffer, text);
+    if (generation !== watchGeneration) return { sawCursorInvalid, stderr };
+    const classified = classifyProcessChunk(chunk);
+    if (classified.stderr.length > 0) {
+      stderr = (stderr + classified.stderr).slice(-MAX_STDERR_CHARS);
+    }
+    if (classified.stdout.length === 0) continue;
+    const processed = processWatchChunk(buffer, classified.stdout);
     buffer = processed.remainder;
     if (processed.sawCursorInvalid) sawCursorInvalid = true;
     if (processed.shouldRedraw) $.ui.invalidate('ui.render');
   }
-  return sawCursorInvalid;
+  return { sawCursorInvalid, stderr: stderr.trim() };
 }
 
-async function runWatchConnection($: any, generation: number, attempt: number): Promise<void> {
+async function runWatchConnection($: ModApi, generation: number, attempt: number): Promise<void> {
   if (generation !== watchGeneration) return;
   let sawCursorInvalid = false;
   try {
-    sawCursorInvalid = await consumeWatchStream($, generation);
+    const outcome = await consumeWatchStream($, generation);
+    sawCursorInvalid = outcome.sawCursorInvalid;
+    if (!state.watchReady && outcome.stderr.length > 0) {
+      state.lastError = outcome.stderr;
+    }
   } catch (error) {
     if (generation !== watchGeneration) return;
     state.lastError = error instanceof Error ? error.message : String(error);
   }
   if (generation !== watchGeneration) return;
-  state.connected = false;
+  endWatchConnection(state);
   $.ui.invalidate('ui.render');
   scheduleWatchReconnect($, generation, attempt, sawCursorInvalid);
 }
 
-async function refreshSnapshotAndWatch($: any, generation: number, attempt: number): Promise<void> {
+async function applySnapshotSafely($: ModApi): Promise<void> {
+  const buffer: AttentionStreamLine[] = [];
+  inFlightSnapshotStreamBuffer = buffer;
+  try {
+    const snapshot = await fetchAttentionSnapshot($);
+    if (inFlightSnapshotStreamBuffer !== buffer) return;
+    applySnapshot(state, snapshot);
+    for (const line of buffer) {
+      applyStreamLine(state, line);
+    }
+  } finally {
+    if (inFlightSnapshotStreamBuffer === buffer) {
+      inFlightSnapshotStreamBuffer = null;
+    }
+  }
+}
+
+async function refreshSnapshotAndWatch(
+  $: ModApi,
+  generation: number,
+  attempt: number
+): Promise<void> {
   if (generation !== watchGeneration) return;
-  const snapshot = await fetchAttentionSnapshot($);
+  await applySnapshotSafely($);
   if (generation !== watchGeneration) return;
-  applySnapshot(state, snapshot);
   $.ui.invalidate('ui.render');
   await runWatchConnection($, generation, attempt);
 }
 
-async function refreshSnapshotOnly($: any): Promise<void> {
-  const snapshot = await fetchAttentionSnapshot($);
-  applySnapshot(state, snapshot);
+async function refreshSnapshotOnly($: ModApi): Promise<void> {
+  await applySnapshotSafely($);
   $.ui.invalidate('ui.render');
 }
 
+function submissionInputFromAnswer(submission: AnswerSubmission) {
+  switch (submission.kind) {
+    case 'message':
+      return { text: submission.text };
+    case 'choices':
+      return { choices: submission.choices, text: submission.text };
+    case 'choice':
+      return { choice: submission.choice, text: submission.text };
+  }
+}
+
 async function performConfirmedAnswer(
-  $: any,
+  $: ModApi,
   item: AttentionQueueItem,
-  choice: string
+  submission: AnswerSubmission
 ): Promise<void> {
-  const draft = rulingDrafts.get(item.ref) ?? '';
-  const result = await submitAttentionAnswer($, item, choice, draft);
+  const result = await submitAttentionAnswer($, item, submissionInputFromAnswer(submission));
   pendingConfirm = null;
   statusNotice = result.message;
   if (result.ok) {
     rulingDrafts.delete(item.ref);
+    multiSelectDrafts.delete(item.ref);
     state.items.delete(item.ref);
     $.ui.toast(result.message);
   } else {
@@ -186,7 +354,7 @@ async function performConfirmedAnswer(
   $.ui.invalidate('ui.render');
 }
 
-function renderCardDetails(ui: UiElements, item: AttentionQueueItem): unknown[] {
+function renderCardDetails(ui: ModUiElements, item: AttentionQueueItem): unknown[] {
   const { Text } = ui;
   const lines: unknown[] = [];
   const headerParts = [
@@ -224,23 +392,29 @@ function renderCardDetails(ui: UiElements, item: AttentionQueueItem): unknown[] 
 }
 
 function renderConfirmationRow(
-  $: any,
-  ui: UiElements,
+  $: ModApi,
+  ui: ModUiElements,
   item: AttentionQueueItem,
-  chosenId: string
+  pending: PendingConfirmation
 ): unknown {
   const { Box, Text, Button } = ui;
+  const suffix =
+    pending.submission.kind === 'message'
+      ? 'message'
+      : pending.submission.kind === 'choices'
+        ? pending.submission.choices.join('+')
+        : pending.submission.choice;
   return Box({
     flexDirection: 'row',
     columnGap: 1,
     children: [
-      Text({ color: 'yellow', children: [`Confirm '${chosenId}' on ${item.ref}?`] }),
+      Text({ color: 'yellow', children: [`Confirm '${pending.displayLabel}' on ${item.ref}?`] }),
       Button({
-        key: `confirm-${item.ref}-${chosenId}`,
-        label: `Confirm ${chosenId}`,
+        key: `confirm-${item.ref}-${suffix}`,
+        label: `Confirm ${pending.displayLabel}`,
         variant: 'primary',
         onPress: async () => {
-          await performConfirmedAnswer($, item, chosenId);
+          await performConfirmedAnswer($, item, pending.submission);
         },
       }),
       Button({
@@ -256,13 +430,23 @@ function renderConfirmationRow(
   });
 }
 
-function renderChoiceControls($: any, ui: UiElements, item: AttentionQueueItem): unknown[] {
+function toggleMultiSelectOption(itemRef: string, optionId: string): void {
+  const current = multiSelectDrafts.get(itemRef) ?? new Set<string>();
+  if (current.has(optionId)) current.delete(optionId);
+  else current.add(optionId);
+  multiSelectDrafts.set(itemRef, current);
+}
+
+function renderChoiceControls($: ModApi, ui: ModUiElements, item: AttentionQueueItem): unknown[] {
   const { Box, Text, Button, Input } = ui;
   if (!isAnswerableItem(item)) {
     return [Text({ dimColor: true, children: [`Kind: ${item.kind} (inspect in CLI/console)`] })];
   }
   const controls: unknown[] = [];
-  const choices = declaredChoicesForItem(item);
+  const isMessageForm = item.kind === 'attention' && item.form === 'message';
+  const isMultiSelectForm = item.kind === 'attention' && item.form === 'multi_select';
+  const choices = isMessageForm ? [] : declaredChoicesForItem(item);
+
   for (const opt of choices) {
     const detailParts = [opt.id];
     if (opt.label && opt.label !== opt.id) detailParts.push(`(${opt.label})`);
@@ -270,54 +454,163 @@ function renderChoiceControls($: any, ui: UiElements, item: AttentionQueueItem):
     if (opt.cost) detailParts.push(`[cost: ${opt.cost}]`);
     controls.push(Text({ dimColor: true, children: [`• ${detailParts.join(' ')}`] }));
   }
+
   controls.push(
     Input({
       key: `ruling-${item.ref}`,
-      label: 'Ruling note',
-      placeholder: 'Optional ruling text (required for other)',
+      label: isMessageForm ? 'Reply' : 'Ruling note',
+      placeholder: isMessageForm
+        ? 'Required reply message'
+        : 'Optional ruling text (required for other)',
       value: rulingDrafts.get(item.ref) ?? '',
-      submitLabel: 'save note',
+      submitLabel: isMessageForm ? 'review reply' : 'save note',
       onInput: (value: string) => {
         rulingDrafts.set(item.ref, value);
       },
       onSubmit: (value: string) => {
         rulingDrafts.set(item.ref, value);
+        if (isMessageForm) {
+          const check = validateAnswerSubmission(item, { text: value });
+          if (!check.ok) {
+            state.lastError = check.error;
+          } else {
+            state.lastError = null;
+            pendingConfirm = {
+              ref: item.ref,
+              submission: check.submission,
+              displayLabel: 'reply',
+            };
+          }
+        }
         $.ui.invalidate('ui.render');
       },
     })
   );
+
   if (pendingConfirm !== null && pendingConfirm.ref === item.ref) {
-    controls.push(renderConfirmationRow($, ui, item, pendingConfirm.choice));
-  } else {
+    controls.push(renderConfirmationRow($, ui, item, pendingConfirm));
+    return controls;
+  }
+
+  if (isMessageForm) {
     controls.push(
       Box({
         flexDirection: 'row',
         columnGap: 1,
-        children: choices.map(opt =>
+        children: [
           Button({
-            key: `choose-${item.ref}-${opt.id}`,
-            label: opt.label ?? opt.id,
-            variant: item.recommendation?.option === opt.id ? 'primary' : 'secondary',
+            key: `submit-message-${item.ref}`,
+            label: 'Submit reply',
+            variant: 'primary',
             onPress: () => {
-              const check = validateAnswerChoice(item, opt.id, rulingDrafts.get(item.ref) ?? '');
+              const draft = rulingDrafts.get(item.ref) ?? '';
+              const check = validateAnswerSubmission(item, { text: draft });
               if (!check.ok) {
-                state.lastError = check.error ?? 'Invalid choice';
+                state.lastError = check.error;
                 $.ui.invalidate('ui.render');
                 return;
               }
               state.lastError = null;
-              pendingConfirm = { ref: item.ref, choice: opt.id };
+              pendingConfirm = {
+                ref: item.ref,
+                submission: check.submission,
+                displayLabel: 'reply',
+              };
               $.ui.invalidate('ui.render');
             },
-          })
-        ),
+          }),
+        ],
       })
     );
+    return controls;
   }
+
+  if (isMultiSelectForm) {
+    const selected = multiSelectDrafts.get(item.ref) ?? new Set<string>();
+    controls.push(
+      Box({
+        flexDirection: 'row',
+        columnGap: 1,
+        children: [
+          ...choices.map(opt => {
+            const isChecked = selected.has(opt.id);
+            const prefix = isChecked ? '[x] ' : '[ ] ';
+            return Button({
+              key: `toggle-${item.ref}-${opt.id}`,
+              label: `${prefix}${opt.label ?? opt.id}`,
+              variant: isChecked ? 'primary' : 'secondary',
+              onPress: () => {
+                toggleMultiSelectOption(item.ref, opt.id);
+                state.lastError = null;
+                $.ui.invalidate('ui.render');
+              },
+            });
+          }),
+          Button({
+            key: `submit-multi-${item.ref}`,
+            label: `Submit (${selected.size})`,
+            variant: 'primary',
+            onPress: () => {
+              const picked = choices.map(o => o.id).filter(id => selected.has(id));
+              const check = validateAnswerSubmission(item, {
+                choices: picked,
+                text: rulingDrafts.get(item.ref) ?? '',
+              });
+              if (!check.ok) {
+                state.lastError = check.error;
+                $.ui.invalidate('ui.render');
+                return;
+              }
+              state.lastError = null;
+              pendingConfirm = {
+                ref: item.ref,
+                submission: check.submission,
+                displayLabel: picked.join(', '),
+              };
+              $.ui.invalidate('ui.render');
+            },
+          }),
+        ],
+      })
+    );
+    return controls;
+  }
+
+  controls.push(
+    Box({
+      flexDirection: 'row',
+      columnGap: 1,
+      children: choices.map(opt =>
+        Button({
+          key: `choose-${item.ref}-${opt.id}`,
+          label: opt.label ?? opt.id,
+          variant: item.recommendation?.option === opt.id ? 'primary' : 'secondary',
+          onPress: () => {
+            const check = validateAnswerSubmission(item, {
+              choice: opt.id,
+              text: rulingDrafts.get(item.ref) ?? '',
+            });
+            if (!check.ok) {
+              state.lastError = check.error;
+              $.ui.invalidate('ui.render');
+              return;
+            }
+            state.lastError = null;
+            pendingConfirm = {
+              ref: item.ref,
+              submission: check.submission,
+              displayLabel: opt.id,
+            };
+            $.ui.invalidate('ui.render');
+          },
+        })
+      ),
+    })
+  );
   return controls;
 }
 
-function renderPaneBody($: any, ui: UiElements): unknown {
+function renderPaneBody($: ModApi, ui: ModUiElements): unknown {
   const { Box, Text, Button } = ui;
   const items = getSortedOpenItems(state);
   const children: unknown[] = [
@@ -366,8 +659,8 @@ function renderPaneBody($: any, ui: UiElements): unknown {
   return Box({ flexDirection: 'column', gap: 1, children });
 }
 
-export function register(on: any): void {
-  on('session.start', async ($: any, e: any, next: any) => {
+export function register(on: ModHookRegistrar): void {
+  on('session.start', async ($, e, next) => {
     await $.command.register({
       name: COMMAND_NAME,
       description: 'Open the live Archon attention queue pane',
@@ -376,7 +669,7 @@ export function register(on: any): void {
     await $.tool.register({
       name: TOOL_NAME,
       description:
-        'Answer an open Archon attention item after validating that the choice is declared by the item. Provide ref or run_id, choice, and optional ruling text.',
+        'Answer an open Archon attention item after validating declared choices and required text. Provide ref (preferred) or run_id, choice (or choices array for multi_select), and ruling text.',
       isDeferred: false,
       inputSchema: {
         type: 'object',
@@ -390,29 +683,32 @@ export function register(on: any): void {
             type: 'string',
             description: 'Declared option id (or approve/reject for a gate)',
           },
+          choices: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Declared option ids for multi_select items',
+          },
           text: {
             type: 'string',
-            description: 'Optional ruling text (required when choice is other)',
+            description: 'Ruling text (required for message form, choice=other, or requiresText)',
           },
         },
-        required: ['choice'],
       },
     });
 
     stopWatchLoop();
     const generation = watchGeneration;
-    const snapshot = await fetchAttentionSnapshot($);
-    applySnapshot(state, snapshot);
+    await applySnapshotSafely($);
     void runWatchConnection($, generation, 0);
     return next(e);
   });
 
-  on('session.end', async (_$: any, e: any, next: any) => {
+  on('session.end', async (_$, e, next) => {
     stopWatchLoop();
     return next(e);
   });
 
-  on('command.run', { command: COMMAND_NAME }, async ($: any) => {
+  on('command.run', { command: COMMAND_NAME }, async $ => {
     await refreshSnapshotOnly($);
     const opened = await $.ui.open({
       id: PANE_ID,
@@ -426,10 +722,13 @@ export function register(on: any): void {
     return {};
   });
 
-  on('tool.call', { tool: FULL_TOOL_NAME }, async ($: any, e: any) => {
+  on('tool.call', { tool: FULL_TOOL_NAME }, async ($, e) => {
     const ref = typeof e.ref === 'string' ? e.ref.trim() : undefined;
     const runId = typeof e.run_id === 'string' ? e.run_id.trim() : undefined;
-    const choice = typeof e.choice === 'string' ? e.choice : '';
+    const choice = typeof e.choice === 'string' ? e.choice : undefined;
+    const choices = Array.isArray(e.choices)
+      ? e.choices.filter((value): value is string => typeof value === 'string')
+      : undefined;
     const text = typeof e.text === 'string' ? e.text : undefined;
 
     if (!ref && !runId) {
@@ -441,12 +740,12 @@ export function register(on: any): void {
       };
     }
 
-    let item = findItemByRefOrRunId(state, ref, runId);
-    if (!item) {
+    let lookup = findItemByRefOrRunId(state, ref, runId);
+    if (lookup.kind === 'not_found') {
       await refreshSnapshotOnly($);
-      item = findItemByRefOrRunId(state, ref, runId);
+      lookup = findItemByRefOrRunId(state, ref, runId);
     }
-    if (!item) {
+    if (lookup.kind === 'not_found') {
       return {
         result: JSON.stringify({
           ok: false,
@@ -454,8 +753,19 @@ export function register(on: any): void {
         }),
       };
     }
+    if (lookup.kind === 'ambiguous') {
+      return {
+        result: JSON.stringify({
+          ok: false,
+          error: `Multiple open attention items match run_id '${runId}': ${lookup.refs.join(', ')}. Provide an explicit ref instead.`,
+          refs: lookup.refs,
+        }),
+      };
+    }
 
-    const validation = validateAnswerChoice(item, choice, text);
+    const item = lookup.item;
+    const submissionInput = { choice, choices, text };
+    const validation = validateAnswerSubmission(item, submissionInput);
     if (!validation.ok) {
       return {
         result: JSON.stringify({
@@ -466,7 +776,7 @@ export function register(on: any): void {
       };
     }
 
-    const answerResult = await submitAttentionAnswer($, item, choice, text);
+    const answerResult = await submitAttentionAnswer($, item, submissionInput);
     if (answerResult.ok) {
       state.items.delete(item.ref);
       $.ui.invalidate('ui.render');
@@ -474,9 +784,9 @@ export function register(on: any): void {
     return { result: JSON.stringify(answerResult) };
   });
 
-  on('ui.render', { component: 'Pane' }, async ($: any, e: any, next: any) => {
+  on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE_ID) return next(e);
-    const ui = $.ui.resolve(e) as UiElements;
+    const ui = $.ui.resolve(e);
     return renderPaneBody($, ui);
   });
 }

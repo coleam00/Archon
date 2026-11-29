@@ -103,6 +103,7 @@ describe('test-suite change decision', () => {
     'packages/docs-web/src/content/docs/reference/node-execution.md',
     'packages/docs-web/src/content/docs/deployment/reverse-proxy.md',
     'packages/docs-web/src/content/docs/guides/workflow-triggers.md',
+    'plugins/claude-code-attention/skills/archon-attention-auto/SKILL.md',
   ])('runs suite and workspace tests for required Markdown input %s', file => {
     expect(shouldRunTestSuite([file])).toBe(true);
     expect(shouldRunWorkspaceTests([file], workspaceInputs)).toBe(true);
