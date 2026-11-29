@@ -14,11 +14,13 @@ import {
   mockHandleCommand,
   mockHydrateResumableRun,
   mockLogger,
+  mockResolveWorkflowAdoption,
   mockResolveWorkflowSourceRoot,
   mockStartRunLiveOwner,
   mockStartWorkflow,
   operator,
 } from '../../test/orchestrator-agent-harness';
+import { WorkflowAdoptionError } from '../../operations/workflow-adoption';
 import { workflowStartRefusal } from '../../operations/workflow-start-admission';
 import { handleMessage } from '../orchestrator-agent';
 import type { setupRoutingTests } from './workflow-dispatch-adoption';
@@ -106,6 +108,12 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     mockResolveWorkflowSourceRoot.mockResolvedValueOnce('/repos/test-repo');
     expect(await workflowStartRefusal(start)).toBeUndefined();
     // An adopting start is refused at admission when the conversation has no project.
+    mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
+      expect(input.codebaseId).toBeNull();
+      throw new WorkflowAdoptionError(
+        'Can only continue a run from the same project, not a different project.'
+      );
+    });
     expect(
       await workflowStartRefusal({
         ...start,
@@ -113,7 +121,15 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         adoptRunId: 'run-to-adopt',
       })
     ).toContain('different project');
-    // An adopting start is the dispatch's to judge when the project is present.
+    // An adopting start is admitted when the project matches and adoption resolves.
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
+      expect(input.codebaseId).toBe(makeCodebase().id);
+      return {
+        adoptedRun: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
+        lane: { kind: 'in-place' },
+      };
+    });
     expect(await workflowStartRefusal({ ...start, adoptRunId: 'run-to-adopt' })).toBeUndefined();
     // Asking changes nothing: no run is resumed, started or queued.
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
