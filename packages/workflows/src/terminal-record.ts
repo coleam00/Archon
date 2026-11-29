@@ -45,7 +45,12 @@ import {
 import type { FanOutOutcome } from './schemas/fan-out-outcome';
 import type { SerializedNodeData } from './node-record-serialization';
 import type { LoopRound, LoopRoundNode } from './schemas/loop-rounds';
-import type { RunProgress, RunStep, RunStepBinding } from './schemas/run-progress';
+import {
+  type RunProgress,
+  type RunStep,
+  type RunStepBinding,
+  runStepBindingSchema,
+} from './schemas/run-progress';
 
 export interface TerminalRecordEvent {
   event_type: string;
@@ -171,15 +176,6 @@ function keepFailedExecOutput(
   });
 }
 
-function recordedBinding({ provider, model, tier, effort }: SerializedNodeData): RunStepBinding {
-  return {
-    ...(provider !== undefined ? { provider } : {}),
-    ...(model !== undefined ? { model } : {}),
-    ...(tier !== undefined ? { tier } : {}),
-    ...(effort !== undefined ? { effort } : {}),
-  };
-}
-
 function foldNodeRecord(
   {
     nodes,
@@ -198,7 +194,10 @@ function foldNodeRecord(
   // under the top-level key, which no loop round reads.
   if (record.metadata) {
     foldTiming(timings, key, record.metadata);
-    executions.set(key, { kind: record.metadata.node.kind, binding: recordedBinding(record.data) });
+    executions.set(key, {
+      kind: record.metadata.node.kind,
+      binding: runStepBindingSchema.parse(record.data),
+    });
   }
   failedOutputs.delete(key);
   switch (record.eventType) {

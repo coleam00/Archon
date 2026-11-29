@@ -4,13 +4,23 @@ import { tierNameSchema } from './model-binding';
 import { nodeStateSchema } from './node-state';
 
 /**
- * One top-level node of a run, as a run list shows its progress. `provider`, `model`,
- * `tier` and `effort` are the binding the node's latest execution recorded when it
- * started, so a run that kept an older model configuration shows the one it runs on.
- * Each is absent when the node recorded none: a command, a wait or a child-run step runs
- * no model, and an agent step whose provider picks its own default records no `model`.
- * `model` is the requested model, not the id a provider reports back on completion.
- * `started_at` is when the node's first attempt started; `duration_ms` sums every
+ * The binding a node's latest execution recorded when it started, so a run that kept an
+ * older model configuration shows the one it runs on. Each field is absent when the node
+ * recorded none: a command, a wait or a child-run step runs no model, and an agent step
+ * whose provider picks its own default records no `model`. `model` is the requested
+ * model, not the id a provider reports back on completion.
+ */
+export const runStepBindingSchema = z.object({
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  tier: tierNameSchema.optional(),
+  effort: effortLevelSchema.optional(),
+});
+export type RunStepBinding = z.infer<typeof runStepBindingSchema>;
+
+/**
+ * One top-level node of a run, as a run list shows its progress, with its recorded
+ * binding. `started_at` is when the node's first attempt started; `duration_ms` sums every
  * attempt's recorded duration and is present only on a node that has ended, so a node
  * suspended at a gate has none.
  */
@@ -19,13 +29,9 @@ export const runStepSchema = z.object({
   state: nodeStateSchema,
   started_at: z.string().datetime({ offset: true }).optional(),
   duration_ms: z.number().optional(),
-  provider: z.string().optional(),
-  model: z.string().optional(),
-  tier: tierNameSchema.optional(),
-  effort: effortLevelSchema.optional(),
+  ...runStepBindingSchema.shape,
 });
 export type RunStep = z.infer<typeof runStepSchema>;
-export type RunStepBinding = Pick<RunStep, 'provider' | 'model' | 'tier' | 'effort'>;
 
 /** The longest `text` a run list carries of a run's last agent message. */
 export const RUN_PROGRESS_MESSAGE_LENGTH = 500;
