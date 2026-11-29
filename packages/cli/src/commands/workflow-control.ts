@@ -24,6 +24,7 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import { cliActor } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
+import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import {
   getLog,
   printJsonWriteError,
@@ -365,7 +366,7 @@ async function continueAnsweredRun(
     );
     throw new Error(
       `${failure.failurePrefix} failed to resume workflow '${result.workflowName}': ${err.message}\n` +
-        `The ${failure.recorded} was recorded. Run 'bun run cli workflow resume ${resolvedId}' to retry.`,
+        `The ${failure.recorded} was recorded. Run '${CLI_WORKFLOW_SURFACE.formatWorkflowCommand(`resume ${resolvedId}`)}' to retry.`,
       { cause: err }
     );
   }
