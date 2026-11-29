@@ -212,6 +212,71 @@ describe('attentionQueueSource and readCurrentFacts', () => {
     expect(restGet).toHaveBeenCalledWith({ owner: 'org', repo: 'app', pull_number: 108 });
   });
 
+  test('ignores a pr_url whose host is not the configured GitHub host', async () => {
+    const restGet = mock(async () => ({
+      data: {
+        head: { sha: 'sha-1' },
+        base: { sha: 'base-1', ref: 'dev' },
+        state: 'open',
+        merged: false,
+      },
+    }));
+    const createOctokit = mock(
+      () => ({ rest: { pulls: { get: restGet } }, graphql: mock(async () => ({})) }) as never
+    );
+    const store = makeFakeStore({
+      getItemAsk: async id =>
+        makeStoredAsk(id, {
+          pr_url: 'https://evil.example/org/app/pull/108',
+          pr_state: 'open',
+        }),
+    });
+    const readCurrentFacts = createCurrentFactsReader(store, {
+      env: { GH_TOKEN: 'gh_test_token' },
+      createOctokit,
+    });
+
+    const facts = await readCurrentFacts(makeAskItem());
+    expect(facts).toEqual({ pr_state: 'open' });
+    expect(createOctokit).toHaveBeenCalledWith({
+      auth: 'gh_test_token',
+      baseUrl: 'https://api.github.com',
+    });
+    expect(restGet).toHaveBeenCalledWith({ owner: 'acme', repo: 'web', pull_number: 42 });
+  });
+
+  test('reads a pr_url on the configured GitHub Enterprise host', async () => {
+    const restGet = mock(async () => ({
+      data: {
+        head: { sha: 'sha-1' },
+        base: { sha: 'base-1', ref: 'dev' },
+        state: 'open',
+        merged: false,
+      },
+    }));
+    const createOctokit = mock(
+      () => ({ rest: { pulls: { get: restGet } }, graphql: mock(async () => ({})) }) as never
+    );
+    const store = makeFakeStore({
+      getItemAsk: async id =>
+        makeStoredAsk(id, {
+          pr_url: 'https://github.example.com/org/app/pull/108',
+          pr_state: 'open',
+        }),
+    });
+    const readCurrentFacts = createCurrentFactsReader(store, {
+      env: { GITHUB_URL: 'https://github.example.com', GITHUB_TOKEN: 'gh_test_token' },
+      createOctokit,
+    });
+
+    const facts = await readCurrentFacts(makeAskItem());
+    expect(facts).toEqual({ pr_state: 'open' });
+    expect(createOctokit).toHaveBeenCalledWith({
+      auth: 'gh_test_token',
+      baseUrl: 'https://github.example.com/api/v3',
+    });
+  });
+
   test('returns null cleanly when no GitHub token or supported coordinates exist', async () => {
     const store = makeFakeStore();
     const withoutToken = createCurrentFactsReader(store, { env: {} });
@@ -287,5 +352,30 @@ describe('attentionQueueSource and readCurrentFacts', () => {
       git_branch: 'main',
       'git_ref:refs/heads/main': headSha,
     });
+  });
+
+  test('reports a detached HEAD as a changed branch fact', async () => {
+    const repoDir = roots(await mkdtemp(join(tmpdir(), 'archon-aq-git-detached-')));
+    await execFileAsync('git', ['init', '-b', 'main', repoDir]);
+    await execFileAsync('git', ['-C', repoDir, 'config', 'user.email', 'test@example.com']);
+    await execFileAsync('git', ['-C', repoDir, 'config', 'user.name', 'Test User']);
+    await writeFile(join(repoDir, 'README.md'), 'hello\n');
+    await execFileAsync('git', ['-C', repoDir, 'add', 'README.md']);
+    await execFileAsync('git', ['-C', repoDir, 'commit', '-m', 'init']);
+    await execFileAsync('git', ['-C', repoDir, 'checkout', '--detach', 'HEAD']);
+
+    const store = makeFakeStore({
+      getWorkflowRun: async () =>
+        ({
+          id: 'run-1',
+          codebase_id: null,
+          working_path: repoDir,
+          metadata: {},
+        }) as unknown as WorkflowRun,
+      getItemAsk: async id => makeStoredAsk(id, { git_branch: 'main' }),
+    });
+
+    const facts = await createCurrentFactsReader(store, { env: {} })(makeAskItem());
+    expect(facts).toEqual({ git_branch: null });
   });
 });

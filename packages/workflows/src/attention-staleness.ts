@@ -280,7 +280,15 @@ export function createStalenessContext(source: AttentionQueueSource): StalenessC
     ]);
     const degraded = factResult.degraded || activity.degraded;
     if (degraded) anyDegraded = true;
+    // A degraded fact read says nothing about the facts it could not compare: keep the
+    // fact reasons the item already carried instead of dropping them beside new activity.
+    const priorFactReasons = factResult.degraded
+      ? ((options?.previousStale ?? item.stale)?.reasons ?? []).filter(reason =>
+          reason.startsWith('fact_changed:')
+        )
+      : [];
     const reasons = [
+      ...priorFactReasons,
       ...factResult.reasons,
       ...(activity.stale ? ['item_activity_since_pause'] : []),
     ];

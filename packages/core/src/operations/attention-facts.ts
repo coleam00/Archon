@@ -82,10 +82,18 @@ function apiBaseUrlForWebOrigin(origin: string, hostname: string): string {
   return `${origin}/api/v3`;
 }
 
-function parsePrUrl(raw: unknown): PrCoordinates | null {
+/** A PR URL is read only when its host is the operator's configured GitHub host. */
+function isTrustedHost(hostname: string, trustedHost: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host === trustedHost) return true;
+  return trustedHost === 'github.com' && (host === 'www.github.com' || host === 'api.github.com');
+}
+
+function parsePrUrl(raw: unknown, trustedHost: string): PrCoordinates | null {
   if (typeof raw !== 'string') return null;
   try {
     const url = new URL(raw);
+    if (!isTrustedHost(url.hostname, trustedHost)) return null;
     const match = /^\/([^/]+)\/([^/]+)\/pull\/([1-9][0-9]*)(?:\/|$)/.exec(url.pathname);
     if (!match) return null;
     const [, owner, repo, prText] = match;
@@ -102,7 +110,8 @@ function parsePrUrl(raw: unknown): PrCoordinates | null {
 
 function parseRepoSlug(
   raw: unknown,
-  defaultApiBaseUrl: string
+  defaultApiBaseUrl: string,
+  trustedHost: string
 ): { owner: string; repo: string; apiBaseUrl: string } | null {
   if (typeof raw !== 'string' || raw.trim() === '') return null;
   const trimmed = raw.trim();
@@ -111,6 +120,7 @@ function parseRepoSlug(
   if (trimmed.includes('://')) {
     try {
       const url = new URL(trimmed);
+      if (!isTrustedHost(url.hostname, trustedHost)) return null;
       const parts = url.pathname
         .replace(/^\/+|\/+$/g, '')
         .replace(/\.git$/i, '')
@@ -128,6 +138,7 @@ function parseRepoSlug(
   const scp = /^(?:[^@/]+@)?([^:/]+):([^/]+)\/([^/]+?)(?:\.git)?$/.exec(trimmed);
   if (!scp) return null;
   const [, host, owner, repo] = scp;
+  if (!isTrustedHost(host, trustedHost)) return null;
   return {
     owner,
     repo,
@@ -173,8 +184,12 @@ function getMergeCached(
   );
 }
 
-function prCoordsFromFacts(facts: AttentionFacts, defaultApiBaseUrl: string): PrCoordinates | null {
-  const fromUrl = parsePrUrl(facts.pr_url);
+function prCoordsFromFacts(
+  facts: AttentionFacts,
+  defaultApiBaseUrl: string,
+  trustedHost: string
+): PrCoordinates | null {
+  const fromUrl = parsePrUrl(facts.pr_url, trustedHost);
   if (fromUrl) return fromUrl;
   const prNumber = parsePositiveInt(facts.pr_number);
   if (prNumber === null) return null;
@@ -186,7 +201,7 @@ function prCoordsFromFacts(facts: AttentionFacts, defaultApiBaseUrl: string): Pr
       apiBaseUrl: defaultApiBaseUrl,
     };
   }
-  const slug = parseRepoSlug(facts.repo ?? facts.repository, defaultApiBaseUrl);
+  const slug = parseRepoSlug(facts.repo ?? facts.repository, defaultApiBaseUrl, trustedHost);
   return slug ? { ...slug, number: prNumber } : null;
 }
 
@@ -197,11 +212,11 @@ function prNumberFromRunInputs(run: WorkflowRun | null): number | null {
   return parsePositiveInt(record.pr_number ?? record.pr ?? record.pull_request);
 }
 
-function prUrlFromRunInputs(run: WorkflowRun | null): PrCoordinates | null {
+function prUrlFromRunInputs(run: WorkflowRun | null, trustedHost: string): PrCoordinates | null {
   const inputs = run?.metadata.inputs;
   if (typeof inputs !== 'object' || inputs === null || Array.isArray(inputs)) return null;
   const record = inputs as Record<string, unknown>;
-  return parsePrUrl(record.pr_url ?? record.url);
+  return parsePrUrl(record.pr_url ?? record.url, trustedHost);
 }
 
 async function resolvePrCoordinates(
@@ -209,17 +224,18 @@ async function resolvePrCoordinates(
   ask: StoredItemAsk,
   store: FactsStore,
   passCache: Map<string, Promise<unknown>>,
-  defaultApiBaseUrl: string
+  defaultApiBaseUrl: string,
+  trustedHost: string
 ): Promise<PrCoordinates | null> {
-  const direct = prCoordsFromFacts(ask.ask.facts ?? {}, defaultApiBaseUrl);
+  const direct = prCoordsFromFacts(ask.ask.facts ?? {}, defaultApiBaseUrl, trustedHost);
   if (direct) return direct;
 
   const merge = await getMergeCached(store, passCache, item.item?.id);
-  const fromMerge = merge && !('type' in merge) ? parsePrUrl(merge.change) : null;
+  const fromMerge = merge && !('type' in merge) ? parsePrUrl(merge.change, trustedHost) : null;
   if (fromMerge) return fromMerge;
 
   const run = await getRunCached(store, passCache, ask.runId);
-  const fromRunUrl = prUrlFromRunInputs(run);
+  const fromRunUrl = prUrlFromRunInputs(run, trustedHost);
   if (fromRunUrl) return fromRunUrl;
 
   const prNumber =
@@ -234,8 +250,8 @@ async function resolvePrCoordinates(
     item.project?.codebaseId ?? run?.codebase_id
   );
   const slug =
-    parseRepoSlug(codebase?.repository_url, defaultApiBaseUrl) ??
-    parseRepoSlug(item.project?.key, defaultApiBaseUrl);
+    parseRepoSlug(codebase?.repository_url, defaultApiBaseUrl, trustedHost) ??
+    parseRepoSlug(item.project?.key, defaultApiBaseUrl, trustedHost);
   return slug ? { ...slug, number: prNumber } : null;
 }
 
@@ -442,6 +458,17 @@ async function readLocalGitFacts(
       deps.currentBranch(repoPath)
     );
     if (branch !== null) result.git_branch = branch;
+    else {
+      // `currentBranch` also returns null when the read fails. A detached HEAD still
+      // resolves HEAD, so report the missing branch rather than an unchanged fact.
+      const detached = await cached(passCache, `git-detached:${repoPath}`, () =>
+        deps.revParse(repoPath, 'HEAD').then(
+          () => true,
+          () => false
+        )
+      );
+      if (detached) result.git_branch = null;
+    }
   }
   return Object.keys(result).length > 0 ? result : null;
 }
@@ -487,8 +514,16 @@ export function createCurrentFactsReader(
     const keys = Object.keys(pauseFacts);
     if (keys.length === 0) return null;
 
-    const defaultApiBaseUrl = resolveGitHubHost(deps.env).apiBaseUrl;
-    const prCoords = await resolvePrCoordinates(item, ask, store, passCache, defaultApiBaseUrl);
+    const githubHost = resolveGitHubHost(deps.env);
+    const defaultApiBaseUrl = githubHost.apiBaseUrl;
+    const prCoords = await resolvePrCoordinates(
+      item,
+      ask,
+      store,
+      passCache,
+      defaultApiBaseUrl,
+      githubHost.host
+    );
     const prFacts = prCoords ? await readGitHubPrFacts(keys, prCoords, passCache, deps) : null;
 
     let gitFacts: AttentionFacts | null = null;

@@ -208,6 +208,37 @@ describe('attention-staleness degraded read handling', () => {
     });
   });
 
+  test('keeps prior fact reasons when the current-facts read degrades beside new activity', async () => {
+    const source: AttentionQueueSource = {
+      ...makeBaseSource({
+        getItemAsk: async () => makeStoredAsk({ pr_head_sha: 'old-head-sha' }),
+        getItemRuns: async () => ({
+          item: { id: 'item-1', key: 'issue-1', projectKey: '_cwd/alpha' },
+          runs: [
+            {
+              id: 'run-newer',
+              status: 'completed',
+              completed_at: new Date('2026-11-28T03:00:00.000Z'),
+            } as unknown as WorkflowRun,
+          ],
+          descendantIds: [],
+        }),
+      }),
+      readCurrentFacts: async () => {
+        throw new Error('503 Service Unavailable');
+      },
+    };
+    const ctx = createStalenessContext(source);
+    const res = await ctx.annotateDetailed(makeAskItem(), {
+      previousStale: { reasons: ['fact_changed:pr_head_sha'] },
+    });
+    expect(res.degraded).toBe(true);
+    expect(res.item.stale).toEqual({
+      reasons: ['fact_changed:pr_head_sha', 'item_activity_since_pause'],
+      detectedAt: '2026-11-28T03:00:00.000Z',
+    });
+  });
+
   test('does not mark FileStoreUnsupportedError as degraded and strips stale when reads succeed cleanly', async () => {
     const source: AttentionQueueSource = {
       ...makeBaseSource({
