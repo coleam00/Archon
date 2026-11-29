@@ -753,6 +753,39 @@ describe('reading an item', () => {
     ).toBeNull();
   });
 
+  test('a run that records its own item reads it, and an itemless child reads the nearest ancestor', async () => {
+    const own: WorkflowItem = { id: 'own-item', projectKey: item.projectKey, key: 'issue-8' };
+    const rootWithItem = run('root-with-item', { item_id: 'root-item' });
+    const parentWithItem = run('parent-with-item', {
+      parent_run_id: rootWithItem.id,
+      item_id: 'parent-item',
+    });
+    const childWithItem = run('child-with-item', {
+      parent_run_id: parentWithItem.id,
+      item_id: own.id,
+    });
+    const itemless = run('itemless', { parent_run_id: parentWithItem.id, item_id: null });
+    const ancestry = new Map(
+      [rootWithItem, parentWithItem, childWithItem, itemless].map(row => [row.id, row])
+    );
+    const read: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        getWorkflowRun: async id => ancestry.get(id) ?? null,
+        getItemRuns: async (projectKey, key) =>
+          projectKey === own.projectKey && key === own.key
+            ? { item: own, runs: [], descendantIds: [] }
+            : null,
+        getItem: async id => (id === own.id ? own : null),
+      },
+    };
+    // Its own item wins over its root's.
+    expect((await readItemOfRun(read, childWithItem.id))?.item).toEqual(own);
+    // Without one, the walk stops at the nearest ancestor that records one, not the root.
+    expect(await readRunItemId(read.store, itemless)).toBe('parent-item');
+  });
+
   test('an explicit item read rejects an unreadable ancestor', async () => {
     const unreadable = new Error('Unreadable ancestor');
     await expect(

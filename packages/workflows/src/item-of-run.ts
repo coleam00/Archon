@@ -9,22 +9,23 @@ export class WorkflowRunAncestryCycleError extends Error {
 }
 
 /**
- * The item a run belongs to through its root, or null when its ancestry or root item is
- * unavailable. Cyclic ancestry rejects the read. A `workflow:` child carries no direct item id.
+ * The item a run belongs to: its own `item_id` when it records one, else the nearest
+ * ancestor that does. Null when its ancestry or the nearest recorded item is unavailable.
+ * Cyclic ancestry rejects the read. A `workflow:` child records none, so it reads its root's.
  */
 export async function readRunItemId(
   store: Pick<IWorkflowStore, 'getWorkflowRun'>,
   runOrId: WorkflowRun | string
 ): Promise<string | null> {
-  let root = typeof runOrId === 'string' ? await store.getWorkflowRun(runOrId) : runOrId;
-  if (root === null) return null;
-  const seen = new Set<string>([root.id]);
-  while (root.parent_run_id !== null) {
-    if (seen.has(root.parent_run_id)) throw new WorkflowRunAncestryCycleError(root.parent_run_id);
-    seen.add(root.parent_run_id);
-    const parent = await store.getWorkflowRun(root.parent_run_id);
+  let run = typeof runOrId === 'string' ? await store.getWorkflowRun(runOrId) : runOrId;
+  if (run === null) return null;
+  const seen = new Set<string>([run.id]);
+  while (run.item_id === null && run.parent_run_id !== null) {
+    if (seen.has(run.parent_run_id)) throw new WorkflowRunAncestryCycleError(run.parent_run_id);
+    seen.add(run.parent_run_id);
+    const parent = await store.getWorkflowRun(run.parent_run_id);
     if (parent === null) return null;
-    root = parent;
+    run = parent;
   }
-  return root.item_id;
+  return run.item_id;
 }
