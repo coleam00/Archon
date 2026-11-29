@@ -2127,13 +2127,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Server error */
+        /** @description Server error, carrying partial progress if earlier items completed */
         500: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | components['schemas']['Error']
+              | components['schemas']['AnswerAttentionBatchPartialError'];
           };
         };
       };
@@ -7170,8 +7172,9 @@ export interface components {
         /** @enum {string} */
         type: 'degraded';
         /** @enum {string} */
-        reason: 'run_unreadable';
+        reason: 'run_unreadable' | 'end_unreadable';
         runId?: string;
+        endId?: string;
       }[];
     };
     DashboardWorkflowRun: {
@@ -8634,7 +8637,7 @@ export interface components {
           reading: {
             [key: string]: string | number | boolean | unknown;
           };
-          startCommand: string;
+          startCommand: string | null;
         }
       | {
           /** @enum {string} */
@@ -8674,8 +8677,9 @@ export interface components {
         /** @enum {string} */
         type: 'degraded';
         /** @enum {string} */
-        reason: 'run_unreadable';
+        reason: 'run_unreadable' | 'end_unreadable';
         runId?: string;
+        endId?: string;
       }[];
     };
     AttentionQueueCounts:
@@ -8755,6 +8759,33 @@ export interface components {
         /** @enum {string} */
         reason: 'unchanged' | 'none' | 'moved';
       }[];
+    };
+    AnswerAttentionBatchPartialError: {
+      error: string;
+      partial: {
+        answered: {
+          ref: string;
+          /** @enum {string} */
+          kind: 'ask_answered' | 'answered';
+          runId?: string;
+          settled?: boolean;
+          /** @enum {boolean} */
+          nothingStarted?: true;
+          cancelled?: boolean;
+          continues?: boolean;
+        }[];
+        refused: {
+          ref: string;
+          reason: string;
+          expected?: number;
+          actual?: number;
+        }[];
+        skipped: {
+          ref: string;
+          /** @enum {string} */
+          reason: 'unchanged' | 'none' | 'moved';
+        }[];
+      };
     };
     AnswerAttentionBatchBody: {
       project?: string;
@@ -9321,7 +9352,7 @@ export interface components {
             reading: {
               [key: string]: string | number | boolean | unknown;
             };
-            startCommand: string;
+            startCommand: string | null;
           }
         | {
             /** @enum {string} */
@@ -10058,7 +10089,7 @@ export interface components {
             reading: {
               [key: string]: string | number | boolean | unknown;
             };
-            startCommand: string;
+            startCommand: string | null;
           }
         | {
             /** @enum {string} */
@@ -10365,8 +10396,9 @@ export interface components {
             /** @enum {string} */
             type: 'degraded';
             /** @enum {string} */
-            reason: 'run_unreadable';
+            reason: 'run_unreadable' | 'end_unreadable';
             runId?: string;
+            endId?: string;
           }
         | {
             /** @enum {string} */
@@ -11147,7 +11179,7 @@ export interface components {
               reading: {
                 [key: string]: string | number | boolean | unknown;
               };
-              startCommand: string;
+              startCommand: string | null;
             }
           | {
               /** @enum {string} */
@@ -11454,8 +11486,9 @@ export interface components {
               /** @enum {string} */
               type: 'degraded';
               /** @enum {string} */
-              reason: 'run_unreadable';
+              reason: 'run_unreadable' | 'end_unreadable';
               runId?: string;
+              endId?: string;
             }
           | {
               /** @enum {string} */
@@ -12157,7 +12190,7 @@ export interface components {
                 reading: {
                   [key: string]: string | number | boolean | unknown;
                 };
-                startCommand: string;
+                startCommand: string | null;
               }
             | {
                 /** @enum {string} */
@@ -12394,7 +12427,7 @@ export interface components {
           /** @enum {string} */
           type: 'degraded';
           /** @enum {string} */
-          reason: 'run_unreadable';
+          reason: 'run_unreadable' | 'end_unreadable';
           cursor: string;
         }
       | {

@@ -5,7 +5,7 @@ import { EMPTY_DERIVED_ATTENTION_FACTS } from '@archon/workflows/derived-attenti
 import { workflowStoreDouble } from '@archon/workflows/test-utils';
 import { attentionQueueSource } from './attention-queue';
 import { answerAttentionItem } from './attention-items';
-import { answerAttentionClass } from './attention-batch';
+import { answerAttentionClass, AttentionBatchPartialError } from './attention-batch';
 import { overturnAttentionAnswer, readAttentionOverturnStats } from './attention-overturn';
 import type { RunActor } from './run-authorization';
 import type { GateAnswerOrigin } from './workflow-operations';
@@ -57,6 +57,7 @@ function makeRun(id: string, status: WorkflowRun['status'], waitOccurrence?: str
 function makeFixture() {
   const runs = new Map<string, WorkflowRun>([
     ['run-paused', makeRun('run-paused', 'paused', 'occ-1')],
+    ['run-paused-2', makeRun('run-paused-2', 'paused', 'occ-2')],
     ['run-asking', makeRun('run-asking', 'completed')],
   ]);
   const asks = new Map<string, StoredItemAsk>([
@@ -78,8 +79,6 @@ function makeFixture() {
           ],
           recommendation: { option: 'accept', why: 'Low risk' },
           artifacts: [],
-          labels: { stage: 'triage', risk: 'low' },
-          revision: 2,
         },
         closed: null,
       },
@@ -198,6 +197,11 @@ function makeFixture() {
         startedAt: '2026-11-25T00:05:00.000Z',
         data: { occurrence: 'occ-1', labels: { stage: 'triage', risk: 'low' } },
       },
+      {
+        runId: 'run-paused-2',
+        startedAt: '2026-11-25T00:05:00.000Z',
+        data: { occurrence: 'occ-2', labels: { stage: 'triage', risk: 'low' } },
+      },
     ],
     listAnsweredItemAsks: async () =>
       [...asks.values()].filter(ask => ask.closed?.as === 'answered'),
@@ -221,6 +225,13 @@ function makeFixture() {
         .map(e => ({
           runId: e.workflow_run_id,
           at: '2026-11-25T02:00:00.000Z',
+          data: e.data ?? {},
+        })),
+      attentionLabeled: events
+        .filter(e => e.event_type === 'attention_labeled')
+        .map(e => ({
+          runId: e.workflow_run_id,
+          at: '2026-11-25T00:30:00.000Z',
           data: e.data ?? {},
         })),
     }),
@@ -291,7 +302,7 @@ describe('attention revision checks, batch answer, and overturns', () => {
       await answerAttentionItem(deps, 'ask:ask-1', { recommended: true }, manager, 'cli', {
         expectedRevision: 99,
       })
-    ).toEqual({ kind: 'stale_revision', expected: 99, actual: 2 });
+    ).toEqual({ kind: 'stale_revision', expected: 99, actual: 1 });
 
     expect(
       await answerAttentionItem(deps, 'run-paused:occ-1', { recommended: true }, manager, 'cli', {
@@ -322,14 +333,14 @@ describe('attention revision checks, batch answer, and overturns', () => {
         scope: { kind: 'all' },
         labels: { stage: 'triage' },
         answer: { recommended: true },
-        revisions: { 'ask:ask-1': 999, 'run-paused:occ-1': 3 },
+        revisions: { 'run-paused:occ-1': 3, 'run-paused-2:occ-2': 999 },
       },
       manager,
       'cli'
     );
     expect(conflict.matched).toBe(2);
     expect(conflict.refused).toEqual([
-      { ref: 'ask:ask-1', reason: 'stale_revision', expected: 999, actual: 2 },
+      { ref: 'run-paused-2:occ-2', reason: 'stale_revision', expected: 999, actual: 3 },
     ]);
     expect(conflict.answered.map(a => a.ref)).toEqual(['run-paused:occ-1']);
 
@@ -343,9 +354,13 @@ describe('attention revision checks, batch answer, and overturns', () => {
       manager,
       'cli'
     );
-    expect(remaining.answered).toEqual([
-      { ref: 'ask:ask-1', kind: 'ask_answered', settled: false },
-    ]);
+    expect(remaining.answered.map(a => a.ref)).toEqual(['run-paused-2:occ-2']);
+
+    expect(
+      await answerAttentionItem(deps, 'ask:ask-1', { recommended: true }, manager, 'cli', {
+        expectedRevision: 1,
+      })
+    ).toMatchObject({ kind: 'ask_answered' });
 
     const overturnDeps = { store, operations };
     const overturned = await overturnAttentionAnswer(
@@ -377,14 +392,165 @@ describe('attention revision checks, batch answer, and overturns', () => {
       scope: { kind: 'all' },
       labels: { stage: 'triage' },
     });
-    expect(stats.totals).toEqual({ answered: 2, overturned: 1, overturnRate: 0.5 });
-    expect(stats.byAnswerer).toEqual([
+    expect(stats.totals).toEqual({ answered: 2, overturned: 0, overturnRate: 0 });
+    const allStats = await readAttentionOverturnStats(store, { scope: { kind: 'all' } });
+    expect(allStats.totals).toEqual({ answered: 3, overturned: 1, overturnRate: 1 / 3 });
+    expect(allStats.byAnswerer).toEqual([
       {
         answerer: { declared: 'attention-manager' },
-        answered: 2,
+        answered: 3,
         overturned: 1,
-        overturnRate: 0.5,
+        overturnRate: 1 / 3,
       },
     ]);
+  });
+
+  test('reconstructs post-pause attention_labeled changes for wait overturns and statistics', async () => {
+    const { store, queue, operations, events } = makeFixture();
+    events.push(
+      {
+        workflow_run_id: 'run-paused',
+        event_type: 'wait_started',
+        data: { occurrence: 'occ-1', labels: { class: 'auto', stale: 'yes' } },
+      },
+      {
+        workflow_run_id: 'run-paused',
+        event_type: 'attention_labeled',
+        data: {
+          occurrence: 'occ-1',
+          set: { class: 'manual' },
+          unset: ['stale'],
+          revision: 4,
+        },
+      }
+    );
+    const deps = { queue, operations };
+    const manager: RunActor = { kind: 'operator', declared: 'attention-manager' };
+    const operator: RunActor = { kind: 'operator', declared: 'alice' };
+
+    await answerAttentionItem(deps, 'run-paused:occ-1', { recommended: true }, manager, 'cli');
+    const overturned = await overturnAttentionAnswer(
+      { store, operations },
+      { ref: 'run-paused:occ-1', reason: 'should be manual' },
+      operator,
+      'cli'
+    );
+    expect(overturned).toMatchObject({
+      kind: 'overturned',
+      data: { labels: { class: 'manual' } },
+    });
+
+    const manualStats = await readAttentionOverturnStats(store, {
+      scope: { kind: 'all' },
+      labels: { class: 'manual' },
+    });
+    expect(manualStats.totals).toEqual({ answered: 1, overturned: 1, overturnRate: 1 });
+    const autoStats = await readAttentionOverturnStats(store, {
+      scope: { kind: 'all' },
+      labels: { class: 'auto' },
+    });
+    expect(autoStats.totals).toEqual({ answered: 0, overturned: 0, overturnRate: 0 });
+  });
+
+  test('falls back to snapshot revision when revisions map omits a ref and surfaces partial results on unexpected error', async () => {
+    const { store, queue, operations } = makeFixture();
+    const calls: string[] = [];
+    const origGetWorkflowRun = store.getWorkflowRun.bind(store);
+    const deps = {
+      queue: {
+        ...queue,
+        store: {
+          ...queue.store,
+          getWorkflowRun: async (id: string) => {
+            const run = await origGetWorkflowRun(id);
+            if (id === 'run-paused-2' && run !== null) {
+              return {
+                ...run,
+                metadata: {
+                  ...(run.metadata as Record<string, unknown>),
+                  wait: {
+                    ...((run.metadata as { wait: Record<string, unknown> }).wait ?? {}),
+                    revision: 4,
+                  },
+                },
+              };
+            }
+            return run;
+          },
+        },
+      },
+      operations,
+    };
+    const manager: RunActor = { kind: 'operator', declared: 'attention-manager' };
+
+    const conflict = await answerAttentionClass(
+      deps,
+      {
+        scope: { kind: 'all' },
+        labels: { stage: 'triage' },
+        answer: { recommended: true },
+        revisions: { 'run-paused:occ-1': 3 },
+      },
+      manager,
+      'cli'
+    );
+    expect(conflict.answered.map(a => a.ref)).toEqual(['run-paused:occ-1']);
+    expect(conflict.refused).toEqual([
+      { ref: 'run-paused-2:occ-2', reason: 'stale_revision', expected: 3, actual: 4 },
+    ]);
+
+    const fresh = makeFixture();
+    const partialDeps = {
+      queue: fresh.queue,
+      operations: {
+        ...fresh.operations,
+        answerWorkflow: async (
+          runId: string,
+          answer: unknown,
+          actor: RunActor,
+          origin: GateAnswerOrigin
+        ) => {
+          const gate = origin.expectedGate;
+          const occ = gate !== undefined && typeof gate !== 'string' ? gate.pauseId : 'occ-1';
+          calls.push(`${runId}:${occ}`);
+          if (runId === 'run-paused') {
+            throw new Error('storage down mid-batch');
+          }
+          return fresh.operations.answerWorkflow(runId, answer, actor, origin);
+        },
+      },
+    };
+
+    let caught: unknown;
+    try {
+      await answerAttentionClass(
+        partialDeps,
+        {
+          scope: { kind: 'all' },
+          labels: { stage: 'triage' },
+          answer: { recommended: true },
+        },
+        manager,
+        'cli'
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(calls).toEqual(['run-paused-2:occ-2', 'run-paused:occ-1']);
+    expect(caught).toBeInstanceOf(AttentionBatchPartialError);
+    expect((caught as AttentionBatchPartialError).partial).toEqual({
+      answered: [
+        {
+          ref: 'run-paused-2:occ-2',
+          kind: 'answered',
+          runId: 'run-paused-2',
+          cancelled: false,
+          continues: true,
+        },
+      ],
+      refused: [],
+      skipped: [],
+    });
   });
 });

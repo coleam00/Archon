@@ -7,6 +7,7 @@
 import { z } from 'zod';
 import { nextMemberItemRef, staleReadyItemRef } from './attention-item-refs';
 import type { NextMemberReadyQueueItem, ProjectRef, StaleReadyQueueItem } from './attention-queue';
+import type { AttentionRead, IdentifiedAttentionDegraded } from './schemas/attention-degraded';
 import type { StoredItemWait } from './schemas/item-wait';
 import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import { stateProjectKeySchema } from './state-document-store';
@@ -27,7 +28,7 @@ export const nextMemberReadyFields = {
   parentItem: workflowItemSchema.optional(),
   waitedOn: z.array(nextMemberWaitedOnSchema),
   reading: z.record(z.string(), nextMemberReadingValueSchema),
-  startCommand: z.string().min(1),
+  startCommand: z.string().min(1).nullable(),
 };
 
 export const staleReadyFields = {
@@ -74,28 +75,43 @@ export interface DerivedAttentionMerge {
   mergedAt: string;
 }
 
+export interface DerivedAttentionLinkedBinding {
+  projectKey: string;
+  sourceWorkflow: string;
+  outcome: string;
+  linkKind: 'part_of' | 'depends_on';
+  holder: 'from' | 'to';
+  targetWorkflow: string;
+}
+
 export interface DerivedAttentionFacts {
   links: readonly DerivedAttentionLink[];
   merges: readonly DerivedAttentionMerge[];
   holdingEndItemIds: readonly string[];
+  unreadableEndItemIds?: readonly string[];
+  degraded?: readonly IdentifiedAttentionDegraded[];
   priorityItemIds: readonly string[];
   stepRuns: readonly DerivedAttentionRun[];
   queuedOrHeldItemIds: readonly string[];
   openAskItemIds: readonly string[];
   openWaits: readonly StoredItemWait[];
   projects: Readonly<Record<string, DerivedAttentionProject>>;
+  linkedBindings?: readonly DerivedAttentionLinkedBinding[];
 }
 
 export const EMPTY_DERIVED_ATTENTION_FACTS: DerivedAttentionFacts = {
   links: [],
   merges: [],
   holdingEndItemIds: [],
+  unreadableEndItemIds: [],
+  degraded: [],
   priorityItemIds: [],
   stepRuns: [],
   queuedOrHeldItemIds: [],
   openAskItemIds: [],
   openWaits: [],
   projects: {},
+  linkedBindings: [],
 };
 
 /**
@@ -145,6 +161,7 @@ function latestIso(timestamps: readonly (string | null | undefined)[]): string |
 interface IndexedFacts {
   mergedIds: Set<string>;
   holdingEndIds: Set<string>;
+  unreadableEndIds: Set<string>;
   priorityIds: Set<string>;
   queuedOrHeldIds: Set<string>;
   openAskIds: Set<string>;
@@ -187,6 +204,7 @@ function indexFacts(facts: DerivedAttentionFacts): IndexedFacts {
   return {
     mergedIds: new Set(facts.merges.map(m => m.item.id)),
     holdingEndIds: new Set(facts.holdingEndItemIds),
+    unreadableEndIds: new Set(facts.unreadableEndItemIds ?? []),
     priorityIds: new Set(facts.priorityItemIds),
     queuedOrHeldIds: new Set(facts.queuedOrHeldItemIds),
     openAskIds: new Set(facts.openAskItemIds),
@@ -235,7 +253,13 @@ function itemWaitsForNextMember(
 }
 
 function collectNextMemberInputs(item: WorkflowItem, idx: IndexedFacts): NextMemberInputs | null {
-  if (idx.mergedIds.has(item.id) || idx.holdingEndIds.has(item.id)) return null;
+  if (
+    idx.mergedIds.has(item.id) ||
+    idx.holdingEndIds.has(item.id) ||
+    idx.unreadableEndIds.has(item.id)
+  ) {
+    return null;
+  }
   if (hasLiveOrPendingWork(item.id, idx) || (idx.runsByItem.get(item.id)?.length ?? 0) > 0) {
     return null;
   }
@@ -251,8 +275,56 @@ function collectNextMemberInputs(item: WorkflowItem, idx: IndexedFacts): NextMem
   const relevantWaits = itemWaitsForNextMember(item.id, parentItem, idx);
   if (depEntries.some(dep => dep.status === 'open') && relevantWaits.length === 0) return null;
   const siblings = parentItem ? (idx.partOfByTo.get(parentItem.id) ?? []) : [];
-  const landedSiblings = siblings.filter(link => closeStatus(link.from.id, idx) !== 'open');
+  const landedSiblings = siblings.filter(link => closeStatus(link.from.id, idx) === 'merged');
   return { partOf, parentItem, depEntries, relevantWaits, siblings, landedSiblings };
+}
+
+/** The target workflow one binding makes ready, or null when its member has not completed. */
+function bindingTarget(
+  binding: DerivedAttentionLinkedBinding,
+  item: WorkflowItem,
+  facts: DerivedAttentionFacts,
+  idx: IndexedFacts
+): string | null {
+  if (binding.projectKey !== item.projectKey) return null;
+  for (const link of facts.links) {
+    if (link.kind !== binding.linkKind) continue;
+    const holderId = binding.holder === 'from' ? link.from.id : link.to.id;
+    if (holderId !== item.id) continue;
+    const memberId = binding.holder === 'from' ? link.to.id : link.from.id;
+    const completed = (idx.runsByItem.get(memberId) ?? []).some(
+      run =>
+        run.status === 'completed' &&
+        run.workflowName === binding.sourceWorkflow &&
+        run.completedOutcome === binding.outcome
+    );
+    if (completed) return binding.targetWorkflow;
+  }
+  return null;
+}
+
+/** The target workflows a completed linked run on this item makes ready to start. */
+function targetWorkflowCandidates(
+  item: WorkflowItem,
+  facts: DerivedAttentionFacts,
+  idx: IndexedFacts
+): Set<string> {
+  const candidates = new Set<string>();
+  for (const binding of facts.linkedBindings ?? []) {
+    const target = bindingTarget(binding, item, facts, idx);
+    if (target !== null) candidates.add(target);
+  }
+  return candidates;
+}
+
+function resolveNextMemberWorkflow(
+  item: WorkflowItem,
+  facts: DerivedAttentionFacts,
+  idx: IndexedFacts
+): string | null {
+  const candidates = targetWorkflowCandidates(item, facts, idx);
+  if (candidates.size === 0) return null;
+  return candidates.size === 1 ? ([...candidates][0] ?? null) : null;
 }
 
 function buildNextMemberReady(
@@ -281,13 +353,21 @@ function buildNextMemberReady(
     overdueWaitCount: relevantWaits.filter(wait => Date.parse(wait.deadlineAt) <= nowMs).length,
   };
   const projectInfo = facts.projects[item.projectKey];
+  const project = buildProjectRef(item.projectKey, projectInfo);
+  const priority = idx.priorityIds.has(item.id);
   const cwdFlag = projectInfo ? ` --cwd ${shellWord(projectInfo.defaultCwd)}` : '';
-  const startCommand = `archon workflow run <workflow> --item ${shellWord(item.key)}${cwdFlag}`;
+  const workflow = resolveNextMemberWorkflow(item, facts, idx);
+  const startCommand =
+    workflow === null
+      ? null
+      : `archon workflow run ${shellWord(workflow)} --item ${shellWord(item.key)}${cwdFlag}`;
   const revision = derivedRevision(
     JSON.stringify({
       kind: 'next_member_ready',
-      itemId: item.id,
-      parentId: parentItem?.id ?? null,
+      item,
+      parentItem: parentItem ?? null,
+      project,
+      priority,
       waitedOn,
       reading,
       startCommand,
@@ -296,9 +376,9 @@ function buildNextMemberReady(
   return {
     kind: 'next_member_ready',
     ref: nextMemberItemRef(item.id),
-    project: buildProjectRef(item.projectKey, projectInfo),
+    project,
     item,
-    priority: idx.priorityIds.has(item.id),
+    priority,
     revision,
     labels: {},
     pausedAt: latestIso([
@@ -318,7 +398,13 @@ function buildStaleReady(
   facts: DerivedAttentionFacts,
   idx: IndexedFacts
 ): StaleReadyQueueItem | null {
-  if (idx.mergedIds.has(item.id) || idx.holdingEndIds.has(item.id)) return null;
+  if (
+    idx.mergedIds.has(item.id) ||
+    idx.holdingEndIds.has(item.id) ||
+    idx.unreadableEndIds.has(item.id)
+  ) {
+    return null;
+  }
   if (hasLiveOrPendingWork(item.id, idx)) return null;
   const lastRun = idx.runsByItem.get(item.id)?.at(-1);
   if (
@@ -351,15 +437,24 @@ function buildStaleReady(
     completedAt: lastRun.completedAt,
   };
   const projectInfo = facts.projects[item.projectKey];
+  const project = buildProjectRef(item.projectKey, projectInfo);
+  const priority = idx.priorityIds.has(item.id);
   const revision = derivedRevision(
-    JSON.stringify({ kind: 'stale_ready', itemId: item.id, lastRun: runSummary, mergedSiblings })
+    JSON.stringify({
+      kind: 'stale_ready',
+      item,
+      project,
+      priority,
+      lastRun: runSummary,
+      mergedSiblings,
+    })
   );
   return {
     kind: 'stale_ready',
     ref: staleReadyItemRef(item.id),
-    project: buildProjectRef(item.projectKey, projectInfo),
+    project,
     item,
-    priority: idx.priorityIds.has(item.id),
+    priority,
     revision,
     labels: {},
     pausedAt: latestIso(mergedSiblings.map(sibling => sibling.mergedAt)) ?? lastRun.completedAt,
@@ -406,7 +501,8 @@ export interface DerivedAttentionItemStore {
 export async function derivedAttentionItems(
   store: DerivedAttentionItemStore,
   now: Date = new Date()
-): Promise<Array<NextMemberReadyQueueItem | StaleReadyQueueItem>> {
+): Promise<Array<AttentionRead<NextMemberReadyQueueItem | StaleReadyQueueItem>>> {
   if (store.listDerivedAttentionFacts === undefined) return [];
-  return deriveAttentionItems(await store.listDerivedAttentionFacts(), now);
+  const facts = await store.listDerivedAttentionFacts();
+  return [...(facts.degraded ?? []), ...deriveAttentionItems(facts, now)];
 }

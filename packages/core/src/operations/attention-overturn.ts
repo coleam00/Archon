@@ -9,6 +9,7 @@ import {
   answerOverturnedDataSchema,
   collectAnsweredRecords,
   computeAttentionOverturnRates,
+  foldWaitLabelsAtAnswer,
   overturnTargetKey,
   type AnswerOverturnedData,
   type AttentionOverturnStats,
@@ -17,7 +18,6 @@ import {
 import { runProject, type CodebaseCache } from '@archon/workflows/attention-queue';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
-import { attentionLabelsSchema } from '@archon/workflows/schemas/wait-node';
 import {
   attentionAnswererSchema,
   pausedAttentionWait,
@@ -81,11 +81,6 @@ function parseAnswerer(value: unknown): AttentionAnswerer | null {
   return parsed.success ? parsed.data : null;
 }
 
-function parseLabels(value: unknown): Record<string, string> {
-  const parsed = attentionLabelsSchema.safeParse(value);
-  return parsed.success ? parsed.data : {};
-}
-
 async function overturnAsk(
   deps: OverturnAttentionDeps,
   ref: string,
@@ -112,7 +107,7 @@ async function overturnAsk(
     targetRunId: ask.runId,
     askId: ask.id,
     originalAnswerer: ask.closed.act.by,
-    labels: ask.ask.labels ?? {},
+    labels: {},
     overturnedBy: act.by,
     via: act.via,
     ...(act.fromRun === null ? {} : { fromRun: act.fromRun }),
@@ -147,6 +142,7 @@ function resolveWaitOverturnContext(
   events: readonly {
     event_type: string;
     step_name?: string | null;
+    created_at?: string;
     data: Record<string, unknown>;
   }[],
   occurrence: string
@@ -154,9 +150,10 @@ function resolveWaitOverturnContext(
   const waitStarted = events.find(
     event => event.event_type === 'wait_started' && event.data.occurrence === occurrence
   );
-  const waitAnswered = events.find(
+  const waitAnsweredIndex = events.findIndex(
     event => event.event_type === 'wait_answered' && event.data.occurrence === occurrence
   );
+  const waitAnswered = waitAnsweredIndex >= 0 ? events[waitAnsweredIndex] : undefined;
   const pausedWait = pausedAttentionWait(run);
   const rowMatches = pausedWait?.pauseId === occurrence;
   const rowAnswered = rowMatches && pausedWait.answer !== undefined;
@@ -165,12 +162,23 @@ function resolveWaitOverturnContext(
       ? { kind: 'not_answered', state: 'open' }
       : { kind: 'not_found' };
   }
+  const eventsBeforeAnswer = waitAnsweredIndex >= 0 ? events.slice(0, waitAnsweredIndex) : events;
+  const labeledEvents = eventsBeforeAnswer
+    .filter(
+      event => event.event_type === 'attention_labeled' && event.data.occurrence === occurrence
+    )
+    .map(event => ({ at: event.created_at, data: event.data }));
   return {
     kind: 'answered',
     originalAnswerer: waitAnswered
       ? parseAnswerer(waitAnswered.data.by)
       : (pausedWait?.answeredBy ?? null),
-    labels: waitStarted ? parseLabels(waitStarted.data.labels) : (pausedWait?.labels ?? {}),
+    labels: foldWaitLabelsAtAnswer({
+      waitStartData: waitStarted?.data,
+      labeledEvents,
+      answeredAt: waitAnswered?.created_at,
+      fallbackLabels: pausedWait?.labels,
+    }),
     ...(waitAnswered?.step_name ? { stepName: waitAnswered.step_name } : {}),
   };
 }
@@ -190,7 +198,7 @@ async function overturnWait(
 
   const eventMap = await deps.store.listEventsForRuns(
     [runId],
-    ['wait_started', 'wait_answered', ANSWER_OVERTURNED_EVENT_TYPE]
+    ['wait_started', 'attention_labeled', 'wait_answered', ANSWER_OVERTURNED_EVENT_TYPE]
   );
   const ctx = resolveWaitOverturnContext(run, eventMap.get(runId) ?? [], occurrence);
   if (ctx.kind !== 'answered') return ctx;
@@ -275,6 +283,7 @@ export async function readAttentionOverturnStats(
   const answered = collectAnsweredRecords({
     waitStarts,
     waitAnswered: outcomes.waitAnswered,
+    attentionLabeled: outcomes.attentionLabeled,
     answeredAsks,
     askAnswered: outcomes.askAnswered,
     projectOfRun: runId => {

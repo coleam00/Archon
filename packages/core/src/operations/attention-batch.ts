@@ -38,7 +38,7 @@ export interface BatchAnsweredEntry {
   kind: 'ask_answered' | 'answered';
   runId?: string;
   settled?: boolean;
-  nothingStarted?: boolean;
+  nothingStarted?: true;
   cancelled?: boolean;
   continues?: boolean;
 }
@@ -60,6 +60,25 @@ export interface AttentionBatchResult {
   answered: BatchAnsweredEntry[];
   refused: BatchRefusedEntry[];
   skipped: BatchSkippedEntry[];
+}
+
+export type AttentionBatchPartialResult = Pick<
+  AttentionBatchResult,
+  'answered' | 'refused' | 'skipped'
+>;
+
+/**
+ * Thrown when an unexpected non-refusal error interrupts `answerAttentionClass` after
+ * earlier items in the batch already answered, skipped, or refused.
+ */
+export class AttentionBatchPartialError extends Error {
+  readonly partial: AttentionBatchPartialResult;
+
+  constructor(cause: unknown, partial: AttentionBatchPartialResult) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = 'AttentionBatchPartialError';
+    this.partial = partial;
+  }
 }
 
 function recordOutcome(
@@ -136,16 +155,11 @@ export async function answerAttentionClass(
     skipped: [],
   };
   for (const item of selected) {
-    const expectedRevision = request.revisions ? request.revisions[item.ref] : item.revision;
+    const expectedRevision = request.revisions?.[item.ref] ?? item.revision;
     try {
-      const outcome = await answerAttentionItem(
-        deps,
-        item.ref,
-        request.answer,
-        actor,
-        via,
-        expectedRevision === undefined ? undefined : { expectedRevision }
-      );
+      const outcome = await answerAttentionItem(deps, item.ref, request.answer, actor, via, {
+        expectedRevision,
+      });
       recordOutcome(item, outcome, result);
     } catch (error) {
       if (
@@ -154,6 +168,16 @@ export async function answerAttentionClass(
         error instanceof StaleGateAnswerError
       ) {
         result.refused.push({ ref: item.ref, reason: error.message });
+      } else if (
+        result.answered.length > 0 ||
+        result.refused.length > 0 ||
+        result.skipped.length > 0
+      ) {
+        throw new AttentionBatchPartialError(error, {
+          answered: result.answered,
+          refused: result.refused,
+          skipped: result.skipped,
+        });
       } else {
         throw error;
       }

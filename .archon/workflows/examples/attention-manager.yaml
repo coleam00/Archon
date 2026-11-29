@@ -3,7 +3,7 @@ description: >-
   Reference opt-in attention manager workflow. Reads a project's own attention
   policy file, inspects the current attention queue and overturn-rate history via
   the public Archon CLI, and answers only the label classes the project explicitly
-  opted into using `archon workflow answer --label ... --as attention-manager`.
+  opted into, one item at a time by the ref and revision it read.
 inputs:
   policy_path:
     required: true
@@ -53,13 +53,23 @@ nodes:
       3. Only choose `action: "act"` when one or more open `attention` items match an
          explicitly opted-in `k=v` label class in the policy and satisfy any overturn
          or confidence constraint stated in that policy.
-      4. When acting, set `label_filter` (e.g. `stage=triage`), `use_recommended: true`
-         (or `choose_id`), and a brief `summary`.
+      4. When acting, copy into `selected` the exact `ref` and `revision` of each chosen
+         item from the queue JSON, and set `use_recommended: true` (or `choose_id`), an
+         optional `text`, and a brief `summary`. Never invent a ref or revision: the
+         answer refuses a revision that moved since this read.
     output_format:
       type: object
       properties:
         action: { type: string, enum: [act, skip] }
-        label_filter: { type: string }
+        selected:
+          type: array
+          items:
+            type: object
+            properties:
+              ref: { type: string }
+              revision: { type: integer, minimum: 1 }
+            required: [ref, revision]
+            additionalProperties: false
         use_recommended: { type: boolean }
         choose_id: { type: string }
         text: { type: string }
@@ -72,24 +82,40 @@ nodes:
     when: "$decide.output.action == 'act'"
     bash: |
       set -euo pipefail
-      ARGS=(workflow answer --label "$decide.output.label_filter" --as attention-manager --json)
+      SELECTED=$decide.output.selected
+      TEXT=$decide.output.text
+      CHOOSE=$decide.output.choose_id
+      USE_RECOMMENDED=$decide.output.use_recommended
+      SUMMARY=$decide.output.summary
+      if [ -z "$SELECTED" ]; then
+        echo "No selected refs to answer." >&2
+        exit 0
+      fi
       if [ -n "${INPUTS_PROJECT:-}" ]; then
-        ARGS+=(--project "$INPUTS_PROJECT")
+        PROJECT_ARGS=(--project "$INPUTS_PROJECT")
+      else
+        PROJECT_ARGS=()
       fi
-      if [ "$decide.output.use_recommended" = "true" ]; then
-        ARGS+=(--recommended)
-      elif [ -n "${decide.output.choose_id:-}" ]; then
-        ARGS+=(--choose "$decide.output.choose_id")
-      fi
-      if [ -n "${decide.output.text:-}" ]; then
-        ARGS+=(--text "$decide.output.text")
-      fi
-      archon "${ARGS[@]}"
-      archon workflow notice "Attention manager acted: $decide.output.summary" --label kind=attention_manager
+      printf '%s' "$SELECTED" | jq -c '.[]' | while IFS= read -r item; do
+        ref=$(printf '%s' "$item" | jq -r '.ref')
+        revision=$(printf '%s' "$item" | jq -r '.revision')
+        ARGS=(workflow answer --ref "$ref" --revision "$revision" --as attention-manager --json)
+        if [ "$USE_RECOMMENDED" = "true" ]; then
+          ARGS+=(--recommended)
+        elif [ -n "$CHOOSE" ]; then
+          ARGS+=(--choose "$CHOOSE")
+        fi
+        if [ -n "$TEXT" ]; then
+          ARGS+=(--text "$TEXT")
+        fi
+        archon "${ARGS[@]}" ${PROJECT_ARGS[@]+"${PROJECT_ARGS[@]}"}
+      done
+      archon workflow notice "Attention manager acted: $SUMMARY" --label kind=attention_manager
 
   - id: note-skip
     depends_on: [decide]
     when: "$decide.output.action == 'skip'"
     bash: |
       set -euo pipefail
-      archon workflow notice "Attention manager skipped: $decide.output.summary" --label kind=attention_manager
+      SUMMARY=$decide.output.summary
+      archon workflow notice "Attention manager skipped: $SUMMARY" --label kind=attention_manager

@@ -1089,6 +1089,43 @@ describe('runFixtures', () => {
     expect(report.passed).toBe(1);
   });
 
+  it('matches fixture.workflow strictly for workflow-name targets while keeping directory targets broad', async () => {
+    const cwd = makeTempProject();
+    const sharedDir = join(cwd, '.archon', 'workflows', 'examples');
+    mkdirSync(join(sharedDir, 'fixtures'), { recursive: true });
+    writeFileSync(join(sharedDir, 'wf-a.yaml'), stubWorkflowYaml('wf-a'));
+    writeFileSync(join(sharedDir, 'wf-b.yaml'), stubWorkflowYaml('wf-b'));
+    writeFileSync(
+      join(sharedDir, 'fixtures', 'only-a.stubs.yaml'),
+      'fixture:\n  workflow: wf-a\n  expect: completed\nnode-a: done\n'
+    );
+    writeFileSync(
+      join(sharedDir, 'fixtures', 'only-b.stubs.yaml'),
+      'fixture:\n  workflow: wf-b\n  expect: completed\nnode-a: done\n'
+    );
+    writeFileSync(
+      join(sharedDir, 'fixtures', 'both.stubs.yaml'),
+      'fixture:\n  expect: completed\nnode-a: done\n'
+    );
+    const workflows = workflowsOnDisk(cwd, ['wf-a', 'wf-b'], 'examples');
+
+    const byWorkflow = await runFixtures({ workflows, cwd, target: 'wf-a' });
+    expect(byWorkflow.results.map(r => `${r.fixture}:${r.workflow}`)).toEqual([
+      'examples/fixtures/both.stubs.yaml:wf-a',
+      'examples/fixtures/only-a.stubs.yaml:wf-a',
+    ]);
+    expect(byWorkflow.passed).toBe(2);
+
+    const byDir = await runFixtures({ workflows, cwd, target: 'examples' });
+    expect(byDir.results.map(r => `${r.fixture}:${r.workflow}`)).toEqual([
+      'examples/fixtures/both.stubs.yaml:wf-a',
+      'examples/fixtures/both.stubs.yaml:wf-b',
+      'examples/fixtures/only-a.stubs.yaml:wf-a',
+      'examples/fixtures/only-b.stubs.yaml:wf-b',
+    ]);
+    expect(byDir.passed).toBe(4);
+  });
+
   it('filters by pack name when the target is not a workflow name', async () => {
     const { cwd } = writeTempProject({ body: passingBody });
     const report = await runFixtures({

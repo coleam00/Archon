@@ -2904,7 +2904,7 @@ declare module 'archon:script' {
         readonly status: string;
       }>;
       readonly reading: Readonly<Record<string, string | number | boolean | null>>;
-      readonly startCommand: string;
+      readonly startCommand: string | null;
     } | {
       readonly kind: 'stale_ready';
       readonly ref: string;
@@ -3145,8 +3145,9 @@ declare module 'archon:script' {
     }>;
     readonly degraded: ReadonlyArray<{
       readonly type: 'degraded';
-      readonly reason: 'run_unreadable';
+      readonly reason: 'run_unreadable' | 'end_unreadable';
       readonly runId?: string;
+      readonly endId?: string;
     } | {
       readonly type: 'degraded';
       readonly reason: 'ruling_unreadable';
@@ -3769,7 +3770,7 @@ declare module 'archon:script' {
           readonly status: string;
         }>;
         readonly reading: Readonly<Record<string, string | number | boolean | null>>;
-        readonly startCommand: string;
+        readonly startCommand: string | null;
       } | {
         readonly kind: 'stale_ready';
         readonly ref: string;
@@ -4010,8 +4011,9 @@ declare module 'archon:script' {
       }>;
       readonly degraded: ReadonlyArray<{
         readonly type: 'degraded';
-        readonly reason: 'run_unreadable';
+        readonly reason: 'run_unreadable' | 'end_unreadable';
         readonly runId?: string;
+        readonly endId?: string;
       } | {
         readonly type: 'degraded';
         readonly reason: 'ruling_unreadable';

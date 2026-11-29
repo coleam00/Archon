@@ -18,7 +18,10 @@ import {
   withdrawAttentionItem,
   type AttentionItemAnswerResult,
 } from '@archon/core/operations/attention-items';
-import { answerAttentionClass } from '@archon/core/operations/attention-batch';
+import {
+  answerAttentionClass,
+  AttentionBatchPartialError,
+} from '@archon/core/operations/attention-batch';
 import {
   overturnAttentionAnswer,
   readAttentionOverturnStats,
@@ -56,8 +59,10 @@ import {
   openApiRouteRegistrar,
 } from './api-route-kit';
 import { toApiDashboardWorkflowRun } from './api-serializers';
+import { errorSchema } from './schemas/common.schemas';
 import {
   answerAttentionBatchBodySchema,
+  answerAttentionBatchPartialErrorSchema,
   answerAttentionBatchResponseSchema,
   answerAttentionItemBodySchema,
   attentionItemActionResponseSchema,
@@ -168,7 +173,14 @@ const answerAttentionBatchRoute = createRoute({
       description: 'Batch results with matched, answered, refused, and skipped refs',
     },
     400: jsonError('Bad request: invalid project or answer payload'),
-    500: jsonError('Server error'),
+    500: {
+      content: {
+        'application/json': {
+          schema: z.union([errorSchema, answerAttentionBatchPartialErrorSchema]),
+        },
+      },
+      description: 'Server error, carrying partial progress if earlier items completed',
+    },
   },
 });
 
@@ -538,6 +550,9 @@ export function registerRunAttentionRoutes(
     try {
       let scope: AttentionQueueScope;
       try {
+        if (body.project !== undefined && body.all === true) {
+          return apiError(c, 400, 'Use project or all, not both');
+        }
         scope =
           body.project === undefined
             ? { kind: 'all' }
@@ -560,6 +575,12 @@ export function registerRunAttentionRoutes(
       return c.json(result, 200);
     } catch (error) {
       getLog().error({ err: error }, 'api.attention_answer_batch_failed');
+      if (error instanceof AttentionBatchPartialError) {
+        return c.json(
+          { error: 'Failed to batch answer attention items', partial: error.partial },
+          500
+        );
+      }
       return apiError(c, 500, 'Failed to batch answer attention items');
     }
   });

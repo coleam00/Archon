@@ -73,8 +73,10 @@ import {
   createRunEndedStarts,
   getTriggersPath,
   launchProjectKey,
+  readStartFiles,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import type { DerivedAttentionLinkedBinding } from '@archon/workflows/derived-attention-items';
 import {
   createAsksCheckout,
   createAsksSettledPreflight,
@@ -292,6 +294,66 @@ function onBindingDeps(
   };
 }
 
+/** One configured `on.runEnded.linked` binding, or null when it names no usable target. */
+async function configuredLinkedBinding(
+  entry: unknown
+): Promise<DerivedAttentionLinkedBinding | null> {
+  if (typeof entry !== 'object' || entry === null || !('binding' in entry)) return null;
+  const binding = (entry as { binding?: unknown }).binding;
+  if (typeof binding !== 'object' || binding === null || !('runEnded' in binding)) return null;
+  const trigger = binding as {
+    runEnded: { linked?: unknown; workflowName: string; outcome: string };
+    launch: { cwd: string; workflowName: string };
+    file: string;
+  };
+  const { runEnded } = trigger;
+  const linked = runEnded.linked as
+    | { kind: 'part_of' | 'depends_on' | 'duplicate_of'; holder: 'from' | 'to' }
+    | undefined;
+  if (linked === undefined) return null;
+  if (linked.kind !== 'part_of' && linked.kind !== 'depends_on') return null;
+  let projectKey: string | null = null;
+  try {
+    projectKey = await launchProjectKeyOf(trigger.launch.cwd);
+  } catch (err) {
+    getLog().warn(
+      { err: err as Error, file: trigger.file },
+      'derived_attention.trigger_project_unresolved'
+    );
+    return null;
+  }
+  if (projectKey === null) return null;
+  return {
+    projectKey,
+    sourceWorkflow: runEnded.workflowName,
+    outcome: runEnded.outcome,
+    linkKind: linked.kind,
+    holder: linked.holder,
+    targetWorkflow: trigger.launch.workflowName,
+  };
+}
+
+/** Read configured `on.runEnded.linked` trigger bindings so derived ready items resolve workflows cleanly. */
+async function readConfiguredLinkedBindings(): Promise<DerivedAttentionLinkedBinding[]> {
+  try {
+    const startFiles = await readStartFiles(getTriggersPath());
+    for (const err of startFiles.unread) {
+      getLog().warn({ err }, 'derived_attention.trigger_file_unreadable');
+    }
+    const bindings: DerivedAttentionLinkedBinding[] = [];
+    for (const entries of startFiles.byStart.values()) {
+      for (const entry of entries) {
+        const binding = await configuredLinkedBinding(entry);
+        if (binding !== null) bindings.push(binding);
+      }
+    }
+    return bindings;
+  } catch (err) {
+    getLog().warn({ err: err as Error }, 'derived_attention.triggers_unreadable');
+    return [];
+  }
+}
+
 export function createWorkflowStore(): IWorkflowStore {
   // A wake binding's carried inputs are checked against the waiting run's own definitions.
   const wakes = createWakeMapping({ loadConfig: loadMergedConfig, providers: providerRegistry });
@@ -369,7 +431,8 @@ export function createWorkflowStore(): IWorkflowStore {
       itemAsksDb.withdrawItemAsk(input, await asksSettledStarts(input.askId)),
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
-    listDerivedAttentionFacts,
+    listDerivedAttentionFacts: () =>
+      listDerivedAttentionFacts({ readLinkedBindings: readConfiguredLinkedBindings }),
     listStoppedItemRuns,
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,

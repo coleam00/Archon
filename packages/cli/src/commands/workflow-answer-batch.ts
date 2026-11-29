@@ -2,7 +2,11 @@
  * Batch answer an attention class by label (`archon workflow answer --label k=v ...`) and
  * overturn a recorded answer (`archon workflow answer --overturn <ref>`).
  */
-import { answerAttentionClass } from '@archon/core/operations/attention-batch';
+import {
+  answerAttentionClass,
+  AttentionBatchPartialError,
+  type AttentionBatchPartialResult,
+} from '@archon/core/operations/attention-batch';
 import {
   overturnAttentionAnswer,
   type OverturnAttentionResult,
@@ -51,7 +55,8 @@ export function batchAnswerInput(
   if (
     positionals[2] !== undefined ||
     values.occurrence !== undefined ||
-    (recommended && choose.length > 0)
+    (recommended && choose.length > 0) ||
+    (values.project !== undefined && values.all === true)
   ) {
     return undefined;
   }
@@ -87,6 +92,31 @@ export function overturnAnswerInput(
     reason: values.text as string | undefined,
     as: values.as as string | undefined,
   };
+}
+
+function printPartialBatchFailure(message: string, partial: AttentionBatchPartialResult): void {
+  console.error(`Error: ${message}`);
+  console.error(
+    `Partial progress before failure: ${String(partial.answered.length)} answered, ${String(partial.skipped.length)} skipped, ${String(partial.refused.length)} refused.`
+  );
+  for (const entry of partial.answered) console.error(`  answered ${entry.ref}`);
+  for (const entry of partial.skipped) console.error(`  skipped ${entry.ref} (${entry.reason})`);
+  for (const entry of partial.refused) console.error(`  refused ${entry.ref}: ${entry.reason}`);
+}
+
+async function reportBatchFailure(error: unknown, json: boolean | undefined): Promise<1> {
+  const message = (error as Error).message;
+  if (error instanceof AttentionBatchPartialError) {
+    if (json) {
+      await writeJsonLine({ ok: false, error: 'error', message, partial: error.partial });
+    } else {
+      printPartialBatchFailure(message, error.partial);
+    }
+    return 1;
+  }
+  if (json) await writeJsonLine({ ok: false, error: 'error', message });
+  else console.error(`Error: ${message}`);
+  return 1;
 }
 
 export async function workflowAnswerBatchCommand(
@@ -141,10 +171,7 @@ export async function workflowAnswerBatchCommand(
     }
     return ok ? 0 : 1;
   } catch (error) {
-    const message = (error as Error).message;
-    if (json) await writeJsonLine({ ok: false, error: 'error', message });
-    else console.error(`Error: ${message}`);
-    return 1;
+    return reportBatchFailure(error, json);
   }
 }
 

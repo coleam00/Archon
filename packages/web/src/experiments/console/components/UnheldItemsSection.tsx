@@ -107,10 +107,15 @@ function unheldDetails(item: UnheldAttentionItem): ReactElement {
       );
     case 'unreadable_start':
       return (
-        <p className="mt-2 text-sm text-text-primary">
-          Queued start on {item.start.resource} ({item.start.hostId}) is unreadable (
-          {String(item.start.behind)} behind)
-        </p>
+        <div className="mt-2 flex flex-col gap-1 text-sm text-text-primary">
+          <p>
+            Queued start on {item.start.resource} ({item.start.hostId}) is unreadable (
+            {String(item.start.behind)} behind)
+          </p>
+          <p className="font-mono text-console-11 text-text-secondary">
+            archon trigger withdraw {item.start.requestId}
+          </p>
+        </div>
       );
   }
 }

@@ -57,6 +57,15 @@ export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
 }
 
 /** `workflow answer --ref <ref>` or `--withdraw <ref>`: an item named by its queue ref. */
+type ParsedRevision = number | undefined | 'invalid';
+
+function parseRevision(raw: string | undefined): ParsedRevision {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/u.test(raw)) return 'invalid';
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : 'invalid';
+}
+
 async function runWorkflowAnswerByRef(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, commands } = route;
   const ref = values.ref as string | undefined;
@@ -65,15 +74,33 @@ async function runWorkflowAnswerByRef(route: WorkflowRoute): Promise<number> {
   const recommended = values.recommended === true;
   const text = values.text as string | undefined;
   const as = values.as as string | undefined;
+  const revision = parseRevision(values.revision as string | undefined);
   const extra = positionals[2] !== undefined || values.occurrence !== undefined;
+  if (
+    withdraw !== undefined &&
+    ref === undefined &&
+    choose.length === 0 &&
+    !recommended &&
+    !extra &&
+    revision === undefined
+  ) {
+    if (text !== undefined) return await fail(json, commands.WORKFLOW_ANSWER_REF_USAGE);
+    return await commands.workflowAnswerRefCommand(route.host, { withdraw, as }, json);
+  }
   const request =
-    withdraw !== undefined && ref === undefined && choose.length === 0 && !recommended && !extra
-      ? text === undefined
-        ? { withdraw, as }
-        : undefined
-      : ref !== undefined && withdraw === undefined && !extra && !(recommended && choose.length > 0)
-        ? { ref, selection: recommended ? { recommended: true as const } : { choose }, text, as }
-        : undefined;
+    ref !== undefined &&
+    withdraw === undefined &&
+    !extra &&
+    revision !== 'invalid' &&
+    !(recommended && choose.length > 0)
+      ? {
+          ref,
+          selection: recommended ? { recommended: true as const } : { choose },
+          ...(revision === undefined ? {} : { expectedRevision: revision }),
+          text,
+          as,
+        }
+      : undefined;
   if (request === undefined) return await fail(json, commands.WORKFLOW_ANSWER_REF_USAGE);
   return await commands.workflowAnswerRefCommand(route.host, request, json);
 }

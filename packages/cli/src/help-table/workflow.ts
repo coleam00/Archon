@@ -280,6 +280,10 @@ export const workflowHelp: HelpGroup = {
           description: 'Withdraw an ask a completed run left; it closes unanswered',
         },
         {
+          spec: '--revision <n>',
+          description: 'With --ref: the revision the caller read; refuse when the item moved since',
+        },
+        {
           spec: '--label <k=v>',
           description: 'Batch answer every open attention item matching these labels; repeatable',
         },

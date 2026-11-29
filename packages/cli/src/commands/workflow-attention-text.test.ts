@@ -523,4 +523,10 @@ test('derived unheld items (next_member_ready and stale_ready) render their fact
   expect(staleText).toContain('stale ready');
   expect(staleText).toContain('last run: build (run-99)');
   expect(staleText).toContain('merged since then: issue-11 (2026-11-25T00:00:00.000Z)');
+
+  const unresolvedNext: Extract<AttentionQueueItem, { kind: 'next_member_ready' }> = {
+    ...nextMember,
+    startCommand: null,
+  };
+  expect(attentionItemLines(unresolvedNext, 'full').join('\n')).not.toContain('start:');
 });

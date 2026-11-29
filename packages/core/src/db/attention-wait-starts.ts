@@ -54,12 +54,13 @@ export async function listWorkflowNoticeRows(): Promise<WorkflowNoticeRow[]> {
   return listEventRows('workflow_notice');
 }
 
-/** Recorded `wait_answered`, `ask_answered`, and `answer_overturned` rows across runs. */
+/** Recorded `wait_answered`, `ask_answered`, `answer_overturned`, and `attention_labeled` rows. */
 export async function listAttentionOutcomeEvents(): Promise<AttentionOutcomeEvents> {
-  const [waitAnswered, askAnswered, overturned] = await Promise.all([
+  const [waitAnswered, askAnswered, overturned, attentionLabeled] = await Promise.all([
     listEventRows('wait_answered'),
     listEventRows('ask_answered'),
     listEventRows('answer_overturned'),
+    listEventRows('attention_labeled'),
   ]);
-  return { waitAnswered, askAnswered, overturned };
+  return { waitAnswered, askAnswered, overturned, attentionLabeled };
 }

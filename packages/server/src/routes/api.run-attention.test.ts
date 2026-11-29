@@ -882,6 +882,71 @@ describe("answers to a paused run's attention wait by ref over HTTP", () => {
     }
   });
 
+  test('POST /api/attention/answer-batch rejects project combined with all: true', async () => {
+    const response = await makeApp().app.request('/api/attention/answer-batch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        project: 'widgets',
+        all: true,
+        labels: { stage: 'triage' },
+        recommended: true,
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Use project or all, not both' });
+  });
+
+  test('POST /api/attention/answer-batch surfaces partial results on 500 mid-batch failure', async () => {
+    const run1 = pausedAt({
+      revision: 2,
+      labels: { stage: 'triage' },
+      recommendation: { option: 'merge', why: 'Ready' },
+    });
+    const run2: WorkflowRun = {
+      ...pausedAt({
+        revision: 2,
+        labels: { stage: 'triage' },
+        recommendation: { option: 'merge', why: 'Ready' },
+      }),
+      id: 'run-zzz-2',
+    };
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [
+      makeDashboardWorkflowRun(run1),
+      makeDashboardWorkflowRun(run2),
+    ]);
+    mockGetWorkflowRun.mockImplementation(async id =>
+      id === run1.id ? run1 : id === run2.id ? run2 : null
+    );
+    let calls = 0;
+    mockAnswerAttentionWait.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 2) throw new Error('db failure mid-batch');
+      return { answered: true };
+    });
+    try {
+      const response = await makeApp().app.request('/api/attention/answer-batch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          labels: { stage: 'triage' },
+          recommended: true,
+          as: 'attention-manager',
+        }),
+      });
+      expect(response.status).toBe(500);
+      const body = (await response.json()) as {
+        error: string;
+        partial?: { answered: Array<{ ref: string }> };
+      };
+      expect(body.error).toBe('Failed to batch answer attention items');
+      expect(body.partial?.answered.map(item => item.ref)).toEqual([`${run1.id}:pause-1`]);
+    } finally {
+      mockGetWorkflowRun.mockReset();
+      mockAnswerAttentionWait.mockReset();
+    }
+  });
+
   test('POST /api/attention/overturn and GET /api/runs/attention/overturns record and aggregate overturns', async () => {
     const closedAsk: StoredItemAsk = {
       id: 'ask-overturn-1',
@@ -896,8 +961,6 @@ describe("answers to a paused run's attention wait by ref over HTTP", () => {
         options: [{ id: 'ship', does: 'Ships it', cost: 'None' }],
         recommendation: null,
         artifacts: [],
-        labels: { stage: 'triage' },
-        revision: 1,
       },
       closed: {
         as: 'answered',
@@ -941,7 +1004,7 @@ describe("answers to a paused run's attention wait by ref over HTTP", () => {
               targetRunId: MOCK_RUNNING_RUN.id,
               askId: closedAsk.id,
               originalAnswerer: { declared: 'attention-manager' },
-              labels: { stage: 'triage' },
+              labels: {},
               overturnedBy: { declared: 'operator' },
             },
           },
@@ -949,9 +1012,7 @@ describe("answers to a paused run's attention wait by ref over HTTP", () => {
       }));
       mockGetWorkflowRunsByIds.mockImplementationOnce(async () => [MOCK_RUNNING_RUN]);
 
-      const statsRes = await makeApp().app.request(
-        '/api/runs/attention/overturns?label=stage=triage'
-      );
+      const statsRes = await makeApp().app.request('/api/runs/attention/overturns');
       expect(statsRes.status).toBe(200);
       const stats = (await statsRes.json()) as {
         totals: { answered: number; overturned: number; overturnRate: number };

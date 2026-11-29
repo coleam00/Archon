@@ -11,6 +11,7 @@
 import {
   isAttentionDegraded,
   splitAttentionRead,
+  unreadableRunIds,
   type AttentionRead,
 } from './schemas/attention-degraded';
 import { z } from 'zod';
@@ -677,7 +678,7 @@ async function ownerLostItems(
   const lost = await observeLostOwners(source.ownerLost, top);
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<RunAttentionQueueItem>[] = degraded.filter(
-    run => !reported.has(run.runId)
+    report => report.reason === 'run_unreadable' && !reported.has(report.runId)
   );
   for (const [index, run] of top.entries()) {
     const item = await ownerLostItem(source, run, lost[index], codebases);
@@ -747,7 +748,7 @@ export async function listAttentionQueue(
     source,
     runs ?? (await source.store.listAttentionQueueRows())
   );
-  const reported = new Set(splitAttentionRead(held).degraded.map(report => report.runId));
+  const reported = unreadableRunIds(splitAttentionRead(held).degraded);
   return [
     ...held,
     ...(await ownerLostItems(source, reported)),

@@ -509,64 +509,92 @@ export async function runFixtures(options: RunFixturesOptions): Promise<FixtureR
   });
 }
 
+async function fixtureDeclaredWorkflow(path: string): Promise<string | undefined | 'unreadable'> {
+  try {
+    return parseFixtureFile(await Bun.file(path).text(), path).declaration.workflow;
+  } catch {
+    return 'unreadable';
+  }
+}
+
+async function fixtureSelection(
+  fixture: DiscoveredFixture,
+  targetName: string,
+  targetReal: string,
+  targetIsLoadedWorkflow: boolean
+): Promise<{ fixture: DiscoveredFixture; targetWorkflow?: string } | undefined> {
+  const dirOrPathMatch =
+    fixture.dirs.includes(targetName) || isPathInside(targetReal, fixture.path, { lexical: true });
+  if (dirOrPathMatch) return { fixture };
+  if (!targetIsLoadedWorkflow || !fixture.workflowNames.includes(targetName)) return undefined;
+  const declared = await fixtureDeclaredWorkflow(fixture.path);
+  if (declared === 'unreadable' || declared === targetName || declared === undefined) {
+    return { fixture, targetWorkflow: targetName };
+  }
+  return undefined;
+}
+
 async function selectFixtures(
   all: DiscoveredFixture[],
   byName: ReadonlyMap<string, WorkflowWithSource>,
   options: RunFixturesOptions
-): Promise<DiscoveredFixture[]> {
-  let selected = all;
-  if (options.target !== undefined) {
-    const targetName = options.target;
-    // A target resolves when it names a discovered workflow, a directory above a
-    // fixtures dir (pack name or workflow folder), or a path containing fixtures.
-    const targetFromInvocation = resolve(options.targetCwd ?? options.cwd, targetName);
-    const targetDir =
-      isCallerRelativePathTarget(targetName) && (await exists(targetFromInvocation))
-        ? targetFromInvocation
-        : resolve(options.cwd, targetName);
-    // Discovery reports fixture paths as real paths, so canonicalize the target
-    // before the containment check; a nonexistent target can never contain a
-    // fixture, so keeping its resolved spelling there is safe.
-    const targetReal = await realpath(targetDir).catch(() => targetDir);
-    // Name matching is gated on catalog membership: a workflow file can sit on disk with
-    // a `fixtures/` dir beside it and still never load. Without the gate its name would
-    // select fixtures the run cannot check, turning an unresolved target into a per-fixture
-    // "no discovered workflow matches" failure instead of the documented exit-1 error. The
-    // suggestion list below applies the same gate.
-    const targetIsLoadedWorkflow = byName.has(targetName);
-    selected = all.filter(
-      fixture =>
-        (targetIsLoadedWorkflow && fixture.workflowNames.includes(targetName)) ||
-        fixture.dirs.includes(targetName) ||
-        isPathInside(targetReal, fixture.path, { lexical: true })
+): Promise<{ fixture: DiscoveredFixture; targetWorkflow?: string }[]> {
+  if (options.target === undefined) return all.map(fixture => ({ fixture }));
+  const targetName = options.target;
+  // A target resolves when it names a discovered workflow, a directory above a
+  // fixtures dir (pack name or workflow folder), or a path containing fixtures.
+  const targetFromInvocation = resolve(options.targetCwd ?? options.cwd, targetName);
+  const targetDir =
+    isCallerRelativePathTarget(targetName) && (await exists(targetFromInvocation))
+      ? targetFromInvocation
+      : resolve(options.cwd, targetName);
+  // Discovery reports fixture paths as real paths, so canonicalize the target
+  // before the containment check; a nonexistent target can never contain a
+  // fixture, so keeping its resolved spelling there is safe.
+  const targetReal = await realpath(targetDir).catch(() => targetDir);
+  // Name matching is gated on catalog membership: a workflow file can sit on disk with
+  // a `fixtures/` dir beside it and still never load. Without the gate its name would
+  // select fixtures the run cannot check, turning an unresolved target into a per-fixture
+  // "no discovered workflow matches" failure instead of the documented exit-1 error. The
+  // suggestion list below applies the same gate.
+  const targetIsLoadedWorkflow = byName.has(targetName);
+  const selected: { fixture: DiscoveredFixture; targetWorkflow?: string }[] = [];
+  for (const fixture of all) {
+    const selection = await fixtureSelection(
+      fixture,
+      targetName,
+      targetReal,
+      targetIsLoadedWorkflow
     );
-    if (selected.length === 0) {
-      // Suggest only workflows a discovered fixture actually targets AND that the catalog
-      // loaded; the full catalog would point the user at workflows that cannot satisfy the
-      // command, and a fixture beside an unloadable workflow would too.
-      const names = [...new Set(all.flatMap(f => f.workflowNames))]
-        .filter(name => byName.has(name))
-        .sort()
-        .join(', ');
-      const hint =
-        names.length > 0
-          ? ` Name a workflow with fixtures (${names}), a workflow folder or pack name ` +
-            'containing them, or a path to such a directory.'
-          : all.length === 0
-            ? ' No workflow in any discovery scope declares fixtures.'
-            : ' Discovered fixtures target no workflow in the discovery catalog.';
-      throw new Error(`No fixtures found for '${targetName}'.${hint}`);
-    }
+    if (selection !== undefined) selected.push(selection);
+  }
+  if (selected.length === 0) {
+    // Suggest only workflows a discovered fixture actually targets AND that the catalog
+    // loaded; the full catalog would point the user at workflows that cannot satisfy the
+    // command, and a fixture beside an unloadable workflow would too.
+    const names = [...new Set(all.flatMap(f => f.workflowNames))]
+      .filter(name => byName.has(name))
+      .sort()
+      .join(', ');
+    const hint =
+      names.length > 0
+        ? ` Name a workflow with fixtures (${names}), a workflow folder or pack name ` +
+          'containing them, or a path to such a directory.'
+        : all.length === 0
+          ? ' No workflow in any discovery scope declares fixtures.'
+          : ' Discovered fixtures target no workflow in the discovery catalog.';
+    throw new Error(`No fixtures found for '${targetName}'.${hint}`);
   }
   return selected;
 }
 
 async function runOneFixture(
-  fixture: DiscoveredFixture,
+  selection: { fixture: DiscoveredFixture; targetWorkflow?: string },
   byName: Map<string, WorkflowWithSource>,
   options: RunFixturesOptions,
   captured: WorkflowSourceRoots
 ): Promise<FixtureCheckResult[]> {
+  const { fixture, targetWorkflow } = selection;
   let parsed: ParsedFixtureFile;
   try {
     parsed = parseFixtureFile(await Bun.file(fixture.path).text(), fixture.path);
@@ -585,7 +613,7 @@ async function runOneFixture(
     ];
   }
 
-  const wantedWorkflow = parsed.declaration.workflow;
+  const wantedWorkflow = parsed.declaration.workflow ?? targetWorkflow;
   const targets = fixture.workflowNames
     .filter(name => (wantedWorkflow === undefined ? true : name === wantedWorkflow))
     .filter(name => byName.has(name))

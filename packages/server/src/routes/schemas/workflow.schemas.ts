@@ -625,6 +625,7 @@ export const answerAttentionItemBodySchema = z
 
 export {
   answerAttentionBatchBodySchema,
+  answerAttentionBatchPartialErrorSchema,
   answerAttentionBatchResponseSchema,
   attentionOverturnsQuerySchema,
   attentionOverturnsResponseSchema,

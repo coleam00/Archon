@@ -1844,6 +1844,11 @@ archon workflow answer --withdraw ask:<id> --json                         # with
 archon workflow answer --withdraw wait:<run-id>                           # withdraw overdue waits
 ```
 
+`--revision <n>` names the revision of the item the caller read, as the attention queue lists
+it. The answer is refused with `stale_revision` when the item has moved on since, so an agent
+that reads a queue, decides, and then writes cannot answer a different occurrence than the one
+it judged.
+
 An ask is a `select` question that also offers `other`, answered with text. `--recommended` is refused
 on an ask that has no recommendation, and the ask stays open: choose one of its options. Who may answer or
 withdraw it is the rule of the run that left it: its starter, or an admin; the operator always.

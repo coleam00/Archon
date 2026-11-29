@@ -457,8 +457,13 @@ export async function watchAttentionQueue(
   for (const report of degraded) {
     await emit({ type: report.type, reason: report.reason, cursor: start });
   }
-  // Runs with an unreadable row, already reported: a reconcile warns again only for a new one.
-  let unreadableAskRuns = new Set(degraded.map(report => report.runId));
+  // Runs/ends with an unreadable row, already reported: a reconcile warns again only for a new one.
+  let unreadableAskRuns = new Set(
+    degraded.flatMap(report => (report.runId === undefined ? [] : [report.runId]))
+  );
+  let unreadableEnds = new Set(
+    degraded.flatMap(report => (report.endId === undefined ? [] : [report.endId]))
+  );
   await emit({ type: 'ready', cursor: start });
 
   // 2. Arm liveness for every run running in scope, at start and on every caught-up read:
@@ -677,10 +682,18 @@ export async function watchAttentionQueue(
     const cursor = position();
     const read = splitAttentionRead(await source.itemsWithoutRun());
     const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
-    const unreadable = new Set(read.degraded.map(report => report.runId));
+    const unreadable = new Set(
+      read.degraded.flatMap(report => (report.runId === undefined ? [] : [report.runId]))
+    );
     if ([...unreadable].some(runId => !unreadableAskRuns.has(runId)))
       await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
     unreadableAskRuns = unreadable;
+    const nextUnreadableEnds = new Set(
+      read.degraded.flatMap(report => (report.endId === undefined ? [] : [report.endId]))
+    );
+    if ([...nextUnreadableEnds].some(endId => !unreadableEnds.has(endId)))
+      await emit({ type: 'degraded', reason: 'end_unreadable', cursor });
+    unreadableEnds = nextUnreadableEnds;
     for (const prev of [...open.values()])
       if (!isHeldByRun(prev) && !now.has(prev.ref)) {
         // A degraded row names only its run, so any open ask of that run may be the one

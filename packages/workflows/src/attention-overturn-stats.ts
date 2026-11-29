@@ -46,6 +46,7 @@ export interface AttentionOutcomeEvents {
   waitAnswered: readonly AttentionAnswerEventRow[];
   askAnswered: readonly AttentionAnswerEventRow[];
   overturned: readonly AttentionAnswerEventRow[];
+  attentionLabeled?: readonly AttentionAnswerEventRow[];
 }
 
 export interface OverturnCount {
@@ -107,16 +108,90 @@ function parseAnswerer(value: unknown): AttentionAnswerer | null {
   return parsed.success ? parsed.data : null;
 }
 
-function indexWaitLabels(
-  waitStarts: readonly { runId: string; data: Record<string, unknown> }[]
-): Map<string, Record<string, string>> {
-  const waitLabels = new Map<string, Record<string, string>>();
-  for (const start of waitStarts) {
-    const occ = typeof start.data.occurrence === 'string' ? start.data.occurrence : undefined;
-    if (occ !== undefined)
-      waitLabels.set(`${start.runId}\u0000${occ}`, parseWaitStartLabels(start.data));
+function isNotAfter(eventAt: string | undefined, answeredAt: string | undefined): boolean {
+  if (eventAt === undefined || answeredAt === undefined) return true;
+  const eventMs = Date.parse(eventAt);
+  const answeredMs = Date.parse(answeredAt);
+  if (Number.isFinite(eventMs) && Number.isFinite(answeredMs)) return eventMs <= answeredMs;
+  return eventAt <= answeredAt;
+}
+
+/**
+ * Reconstruct the effective labels on a `wait: attention` pause at the time it was
+ * answered by folding `attention_labeled` (`set`/`unset`) events onto `wait_started`
+ * labels up to the answer event.
+ */
+export function foldWaitLabelsAtAnswer(input: {
+  waitStartData?: Record<string, unknown>;
+  labeledEvents: readonly { at?: string; data: Record<string, unknown> }[];
+  answeredAt?: string;
+  fallbackLabels?: Record<string, string>;
+}): Record<string, string> {
+  if (input.waitStartData === undefined && input.labeledEvents.length === 0) {
+    return { ...(input.fallbackLabels ?? {}) };
   }
-  return waitLabels;
+  const labels = input.waitStartData
+    ? parseWaitStartLabels(input.waitStartData)
+    : { ...(input.fallbackLabels ?? {}) };
+  for (const event of orderedLabeledEvents(input.labeledEvents, input.answeredAt)) {
+    applyLabeledEvent(labels, event);
+  }
+  return labels;
+}
+
+function orderedLabeledEvents(
+  events: readonly { at?: string; data: Record<string, unknown> }[],
+  answeredAt: string | undefined
+): { at?: string; data: Record<string, unknown> }[] {
+  return events
+    .filter(event => isNotAfter(event.at, answeredAt))
+    .map((event, index) => ({ event, index }))
+    .sort((a, b) => {
+      const revA = typeof a.event.data.revision === 'number' ? a.event.data.revision : undefined;
+      const revB = typeof b.event.data.revision === 'number' ? b.event.data.revision : undefined;
+      if (revA !== undefined && revB !== undefined && revA !== revB) return revA - revB;
+      return a.index - b.index;
+    })
+    .map(({ event }) => event);
+}
+
+function applyLabeledEvent(
+  labels: Record<string, string>,
+  event: { data: Record<string, unknown> }
+): void {
+  const parsedSet = attentionLabelsSchema.safeParse(event.data.set);
+  if (parsedSet.success) Object.assign(labels, parsedSet.data);
+  if (Array.isArray(event.data.unset)) {
+    for (const key of event.data.unset) {
+      if (typeof key === 'string') delete labels[key];
+    }
+  }
+}
+
+function indexByRunOccurrence(
+  rows: readonly { runId: string; data: Record<string, unknown> }[]
+): Map<string, Record<string, unknown>> {
+  const map = new Map<string, Record<string, unknown>>();
+  for (const row of rows) {
+    const occ = typeof row.data.occurrence === 'string' ? row.data.occurrence : undefined;
+    if (occ !== undefined) map.set(`${row.runId}\u0000${occ}`, row.data);
+  }
+  return map;
+}
+
+function indexLabeledEvents(
+  rows: readonly AttentionAnswerEventRow[]
+): Map<string, AttentionAnswerEventRow[]> {
+  const map = new Map<string, AttentionAnswerEventRow[]>();
+  for (const row of rows) {
+    const occ = typeof row.data.occurrence === 'string' ? row.data.occurrence : undefined;
+    if (occ === undefined) continue;
+    const key = `${row.runId}\u0000${occ}`;
+    const list = map.get(key);
+    if (list === undefined) map.set(key, [row]);
+    else list.push(row);
+  }
+  return map;
 }
 
 function putAnsweredAskRecords(
@@ -132,35 +207,42 @@ function putAnsweredAskRecords(
       project: projectOfRun(ask.runId),
       answeredAt: ask.closed.act.at,
       answerer: ask.closed.act.by,
-      labels: ask.ask.labels ?? {},
+      labels: {},
     });
   }
 }
 
 /**
  * Pure aggregator building `AnsweredAttentionRecord` items from `wait_started`,
- * `wait_answered`, answered `StoredItemAsk` rows, and `ask_answered` events, paired with
- * `answer_overturned` events.
+ * `attention_labeled`, `wait_answered`, answered `StoredItemAsk` rows, and `ask_answered`
+ * events, paired with `answer_overturned` events.
  */
 export function collectAnsweredRecords(input: {
   waitStarts: readonly { runId: string; data: Record<string, unknown> }[];
   waitAnswered: readonly AttentionAnswerEventRow[];
+  attentionLabeled?: readonly AttentionAnswerEventRow[];
   answeredAsks: readonly StoredItemAsk[];
   askAnswered: readonly AttentionAnswerEventRow[];
   projectOfRun: (runId: string) => ProjectRef | null;
 }): AnsweredAttentionRecord[] {
-  const waitLabels = indexWaitLabels(input.waitStarts);
+  const waitStartData = indexByRunOccurrence(input.waitStarts);
+  const labeledByOcc = indexLabeledEvents(input.attentionLabeled ?? []);
   const records = new Map<string, AnsweredAttentionRecord>();
   for (const row of input.waitAnswered) {
     const occ = typeof row.data.occurrence === 'string' ? row.data.occurrence : undefined;
     if (occ === undefined) continue;
+    const occKey = `${row.runId}\u0000${occ}`;
     const key = `wait:${row.runId}:${occ}`;
     records.set(key, {
       key,
       project: input.projectOfRun(row.runId),
       answeredAt: row.at,
       answerer: parseAnswerer(row.data.by),
-      labels: waitLabels.get(`${row.runId}\u0000${occ}`) ?? {},
+      labels: foldWaitLabelsAtAnswer({
+        waitStartData: waitStartData.get(occKey),
+        labeledEvents: labeledByOcc.get(occKey) ?? [],
+        answeredAt: row.at,
+      }),
     });
   }
   putAnsweredAskRecords(records, input.answeredAsks, input.projectOfRun);

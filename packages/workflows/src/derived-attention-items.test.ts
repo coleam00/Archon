@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   deriveAttentionItems,
+  derivedAttentionItems,
   derivedRevision,
   EMPTY_DERIVED_ATTENTION_FACTS,
   type DerivedAttentionFacts,
@@ -62,10 +63,185 @@ describe('next_member_ready derivation', () => {
       openWaitCount: 0,
       overdueWaitCount: 0,
     });
-    expect(ready?.startCommand).toBe(
-      'archon workflow run <workflow> --item issue-10-b --cwd /srv/widgets'
-    );
+    expect(ready?.startCommand).toBeNull();
     expect(ready?.labels).toEqual({});
+  });
+
+  test('resolves startCommand from owning linkedBindings and returns null when ambiguous', () => {
+    const facts = baseFacts({
+      links: [
+        { from: DEP, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T00:00:00.000Z' },
+        { from: CHILD, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T01:00:00.000Z' },
+        { from: CHILD, to: DEP, kind: 'depends_on', createdAt: '2026-11-20T02:00:00.000Z' },
+      ],
+      merges: [{ item: DEP, mergedAt: '2026-11-21T00:00:00.000Z' }],
+      stepRuns: [
+        {
+          id: 'run-dep-1',
+          itemId: DEP.id,
+          item: DEP,
+          workflowName: 'plan',
+          status: 'completed',
+          completedOutcome: 'ready',
+          startedAt: '2026-11-20T03:00:00.000Z',
+          completedAt: '2026-11-20T04:00:00.000Z',
+          stopped: false,
+        },
+      ],
+      linkedBindings: [
+        {
+          projectKey: PROJECT_KEY,
+          sourceWorkflow: 'plan',
+          outcome: 'ready',
+          linkKind: 'depends_on',
+          holder: 'from',
+          targetWorkflow: 'build',
+        },
+      ],
+    });
+    const resolved = deriveAttentionItems(facts, new Date('2026-11-22T00:00:00.000Z')).find(
+      (item): item is Extract<typeof item, { kind: 'next_member_ready' }> =>
+        item.kind === 'next_member_ready' && item.item?.id === CHILD.id
+    );
+    expect(resolved?.startCommand).toBe(
+      'archon workflow run build --item issue-10-b --cwd /srv/widgets'
+    );
+
+    const ambiguous = deriveAttentionItems(
+      {
+        ...facts,
+        linkedBindings: [
+          ...(facts.linkedBindings ?? []),
+          {
+            projectKey: PROJECT_KEY,
+            sourceWorkflow: 'plan',
+            outcome: 'ready',
+            linkKind: 'depends_on',
+            holder: 'from',
+            targetWorkflow: 'ship',
+          },
+        ],
+      },
+      new Date('2026-11-22T00:00:00.000Z')
+    ).find(
+      (item): item is Extract<typeof item, { kind: 'next_member_ready' }> =>
+        item.kind === 'next_member_ready' && item.item?.id === CHILD.id
+    );
+    expect(ambiguous?.startCommand).toBeNull();
+  });
+
+  test('counts only merged siblings in landedSiblingCount, excluding ended siblings', () => {
+    const ENDED_SIBLING = {
+      id: 'item-ended-sib',
+      projectKey: PROJECT_KEY,
+      key: 'issue-10-c',
+      title: 'Part C',
+    };
+    const items = deriveAttentionItems(
+      baseFacts({
+        links: [
+          { from: DEP, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T00:00:00.000Z' },
+          {
+            from: ENDED_SIBLING,
+            to: PARENT,
+            kind: 'part_of',
+            createdAt: '2026-11-20T00:30:00.000Z',
+          },
+          { from: CHILD, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T01:00:00.000Z' },
+          { from: CHILD, to: DEP, kind: 'depends_on', createdAt: '2026-11-20T02:00:00.000Z' },
+        ],
+        merges: [{ item: DEP, mergedAt: '2026-11-21T00:00:00.000Z' }],
+        holdingEndItemIds: [ENDED_SIBLING.id],
+      }),
+      new Date('2026-11-22T00:00:00.000Z')
+    );
+    const ready = items.find(
+      (item): item is Extract<typeof item, { kind: 'next_member_ready' }> =>
+        item.kind === 'next_member_ready' && item.item?.id === CHILD.id
+    );
+    expect(ready?.reading.siblingCount).toBe(3);
+    expect(ready?.reading.landedSiblingCount).toBe(1);
+  });
+
+  test('excludes items with unreadable holding ends and propagates degraded reports', async () => {
+    const degraded = [
+      { type: 'degraded' as const, reason: 'end_unreadable' as const, endId: 'end-1' },
+    ];
+    const facts = baseFacts({
+      links: [
+        { from: DEP, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T00:00:00.000Z' },
+        { from: CHILD, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T01:00:00.000Z' },
+        { from: CHILD, to: DEP, kind: 'depends_on', createdAt: '2026-11-20T02:00:00.000Z' },
+      ],
+      merges: [{ item: DEP, mergedAt: '2026-11-21T00:00:00.000Z' }],
+      unreadableEndItemIds: [CHILD.id],
+      degraded,
+    });
+    expect(deriveAttentionItems(facts)).toEqual([]);
+    const read = await derivedAttentionItems({ listDerivedAttentionFacts: async () => facts });
+    expect(read).toEqual(degraded);
+  });
+
+  test('advances next_member_ready revision when displayed item, parent, project, or priority changes', () => {
+    const facts = baseFacts({
+      links: [
+        { from: DEP, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T00:00:00.000Z' },
+        { from: CHILD, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T01:00:00.000Z' },
+        { from: CHILD, to: DEP, kind: 'depends_on', createdAt: '2026-11-20T02:00:00.000Z' },
+      ],
+      merges: [{ item: DEP, mergedAt: '2026-11-21T00:00:00.000Z' }],
+    });
+    const now = new Date('2026-11-22T00:00:00.000Z');
+    const revOf = (override: Partial<DerivedAttentionFacts>): number => {
+      const found = deriveAttentionItems({ ...facts, ...override }, now).find(
+        item => item.kind === 'next_member_ready' && item.item?.id === CHILD.id
+      );
+      expect(found).toBeDefined();
+      return found!.revision;
+    };
+    const baseRev = revOf({});
+    expect(revOf({})).toBe(baseRev);
+    expect(
+      revOf({
+        links: [
+          { from: DEP, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T00:00:00.000Z' },
+          {
+            from: { ...CHILD, title: 'Renamed Part B' },
+            to: PARENT,
+            kind: 'part_of',
+            createdAt: '2026-11-20T01:00:00.000Z',
+          },
+          {
+            from: { ...CHILD, title: 'Renamed Part B' },
+            to: DEP,
+            kind: 'depends_on',
+            createdAt: '2026-11-20T02:00:00.000Z',
+          },
+        ],
+      })
+    ).not.toBe(baseRev);
+    expect(
+      revOf({
+        links: [
+          { from: DEP, to: PARENT, kind: 'part_of', createdAt: '2026-11-20T00:00:00.000Z' },
+          {
+            from: CHILD,
+            to: { ...PARENT, title: 'Renamed Epic 10' },
+            kind: 'part_of',
+            createdAt: '2026-11-20T01:00:00.000Z',
+          },
+          { from: CHILD, to: DEP, kind: 'depends_on', createdAt: '2026-11-20T02:00:00.000Z' },
+        ],
+      })
+    ).not.toBe(baseRev);
+    expect(
+      revOf({
+        projects: {
+          [PROJECT_KEY]: { id: 'cb-1', name: 'widgets-renamed', defaultCwd: '/srv/widgets' },
+        },
+      })
+    ).not.toBe(baseRev);
+    expect(revOf({ priorityItemIds: [CHILD.id] })).not.toBe(baseRev);
   });
 
   test('does not derive when a depends_on predecessor is still open and there are no open waits', () => {
@@ -191,5 +367,40 @@ describe('stale_ready derivation', () => {
       queuedOrHeldItemIds: [CHILD.id],
     });
     expect(live).toEqual([]);
+  });
+
+  test('advances stale_ready revision when displayed item, project, or priority changes', () => {
+    const base = baseFacts({
+      stepRuns: [
+        {
+          id: 'run-child-1',
+          itemId: CHILD.id,
+          item: CHILD,
+          workflowName: 'build',
+          status: 'completed',
+          completedOutcome: 'succeeded',
+          startedAt: '2026-11-21T00:00:00.000Z',
+          completedAt: '2026-11-21T01:00:00.000Z',
+          stopped: false,
+        },
+      ],
+      merges: [{ item: SIBLING, mergedAt: '2026-11-21T02:00:00.000Z' }],
+    });
+    const baseRev = deriveAttentionItems(base)[0]?.revision;
+    expect(deriveAttentionItems(base)[0]?.revision).toBe(baseRev);
+    const retitled = deriveAttentionItems({
+      ...base,
+      stepRuns: [{ ...base.stepRuns[0]!, item: { ...CHILD, title: 'Updated Part B' } }],
+    })[0]?.revision;
+    const reprojected = deriveAttentionItems({
+      ...base,
+      projects: {
+        [PROJECT_KEY]: { id: 'cb-1', name: 'widgets-renamed', defaultCwd: '/srv/widgets' },
+      },
+    })[0]?.revision;
+    const prioritized = deriveAttentionItems({ ...base, priorityItemIds: [CHILD.id] })[0]?.revision;
+    expect(retitled).not.toBe(baseRev);
+    expect(reprojected).not.toBe(baseRev);
+    expect(prioritized).not.toBe(baseRev);
   });
 });

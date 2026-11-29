@@ -2,18 +2,24 @@
  * Read persisted item/link/merge/run facts from SQL for `@archon/workflows/derived-attention-items`.
  * Keeps SQLite and PostgreSQL queries aligned without adding any new table or column.
  */
+import { existsSync } from 'node:fs';
+import { canonicalizeProjectPath } from '@archon/paths';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type {
   DerivedAttentionFacts,
   DerivedAttentionLink,
+  DerivedAttentionLinkedBinding,
   DerivedAttentionMerge,
   DerivedAttentionProject,
   DerivedAttentionRun,
 } from '@archon/workflows/derived-attention-items';
+import type { IdentifiedAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { listCodebases } from './codebases';
+import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
+import * as codebaseDb from './codebases';
 import { getDatabaseType, pool } from './connection';
+import { heldIntent } from './install-hold';
 import { getHoldingItemEnd } from './item-ends';
 import { launchRunsStep, stepRun } from './item-step';
 import { listOpenItemWaits } from './item-waits';
@@ -136,16 +142,51 @@ async function readCandidateStepRuns(): Promise<DerivedAttentionRun[]> {
   });
 }
 
-async function readSimpleIdSets(): Promise<{
+function resolveProjectKeyForBinding(
+  cwd: string,
+  projectsByCwd: ReadonlyMap<string, string>,
+  resolvedCache: Map<string, Promise<string | null>>
+): Promise<string | null> {
+  const direct = projectsByCwd.get(cwd);
+  if (direct !== undefined) return Promise.resolve(direct);
+  let cached = resolvedCache.get(cwd);
+  if (cached === undefined) {
+    cached = !existsSync(cwd)
+      ? Promise.resolve(null)
+      : (async () => {
+          try {
+            const canonical = await canonicalizeProjectPath(cwd);
+            return (
+              projectsByCwd.get(canonical) ?? (await registeredProjectKeyForPath(cwd, codebaseDb))
+            );
+          } catch {
+            return null;
+          }
+        })();
+    resolvedCache.set(cwd, cached);
+  }
+  return cached;
+}
+
+async function readSimpleIdSets(
+  projects: Readonly<Record<string, DerivedAttentionProject>>
+): Promise<{
   queuedOrHeldItemIds: string[];
   openAskItemIds: string[];
   priorityItemIds: string[];
 }> {
-  const [queued, openAsks, priorities] = await Promise.all([
+  const [queued, heldBindings, openAsks, priorities] = await Promise.all([
     pool.query<{ item_id: string; launch: unknown }>(
       `SELECT CAST(item_id AS TEXT) AS item_id, launch
        FROM remote_agent_resource_start_requests
        WHERE item_id IS NOT NULL AND status = 'queued'`
+    ),
+    pool.query<{ item_id: string; project_key: string; intent: unknown }>(
+      `SELECT CAST(i.id AS TEXT) AS item_id, i.project_key, b.intent
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+       JOIN remote_agent_items i ON i.key = COALESCE(b.item_key, r.item_key)
+       WHERE b.preparation_status IN ('pending', 'preparing')`
     ),
     pool.query<{ item_id: string }>(
       'SELECT DISTINCT CAST(item_id AS TEXT) AS item_id FROM remote_agent_item_asks WHERE closed_as IS NULL'
@@ -158,6 +199,23 @@ async function readSimpleIdSets(): Promise<{
   for (const row of queued.rows) {
     if (launchRunsStep(row.launch)) queuedIds.add(row.item_id);
   }
+  if (heldBindings.rows.length > 0) {
+    const projectsByCwd = new Map<string, string>();
+    for (const [projectKey, project] of Object.entries(projects)) {
+      projectsByCwd.set(project.defaultCwd, projectKey);
+    }
+    const resolvedCache = new Map<string, Promise<string | null>>();
+    for (const row of heldBindings.rows) {
+      const intent = heldIntent(row.intent);
+      if (intent === null) continue;
+      const launchProject = await resolveProjectKeyForBinding(
+        intent.cwd,
+        projectsByCwd,
+        resolvedCache
+      );
+      if (launchProject === row.project_key) queuedIds.add(row.item_id);
+    }
+  }
   return {
     queuedOrHeldItemIds: [...queuedIds],
     openAskItemIds: openAsks.rows.map(row => row.item_id),
@@ -165,19 +223,32 @@ async function readSimpleIdSets(): Promise<{
   };
 }
 
-async function readHoldingEnds(itemIds: readonly string[]): Promise<string[]> {
+async function readHoldingEnds(itemIds: readonly string[]): Promise<{
+  holdingEndItemIds: string[];
+  unreadableEndItemIds: string[];
+  degraded: IdentifiedAttentionDegraded[];
+}> {
   const checks = await Promise.all(
-    itemIds.map(async itemId => {
-      const end = await getHoldingItemEnd(itemId);
-      return end !== null && !('type' in end) ? itemId : null;
-    })
+    itemIds.map(async itemId => ({ itemId, end: await getHoldingItemEnd(itemId) }))
   );
-  return checks.filter((id): id is string => id !== null);
+  const holdingEndItemIds: string[] = [];
+  const unreadableEndItemIds: string[] = [];
+  const degraded: IdentifiedAttentionDegraded[] = [];
+  for (const { itemId, end } of checks) {
+    if (end === null) continue;
+    if ('type' in end) {
+      unreadableEndItemIds.push(itemId);
+      degraded.push(end);
+      continue;
+    }
+    holdingEndItemIds.push(itemId);
+  }
+  return { holdingEndItemIds, unreadableEndItemIds, degraded };
 }
 
 async function readProjectsByKey(): Promise<Record<string, DerivedAttentionProject>> {
   const projects: Record<string, DerivedAttentionProject> = {};
-  for (const codebase of await listCodebases()) {
+  for (const codebase of await codebaseDb.listCodebases()) {
     const key = projectKeyForCodebase(codebase, codebase.default_cwd);
     projects[key] = { id: codebase.id, name: codebase.name, defaultCwd: codebase.default_cwd };
   }
@@ -185,14 +256,18 @@ async function readProjectsByKey(): Promise<Record<string, DerivedAttentionProje
 }
 
 /** Collect persisted facts used to derive unheld seat items (`next_member_ready`, `stale_ready`). */
-export async function listDerivedAttentionFacts(): Promise<DerivedAttentionFacts> {
-  const [links, merges, stepRuns, simpleSets, openWaits, projects] = await Promise.all([
+export async function listDerivedAttentionFacts(options?: {
+  readLinkedBindings?: () => Promise<readonly DerivedAttentionLinkedBinding[]>;
+}): Promise<DerivedAttentionFacts> {
+  const projects = await readProjectsByKey();
+  const [links, merges, stepRuns, simpleSets, openWaits, linkedBindings] = await Promise.all([
     readLinks(),
     readMerges(),
     readCandidateStepRuns(),
-    readSimpleIdSets(),
+    readSimpleIdSets(projects),
     listOpenItemWaits(),
-    readProjectsByKey(),
+    options?.readLinkedBindings?.() ??
+      Promise.resolve<readonly DerivedAttentionLinkedBinding[]>([]),
   ]);
   const candidateIds = [
     ...new Set([
@@ -200,14 +275,17 @@ export async function listDerivedAttentionFacts(): Promise<DerivedAttentionFacts
       ...stepRuns.map(run => run.itemId),
     ]),
   ];
-  const holdingEndItemIds = await readHoldingEnds(candidateIds);
+  const { holdingEndItemIds, unreadableEndItemIds, degraded } = await readHoldingEnds(candidateIds);
   return {
     links,
     merges,
     holdingEndItemIds,
+    unreadableEndItemIds,
+    degraded,
     stepRuns,
     openWaits,
     projects,
+    linkedBindings,
     ...simpleSets,
   };
 }

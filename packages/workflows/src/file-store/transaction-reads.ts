@@ -176,7 +176,12 @@ export function createTransactionReads(
       const byType = (type: string) =>
         events
           .filter(event => event.event_type === type && runs.has(event.workflow_run_id))
-          .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+          .sort(
+            (a, b) =>
+              a.created_at.localeCompare(b.created_at) ||
+              (a.event_order ?? 0) - (b.event_order ?? 0) ||
+              a.id.localeCompare(b.id)
+          )
           .map(event => ({
             runId: event.workflow_run_id,
             at: event.created_at,
@@ -186,6 +191,7 @@ export function createTransactionReads(
         waitAnswered: byType('wait_answered'),
         askAnswered: byType('ask_answered'),
         overturned: byType('answer_overturned'),
+        attentionLabeled: byType('attention_labeled'),
       };
     },
     listMetricRecords: async () =>

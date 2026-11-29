@@ -28,13 +28,15 @@ import { writeJsonLine } from '../utils/stdout';
 import { admittedByText } from './workflow-item-text';
 
 export const WORKFLOW_ANSWER_REF_USAGE =
-  'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
+  'Usage: archon workflow answer --ref <ref> [--revision <n>] [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
   '       archon workflow answer --withdraw <ref> [--as <name>] [--json]';
 
 export type WorkflowAnswerRefRequest =
   | {
       ref: string;
       selection: { choose: readonly string[] } | { recommended: true };
+      /** The revision the caller read; the answer refuses when the item moved since. */
+      expectedRevision?: number;
       text?: string;
       as?: string;
     }
@@ -330,7 +332,9 @@ export async function workflowAnswerRefCommand(
         ...request.selection,
         ...(request.text === undefined ? {} : { text: request.text }),
       };
-      const result = await answerAttentionItem(deps, request.ref, answer, actor, 'cli');
+      const result = await answerAttentionItem(deps, request.ref, answer, actor, 'cli', {
+        expectedRevision: request.expectedRevision,
+      });
       outcome = answered(
         request.ref,
         result,

@@ -321,21 +321,7 @@ export function isItemAsk(item: AttentionQueueItem): item is ItemAsk {
 }
 
 /** An attention item without an active holding run that asks the operator to look or start next work. */
-export type UnheldAttentionItem = Extract<
-  AttentionQueueItem,
-  {
-    kind:
-      | 'next_member_ready'
-      | 'stale_ready'
-      | 'stopped'
-      | 'overdue_wait'
-      | 'refused_start'
-      | 'preparation_lost'
-      | 'unreadable_start';
-  }
->;
-
-const UNHELD_KINDS = new Set<UnheldAttentionItem['kind']>([
+export const UNHELD_KINDS = [
   'next_member_ready',
   'stale_ready',
   'stopped',
@@ -343,10 +329,14 @@ const UNHELD_KINDS = new Set<UnheldAttentionItem['kind']>([
   'refused_start',
   'preparation_lost',
   'unreadable_start',
-]);
+] as const;
+
+export type UnheldKind = (typeof UNHELD_KINDS)[number];
+
+export type UnheldAttentionItem = Extract<AttentionQueueItem, { kind: UnheldKind }>;
 
 export function isUnheldAttentionItem(item: AttentionQueueItem): item is UnheldAttentionItem {
-  return UNHELD_KINDS.has(item.kind as UnheldAttentionItem['kind']);
+  return (UNHELD_KINDS as readonly string[]).includes(item.kind);
 }
 
 export function toUnheldAttentionItems(

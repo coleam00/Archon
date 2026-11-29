@@ -20,6 +20,7 @@ import {
 import {
   attentionDegradedSchema,
   splitAttentionRead,
+  unreadableRunIds,
   type AttentionDegraded,
   type IdentifiedAttentionDegraded,
 } from './schemas/attention-degraded';
@@ -568,7 +569,12 @@ export async function readItemRuns(
 
 function distinctByRun(reports: readonly AttentionDegraded[]): AttentionDegraded[] {
   return reports.filter(
-    (report, index) => reports.findIndex(other => other.runId === report.runId) === index
+    (report, index) =>
+      reports.findIndex(
+        other =>
+          (other.reason === 'run_unreadable' ? `run:${other.runId}` : `end:${other.endId}`) ===
+          (report.reason === 'run_unreadable' ? `run:${report.runId}` : `end:${report.endId}`)
+      ) === index
   );
 }
 
@@ -712,7 +718,7 @@ export async function placeItem(
   const own = { values: found.runs, degraded: found.degraded };
   const tree = new Set([
     ...own.values.map(run => run.id),
-    ...own.degraded.map(report => report.runId),
+    ...unreadableRunIds(own.degraded),
     ...found.descendantIds,
   ]);
   const { values, degraded } = install.queue;
@@ -777,7 +783,7 @@ export async function placeItem(
     const answers = [
       ...[...events.values()].flat().map(itemAnswer),
       ...rulings,
-      ...askAnswers(asks.values, new Set(asks.degraded.map(report => report.runId))),
+      ...askAnswers(asks.values, unreadableRunIds(asks.degraded)),
     ]
       // Stable, so rows that tie on `at` keep their store order: append order within a run,
       // recording order among rulings, and a set's last answer before its settle.
@@ -829,7 +835,9 @@ export async function placeItem(
       degraded: [
         ...distinctByRun([
           ...own.degraded,
-          ...degraded.filter(report => tree.has(report.runId)),
+          ...degraded.filter(
+            report => report.reason === 'run_unreadable' && tree.has(report.runId)
+          ),
           ...asks.degraded,
         ]),
         ...factsDegraded,

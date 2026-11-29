@@ -18,6 +18,7 @@ function route(positionals: string[], values: Record<string, unknown>) {
     workflowPauseCommand: mock(async () => 0),
     workflowAnswerBatchCommand: mock(async () => 0),
     workflowAnswerOverturnCommand: mock(async () => 0),
+    workflowAnswerRefCommand: mock(async () => 0),
     workflowAttentionCommand: mock(async () => 0),
   };
   const context = {
@@ -139,4 +140,53 @@ test('answer --label routes to batch answer and --overturn routes to overturn', 
       since: '7d',
     })
   );
+
+  const conflictScope = route(['answer'], {
+    label: ['stage=triage'],
+    project: 'widgets',
+    all: true,
+    recommended: true,
+  });
+  const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await runWorkflowAnswer(conflictScope.context)).toBe(1);
+    expect(conflictScope.commands.workflowAnswerBatchCommand).not.toHaveBeenCalled();
+  } finally {
+    errSpy.mockRestore();
+  }
+});
+
+test('answer --ref passes the read revision to the write boundary', async () => {
+  const { context, commands } = route(['answer'], {
+    ref: 'ask:ask-1',
+    revision: '3',
+    recommended: true,
+  });
+  expect(await runWorkflowAnswer(context)).toBe(0);
+  expect(commands.workflowAnswerRefCommand).toHaveBeenCalledWith(
+    context.host,
+    {
+      ref: 'ask:ask-1',
+      selection: { recommended: true },
+      expectedRevision: 3,
+      text: undefined,
+      as: undefined,
+    },
+    undefined
+  );
+});
+
+test('answer --ref refuses a revision that is not a positive integer', async () => {
+  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const { context, commands } = route(['answer'], {
+      ref: 'ask:ask-1',
+      revision: '0',
+      recommended: true,
+    });
+    expect(await runWorkflowAnswer(context)).toBe(1);
+    expect(commands.workflowAnswerRefCommand).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+  }
 });

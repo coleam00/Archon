@@ -35,7 +35,7 @@ import { humaniseId, itemTitle } from '../factory/lib/item-card';
 import { useBoardItems } from '../factory/useBoardItems';
 import { relativeTime } from '../lib/format';
 import { displayItemKey, matchesItemFilter, openAsksOf } from '../lib/item-key';
-import type { ItemAsk } from '../primitives/run';
+import type { ItemAsk, UnheldAttentionItem } from '../primitives/run';
 import type { Project } from '../primitives/project';
 import * as skill from '../skills';
 import type { ItemRead } from '../skills/items';
@@ -351,6 +351,7 @@ function filterEntry(
   value: string,
   from: {
     asks: readonly ItemAsk[];
+    unheldItems: readonly UnheldAttentionItem[];
     boardReads: readonly ItemRead[];
     readOf: (ask: ItemAsk) => ItemRead | undefined;
     titles: ForgeTitles;
@@ -358,6 +359,7 @@ function filterEntry(
   }
 ): FilterEntry {
   const ask = from.asks.find(candidate => matchesItemFilter(candidate, value));
+  const unheld = from.unheldItems.find(candidate => matchesItemFilter(candidate, value));
   const boardRead = from.boardReads.find(candidate => matchesItemFilter(candidate, value));
   const named =
     ask !== undefined
@@ -365,7 +367,7 @@ function filterEntry(
       : boardRead !== undefined
         ? readKeyAndTitle(boardRead, from.titles)
         : { keyText: displayItemKey(value), title: '' };
-  return { value, ...named, none: from.read && ask === undefined };
+  return { value, ...named, none: from.read && ask === undefined && unheld === undefined };
 }
 
 /** The header's status: the read's error, else that the asks are being read, else their count. */
@@ -430,7 +432,14 @@ export function ProjectNeedsYouPage(): ReactElement {
   // A filtered link to an item with one ask is a link to that ask, so it opens.
   const openOnly = wanted.length > 0 && rows.length === 1 && rows[0]?.asks.length === 1;
   const entries = wanted.map(value =>
-    filterEntry(value, { asks, boardReads, readOf, titles, read: attention !== undefined })
+    filterEntry(value, {
+      asks,
+      unheldItems,
+      boardReads,
+      readOf,
+      titles,
+      read: attention !== undefined,
+    })
   );
   const reading = attention === undefined && error === undefined;
   const empty = rows.length === 0 && unheldItems.length === 0 && error === undefined;

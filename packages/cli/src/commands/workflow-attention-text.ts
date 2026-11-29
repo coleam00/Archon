@@ -478,7 +478,7 @@ function nextMemberReadyLines(
     );
   const reading = Object.entries(item.reading).map(([key, value]) => `${key}=${String(value)}`);
   if (reading.length > 0) lines.push(`reading: ${reading.join(', ')}`);
-  lines.push(`start: ${item.startCommand}`);
+  if (item.startCommand !== null) lines.push(`start: ${item.startCommand}`);
   return lines;
 }
 

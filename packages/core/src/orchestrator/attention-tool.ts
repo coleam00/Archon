@@ -280,7 +280,9 @@ function notAnswered(
         case 'unreadable_start':
           return `attention: item '${ref}' queued start (${result.item.start.requestId}) is unreadable. It takes no answer.`;
         case 'next_member_ready':
-          return `attention: item '${ref}' is ready to start next work (${result.item.startCommand}). It takes no answer.`;
+          return result.item.startCommand === null
+            ? `attention: item '${ref}' is ready to start next work (no start workflow configured). It takes no answer.`
+            : `attention: item '${ref}' is ready to start next work (${result.item.startCommand}). It takes no answer.`;
         case 'stale_ready':
           return `attention: item '${ref}' completed before sibling merge(s) (${result.item.mergedSiblings.map(s => s.itemKey).join(', ')}). It takes no answer.`;
       }
