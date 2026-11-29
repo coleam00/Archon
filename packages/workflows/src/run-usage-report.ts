@@ -112,20 +112,20 @@ function uniqueUsageNodes(nodes: readonly UsageNodeIdentity[]): UsageNodeIdentit
   });
 }
 
-function aiObservation(
-  observation: DagUsageObservation,
-  history: readonly DagUsageObservation[] = []
-): boolean {
+/** Loop paths with a provider row anywhere in the fold, so one lookup answers for every row. */
+function aiLoopPaths(observations: readonly DagUsageObservation[]): Set<string> {
+  const paths = new Set<string>();
+  for (const observation of observations)
+    if (observation.nodeKind === 'loop' && observation.provider !== undefined)
+      paths.add(observation.path);
+  return paths;
+}
+
+function aiObservation(observation: DagUsageObservation, loopPaths: ReadonlySet<string>): boolean {
   return (
     observation.nodeKind === 'agent' ||
     (observation.nodeKind === 'loop' &&
-      (observation.provider !== undefined ||
-        history.some(
-          prior =>
-            prior.path === observation.path &&
-            prior.nodeKind === 'loop' &&
-            prior.provider !== undefined
-        )))
+      (observation.provider !== undefined || loopPaths.has(observation.path)))
   );
 }
 
@@ -154,13 +154,16 @@ function executedObservation(observation: DagUsageObservation): boolean {
   );
 }
 
-function consumedObservations(fold: DagUsageFold): DagUsageObservation[] {
+function consumedObservations(
+  fold: DagUsageFold,
+  loopPaths: ReadonlySet<string>
+): DagUsageObservation[] {
   const selected = allContributions(fold.usageContributions)
     .map(contribution => contribution.evidence)
     .filter(observation => observation !== undefined);
   const observations = fold.observations.filter(observation => {
     if (
-      !aiObservation(observation, fold.observations) ||
+      !aiObservation(observation, loopPaths) ||
       exclusion(observation) !== undefined ||
       !executedObservation(observation)
     )
@@ -174,7 +177,7 @@ function consumedObservations(fold: DagUsageFold): DagUsageObservation[] {
     ...selected.filter(
       observation =>
         observation.nodeKind === 'loop' &&
-        aiObservation(observation, fold.observations) &&
+        aiObservation(observation, loopPaths) &&
         exclusion(observation) === undefined
     ),
   ];
@@ -193,7 +196,10 @@ function allContributions(contributions: readonly UsageContribution[]): UsageCon
  * must not close a later start. Recording only the latest matching end index per key keeps
  * matching linear even when one path has thousands of alternating starts and ends.
  */
-function unfinishedObservations(fold: DagUsageFold): DagUsageObservation[] {
+function unfinishedObservations(
+  fold: DagUsageFold,
+  loopPaths: ReadonlySet<string>
+): DagUsageObservation[] {
   const lastDeferredByPathAndInvocation = new Map<string, number>();
   const lastNonDeferredByPath = new Map<string, number>();
   const lastNonDeferredByPathAndAttempt = new Map<string, number>();
@@ -221,17 +227,21 @@ function unfinishedObservations(fold: DagUsageFold): DagUsageObservation[] {
   return fold.observations.filter(
     (start, startAt) =>
       start.eventType === 'node_started' &&
-      aiObservation(start, fold.observations) &&
+      aiObservation(start, loopPaths) &&
       !closedAfter(start, startAt)
   );
 }
 
-function populationLimitations(run: ReportRun, fold: DagUsageFold): UsageLimitation[] {
+function populationLimitations(
+  run: ReportRun,
+  fold: DagUsageFold,
+  loopPaths: ReadonlySet<string>
+): UsageLimitation[] {
   const limitations: UsageLimitation[] = [];
   for (const observation of fold.observations) {
     if (
       observation.nodeKind === undefined ||
-      (observation.nodeKind === 'loop' && !aiObservation(observation, fold.observations))
+      (observation.nodeKind === 'loop' && !aiObservation(observation, loopPaths))
     )
       limitations.push({ runId: run.id, path: observation.path, reason: 'node_kind_unavailable' });
   }
@@ -343,7 +353,7 @@ function attributedContributors(
   contributions: readonly UsageContribution[],
   metric: UsageMetric,
   limitations: UsageLimitation[],
-  history: readonly DagUsageObservation[],
+  loopPaths: ReadonlySet<string>,
   reconciled: Set<string>
 ): UsageNodeIdentity[] {
   return contributions.flatMap(contribution => {
@@ -365,11 +375,11 @@ function attributedContributors(
         contribution.coveredContributions,
         metric,
         limitations,
-        history,
+        loopPaths,
         reconciled
       );
     }
-    if (evidence !== undefined && aiObservation(evidence, history))
+    if (evidence !== undefined && aiObservation(evidence, loopPaths))
       return attributeAiContribution(runId, contribution, evidence, metric, limitations);
     if (evidence?.nodeKind !== 'workflow' && contributionAmount(contribution, metric) !== undefined)
       limitations.push({ runId, path: contribution.stepName, reason: 'scope_unattributed' });
@@ -522,14 +532,15 @@ function buildMetricEvidence(
   metric: UsageMetric,
   children: ReadonlyMap<string, ChildUsageReport>,
   readLimitations: readonly UsageLimitation[],
-  unfinished: readonly DagUsageObservation[]
+  unfinished: readonly DagUsageObservation[],
+  loopPaths: ReadonlySet<string>
 ): MetricEvidence {
-  const observations = consumedObservations(fold);
+  const observations = consumedObservations(fold, loopPaths);
   const evidence = observationCoverage(run.id, observations, metric);
   const child = childMetricCoverage(fold, children, metric);
   const limitations: UsageLimitation[] = [
     ...readLimitations,
-    ...populationLimitations(run, fold),
+    ...populationLimitations(run, fold, loopPaths),
     ...contradictoryTerminals(fold, metric),
     ...evidence.limitations,
     ...child.limitations,
@@ -540,7 +551,7 @@ function buildMetricEvidence(
     fold.usageContributions,
     metric,
     limitations,
-    fold.observations,
+    loopPaths,
     reconciled
   );
   // The fold marks a child opaque when an instance terminal replaces the segment that
@@ -600,7 +611,7 @@ function buildMetricEvidence(
   const legacyRecorded = allContributions(fold.usageContributions).flatMap(contribution => {
     const observation = contribution.evidence;
     return observation !== undefined &&
-      aiObservation(observation, fold.observations) &&
+      aiObservation(observation, loopPaths) &&
       observation.measurement === undefined &&
       validUsageAmount(metric, contributionAmount(contribution, metric))
       ? [identity(run.id, observation)]
@@ -672,9 +683,19 @@ export function collectRunUsageEvidence(
   const totals = storedTotals(run);
   const children = options.children ?? new Map();
   // The same for every metric, so read once rather than once per metric.
-  const unfinished = unfinishedObservations(fold);
+  const loopPaths = aiLoopPaths(fold.observations);
+  const unfinished = unfinishedObservations(fold, loopPaths);
   const metric = (key: UsageMetric): MetricEvidence =>
-    buildMetricEvidence(run, fold, totals, key, children, options.limitations ?? [], unfinished);
+    buildMetricEvidence(
+      run,
+      fold,
+      totals,
+      key,
+      children,
+      options.limitations ?? [],
+      unfinished,
+      loopPaths
+    );
   return {
     runId: run.id,
     totals,
