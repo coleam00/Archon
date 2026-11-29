@@ -259,6 +259,34 @@ export function isIncludeCommandReadError(
   return value?.kind === 'read_error';
 }
 
+/**
+ * The caller's `with:` entry that chose a block node's resume source, recorded when an
+ * include replaces `$INPUTS.<name>` with a node id. A bad source fails the resume checks
+ * of the workflow that chose it, and those errors name this entry, which that workflow's
+ * author wrote, rather than only the block's internal node. The include id is the one in
+ * that workflow, so an outer include does not rename it.
+ */
+const SESSION_ARGUMENT = Symbol('archon.session-argument');
+
+export interface SessionArgument {
+  readonly include: string;
+  readonly input: string;
+}
+
+interface NodeWithSessionArgument {
+  [SESSION_ARGUMENT]?: SessionArgument;
+}
+
+export function readSessionArgument(node: object): SessionArgument | undefined {
+  return (node as NodeWithSessionArgument)[SESSION_ARGUMENT];
+}
+
+/** Attach or drop a node's session argument. @see SESSION_ARGUMENT */
+export function setSessionArgument(node: object, argument: SessionArgument | undefined): void {
+  if (argument === undefined) delete (node as NodeWithSessionArgument)[SESSION_ARGUMENT];
+  else (node as NodeWithSessionArgument)[SESSION_ARGUMENT] = argument;
+}
+
 /** `structuredClone` a node and re-attach every engine-private payload declared above,
  * including on loop_group body nodes. */
 export function cloneNodeWithEngineMetadata<T extends DagNode | IncludeDirective>(node: T): T {
@@ -281,6 +309,7 @@ function preserveEngineMetadata(
   const bindings = readComposedBindings(source);
   if (bindings !== undefined) attachComposedBindings(target, structuredClone(bindings));
   setIncludeOutputAliases(target, readIncludeOutputAliases(source));
+  setSessionArgument(target, readSessionArgument(source));
   attachForwardedFanOutWith(target, readForwardedFanOutWith(source));
   // Each copy gets its own body: a block included at two sites runs in two scopes, and
   // the provider walk and the validator key what they resolve by node object.

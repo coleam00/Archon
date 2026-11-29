@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import { mapOf, wf } from './include-expander.fixtures';
 import {
   bindingWorkflowNames,

@@ -19,7 +19,7 @@ import { dryRunWorkflow } from '../../dry-run';
 import { getWorkflowEventEmitter } from '../../event-emitter';
 import type { DagNode, NodeOutput, SkipCause } from '../../schemas';
 import { skipCauseSchema } from '../../schemas';
-import { expandWorkflowIncludes } from '../../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../../test-utils';
 import type { IWorkflowStore } from '../../store';
 import type { setupIncludeExpansionTests } from './composition-include-resume';
 

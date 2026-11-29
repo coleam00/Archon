@@ -192,3 +192,21 @@ describe('register_project', () => {
     await expect(tool.handler({ name: 'app', path: '/srv/app' })).rejects.toThrow('disk full');
   });
 });
+
+test('CHECK-12 INTEG-3 refuses chat launch of an include-only block', async () => {
+  const launch = mock(() => null);
+  const tool = buildInvokeWorkflowTool({
+    workflows: [
+      makeTestWorkflowWithSource({
+        name: 'review-cycle',
+        inputs: { implementor: { session: true } },
+      }),
+    ],
+    listCodebases: async () => [makeCodebase('my-app')],
+    onLaunch: launch,
+  });
+  expect(
+    await tool.handler({ workflow: 'review-cycle', project: 'my-app', prompt: 'review' })
+  ).toMatch(/session input 'implementor'.*must be included/);
+  expect(launch).not.toHaveBeenCalled();
+});

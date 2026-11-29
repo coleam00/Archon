@@ -22,7 +22,7 @@ import { executeDagWorkflow } from '../../../dag-executor';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../../../event-emitter';
 import type { DagNode, WorkflowDefinition } from '../../../schemas';
 import { dagNodeSchema } from '../../../schemas';
-import { expandWorkflowIncludes } from '../../../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../../../test-utils';
 import type { IWorkflowPlatform } from '../../../deps';
 import { WorkflowRunPauseConflictError, type IWorkflowStore } from '../../../store';
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';

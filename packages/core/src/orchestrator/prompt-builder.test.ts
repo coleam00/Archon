@@ -128,6 +128,20 @@ describe('formatWorkflowSection', () => {
       '  Inputs:\n    - base_branch (required): Branch to release from\n    - dry_run (default: false)\n    - note (optional)\n  Type:'
     );
   });
+
+  test('leaves out a block with a session input, which runs only when included', () => {
+    const section = formatWorkflowSection([
+      { name: 'implement', description: 'Implement', nodes: [] },
+      {
+        name: 'review-cycle',
+        description: 'Review cycle',
+        nodes: [],
+        inputs: { implementor: { session: true } },
+      },
+    ]);
+    expect(section).toContain('**implement**');
+    expect(section).not.toContain('review-cycle');
+  });
 });
 
 describe('buildOrchestratorSystemAppend', () => {

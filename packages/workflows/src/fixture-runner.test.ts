@@ -42,7 +42,7 @@ import * as gitModule from '@archon/git';
 import * as subprocess from './subprocess';
 import { parseWorkflow } from './loader';
 import { discoverWorkflows } from './workflow-discovery';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import type { WorkflowWithSource } from './schemas/workflow';
 import {
   DEFAULT_WORKFLOW_SOURCE_CONFIG,

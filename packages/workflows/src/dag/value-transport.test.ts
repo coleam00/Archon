@@ -21,7 +21,7 @@ import {
 import { executeDagWorkflow } from '../dag-executor';
 import type { DagNode, WorkflowRun, WorkflowDefinition } from '../schemas';
 import { dagNodeSchema } from '../schemas';
-import { expandWorkflowIncludes } from '../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../test-utils';
 import { mapOf, wf } from '../include-expander.fixtures';
 import type { IWorkflowStore, PersistedNodeOutput } from '../store';
 

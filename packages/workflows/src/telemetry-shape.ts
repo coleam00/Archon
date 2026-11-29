@@ -142,6 +142,7 @@ function getBundledSignatures(providers: ProviderRegistry): readonly BundledSign
   }
   const { workflows } = expandWorkflowIncludes(
     rawByName,
+    providers,
     collectBundledCommands(rawByName.values())
   );
   const signatures = [...workflows.values()].map(workflow => ({

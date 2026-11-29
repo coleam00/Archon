@@ -17,7 +17,7 @@ import {
 } from './executor/test-utils';
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import { join } from 'path';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import type { WorkflowDeps } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { prepareRunAiConfiguration } from './run-preflight';

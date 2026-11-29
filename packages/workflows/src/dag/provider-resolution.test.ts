@@ -16,7 +16,7 @@ import { missingMcpConfigMessage } from '../mcp-path';
 import { discoverWorkflows } from '../workflow-discovery';
 import { captureWorkflowSource, capturedSourceRoots } from '../workflow-source';
 import { readHomeMcpDirectory } from '../compiled-command';
-import { expandWorkflowIncludes } from '../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../test-utils';
 import {
   createMockStore,
   createMockDeps,

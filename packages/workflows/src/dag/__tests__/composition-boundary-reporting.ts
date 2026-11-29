@@ -5,7 +5,7 @@ import { skipCauseSchema, nodeSkipReasonSchema } from '../../schemas/node-state'
 import { readComposedMeta } from '../../compiled-command';
 import { executeDagWorkflow } from '../../dag-executor';
 import { dryRunWorkflow, formatDryRunTrace } from '../../dry-run';
-import { expandWorkflowIncludes } from '../../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../../test-utils';
 import { resolvedBodyNodes } from '../../graph-plan';
 import { getLog } from '../log';
 import { createBoundaryErrorHistory } from '../skip-node';

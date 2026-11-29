@@ -11,12 +11,29 @@ import type {
   WorkflowSource,
 } from './schemas/workflow';
 import { expandWorkflowIncludes } from './include-expander';
+import { providerRegistry } from '@archon/providers';
 import { resolveWorkflow } from './graph-plan';
 import type { CapturedSourceOwner } from './run-source';
 import type { IWorkflowStore, WorkflowEventInput } from './store';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { IncludeCommandContent } from './compiled-command';
 import { includeCommandContent } from './workflow-discovery/command-scan';
+
+/** Graph fixtures use the test process's provider registry. */
+export function expandTestWorkflowIncludes(
+  definitions: Parameters<typeof expandWorkflowIncludes>[0],
+  commandContents?: Parameters<typeof expandWorkflowIncludes>[2],
+  loadErrors?: Parameters<typeof expandWorkflowIncludes>[3],
+  namedScripts?: Parameters<typeof expandWorkflowIncludes>[4]
+): ReturnType<typeof expandWorkflowIncludes> {
+  return expandWorkflowIncludes(
+    definitions,
+    providerRegistry,
+    commandContents,
+    loadErrors,
+    namedScripts
+  );
+}
 
 const DEFAULT_NODE = { id: 'default', command: 'test-command' };
 
@@ -58,7 +75,7 @@ export function makeTestWorkflowWithSource(
   parseWarnings?: readonly string[]
 ): WorkflowWithSource {
   const raw = makeTestWorkflow(overrides);
-  const { workflows, errors } = expandWorkflowIncludes(new Map([[raw.name, raw]]));
+  const { workflows, errors } = expandTestWorkflowIncludes(new Map([[raw.name, raw]]));
   const workflow = workflows.get(raw.name);
   if (workflow === undefined) {
     throw new Error(`makeTestWorkflowWithSource: expansion failed: ${JSON.stringify(errors)}`);
@@ -88,7 +105,7 @@ export function makeTestComposedWorkflow(
   defs: readonly WorkflowDefinition[],
   name: string
 ): ResolvedWorkflow {
-  const { workflows, errors } = expandWorkflowIncludes(new Map(defs.map(d => [d.name, d])));
+  const { workflows, errors } = expandTestWorkflowIncludes(new Map(defs.map(d => [d.name, d])));
   if (errors.length > 0) {
     throw new Error(`makeTestComposedWorkflow: expansion failed: ${JSON.stringify(errors)}`);
   }
