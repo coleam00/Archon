@@ -324,7 +324,7 @@ async function readPresentationUsage(
 function runUsageLines(run: WorkflowRun | null, usage?: RunUsageReport): string[] {
   return run === null
     ? ['  Usage: unavailable (persisted run unavailable)']
-    : formatRunUsage(run.metadata, usage);
+    : formatRunUsage(run.metadata, usage, run.id);
 }
 
 function printRunUsage(run: WorkflowRun | null, usage?: RunUsageReport): void {

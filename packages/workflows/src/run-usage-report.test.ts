@@ -74,6 +74,8 @@ describe('recorded usage coverage', () => {
       expect(json).not.toContain(marker);
     expect(JSON.stringify(result)).not.toContain(record.invocation.id);
     expect(JSON.stringify(result)).not.toContain(record.attempt.id);
+    const failed = report([serializeNodeStateRecord(agent('review', measured, { failed: true }))]);
+    expect(JSON.stringify(failed)).not.toContain('PRIVATE_ERROR');
     expect(formatUsageReport(result)).toEqual([
       '  Usage: cost $0.25, input tokens 4, output tokens 2, recorded by all 1/1 AI nodes.',
     ]);
@@ -115,6 +117,68 @@ describe('recorded usage coverage', () => {
     expect(result.coverage.inputTokens.expectedNodes).not.toBeNull();
     // Both rows name the same node, so the conflict hides no node.
     expect(result.coverage.usd.expectedNodes).toBe(1);
+  });
+
+  it('keeps an item unknown when no member run certified a contributor', () => {
+    const legacy = {
+      totals: { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+      coverage: {
+        usd: {
+          state: 'unknown' as const,
+          recordedNodes: 1,
+          expectedNodes: 1,
+          gaps: [{ path: 'build', reason: 'unknown' as const }],
+        },
+        inputTokens: {
+          state: 'unknown' as const,
+          recordedNodes: 1,
+          expectedNodes: 1,
+          gaps: [{ path: 'build', reason: 'unknown' as const }],
+        },
+        outputTokens: {
+          state: 'unknown' as const,
+          recordedNodes: 1,
+          expectedNodes: 1,
+          gaps: [{ path: 'build', reason: 'unknown' as const }],
+        },
+      },
+    };
+    const aggregate = aggregateUsageReports([legacy]);
+    expect(aggregate.coverage.usd.state).toBe('unknown');
+    expect(aggregate.coverage.usd.recordedNodes).toBe(1);
+    expect(aggregate.coverage.usd.expectedNodes).toBe(1);
+  });
+
+  it("does not call an own run's gap a child run's gap", () => {
+    const partial = {
+      totals: { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+      coverage: {
+        usd: {
+          state: 'partial' as const,
+          recordedNodes: 1,
+          expectedNodes: 2,
+          gaps: [{ runId: 'run', path: 'review', reason: 'unsupported' as const }],
+        },
+        inputTokens: {
+          state: 'complete' as const,
+          recordedNodes: 2,
+          expectedNodes: 2,
+          gaps: [],
+        },
+        outputTokens: {
+          state: 'complete' as const,
+          recordedNodes: 2,
+          expectedNodes: 2,
+          gaps: [],
+        },
+      },
+    };
+    expect(formatUsageReport(partial, new Set(['run']))).toContain(
+      '    review: cost not recorded (unsupported)'
+    );
+    expect(formatUsageReport(partial)).toContain(
+      '    review (child run): cost not recorded (unsupported)'
+    );
   });
 
   it('certifies a node only when its usage figure and typed spend agree', () => {

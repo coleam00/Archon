@@ -11,6 +11,7 @@ import {
   aggregateUsageReports,
   collectRunUsageEvidence,
   itemRunUsageReport,
+  notStartedUsageReport,
   toRunUsageReport,
   unknownRunUsageEvidence,
   unknownRunUsageReport,
@@ -31,7 +32,6 @@ function getLog(): ReturnType<typeof createLogger> {
 export const USAGE_REPORT_EVENT_TYPES = [
   ...NODE_STATE_EVENT_TYPES,
   DEFERRED_NODE_USAGE_EVENT_TYPE,
-  'workflow_completed',
 ] as const;
 export type RunUsageReadStore = Pick<IWorkflowStore, 'getWorkflowRunsByIds' | 'listEventsForRuns'>;
 
@@ -69,8 +69,7 @@ function readHistory(run: WorkflowRun, events: readonly WorkflowEventRow[]): Usa
   const limitations: UsageLimitation[] = [];
   for (const event of events) {
     if (!event.step_name) {
-      if (event.event_type !== 'workflow_completed')
-        limitations.push({ runId: run.id, reason: 'record_unreadable' });
+      limitations.push({ runId: run.id, reason: 'record_unreadable' });
       continue;
     }
     const row = { ...event, step_name: event.step_name };
@@ -250,9 +249,13 @@ export async function readItemUsage(
   missingRunIds: readonly string[]
 ): Promise<{ reports: RunUsageReport[]; aggregate: RunUsageReport }> {
   const read = await readRunUsageReports(store, runs);
-  const reports = runs.map(run =>
-    itemRunUsageReport(run, read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable'))
-  );
+  const reports = runs.map(run => {
+    const resolved = read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+    // An admitted run that never started has no AI node to account for.
+    const notStarted =
+      run.status === 'pending' && Object.values(resolved.totals).every(amount => amount === null);
+    return itemRunUsageReport(run, notStarted ? notStartedUsageReport() : resolved);
+  });
   const aggregate = aggregateUsageReports(reports, {
     missingRunIds,
     // A recorded figure with only one token axis says the token totals are unknown, as the
