@@ -133,6 +133,14 @@ export const checksSettledEventSchema = z.object({
   result: settledChecksResultSchema,
 });
 
+/**
+ * Whether no forge sends events of `kind`: a source builds them from what it reads, so only
+ * a source that observes delivers them.
+ */
+export function isObservedOnlyEvent(kind: string): boolean {
+  return kind === checksSettledEventSchema.shape.kind.value;
+}
+
 export const forgeEventSchema = z.discriminatedUnion('kind', [
   issueLifecycleEventSchema,
   prLifecycleEventSchema,

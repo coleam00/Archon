@@ -33,6 +33,12 @@ export interface ObservedItemWait {
   itemKey: string;
   /** The repository URL of the project of the run that left the wait, when it has one. */
   remote: string | null;
+  /**
+   * The wait's deadline has passed and this is its one last read, for what happened between
+   * the previous pass and the deadline. A plugin reads it only for a binding whose event no
+   * webhook carries, such as settled checks; the others keep their cutoff at the deadline.
+   */
+  pastDeadline?: true;
 }
 
 const observedLabelReadSchema = z

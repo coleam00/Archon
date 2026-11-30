@@ -125,7 +125,10 @@ export const checksObservationSchema = checkSetSchema.safeExtend({
   revision: gitObjectIdSchema,
   required: checkSetSchema.nullable(),
   approvalPending: z.boolean().nullable().optional(),
-  /** Whether CI runs on the commit have not completed, some perhaps with no check reported yet. */
+  /**
+   * Whether a CI run on the commit has not finished or waits for approval to run, perhaps
+   * with no check reported yet. Absent when the plugin does not say.
+   */
   runsPending: z.boolean().nullable().optional(),
 });
 export type ChecksObservation = z.infer<typeof checksObservationSchema>;
@@ -135,7 +138,7 @@ export const commitChecksObservationSchema = checkSetSchema.safeExtend({
   branch: z.string().min(1).nullable(),
   revision: gitObjectIdSchema,
   approvalPending: z.boolean().nullable().optional(),
-  /** Whether CI runs on the commit have not completed, some perhaps with no check reported yet. */
+  /** As on `checksObservationSchema`. */
   runsPending: z.boolean().nullable().optional(),
 });
 export type CommitChecksObservation = z.infer<typeof commitChecksObservationSchema>;
@@ -536,18 +539,19 @@ export function summarizeChecks(
 
 /**
  * What a set of checks came to, or null while it has not settled: while a check is pending,
- * a CI run has not completed (it may have reported no check yet), or runs wait for approval
- * to run. The pending count decides, not the state: the state is red as soon as one check
- * fails, while others still run. No checks at all is not settled either: right after a push
- * none may be registered yet.
+ * or a CI run has not finished or waits for approval to run (it may have reported no check
+ * yet). A plugin that does not say whether runs are pending gives no evidence of settling,
+ * so its checks never settle. The pending count decides, not the state: the state is red as
+ * soon as one check fails, while others still run. No checks at all is not settled either:
+ * right after a push none may be registered yet. A check that concluded asking for an
+ * action has finished; it settles as gated.
  */
 export function settledChecks(set: {
   summary: z.infer<typeof checksSummarySchema>;
-  approvalPending?: boolean | null;
   runsPending?: boolean | null;
 }): SettledChecksResult | null {
   const { state, counts } = set.summary;
-  if (counts.pending > 0 || set.runsPending === true || set.approvalPending === true) return null;
+  if (counts.pending > 0 || set.runsPending !== false) return null;
   if (state === 'none' || state === 'pending') return null;
   return state;
 }

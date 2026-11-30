@@ -564,7 +564,8 @@ describe('GitHub source plugin observing open waits', () => {
   function reader(
     units: CheckObservation[],
     reviews: ReturnType<typeof review>[] = [],
-    host = 'github.com'
+    host = 'github.com',
+    runsPending: boolean | null = false
   ) {
     const reads: unknown[] = [];
     return {
@@ -579,6 +580,7 @@ describe('GitHub source plugin observing open waits', () => {
             revision: input.revision,
             units,
             summary: summarizeChecks(units),
+            runsPending,
           };
         },
         async prReviews(input: { remote: string; number: number }) {
@@ -1028,15 +1030,24 @@ describe('GitHub source plugin observing open waits', () => {
     const again = await observe({ labels: [], waits: [wait], forge: done.forge });
     expect(again.acceptances.map(a => a.receipt.deliveryId)).toEqual([deliveryId]);
 
-    // A rerun has new check-run ids, so it settles as a new delivery.
+    // A rerun has new check-run ids, so the same outcomes settle as a new delivery.
     const rerun = reader([
       unit('77', 'completed'),
-      unit('88', 'completed'),
+      unit('88', 'completed', 'failure'),
       unit('79', 'completed'),
     ]);
     const after = await observe({ labels: [], waits: [wait], forge: rerun.forge });
     expect(after.acceptances).toHaveLength(1);
+    expect(after.acceptances[0]?.receipt.deliveryId).toStartWith(
+      `observe:checks-settled:github.com/owner/repo@${revision}:red:`
+    );
     expect(after.acceptances[0]?.receipt.deliveryId).not.toBe(deliveryId);
+
+    // A plugin that does not say whether CI runs are pending gives no settled event.
+    const unsaid = reader([unit('77', 'completed')], [], 'github.com', null);
+    expect((await observe({ labels: [], waits: [wait], forge: unsaid.forge })).acceptances).toEqual(
+      []
+    );
   });
 
   test('a commit status posted again with the same result settles as the same delivery', async () => {
@@ -1059,9 +1070,29 @@ describe('GitHub source plugin observing open waits', () => {
       waits: [wait],
       forge: reader([status('101', 'Build')]).forge,
     });
-    expect(again.acceptances.map(a => a.receipt.deliveryId)).toEqual(
-      first.acceptances.map(a => a.receipt.deliveryId)
+    expect(first.acceptances).toHaveLength(1);
+    expect(again.acceptances.map(a => a.receipt.deliveryId)).toEqual([
+      first.acceptances[0]?.receipt.deliveryId,
+    ]);
+  });
+
+  test('past its deadline a wait is read once for settled checks only', async () => {
+    const { observe } = await observer([settledWake, checksWake, reviewWake]);
+    const { forge, reads } = reader(
+      [unit('77', 'completed')],
+      [review('300', 'APPROVED', revision)]
     );
+    const observed = await observe({
+      labels: [],
+      waits: [
+        { ...wait, pastDeadline: true },
+        { ...reviewWait, pastDeadline: true },
+      ],
+      forge,
+    });
+    // The review keeps its cutoff: not read. The commit's read wakes only the settled binding.
+    expect(reads).toEqual([{ remote, revision }]);
+    expect(observed.acceptances.map(a => a.bindings[0]?.bindingId)).toEqual(['checks-settled']);
   });
 
   test('a source that receives webhooks delivers settled checks only by observing', async () => {
@@ -1199,6 +1230,7 @@ describe('GitHub source plugin settled checks, observed through the engine', () 
             state: 'green',
             counts: { total: 3, green: 3, red: 0, pending: 0, gated: 0, unknown: 0 },
           },
+          runsPending: false,
         }),
         prReviews: refused,
         issuesWithLabel: refused,

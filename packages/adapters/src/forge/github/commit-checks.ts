@@ -195,8 +195,14 @@ async function readCommitChecks(
     approvalPending:
       workflows.some(run => run.head_sha === revision && run.conclusion === 'action_required') ||
       units.some(unit => unit.result === 'action_required'),
-    // A queued run may have no check run yet, so the units alone can read as finished.
-    runsPending: workflows.some(run => run.head_sha === revision && run.status !== 'completed'),
+    // A queued run may have no check run yet, and a run waiting for approval has not run its
+    // jobs, so the units alone can read as finished. Check suites of other apps are not read:
+    // GitHub leaves a suite queued forever for an installed app that reports no check.
+    runsPending: workflows.some(
+      run =>
+        run.head_sha === revision &&
+        (run.status !== 'completed' || run.conclusion === 'action_required')
+    ),
   };
 }
 

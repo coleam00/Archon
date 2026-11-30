@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { z } from '@hono/zod-openapi';
 import {
   type ForgeEvent,
+  isObservedOnlyEvent,
   mapForgeInputs,
   matchForgeEvent,
   readForgeEventField,
@@ -243,7 +244,12 @@ function planTargets(
       itemKey: wait.itemKey,
     };
     const bindings = config.bindings.filter(
-      binding => binding.wake?.workflow === wait.workflowName && binding.wake.wait === wait.event
+      binding =>
+        binding.wake?.workflow === wait.workflowName &&
+        binding.wake.wait === wait.event &&
+        // Past its deadline a wait gets one last read, for settled checks only: no webhook
+        // carries them. Checks and reviews keep their cutoff at the deadline.
+        (wait.pastDeadline !== true || isObservedOnlyEvent(binding.selector.kind))
     );
     // Another source may serve a wait this one binds nothing to.
     if (bindings.length === 0) continue;

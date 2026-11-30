@@ -450,7 +450,7 @@ test('passes the public read conformance kit for an external-status-only reposit
 });
 
 test.each([
-  ['action_required', 'head', true, false],
+  ['action_required', 'head', true, true],
   ['action_required', 'old-head', false, false],
   [null, 'head', false, true],
   [null, 'old-head', false, false],

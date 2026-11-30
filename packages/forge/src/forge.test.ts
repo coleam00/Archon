@@ -32,23 +32,29 @@ describe('settled checks', () => {
     const total = Object.values(full).reduce((sum, count) => sum + count, 0);
     return { state, counts: { total, ...full } };
   };
+  const done = { runsPending: false };
   test.each([
-    ['one check still pending', summary('pending', { green: 2, pending: 1 }), {}, null],
-    ['a failure while another still runs', summary('red', { red: 1, pending: 1 }), {}, null],
-    ['all concluded green', summary('green', { green: 3 }), {}, 'green'],
-    ['all concluded with a failure', summary('red', { green: 2, red: 1 }), {}, 'red'],
-    ['no checks registered yet', summary('none', {}), {}, null],
+    ['one check still pending', summary('pending', { green: 2, pending: 1 }), done, null],
+    ['a failure while another still runs', summary('red', { red: 1, pending: 1 }), done, null],
+    ['all concluded green', summary('green', { green: 3 }), done, 'green'],
+    ['all concluded with a failure', summary('red', { green: 2, red: 1 }), done, 'red'],
+    [
+      'a check concluded asking for an action',
+      summary('gated', { green: 1, gated: 1 }),
+      done,
+      'gated',
+    ],
+    ['no checks registered yet', summary('none', {}), done, null],
+    [
+      'a plugin that does not say whether runs are pending',
+      summary('green', { green: 1 }),
+      {},
+      null,
+    ],
     [
       'a CI run with no check reported yet',
       summary('green', { green: 1 }),
       { runsPending: true },
-      null,
-    ],
-    ['runs waiting for approval to run', summary('none', {}), { approvalPending: true }, null],
-    [
-      'green beside runs waiting for approval',
-      summary('green', { green: 1 }),
-      { approvalPending: true },
       null,
     ],
   ] as const)('%s', (_name, checks, runs, expected) => {
