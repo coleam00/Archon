@@ -77,49 +77,74 @@ export function scanSource(text: string): { masked: string; comments: Comment[] 
       if (chars[index] !== '\n') chars[index] = ' ';
     }
   };
-  for (let index = 0; index < text.length; ) {
-    const char = text[index];
-    const next = text[index + 1];
-    if (char === '/' && next === '/') {
-      const end = text.indexOf('\n', index);
-      const stop = end === -1 ? text.length : end;
-      comments.push({ start: index, end: stop, text: text.slice(index, stop) });
-      blank(index, stop);
-      index = stop;
-    } else if (char === '/' && next === '*') {
-      const end = text.indexOf('*/', index + 2);
-      const stop = end === -1 ? text.length : end + 2;
-      comments.push({ start: index, end: stop, text: text.slice(index, stop) });
-      blank(index, stop);
-      index = stop;
-    } else if (char === '"' || char === "'") {
-      let stop = index + 1;
-      while (stop < text.length) {
-        if (text[stop] === '\\') stop += 2;
-        else if (text[stop] === char) {
-          stop++;
-          break;
-        } else if (text[stop] === '\n') break;
-        else stop++;
-      }
-      blank(index, Math.min(stop, text.length));
-      index = stop;
-    } else if (char === '`') {
-      // The whole template, interpolation included, is opaque: a call written inside `${}`
-      // is outside this check's reach (see the limits above).
-      let stop = index + 1;
-      while (stop < text.length) {
-        if (text[stop] === '\\') stop += 2;
-        else if (text[stop] === '`') {
-          stop++;
-          break;
-        } else stop++;
-      }
-      blank(index, Math.min(stop, text.length));
-      index = stop;
-    } else index++;
+  let index = 0;
+  while (index < text.length) {
+    const span = spanAt(text, index);
+    if (span === null) {
+      index++;
+      continue;
+    }
+    if (span.comment)
+      comments.push({ start: index, end: span.stop, text: text.slice(index, span.stop) });
+    blank(index, span.stop);
+    index = span.stop;
   }
   return { masked: chars.join(''), comments };
+}
+
+interface Span {
+  /** Where the comment or literal ends, exclusive. */
+  stop: number;
+  /** Whether the span is a comment. */
+  comment: boolean;
+}
+
+/** The end of the comment or quoted literal starting at `index`, or null for ordinary code. */
+function spanAt(text: string, index: number): Span | null {
+  const char = text[index];
+  const next = text[index + 1];
+  if (char === '/' && next === '/') return lineComment(text, index);
+  if (char === '/' && next === '*') return blockComment(text, index);
+  // The whole template, interpolation included, is opaque: a call written inside `${}` is
+  // outside this check's reach (see the limits above).
+  if (char === '"' || char === "'") return quoted(text, index);
+  if (char === '`') return template(text, index);
+  return null;
+}
+
+function lineComment(text: string, index: number): Span {
+  const end = text.indexOf('\n', index);
+  return { stop: end === -1 ? text.length : end, comment: true };
+}
+
+function blockComment(text: string, index: number): Span {
+  const end = text.indexOf('*/', index + 2);
+  return { stop: end === -1 ? text.length : end + 2, comment: true };
+}
+
+function quoted(text: string, index: number): Span {
+  const quote = text[index];
+  let stop = index + 1;
+  while (stop < text.length && text[stop] !== '\n') {
+    if (text[stop] === '\\') stop += 2;
+    else if (text[stop] === quote) {
+      stop++;
+      break;
+    } else stop++;
+  }
+  return { stop: Math.min(stop, text.length), comment: false };
+}
+
+function template(text: string, index: number): Span {
+  let stop = index + 1;
+  while (stop < text.length) {
+    if (text[stop] === '\\') stop += 2;
+    else if (text[stop] === '`') {
+      stop++;
+      break;
+    } else stop++;
+  }
+  return { stop: Math.min(stop, text.length), comment: false };
 }
 
 function addNamedBinding(bindings: Bindings, clause: string): void {
@@ -136,7 +161,10 @@ function addNamedBinding(bindings: Bindings, clause: string): void {
 /** The local bindings a file imports from `node:child_process`. */
 export function childProcessBindings(text: string): Bindings {
   const bindings: Bindings = { names: new Map(), namespaces: new Set() };
-  const imports = /\bimport\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]((?:node:)?child_process)['"]/g;
+  // One declaration at a time: the clause may not run past `;` or a quote, so an earlier
+  // `import ... from 'node:fs'` cannot be consumed together with this one.
+  const imports =
+    /(?:^|\n)\s*import\s+(?:type\s+)?([^;'"]*?)\s+from\s+['"]((?:node:)?child_process)['"]/g;
   for (const match of text.matchAll(imports)) {
     const clause = match[1];
     if (!CHILD_PROCESS_MODULE.test(match[2])) continue;
@@ -245,7 +273,9 @@ export function checkSource(file: string, text: string): string[] {
     // A non-detached test child inherits the test runner's console; only a detached one gets
     // a new console window of its own.
     if (test && !/\bdetached\b/.test(args)) continue;
-    if (args.includes('windowsHide')) continue;
+    // The option itself, not the word: `windowsHide: false` and a shorthand variable need an
+    // explicit exemption instead of reading as hidden.
+    if (/\bwindowsHide\s*:\s*true\b/.test(args)) continue;
     if (isExempt(comments, call, lineAt)) continue;
     failures.push(
       `${file}:${lineAt(call.start)}: ${call.callee}() can open a console window on Windows; pass windowsHide: true, or put // windows-hide-exempt: <reason> on or above the call`

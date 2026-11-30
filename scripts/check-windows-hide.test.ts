@@ -62,6 +62,24 @@ describe('checkSource', () => {
     ).toHaveLength(1);
   });
 
+  test('reads the child_process import after another import', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        "import { readFileSync } from 'node:fs';\nimport { spawn } from 'node:child_process';\nspawn('git', ['status']);\n"
+      )
+    ).toHaveLength(1);
+  });
+
+  test('fails a spawn whose windowsHide is false or a bare variable', () => {
+    expect(
+      checkSource('src/a.ts', `${CHILD_PROCESS}spawn('git', [], { windowsHide: false });\n`)
+    ).toHaveLength(1);
+    expect(
+      checkSource('src/a.ts', `${CHILD_PROCESS}spawn('git', [], { windowsHide });\n`)
+    ).toHaveLength(1);
+  });
+
   test('does not match a method that merely shares a spawner name', () => {
     expect(checkSource('src/a.ts', `${CHILD_PROCESS}const match = /run/.exec('run');\n`)).toEqual(
       []
