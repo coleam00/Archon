@@ -20,7 +20,16 @@ curl -fsSL https://archon.diy/install | bash
 
 # Choose providers without the question
 curl -fsSL https://archon.diy/install | bash -s -- --providers codex
+
+# Install into a folder you choose
+curl -fsSL https://archon.diy/install | INSTALL_DIR="$HOME/.local/bin" bash
 ```
+
+The installer puts `archon` in `/usr/local/bin` when you can write there without
+`sudo`, or when an `archon` is already there. Otherwise it uses `~/.local/bin`
+or `~/bin` if that folder is on your `PATH`. With neither, it asks for `sudo`; with no terminal to ask on, it stops and
+prints the `INSTALL_DIR` command and the `PATH` line instead. `INSTALL_DIR` is
+used exactly as given; put it before `bash`, not before `curl`.
 
 > **x64 compatibility:** Compiled x64 binaries require AVX2. Older Intel/AMD
 > hardware and virtual machines that mask AVX2 cannot use the x64 quick install;
@@ -117,6 +126,7 @@ path configured by the user always wins. Otherwise, read the manifest, require
 `binary` to be an absolute executable path, and launch it directly. If the file
 is absent or invalid, fall back to the documented platform default or ask the
 user to choose a binary. The quick-installer defaults are `/usr/local/bin/archon`
+(or `~/.local/bin/archon` or `~/bin/archon`, see [Quick Install](#macos--linux))
 on macOS/Linux and `%USERPROFILE%\.archon\bin\archon.exe` on Windows; expand
 `%USERPROFILE%` to the user's home directory before invoking the Windows path.
 
