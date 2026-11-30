@@ -174,6 +174,20 @@ test('an item a step ran is set aside at rest, never backlog', () => {
   expect(projectSetAside([ran], words).map(entry => entry.read.item.key)).toEqual(['ran']);
 });
 
+test('a survey still running is backlog with its state, not set aside', () => {
+  const read = item('live', 'resting', { starts: ['2026-11-22 10:00:00'] });
+  const running = {
+    ...read,
+    standing: { ...read.standing, runId: null },
+    runs: read.runs.map(run => ({ ...run, completedAt: null, status: 'running', outcome: null })),
+  } as unknown as ItemRead;
+  expect(isSurveyedBacklog(running)).toBe(true);
+  expect(projectSetAside([running], words)).toEqual([]);
+  expect(projectSurveyed([running], words)).toEqual([
+    { read: running, verdict: 'Surveying', at: '2026-11-22 10:00:00' },
+  ]);
+});
+
 test('a survey item an operator ended is set aside, never backlog', () => {
   const ended = {
     ...surveyed('ended', 'drop'),
