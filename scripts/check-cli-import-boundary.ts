@@ -65,6 +65,19 @@ function buildImportGraph(entry: string, outdir: string): BuildMetafile {
   return JSON.parse(readFileSync(metafilePath, 'utf8')) as BuildMetafile;
 }
 
+/** The GitHub source plugin and the files it imports, which normalize events and read actors. */
+const GITHUB_SOURCE_PLUGIN_FILES = new Set(
+  [
+    'source-plugin',
+    'source-config',
+    'normalize-event',
+    'observed-events',
+    'actor',
+    'api',
+    'webhook-signature',
+  ].map(name => `packages/adapters/src/forge/github/${name}.ts`)
+);
+
 function forbiddenBundleInput(input: string): boolean {
   const internal = repositoryInput(input);
   if (internal?.startsWith('packages/server/')) return true;
@@ -72,11 +85,14 @@ function forbiddenBundleInput(input: string): boolean {
     // Declarations, platform policies and the GitHub source plugin's config schema that
     // `pack bindings` checks an event binding against, the item tracker, which a CLI
     // process runs before it exits, and the forge reader `workflow wake` hands a source
-    // that observes waits. None of them is server or chat code.
+    // that observes waits, and the source plugins Archon carries (`archon:github`,
+    // `archon:standard-webhooks`), which `workflow wake` loads. None of them is server or
+    // chat code.
     return (
       internal !== 'packages/adapters/src/platform-policies.ts' &&
-      internal !== 'packages/adapters/src/forge/github/source-config.ts' &&
+      !GITHUB_SOURCE_PLUGIN_FILES.has(internal) &&
       internal !== 'packages/adapters/src/forge/source-forge-reader.ts' &&
+      !internal.startsWith('packages/adapters/src/sources/') &&
       !internal.startsWith('packages/adapters/src/item-tracker/') &&
       !internal.endsWith('/policy.ts')
     );
