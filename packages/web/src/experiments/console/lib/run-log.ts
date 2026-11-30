@@ -22,7 +22,17 @@ import type {
   TextEvent,
 } from '../primitives/event';
 import type { ProviderEvent, ProviderEventRecord, RunProviderEvents } from './provider-events';
+import { ensureUtc } from './format';
 import { stripWorktreeCd, type KnownPath } from './run-paths';
+
+/**
+ * Epoch ms for any time the log compares. Messages and workflow events arrive as naive
+ * SQLite strings that mean UTC, provider events as ISO with `Z`; a bare `Date.parse` would
+ * read the naive ones in the viewer's timezone and misorder them against the others.
+ */
+function timeOf(timestamp: string): number {
+  return Date.parse(ensureUtc(timestamp));
+}
 
 interface PairedToolCall {
   record: ProviderEventRecord;
@@ -92,7 +102,7 @@ function completedToolCall(
     // A translated legacy row's time is its row's `created_at`, 1 s apart on
     // SQLite, so it cannot time a call.
     ...(record.attemptId !== null
-      ? { durationMs: Date.parse(record.observedAt) - Date.parse(entry.timestamp) }
+      ? { durationMs: timeOf(record.observedAt) - timeOf(entry.timestamp) }
       : {}),
   };
 }
@@ -367,7 +377,7 @@ function systemRow(m: Message, at: number): LogEntry {
 function runEventEntries(events: RunEvent[]): LogEntry[] {
   const entries: LogEntry[] = [];
   for (const e of events) {
-    const at = new Date(e.timestamp).getTime();
+    const at = timeOf(e.timestamp);
     if (e.kind === 'artifact') entries.push({ kind: 'artifact', key: `a:${e.id}`, at, event: e });
     else if (e.kind === 'text') entries.push({ kind: 'text', key: `text:${e.id}`, at, event: e });
     else if (e.kind === 'system' || e.kind === 'error') {
@@ -385,9 +395,9 @@ function runEventEntries(events: RunEvent[]): LogEntry[] {
  * be an unmarked relay draws its events too, as a run with no conversation does: there is
  * no copy to draw twice. Otherwise the run is an older engine's, which relayed its text
  * unmarked: its turns draw no text from events, since drawing both would show its text
- * twice. Each of its agent messages instead becomes a turn of the node whose window holds
- * it, placed among that node's calls by time, so a message still comes before the calls
- * that followed it.
+ * twice. Each of its agent messages instead becomes a turn of the one node whose own span
+ * holds it, placed among that node's calls by time, so a message still comes before the
+ * calls that followed it. A message no single node's span holds stays a card.
  */
 function sectionsAndMessages(
   input: RunLogInput,
@@ -407,7 +417,7 @@ function sectionsAndMessages(
       node.nodeId,
       node,
       turnsOf(node.nodeId, node.status !== 'running'),
-      new Date(node.startedAt).getTime(),
+      timeOf(node.startedAt),
       input
     )
   );
@@ -417,7 +427,7 @@ function sectionsAndMessages(
     const turns = turnsOf(step, false);
     if (turns.length === 0) continue;
     const first = records[0]?.observedAt ?? turns[0]?.timestamp ?? '';
-    sections.push(section(step, null, turns, new Date(first).getTime(), input));
+    sections.push(section(step, null, turns, timeOf(first), input));
   }
   return { sections, messages };
 }
@@ -426,7 +436,7 @@ function sectionsAndMessages(
  * Each conversation message, as a turn of the step it belongs to or as an entry of its own.
  * In a run that draws provider text, a marked relay belongs to its step, and is left out
  * when that step recorded text of its own. In an older run, an agent message belongs to
- * the node whose window holds it.
+ * the one node whose own span holds it.
  */
 function placeMessages(
   input: RunLogInput,
@@ -455,7 +465,7 @@ function relayStep(m: Message, steps: ReadonlySet<string>): string | undefined {
 /** An older run's agent message belongs to its node by time; one with an error stays a card. */
 function olderRelayStep(m: Message, nodeRuns: readonly NodeRun[]): string | undefined {
   if (!couldBeUnmarkedRelay(m) || m.error !== null) return undefined;
-  return nodeAt(nodeRuns, Date.parse(m.timestamp))?.nodeId;
+  return nodeAt(nodeRuns, timeOf(m.timestamp))?.nodeId;
 }
 
 function stepHasText(providerEvents: RunProviderEvents, step: string): boolean {
@@ -484,7 +494,7 @@ function messageTurn(m: Message, showInline: boolean): Turn {
 
 /** A node-blind message: a system row, a card, or nothing when the card would be empty. */
 function messageEntry(m: Message, showInline: boolean): LogEntry[] {
-  const at = Date.parse(m.timestamp);
+  const at = timeOf(m.timestamp);
   if (isSystemCategory(m.category) || m.role === 'system') return [systemRow(m, at)];
   const items = inlineItems(m, showInline);
   // With no text, no error and none of its calls drawn (they come from provider events),
@@ -500,13 +510,13 @@ function messageEntry(m: Message, showInline: boolean): LogEntry[] {
  */
 function byTime(turns: readonly Turn[], said: readonly Turn[]): Turn[] {
   const messages = [...said]
-    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+    .sort((a, b) => timeOf(a.timestamp) - timeOf(b.timestamp))
     .map(turn => ({ ...turn, items: [...turn.items] }));
   const placed: Turn[] = [];
   let next = 0;
   for (const item of turns.flatMap(turn => turn.items)) {
-    const at = Date.parse(item.timestamp);
-    while (next < messages.length && Date.parse(messages[next].timestamp) <= at) {
+    const at = timeOf(item.timestamp);
+    while (next < messages.length && timeOf(messages[next].timestamp) <= at) {
       placed.push(messages[next]);
       next += 1;
     }
@@ -518,21 +528,26 @@ function byTime(turns: readonly Turn[], said: readonly Turn[]): Turn[] {
   return [...placed, ...messages.slice(next)];
 }
 
-/** A node's slice of the run, `[startedAt, nextNode.startedAt)`: where node-blind entries go. */
+/** A node's slice of the run, `[startedAt, nextNode.startedAt)`: what the node filter shows. */
 function nodeWindow(nodeRuns: readonly NodeRun[], idx: number): { start: number; end: number } {
   const next = nodeRuns[idx + 1];
   return {
-    start: Date.parse(nodeRuns[idx].startedAt),
-    end: next !== undefined ? Date.parse(next.startedAt) : Infinity,
+    start: timeOf(nodeRuns[idx].startedAt),
+    end: next !== undefined ? timeOf(next.startedAt) : Infinity,
   };
 }
 
-/** The node whose window holds `at`; none before the first node starts. */
+/**
+ * The one node whose own span, `[startedAt, endedAt]`, holds `at`. None when no span does,
+ * or when the spans of parallel nodes both do: time cannot tell which of them spoke.
+ */
 function nodeAt(nodeRuns: readonly NodeRun[], at: number): NodeRun | undefined {
-  return nodeRuns.find((_, idx) => {
-    const { start, end } = nodeWindow(nodeRuns, idx);
-    return at >= start && at < end;
-  });
+  const holders = nodeRuns.filter(
+    node =>
+      at >= timeOf(node.startedAt) &&
+      at <= (node.endedAt === null ? Infinity : timeOf(node.endedAt))
+  );
+  return holders.length === 1 ? holders[0] : undefined;
 }
 
 /** Consecutive trivial sections, two or more, become one fold. */

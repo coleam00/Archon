@@ -390,37 +390,67 @@ describe('buildRunLog', () => {
     expect(log.messageCount).toBe(1);
   });
 
-  test('an older run draws no text from events, and places each message among its node’s calls by time', () => {
-    // Recorded before the engine marked its sends: no message carries a mark.
-    const route = node('route', 0, 'completed', 60_000);
-    const records = [
-      record('route', 'a1', 0, at(1), call('t0', 'Glob')),
-      record('route', 'a1', 1, at(2), say('I will read the issue.')),
-      record('route', 'a1', 2, at(3), call('t1', 'Read')),
-      record('route', 'a1', 3, at(4), call('t2', 'Grep')),
-      record('route', 'a1', 4, at(20), say('Now the tests.')),
-      record('route', 'a1', 5, at(25), call('t3', 'Bash')),
-    ];
-    const log = build([route], {
-      messages: [
-        message('m1', 'I will read the issue.', 2),
-        message('m2', 'Now the tests.', 20),
-        message('m3', 'Done.', 70),
-      ],
-      providerEvents: new Map([['route', records]]),
+  /** A message as the server sends it from SQLite: `created_at` naive, meaning UTC. */
+  const sqliteMessage = (id: string, content: string, seconds: number): Message => ({
+    ...message(id, content, seconds),
+    timestamp: at(seconds).replace('T', ' ').slice(0, 19),
+  });
+
+  test.each(['America/New_York', 'Europe/Berlin'])(
+    'an older run draws no text from events, and places each message among its node’s calls by time, in %s',
+    timezone => {
+      // Recorded before the engine marked its sends: no message carries a mark.
+      const route = node('route', 0, 'completed', 60_000);
+      const records = [
+        record('route', 'a1', 0, at(1), call('t0', 'Glob')),
+        record('route', 'a1', 1, at(2), say('I will read the issue.')),
+        record('route', 'a1', 2, at(3), call('t1', 'Read')),
+        record('route', 'a1', 3, at(4), call('t2', 'Grep')),
+        record('route', 'a1', 4, at(20), say('Now the tests.')),
+        record('route', 'a1', 5, at(25), call('t3', 'Bash')),
+      ];
+      const viewerTimezone = process.env.TZ;
+      process.env.TZ = timezone;
+      try {
+        const log = build([route], {
+          messages: [
+            sqliteMessage('m1', 'I will read the issue.', 2),
+            sqliteMessage('m2', 'Now the tests.', 20),
+            sqliteMessage('m3', 'Done.', 50),
+          ],
+          providerEvents: new Map([['route', records]]),
+        });
+        expect(shape(log.entries)).toEqual([
+          {
+            section: 'route',
+            turns: [
+              [null, 'Glob'],
+              ['I will read the issue.', 'Read', 'Grep'],
+              ['Now the tests.', 'Bash'],
+              ['Done.'],
+            ],
+          },
+        ]);
+        expect([log.messageCount, log.toolCallCount]).toEqual([3, 4]);
+      } finally {
+        if (viewerTimezone === undefined) delete process.env.TZ;
+        else process.env.TZ = viewerTimezone;
+      }
+    }
+  );
+
+  test('an older run’s message that two parallel nodes’ spans hold stays a card', () => {
+    const a = node('a', 0, 'completed', 60_000);
+    const b = node('b', 10, 'completed', 20_000);
+    const log = build([a, b], {
+      messages: [message('m1', 'Both are running.', 20), message('m2', 'Only a is running.', 40)],
+      providerEvents: new Map([['a', [record('a', 'a1', 0, at(45), call('t1', 'Read'))]]]),
     });
     expect(shape(log.entries)).toEqual([
-      {
-        section: 'route',
-        turns: [
-          [null, 'Glob'],
-          ['I will read the issue.', 'Read', 'Grep'],
-          ['Now the tests.', 'Bash'],
-          ['Done.'],
-        ],
-      },
+      { section: 'a', turns: [['Only a is running.', 'Read']] },
+      { section: 'b', turns: [] },
+      { message: 'Both are running.' },
     ]);
-    expect([log.messageCount, log.toolCallCount]).toEqual([3, 4]);
   });
 
   test('an engine notice stays a card in its node’s window, between the sections', () => {
