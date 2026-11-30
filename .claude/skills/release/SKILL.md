@@ -734,6 +734,7 @@ This will:
 - Verify bundled workflows load
 - Verify the SDK spawn path works (a minimal archon-investigate run)
 - Verify the env-leak guard strips sensitive keys from a leaky .env (Test 4)
+- Verify this release's forge plugin installs and serves GitHub (Test 5b)
 - Uninstall cleanly
 - Produce a PASS/FAIL report
 
@@ -742,6 +743,53 @@ This will:
 Also run `/test-release curl-mac x.y.z` to cover the curl install path. The two install paths test slightly different things (Homebrew tests the tap formula, curl tests `install.sh` and checksums from the release) and both need to work for users to have a reliable install experience.
 
 If you have a VPS available, also run `/test-release curl-vps x.y.z <vps-target>` to verify the Linux binary.
+
+### Step 13: Release the software factory pack
+
+The recommended factory, `dynamous-community/archon-software-factory`, is a workflow pack in
+its own repository. `archon plugin add` installs a pack's default branch, `main`, so `main`
+must work on the latest released Archon. Pack work lands on the pack's `dev`, against
+Archon's `dev`. At each Archon release, on the same day:
+
+1. **Prove pack `dev` on the released binary** the way a new user installs it. `$BINARY` is a binary
+   of this release: `archon-stable` once `/test-release brew` has restored it, or a
+   `/test-release curl-mac` install in a temp dir. Use a scratch home, never your live install, and a scratch repository with a GitHub remote:
+
+   ```bash
+   PACK_HOME=$(mktemp -d)
+   pk() { env -u DATABASE_URL ARCHON_HOME="$PACK_HOME" "$BINARY" "$@"; }
+   pk provider add claude
+   pk plugin add coleam00/Archon/plugins/forge-github@vx.y.z
+   pk plugin add dynamous-community/archon-software-factory@dev
+   pk validate workflows                # in the scratch repository; must list no errors
+   pk pack bindings dynamous-community.archon-software-factory --repo github.com/<owner>/<name> \
+     --host <host-id> --run-as "$(pk trigger whoami | jq -r .runAsUserId)" --out "$PACK_HOME/bindings"
+   rm -rf "$PACK_HOME"
+   ```
+
+   Then order one small item through it on a throwaway repository and see it reach its
+   first ask. Every binding file `pack bindings` writes must register with `trigger add`.
+
+2. **Merge pack `dev` into `main` and tag `main`** with this Archon version:
+
+   ```bash
+   cd <pack checkout> && git fetch origin
+   git checkout main && git merge --ff-only origin/dev   # a plain merge when main has its own fixes
+   git tag vx.y.z && git push origin main vx.y.z
+   git checkout dev && git merge origin/main && git push origin dev
+   ```
+
+   The tag lets an install pin the pack that matches its binary
+   (`archon plugin add dynamous-community/archon-software-factory@vx.y.z`).
+
+3. **Raise the README's minimum Archon version** when the pack now needs this release.
+
+A pack fix that works on the released Archon (a prompt, a README line, a manifest fix) may go
+to `main` directly and is merged back into `dev`.
+
+If step 1 fails, do not merge: pack `main` stays on the previous release, and the failure is
+a pack or engine issue to file. A brew user must never get a pack that calls an engine
+command their Archon lacks.
 
 ## Recovery: deterministic release CI failure
 
