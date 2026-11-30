@@ -138,13 +138,40 @@ function quoted(text: string, index: number): Span {
 function template(text: string, index: number): Span {
   let stop = index + 1;
   while (stop < text.length) {
-    if (text[stop] === '\\') stop += 2;
-    else if (text[stop] === '`') {
+    if (text[stop] === '\\') {
+      stop += 2;
+      continue;
+    }
+    if (text[stop] === '`') {
       stop++;
       break;
-    } else stop++;
+    }
+    // An interpolation may hold another template; its closing backtick must not be read as
+    // this template's end, which would expose the inner text as code.
+    if (text[stop] === '$' && text[stop + 1] === '{') {
+      stop = interpolation(text, stop + 2);
+      continue;
+    }
+    stop++;
   }
   return { stop: Math.min(stop, text.length), comment: false };
+}
+
+/** Just past the `}` that closes an interpolation whose body starts at `index`. */
+function interpolation(text: string, index: number): number {
+  let depth = 1;
+  let stop = index;
+  while (stop < text.length && depth > 0) {
+    const span = spanAt(text, stop);
+    if (span !== null) {
+      stop = span.stop;
+      continue;
+    }
+    if (text[stop] === '{') depth++;
+    else if (text[stop] === '}') depth--;
+    stop++;
+  }
+  return stop;
 }
 
 function addNamedBinding(bindings: Bindings, clause: string): void {

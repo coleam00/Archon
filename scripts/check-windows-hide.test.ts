@@ -86,6 +86,13 @@ describe('checkSource', () => {
     );
   });
 
+  test('keeps a template with a nested template or object literal opaque', () => {
+    expect(checkSource('src/a.ts', "const example = `outer ${`Bun.spawn('git')`}`;\n")).toEqual([]);
+    expect(
+      checkSource('src/a.ts', "const example = `${ { text: 'Bun.spawn()' }.text }`;\n")
+    ).toEqual([]);
+  });
+
   test('passes with an exempt comment on the call line or the line above', () => {
     expect(
       checkSource(
