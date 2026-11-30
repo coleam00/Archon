@@ -262,7 +262,10 @@ describe('GitHub outbound producer', () => {
     const fetch = async (input: string | URL | Request) => {
       const url = String(input);
       urls.push(url);
-      if (url.endsWith('/pulls/42')) return json({ head: { sha: 'exact-head-revision' } });
+      if (url.endsWith('/pulls/42'))
+        return json({ head: { sha: 'exact-head-revision' }, base: { ref: 'main' } });
+      if (url.endsWith('/branches/main')) return json({});
+      if (url.includes('/rules/branches/')) return json([]);
       if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
       if (url.includes('/check-runs')) {
         return json({
@@ -292,7 +295,8 @@ describe('GitHub outbound producer', () => {
         value: {
           ref: checksRequest.ref,
           revision: 'exact-head-revision',
-          required: null,
+          // The base requires nothing: a known empty set, not an unknown one.
+          required: { units: [], summary: { state: 'none' } },
           summary: {
             state: 'red',
             counts: { total: 6, green: 2, red: 1, pending: 1, gated: 1, unknown: 1 },
@@ -326,7 +330,9 @@ describe('GitHub outbound producer', () => {
     const fetch = async (input: string | URL | Request) => {
       const url = String(input);
       seen.push(url);
-      if (url.endsWith('/pulls/7')) return json({ head: { sha: 'abc123' } });
+      if (url.endsWith('/pulls/7')) return json({ head: { sha: 'abc123' }, base: { ref: 'main' } });
+      if (url.endsWith('/branches/main')) return json({});
+      if (url.includes('/rules/branches/')) return json([]);
       if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
       if (url.includes('/check-runs')) return json({ check_runs: [] });
       if (url.endsWith('page=1')) return json(firstPage);
@@ -428,7 +434,10 @@ test('passes the public read conformance kit for an external-status-only reposit
         token: 'fixture',
         fetch: async input => {
           const url = String(input);
-          if (url.includes('/pulls/')) return json({ head: { sha: 'fixture-revision' } });
+          if (url.includes('/pulls/'))
+            return json({ head: { sha: 'fixture-revision' }, base: { ref: 'main' } });
+          if (url.endsWith('/branches/main')) return json({});
+          if (url.includes('/rules/branches/')) return json([]);
           if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
           if (url.includes('/check-runs')) return json({ check_runs: [] });
           return json([{ id: 55, context: 'external/status', state: 'success' }]);
@@ -462,7 +471,9 @@ test.each([
       token: 'token',
       fetch: async input => {
         const url = String(input);
-        if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
         if (url.includes('/actions/runs'))
           return json({
             total_count: 1,
@@ -489,12 +500,85 @@ test.each([
   }
 );
 
+describe('checks a pull request’s base requires', () => {
+  const policy = (rules: unknown, branch: unknown) => async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'release/1' } });
+    if (url.includes('/rules/branches/release%2F1'))
+      return rules instanceof Response ? rules : json(rules);
+    if (url.endsWith('/branches/release%2F1')) return json(branch);
+    if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
+    if (url.includes('/check-runs'))
+      return json({
+        check_runs: [{ id: 7, name: 'build', status: 'completed', conclusion: 'success' }],
+      });
+    if (url.includes('/statuses')) return json([{ id: 9, context: 'Lint', state: 'success' }]);
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  test('rulesets and classic protection are merged; a context not reported is expected', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: policy(
+        [
+          { type: 'deletion' },
+          {
+            type: 'required_status_checks',
+            parameters: { required_status_checks: [{ context: 'build' }, { context: 'deploy' }] },
+          },
+        ],
+        {
+          protection: {
+            required_status_checks: {
+              enforcement_level: 'non_admins',
+              contexts: ['lint'],
+              checks: [{ context: 'build' }],
+            },
+          },
+        }
+      ),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    const { required } = response.result.value;
+    // A check run by exact name, a commit status by case-folded context, and one missing.
+    expect(required?.units.map(unit => [unit.unit.kind, unit.unit.name, unit.nativeState])).toEqual(
+      [
+        ['check', 'build', 'completed'],
+        ['check', 'deploy', 'expected'],
+        ['commit_status', 'Lint', 'success'],
+      ]
+    );
+    expect(required?.summary.counts.pending).toBe(1);
+  });
+
+  test('classic protection that is off requires nothing', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: policy([], {
+        protection: { required_status_checks: { enforcement_level: 'off', contexts: ['deploy'] } },
+      }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.required?.units).toEqual([]);
+  });
+
+  test('a policy read that fails fails the observation, never reading as nothing required', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: policy(json({ message: 'Not Found' }, 404), {}),
+    });
+    expect(response.ok).toBe(false);
+  });
+});
+
 test('a requested check run is pending, not unknown', async () => {
   const response = await handleGithubOperation(checksRequest, {
     token: 'token',
     fetch: async input => {
       const url = String(input);
-      if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+      if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+      if (url.endsWith('/branches/main')) return json({});
+      if (url.includes('/rules/branches/')) return json([]);
       if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
       if (url.includes('/check-runs'))
         return json({
@@ -515,7 +599,9 @@ test('failed or truncated Actions enumeration cannot certify absence of approval
       token: 'token',
       fetch: async input => {
         const url = String(input);
-        if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
         if (url.includes('/actions/runs')) return reply;
         if (url.includes('/check-runs')) return json({ check_runs: [] });
         return json([]);
@@ -530,7 +616,9 @@ test('check suites resolve opaque rerun groups, preserving distinct same-name ch
     token: 'token',
     fetch: async input => {
       const url = String(input);
-      if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+      if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+      if (url.endsWith('/branches/main')) return json({});
+      if (url.includes('/rules/branches/')) return json([]);
       if (url.includes('/actions/runs'))
         return json({
           total_count: 1,
@@ -579,7 +667,9 @@ describe('a check is its newest run across suites of one workflow', () => {
       token: 'token',
       fetch: async input => {
         const url = String(input);
-        if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
         if (url.includes('/actions/runs'))
           return json({
             total_count: workflows.length,
@@ -712,7 +802,9 @@ test('workflow-run approval enumeration includes later enterprise pages', async 
       fetch: async input => {
         const url = String(input);
         seen.push(url);
-        if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
         if (url.includes('/check-runs')) return json({ check_runs: [] });
         if (url.includes('/statuses')) return json([]);
         const run = {

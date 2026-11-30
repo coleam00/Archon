@@ -32,7 +32,8 @@ describe('settled checks', () => {
     const total = Object.values(full).reduce((sum, count) => sum + count, 0);
     return { state, counts: { total, ...full } };
   };
-  const done = { runsPending: false };
+  // Every run finished, and the base requires nothing: a known empty required set.
+  const done = { runsPending: false, required: { summary: summary('none', {}) } };
   test.each([
     ['one check still pending', summary('pending', { green: 2, pending: 1 }), done, null],
     ['a failure while another still runs', summary('red', { red: 1, pending: 1 }), done, null],
@@ -48,13 +49,31 @@ describe('settled checks', () => {
     [
       'a plugin that does not say whether runs are pending',
       summary('green', { green: 1 }),
-      {},
+      { required: done.required },
       null,
+    ],
+    [
+      'a plugin that did not establish the required set',
+      summary('green', { green: 1 }),
+      { runsPending: false, required: null },
+      null,
+    ],
+    [
+      'a required check that has not reported',
+      summary('green', { green: 1 }),
+      { runsPending: false, required: { summary: summary('pending', { green: 1, pending: 1 }) } },
+      null,
+    ],
+    [
+      'every required check concluded',
+      summary('green', { green: 2 }),
+      { runsPending: false, required: { summary: summary('green', { green: 1 }) } },
+      'green',
     ],
     [
       'a CI run with no check reported yet',
       summary('green', { green: 1 }),
-      { runsPending: true },
+      { runsPending: true, required: done.required },
       null,
     ],
   ] as const)('%s', (_name, checks, runs, expected) => {

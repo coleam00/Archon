@@ -388,9 +388,9 @@ export interface ObservedSourceReport {
   /** The opened-issue reads the source declares: one binding and repository each. */
   openedIssues: number;
   /**
-   * The forge reads the source made: a commit's checks, a pull request's reviews, a label's
-   * open items, when a label was added to one issue, or a repository's opened issues, each. An add answered from what this
-   * process remembers of an unchanged issue is not a read.
+   * The forge reads the source made: a commit's checks, a pull request's reviews or checks, a
+   * label's open items, when a label was added to one issue, or a repository's opened issues,
+   * each. An add answered from what this process remembers of an unchanged issue is not a read.
    */
   reads: number;
   /** Receipts first recorded by this pass; a replay of an earlier pass is not one. */
@@ -585,6 +585,14 @@ export function createItemWaitObserver(input: {
             `No open wait is on pull request ${String(request.number)} of '${request.remote}'`
           );
         return call(key, () => forge.prReviews(request));
+      },
+      prChecks: async request => {
+        const key = JSON.stringify(['pr-checks', request.remote, String(request.number)]);
+        if (!namesPullRequest(request.remote, request.number))
+          throw new Error(
+            `No open wait is on pull request ${String(request.number)} of '${request.remote}'`
+          );
+        return call(key, () => forge.prChecks(request));
       },
       issuesWithLabel: async request => {
         const { host, path } = request.repo;

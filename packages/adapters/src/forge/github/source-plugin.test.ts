@@ -565,9 +565,12 @@ describe('GitHub source plugin observing open waits', () => {
     units: CheckObservation[],
     reviews: ReturnType<typeof review>[] = [],
     host = 'github.com',
-    runsPending: boolean | null = false
+    runsPending: boolean | null = false,
+    // The pull request's head, and the checks its base requires (null: not established).
+    pr: { head?: string; required?: CheckObservation[] | null } = {}
   ) {
     const reads: unknown[] = [];
+    const required = pr.required === undefined ? [] : pr.required;
     return {
       reads,
       forge: {
@@ -588,6 +591,18 @@ describe('GitHub source plugin observing open waits', () => {
           return {
             ref: { repo: { host, path: 'owner/repo' }, number: input.number },
             items: reviews,
+          };
+        },
+        async prChecks(input: { remote: string; number: number }) {
+          reads.push({ ...input, checks: true });
+          return {
+            ref: { repo: { host, path: 'owner/repo' }, number: input.number },
+            revision: pr.head ?? revision,
+            units,
+            summary: summarizeChecks(units),
+            required:
+              required === null ? null : { units: required, summary: summarizeChecks(required) },
+            runsPending,
           };
         },
         issuesWithLabel: async (): Promise<never> => {
@@ -838,6 +853,9 @@ describe('GitHub source plugin observing open waits', () => {
       async prReviews(): Promise<never> {
         throw new Error('no review read expected');
       },
+      async prChecks(): Promise<never> {
+        throw new Error('no pull request checks read expected');
+      },
       async issuesWithLabel(): Promise<never> {
         throw new Error('no label read expected');
       },
@@ -924,6 +942,9 @@ describe('GitHub source plugin observing open waits', () => {
         prReviews: async () => {
           throw new Error('no review read expected');
         },
+        prChecks: async () => {
+          throw new Error('no pull request checks read expected');
+        },
         issuesWithLabel: async () => {
           throw new Error('no label read expected');
         },
@@ -996,10 +1017,11 @@ describe('GitHub source plugin observing open waits', () => {
     bindingId: 'checks-settled',
     selector: { kind: 'checks.settled', actions: ['settled'] },
     inputMapping: { result: { source: 'field', field: 'checks.result' } },
+    item: { field: 'subject.number', prefix: 'pr-' },
     wake: { workflow: 'host', wait: 'checks', about: { field: 'checks.revision' } },
   });
 
-  test('a commit’s checks wake a settled-check wait once, when none is still pending', async () => {
+  test('a pull request’s checks wake a settled-check wait once, when none is still pending', async () => {
     const { observe } = await observer([settledWake]);
     // A failure while another check still runs reads red, but has not settled.
     const running = reader([
@@ -1017,13 +1039,17 @@ describe('GitHub source plugin observing open waits', () => {
       unit('79', 'completed'),
     ]);
     const { acceptances } = await observe({ labels: [], waits: [wait], forge: done.forge });
+    // Read through the pull request item pr-7 names, not the commit.
+    expect(done.reads).toEqual([{ remote, number: 7, checks: true }]);
     expect(acceptances).toHaveLength(1);
     const [start] = acceptances[0]?.bindings ?? [];
     expect(start?.wake?.about).toBe(revision);
     expect(start?.wake?.observedItemKey).toBe('pr-7');
     expect(start?.eventInputs).toEqual({ result: 'red' });
     const deliveryId = acceptances[0]?.receipt.deliveryId ?? '';
-    expect(deliveryId).toStartWith(`observe:checks-settled:github.com/owner/repo@${revision}:red:`);
+    expect(deliveryId).toStartWith(
+      `observe:checks-settled:github.com/owner/repo#7@${revision}:red:`
+    );
     expect(deliveryId).toEndWith(':checks-settled:pr-7');
 
     // The same settled state observed again is the same delivery, which the engine replays.
@@ -1039,7 +1065,7 @@ describe('GitHub source plugin observing open waits', () => {
     const after = await observe({ labels: [], waits: [wait], forge: rerun.forge });
     expect(after.acceptances).toHaveLength(1);
     expect(after.acceptances[0]?.receipt.deliveryId).toStartWith(
-      `observe:checks-settled:github.com/owner/repo@${revision}:red:`
+      `observe:checks-settled:github.com/owner/repo#7@${revision}:red:`
     );
     expect(after.acceptances[0]?.receipt.deliveryId).not.toBe(deliveryId);
 
@@ -1048,6 +1074,43 @@ describe('GitHub source plugin observing open waits', () => {
     expect((await observe({ labels: [], waits: [wait], forge: unsaid.forge })).acceptances).toEqual(
       []
     );
+  });
+
+  test('a required check of the base that has not reported keeps the checks unsettled', async () => {
+    const { observe } = await observer([settledWake]);
+    const expected = {
+      unit: { kind: 'check' as const, id: 'deploy', name: 'deploy' },
+      nativeState: 'expected',
+      phase: 'pending' as const,
+      nativeResult: null,
+      result: null,
+      state: 'pending' as const,
+    };
+    const missing = reader([unit('77', 'completed')], [], 'github.com', false, {
+      required: [expected],
+    });
+    expect(
+      (await observe({ labels: [], waits: [wait], forge: missing.forge })).acceptances
+    ).toEqual([]);
+    // Nor when the plugin did not establish the required set.
+    const unknown = reader([unit('77', 'completed')], [], 'github.com', false, { required: null });
+    expect(
+      (await observe({ labels: [], waits: [wait], forge: unknown.forge })).acceptances
+    ).toEqual([]);
+  });
+
+  test('a settled-check wait is met only at the pull request’s head, and needs a pull request', async () => {
+    const { observe } = await observer([settledWake]);
+    const moved = reader([unit('77', 'completed')], [], 'github.com', false, { head: 'newer' });
+    expect((await observe({ labels: [], waits: [wait], forge: moved.forge })).acceptances).toEqual(
+      []
+    );
+    const { forge, reads } = reader([unit('77', 'completed')]);
+    const observed = await observe({ labels: [], waits: [{ ...wait, itemKey: 'issue-3' }], forge });
+    expect(reads).toEqual([]);
+    expect(observed.unserved.map(entry => entry.reason)).toEqual([
+      "the wait names no pull request, as its subject or as item 'issue-3'",
+    ]);
   });
 
   test('a commit status posted again with the same result settles as the same delivery', async () => {
@@ -1090,8 +1153,8 @@ describe('GitHub source plugin observing open waits', () => {
       ],
       forge,
     });
-    // The review keeps its cutoff: not read. The commit's read wakes only the settled binding.
-    expect(reads).toEqual([{ remote, revision }]);
+    // The review and the per-check binding keep their cutoff: only the checks are read.
+    expect(reads).toEqual([{ remote, number: 7, checks: true }]);
     expect(observed.acceptances.map(a => a.bindings[0]?.bindingId)).toEqual(['checks-settled']);
   });
 
@@ -1161,6 +1224,7 @@ describe('GitHub source plugin settled checks, observed through the engine', () 
                   bindingId: 'checks-settled',
                   selector: { kind: 'checks.settled', actions: ['settled'] },
                   inputMapping: {},
+                  item: { field: 'subject.number', prefix: 'pr-' },
                   wake: { workflow: 'host', wait: 'checks', about: { field: 'checks.revision' } },
                 }),
               ],
@@ -1221,17 +1285,15 @@ describe('GitHub source plugin settled checks, observed through the engine', () 
       },
       forge: {
         // The second read lists the same checks in another order: still the same state.
-        commitChecks: async input => ({
-          repo: { host: 'github.com', path: 'owner/repo' },
-          branch: null,
-          revision: input.revision,
+        prChecks: async input => ({
+          ref: { repo: { host: 'github.com', path: 'owner/repo' }, number: input.number },
+          revision,
           units: reads++ === 0 ? units : [...units].reverse(),
-          summary: {
-            state: 'green',
-            counts: { total: 3, green: 3, red: 0, pending: 0, gated: 0, unknown: 0 },
-          },
+          summary: summarizeChecks(units),
+          required: { units: [], summary: summarizeChecks([]) },
           runsPending: false,
         }),
+        commitChecks: refused,
         prReviews: refused,
         issuesWithLabel: refused,
         labelAdded: refused,
@@ -1288,6 +1350,9 @@ describe('GitHub source plugin observing label bindings', () => {
         },
         prReviews: async (): Promise<never> => {
           throw new Error('no review read expected');
+        },
+        prChecks: async (): Promise<never> => {
+          throw new Error('no pull request checks read expected');
         },
         async issuesWithLabel(input: { repo: typeof repo; label: string }) {
           reads.push(`list ${input.label}`);
@@ -1633,6 +1698,9 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
       },
       prReviews: async (): Promise<never> => {
         throw new Error('no review read expected');
+      },
+      prChecks: async (): Promise<never> => {
+        throw new Error('no pull request checks read expected');
       },
       async issuesWithLabel(input: { repo: typeof repo; label: string }) {
         reads.push(`list ${input.label}`);

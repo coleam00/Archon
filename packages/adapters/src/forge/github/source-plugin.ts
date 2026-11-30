@@ -8,7 +8,12 @@ import {
   readForgeEventField,
 } from '@archon/forge';
 import { normalizeGitHubWebhook } from './normalize-event';
-import { commitCheckEvents, type ObservedEvent, reviewEvents } from './observed-events';
+import {
+  commitCheckEvents,
+  type ObservedEvent,
+  prCheckEvents,
+  reviewEvents,
+} from './observed-events';
 export { githubSourceCapabilities as capabilities } from './normalize-event';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
@@ -126,10 +131,10 @@ type ObserveInput = Parameters<NonNullable<WebhookSourcePlugin['observe']>>[0];
 type ObservedWait = ObserveInput['waits'][number];
 type ObservedWaitRef = SourceObservation['unserved'][number]['wait'];
 
-/** What one forge read is for: the checks at a commit, or a pull request's reviews. */
+/** What one forge read is for: the checks at a commit, or a pull request's reviews or checks. */
 type ObserveTarget =
   | { kind: 'commit'; remote: string; revision: string }
-  | { kind: 'pr'; remote: string; number: number };
+  | { kind: 'pr-reviews' | 'pr-checks'; remote: string; number: number };
 
 /** The pull request number an item key names under `binding`'s item mapping, if it names one. */
 function prNumberOf(binding: GitHubSourceBinding, itemKey: string): number | undefined {
@@ -146,20 +151,24 @@ function targetOf(
   wait: ObservedWait & { remote: string }
 ): ObserveTarget | { reason: string } {
   const field = binding.wake?.about.field;
-  // One read of a commit's checks serves both: its per-check events and its settled one.
-  if (
-    (binding.selector.kind === 'check.changed' && field === 'check.revision') ||
-    (binding.selector.kind === 'checks.settled' && field === 'checks.revision')
-  )
+  if (binding.selector.kind === 'check.changed' && field === 'check.revision')
     return { kind: 'commit', remote: wait.remote, revision: wait.about };
-  if (binding.selector.kind === 'review.changed' && field === 'review.commit') {
+  // Reviews, and the checks a pull request's base requires, are read through the pull
+  // request the wait names: its subject, or the number its item key ends with.
+  const kind =
+    binding.selector.kind === 'review.changed' && field === 'review.commit'
+      ? 'pr-reviews'
+      : binding.selector.kind === 'checks.settled' && field === 'checks.revision'
+        ? 'pr-checks'
+        : undefined;
+  if (kind !== undefined) {
     const { subject } = wait;
     const number = subject === null ? prNumberOf(binding, wait.itemKey) : subject.number;
     if (subject?.kind === 'issue' || number === undefined)
       return {
         reason: `the wait names no pull request, as its subject or as item '${wait.itemKey}'`,
       };
-    return { kind: 'pr', remote: wait.remote, number };
+    return { kind, remote: wait.remote, number };
   }
   return { reason: `${binding.selector.kind} wakes about ${String(field)} are not observed` };
 }
@@ -173,13 +182,19 @@ async function targetEvents(
     const observed = await forge.commitChecks({ remote: target.remote, revision: target.revision });
     return { host: observed.repo.host, events: commitCheckEvents(observed) };
   }
-  const observed = await forge.prReviews({ remote: target.remote, number: target.number });
+  const pr = { remote: target.remote, number: target.number };
+  if (target.kind === 'pr-checks') {
+    const observed = await forge.prChecks(pr);
+    return { host: observed.ref.repo.host, events: prCheckEvents(observed) };
+  }
+  const observed = await forge.prReviews(pr);
   return { host: observed.ref.repo.host, events: reviewEvents(observed) };
 }
 
 /**
  * The events a webhook would have delivered for the state each open wait names, and the
- * settled state of a commit's checks, as acceptances of the bindings that wake those waits.
+ * settled state of a pull request's checks, as acceptances of the bindings that wake those
+ * waits.
  * Only a binding that wakes a wait is evaluated here: observing checks and reviews must not
  * start a binding nobody waits on, which would also start twice on an install that receives
  * webhooks too. No webhook carries `checks.settled`, so a source that receives webhooks

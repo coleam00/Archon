@@ -317,6 +317,7 @@ async function observingFixture(
     acceptances: unknown[];
     revision?: string;
     prNumber?: number;
+    prChecks?: boolean;
     failed?: unknown[];
     failOnce?: boolean;
     catchReads?: boolean;
@@ -336,7 +337,7 @@ async function observingFixture(
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
   observe: async ({ waits, forge }) => {
     const once = async () => {
-      if (config.prNumber) await forge.prReviews({ remote: waits[0].remote, number: config.prNumber });
+      if (config.prNumber) await (config.prChecks ? forge.prChecks : forge.prReviews)({ remote: waits[0].remote, number: config.prNumber });
       else await forge.commitChecks({ remote: waits[0].remote, revision: config.revision ?? waits[0].about });
     };
     const caught = [];
@@ -413,6 +414,10 @@ function forgeReader() {
       reads.push(input);
       return {} as never;
     },
+    prChecks: async (input: { remote: string; number: number }) => {
+      reads.push(input);
+      return {} as never;
+    },
     issuesWithLabel: async (): Promise<never> => {
       throw new Error('no label read expected');
     },
@@ -473,35 +478,38 @@ describe('observing open item waits', () => {
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
-  test('a pull request is read only when an open wait is on the item it names', async () => {
-    const observeNumber = async (prNumber: number, itemKey?: string) => {
-      const configPath = await observingFixture({ acceptances: [], prNumber });
-      const sources = await loadWebhookSourcePlugins(configPath, {
-        acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
-        isKnownUser: async () => true,
-        hasDeliveryReceipt: async () => false,
-        getReceipt: async () => null,
+  test.each([false, true])(
+    'a pull request is read only when an open wait is on the item it names (checks: %p)',
+    async prChecks => {
+      const observeNumber = async (prNumber: number, itemKey?: string) => {
+        const configPath = await observingFixture({ acceptances: [], prNumber, prChecks });
+        const sources = await loadWebhookSourcePlugins(configPath, {
+          acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
+          isKnownUser: async () => true,
+          hasDeliveryReceipt: async () => false,
+          getReceipt: async () => null,
+        });
+        const forge = forgeReader();
+        const observer = createItemWaitObserver({
+          sources,
+          store: waitStore([{}], itemKey),
+          forge,
+        });
+        const [report] = (await observer?.pass(new Date())) ?? [];
+        return { report, reads: forge.reads };
+      };
+      // The wait is on item pr-7.
+      expect(await observeNumber(7)).toMatchObject({
+        report: { reads: 1 },
+        reads: [{ remote: REMOTE, number: 7 }],
       });
-      const forge = forgeReader();
-      const observer = createItemWaitObserver({
-        sources,
-        store: waitStore([{}], itemKey),
-        forge,
-      });
-      const [report] = (await observer?.pass(new Date())) ?? [];
-      return { report, reads: forge.reads };
-    };
-    // The wait is on item pr-7.
-    expect(await observeNumber(7)).toMatchObject({
-      report: { reads: 1 },
-      reads: [{ remote: REMOTE, number: 7 }],
-    });
-    const refused = await observeNumber(8);
-    expect(refused.reads).toEqual([]);
-    expect(refused.report?.error).toContain('No open wait is on pull request 8');
-    // A mapping whose prefix ends in a digit (`pr2` and 7 make `pr27`) still names 7.
-    expect((await observeNumber(7, 'pr27')).reads).toEqual([{ remote: REMOTE, number: 7 }]);
-  });
+      const refused = await observeNumber(8);
+      expect(refused.reads).toEqual([]);
+      expect(refused.report?.error).toContain('No open wait is on pull request 8');
+      // A mapping whose prefix ends in a digit (`pr2` and 7 make `pr27`) still names 7.
+      expect((await observeNumber(7, 'pr27')).reads).toEqual([{ remote: REMOTE, number: 7 }]);
+    }
+  );
 
   test('a read the source could not make fails the pass, and what it did read is still admitted', async () => {
     const configPath = await observingFixture({

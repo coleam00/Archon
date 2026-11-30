@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import {
+  type ChecksObservation,
   type CommitChecksObservation,
   type ForgeEvent,
   type PrReviewsObservation,
@@ -17,10 +18,7 @@ export interface ObservedEvent {
   event: ForgeEvent;
 }
 
-/**
- * The `check.changed` event a webhook would have carried for each check on the commit,
- * and, once none is still pending, the `checks.settled` event no webhook carries.
- */
+/** The `check.changed` event a webhook would have carried for each check on the commit. */
 export function commitCheckEvents(observed: CommitChecksObservation): ObservedEvent[] {
   const repo = { host: observed.repo.host, path: observed.repo.path };
   const states = observed.units.map(
@@ -42,8 +40,21 @@ export function commitCheckEvents(observed: CommitChecksObservation): ObservedEv
       pullRequests: [],
     },
   }));
+  return events;
+}
+
+/**
+ * The `checks.settled` event no webhook carries, once a pull request's checks at its head
+ * have settled, with the checks its base requires; none before. `revision` is the head the
+ * read returned, so it meets only a wait about that commit.
+ */
+export function prCheckEvents(observed: ChecksObservation): ObservedEvent[] {
   const result = settledChecks(observed);
-  if (result === null) return events;
+  if (result === null) return [];
+  const pr = {
+    repo: { host: observed.ref.repo.host, path: observed.ref.repo.path },
+    number: observed.ref.number,
+  };
   // Keyed by each check's outcome, so the same settled state observed again, in any order,
   // is one delivery. A check run counts by its id, so a rerun (new ids on GitHub) settles as
   // a new one. A commit status counts by its case-folded context, as GitHub folds it: a
@@ -54,11 +65,18 @@ export function commitCheckEvents(observed: CommitChecksObservation): ObservedEv
       : `commit_status:${unit.unit.name.toLowerCase()}:${unit.nativeResult ?? ''}`
   );
   const digest = createHash('sha256').update(outcomes.sort().join('\n')).digest('hex');
-  events.push({
-    key: `checks-settled:${repo.host}/${repo.path}@${observed.revision}:${result}:${digest}`,
-    event: { kind: 'checks.settled', action: 'settled', repo, revision: observed.revision, result },
-  });
-  return events;
+  return [
+    {
+      key: `checks-settled:${pr.repo.host}/${pr.repo.path}#${String(pr.number)}@${observed.revision}:${result}:${digest}`,
+      event: {
+        kind: 'checks.settled',
+        action: 'settled',
+        pr,
+        revision: observed.revision,
+        result,
+      },
+    },
+  ];
 }
 
 /** The `review.changed` event a webhook would have carried for each submitted or dismissed review. */

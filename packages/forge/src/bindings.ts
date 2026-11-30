@@ -229,6 +229,8 @@ const fieldsByKind = {
     'event.action',
     'repository.host',
     'repository.path',
+    'subject.kind',
+    'subject.number',
     'checks.revision',
     'checks.result',
   ]),
@@ -243,14 +245,11 @@ export function isForgeEventFieldAvailable(
 }
 
 export const forgeEventSelectorSchema = rawForgeEventSelectorSchema.superRefine((selector, ctx) => {
-  if (
-    (selector.kind === 'check.changed' || selector.kind === 'checks.settled') &&
-    selector.subject !== undefined
-  ) {
+  if (selector.kind === 'check.changed' && selector.subject !== undefined) {
     ctx.addIssue({
       code: 'custom',
       path: ['subject'],
-      message: `${selector.kind} has no single subject`,
+      message: 'check.changed has no single subject',
     });
   } else if (selector.kind === 'issue.lifecycle' && selector.subject?.kind === 'pr') {
     ctx.addIssue({
@@ -259,7 +258,9 @@ export const forgeEventSelectorSchema = rawForgeEventSelectorSchema.superRefine(
       message: 'issue.lifecycle subject must be an issue',
     });
   } else if (
-    (selector.kind === 'pr.lifecycle' || selector.kind === 'review.changed') &&
+    (selector.kind === 'pr.lifecycle' ||
+      selector.kind === 'review.changed' ||
+      selector.kind === 'checks.settled') &&
     selector.subject?.kind === 'issue'
   ) {
     ctx.addIssue({
@@ -320,12 +321,12 @@ function eventRepo(event: ForgeEvent): RepoRef {
       return event.issue.repo;
     case 'pr.lifecycle':
     case 'review.changed':
+    case 'checks.settled':
       return event.pr.repo;
     case 'label.changed':
     case 'comment.changed':
       return event.subject.ref.repo;
     case 'check.changed':
-    case 'checks.settled':
       return event.repo;
   }
 }
@@ -336,12 +337,12 @@ function eventSubject(event: ForgeEvent): { kind: 'issue' | 'pr'; number: number
       return { kind: 'issue', number: event.issue.number };
     case 'pr.lifecycle':
     case 'review.changed':
+    case 'checks.settled':
       return { kind: 'pr', number: event.pr.number };
     case 'label.changed':
     case 'comment.changed':
       return { kind: event.subject.kind, number: event.subject.ref.number };
     case 'check.changed':
-    case 'checks.settled':
       return undefined;
   }
 }

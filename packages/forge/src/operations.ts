@@ -538,20 +538,24 @@ export function summarizeChecks(
 }
 
 /**
- * What a set of checks came to, or null while it has not settled: while a check is pending,
+ * What a pull request's checks came to, or null while they have not settled: while a check
+ * is pending, a required check of the base has not reported (a pending unit in `required`),
  * or a CI run has not finished or waits for approval to run (it may have reported no check
- * yet). A plugin that does not say whether runs are pending gives no evidence of settling,
- * so its checks never settle. The pending count decides, not the state: the state is red as
- * soon as one check fails, while others still run. No checks at all is not settled either:
- * right after a push none may be registered yet. A check that concluded asking for an
- * action has finished; it settles as gated.
+ * yet). A plugin that did not establish the required set (`required` null or absent) or
+ * whether runs are pending gives no evidence of settling, so nothing settles. The pending
+ * count decides, not the state: the state is red as soon as one check fails, while others
+ * still run. No checks at all is not settled either: right after a push none may be
+ * registered yet. A check that concluded asking for an action has finished; it settles as
+ * gated.
  */
 export function settledChecks(set: {
   summary: z.infer<typeof checksSummarySchema>;
+  required?: { summary: z.infer<typeof checksSummarySchema> } | null;
   runsPending?: boolean | null;
 }): SettledChecksResult | null {
   const { state, counts } = set.summary;
   if (counts.pending > 0 || set.runsPending !== false) return null;
+  if (!set.required || set.required.summary.counts.pending > 0) return null;
   if (state === 'none' || state === 'pending') return null;
   return state;
 }

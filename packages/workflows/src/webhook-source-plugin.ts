@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type {
+  ChecksObservation,
   CommitChecksObservation,
   ForgeSubjectRef,
   PrReviewsObservation,
@@ -98,14 +99,16 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
 
 /**
  * The forge reads a source may make while it observes. Each refuses what nothing passed to
- * the same call names: a commit a wait is about; a pull request whose number ends the key
- * of an item a wait is on; the open items of a repository with a label a declared read
+ * the same call names: a commit a wait is about; a pull request (its reviews, or its checks
+ * with the checks its base requires) a wait names as its subject, or whose number ends the
+ * key of an item a wait is on; the open items of a repository with a label a declared read
  * names; and when a label was added to an issue or pull request that list returned in the
  * same call, as the kind it was listed as.
  */
 export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;
   prReviews(input: { remote: string; number: number }): Promise<PrReviewsObservation>;
+  prChecks(input: { remote: string; number: number }): Promise<ChecksObservation>;
   /** The open items with the label: issues and pull requests both. */
   issuesWithLabel(input: { repo: ObservedLabelRead['repo']; label: string }): Promise<WorkItemList>;
   labelAdded(input: {

@@ -21,9 +21,13 @@ import {
   location,
   type Fetch,
 } from './api';
+import { requiredContexts, requiredSet } from './required-checks';
 import { type ListedWorkflowRun, readWorkflowRuns } from './workflow-runs';
 
-const pullRequestSchema = z.object({ head: z.object({ sha: z.string().min(1) }) });
+const pullRequestSchema = z.object({
+  head: z.object({ sha: z.string().min(1) }),
+  base: z.object({ ref: z.string().min(1) }),
+});
 const checkRunSchema = z.object({
   id: z.number().int(),
   name: z.string().min(1),
@@ -220,6 +224,10 @@ export async function handleGithubChecksState(
     )
   );
   const revision = pull.head.sha;
+  const [checks, contexts] = await Promise.all([
+    readCommitChecks(fetchImpl, token, request.ref.repo, revision),
+    requiredContexts(fetchImpl, token, request.ref.repo, pull.base.ref),
+  ]);
   return {
     operationId: request.operationId,
     ok: true,
@@ -228,10 +236,8 @@ export async function handleGithubChecksState(
       value: {
         ref: request.ref,
         revision,
-        ...(await readCommitChecks(fetchImpl, token, request.ref.repo, revision)),
-        // The check-runs and statuses APIs enumerate observations but do not say which
-        // checks branch protection requires. Returning null keeps that absence explicit.
-        required: null,
+        ...checks,
+        required: requiredSet(contexts, checks.units),
       },
     },
   };
