@@ -230,6 +230,28 @@ function settlementReasons(settlement: SettlementBlock | null, wait: ObservedWai
   return reasons;
 }
 
+/** What one wait's read admits, or why it cannot: its binding's start, or the reasons. */
+function acceptancesForWait(
+  sourceInstanceId: string,
+  receivedAt: string,
+  config: GitHubSourceConfig,
+  wait: ObservedWaitRef,
+  binding: GitHubSourceBinding,
+  read: Awaited<ReturnType<typeof targetEvents>>
+): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
+  if (read.host !== config.host)
+    return {
+      acceptances: [],
+      unserved: [{ wait, reason: `the wait's repository is not on ${config.host}` }],
+    };
+  const result = waitAcceptances(sourceInstanceId, receivedAt, wait, binding, read.events);
+  // Only a wait the read could not wake needs a reason; a settled one has its acceptance.
+  if (result.acceptances.length === 0 && result.unserved.length === 0)
+    for (const reason of settlementReasons(read.settlement, wait))
+      result.unserved.push({ wait, reason });
+  return result;
+}
+
 /**
  * The events a webhook would have delivered for the state each open wait names, and the
  * settled state of a pull request's checks, as acceptances of the bindings that wake those
@@ -262,17 +284,9 @@ async function observeWaits(
       continue;
     }
     for (const { wait, binding } of served) {
-      if (read.host !== config.host) {
-        unserved.push({ wait, reason: `the wait's repository is not on ${config.host}` });
-        continue;
-      }
-      const result = waitAcceptances(sourceInstanceId, receivedAt, wait, binding, read.events);
+      const result = acceptancesForWait(sourceInstanceId, receivedAt, config, wait, binding, read);
       acceptances.push(...result.acceptances);
       unserved.push(...result.unserved);
-      // Only a wait the read could not wake needs a reason; a settled one has its acceptance.
-      if (result.acceptances.length === 0 && result.unserved.length === 0)
-        for (const reason of settlementReasons(read.settlement, wait))
-          unserved.push({ wait, reason });
     }
   }
   return { acceptances, unserved, failed };
