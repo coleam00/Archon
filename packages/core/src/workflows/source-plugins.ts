@@ -8,14 +8,17 @@
  * the server.
  */
 import { randomUUID } from 'node:crypto';
-import { isAbsolute } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
 import { configProblems, declaredReads } from './declared-reads';
-import { readSourceConfig, type SourceEntry } from './source-config-file';
+import {
+  type BundledSourcePlugins,
+  readSourceConfig,
+  type SourceEntry,
+  sourceModuleImport,
+} from './source-config-file';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
 import { labelSeenMarker, seenMarkerAcceptance, seenMarkerId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
@@ -38,7 +41,7 @@ import {
 
 export type WebhookSourceOutcome = 'accepted' | 'malformed' | 'unauthenticated' | 'conflict';
 
-export type { UnservedBinding };
+export type { BundledSourcePlugins, UnservedBinding };
 
 /**
  * A source that observes, how often, and the label and opened-issue reads its bindings
@@ -99,13 +102,15 @@ function isWebhookSourcePlugin(value: unknown): value is WebhookSourcePlugin {
 }
 
 /** One configured source's plugin: its module imported and its factory run. */
-async function loadSourcePlugin(source: SourceEntry): Promise<WebhookSourcePlugin> {
+async function loadSourcePlugin(
+  source: SourceEntry,
+  bundled: BundledSourcePlugins
+): Promise<WebhookSourcePlugin> {
   const { sourceInstanceId } = source;
-  if (!isAbsolute(source.module))
-    throw new Error(`Webhook source module for '${sourceInstanceId}' must be absolute`);
+  const importModule = sourceModuleImport(source, bundled);
   let loaded: unknown;
   try {
-    loaded = await import(pathToFileURL(source.module).href);
+    loaded = await importModule();
   } catch (error) {
     log.error(
       { err: error as Error, sourceInstanceId, stage: 'import' },
@@ -147,12 +152,13 @@ async function loadSourcePlugin(source: SourceEntry): Promise<WebhookSourcePlugi
 /**
  * The configured sources' plugins. `observingOnly` loads just the sources that declare
  * `observe`, for a host that receives no webhooks: a source it would never call cannot
- * stop it, such as one whose webhook secret is only in the server's environment.
+ * stop it, such as one whose webhook secret is only in the server's environment. `bundled`
+ * is what an `archon:` module resolves to; without it, an entry that names one fails to load.
  */
 export async function loadWebhookSourcePlugins(
   configPath: string,
   dependencies: WebhookSourceHostDependencies,
-  options: { observingOnly?: boolean } = {}
+  options: { observingOnly?: boolean; bundled?: BundledSourcePlugins } = {}
 ): Promise<WebhookSourcePluginHost> {
   const parsed = await readSourceConfig(configPath);
   const plugins = new Map<string, WebhookSourcePlugin>();
@@ -164,7 +170,7 @@ export async function loadWebhookSourcePlugins(
   for (const source of loaded) {
     if (plugins.has(source.sourceInstanceId))
       throw new Error(`Duplicate webhook source instance '${source.sourceInstanceId}'`);
-    const plugin = await loadSourcePlugin(source);
+    const plugin = await loadSourcePlugin(source, options.bundled ?? {});
     plugins.set(source.sourceInstanceId, plugin);
     if (source.observe !== undefined)
       observing.push({

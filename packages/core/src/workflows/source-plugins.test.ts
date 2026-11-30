@@ -127,6 +127,44 @@ describe('webhook source plugin host', () => {
     await expect(load).rejects.toThrow('sources.0.observe.everySeconds');
   });
 
+  test('an archon: module loads the bundled plugin of that name, and an unknown one says what is carried', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
+    roots.push(root);
+    const write = async (module: string): Promise<string> => {
+      const configPath = join(root, `${module.replace(':', '-')}.json`);
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          version: 1,
+          sources: [{ sourceInstanceId: 'source-1', module, config: { status: 'bundled' } }],
+        }),
+        'utf8'
+      );
+      return configPath;
+    };
+    const dependencies = {
+      acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
+      isKnownUser: async () => true,
+      hasDeliveryReceipt: async () => false,
+      getReceipt: async () => null,
+    };
+    const bundled = {
+      'archon:fake': async () => ({
+        default: ({ config }: { config: unknown }) => ({ receive: async () => config }),
+      }),
+    };
+
+    const host = await loadWebhookSourcePlugins(await write('archon:fake'), dependencies, {
+      bundled,
+    });
+    expect(host.hasSource('source-1')).toBe(true);
+    await expect(
+      loadWebhookSourcePlugins(await write('archon:missing'), dependencies, { bundled })
+    ).rejects.toThrow(
+      "names 'archon:missing', which this Archon does not carry (it carries: archon:fake)"
+    );
+  });
+
   test('rejects an acceptance for a different configured source', async () => {
     const { configPath } = await fixture({
       status: 'received',

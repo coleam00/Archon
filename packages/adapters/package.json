@@ -114,7 +114,7 @@
       "src/retired-adapters.test.ts"
     ],
     [
-      "src/sources/standard-webhooks/"
+      "src/sources/"
     ],
     [
       "src/item-tracker/item-tracker.integration.test.ts"
