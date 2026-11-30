@@ -98,6 +98,7 @@ const message: Message = {
   dispatch: null,
   workflowResult: null,
   nodeText: null,
+  engineNotice: false,
 };
 
 /** A running `implement` node with one message whose inline call is `InlineOnly`. */

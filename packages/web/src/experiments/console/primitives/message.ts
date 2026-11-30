@@ -82,6 +82,12 @@ export interface Message {
    * events (`WorkflowMessageMetadata.nodeText`). Null on every other message.
    */
   nodeText: { stepName: string } | null;
+  /**
+   * The workflow engine stamped this message as one of its own sends that relays no node
+   * text (`WorkflowMessageMetadata.engineNotice`). With `nodeText`, it tells a run recorded
+   * by an engine that marks its relays from an older run.
+   */
+  engineNotice: boolean;
 }
 
 interface ParsedMetadata {
@@ -108,6 +114,7 @@ interface ParsedMetadata {
     runId: string;
   };
   nodeText?: unknown;
+  engineNotice?: unknown;
 }
 
 function parseMetadata(raw: string): ParsedMetadata {
@@ -178,6 +185,7 @@ export function toMessage(raw: RawMessage): Message {
     dispatch,
     workflowResult,
     nodeText: readNodeText(meta.nodeText),
+    engineNotice: meta.engineNotice === true,
   };
 }
 

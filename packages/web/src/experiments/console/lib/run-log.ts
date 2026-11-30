@@ -268,10 +268,18 @@ function isEmpty(m: Message): boolean {
   return m.content.trim().length === 0 && m.toolCalls.length === 0 && m.error === null;
 }
 
-/** Agent text with no `nodeText`: an engine notice, or an older engine's unmarked relay. */
-function isUnmarkedProse(m: Message): boolean {
+/** The engine marked this message: a relay of node text, or one of its other sends. */
+function isEngineMarked(m: Message): boolean {
+  return m.nodeText !== null || m.engineNotice;
+}
+
+/** Agent text with neither engine mark: what an older engine's relay looks like. */
+function couldBeUnmarkedRelay(m: Message): boolean {
   return (
-    m.role === 'assistant' && m.nodeText === null && !isSystemCategory(m.category) && !isEmpty(m)
+    m.role === 'assistant' &&
+    !isEngineMarked(m) &&
+    !isSystemCategory(m.category) &&
+    m.content.trim().length > 0
   );
 }
 
@@ -344,13 +352,14 @@ function runEventEntries(events: RunEvent[]): LogEntry[] {
 }
 
 /**
- * Where agent text comes from. A run whose relays carry `nodeText` (a run recorded by
- * an engine that marks them) draws text from its provider events and leaves the marked
- * copies out; a marked message whose step recorded no text is shown in its place, so no
- * text is lost. So does a run with no agent prose in its conversation yet, such as a
- * batch run whose first node has not finished: there is no copy to draw twice. An older
- * run relays its text unmarked, so its turns draw no text and its messages stay cards:
- * drawing both would show its text twice.
+ * Where agent text comes from. The engine stamps every message it sends: a relay carries
+ * `nodeText`, every other send `engineNotice`. A run with either mark draws text from its
+ * provider events and leaves the marked relays out; a relay whose step recorded no text is
+ * shown in its place, so no text is lost. A run whose conversation holds nothing that could
+ * be an unmarked relay draws its events too, as a run with no conversation does: there is
+ * no copy to draw twice. Otherwise the run is an older engine's, which relayed its text
+ * unmarked, so its turns draw no text and its messages stay cards: drawing both would show
+ * its text twice.
  */
 function sectionsAndMessages(
   input: RunLogInput,
@@ -358,7 +367,7 @@ function sectionsAndMessages(
   showInline: boolean
 ): { sections: LogSection[]; messages: LogEntry[] } {
   const providerText =
-    input.messages.some(m => m.nodeText !== null) || !input.messages.some(isUnmarkedProse);
+    input.messages.some(isEngineMarked) || !input.messages.some(couldBeUnmarkedRelay);
   const hasText = (step: string): boolean =>
     (input.providerEvents.get(step) ?? []).some(r => r.event.type === 'agent_message_chunk');
   const fallback = new Map<string, Turn[]>();
@@ -374,7 +383,7 @@ function sectionsAndMessages(
       fallback.set(m.nodeText.stepName, turns);
     } else if (isSystemCategory(m.category) || m.role === 'system') {
       messages.push(systemRow(m, at));
-    } else if (!isEmpty(m)) {
+    } else {
       const items: TurnItem[] = showInline
         ? m.toolCalls.map((call, idx) => ({
             kind: 'tool',
@@ -383,6 +392,9 @@ function sectionsAndMessages(
             timestamp: m.timestamp,
           }))
         : [];
+      // With no text, no error and none of its calls drawn (they come from provider
+      // events), the card would be empty.
+      if (m.content.trim().length === 0 && m.error === null && items.length === 0) continue;
       messages.push({ kind: 'message', key: `m:${m.id}`, at, message: m, items });
     }
   }

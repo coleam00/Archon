@@ -331,7 +331,14 @@ describe('buildRunLog', () => {
     // Batch mode relays a node's text only when the node ends.
     const route = node('route', 0, 'running');
     const log = build([route], {
-      messages: [message('u1', 'Build issue #3', -1, {}, 'user')],
+      messages: [
+        message('u1', 'Build issue #3', -1, {}, 'user'),
+        // The engine's startup notice, as it sends every message: stamped.
+        message('s1', 'Starting workflow', -0.5, {
+          category: 'workflow_status',
+          engineNotice: true,
+        }),
+      ],
       providerEvents: new Map([
         ['route', step('route', [say('Reading.'), call('t1', 'Bash'), say('Looks right so far.')])],
       ]),
@@ -340,6 +347,47 @@ describe('buildRunLog', () => {
       { message: 'Build issue #3' },
       { section: 'route', turns: [['Reading.', 'Bash'], ['Looks right so far.']] },
     ]);
+  });
+
+  test('a run whose only agent node failed before any relay keeps its turns’ text', () => {
+    const implement = node('implement', 0, 'failed', 30_000);
+    const log = build([implement], {
+      messages: [
+        message('f1', '❌ **Workflow failed**: implement failed', 31, { engineNotice: true }),
+      ],
+      providerEvents: new Map([
+        [
+          'implement',
+          step('implement', [call('t1', 'Bash'), say('The tree is dirty; I will stop here.')]),
+        ],
+      ]),
+    });
+    expect(shape(log.entries)).toEqual([
+      { section: 'implement', turns: [[null, 'Bash'], ['The tree is dirty; I will stop here.']] },
+      { message: '❌ **Workflow failed**: implement failed' },
+    ]);
+  });
+
+  test('a run with no conversation draws its turns’ text from its events', () => {
+    const route = node('route', 0, 'completed', 60_000);
+    const log = build([route], {
+      providerEvents: new Map([['route', step('route', [say('Reading.'), call('t1', 'Read')])]]),
+    });
+    expect(shape(log.entries)).toEqual([{ section: 'route', turns: [['Reading.', 'Read']] }]);
+  });
+
+  test('a blank message whose calls the log draws from events makes no card', () => {
+    const route = node('route', 0, 'completed', 60_000);
+    const log = build([route], {
+      messages: [message('m1', '', 2, { toolCalls: [{ name: 'StructuredOutput' }] })],
+      providerEvents: new Map([
+        ['route', step('route', [say('Deciding.'), call('t1', 'StructuredOutput')])],
+      ]),
+    });
+    expect(shape(log.entries)).toEqual([
+      { section: 'route', turns: [['Deciding.', 'StructuredOutput']] },
+    ]);
+    expect(log.messageCount).toBe(1);
   });
 
   test('a run with no marked message keeps its text as cards and draws none from events', () => {
@@ -356,11 +404,14 @@ describe('buildRunLog', () => {
     ]);
   });
 
-  test('an unmarked engine notice stays a card in its node’s window, between the sections', () => {
+  test('an engine notice stays a card in its node’s window, between the sections', () => {
     const plan = node('plan', 0, 'failed', 30_000);
     const report = node('report', 60, 'completed', 20_000);
     const log = build([plan, report], {
-      messages: [message('m1', 'Node plan failed', 31), message('m2', 'Said.', 2, marked('plan'))],
+      messages: [
+        message('m1', 'Node plan failed', 31, { engineNotice: true }),
+        message('m2', 'Said.', 2, marked('plan')),
+      ],
       providerEvents: new Map([['plan', step('plan', [say('Said.')])]]),
     });
     expect(shape(log.entries)).toEqual([

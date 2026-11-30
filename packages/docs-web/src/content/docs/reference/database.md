@@ -259,6 +259,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Persists user and assistant messages with timestamps
   - Stores tool call metadata (name, input, duration) in JSONB
   - The `nodeText` key of `metadata`, `{ stepName }`, marks a message that relays an agent node's own text, which the run also records as provider events under that step. The console's run log draws that text from the provider events and leaves the marked message out. Older binaries ignore the key
+  - The `engineNotice` key, `true`, is on every other message the workflow engine sends. A message with either key tells the console the run was recorded by an engine that marks its relays, so an unmarked message in it is not one. Older binaries ignore the key
   - Enables message history in Web UI across page refreshes
   - Nullable `user_id` on user-role rows (NULL on assistant rows since the AI isn't a user)
 

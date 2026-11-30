@@ -94,6 +94,12 @@ export interface WorkflowMessageMetadata {
    * warnings and failures never carry it.
    */
   nodeText?: { stepName: string };
+  /**
+   * Every other engine send carries this instead of `nodeText`: the workflow engine stamps
+   * it on each message it sends, so a reader that finds either key knows the run marks its
+   * relays, and that an unmarked message is not one.
+   */
+  engineNotice?: true;
 }
 
 // ---------------------------------------------------------------------------
