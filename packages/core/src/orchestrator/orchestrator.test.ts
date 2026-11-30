@@ -1118,6 +1118,30 @@ describe('orchestrator-agent handleMessage', () => {
       });
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', 'Done');
     });
+
+    test('formats a titled tool call by its name, not its title (#3575 regression)', async () => {
+      mockClient.sendQuery.mockImplementation(async function* () {
+        yield {
+          type: 'tool_call',
+          toolCallId: 'call-2',
+          name: 'Bash',
+          title: 'ls -la',
+          rawInput: { command: 'ls -la' },
+        };
+        yield { type: 'result', sessionId: 'session-id' };
+      });
+
+      await handleMessage(platform, 'chat-456', 'list files', { actor: operator });
+
+      // The formatter mock uppercases whatever it receives as the tool name: the title must
+      // not reach that argument, or the command shows up uppercased in chat.
+      expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', '🔧 BASH', {
+        category: 'tool_call_formatted',
+      });
+      expect(platform.sendMessage).not.toHaveBeenCalledWith('chat-456', '🔧 LS -LA', {
+        category: 'tool_call_formatted',
+      });
+    });
   });
 
   // ─── Batch Mode ────────────────────────────────────────────────────────
