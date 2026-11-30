@@ -4,6 +4,7 @@
  */
 import { z } from '@hono/zod-openapi';
 import {
+  pastDeadlineWakesSchema,
   observedLabelsSchema,
   observedOpenedIssuesSchema,
   unservedBindingsSchema,
@@ -23,8 +24,8 @@ export function configProblems(error: unknown): string {
 }
 
 /**
- * The label and opened-issue reads a plugin declares, and every binding it cannot observe,
- * of any kind.
+ * The label and opened-issue reads a plugin declares, every binding it cannot observe, of
+ * any kind, and the wakes whose waits it keeps reading past their deadline.
  */
 export function declaredReads(
   sourceInstanceId: string,
@@ -33,6 +34,7 @@ export function declaredReads(
   labels: ObservedLabelRead[];
   openedIssues: ObservedOpenedIssueRead[];
   unservedBindings: UnservedBinding[];
+  pastDeadlineWakes: { workflow: string; wait: string }[];
 } {
   const parse = <T>(
     what: string,
@@ -57,5 +59,10 @@ export function declaredReads(
     labels: labels.reads,
     openedIssues: opened.reads,
     unservedBindings: [...labels.unserved, ...opened.unserved, ...other],
+    pastDeadlineWakes: parse(
+      'past-deadline wakes',
+      pastDeadlineWakesSchema,
+      plugin.pastDeadlineWakes ?? []
+    ),
   };
 }

@@ -413,6 +413,52 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   expect((await check()).observing).toMatchObject({ sources: observed, unwatched: false });
 });
 
+test('warns of a settled-check wake on a source that does not observe, and only there', async () => {
+  const { root, check } = await fixture();
+  const sources = join(root, 'sources.json');
+  const observing = join(root, 'observing.mjs');
+  await writeFile(
+    observing,
+    'export default () => ({ receive: async () => ({}), observe: async () => ({}) });\n'
+  );
+  const wake = (bindingId: string, kind: string) => ({
+    bindingId,
+    selector: { kind, actions: [kind === 'checks.settled' ? 'settled' : 'changed'] },
+    wake: { workflow: 'host', wait: 'checks', about: { field: `${kind.split('.')[0]}.revision` } },
+  });
+  await writeFile(
+    sources,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          sourceInstanceId: 'github',
+          module: join(root, 'not-loaded.mjs'),
+          config: { bindings: [wake('settled', 'checks.settled'), wake('each', 'check.changed')] },
+        },
+        {
+          sourceInstanceId: 'polling',
+          module: observing,
+          observe: { everySeconds: 60 },
+          config: { bindings: [wake('observed', 'checks.settled')] },
+        },
+      ],
+    })
+  );
+  process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  try {
+    const checked = (await check()) as unknown as { unobservedWakes?: unknown; error: unknown };
+    // Only the settled wake on the source that does not observe; a report, so the check
+    // still passes.
+    expect(checked.unobservedWakes).toEqual([
+      { source: 'github', bindingId: 'settled', reason: expect.stringContaining('observe') },
+    ]);
+    expect(checked.error).toBeUndefined();
+  } finally {
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+  }
+});
+
 describe('schedule finds the binding timer however ARCHON_HOME is spelled', () => {
   async function scheduleFixture() {
     const base = await fixture();

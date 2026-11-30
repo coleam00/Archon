@@ -7,17 +7,15 @@
  * Loaded by the server and by `archon workflow wake`, which is why it lives here and not in
  * the server.
  */
-import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { z } from '@hono/zod-openapi';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
-import { jsonValueSchema } from '@archon/workflows/output-ref';
 import { configProblems, declaredReads } from './declared-reads';
+import { readSourceConfig, type SourceEntry } from './source-config-file';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
 import { labelSeenMarker, seenMarkerAcceptance, seenMarkerId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
@@ -38,28 +36,6 @@ import {
   webhookSourceResultSchema,
 } from '@archon/workflows/webhook-source-plugin';
 
-const sourceInstanceIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
-
-const sourceConfigSchema = z
-  .object({
-    version: z.literal(1),
-    sources: z.array(
-      z
-        .object({
-          sourceInstanceId: sourceInstanceIdSchema,
-          module: z.string().min(1),
-          config: jsonValueSchema,
-          /** Observe the open item waits this often, for an install that receives no webhooks. */
-          observe: z
-            .object({ everySeconds: z.number().int().min(15) })
-            .strict()
-            .optional(),
-        })
-        .strict()
-    ),
-  })
-  .strict();
-
 export type WebhookSourceOutcome = 'accepted' | 'malformed' | 'unauthenticated' | 'conflict';
 
 export type { UnservedBinding };
@@ -76,6 +52,7 @@ export interface ObservingSource {
   openedIssues: readonly ObservedOpenedIssueRead[];
   unservedBindings: readonly UnservedBinding[];
   wakes: readonly { workflow: string; wait: string }[];
+  pastDeadlineWakes: readonly { workflow: string; wait: string }[];
 }
 
 /**
@@ -119,21 +96,6 @@ function isWebhookSourcePlugin(value: unknown): value is WebhookSourcePlugin {
     'receive' in value &&
     typeof value.receive === 'function'
   );
-}
-
-type SourceEntry = z.infer<typeof sourceConfigSchema>['sources'][number];
-
-async function readSourceConfig(configPath: string): Promise<z.infer<typeof sourceConfigSchema>> {
-  try {
-    return sourceConfigSchema.parse(JSON.parse(await readFile(configPath, 'utf8')));
-  } catch (error) {
-    log.error({ err: error as Error, stage: 'config' }, 'webhook_source_load_failed');
-    // The JSON output of a CLI host shows only this message, so it names what to fix.
-    throw new Error(
-      `Webhook source configuration ${configPath} is invalid: ${configProblems(error)}`,
-      { cause: error }
-    );
-  }
 }
 
 /** One configured source's plugin: its module imported and its factory run. */
@@ -427,9 +389,9 @@ export interface ObservedSourceReport {
   /** The opened-issue reads the source declares: one binding and repository each. */
   openedIssues: number;
   /**
-   * The forge reads the source made: a commit's checks, a pull request's reviews, a label's
-   * open items, when a label was added to one issue, or a repository's opened issues, each. An add answered from what this
-   * process remembers of an unchanged issue is not a read.
+   * The forge reads the source made: a commit's checks, a pull request's reviews or checks, a
+   * label's open items, when a label was added to one issue, or a repository's opened issues,
+   * each. An add answered from what this process remembers of an unchanged issue is not a read.
    */
   reads: number;
   /** Receipts first recorded by this pass; a replay of an earlier pass is not one. */
@@ -623,6 +585,15 @@ export function createItemWaitObserver(input: {
           );
         return call(key, () => forge.prReviews(request));
       },
+      prChecks: async request => {
+        const { remote, number, revision } = request;
+        const key = JSON.stringify(['pr-checks', remote, String(number), revision]);
+        if (!namesPullRequest(remote, number))
+          throw new Error(`No open wait is on pull request ${String(number)} of '${remote}'`);
+        if (!commits.has(JSON.stringify([remote, revision])))
+          throw new Error(`No open wait names commit '${revision}' of '${remote}'`);
+        return call(key, () => forge.prChecks(request));
+      },
       issuesWithLabel: async request => {
         const { host, path } = request.repo;
         const named = JSON.stringify([host, path, request.label]);
@@ -746,15 +717,34 @@ export function createItemWaitObserver(input: {
     overdue: readonly { wait: ObservedItemWait; deadlineAt: string }[],
     now: Date
   ): Promise<ObservedSourceReport | undefined> => {
-    const due = freshOverdue(source.sourceInstanceId, source.wakes, overdue, seenOverdue);
+    // A wait of a wake the source declares in `pastDeadlineWakes` is still read after its
+    // deadline, for as long as it stays open: no webhook delivers its event, so a late event
+    // can only be read. Attention lists it as overdue all the same. Any other overdue wait is
+    // not passed to the source and is reported once as no longer polled.
+    const readPastDeadline = (wait: ObservedItemWait): boolean =>
+      source.pastDeadlineWakes.some(
+        wake => wake.workflow === wait.workflowName && wake.wait === wait.event
+      );
+    const due = freshOverdue(
+      source.sourceInstanceId,
+      source.wakes,
+      overdue.filter(({ wait }) => !readPastDeadline(wait)),
+      seenOverdue
+    );
     for (const { wait, deadlineAt } of due)
       log.warn({ ...wait, deadlineAt }, 'source_observe_overdue');
     const fresh = due.map(({ wait, deadlineAt }) => ({
       wait,
       reason: `deadline passed at ${deadlineAt}; polling stopped`,
     }));
+    const read = [
+      ...waits,
+      ...overdue
+        .filter(({ wait }) => readPastDeadline(wait))
+        .map(({ wait }) => ({ ...wait, pastDeadline: true as const })),
+    ];
     const idle =
-      waits.length === 0 && source.labels.length === 0 && source.openedIssues.length === 0;
+      read.length === 0 && source.labels.length === 0 && source.openedIssues.length === 0;
     if (idle && source.unservedBindings.length === 0 && fresh.length === 0) return undefined;
     lastObserved.set(source.sourceInstanceId, now.getTime());
     if (idle) {
@@ -763,7 +753,7 @@ export function createItemWaitObserver(input: {
       if (fresh.length > 0) report.unserved = fresh;
       return report;
     }
-    const observed = await observeSource(source, waits);
+    const observed = await observeSource(source, read);
     settleBackoff(source, now, observed.temporary);
     const report = observed.report;
     if (fresh.length > 0) report.unserved = [...report.unserved, ...fresh];

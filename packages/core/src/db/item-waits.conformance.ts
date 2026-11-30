@@ -365,6 +365,9 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         getReceipt: id => harness.store.getStartReceipt(id),
       });
       const reads: string[] = [];
+      const unread = async (): Promise<never> => {
+        throw new Error('Only the commit is read for a check wait');
+      };
       const observer = createItemWaitObserver({
         sources,
         store: harness.store,
@@ -373,18 +376,11 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
             reads.push(`${request.remote}@${request.revision}`);
             return {} as never;
           },
-          prReviews: async () => {
-            throw new Error('No review is read for a check wait');
-          },
-          issuesWithLabel: async () => {
-            throw new Error('No label is read for a check wait');
-          },
-          labelAdded: async () => {
-            throw new Error('No label is read for a check wait');
-          },
-          issuesOpened: async () => {
-            throw new Error('No opened issue is read for a check wait');
-          },
+          prReviews: unread,
+          prChecks: unread,
+          issuesWithLabel: unread,
+          labelAdded: unread,
+          issuesOpened: unread,
         },
       });
       const at = (seconds: number) => new Date(Date.parse('2026-01-01T00:00:00Z') + seconds * 1000);
@@ -720,6 +716,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         forge: {
           commitChecks: unexpected,
           prReviews: async () => ({}) as never,
+          prChecks: unexpected,
           issuesWithLabel: unexpected,
           labelAdded: unexpected,
           issuesOpened: unexpected,
@@ -817,6 +814,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         store: harness.store,
         forge: {
           commitChecks: unexpected,
+          prChecks: unexpected,
           prReviews: async request => {
             reads.push(`${request.remote}#${String(request.number)}`);
             // On the second pass the item moves to pull request 35 at the same commit while
