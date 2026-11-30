@@ -135,6 +135,8 @@ export function projectSetAside(
 
 export interface Surveyed {
   read: ItemRead;
+  /** The run whose outcome is the verdict; the row opens it, so the two always agree. */
+  run: ItemRead['runs'][number];
   /** The survey run's verdict, in the pack's words. */
   verdict: string;
   /** When that run finished, or started when its completion is not recorded. */
@@ -157,6 +159,7 @@ export function projectSurveyed(
       return [
         {
           read,
+          run,
           verdict:
             run.outcome === null
               ? SURVEY_STATUS_WORDS[run.status]

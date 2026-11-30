@@ -160,8 +160,8 @@ test('an item only a survey read is backlog with its verdict, not set aside, new
   expect(isSurveyedBacklog(late)).toBe(true);
   expect(projectSetAside([late, early], words)).toEqual([]);
   expect(projectSurveyed([late, early], words)).toEqual([
-    { read: late, verdict: 'words for drop', at: '2026-11-21 10:00:00' },
-    { read: early, verdict: 'words for hold', at: '2026-11-20 10:00:00' },
+    { read: late, run: late.runs[0], verdict: 'words for drop', at: '2026-11-21 10:00:00' },
+    { read: early, run: early.runs[0], verdict: 'words for hold', at: '2026-11-20 10:00:00' },
   ]);
   // Backlog is not on the board's numbers: only the moving item counts.
   expect(packBoard([late, early, item('running', 'running')], 'flow', NOW).numbers.total).toBe(1);
@@ -184,7 +184,7 @@ test('a survey still running is backlog with its state, not set aside', () => {
   expect(isSurveyedBacklog(running)).toBe(true);
   expect(projectSetAside([running], words)).toEqual([]);
   expect(projectSurveyed([running], words)).toEqual([
-    { read: running, verdict: 'Surveying', at: '2026-11-22 10:00:00' },
+    { read: running, run: running.runs[0], verdict: 'Surveying', at: '2026-11-22 10:00:00' },
   ]);
 });
 

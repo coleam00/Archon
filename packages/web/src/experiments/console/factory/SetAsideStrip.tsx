@@ -176,7 +176,6 @@ function SurveyedList({
     >
       {entries.map(entry => {
         const { title, titleIsKey, keyText } = itemTitle(entry.read, titles);
-        const run = runToOpen(entry.read);
         return (
           <li
             key={entry.read.item.id}
@@ -184,19 +183,13 @@ function SurveyedList({
             className="flex min-w-0 flex-col text-console-13"
           >
             <span className="flex min-w-0 items-baseline gap-2">
-              {run === undefined ? (
-                <span className="shrink-0 font-mono text-console-12 text-text-tertiary">
-                  {keyText}
-                </span>
-              ) : (
-                <Link
-                  to={runPath(projectId, run.id)}
-                  aria-label={`${keyText}: open its run log`}
-                  className="shrink-0 font-mono text-console-12 text-accent-bright hover:underline"
-                >
-                  {keyText}
-                </Link>
-              )}
+              <Link
+                to={runPath(projectId, entry.run.id)}
+                aria-label={`${keyText}: open its run log`}
+                className="shrink-0 font-mono text-console-12 text-accent-bright hover:underline"
+              >
+                {keyText}
+              </Link>
               {titleIsKey ? null : (
                 <span title={title} className="min-w-0 truncate text-text-primary">
                   {title}
