@@ -1419,9 +1419,9 @@ describe('CLI argument parsing', () => {
       expect(result.positionals).toEqual(['workflow', 'list']);
     });
 
-    it('should default to process.cwd() when --cwd not provided', () => {
+    it('leaves --cwd unset when it is not provided', () => {
       const result = parseCliArgs(['workflow', 'list']);
-      expect(result.values.cwd).toBe(process.cwd());
+      expect(result.values.cwd).toBeUndefined();
     });
 
     it('should handle --cwd after command (interleaved)', () => {

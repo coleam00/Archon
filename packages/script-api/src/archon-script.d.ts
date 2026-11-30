@@ -40,6 +40,7 @@ declare module 'archon:script' {
           };
           readonly number: number;
         };
+        readonly revision?: string;
       };
       readonly result: {
         readonly units: ReadonlyArray<{
@@ -108,6 +109,7 @@ declare module 'archon:script' {
           };
         } | null;
         readonly approvalPending?: boolean | null;
+        readonly runsPending?: boolean | null;
       };
     };
     'checks.commit': {
@@ -160,6 +162,7 @@ declare module 'archon:script' {
         readonly branch: string | null;
         readonly revision: string;
         readonly approvalPending?: boolean | null;
+        readonly runsPending?: boolean | null;
       };
     };
     'checks.logs': {

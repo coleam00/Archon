@@ -75,6 +75,17 @@ export function hostSourceForgeReader(
         throw new SourceForgeReadError('invalid_response', 'The forge answered another operation');
       return reviews.result.value;
     },
+    async prChecks({ remote, number, revision }) {
+      const checks = await read({
+        operationId: randomUUID(),
+        op: 'checks.state',
+        ref: { repo: await repoOf(remote), number },
+        revision,
+      });
+      if (checks.result.op !== 'checks.state')
+        throw new SourceForgeReadError('invalid_response', 'The forge answered another operation');
+      return checks.result.value;
+    },
     async commitChecks({ remote, revision }) {
       const checks = await read({
         operationId: randomUUID(),

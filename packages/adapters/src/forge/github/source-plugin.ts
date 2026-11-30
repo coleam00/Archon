@@ -2,11 +2,18 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { z } from '@hono/zod-openapi';
 import {
   type ForgeEvent,
+  isObservedOnlyEvent,
   mapForgeInputs,
   matchForgeEvent,
   readForgeEventField,
 } from '@archon/forge';
-import { normalizeGitHubWebhook, reviewState } from './normalize-event';
+import { normalizeGitHubWebhook } from './normalize-event';
+import {
+  commitCheckEvents,
+  type ObservedEvent,
+  prCheckEvents,
+  reviewEvents,
+} from './observed-events';
 export { githubSourceCapabilities as capabilities } from './normalize-event';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
@@ -124,10 +131,11 @@ type ObserveInput = Parameters<NonNullable<WebhookSourcePlugin['observe']>>[0];
 type ObservedWait = ObserveInput['waits'][number];
 type ObservedWaitRef = SourceObservation['unserved'][number]['wait'];
 
-/** What one forge read is for: the checks at a commit, or a pull request's reviews. */
+/** What one forge read is for: the checks at a commit, or a pull request's reviews or checks. */
 type ObserveTarget =
   | { kind: 'commit'; remote: string; revision: string }
-  | { kind: 'pr'; remote: string; number: number };
+  | { kind: 'pr-reviews'; remote: string; number: number }
+  | { kind: 'pr-checks'; remote: string; number: number; revision: string };
 
 /** The pull request number an item key names under `binding`'s item mapping, if it names one. */
 function prNumberOf(binding: GitHubSourceBinding, itemKey: string): number | undefined {
@@ -146,86 +154,59 @@ function targetOf(
   const field = binding.wake?.about.field;
   if (binding.selector.kind === 'check.changed' && field === 'check.revision')
     return { kind: 'commit', remote: wait.remote, revision: wait.about };
-  if (binding.selector.kind === 'review.changed' && field === 'review.commit') {
+  // Reviews, and the checks a pull request's base requires, are read through the pull
+  // request the wait names: its subject, or the number its item key ends with. Settled
+  // checks are read at the wait's commit, not the head, so a push after the last check
+  // finished does not lose them; the pull request only names the base.
+  const kind =
+    binding.selector.kind === 'review.changed' && field === 'review.commit'
+      ? 'pr-reviews'
+      : binding.selector.kind === 'checks.settled' && field === 'checks.revision'
+        ? 'pr-checks'
+        : undefined;
+  if (kind !== undefined) {
     const { subject } = wait;
     const number = subject === null ? prNumberOf(binding, wait.itemKey) : subject.number;
     if (subject?.kind === 'issue' || number === undefined)
       return {
         reason: `the wait names no pull request, as its subject or as item '${wait.itemKey}'`,
       };
-    return { kind: 'pr', remote: wait.remote, number };
+    return kind === 'pr-checks'
+      ? { kind, remote: wait.remote, number, revision: wait.about }
+      : { kind, remote: wait.remote, number };
   }
   return { reason: `${binding.selector.kind} wakes about ${String(field)} are not observed` };
 }
 
-/**
- * The events a webhook would have carried for what one target reads, each with the key that
- * makes it one delivery. Built in a fixed key order, so the same state digests the same on
- * every pass.
- */
+/** The events one target's read makes, each with the key that makes it one delivery. */
 async function targetEvents(
   target: ObserveTarget,
   forge: ObserveInput['forge']
-): Promise<{ host: string; events: { key: string; event: ForgeEvent }[] }> {
+): Promise<{ host: string; events: ObservedEvent[] }> {
   if (target.kind === 'commit') {
     const observed = await forge.commitChecks({ remote: target.remote, revision: target.revision });
-    const repo = { host: observed.repo.host, path: observed.repo.path };
-    const events = observed.units.map(unit => ({
-      key: `check:${repo.host}/${repo.path}@${observed.revision}:${unit.unit.kind}:${unit.unit.id}:${unit.phase}:${unit.nativeResult ?? ''}`,
-      event: {
-        kind: 'check.changed',
-        action: 'changed',
-        repo,
-        revision: observed.revision,
-        unit: { kind: unit.unit.kind, id: unit.unit.id, name: unit.unit.name },
-        nativeState: unit.nativeState,
-        phase: unit.phase,
-        nativeResult: unit.nativeResult,
-        result: unit.result,
-        // A check event names no subject; no binding field reads its pull requests.
-        pullRequests: [],
-      },
-    })) satisfies { key: string; event: ForgeEvent }[];
-    return { host: repo.host, events };
+    return { host: observed.repo.host, events: commitCheckEvents(observed) };
+  }
+  if (target.kind === 'pr-checks') {
+    const { remote, number, revision } = target;
+    const observed = await forge.prChecks({ remote, number, revision });
+    return { host: observed.ref.repo.host, events: prCheckEvents(observed) };
   }
   const observed = await forge.prReviews({ remote: target.remote, number: target.number });
-  const pr = {
-    repo: { host: observed.ref.repo.host, path: observed.ref.repo.path },
-    number: observed.ref.number,
-  };
-  const events: { key: string; event: ForgeEvent }[] = [];
-  for (const item of observed.items) {
-    // A pending review is not submitted yet; a webhook would not have carried it.
-    if (item.kind !== 'review' || item.state === null || /^pending$/i.test(item.state)) continue;
-    const nativeState = item.state.toLowerCase();
-    const action = nativeState === 'dismissed' ? 'dismissed' : 'submitted';
-    events.push({
-      key: `review:${pr.repo.host}/${pr.repo.path}#${String(pr.number)}:${item.id}:${action}`,
-      event: {
-        kind: 'review.changed',
-        action,
-        pr,
-        review: {
-          id: item.id,
-          state: reviewState(nativeState),
-          nativeState,
-          commit: item.commit,
-          author: item.author,
-        },
-      },
-    });
-  }
-  return { host: pr.repo.host, events };
+  return { host: observed.ref.repo.host, events: reviewEvents(observed) };
 }
 
 /**
- * The events a webhook would have delivered for the state each open wait names, as
- * acceptances of the bindings that wake those waits. Only a binding that wakes a wait is
- * evaluated here: observing checks and reviews must not start a binding nobody waits on,
- * which would also start twice on an install that receives webhooks too. (Label bindings
- * start without a wait; `observeLabels` handles them.) Each acceptance is for one binding
- * and the wait's item, so a wait that opens later on another item, or for another binding,
- * is a new delivery and not a replay of one made before it existed.
+ * The events a webhook would have delivered for the state each open wait names, and the
+ * settled state of a pull request's checks, as acceptances of the bindings that wake those
+ * waits.
+ * Only a binding that wakes a wait is evaluated here: observing checks and reviews must not
+ * start a binding nobody waits on, which would also start twice on an install that receives
+ * webhooks too. No webhook carries `checks.settled`, so a source that receives webhooks
+ * serves it only by observing. (Label bindings start without a wait;
+ * `observeLabels` handles them.) Each acceptance is for one binding and the wait's item, so
+ * a wait that opens later on another item, or for another binding, is a new delivery and not
+ * a replay of one made before it existed.
  */
 async function observeWaits(
   sourceInstanceId: string,
@@ -283,7 +264,12 @@ function planTargets(
       itemKey: wait.itemKey,
     };
     const bindings = config.bindings.filter(
-      binding => binding.wake?.workflow === wait.workflowName && binding.wake.wait === wait.event
+      binding =>
+        binding.wake?.workflow === wait.workflowName &&
+        binding.wake.wait === wait.event &&
+        // Past its deadline a wait is still read for settled checks only: no webhook carries
+        // them. Checks and reviews keep their cutoff at the deadline.
+        (wait.pastDeadline !== true || isObservedOnlyEvent(binding.selector.kind))
     );
     // Another source may serve a wait this one binds nothing to.
     if (bindings.length === 0) continue;
@@ -313,7 +299,7 @@ function waitAcceptances(
   receivedAt: string,
   wait: ObservedWaitRef,
   binding: GitHubSourceBinding,
-  events: readonly { key: string; event: ForgeEvent }[]
+  events: readonly ObservedEvent[]
 ): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
   const acceptances: SourceReceiptAcceptance[] = [];
   const rejections = new Set<string>();
@@ -705,6 +691,12 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
     observedLabels: labelReadsOf(config),
     observedOpenedIssues: opened,
     unservedBindings: other,
+    // No webhook carries settled checks, so their waits are still read past the deadline.
+    pastDeadlineWakes: config.bindings.flatMap(({ wake, selector }) =>
+      wake !== undefined && isObservedOnlyEvent(selector.kind)
+        ? [{ workflow: wake.workflow, wait: wake.wait }]
+        : []
+    ),
     async observe(input) {
       const waits = await observeWaits(sourceInstanceId, config, input);
       const labels = await observeLabels(sourceInstanceId, config, input);
