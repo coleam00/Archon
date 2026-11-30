@@ -566,8 +566,8 @@ describe('GitHub source plugin observing open waits', () => {
     reviews: ReturnType<typeof review>[] = [],
     host = 'github.com',
     runsPending: boolean | null = false,
-    // The pull request's head, and the checks its base requires (null: not established).
-    pr: { head?: string; required?: CheckObservation[] | null } = {}
+    // The checks the pull request's base requires (null: not established).
+    pr: { required?: CheckObservation[] | null } = {}
   ) {
     const reads: unknown[] = [];
     const required = pr.required === undefined ? [] : pr.required;
@@ -593,11 +593,11 @@ describe('GitHub source plugin observing open waits', () => {
             items: reviews,
           };
         },
-        async prChecks(input: { remote: string; number: number }) {
+        async prChecks(input: { remote: string; number: number; revision: string }) {
           reads.push({ ...input, checks: true });
           return {
             ref: { repo: { host, path: 'owner/repo' }, number: input.number },
-            revision: pr.head ?? revision,
+            revision: input.revision,
             units,
             summary: summarizeChecks(units),
             required:
@@ -1039,8 +1039,8 @@ describe('GitHub source plugin observing open waits', () => {
       unit('79', 'completed'),
     ]);
     const { acceptances } = await observe({ labels: [], waits: [wait], forge: done.forge });
-    // Read through the pull request item pr-7 names, not the commit.
-    expect(done.reads).toEqual([{ remote, number: 7, checks: true }]);
+    // Read through the pull request item pr-7 names, at the commit the wait names.
+    expect(done.reads).toEqual([{ remote, number: 7, revision, checks: true }]);
     expect(acceptances).toHaveLength(1);
     const [start] = acceptances[0]?.bindings ?? [];
     expect(start?.wake?.about).toBe(revision);
@@ -1099,12 +1099,14 @@ describe('GitHub source plugin observing open waits', () => {
     ).toEqual([]);
   });
 
-  test('a settled-check wait is met only at the pull request’s head, and needs a pull request', async () => {
+  test('a settled-check wait is read at its own commit, and needs a pull request', async () => {
     const { observe } = await observer([settledWake]);
-    const moved = reader([unit('77', 'completed')], [], 'github.com', false, { head: 'newer' });
-    expect((await observe({ labels: [], waits: [wait], forge: moved.forge })).acceptances).toEqual(
-      []
-    );
+    // Whatever the pull request's head is now, the checks are read at the commit the wait
+    // names, so a push after the last check finished does not lose them.
+    const pushed = reader([unit('77', 'completed')]);
+    const settled = await observe({ labels: [], waits: [wait], forge: pushed.forge });
+    expect(pushed.reads).toEqual([{ remote, number: 7, revision, checks: true }]);
+    expect(settled.acceptances.map(a => a.bindings[0]?.wake?.about)).toEqual([revision]);
     const { forge, reads } = reader([unit('77', 'completed')]);
     const observed = await observe({ labels: [], waits: [{ ...wait, itemKey: 'issue-3' }], forge });
     expect(reads).toEqual([]);
@@ -1154,8 +1156,25 @@ describe('GitHub source plugin observing open waits', () => {
       forge,
     });
     // The review and the per-check binding keep their cutoff: only the checks are read.
-    expect(reads).toEqual([{ remote, number: 7, checks: true }]);
+    expect(reads).toEqual([{ remote, number: 7, revision, checks: true }]);
     expect(observed.acceptances.map(a => a.bindings[0]?.bindingId)).toEqual(['checks-settled']);
+
+    // The last read wakes nothing while a check still runs, a failure already in or not.
+    const running = reader([unit('77', 'completed', 'failure'), unit('78', 'in_progress')]);
+    expect(
+      (
+        await observe({
+          labels: [],
+          waits: [{ ...wait, pastDeadline: true }],
+          forge: running.forge,
+        })
+      ).acceptances
+    ).toEqual([]);
+  });
+
+  test('declares a last read past the deadline only for settled-check wakes', async () => {
+    const { plugin } = await observer([settledWake, checksWake, reviewWake]);
+    expect(plugin.lastReadWakes).toEqual([{ workflow: 'host', wait: 'checks' }]);
   });
 
   test('a source that receives webhooks delivers settled checks only by observing', async () => {
@@ -1287,7 +1306,7 @@ describe('GitHub source plugin settled checks, observed through the engine', () 
         // The second read lists the same checks in another order: still the same state.
         prChecks: async input => ({
           ref: { repo: { host: 'github.com', path: 'owner/repo' }, number: input.number },
-          revision,
+          revision: input.revision,
           units: reads++ === 0 ? units : [...units].reverse(),
           summary: summarizeChecks(units),
           required: { units: [], summary: summarizeChecks([]) },

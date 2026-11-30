@@ -67,6 +67,15 @@ export const observedLabelsSchema = z
   .strict();
 export type ObservedLabels = z.input<typeof observedLabelsSchema>;
 
+/**
+ * The wakes (a workflow and its wait) whose waits a source reads once more after their
+ * deadline, because no webhook delivers their event late. Every other wait stops being read
+ * at its deadline.
+ */
+export const lastReadWakesSchema = z.array(
+  z.object({ workflow: z.string().min(1), wait: z.string().min(1) }).strict()
+);
+
 const unservedBindingSchema = z
   .object({ bindingId: z.string().min(1), reason: z.string().min(1) })
   .strict();
@@ -108,7 +117,8 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
 export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;
   prReviews(input: { remote: string; number: number }): Promise<PrReviewsObservation>;
-  prChecks(input: { remote: string; number: number }): Promise<ChecksObservation>;
+  /** A commit's checks, with the checks the base of the pull request `number` requires. */
+  prChecks(input: { remote: string; number: number; revision: string }): Promise<ChecksObservation>;
   /** The open items with the label: issues and pull requests both. */
   issuesWithLabel(input: { repo: ObservedLabelRead['repo']; label: string }): Promise<WorkItemList>;
   labelAdded(input: {
@@ -188,6 +198,8 @@ export interface WebhookSourcePlugin {
   readonly observedLabels?: ObservedLabels;
   /** The opened-issue reads this source's bindings name, for `observe`; none when absent. */
   readonly observedOpenedIssues?: ObservedOpenedIssues;
+  /** See `lastReadWakesSchema`; none when absent. */
+  readonly lastReadWakes?: z.input<typeof lastReadWakesSchema>;
   /**
    * The bindings of this source that no observe read serves, with why, so an install with
    * no webhooks is told instead of the binding never starting.

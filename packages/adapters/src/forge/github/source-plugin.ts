@@ -134,7 +134,8 @@ type ObservedWaitRef = SourceObservation['unserved'][number]['wait'];
 /** What one forge read is for: the checks at a commit, or a pull request's reviews or checks. */
 type ObserveTarget =
   | { kind: 'commit'; remote: string; revision: string }
-  | { kind: 'pr-reviews' | 'pr-checks'; remote: string; number: number };
+  | { kind: 'pr-reviews'; remote: string; number: number }
+  | { kind: 'pr-checks'; remote: string; number: number; revision: string };
 
 /** The pull request number an item key names under `binding`'s item mapping, if it names one. */
 function prNumberOf(binding: GitHubSourceBinding, itemKey: string): number | undefined {
@@ -154,7 +155,9 @@ function targetOf(
   if (binding.selector.kind === 'check.changed' && field === 'check.revision')
     return { kind: 'commit', remote: wait.remote, revision: wait.about };
   // Reviews, and the checks a pull request's base requires, are read through the pull
-  // request the wait names: its subject, or the number its item key ends with.
+  // request the wait names: its subject, or the number its item key ends with. Settled
+  // checks are read at the wait's commit, not the head, so a push after the last check
+  // finished does not lose them; the pull request only names the base.
   const kind =
     binding.selector.kind === 'review.changed' && field === 'review.commit'
       ? 'pr-reviews'
@@ -168,7 +171,9 @@ function targetOf(
       return {
         reason: `the wait names no pull request, as its subject or as item '${wait.itemKey}'`,
       };
-    return { kind, remote: wait.remote, number };
+    return kind === 'pr-checks'
+      ? { kind, remote: wait.remote, number, revision: wait.about }
+      : { kind, remote: wait.remote, number };
   }
   return { reason: `${binding.selector.kind} wakes about ${String(field)} are not observed` };
 }
@@ -182,12 +187,12 @@ async function targetEvents(
     const observed = await forge.commitChecks({ remote: target.remote, revision: target.revision });
     return { host: observed.repo.host, events: commitCheckEvents(observed) };
   }
-  const pr = { remote: target.remote, number: target.number };
   if (target.kind === 'pr-checks') {
-    const observed = await forge.prChecks(pr);
+    const { remote, number, revision } = target;
+    const observed = await forge.prChecks({ remote, number, revision });
     return { host: observed.ref.repo.host, events: prCheckEvents(observed) };
   }
-  const observed = await forge.prReviews(pr);
+  const observed = await forge.prReviews({ remote: target.remote, number: target.number });
   return { host: observed.ref.repo.host, events: reviewEvents(observed) };
 }
 
@@ -686,6 +691,12 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
     observedLabels: labelReadsOf(config),
     observedOpenedIssues: opened,
     unservedBindings: other,
+    // No webhook carries settled checks, so their waits get one last read past the deadline.
+    lastReadWakes: config.bindings.flatMap(({ wake, selector }) =>
+      wake !== undefined && isObservedOnlyEvent(selector.kind)
+        ? [{ workflow: wake.workflow, wait: wake.wait }]
+        : []
+    ),
     async observe(input) {
       const waits = await observeWaits(sourceInstanceId, config, input);
       const labels = await observeLabels(sourceInstanceId, config, input);

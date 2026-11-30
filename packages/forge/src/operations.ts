@@ -218,6 +218,11 @@ export const checksRequestSchema = z.object({
   operationId: z.string().min(1),
   op: z.literal('checks.state'),
   ref: prRefSchema,
+  /**
+   * Read the checks at this commit instead of the pull request's head; the pull request
+   * still names the base whose required checks apply.
+   */
+  revision: gitObjectIdSchema.optional(),
 });
 export const checksCommitRequestSchema = z.object({
   operationId: z.string().min(1),

@@ -122,7 +122,7 @@ export const settledChecksResultSchema = checksStateSchema.exclude(['none', 'pen
 export type SettledChecksResult = z.infer<typeof settledChecksResultSchema>;
 
 /**
- * A pull request's checks at `revision`, its head when read, have settled: none is still
+ * The checks at `revision`, a commit of the pull request `pr`, have settled: none is still
  * pending, the checks its base requires included. No forge sends this; a source builds it
  * from a read of the pull request's checks, so it is observed, never received.
  */

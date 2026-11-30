@@ -532,7 +532,8 @@ describe('checks a pull request’s base requires', () => {
             required_status_checks: {
               enforcement_level: 'non_admins',
               contexts: ['lint'],
-              checks: [{ context: 'build' }],
+              // Only in the classic `checks` array: required, and not reported yet.
+              checks: [{ context: 'build' }, { context: 'e2e' }],
             },
           },
         }
@@ -546,9 +547,68 @@ describe('checks a pull request’s base requires', () => {
         ['check', 'build', 'completed'],
         ['check', 'deploy', 'expected'],
         ['commit_status', 'Lint', 'success'],
+        ['check', 'e2e', 'expected'],
       ]
     );
-    expect(required?.summary.counts.pending).toBe(1);
+    expect(required?.summary.counts.pending).toBe(2);
+  });
+
+  test('reads the checks at a given commit, with the base the pull request names', async () => {
+    const urls: string[] = [];
+    const read = policy([], {});
+    const response = await handleGithubOperation(
+      { ...checksRequest, revision: 'pinned' },
+      {
+        token: 'token',
+        fetch: async input => {
+          urls.push(String(input));
+          return read(input);
+        },
+      }
+    );
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.revision).toBe('pinned');
+    expect(urls.some(url => url.includes('/commits/pinned/check-runs'))).toBe(true);
+    expect(urls.some(url => url.includes('/commits/head/'))).toBe(false);
+  });
+
+  test('a run that completes between the reads cannot leave its last job out of a finished read', async () => {
+    // GitHub's state moves on while the observation reads: the Actions run completes, and
+    // its last job, which failed, registers. A check read made before the Actions read sees
+    // only the earlier green job; one made after it sees the failure too.
+    let actionsRead = false;
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: async input => {
+        const url = String(input);
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
+        if (url.includes('/actions/runs')) {
+          actionsRead = true;
+          const run = {
+            id: 1,
+            head_sha: 'head',
+            check_suite_id: 10,
+            workflow_id: 1,
+            run_attempt: 1,
+          };
+          return json({
+            total_count: 1,
+            workflow_runs: [{ ...run, status: 'completed', conclusion: 'failure' }],
+          });
+        }
+        if (url.includes('/check-runs')) {
+          const lint = { id: 7, name: 'lint', status: 'completed', conclusion: 'success' };
+          const e2e = { id: 8, name: 'e2e', status: 'completed', conclusion: 'failure' };
+          return json({ check_runs: actionsRead ? [lint, e2e] : [lint] });
+        }
+        return json([]);
+      },
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.runsPending).toBe(false);
+    expect(response.result.value.summary.state).toBe('red');
   });
 
   test('classic protection that is off requires nothing', async () => {

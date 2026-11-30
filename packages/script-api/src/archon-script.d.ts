@@ -40,6 +40,7 @@ declare module 'archon:script' {
           };
           readonly number: number;
         };
+        readonly revision?: string;
       };
       readonly result: {
         readonly units: ReadonlyArray<{

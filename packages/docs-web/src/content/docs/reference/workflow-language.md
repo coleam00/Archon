@@ -3134,7 +3134,7 @@ bindings:
     resource: host
     overlap: queue
     event:
-      kind: checks.settled            # once the pull request's checks at its head have finished
+      kind: checks.settled            # once the pull request's checks at the waited commit have finished
       actions: [settled]
     item: { field: subject.number, prefix: pr- }
     wake: { workflow: review-host, wait: checks, about: checks.revision, checkout: waiting-run }  # meets an open wait

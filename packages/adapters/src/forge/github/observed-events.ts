@@ -44,9 +44,9 @@ export function commitCheckEvents(observed: CommitChecksObservation): ObservedEv
 }
 
 /**
- * The `checks.settled` event no webhook carries, once a pull request's checks at its head
- * have settled, with the checks its base requires; none before. `revision` is the head the
- * read returned, so it meets only a wait about that commit.
+ * The `checks.settled` event no webhook carries, once a commit's checks have settled, with
+ * the checks the pull request's base requires; none before. `revision` is the commit read,
+ * so it meets only a wait about that commit.
  */
 export function prCheckEvents(observed: ChecksObservation): ObservedEvent[] {
   const result = settledChecks(observed);

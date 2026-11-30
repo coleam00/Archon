@@ -52,6 +52,7 @@ export interface ObservingSource {
   openedIssues: readonly ObservedOpenedIssueRead[];
   unservedBindings: readonly UnservedBinding[];
   wakes: readonly { workflow: string; wait: string }[];
+  lastReadWakes: readonly { workflow: string; wait: string }[];
 }
 
 /**
@@ -587,11 +588,12 @@ export function createItemWaitObserver(input: {
         return call(key, () => forge.prReviews(request));
       },
       prChecks: async request => {
-        const key = JSON.stringify(['pr-checks', request.remote, String(request.number)]);
-        if (!namesPullRequest(request.remote, request.number))
-          throw new Error(
-            `No open wait is on pull request ${String(request.number)} of '${request.remote}'`
-          );
+        const { remote, number, revision } = request;
+        const key = JSON.stringify(['pr-checks', remote, String(number), revision]);
+        if (!namesPullRequest(remote, number))
+          throw new Error(`No open wait is on pull request ${String(number)} of '${remote}'`);
+        if (!commits.has(JSON.stringify([remote, revision])))
+          throw new Error(`No open wait names commit '${revision}' of '${remote}'`);
         return call(key, () => forge.prChecks(request));
       },
       issuesWithLabel: async request => {
@@ -718,12 +720,18 @@ export function createItemWaitObserver(input: {
     now: Date
   ): Promise<ObservedSourceReport | undefined> => {
     const due = freshOverdue(source.sourceInstanceId, source.wakes, overdue, seenOverdue);
-    // A wait found overdue gets one last read, for what happened between the previous pass
-    // and its deadline, such as the last check finishing. It is reported as no longer polled
-    // on the pass after that read, so a wait the read met is closed and not reported. A read
-    // that failed temporarily is not done: the next pass the backoff allows reads it again.
-    const stopped = due.filter(({ key }) => lastRead.has(key));
-    const last = due.filter(({ key }) => !lastRead.has(key));
+    // A wait of a wake the source declares in `lastReadWakes` gets one last read when found
+    // overdue, for what happened between the previous pass and its deadline, such as the last
+    // check finishing. It is reported as no longer polled on the pass after that read, so a
+    // wait the read met is closed and not reported. A read that failed temporarily is not
+    // done: the next pass the backoff allows reads it again. Any other overdue wait is not
+    // passed to the source and is reported at once.
+    const readOnceMore = (wait: ObservedItemWait): boolean =>
+      source.lastReadWakes.some(
+        wake => wake.workflow === wait.workflowName && wake.wait === wait.event
+      );
+    const last = due.filter(({ wait, key }) => readOnceMore(wait) && !lastRead.has(key));
+    const stopped = due.filter(entry => !last.includes(entry));
     for (const { wait, deadlineAt, key } of stopped) {
       seenOverdue.add(key);
       log.warn({ ...wait, deadlineAt }, 'source_observe_overdue');
