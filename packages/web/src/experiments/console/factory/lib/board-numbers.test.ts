@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { OutcomeWords } from '../../routes/board/standing';
 import type { ItemRead } from '../../skills/items';
-import { packBoard, projectSetAside } from './board-numbers';
+import { isSurveyedBacklog, packBoard, projectSurveyed, projectSetAside } from './board-numbers';
 
 type Link = ItemRead['links'][number];
 
@@ -31,11 +31,21 @@ function item(
     questions: [],
     links: rest.links ?? [],
     merged: rest.mergedAt === undefined ? null : { at: rest.mergedAt },
+    ended: null,
   } as unknown as ItemRead;
 }
 
 /** Words every outcome by a marker, so a test sees `howItEnded` used them. */
 const words = (): OutcomeWords => (_run, outcome) => `words for ${outcome}`;
+
+/**
+ * An item only a survey has read: its one run finished with `outcome` and it stands at no run,
+ * as `itemStanding` derives for runs that observe it instead of stepping on it.
+ */
+const surveyed = (key: string, outcome: string, start = '2026-11-20 10:00:00'): ItemRead => {
+  const read = item(key, 'resting', { starts: [start], outcome });
+  return { ...read, standing: { ...read.standing, runId: null } };
+};
 
 const hasPart: Link = {
   kind: 'part_of',
@@ -141,6 +151,59 @@ test('an item ended without merging or at rest is set aside, with why; a failed 
     ['no-outcome-done', 'Done'],
     ['cancelled', 'Cancelled'],
     ['no-outcome', 'Ended with no outcome'],
+  ]);
+});
+
+test('an item only a survey read is backlog with its verdict, not set aside, newest first', () => {
+  const late = surveyed('late', 'drop', '2026-11-21 10:00:00');
+  const early = surveyed('early', 'hold', '2026-11-20 10:00:00');
+  expect(isSurveyedBacklog(late)).toBe(true);
+  expect(projectSetAside([late, early], words)).toEqual([]);
+  expect(projectSurveyed([late, early], words)).toEqual([
+    { read: late, verdict: 'words for drop', at: '2026-11-21 10:00:00' },
+    { read: early, verdict: 'words for hold', at: '2026-11-20 10:00:00' },
+  ]);
+  // Backlog is not on the board's numbers: only the moving item counts.
+  expect(packBoard([late, early, item('running', 'running')], 'flow', NOW).numbers.total).toBe(1);
+});
+
+test('an item a step ran is set aside at rest, never backlog', () => {
+  const ran = item('ran', 'resting', { outcome: 'drop' });
+  expect(isSurveyedBacklog(ran)).toBe(false);
+  expect(projectSurveyed([ran], words)).toEqual([]);
+  expect(projectSetAside([ran], words).map(entry => entry.read.item.key)).toEqual(['ran']);
+});
+
+test('a survey item an operator ended is set aside, never backlog', () => {
+  const ended = {
+    ...surveyed('ended', 'drop'),
+    ended: { at: '2026-11-21T10:00:00.000Z', via: 'cli' } as unknown as ItemRead['ended'],
+  };
+  expect(isSurveyedBacklog(ended)).toBe(false);
+  expect(projectSurveyed([ended], words)).toEqual([]);
+  expect(projectSetAside([ended], words).map(entry => entry.read.item.key)).toEqual(['ended']);
+});
+
+test('a surveyed item an order started is no longer backlog', () => {
+  const read = surveyed('ordered', 'drop');
+  const survey = read.runs[0];
+  if (survey === undefined) throw new Error('Expected the survey run');
+  const step = {
+    ...survey,
+    id: 'r-step',
+    workflow: 'build',
+    outcome: null,
+    status: 'pending',
+  } as ItemRead['runs'][number];
+  const ordered: ItemRead = {
+    ...read,
+    standing: { runId: 'r-step', state: 'queued', pack: 'flow' },
+    runs: [...read.runs, step],
+  };
+  expect(isSurveyedBacklog(ordered)).toBe(false);
+  expect(projectSurveyed([ordered], words)).toEqual([]);
+  expect(packBoard([ordered], 'flow', NOW).moving.map(entry => entry.item.key)).toEqual([
+    'ordered',
   ]);
 });
 

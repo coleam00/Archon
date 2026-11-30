@@ -78,6 +78,27 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
   };
 }
 
+/**
+ * An item only a survey has read: its one run finished with `outcome`, and it stands at no run,
+ * as `itemStanding` derives for runs that observe it instead of stepping on it.
+ */
+function surveyed(key: string, outcome: string, startedAt = '2026-11-20T10:00:00.000Z'): ItemRead {
+  const read = item(key, 'check', 'resting');
+  return {
+    ...read,
+    standing: { runId: null, state: 'resting', pack: 'flow' },
+    runs: read.runs.map(run => ({
+      ...run,
+      workflow: 'survey',
+      pack: { key: 'flow', workflow: 'survey' },
+      status: 'completed',
+      outcome,
+      startedAt,
+      completedAt: startedAt,
+    })),
+  };
+}
+
 const graph: PackGraph = {
   pack: 'flow',
   loaded: [],
@@ -817,6 +838,62 @@ test('an open item at no stage is set aside with the reason, never in a column',
     ]);
     // The header counts what the stages hold.
     expect(board.container.querySelector('[role="status"]')?.textContent).toBe('1 on a stage');
+  } finally {
+    await board.unmount();
+  }
+});
+
+test('a surveyed item is backlog, never set aside, and not in the board count', () => {
+  seedBoard([item('issue-1', 'plan', 'running'), surveyed('issue-6', 'skip')]);
+  set(K.packGraph('web', 'flow'), graph);
+  const page = render('/console/p/web/board', <BoardPage />);
+  expect(page.querySelector('[data-surveyed-count]')?.textContent).toBe('1');
+  expect(page.querySelector('[data-set-aside]')).toBeNull();
+  // "0 of 1 merged": the surveyed item is not on the board's numbers.
+  const overview = render('/console/p/web', <OverviewPage />);
+  expect(overview.querySelector('[data-number="merged"] [data-value]')?.textContent).toBe('0 of 1');
+});
+
+test('the surveyed strip lists key, title and verdict, and the board filter narrows it', async () => {
+  seedBoard([
+    surveyed('issue-6', 'skip', '2026-11-20T10:00:00.000Z'),
+    surveyed('issue-7', 'needs-human', '2026-11-21T10:00:00.000Z'),
+    item('issue-1', 'plan', 'running'),
+  ]);
+  set(K.packGraph('web', 'flow'), graph);
+  const board = await mountBoard(nothingFetched);
+  const strip = () => board.container.querySelector('[data-surveyed]');
+  const rows = (): string[][] =>
+    [...board.container.querySelectorAll('[data-surveyed] [data-item]')].map(row => [
+      row.getAttribute('data-item') ?? '',
+      row.querySelector('[data-surveyed-verdict]')?.textContent ?? '',
+    ]);
+  const type = async (text: string): Promise<void> => {
+    const input = board.container.querySelector('input[aria-label="Filter items"]');
+    if (input === null) throw new Error('Expected the filter');
+    await board.act(async () => {
+      Object.getOwnPropertyDescriptor(board.dom.HTMLInputElement.prototype, 'value')?.set?.call(
+        input,
+        text
+      );
+      input.dispatchEvent(new board.dom.Event('input', { bubbles: true }));
+    });
+  };
+  try {
+    const toggle = strip()?.querySelector('button');
+    await board.act(async () => {
+      (toggle as unknown as HTMLElement).click();
+    });
+    // Opened: newest survey first, each with its verdict in the pack's words.
+    expect(rows()).toEqual([
+      ['issue-7', 'Needs human'],
+      ['issue-6', 'Skip'],
+    ]);
+    expect(board.container.querySelector('[data-set-aside]')).toBeNull();
+    await type('issue-6');
+    expect(rows()).toEqual([['issue-6', 'Skip']]);
+    await type('nothing matches');
+    expect(strip()).toBeNull();
   } finally {
     await board.unmount();
   }

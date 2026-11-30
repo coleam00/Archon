@@ -57,6 +57,31 @@ export interface SetAside {
 }
 
 /**
+ * Whether the item is backlog and not set aside: only a survey has read it, and no step of its
+ * own ever ran. It stands at no run (`standing.runId` null) with runs recorded, so every one of
+ * them observes the item: `itemStanding` leaves `runId` null only when it has no step run. A
+ * run's outcome is the survey's verdict. Once a step runs, an operator ends the item, or its
+ * change merges, it is set aside or on the board as before.
+ */
+export function isSurveyedBacklog(read: ItemRead): boolean {
+  if (isOrder(read)) return false;
+  if (read.standing.state !== 'resting' || read.standing.runId !== null) return false;
+  if (read.ended !== null || read.merged !== null) return false;
+  return read.runs.some(run => run.outcome !== null);
+}
+
+/** The newest observing run that left a verdict; null when none did. */
+function surveyRun(read: ItemRead): ItemRead['runs'][number] | null {
+  return read.runs
+    .filter(run => run.outcome !== null)
+    .reduce<ItemRead['runs'][number] | null>(
+      (newest, run) =>
+        newest === null || ms(run.startedAt) >= ms(newest.startedAt) ? run : newest,
+      null
+    );
+}
+
+/**
  * Whether the item is set aside: nothing moves it and nothing waits on a decision, and it did
  * not merge. An outcome finished it (standing `done` with no merge: the engine's end, or an
  * older run's final outcome), or it is at rest (its last run was cancelled or declared no
@@ -65,6 +90,7 @@ export interface SetAside {
  */
 export function setAsideOf(read: ItemRead, outcomeOf: OutcomeWords): SetAside | null {
   if (isOrder(read)) return null;
+  if (isSurveyedBacklog(read)) return null;
   const { state } = read.standing;
   const run = standingRun(read);
   const since = run?.completedAt ?? null;
@@ -98,6 +124,38 @@ export function projectSetAside(
       since: standingRun(read)?.startedAt ?? null,
     })),
   ].sort((a, b) => at(b) - at(a));
+}
+
+export interface Surveyed {
+  read: ItemRead;
+  /** The survey run's verdict, in the pack's words. */
+  verdict: string;
+  /** When that run finished, or started when its completion is not recorded. */
+  at: string;
+}
+
+/**
+ * The items only a survey has read, newest survey first: the ones `isSurveyedBacklog` names,
+ * with the newest observing run's outcome worded by `wordsFor` (`outcomeWordsFor`). They are
+ * backlog, not set aside, and no board group or number counts them.
+ */
+export function projectSurveyed(
+  items: readonly ItemRead[],
+  wordsFor: (read: ItemRead) => OutcomeWords
+): Surveyed[] {
+  return items
+    .flatMap(read => {
+      const run = isSurveyedBacklog(read) ? surveyRun(read) : null;
+      if (run === null) return [];
+      return [
+        {
+          read,
+          verdict: wordsFor(read)(run, run.outcome ?? ''),
+          at: run.completedAt ?? run.startedAt,
+        },
+      ];
+    })
+    .sort((a, b) => ms(b.at) - ms(a.at));
 }
 
 /** Where `placeFor` puts a moving item: an in-flow stage's workflow, or none. */
