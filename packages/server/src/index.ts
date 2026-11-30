@@ -65,6 +65,7 @@ import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reade
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
+import { defaultTriggerHost, type TriggerHost } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import {
   startWorkflowContinuationScheduler,
@@ -275,12 +276,11 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     createSqlWorkflowHost(),
     run => workflowResumeTargetForRun(run, registry.workflowPlatforms),
     () => {
-      resourceStarts.requestDrain?.();
+      resourceStarts.requestDrain();
       resourceStarts.observeWaits?.();
     }
   );
-  if (resourceStarts.hostId)
-    getLog().info({ hostId: resourceStarts.hostId }, 'resource_start_host_enabled');
+  getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
   const shutdown = createShutdown({ web, dashboard, chat, tracker, adapters, telegram });
   process.once('SIGINT', shutdown);
@@ -531,8 +531,8 @@ async function startChatHosting(
 
 async function createResourceStarts(): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
-  hostId: string | undefined;
-  requestDrain: (() => void) | undefined;
+  triggerHost: TriggerHost;
+  requestDrain: () => void;
   observeWaits: (() => void) | undefined;
 }> {
   const workflowHost = createSqlWorkflowHost();
@@ -550,10 +550,10 @@ async function createResourceStarts(): Promise<{
         { bundled: bundledSourcePlugins }
       )
     : undefined;
-  // Explicit only: bindings choose their execution host, so the server never guesses one.
-  const hostId = process.env.ARCHON_TRIGGER_HOST?.trim();
-  const host = hostId ? createServerResourceStartHost(hostId, workflowHost) : undefined;
-  const requestDrain = host ? (): void => void host.requestDrain() : undefined;
+  // The host `pack bindings` writes for by default, so a default setup's starts run here.
+  const triggerHost = defaultTriggerHost();
+  const host = createServerResourceStartHost(triggerHost.hostId, workflowHost);
+  const requestDrain = (): void => void host.requestDrain();
   const observer =
     webhookSources &&
     createItemWaitObserver({
@@ -568,13 +568,13 @@ async function createResourceStarts(): Promise<{
         void observer
           .pass(new Date())
           .then(reports => {
-            if (reports.some(report => report.receipts.length > 0)) requestDrain?.();
+            if (reports.some(report => report.receipts.length > 0)) requestDrain();
           })
           .catch((error: unknown) => {
             getLog().error({ err: error }, 'source_observe_failed');
           })
     : undefined;
-  return { webhookSources, hostId, requestDrain, observeWaits };
+  return { webhookSources, triggerHost, requestDrain, observeWaits };
 }
 
 const isLoopbackHost = (hostname: string): boolean =>
