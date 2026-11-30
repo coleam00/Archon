@@ -902,6 +902,7 @@ function observation(receipts: string[]) {
             openedIssues: [],
             unservedBindings,
             wakes: [],
+            pastDeadlineWakes: [],
           },
         ],
         pass,

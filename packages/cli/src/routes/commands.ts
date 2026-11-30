@@ -98,16 +98,20 @@ export async function runPack({
   cwd,
   json,
 }: CliRouteContext): Promise<number> {
-  // The graph resolves each run-ended file's project from the codebase records.
-  const { packCommand } = await loadRoute(() => import('../commands/pack'), {
-    database: subcommand === 'graph' && (await usesDatabaseStore()),
-  });
   const text = (name: string): string | undefined => {
     const value = values[name];
     return typeof value === 'string' ? value : undefined;
   };
+  // The graph resolves each run-ended file's project from the codebase records, and
+  // bindings without --run-as read the CLI user's record.
+  const readsDatabase =
+    subcommand === 'graph' || (subcommand === 'bindings' && text('run-as') === undefined);
+  const { packCommand } = await loadRoute(() => import('../commands/pack'), {
+    database: readsDatabase && (await usesDatabaseStore()),
+  });
   await packCommand(subcommand, positionals.slice(2), {
-    cwd,
+    // Omitted, `pack bindings` chooses the checkout of --repo around the current directory.
+    cwd: text('cwd') === undefined ? undefined : cwd,
     repo: text('repo'),
     host: text('host'),
     runAs: text('run-as'),
