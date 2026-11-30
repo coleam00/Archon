@@ -217,6 +217,42 @@ test('Try again is busy while it reads the forge again, then shows the read', as
   expect(page.textContent).not.toContain('could not be read');
 });
 
+test('the feed segments show only the chosen kind', async () => {
+  const listed = (kind: 'issue' | 'pr', number: number) => ({
+    ref: { repo: { host: 'forge.example', path: 'acme/archon' }, number },
+    kind,
+    url: `${WEB}/${kind === 'pr' ? 'pull' : 'issues'}/${String(number)}`,
+    state: 'open' as const,
+    title: `${kind} ${String(number)}`,
+    updatedAt: `2026-11-26T1${String(number)}:00:00Z`,
+  });
+  const read = forgeRead('2026-11-27T12:00:07.000Z', 217);
+  if (read.overview.status !== 'ok') throw new Error('the fixture read failed');
+  shown = forge({
+    ...read.overview,
+    value: {
+      ...read.overview.value,
+      pull_requests: [listed('pr', 1)],
+      issues: [listed('issue', 2), listed('issue', 3)],
+    },
+  });
+  const { page, button } = await mountForge();
+  const titles = () => [...page.querySelectorAll('li a[target="_blank"]')].map(a => a.textContent);
+  expect(titles()).toEqual(['issue 3', 'issue 2', 'pr 1']);
+  expect(button('All').getAttribute('aria-pressed')).toBe('true');
+
+  await click(button('Pull requests'));
+  expect(titles()).toEqual(['pr 1']);
+  expect(button('Pull requests').getAttribute('aria-pressed')).toBe('true');
+  expect(button('All').getAttribute('aria-pressed')).toBe('false');
+
+  await click(button('Issues'));
+  expect(titles()).toEqual(['issue 3', 'issue 2']);
+
+  await click(button('All'));
+  expect(titles()).toHaveLength(3);
+});
+
 test('a workflow list that failed says Review and Ship are not offered, and can be read again', async () => {
   answerWorkflows = async () => json({ error: 'Failed to list workflows' }, 500);
   const { page, button } = await mountForge({ seedWorkflows: false });

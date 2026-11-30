@@ -116,6 +116,13 @@ function hrefWith(html: string, marker: string): string {
   return href;
 }
 
+/** The markup inside the link to `href`, which holds no other link. */
+function card(html: string, href: string): string {
+  const start = html.indexOf(`<a href="${href.replaceAll('&', '&amp;')}"`);
+  if (start < 0) throw new Error(`no link to ${href}`);
+  return html.slice(start, html.indexOf('</a>', start));
+}
+
 describe('the forge tab', () => {
   test('the tab, the repository link and the button are named after the forge', () => {
     const github = render(forge('GitHub'));
@@ -127,47 +134,117 @@ describe('the forge tab', () => {
     expect(github).toContain('· dev');
     // The pill counts open issues and open pull requests together.
     expect(github).toContain('>247<');
-    expect(github).toContain('through the github plugin 1');
+    expect(github).toContain('waiting on GitHub');
+    expect(github).toContain('· github 1');
 
     const gitlab = render(forge('GitLab'));
     expect(gitlab).toContain('Open on GitLab');
+    expect(gitlab).toContain('waiting on GitLab');
     expect(gitlab).not.toContain('GitHub');
   });
 
-  test('every reported stat is a tile linking to its list, and zero is still a tile', () => {
+  test('each attention card opens its list, and a zero count is still a card', () => {
     const html = render(forge('GitHub'));
-    expect(html).toContain(`<a href="${WEB}/issues?q=unlabeled"`);
-    expect(html).toContain('Without a label');
-    expect(html).toContain('Assigned to @octo');
-    expect(html).toContain('Last 7 days');
-    // Nobody asked @octo for a review: the tile shows 0 and still links to that list.
-    expect(html).toMatch(
-      new RegExp(
-        `<a href="${WEB}/pulls\\?q=review"[^>]*>0</a><span[^>]*>Review requested from @octo`
-      )
+    expect(html).toContain('The lists that need someone, @octo first.');
+    expect(card(html, `${WEB}/issues?q=assigned`)).toContain('Assigned to you');
+    expect(card(html, `${WEB}/issues?q=bugs`)).toContain('Open bugs');
+    // 151 of 217 open issues carry no label.
+    expect(card(html, `${WEB}/issues?q=unlabeled`)).toContain('70% of open');
+    // Nobody asked @octo for a review: the card shows 0, says so, and still opens that list.
+    const review = card(html, `${WEB}/pulls?q=review`);
+    expect(review).toContain('>0<');
+    expect(review).toContain('No pull request is waiting on your review.');
+
+    const asked = render(
+      forge('GitHub', {
+        ...overview(),
+        stats: { prs_review_requested_from_actor: { count: 3, url: `${WEB}/pulls?q=review` } },
+      })
     );
+    expect(card(asked, `${WEB}/pulls?q=review`)).toContain('>3<');
+    expect(asked).not.toContain('No pull request is waiting on your review.');
   });
 
   test('a stat or fact the forge lacks is hidden, not shown as zero', () => {
     const { stars: _stars, latest_release: _release, stats, ...facts } = overview();
-    const { prs_draft: _drafts, prs_review_requested_from_actor: _review, ...reported } = stats;
+    const {
+      prs_draft: _drafts,
+      prs_review_requested_from_actor: _review,
+      issues_bugs: _bugs,
+      ...reported
+    } = stats;
     const html = render(forge('Gitea', { ...facts, stats: reported }));
-    for (const hidden of ['Drafts', 'Review requested', 'Stars', 'Latest release'])
+    for (const hidden of ['Drafts', 'Review requested', 'Open bugs', 'stars', 'latest', 'release'])
       expect(html).not.toContain(hidden);
-    expect(html).toContain('Forks');
-    // The group still shows the stat the forge does report.
-    expect(html).toContain('Pull/merge requests');
+    expect(html).toContain('3.5k');
+    expect(html).toContain('title="Default branch"');
+    // The cards and boxes still show the stats the forge does report.
+    expect(html).toContain('Assigned to you');
+    expect(html).toContain('Open now');
 
     const noRecent = render(
       forge('Gitea', {
         ...overview(),
-        stats: { issues_open: { count: 2, url: `${WEB}/issues` } },
+        forks: undefined,
+        default_branch: undefined,
+        stats: {
+          issues_open: { count: 2, url: `${WEB}/issues` },
+          issues_unlabeled: { count: 1, url: `${WEB}/issues?q=unlabeled` },
+        },
         pull_requests: undefined,
       })
     );
     expect(noRecent).not.toContain('Last 7 days');
-    expect(noRecent).not.toContain('Newest open pull/merge requests');
-    expect(noRecent).toContain('Newest open issues');
+    expect(noRecent).not.toContain('forks');
+    expect(noRecent).not.toContain('title="Default branch"');
+    // No pull request list: no segment for it, and the feed holds the issues.
+    expect(noRecent).not.toContain('Pull requests');
+    expect(noRecent).toContain('>Issues 2</button>');
+    expect(noRecent).toContain('Item 6447');
+    expect(card(noRecent, `${WEB}/issues?q=unlabeled`)).toContain('50% of open');
+
+    const noOpenCount = render(
+      forge('Gitea', {
+        ...overview(),
+        stats: { issues_unlabeled: { count: 151, url: `${WEB}/issues?q=unlabeled` } },
+      })
+    );
+    expect(card(noOpenCount, `${WEB}/issues?q=unlabeled`)).toContain('>151<');
+    expect(noOpenCount).not.toContain('% of open');
+    // The segments stay, without counts the forge does not report.
+    expect(noOpenCount).toContain('>Pull requests</button>');
+    expect(noOpenCount).toContain('>Issues</button>');
+  });
+
+  test('the header chips show the facts the forge reports, and a repository without a release says so', () => {
+    const html = render(forge('GitHub'));
+    expect(html).toContain('24k');
+    expect(html).toContain('3.5k');
+    expect(html).toContain(`href="${WEB}/releases/v0.16.1"`);
+    expect(html).toContain('v0.16.1');
+    expect(html).not.toContain('No release yet');
+
+    const unreleased = render(forge('GitHub', { ...overview(), latest_release: null }));
+    expect(unreleased).toContain('No release yet');
+    expect(unreleased).not.toContain('/releases/');
+  });
+
+  test('the feed lists pull requests and issues together, the newest update first', () => {
+    const html = render(
+      forge('GitHub', {
+        ...overview(),
+        pull_requests: [
+          item('pr', 1, { updatedAt: '2026-11-26T09:00:00Z' }),
+          item('pr', 2, { updatedAt: '2026-11-26T15:00:00Z' }),
+        ],
+        issues: [item('issue', 3, { updatedAt: '2026-11-26T12:00:00Z' })],
+      })
+    );
+    const order = ['Item 2', 'Item 3', 'Item 1'].map(title => html.indexOf(`>${title}</a>`));
+    expect(order.every(index => index >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(html).toContain('>Pull requests 30</button>');
+    expect(html).toContain('>Issues 217</button>');
   });
 
   test('a project with no forge has no tab, no repository link and no rail counts', () => {
