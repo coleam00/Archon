@@ -12,6 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Console shows a project's repository on its forge. A project whose remote a forge plugin claims gains a tab named after that forge, with the repository's description, stars, forks, latest release and default branch, counts of its issues and pull requests that each link to that exact list on the forge, and the newest open pull requests and issues. A row's Review or Ship action opens the start-run form filled in with `archon-review` or `archon-ship` on that item, when the project's workflow of that name takes the item as an input (`scope` for `archon-review`, `target` for `archon-ship`). The project header links to the repository, and the project rail shows the selected project's open issue and pull request counts. A count the forge does not report is hidden, never shown as zero, and a failed read says why. The repository card's Refresh button reads the forge again at once, past the minute the server keeps a read for; a refresh that fails says so instead of leaving the earlier read looking current. A folder project, or a remote no plugin claims, has no tab.
 - The forge reads a repository at a glance with `repo.overview`, and a forge plugin's metadata can state the forge's product name and icon under `display`. The server serves the overview for a project at `GET /api/codebases/{id}/forge`, and `?refresh=true` reads the forge again instead of answering from the last minute's read. The installed GitHub plugin answers `repo.overview` after `archon plugin update coleam00/Archon/plugins/forge-github` installs a release that includes it; until then the tab says the plugin does not support the operation.
 
+## [0.17.2] - 2026-11-30
+
+A release install can be set up by a coding agent end to end: the installer needs no `sudo`, `pack bindings` needs only the repository, and label intake needs no source checkout.
+
+### Added
+
+- A stage can wait for a pull request's checks to settle and is woken once, when every required and visible check on its head has finished. The new `checks.settled` forge event carries the result (`green`, `red`, `gated` or `unknown`), and Archon observes it on every install by default. When the base branch's required checks cannot be read, the commit does not settle and the wait says why, and ordinary `checks.state` reads keep working. (#6445)
+- A webhook sources entry can name `"module": "archon:github"` or `"module": "archon:standard-webhooks"`. The binary carries both plugins, so label intake works on a release or Homebrew install without cloning Archon or installing Bun, and the plugin always matches the Archon that loads it. A `module` given as an absolute path loads as before. (#6507)
+
+### Changed
+
+- `archon pack bindings <pack> --repo <repo>` fills in the rest and prints each value it chose: `--host` from `ARCHON_TRIGGER_HOST` or the machine's host name, `--run-as` from the user `archon trigger whoami` reports, `--cwd` from the checkout you run it in when one of its remotes is the repository, and `--out` as `~/.archon/bindings/<owner>/<name>`. A flag you pass always wins. Run outside such a checkout without `--cwd`, it now refuses instead of using the current folder. (#6509)
+- The `archon-cli` skill's setup guide works from an agent's shell: it asks which providers to install and passes `--providers`, covers the `sudo` case, installing and logging in to the agent CLIs, the default provider, the forge plugin and installing skills for the user with `archon skill add ~`, and drops wrong flags, dead links and engine internals. (#6508)
+
+### Fixed
+
+- The curl installer no longer stops at a `sudo` prompt it cannot answer. When `/usr/local/bin` would need `sudo`, it installs into `~/.local/bin` or `~/bin` when that folder is on the PATH and says so. When neither works it prints both choices before any password prompt, and with no terminal it stops before downloading. An `archon` already in `/usr/local/bin` is upgraded in place, and an explicit `INSTALL_DIR` is used exactly. (#6506)
+
 ## [0.17.1] - 2026-11-28
 
 The Console's project map loads, and `archon trigger check` finishes in about a minute, on a project with a pack's bindings installed.
