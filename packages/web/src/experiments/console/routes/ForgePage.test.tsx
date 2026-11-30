@@ -153,7 +153,7 @@ describe('the forge tab', () => {
     // Nobody asked @octo for a review: the card shows 0, says so, and still opens that list.
     const review = card(html, `${WEB}/pulls?q=review`);
     expect(review).toContain('>0<');
-    expect(review).toContain('No pull request is waiting on your review.');
+    expect(review).toContain('No pull/merge request is waiting on your review.');
 
     const asked = render(
       forge('GitHub', {
@@ -162,7 +162,7 @@ describe('the forge tab', () => {
       })
     );
     expect(card(asked, `${WEB}/pulls?q=review`)).toContain('>3<');
-    expect(asked).not.toContain('No pull request is waiting on your review.');
+    expect(asked).not.toContain('No pull/merge request is waiting on your review.');
   });
 
   test('a stat or fact the forge lacks is hidden, not shown as zero', () => {
@@ -198,7 +198,7 @@ describe('the forge tab', () => {
     expect(noRecent).not.toContain('forks');
     expect(noRecent).not.toContain('title="Default branch"');
     // No pull request list: no segment for it, and the feed holds the issues.
-    expect(noRecent).not.toContain('Pull requests');
+    expect(noRecent).not.toContain('Pull/merge requests');
     expect(noRecent).toContain('>Issues 2</button>');
     expect(noRecent).toContain('Item 6447');
     expect(card(noRecent, `${WEB}/issues?q=unlabeled`)).toContain('50% of open');
@@ -212,8 +212,27 @@ describe('the forge tab', () => {
     expect(card(noOpenCount, `${WEB}/issues?q=unlabeled`)).toContain('>151<');
     expect(noOpenCount).not.toContain('% of open');
     // The segments stay, without counts the forge does not report.
-    expect(noOpenCount).toContain('>Pull requests</button>');
+    expect(noOpenCount).toContain('>Pull/merge requests</button>');
     expect(noOpenCount).toContain('>Issues</button>');
+  });
+
+  test('the bar caption shows only while a bar has something finished to show', () => {
+    const caption = 'Bar: share of each week&#x27;s work finished';
+    expect(render(forge('GitHub'))).toContain(caption);
+
+    // Nothing merged and no closed-issue count: the box keeps its row, the caption goes.
+    const quiet = render(
+      forge('GitLab', {
+        ...overview(),
+        stats: {
+          prs_open: { count: 2, url: `${WEB}/merge_requests` },
+          prs_merged_since: { count: 0, url: `${WEB}/merge_requests?state=merged` },
+        },
+      })
+    );
+    expect(quiet).toContain('Pull/merge requests merged');
+    expect(quiet).not.toContain('Issues closed');
+    expect(quiet).not.toContain(caption);
   });
 
   test('the header chips show the facts the forge reports, and a repository without a release says so', () => {
@@ -243,7 +262,7 @@ describe('the forge tab', () => {
     const order = ['Item 2', 'Item 3', 'Item 1'].map(title => html.indexOf(`>${title}</a>`));
     expect(order.every(index => index >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(html).toContain('>Pull requests 30</button>');
+    expect(html).toContain('>Pull/merge requests 30</button>');
     expect(html).toContain('>Issues 217</button>');
   });
 
@@ -263,7 +282,7 @@ describe('the forge tab', () => {
     expect(html).toContain(`href="${WEB}/issues?q=open"`);
     expect(html).toContain('217 issues');
     expect(html).toContain(`href="${WEB}/pulls?q=open"`);
-    expect(html).toContain('30 PRs');
+    expect(html).toContain('30 PRs/MRs');
   });
 
   test('Review and Ship open the start-run flow pre-filled with the item', () => {

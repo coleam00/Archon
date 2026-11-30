@@ -116,7 +116,7 @@ function RailNavLink({
 }
 
 /**
- * The selected project's open issues and pull requests, each linking to that list on its
+ * The selected project's open issues and pull/merge requests, each linking to that list on its
  * forge. Only the project in view is read, so the rail never reads every project's forge.
  * A sibling of the row, not a child: the row is itself a button.
  */
@@ -124,7 +124,7 @@ export function RailForgeCounts({ projectId }: { projectId: string }): ReactElem
   const stats = forgeOverview(useProjectForge(projectId).data)?.stats;
   const counts = [
     { noun: 'issues', stat: stats?.issues_open },
-    { noun: 'PRs', stat: stats?.prs_open },
+    { noun: 'PRs/MRs', stat: stats?.prs_open },
   ].flatMap(({ noun, stat }) => (stat === undefined ? [] : [{ noun, stat }]));
   if (counts.length === 0) return null;
   return (

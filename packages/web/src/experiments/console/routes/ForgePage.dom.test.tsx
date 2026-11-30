@@ -241,9 +241,9 @@ test('the feed segments show only the chosen kind', async () => {
   expect(titles()).toEqual(['issue 3', 'issue 2', 'pr 1']);
   expect(button('All').getAttribute('aria-pressed')).toBe('true');
 
-  await click(button('Pull requests'));
+  await click(button('Pull/merge requests'));
   expect(titles()).toEqual(['pr 1']);
-  expect(button('Pull requests').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Pull/merge requests').getAttribute('aria-pressed')).toBe('true');
   expect(button('All').getAttribute('aria-pressed')).toBe('false');
 
   await click(button('Issues'));

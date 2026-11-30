@@ -421,8 +421,8 @@ function attentionCards(forgeName: string, stats: Stats, you: string): Attention
       Icon: Eye,
       stat: review,
       ...(review.count === 0
-        ? { tone: 'clear', why: 'No pull request is waiting on your review.' }
-        : { tone: 'plain', why: `Pull requests waiting on a review from ${you}.` }),
+        ? { tone: 'clear', why: 'No pull/merge request is waiting on your review.' }
+        : { tone: 'plain', why: `Pull/merge requests waiting on a review from ${you}.` }),
       cta: 'Open your review list',
     });
   if (stats.issues_assigned_to_actor !== undefined)
@@ -519,7 +519,7 @@ function AttentionCards({
 
 type FeedFilter = 'all' | ForgeItem['kind'];
 
-/** The open pull requests and issues the forge reports, newest update first, in one list. */
+/** The open pull/merge requests and issues the forge reports, newest update first, in one list. */
 function ActivityFeed({
   overview,
   projectId,
@@ -536,7 +536,7 @@ function ActivityFeed({
     { filter: 'all', label: 'All', count: undefined },
   ];
   if (prs !== undefined)
-    segments.push({ filter: 'pr', label: 'Pull requests', count: stats.prs_open });
+    segments.push({ filter: 'pr', label: 'Pull/merge requests', count: stats.prs_open });
   if (issues !== undefined)
     segments.push({ filter: 'issue', label: 'Issues', count: stats.issues_open });
   // A refresh can drop the list the chosen segment showed; "None open" would then be false.
@@ -589,7 +589,7 @@ function ActivityFeed({
 
 const ITEM_KINDS = {
   pr: {
-    name: 'Pull request',
+    name: 'Pull/merge request',
     Icon: GitPullRequest,
     tint: 'bg-[color:var(--success-soft)] text-success',
   },
@@ -684,7 +684,7 @@ function ItemRow({
 function sideFlows(stats: Stats) {
   return [
     {
-      label: 'Pull requests merged',
+      label: 'Pull/merge requests merged',
       Icon: GitMerge,
       finished: stats.prs_merged_since,
       open: stats.prs_open,
@@ -702,7 +702,7 @@ function openNow(stats: Stats): { label: string; stat: Stat }[] {
   return (
     [
       ['Issues', stats.issues_open],
-      ['Pull requests', stats.prs_open],
+      ['Pull/merge requests', stats.prs_open],
       ['Drafts', stats.prs_draft],
     ] as const
   ).flatMap(([label, stat]) => (stat === undefined ? [] : [{ label, stat }]));
@@ -744,9 +744,11 @@ function SideColumn({ stats, days }: { stats: Stats; days: number }): ReactEleme
               </div>
             ))}
           </div>
-          <p className="text-console-11 text-text-tertiary">
-            Bar: share of each week's work finished, against what is still open.
-          </p>
+          {flows.some(flow => flow.open !== undefined && flow.finished.count > 0) ? (
+            <p className="text-console-11 text-text-tertiary">
+              Bar: share of each week's work finished, against what is still open.
+            </p>
+          ) : null}
         </div>
       )}
       {open.length === 0 ? null : (
