@@ -4,6 +4,7 @@ import { discoverPlugins } from '@archon/forge/discovery';
 import { dispatchForge } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
+import { readRequiredContexts } from './required-checks';
 
 const invalidRemotePaths = [
   'team',
@@ -640,21 +641,45 @@ describe('checks a pull request’s base requires', () => {
     }
   );
 
-  test('classic protection the token may not read leaves the rulesets as the required set', async () => {
-    const response = await handleGithubOperation(checksRequest, {
-      token: 'token',
-      fetch: policy(
-        [
-          {
-            type: 'required_status_checks',
-            parameters: { required_status_checks: [{ context: 'build' }] },
-          },
-        ],
-        json({ message: 'Must have admin rights' }, 403)
-      ),
-    });
-    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
-    expect(response.result.value.required?.units.map(unit => unit.unit.name)).toEqual(['build']);
+  test.each([403, 503])(
+    'a classic protection read that fails (%p) leaves the required set unknown, even beside readable rulesets',
+    async status => {
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: policy(
+          [
+            {
+              type: 'required_status_checks',
+              parameters: { required_status_checks: [{ context: 'build' }] },
+            },
+          ],
+          json({ message: 'refused' }, status)
+        ),
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      // Classic protection may require checks the rulesets do not; unread, the set is unknown.
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.summary.counts.total).toBe(2);
+    }
+  );
+
+  test('a policy read that stalls is cut off as unknown, and its requests are aborted', async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    // A forge that never answers the policy reads, and ignores the abort.
+    const stalled = async (_input: string | URL | Request, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return new Promise<Response>(() => {});
+    };
+    const contexts = await readRequiredContexts(
+      stalled,
+      'token',
+      { host: 'github.com', path: 'archon/test' },
+      'main',
+      10
+    );
+    expect(contexts).toBeNull();
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every(signal => signal?.aborted)).toBe(true);
   });
 });
 

@@ -21,7 +21,7 @@ import {
   location,
   type Fetch,
 } from './api';
-import { requiredContexts, requiredSet } from './required-checks';
+import { readRequiredContexts, requiredSet } from './required-checks';
 import { type ListedWorkflowRun, readWorkflowRuns } from './workflow-runs';
 
 const pullRequestSchema = z.object({
@@ -229,10 +229,7 @@ export async function handleGithubChecksState(
   const revision = request.revision ?? pull.head.sha;
   const [checks, contexts] = await Promise.all([
     readCommitChecks(fetchImpl, token, request.ref.repo, revision),
-    // The branch policy only adds `required`, which only settlement reads. A policy read
-    // that fails for any reason leaves it unknown (null), so nothing settles, and never
-    // costs the check facts every other caller of `checks.state` reads.
-    requiredContexts(fetchImpl, token, request.ref.repo, pull.base.ref).catch(() => null),
+    readRequiredContexts(fetchImpl, token, request.ref.repo, pull.base.ref),
   ]);
   return {
     operationId: request.operationId,

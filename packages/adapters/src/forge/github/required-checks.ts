@@ -29,12 +29,46 @@ const branchSchema = z.object({
 });
 
 /**
- * The contexts `branch` requires: its rulesets (the branch's rules endpoint, readable with
- * read access), plus its classic protection where the token may read it. Reading classic
- * protection can need admin, so a failed classic read adds nothing rather than failing. A
- * failed rules read rejects; `checks.state` then reports the required set as unknown.
+ * How long the branch-policy read may take. It runs beside the checks read, well inside the
+ * time the host gives a plugin process (`FORGE_PLUGIN_TIMEOUT_MS`), so a slow policy endpoint
+ * costs `required`, never the check facts.
  */
-export async function requiredContexts(
+const POLICY_READ_TIMEOUT_MS = 10_000;
+
+/**
+ * The contexts the branch `branch` requires, or null when they are unknown: either policy
+ * read failed for any reason or took longer than `timeoutMs`. The required set comes from
+ * the branch's rulesets and its classic protection; with either unread it is not known, and
+ * reading it as empty would settle a commit before a required check has reported. Only
+ * settlement reads `required`, so unknown never costs a caller of `checks.state` its checks.
+ */
+export async function readRequiredContexts(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef,
+  branch: string,
+  timeoutMs = POLICY_READ_TIMEOUT_MS
+): Promise<string[] | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const expired = new Promise<never>((_, reject) =>
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {
+      once: true,
+    })
+  );
+  // The requests are aborted too, so a stalled read does not outlive the operation.
+  const bounded: Fetch = (input, init) => fetchImpl(input, { ...init, signal: controller.signal });
+  try {
+    return await Promise.race([requiredContexts(bounded, token, repo, branch), expired]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The contexts `branch` requires: its rulesets and its classic protection. */
+async function requiredContexts(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
@@ -47,9 +81,8 @@ export async function requiredContexts(
     githubPages(fetchImpl, token, `${root}/repos/${path}/rules/branches/${ref}`, value =>
       z.array(ruleSchema).parse(value)
     ),
-    githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`).then(
-      value => branchSchema.parse(value),
-      () => undefined
+    githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`).then(value =>
+      branchSchema.parse(value)
     ),
   ]);
   const contexts = rules
@@ -57,7 +90,7 @@ export async function requiredContexts(
     .flatMap(rule =>
       statusParametersSchema.parse(rule.parameters).required_status_checks.map(c => c.context)
     );
-  const protection = classic?.protection?.required_status_checks;
+  const protection = classic.protection?.required_status_checks;
   if (protection && protection.enforcement_level !== 'off')
     contexts.push(
       ...(protection.contexts ?? []),
