@@ -5,6 +5,7 @@ import { dispatchForge } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import { readRequiredContexts } from './required-checks';
+import type { Fetch } from './api';
 
 const invalidRemotePaths = [
   'team',
@@ -659,6 +660,9 @@ describe('checks a pull request’s base requires', () => {
       if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
       // Classic protection may require checks the rulesets do not; unread, the set is unknown.
       expect(response.result.value.required).toBeNull();
+      // The operator can tell this from a wait that is merely pending.
+      expect(response.result.value.requiredUnknownReason).toContain(`HTTP ${String(status)}`);
+      expect(response.result.value.headRevision).toBe('head');
       expect(response.result.value.summary.counts.total).toBe(2);
     }
   );
@@ -670,15 +674,39 @@ describe('checks a pull request’s base requires', () => {
       signals.push(init?.signal);
       return new Promise<Response>(() => {});
     };
-    const contexts = await readRequiredContexts(
+    const read = await readRequiredContexts(
       stalled,
       'token',
       { host: 'github.com', path: 'archon/test' },
       'main',
       10
     );
-    expect(contexts).toBeNull();
+    expect(read.contexts).toBeNull();
+    expect(read.reason).toContain('did not answer within 10 ms');
     expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every(signal => signal?.aborted)).toBe(true);
+  });
+
+  test('a failing policy read aborts its sibling instead of waiting out the timeout', async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    // The rulesets read never answers; the classic protection read is refused at once.
+    const fetchImpl: Fetch = async (input, init) => {
+      signals.push(init?.signal);
+      return String(input).includes('/rules/branches/')
+        ? new Promise<Response>(() => {})
+        : json({ message: 'refused' }, 403);
+    };
+    const started = Date.now();
+    const read = await readRequiredContexts(
+      fetchImpl,
+      'token',
+      { host: 'github.com', path: 'archon/test' },
+      'main',
+      30_000
+    );
+    expect(read.contexts).toBeNull();
+    expect(read.reason).toContain('HTTP 403');
+    expect(Date.now() - started).toBeLessThan(2_000);
     expect(signals.every(signal => signal?.aborted)).toBe(true);
   });
 });

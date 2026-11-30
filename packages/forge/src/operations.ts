@@ -124,6 +124,16 @@ export const checksObservationSchema = checkSetSchema.safeExtend({
   ref: prRefSchema,
   revision: gitObjectIdSchema,
   required: checkSetSchema.nullable(),
+  /**
+   * Why `required` is unknown, when the plugin could not read the base branch's policy.
+   * Without it a wait that can never settle reads like one still pending.
+   */
+  requiredUnknownReason: z.string().min(1).nullable().optional(),
+  /**
+   * The pull request's head commit, when it differs from `revision`: the waited commit is no
+   * longer the head, so a reader watching for that can say why a wait has not settled.
+   */
+  headRevision: gitObjectIdSchema.optional(),
   approvalPending: z.boolean().nullable().optional(),
   /**
    * Whether a CI run on the commit has not finished or waits for approval to run, perhaps

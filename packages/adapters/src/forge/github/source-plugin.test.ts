@@ -567,7 +567,11 @@ describe('GitHub source plugin observing open waits', () => {
     host = 'github.com',
     runsPending: boolean | null = false,
     // The checks the pull request's base requires (null: not established).
-    pr: { required?: CheckObservation[] | null } = {}
+    pr: {
+      required?: CheckObservation[] | null;
+      requiredUnknownReason?: string;
+      head?: string;
+    } = {}
   ) {
     const reads: unknown[] = [];
     const required = pr.required === undefined ? [] : pr.required;
@@ -603,6 +607,10 @@ describe('GitHub source plugin observing open waits', () => {
             required:
               required === null ? null : { units: required, summary: summarizeChecks(required) },
             runsPending,
+            headRevision: pr.head ?? input.revision,
+            ...(required === null && pr.requiredUnknownReason !== undefined
+              ? { requiredUnknownReason: pr.requiredUnknownReason }
+              : {}),
           };
         },
         issuesWithLabel: async (): Promise<never> => {
@@ -1097,6 +1105,37 @@ describe('GitHub source plugin observing open waits', () => {
     expect(
       (await observe({ labels: [], waits: [wait], forge: unknown.forge })).acceptances
     ).toEqual([]);
+  });
+
+  test('a settled-check wait the policy read cannot settle is named as not observed', async () => {
+    const { observe } = await observer([settledWake]);
+    const { forge } = reader([unit('77', 'completed')], [], 'github.com', false, {
+      required: null,
+      requiredUnknownReason: 'GitHub API request failed with HTTP 403',
+    });
+    const observed = await observe({ labels: [], waits: [wait], forge });
+    expect(observed.acceptances).toEqual([]);
+    expect(observed.unserved).toEqual([
+      {
+        wait: { workflowName: 'host', event: 'checks', about: revision, itemKey: 'pr-7' },
+        reason: 'the checks cannot settle: GitHub API request failed with HTTP 403',
+      },
+    ]);
+  });
+
+  test('a wait on a commit that is no longer the pull request head says so', async () => {
+    const { observe } = await observer([settledWake]);
+    const { forge } = reader([unit('77', 'in_progress')], [], 'github.com', false, {
+      head: 'newer-head',
+    });
+    const observed = await observe({ labels: [], waits: [wait], forge });
+    expect(observed.acceptances).toEqual([]);
+    expect(observed.unserved).toEqual([
+      {
+        wait: { workflowName: 'host', event: 'checks', about: revision, itemKey: 'pr-7' },
+        reason: `the wait is on commit ${revision}, which is no longer the pull request's head (newer-head)`,
+      },
+    ]);
   });
 
   test('a settled-check wait is read at its own commit, and needs a pull request', async () => {

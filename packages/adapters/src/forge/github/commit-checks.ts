@@ -227,7 +227,7 @@ export async function handleGithubChecksState(
     )
   );
   const revision = request.revision ?? pull.head.sha;
-  const [checks, contexts] = await Promise.all([
+  const [checks, policy] = await Promise.all([
     readCommitChecks(fetchImpl, token, request.ref.repo, revision),
     readRequiredContexts(fetchImpl, token, request.ref.repo, pull.base.ref),
   ]);
@@ -239,8 +239,10 @@ export async function handleGithubChecksState(
       value: {
         ref: request.ref,
         revision,
+        headRevision: pull.head.sha,
         ...checks,
-        required: contexts === null ? null : requiredSet(contexts, checks.units),
+        required: policy.contexts === null ? null : requiredSet(policy.contexts, checks.units),
+        requiredUnknownReason: policy.reason,
       },
     },
   };
