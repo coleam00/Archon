@@ -506,7 +506,8 @@ describe('checks a pull request’s base requires', () => {
     if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'release/1' } });
     if (url.includes('/rules/branches/release%2F1'))
       return rules instanceof Response ? rules : json(rules);
-    if (url.endsWith('/branches/release%2F1')) return json(branch);
+    if (url.endsWith('/branches/release%2F1'))
+      return branch instanceof Response ? branch : json(branch);
     if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
     if (url.includes('/check-runs'))
       return json({
@@ -625,23 +626,35 @@ describe('checks a pull request’s base requires', () => {
     expect(response.result.value.required?.units).toEqual([]);
   });
 
-  test('a policy the token may not read leaves the required set unknown, not empty', async () => {
+  test.each([403, 429, 503])(
+    'a rules read that fails (%p) keeps the check facts and leaves the required set unknown',
+    async status => {
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: policy(json({ message: 'refused' }, status), {}),
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      // Nothing can settle on an unknown set; every other reader keeps its check facts.
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.summary.counts.total).toBe(2);
+    }
+  );
+
+  test('classic protection the token may not read leaves the rulesets as the required set', async () => {
     const response = await handleGithubOperation(checksRequest, {
       token: 'token',
-      fetch: policy(json({ message: 'Resource not accessible' }, 403), {}),
+      fetch: policy(
+        [
+          {
+            type: 'required_status_checks',
+            parameters: { required_status_checks: [{ context: 'build' }] },
+          },
+        ],
+        json({ message: 'Must have admin rights' }, 403)
+      ),
     });
     if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
-    // The check facts still come back; nothing can settle on them.
-    expect(response.result.value.required).toBeNull();
-    expect(response.result.value.summary.counts.total).toBe(2);
-  });
-
-  test('any other failed policy read fails the observation', async () => {
-    const response = await handleGithubOperation(checksRequest, {
-      token: 'token',
-      fetch: policy(json({ message: 'Bad response' }, 400), {}),
-    });
-    expect(response.ok).toBe(false);
+    expect(response.result.value.required?.units.map(unit => unit.unit.name)).toEqual(['build']);
   });
 });
 

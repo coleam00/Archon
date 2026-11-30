@@ -229,7 +229,10 @@ export async function handleGithubChecksState(
   const revision = request.revision ?? pull.head.sha;
   const [checks, contexts] = await Promise.all([
     readCommitChecks(fetchImpl, token, request.ref.repo, revision),
-    requiredContexts(fetchImpl, token, request.ref.repo, pull.base.ref),
+    // The branch policy only adds `required`, which only settlement reads. A policy read
+    // that fails for any reason leaves it unknown (null), so nothing settles, and never
+    // costs the check facts every other caller of `checks.state` reads.
+    requiredContexts(fetchImpl, token, request.ref.repo, pull.base.ref).catch(() => null),
   ]);
   return {
     operationId: request.operationId,
@@ -240,7 +243,7 @@ export async function handleGithubChecksState(
         ref: request.ref,
         revision,
         ...checks,
-        required: requiredSet(contexts, checks.units),
+        required: contexts === null ? null : requiredSet(contexts, checks.units),
       },
     },
   };
