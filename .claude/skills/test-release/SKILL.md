@@ -170,7 +170,7 @@ Run the install script on the VPS:
 ssh <target> 'curl -fsSL https://raw.githubusercontent.com/coleam00/Archon/main/scripts/install.sh | bash'
 ```
 
-Determine where the binary landed — `install.sh` uses `/usr/local/bin/archon` by default, or falls back to `$HOME/.local/bin/archon` if `/usr/local/bin` is not writable:
+Determine where the binary landed — `install.sh` uses `/usr/local/bin/archon` by default, or `$HOME/.local/bin/archon` (or `$HOME/bin/archon`) when `/usr/local/bin` needs sudo and that folder is on PATH:
 
 ```bash
 ssh <target> 'command -v archon'

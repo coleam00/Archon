@@ -317,6 +317,61 @@ esac
 assert_equals "0" "$piped_status" "Piped installer exits successfully"
 assert_equals "archon 1.2.3" "$("$tmp_dir/piped-bin/archon" version)" "Piped installer installs a working binary"
 
+# Install folder without INSTALL_DIR (issue 6503). The default folder is a stand-in for
+# /usr/local/bin under a read-only parent, and sudo is a stub that records its arguments
+# and fails as a password-protected sudo does with no terminal.
+folder_root="$tmp_dir/folder"
+folder_home="$folder_root/home"
+folder_sudo_calls="$folder_root/sudo-calls"
+mkdir -p "$folder_root/locked" "$folder_root/sudo-mock" "$folder_home"
+chmod 555 "$folder_root/locked"
+cat >"$folder_root/sudo-mock/sudo" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$folder_sudo_calls"
+exit 1
+EOF
+chmod +x "$folder_root/sudo-mock/sudo"
+
+# Runs the installer with no INSTALL_DIR unless the caller exports one; $1 is extra PATH.
+run_default_install() {
+  rm -f "$folder_sudo_calls"
+  HOME="$folder_home" PATH="$1:$folder_root/sudo-mock:$success_mock_dir:$PATH" \
+    ARCHON_DEFAULT_INSTALL_DIR="$folder_root/locked/bin" ARCHON_CPUINFO_PATH="$avx2_cpuinfo" \
+    SKIP_CHECKSUM=true ARCHON_PROVIDERS= bash <"$installer" 2>&1
+}
+
+output=$(run_default_install "$folder_home/.local/bin") \
+  || fail "install with an unwritable default and ~/.local/bin on PATH failed: $output"
+assert_equals "archon 1.2.3" "$("$folder_home/.local/bin/archon" version)" \
+  "Unwritable default installs into ~/.local/bin on PATH"
+[ ! -e "$folder_sudo_calls" ] || fail "installer ran sudo although ~/.local/bin was on PATH"
+case "$output" in
+  *"installing to $folder_home/.local/bin"*) ;;
+  *) fail "installer does not say it chose ~/.local/bin: $output" ;;
+esac
+
+rm -rf "$folder_home/.local"
+status=0
+output=$(run_default_install "$folder_root/elsewhere") || status=$?
+[ "$status" -ne 0 ] || fail "installer succeeded with no writable folder on PATH and no terminal"
+case "$output" in
+  *"needs sudo"*"INSTALL_DIR="*"export PATH="*"No terminal"*) ;;
+  *) fail "installer without a terminal does not offer sudo and INSTALL_DIR: $output" ;;
+esac
+assert_equals "-n true" "$(cat "$folder_sudo_calls")" "No terminal tries only non-interactive sudo"
+[ ! -e "$folder_home/.local/bin/archon" ] || fail "installer used ~/.local/bin although it is not on PATH"
+
+mkdir -p "$folder_home/.local/bin"
+output=$(INSTALL_DIR="$folder_root/explicit" run_default_install "$folder_home/.local/bin") \
+  || fail "explicit INSTALL_DIR install failed: $output"
+[ -x "$folder_root/explicit/archon" ] || fail "explicit INSTALL_DIR was not used"
+[ ! -e "$folder_home/.local/bin/archon" ] || fail "explicit INSTALL_DIR was overridden by ~/.local/bin"
+case "$output" in
+  *"$folder_root/explicit is not in your PATH"*) ;;
+  *) fail "install into a folder off PATH does not say so" ;;
+esac
+chmod 755 "$folder_root/locked"
+
 # Provider selection. The downloaded "binary" is a shell-script stub that records each
 # invocation, so these cases prove which `archon provider add` the installer runs.
 assert_provider_ids_match() {

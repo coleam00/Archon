@@ -13,7 +13,10 @@
 #
 # Options (via environment variables):
 #   VERSION          - Specific version to install (default: latest)
-#   INSTALL_DIR      - Installation directory (default: /usr/local/bin)
+#   INSTALL_DIR      - Installation directory, used exactly as given. Without it the
+#                      installer uses /usr/local/bin when it can write there without
+#                      sudo, else ~/.local/bin or ~/bin when that folder is on PATH,
+#                      else /usr/local/bin with sudo.
 #   SKIP_CHECKSUM    - Set to "true" to skip checksum verification (not recommended)
 #   ARCHON_PROVIDERS - Same as --providers; the flag wins
 #
@@ -40,7 +43,9 @@ set -euo pipefail
 REPO="coleam00/Archon"
 BINARY_NAME="archon"
 VERSION="${VERSION:-latest}"
-INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
+INSTALL_DIR="${INSTALL_DIR:-}"
+# ARCHON_DEFAULT_INSTALL_DIR lets scripts/test-install.sh stand in for /usr/local/bin.
+DEFAULT_INSTALL_DIR="${ARCHON_DEFAULT_INSTALL_DIR:-/usr/local/bin}"
 # Must match MAINTAINED_PROVIDER_IDS in packages/provider-contract/src/registration.ts;
 # scripts/test-install.sh enforces it.
 PROVIDER_IDS="claude codex pi"
@@ -231,13 +236,73 @@ normalize_providers() {
   echo "$normalized"
 }
 
+# True when a terminal is attached. Under `curl | bash` stdin is the script, and an
+# agent's shell has no terminal at all, so a password prompt there cannot be answered.
+has_terminal() {
+  ( : <"${ARCHON_TTY:-/dev/tty}" ) 2>/dev/null
+}
+
+# True when this user can create or write the folder without sudo: the folder, or
+# the nearest folder above it that exists, is writable.
+writable_without_sudo() {
+  local dir="$1"
+  while [ ! -d "$dir" ]; do
+    [ ! -e "$dir" ] || return 1
+    dir=$(dirname "$dir")
+  done
+  [ -w "$dir" ]
+}
+
+on_path() {
+  case ":$PATH:" in
+    *":$1:"* | *":$1/:"*) return 0 ;;
+  esac
+  return 1
+}
+
+# Choose INSTALL_DIR and set NEED_SUDO before anything is downloaded. An explicit
+# INSTALL_DIR is used as given. Otherwise a folder the user owns that is already on
+# PATH beats a sudo prompt for the system folder. When sudo is still needed, both
+# ways out are printed before sudo can ask for a password, and a run with no
+# terminal stops instead of waiting on a prompt nobody can answer.
+choose_install_dir() {
+  if [ -z "$INSTALL_DIR" ]; then
+    INSTALL_DIR="$DEFAULT_INSTALL_DIR"
+    if ! writable_without_sudo "$INSTALL_DIR"; then
+      local dir
+      for dir in "${HOME:-}/.local/bin" "${HOME:-}/bin"; do
+        if on_path "$dir" && writable_without_sudo "$dir"; then
+          info "$INSTALL_DIR needs sudo, so installing to $dir, which you own and is on your PATH."
+          info "To install elsewhere, set INSTALL_DIR: curl -fsSL https://archon.diy/install | INSTALL_DIR=<dir> bash"
+          INSTALL_DIR="$dir"
+          break
+        fi
+      done
+    fi
+  fi
+
+  NEED_SUDO=false
+  writable_without_sudo "$INSTALL_DIR" && return 0
+  NEED_SUDO=true
+
+  warn "Writing to $INSTALL_DIR needs sudo. You can:"
+  echo "  - run the installer from a terminal and enter your password when sudo asks, or"
+  echo "  - install to a folder you own and add it to your PATH:"
+  echo "      curl -fsSL https://archon.diy/install | INSTALL_DIR=\"\$HOME/.local/bin\" bash"
+  echo "      export PATH=\"\$HOME/.local/bin:\$PATH\"   # add this line to ~/.zshrc or ~/.bashrc"
+  if ! has_terminal && ! sudo -n true 2>/dev/null; then
+    error "No terminal to enter a sudo password on, so nothing was installed."
+    exit 1
+  fi
+}
+
 # Ask on the terminal, not stdin: under `curl | bash` stdin is the script itself.
 # Returns 1 when there is no terminal to ask.
 prompt_providers() {
   local tty="${ARCHON_TTY:-/dev/tty}"
   local answer normalized
 
-  ( : <"$tty" ) 2>/dev/null || return 1
+  has_terminal || return 1
   while true; do
     printf 'Which providers should Archon add? (%s, comma-separated; empty for none): ' \
       "${PROVIDER_IDS// /, }" >&2
@@ -345,6 +410,8 @@ main() {
     fi
   fi
 
+  choose_install_dir
+
   # Get download URL
   local download_url checksums_url
   download_url=$(get_download_url "$platform" "$VERSION")
@@ -387,18 +454,12 @@ main() {
   # Install
   info "Installing to $INSTALL_DIR/$BINARY_NAME..."
 
-  # Create install directory if needed
-  if [ ! -d "$INSTALL_DIR" ]; then
-    if ! mkdir -p "$INSTALL_DIR" 2>/dev/null; then
-      warn "Need sudo to create $INSTALL_DIR"
-      sudo mkdir -p "$INSTALL_DIR"
-    fi
-  fi
-
-  # Install binary
-  if ! mv "$binary_path" "$INSTALL_DIR/$BINARY_NAME" 2>/dev/null; then
-    warn "Need sudo to install to $INSTALL_DIR"
+  if [ "$NEED_SUDO" = true ]; then
+    sudo mkdir -p "$INSTALL_DIR"
     sudo mv "$binary_path" "$INSTALL_DIR/$BINARY_NAME"
+  else
+    mkdir -p "$INSTALL_DIR"
+    mv "$binary_path" "$INSTALL_DIR/$BINARY_NAME"
   fi
 
   success "Installed to $INSTALL_DIR/$BINARY_NAME"
@@ -417,8 +478,9 @@ main() {
   echo "$installed_output"
   success "Installation complete!"
 
-  # Check if in PATH
-  if ! command -v "$BINARY_NAME" >/dev/null 2>&1; then
+  # Check the folder, not `command -v archon`: another archon earlier on PATH would
+  # hide that this one is unreachable.
+  if ! on_path "$INSTALL_DIR"; then
     echo ""
     warn "$INSTALL_DIR is not in your PATH"
     echo "Add it with:"
