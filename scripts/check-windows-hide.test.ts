@@ -1,0 +1,148 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { checkSource, parseScope, windowsHideFiles } from './check-windows-hide';
+
+const track = trackTempRoots();
+
+const CHILD_PROCESS = "import { spawn, execFile, exec } from 'node:child_process';\n";
+
+describe('checkSource', () => {
+  test('fails a spawn with no windowsHide, naming the file and line', () => {
+    const failures = checkSource(
+      'src/a.ts',
+      `${CHILD_PROCESS}spawn('git', ['status'], { cwd: '.' });\n`
+    );
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toStartWith('src/a.ts:2: spawn() can open a console window on Windows;');
+  });
+
+  test('passes a spawn that sets windowsHide', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}spawn('git', ['status'], { cwd: '.', windowsHide: true });\n`
+      )
+    ).toEqual([]);
+  });
+
+  test('reads Bun.spawnSync and an aliased import', () => {
+    expect(checkSource('src/a.ts', "Bun.spawnSync(['git', 'init']);\n")).toHaveLength(1);
+    expect(
+      checkSource(
+        'src/a.ts',
+        "import { exec as run } from 'node:child_process';\nrun('where copilot');\n"
+      )
+    ).toHaveLength(1);
+    expect(
+      checkSource(
+        'src/a.ts',
+        "import { exec as run } from 'node:child_process';\nrun('where copilot', { windowsHide: true });\n"
+      )
+    ).toEqual([]);
+  });
+
+  test('reads a namespace import', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        "import * as cp from 'node:child_process';\ncp.execFile('docker', [], {});\n"
+      )
+    ).toHaveLength(1);
+  });
+
+  test('reads a named import that spans lines', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        "import {\n  spawn,\n} from 'node:child_process';\nspawn('git', ['status']);\n"
+      )
+    ).toHaveLength(1);
+  });
+
+  test('does not match a method that merely shares a spawner name', () => {
+    expect(checkSource('src/a.ts', `${CHILD_PROCESS}const match = /run/.exec('run');\n`)).toEqual(
+      []
+    );
+  });
+
+  test('passes with an exempt comment on the call line or the line above', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}spawn('gh', ['auth', 'login'], { stdio: 'inherit' }); // windows-hide-exempt: the OAuth prompt is visible\n`
+      )
+    ).toEqual([]);
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}// windows-hide-exempt: opens a terminal for the operator\nspawn('cmd.exe', [], {});\n`
+      )
+    ).toEqual([]);
+  });
+
+  test('refuses an exemption with no reason', () => {
+    const failures = checkSource(
+      'src/a.ts',
+      `${CHILD_PROCESS}spawn('cmd.exe', [], {}); // windows-hide-exempt:\n`
+    );
+    expect(failures).toHaveLength(1);
+  });
+
+  test('only holds a test spawn to windowsHide when it detaches', () => {
+    expect(
+      checkSource('src/a.test.ts', `${CHILD_PROCESS}spawn('git', ['init'], { stdio: 'ignore' });\n`)
+    ).toEqual([]);
+    expect(
+      checkSource(
+        'src/a.test.ts',
+        `${CHILD_PROCESS}spawn('git', ['init'], { detached: true, stdio: 'ignore' });\n`
+      )
+    ).toHaveLength(1);
+    expect(
+      checkSource(
+        'src/a.test.ts',
+        `${CHILD_PROCESS}spawn('git', ['init'], { detached: true, stdio: 'ignore', windowsHide: true });\n`
+      )
+    ).toEqual([]);
+    expect(
+      checkSource(
+        'src/fixtures/owner.ts',
+        `${CHILD_PROCESS}spawn('git', ['init'], { detached: true, stdio: 'ignore' });\n`
+      )
+    ).toHaveLength(1);
+  });
+});
+
+describe('windowsHideFiles', () => {
+  test('reads every checked path without a scope and only the scoped directories with one', () => {
+    const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'windows-hide-'))));
+    mkdirSync(join(root, 'packages/a/src'), { recursive: true });
+    mkdirSync(join(root, 'packages/b/src'), { recursive: true });
+    mkdirSync(join(root, 'scripts'), { recursive: true });
+    writeFileSync(join(root, 'packages/a/src/a.ts'), 'export {};\n');
+    writeFileSync(join(root, 'packages/b/src/b.ts'), 'export {};\n');
+    writeFileSync(join(root, 'packages/a/index.ts'), 'export {};\n');
+    writeFileSync(join(root, 'scripts/check.ts'), 'export {};\n');
+    writeFileSync(join(root, 'scripts/check.test.ts'), 'export {};\n');
+    Bun.spawnSync(['git', 'init', '-q'], { cwd: root });
+
+    expect(parseScope(['--scope', 'packages/a/', '--scope', 'scripts'])).toEqual([
+      'packages/a',
+      'scripts',
+    ]);
+    expect(windowsHideFiles(root, ['packages/a'])).toEqual([join(root, 'packages/a/src/a.ts')]);
+    expect(windowsHideFiles(root, ['scripts'])).toEqual([
+      join(root, 'scripts/check.test.ts'),
+      join(root, 'scripts/check.ts'),
+    ]);
+    expect(windowsHideFiles(root, undefined)).toEqual([
+      join(root, 'packages/a/src/a.ts'),
+      join(root, 'packages/b/src/b.ts'),
+      join(root, 'scripts/check.test.ts'),
+      join(root, 'scripts/check.ts'),
+    ]);
+  });
+});

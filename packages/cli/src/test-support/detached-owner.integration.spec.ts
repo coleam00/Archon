@@ -39,7 +39,12 @@ async function withOwner(mode: string, check: (owner: TestOwner) => Promise<void
       readyFile,
       closedFile,
     ],
-    { detached: true, stdio: 'ignore', env: { ...process.env, DATABASE_URL: '' } }
+    {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, DATABASE_URL: '' },
+      windowsHide: true,
+    }
   );
   const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
   try {

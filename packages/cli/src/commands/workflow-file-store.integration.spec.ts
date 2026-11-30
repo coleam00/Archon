@@ -235,6 +235,7 @@ test('a refused detached group signal requires proof that the group is gone', as
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
     detached: true,
     stdio: 'ignore',
+    windowsHide: true,
   });
   const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
   await new Promise<void>((resolve, reject) => {

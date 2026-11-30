@@ -52,7 +52,7 @@ interface Baseline {
  * shell.
  */
 function git(...args: string[]): { ok: boolean; stdout: string } {
-  const r = spawnSync('git', args, { encoding: 'utf8' });
+  const r = spawnSync('git', args, { encoding: 'utf8', windowsHide: true });
   // A launch failure is not "this ref has no schema file" — reporting it as one
   // would accuse the repository of missing a file that is present.
   if (r.error) throw new Error(`git could not be executed: ${r.error.message}`);
@@ -93,7 +93,7 @@ function psql(db: string, opts: { file?: string; sql?: string }): { code: number
   const args = ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', connectionFor(db)];
   if (opts.file) args.push('--single-transaction', '-f', opts.file);
   if (opts.sql) args.push('-A', '-t', '-c', opts.sql);
-  const r = spawnSync('psql', args, { encoding: 'utf8' });
+  const r = spawnSync('psql', args, { encoding: 'utf8', windowsHide: true });
   if (r.error) {
     throw new Error(
       `psql could not be executed: ${r.error.message}\n` +

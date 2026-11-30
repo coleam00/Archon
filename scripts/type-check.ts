@@ -134,6 +134,7 @@ export async function runTypeChecks(tasks: readonly TypeCheckTask[]): Promise<st
       env: { ...process.env, PWD: cwd },
       stdout: 'pipe',
       stderr: 'pipe',
+      windowsHide: true,
     });
     const [stdout, stderr, code] = await Promise.all([
       new Response(child.stdout).text(),

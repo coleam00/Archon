@@ -140,6 +140,7 @@ function archon(command: string, args: readonly string[], stdin?: string): HostA
     stdin: stdin === undefined ? 'ignore' : Buffer.from(stdin),
     stdout: 'pipe',
     stderr: 'pipe',
+    windowsHide: true,
   });
   let value: unknown;
   try {

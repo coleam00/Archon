@@ -58,6 +58,7 @@ async function generate(): Promise<Map<string, string>> {
       [codexBin, 'app-server', 'generate-ts', '--experimental', '--out', out],
       {
         stderr: 'pipe',
+        windowsHide: true,
       }
     );
     if (proc.exitCode !== 0) {

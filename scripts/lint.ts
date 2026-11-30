@@ -17,6 +17,7 @@ export interface LintCheck {
 export const LINT_CHECKS = [
   { id: 'check-test-cleanup-drift', args: ['bun', 'run', 'scripts/check-test-cleanup-drift.ts'] },
   { id: 'check-mock-modules', args: ['bun', 'run', 'scripts/check-mock-modules.ts'] },
+  { id: 'check-windows-hide', args: ['bun', 'run', 'scripts/check-windows-hide.ts'] },
   { id: 'check-pack-portability', args: ['bun', 'run', 'scripts/check-pack-portability.ts'] },
   {
     id: 'check-workflow-persistence',
@@ -41,16 +42,16 @@ export interface LintScope {
 
 /**
  * Every lint check, run whole without a scope. With one, check-mock-modules reads only the
- * mocking files under the scope's directories, and check-workflow-persistence runs only when
- * a package that holds its consumers or the persistence they must not reach is in scope. Every
- * other check costs little and stays whole.
+ * mocking files under the scope's directories, check-windows-hide reads only the checked files
+ * there, and check-workflow-persistence runs only when a package that holds its consumers or the
+ * persistence they must not reach is in scope. Every other check costs little and stays whole.
  */
 export function lintSteps(scope?: LintScope): LintStep[] {
   return LINT_CHECKS.map((check): LintStep => {
     const whole: LintStep = { ...check, run: 'whole', note: '' };
     if (scope === undefined) return whole;
     const { directories } = scope;
-    if (check.id === 'check-mock-modules') {
+    if (check.id === 'check-mock-modules' || check.id === 'check-windows-hide') {
       if (directories.length === 0) {
         return { ...whole, run: 'skipped', note: 'no package or root scripts in scope' };
       }
@@ -83,6 +84,7 @@ if (import.meta.main) {
     const code = await Bun.spawn([...step.args], {
       cwd: REPO_ROOT,
       stdio: ['inherit', 'inherit', 'inherit'],
+      windowsHide: true,
     }).exited;
     if (code !== 0) {
       process.exitCode = code;

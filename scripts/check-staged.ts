@@ -12,7 +12,11 @@ import { Buffer } from 'node:buffer';
 const decoder = new TextDecoder();
 
 function git(...args: string[]): Uint8Array {
-  const result = Bun.spawnSync(['git', ...args], { stdout: 'pipe', stderr: 'pipe' });
+  const result = Bun.spawnSync(['git', ...args], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+    windowsHide: true,
+  });
   if (result.exitCode !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${decoder.decode(result.stderr).trim()}`);
   }
@@ -32,7 +36,7 @@ async function check(path: string): Promise<string | null> {
       '--files-ignore-unknown=true',
       `--stdin-file-path=${path}`,
     ],
-    { stdin: staged, stdout: 'pipe', stderr: 'pipe' }
+    { stdin: staged, stdout: 'pipe', stderr: 'pipe', windowsHide: true }
   );
   const [fixed, errors, code] = await Promise.all([
     new Response(biome.stdout).bytes(),

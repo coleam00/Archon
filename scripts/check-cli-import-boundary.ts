@@ -55,7 +55,7 @@ function buildImportGraph(entry: string, outdir: string): BuildMetafile {
       `--outdir=${outdir}`,
       `--metafile=${metafilePath}`,
     ],
-    { cwd: repoRoot, encoding: 'utf8', timeout: 20000 }
+    { cwd: repoRoot, encoding: 'utf8', timeout: 20000, windowsHide: true }
   );
   if (result.status !== 0) {
     throw new Error(`Import graph build failed for ${entry}:\n${result.stdout}\n${result.stderr}`, {

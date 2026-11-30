@@ -45,6 +45,7 @@ try {
     stdin: Bun.file(resolve(webTarball)),
     stdout: 'pipe',
     stderr: 'pipe',
+    windowsHide: true,
   });
   if (extracted.exitCode !== 0) throw new Error(extracted.stderr.toString());
   // A free port from the OS. A fixed one sits inside Linux's ephemeral range
@@ -67,6 +68,7 @@ try {
     stdin: 'ignore',
     stdout: Bun.file(stdoutPath),
     stderr: Bun.file(stderrPath),
+    windowsHide: true,
   });
   let ready = false;
   let serverReady = false;

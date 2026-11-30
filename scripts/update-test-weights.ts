@@ -19,7 +19,11 @@ const WEIGHTS_PATH = join(import.meta.dir, 'test-weights.json');
 const TIMING_LINE = /◀ (@[\w-]+\/[\w-]+) (\S+) (\d+(?:\.\d+)?)s\s*$/;
 
 function gh(path: string): string {
-  const result = Bun.spawnSync(['gh', 'api', path], { stdout: 'pipe', stderr: 'pipe' });
+  const result = Bun.spawnSync(['gh', 'api', path], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+    windowsHide: true,
+  });
   if (result.exitCode !== 0) {
     throw new Error(`gh api ${path} failed: ${result.stderr.toString().trim()}`);
   }

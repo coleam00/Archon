@@ -224,7 +224,12 @@ export function lineCount(source: string): number {
 }
 
 function git(args: readonly string[], repo: string): string {
-  const result = Bun.spawnSync(['git', ...args], { cwd: repo, stdout: 'pipe', stderr: 'pipe' });
+  const result = Bun.spawnSync(['git', ...args], {
+    cwd: repo,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    windowsHide: true,
+  });
   if (result.exitCode === 0) return result.stdout.toString();
   throw new Error(`Git command failed: git ${args.join(' ')}\n${result.stderr.toString().trim()}`);
 }

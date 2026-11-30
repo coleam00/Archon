@@ -511,7 +511,12 @@ export function loadRepository(root = resolve(import.meta.dir, '..')): {
     ['ls-files', '-z', '--', ...SCANNED_TREES],
     ['ls-files', '-z', '--others', '--exclude-standard', '--', ...SCANNED_TREES],
   ]) {
-    const result = Bun.spawnSync(['git', ...args], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+    const result = Bun.spawnSync(['git', ...args], {
+      cwd: root,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      windowsHide: true,
+    });
     if (result.exitCode !== 0)
       throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString()}`);
     for (const file of result.stdout.toString().split('\0')) {

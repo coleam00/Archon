@@ -11,6 +11,7 @@ describe('lintSteps', () => {
     expect(steps.map(step => step.args.join(' '))).toEqual([
       'bun run scripts/check-test-cleanup-drift.ts',
       'bun run scripts/check-mock-modules.ts',
+      'bun run scripts/check-windows-hide.ts',
       'bun run scripts/check-pack-portability.ts',
       'bun run scripts/check-workflow-persistence.ts',
       'bun run scripts/check-sdk-type-drift.ts',
@@ -20,10 +21,17 @@ describe('lintSteps', () => {
     ]);
   });
 
-  test('a leaf package scopes mock-modules to it and skips workflow persistence', () => {
+  test('a leaf package scopes mock-modules and windows-hide to it and skips workflow persistence', () => {
     const steps = byId(['packages/chat-slack', 'scripts']);
     expect(steps['check-mock-modules'].run).toBe('scoped');
     expect(steps['check-mock-modules'].args.slice(-4)).toEqual([
+      '--scope',
+      'packages/chat-slack',
+      '--scope',
+      'scripts',
+    ]);
+    expect(steps['check-windows-hide'].run).toBe('scoped');
+    expect(steps['check-windows-hide'].args.slice(-4)).toEqual([
       '--scope',
       'packages/chat-slack',
       '--scope',
@@ -38,7 +46,8 @@ describe('lintSteps', () => {
     expect(byId(['packages/cli'])['check-workflow-persistence'].run).toBe('whole');
   });
 
-  test('an empty scope skips mock-modules rather than reading the whole repository', () => {
+  test('an empty scope skips mock-modules and windows-hide rather than reading the whole repository', () => {
     expect(byId([])['check-mock-modules'].run).toBe('skipped');
+    expect(byId([])['check-windows-hide'].run).toBe('skipped');
   });
 });

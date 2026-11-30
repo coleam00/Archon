@@ -449,7 +449,12 @@ export const LEGACY_RECURSIVE_CLEANUP: ReadonlyMap<string, number> = buildLedger
 ]);
 
 export function gitOutput(args: string[], cwd = REPO_ROOT): string {
-  const result = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+  const result = Bun.spawnSync(['git', ...args], {
+    cwd,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    windowsHide: true,
+  });
   if (result.exitCode === 0) return result.stdout.toString();
   throw new Error(`Git command failed: git ${args.join(' ')}\n${result.stderr.toString().trim()}`);
 }
