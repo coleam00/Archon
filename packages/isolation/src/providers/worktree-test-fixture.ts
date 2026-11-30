@@ -7,6 +7,9 @@
  * in a `beforeEach`: it restores the defaults below and drops every recorded call.
  */
 import { mock, spyOn } from 'bun:test';
+import { EventEmitter } from 'node:events';
+import * as realChildProcess from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { join, relative } from 'node:path';
 import * as git from '@archon/git';
 import type { IsolationRequest, PRIsolationRequest } from '../types';
@@ -65,6 +68,48 @@ mock.module('node:fs/promises', () => ({
   stat: mockStat,
   writeFile: mock(() => Promise.resolve()),
 }));
+
+/** The result the fake streaming git scan emits, or an error to fail it with. */
+export interface GitScanOutput {
+  stdout?: string;
+  stderr?: string;
+  code?: number;
+  error?: Error;
+}
+
+function fakeScanChild(output: GitScanOutput): ChildProcess {
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    kill: () => {
+      queueMicrotask(() => child.emit('close', null, 'SIGKILL'));
+      return true;
+    },
+  });
+  queueMicrotask(() => {
+    if (output.error) {
+      child.emit('error', output.error);
+      return;
+    }
+    if (output.stdout) child.stdout.emit('data', Buffer.from(output.stdout));
+    if (output.stderr) child.stderr.emit('data', Buffer.from(output.stderr));
+    child.emit('close', output.code ?? 0, null);
+  });
+  return child as unknown as ChildProcess;
+}
+
+/** The streaming spawn Archon uses for the worktree safety scan. */
+export const spawnSpy = mock((_cmd: string, _args: string[], _options: unknown) =>
+  fakeScanChild({})
+);
+mock.module('node:child_process', () => ({ ...realChildProcess, spawn: spawnSpy }));
+
+/** Make the safety scan return `output` (or per-args output) instead of a clean tree. */
+export const mockGitScan = (output: GitScanOutput | ((args: string[]) => GitScanOutput)): void => {
+  spawnSpy.mockImplementation((_cmd: string, args: string[]) =>
+    fakeScanChild(typeof output === 'function' ? output(args) : output)
+  );
+};
 
 /** The real implementations, for a test that needs one behind its spy. */
 export const realGit = {
@@ -174,9 +219,11 @@ export function resetWorktreeMocks(): void {
     getDefaultRemoteSpy,
     syncWorkspaceSpy,
     refreshWorktreeIndexSpy,
+    spawnSpy,
   ]) {
     fn.mockReset();
   }
+  mockGitScan({});
   mockAccess.mockImplementation(defaultAccess);
   mockLstat.mockImplementation(async path => {
     await mockAccess(path);

@@ -3,6 +3,10 @@
  * unfinished, and how an attempt that fails removes only the checkout it holds.
  */
 
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
+
 import {
   execFileAsync,
   addSafeDirectory,
@@ -329,40 +333,104 @@ async function removeLockedCheckout(
 }
 
 /** Why the checkout may hold work that a forced removal would discard, or null. */
-async function findUnsafeContent(worktreePath: string): Promise<string | null> {
-  const { stdout } = await execFileAsync(
-    'git',
-    [
-      '-C',
-      worktreePath,
-      'status',
-      '--porcelain',
-      '--untracked-files=all',
-      '--ignored',
-      '--ignore-submodules=none',
-    ],
-    { timeout: GIT_OPERATION_TIMEOUT_MS }
+export async function findUnsafeContent(worktreePath: string): Promise<string | null> {
+  const changes = await scanGitOutput(
+    worktreePath,
+    ['status', '--porcelain', '--untracked-files=all', '--ignored', '--ignore-submodules=none'],
+    chunk => (chunk.length > 0 ? CHANGES_REASON : null)
   );
-  if (stdout.length > 0) {
-    return 'the checkout contains changes; inspect and preserve them before removing it';
-  }
+  if (changes) return changes;
   // Parent status omits ignored/uninitialized submodule contents and index-hidden edits.
   // Preserve these checkouts rather than double-force past Git's remaining safeguards.
-  const { stdout: index } = await execFileAsync(
-    'git',
-    ['-C', worktreePath, 'ls-files', '-v', '--stage', '-z'],
-    { timeout: GIT_OPERATION_TIMEOUT_MS }
-  );
-  if (
-    index
-      .split('\0')
-      .some(
-        entry => entry.startsWith('160000 ', 2) || entry.startsWith('S ') || /^[a-z] /.test(entry)
-      )
-  ) {
-    return 'the checkout has submodules or index flags that can hide changes; inspect and preserve them before removing it';
-  }
-  return null;
+  return scanGitOutput(worktreePath, ['ls-files', '-v', '--stage', '-z'], indexEntryScanner());
+}
+
+const CHANGES_REASON =
+  'the checkout contains changes; inspect and preserve them before removing it';
+const INDEX_HIDDEN_CHANGES_REASON =
+  'the checkout has submodules or index flags that can hide changes; inspect and preserve them before removing it';
+
+/**
+ * Whether one `ls-files -v --stage -z` record can hide changes from a plain
+ * status: a submodule (mode `160000`), skip-worktree (`S`), or an assume-unchanged
+ * flag (a lowercase flag letter). The mode begins after the flag and a space.
+ */
+export function isUnsafeIndexEntry(entry: string): boolean {
+  return entry.startsWith('160000 ', 2) || entry.startsWith('S ') || /^[a-z] /.test(entry);
+}
+
+/**
+ * Incremental reader for `ls-files -v --stage -z` output: returns the reason to
+ * preserve the checkout as soon as one complete record is unsafe, or null. The
+ * pending tail survives chunk boundaries, so a record split across two reads is
+ * still judged as one.
+ */
+export function indexEntryScanner(): (chunk: Buffer) => string | null {
+  const decoder = new StringDecoder('utf8');
+  let pending = '';
+  return chunk => {
+    const entries = (pending + decoder.write(chunk)).split('\0');
+    pending = entries.pop() ?? '';
+    return entries.some(isUnsafeIndexEntry) ? INDEX_HIDDEN_CHANGES_REASON : null;
+  };
+}
+
+/**
+ * Run one read-only `git -C worktreePath` scan, handing stdout to `onOutput` as
+ * it arrives. Short-circuiting on the first unsafe record keeps a large checkout
+ * from buffering past execFile's 1 MiB cap, which used to fail the scan and leave
+ * the half-built checkout behind. A scan that cannot complete returns its error
+ * text, so an unreadable checkout is preserved rather than force-removed.
+ */
+function scanGitOutput(
+  worktreePath: string,
+  args: string[],
+  onOutput: (chunk: Buffer) => string | null
+): Promise<string | null> {
+  return new Promise(resolve => {
+    let child: ChildProcess;
+    try {
+      child = spawn('git', ['-C', worktreePath, ...args], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+    } catch (error) {
+      resolve(error instanceof Error ? error.message : String(error));
+      return;
+    }
+
+    let settled = false;
+    let timedOut = false;
+    let stderr = '';
+    const finish = (reason: string | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(reason);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, GIT_OPERATION_TIMEOUT_MS);
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      const reason = onOutput(chunk);
+      if (reason === null) return;
+      finish(reason);
+      child.kill('SIGKILL');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', error => finish(error.message));
+    child.on('close', (code, signal) => {
+      if (code === 0) return finish(null);
+      if (timedOut) {
+        return finish(`git ${args[0]} timed out after ${GIT_OPERATION_TIMEOUT_MS} ms`);
+      }
+      finish(stderr.trim() || `git ${args[0]} exited with ${signal ?? `code ${code}`}`);
+    });
+  });
 }
 
 async function forceRemoveWorktree(repoPath: RepoPath, worktreePath: string): Promise<void> {

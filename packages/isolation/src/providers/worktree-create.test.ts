@@ -16,6 +16,7 @@ import {
   issueRequest,
   listWorktreesSpy,
   mkdirSpy,
+  mockGitScan,
   mockAccess,
   mockReadFile,
   mockRm,
@@ -1007,8 +1008,9 @@ describe('fork PRs', () => {
     holdSetupLockFromAdd();
     execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
       if (args.includes('add')) throw new Error('post-checkout hook failed');
-      return { stdout: args.includes('status') ? '?? hook-work\n' : '', stderr: '' };
+      return { stdout: '', stderr: '' };
     });
+    mockGitScan({ stdout: '?? hook-work\n' });
 
     const error = await rejection(provider.create(request));
 
@@ -1415,9 +1417,9 @@ describe('submodules', () => {
         gitmodulesPresent();
         execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
           if (args.includes('submodule')) throw submoduleError;
-          if (statusFails && args.includes('status')) throw new Error('status unavailable');
           return { stdout: '', stderr: '' };
         });
+        mockGitScan(statusFails ? { code: 128, stderr: 'status unavailable' } : {});
         let lockReads = 0;
         readWorktreeLockSpy.mockImplementation(async () => {
           const add = gitCalls().find(args => args.includes('add'));
