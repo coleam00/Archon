@@ -762,8 +762,8 @@ Archon's `dev`. At each Archon release, on the same day:
    pk plugin add coleam00/Archon/plugins/forge-github@vx.y.z
    pk plugin add dynamous-community/archon-software-factory@dev
    pk validate workflows                # in the scratch repository; must list no errors
-   pk pack bindings dynamous-community.archon-software-factory --repo github.com/<owner>/<name> \
-     --host <host-id> --run-as "$(pk trigger whoami | jq -r .runAsUserId)" --out "$PACK_HOME/bindings"
+   # in the scratch repository; host, user, checkout and folder default and are printed
+   pk pack bindings dynamous-community.archon-software-factory --repo github.com/<owner>/<name>
    rm -rf "$PACK_HOME"
    ```
 
