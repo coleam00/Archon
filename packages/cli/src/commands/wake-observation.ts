@@ -85,10 +85,11 @@ const sourceBindingsSchema = z.object({ bindings: z.array(z.unknown()) });
  * settled checks: only observing delivers it, so their waits go overdue. A source's config
  * is its plugin's, so a binding not in the forge shape is skipped.
  */
-export async function unobservedWakes(): Promise<
-  { source: string; bindingId: string; reason: string }[]
-> {
-  const configPath = await checkedSourcesPath();
+export async function unobservedWakes(
+  schedules: NativeScheduleOptions
+): Promise<{ source: string; bindingId: string; reason: string }[]> {
+  const { target } = await selectedWakeTarget(schedules);
+  const configPath = await checkedSourcesPath(target);
   if (!configPath) return [];
   const { readSourceConfig } = await import('@archon/core/workflows/source-config-file');
   const found: { source: string; bindingId: string; reason: string }[] = [];
@@ -143,13 +144,17 @@ async function registeredWatcher(
  * A report, not a problem: a server started with ARCHON_WEBHOOK_SOURCES observes too, and
  * check cannot tell whether one runs for this install.
  */
-export async function observingReport(host: WorkflowHost, schedules: NativeScheduleOptions) {
+async function selectedWakeTarget(schedules: NativeScheduleOptions) {
   const targets = await workflowWakeScheduleTargets(schedules);
   const selected =
     targets.length === 1
       ? undefined
       : await inspectNativeScheduleRegistrationTargets(targets, schedules);
-  const target = selected?.target ?? targets[0];
+  return { targets, selected, target: selected?.target ?? targets[0] };
+}
+
+export async function observingReport(host: WorkflowHost, schedules: NativeScheduleOptions) {
+  const { targets, selected, target } = await selectedWakeTarget(schedules);
   const sources = (await observingSources(host, target)).map(source => ({
     source: source.sourceInstanceId,
     everySeconds: source.everySeconds,

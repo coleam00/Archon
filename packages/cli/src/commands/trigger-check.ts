@@ -67,7 +67,7 @@ export async function checkTriggers(
   });
   const fire = await checkFireBindings(deps, schedules);
   const observation = await import('./wake-observation');
-  const unobserved = await observation.unobservedWakes();
+  const unobserved = await observation.unobservedWakes(schedules);
   const checked = {
     runEnded: runEnded.map((entry, index) => listed(entry, runEndedProblems[index])),
     asksSettled: asksSettled.map((entry, index) => listed(entry, asksSettledProblems[index])),
