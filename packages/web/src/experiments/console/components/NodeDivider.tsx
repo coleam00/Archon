@@ -134,6 +134,11 @@ function formatNodeCost(
   return ` · ${costScope === 'total' ? 'total ' : ''}${costPartial ? 'at least ' : ''}$${amount}`;
 }
 
+function formatToolCallCount(count: number): string {
+  if (count === 0) return '';
+  return ` · ${count.toString()} tool call${count === 1 ? '' : 's'}`;
+}
+
 /** What the node left behind: a failed node's error, a `bash:` or `script:` node's stdout. */
 function NodeResult({
   nodeName,
@@ -310,9 +315,7 @@ export function NodeDivider({
               {` · tokens ${tokenCount.format(tokens.input)} in / ${tokenCount.format(tokens.output)} out`}
             </span>
           ) : null}
-          {toolCallCount > 0
-            ? ` · ${toolCallCount.toString()} tool call${toolCallCount === 1 ? '' : 's'}`
-            : ''}
+          {formatToolCallCount(toolCallCount)}
         </span>
       </div>
       {hasStopDetail ? (

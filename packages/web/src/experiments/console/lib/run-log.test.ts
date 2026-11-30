@@ -390,18 +390,37 @@ describe('buildRunLog', () => {
     expect(log.messageCount).toBe(1);
   });
 
-  test('a run with no marked message keeps its text as cards and draws none from events', () => {
+  test('an older run draws no text from events, and places each message among its node’s calls by time', () => {
+    // Recorded before the engine marked its sends: no message carries a mark.
     const route = node('route', 0, 'completed', 60_000);
+    const records = [
+      record('route', 'a1', 0, at(1), call('t0', 'Glob')),
+      record('route', 'a1', 1, at(2), say('I will read the issue.')),
+      record('route', 'a1', 2, at(3), call('t1', 'Read')),
+      record('route', 'a1', 3, at(4), call('t2', 'Grep')),
+      record('route', 'a1', 4, at(20), say('Now the tests.')),
+      record('route', 'a1', 5, at(25), call('t3', 'Bash')),
+    ];
     const log = build([route], {
-      messages: [message('m1', 'I will read the issue.', 2)],
-      providerEvents: new Map([
-        ['route', step('route', [say('I will read the issue.'), call('t1', 'Read'), say('Done.')])],
-      ]),
+      messages: [
+        message('m1', 'I will read the issue.', 2),
+        message('m2', 'Now the tests.', 20),
+        message('m3', 'Done.', 70),
+      ],
+      providerEvents: new Map([['route', records]]),
     });
     expect(shape(log.entries)).toEqual([
-      { section: 'route', turns: [[null, 'Read']] },
-      { message: 'I will read the issue.' },
+      {
+        section: 'route',
+        turns: [
+          [null, 'Glob'],
+          ['I will read the issue.', 'Read', 'Grep'],
+          ['Now the tests.', 'Bash'],
+          ['Done.'],
+        ],
+      },
     ]);
+    expect([log.messageCount, log.toolCallCount]).toEqual([3, 4]);
   });
 
   test('an engine notice stays a card in its node’s window, between the sections', () => {
@@ -462,7 +481,7 @@ describe('buildRunLog', () => {
 
     test('a card between two quick nodes breaks the fold', () => {
       const log = build([node('a', 0, 'completed', 100), node('b', 10, 'skipped')], {
-        messages: [message('m1', 'Between them', 5)],
+        messages: [message('m1', 'Between them', 5, { engineNotice: true })],
       });
       expect(shape(log.entries)).toEqual([
         { section: 'a', turns: [] },

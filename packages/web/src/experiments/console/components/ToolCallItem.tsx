@@ -176,7 +176,6 @@ function LogToolCallRow({
   const lead = display(description ?? call.title ?? call.name);
   const shown = display(command ?? argsSummary(call.input));
   const paths = fullPaths ? [] : knownPaths;
-  const slow = call.durationMs !== undefined && call.durationMs >= SLOW_CALL_MS;
 
   return (
     <div className="flex flex-col py-1.5">
@@ -207,14 +206,7 @@ function LogToolCallRow({
           ) : null}
         </span>
         <CallOutcome call={call} />
-        {call.durationMs !== undefined ? (
-          <span
-            title={slow ? 'over 5 s' : undefined}
-            className={`shrink-0 font-mono text-console-12 tabular-nums ${slow ? 'text-warning' : 'text-text-tertiary'}`}
-          >
-            {formatCallDuration(call.durationMs)}
-          </span>
-        ) : null}
+        {call.durationMs !== undefined ? <CallDuration durationMs={call.durationMs} /> : null}
         <span
           aria-hidden
           className="shrink-0 font-mono text-console-11 text-text-tertiary transition-transform"
@@ -223,16 +215,40 @@ function LogToolCallRow({
           ▸
         </span>
       </button>
-      {expanded ? (
-        <div className="ml-2 mt-1.5 flex flex-col gap-1.5">
-          {command !== null ? (
-            <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded border border-border bg-surface-inset p-2 font-mono text-console-11 leading-relaxed text-text-primary">
-              {command}
-            </pre>
-          ) : null}
-          <ToolCallDetails call={call} hasInput={argsSummary(call.input).length > 0} />
-        </div>
+      {expanded ? <LogCallDetails call={call} command={command} /> : null}
+    </div>
+  );
+}
+
+/** A call's duration, marked slow at 5 s or more. */
+function CallDuration({ durationMs }: { durationMs: number }): ReactElement {
+  const slow = durationMs >= SLOW_CALL_MS;
+  return (
+    <span
+      title={slow ? 'over 5 s' : undefined}
+      className={`shrink-0 font-mono text-console-12 tabular-nums ${slow ? 'text-warning' : 'text-text-tertiary'}`}
+    >
+      {formatCallDuration(durationMs)}
+    </span>
+  );
+}
+
+/** An opened log row: the recorded command first, then the input and output. */
+function LogCallDetails({
+  call,
+  command,
+}: {
+  call: InlineToolCall;
+  command: string | null;
+}): ReactElement {
+  return (
+    <div className="ml-2 mt-1.5 flex flex-col gap-1.5">
+      {command !== null ? (
+        <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded border border-border bg-surface-inset p-2 font-mono text-console-11 leading-relaxed text-text-primary">
+          {command}
+        </pre>
       ) : null}
+      <ToolCallDetails call={call} hasInput={argsSummary(call.input).length > 0} />
     </div>
   );
 }

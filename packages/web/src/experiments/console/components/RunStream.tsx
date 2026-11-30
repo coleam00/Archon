@@ -275,20 +275,7 @@ function TurnItems({
   const [showAll, setShowAll] = useState(false);
   if (items.length === 0) return null;
 
-  const control =
-    'ml-18 py-1 text-left font-mono text-console-12 text-text-tertiary hover:text-text-primary';
   if (view.filter === 'said' && !expanded) {
-    let tools = 0;
-    let totalMs = 0;
-    for (const item of items) {
-      if (item.kind !== 'tool') continue;
-      tools += 1;
-      totalMs += item.call.durationMs ?? 0;
-    }
-    const label =
-      tools > 0
-        ? `${plural(tools, 'tool call')}${totalMs > 0 ? ` · ${formatCallDuration(totalMs)}` : ''}`
-        : plural(items.length, 'hook event');
     return (
       <button
         type="button"
@@ -296,9 +283,9 @@ function TurnItems({
         onClick={() => {
           setExpanded(true);
         }}
-        className={control}
+        className={ITEMS_CONTROL}
       >
-        {label}
+        {collapsedItemsLabel(items)}
       </button>
     );
   }
@@ -308,20 +295,9 @@ function TurnItems({
   return (
     <div className="flex flex-col">
       <div className="ml-18 flex flex-col border-l border-border/60 pl-2">
-        {shown.map(item =>
-          item.kind === 'tool' ? (
-            <ToolCallItem
-              key={item.key}
-              call={item.call}
-              timestamp={item.timestamp}
-              variant="log"
-              knownPaths={view.knownPaths}
-              fullPaths={view.fullPaths}
-            />
-          ) : (
-            <HookEventItem key={item.key} event={item.event} timestamp={item.timestamp} />
-          )
-        )}
+        {shown.map(item => (
+          <TurnItemRow key={item.key} item={item} view={view} />
+        ))}
       </div>
       {capped ? (
         <button
@@ -330,12 +306,39 @@ function TurnItems({
           onClick={() => {
             setShowAll(v => !v);
           }}
-          className={control}
+          className={ITEMS_CONTROL}
         >
           {showAll ? 'Show fewer' : `Show ${(items.length - SHOWN_WHEN_CAPPED).toString()} more`}
         </button>
       ) : null}
     </div>
+  );
+}
+
+const ITEMS_CONTROL =
+  'ml-18 py-1 text-left font-mono text-console-12 text-text-tertiary hover:text-text-primary';
+
+/** What "What it said" shows for a turn's items: the call count and their total time. */
+function collapsedItemsLabel(items: readonly TurnItem[]): string {
+  const tools = items.filter(
+    (item): item is Extract<TurnItem, { kind: 'tool' }> => item.kind === 'tool'
+  );
+  if (tools.length === 0) return plural(items.length, 'hook event');
+  const totalMs = tools.reduce((acc, item) => acc + (item.call.durationMs ?? 0), 0);
+  const total = totalMs > 0 ? ` · ${formatCallDuration(totalMs)}` : '';
+  return `${plural(tools.length, 'tool call')}${total}`;
+}
+
+function TurnItemRow({ item, view }: { item: TurnItem; view: LogView }): ReactElement {
+  if (item.kind === 'hook') return <HookEventItem event={item.event} timestamp={item.timestamp} />;
+  return (
+    <ToolCallItem
+      call={item.call}
+      timestamp={item.timestamp}
+      variant="log"
+      knownPaths={view.knownPaths}
+      fullPaths={view.fullPaths}
+    />
   );
 }
 

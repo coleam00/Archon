@@ -2,10 +2,12 @@
  * The run log's model: one section per node, each holding the agent's turns in the order
  * the engine emitted them, with every turn's tool calls and hooks under it.
  *
- * Order inside a node comes only from the node's provider events, one `(attemptId, seq)`
- * sequence per step. Conversation messages and workflow events carry no node, so they
- * stay cards between the sections, placed by time. Node status comes only from the
- * engine's node states, through `foldNodeRuns`.
+ * Order inside a node comes from the node's provider events, one `(attemptId, seq)`
+ * sequence per step. Workflow events and unmarked conversation messages carry no node, so
+ * they stay cards between the sections, placed by time; only a run recorded before the
+ * engine marked its relays places its agent messages among a node's calls by time (see
+ * `sectionsAndMessages`). Node status comes only from the engine's node states, through
+ * `foldNodeRuns`.
  */
 import type { InlineToolCall, Message } from '../primitives/message';
 import { isSystemCategory } from '../primitives/message';
@@ -147,53 +149,77 @@ export function nodeTurns(
   const paired = new Map(
     pairProviderToolCalls(new Map([[stepName, records]])).map(p => [p.record, p])
   );
-  const turns: Turn[] = [];
-  let current: { turn: Turn; attemptId: string | null } | undefined;
-  const openTurn = (record: ProviderEventRecord, text: string | null): Turn => {
-    const turn: Turn = {
-      key: `${stepName}:${JSON.stringify([record.attemptId, record.seq])}`,
-      text,
-      timestamp: record.observedAt,
-      items: [],
-    };
-    turns.push(turn);
-    current = { turn, attemptId: record.attemptId };
-    return turn;
-  };
-  // The turn a record continues: the open one, unless the record starts a new attempt.
-  const openIn = (record: ProviderEventRecord): Turn | undefined =>
-    current?.attemptId === record.attemptId ? current.turn : undefined;
-
+  const turns: TurnsInProgress = { stepName, turns: [], open: undefined };
   for (const record of records) {
     const { event } = record;
     if (event.type === 'agent_message_chunk') {
-      const open = openIn(record);
-      if (open === undefined || open.items.length > 0) openTurn(record, event.text);
-      else if (open.text === null) open.text = event.text;
-      else open.text += event.continuesPreviousBlock === true ? event.text : `\n\n${event.text}`;
-    } else if (event.type === 'tool_call') {
-      const tool = paired.get(record);
-      if (tool === undefined) continue;
-      const call =
-        finished && tool.call.status === undefined
-          ? { ...tool.call, outcomeUnrecorded: true as const }
-          : tool.call;
-      (openIn(record) ?? openTurn(record, null)).items.push({
-        kind: 'tool',
-        key: `pt:${tool.id}`,
-        call,
-        timestamp: tool.timestamp,
-      });
-    } else if (event.type === 'hook') {
-      (openIn(record) ?? openTurn(record, null)).items.push({
-        kind: 'hook',
-        key: `ph:${JSON.stringify([stepName, record.attemptId, record.seq])}`,
-        event,
-        timestamp: record.observedAt,
-      });
+      addText(turns, record, event);
+      continue;
     }
+    const item = turnItem(stepName, record, paired, finished);
+    if (item !== null)
+      (continuedTurn(turns, record) ?? openTurn(turns, record, null)).items.push(item);
   }
-  return turns;
+  return turns.turns;
+}
+
+interface TurnsInProgress {
+  stepName: string;
+  turns: Turn[];
+  open: { turn: Turn; attemptId: string | null } | undefined;
+}
+
+function openTurn(turns: TurnsInProgress, record: ProviderEventRecord, text: string | null): Turn {
+  const turn: Turn = {
+    key: `${turns.stepName}:${JSON.stringify([record.attemptId, record.seq])}`,
+    text,
+    timestamp: record.observedAt,
+    items: [],
+  };
+  turns.turns.push(turn);
+  turns.open = { turn, attemptId: record.attemptId };
+  return turn;
+}
+
+/** The turn a record continues: the open one, unless the record starts a new attempt. */
+function continuedTurn(turns: TurnsInProgress, record: ProviderEventRecord): Turn | undefined {
+  return turns.open?.attemptId === record.attemptId ? turns.open.turn : undefined;
+}
+
+function addText(
+  turns: TurnsInProgress,
+  record: ProviderEventRecord,
+  event: Extract<ProviderEvent, { type: 'agent_message_chunk' }>
+): void {
+  const open = continuedTurn(turns, record);
+  if (open === undefined || open.items.length > 0) openTurn(turns, record, event.text);
+  else if (open.text === null) open.text = event.text;
+  else open.text += event.continuesPreviousBlock === true ? event.text : `\n\n${event.text}`;
+}
+
+/** The call or hook a record adds to its turn; null for a record that adds none. */
+function turnItem(
+  stepName: string,
+  record: ProviderEventRecord,
+  paired: ReadonlyMap<ProviderEventRecord, PairedToolCall>,
+  finished: boolean
+): TurnItem | null {
+  const { event } = record;
+  if (event.type === 'hook') {
+    return {
+      kind: 'hook',
+      key: `ph:${JSON.stringify([stepName, record.attemptId, record.seq])}`,
+      event,
+      timestamp: record.observedAt,
+    };
+  }
+  const tool = event.type === 'tool_call' ? paired.get(record) : undefined;
+  if (tool === undefined) return null;
+  const call =
+    finished && tool.call.status === undefined
+      ? { ...tool.call, outcomeUnrecorded: true as const }
+      : tool.call;
+  return { kind: 'tool', key: `pt:${tool.id}`, call, timestamp: tool.timestamp };
 }
 
 export const LOG_FILTERS = ['all', 'said', 'tools'] as const;
@@ -358,8 +384,10 @@ function runEventEntries(events: RunEvent[]): LogEntry[] {
  * shown in its place, so no text is lost. A run whose conversation holds nothing that could
  * be an unmarked relay draws its events too, as a run with no conversation does: there is
  * no copy to draw twice. Otherwise the run is an older engine's, which relayed its text
- * unmarked, so its turns draw no text and its messages stay cards: drawing both would show
- * its text twice.
+ * unmarked: its turns draw no text from events, since drawing both would show its text
+ * twice. Each of its agent messages instead becomes a turn of the node whose window holds
+ * it, placed among that node's calls by time, so a message still comes before the calls
+ * that followed it.
  */
 function sectionsAndMessages(
   input: RunLogInput,
@@ -368,42 +396,11 @@ function sectionsAndMessages(
 ): { sections: LogSection[]; messages: LogEntry[] } {
   const providerText =
     input.messages.some(isEngineMarked) || !input.messages.some(couldBeUnmarkedRelay);
-  const hasText = (step: string): boolean =>
-    (input.providerEvents.get(step) ?? []).some(r => r.event.type === 'agent_message_chunk');
-  const fallback = new Map<string, Turn[]>();
-  const messages: LogEntry[] = [];
-  const steps = new Set([...nodeRuns.map(r => r.nodeId), ...input.providerEvents.keys()]);
-
-  for (const m of input.messages) {
-    const at = new Date(m.timestamp).getTime();
-    if (providerText && m.nodeText !== null && steps.has(m.nodeText.stepName)) {
-      if (hasText(m.nodeText.stepName) || isEmpty(m)) continue;
-      const turns = fallback.get(m.nodeText.stepName) ?? [];
-      turns.push({ key: `m:${m.id}`, text: m.content, timestamp: m.timestamp, items: [] });
-      fallback.set(m.nodeText.stepName, turns);
-    } else if (isSystemCategory(m.category) || m.role === 'system') {
-      messages.push(systemRow(m, at));
-    } else {
-      const items: TurnItem[] = showInline
-        ? m.toolCalls.map((call, idx) => ({
-            kind: 'tool',
-            key: `t:${m.id}:${idx.toString()}`,
-            call,
-            timestamp: m.timestamp,
-          }))
-        : [];
-      // With no text, no error and none of its calls drawn (they come from provider
-      // events), the card would be empty.
-      if (m.content.trim().length === 0 && m.error === null && items.length === 0) continue;
-      messages.push({ kind: 'message', key: `m:${m.id}`, at, message: m, items });
-    }
-  }
-
+  const { messageTurns, messages } = placeMessages(input, nodeRuns, showInline, providerText);
   const turnsOf = (step: string, finished: boolean): Turn[] => {
-    const turns = nodeTurns(step, input.providerEvents.get(step) ?? [], finished)
-      .map(turn => (providerText ? turn : { ...turn, text: null }))
-      .filter(turn => turn.text !== null || turn.items.length > 0);
-    return [...(fallback.get(step) ?? []), ...turns];
+    const turns = nodeTurns(step, input.providerEvents.get(step) ?? [], finished);
+    const said = messageTurns.get(step) ?? [];
+    return providerText ? [...said, ...turns] : byTime(turns, said);
   };
   const sections = nodeRuns.map(node =>
     section(
@@ -423,6 +420,119 @@ function sectionsAndMessages(
     sections.push(section(step, null, turns, new Date(first).getTime(), input));
   }
   return { sections, messages };
+}
+
+/**
+ * Each conversation message, as a turn of the step it belongs to or as an entry of its own.
+ * In a run that draws provider text, a marked relay belongs to its step, and is left out
+ * when that step recorded text of its own. In an older run, an agent message belongs to
+ * the node whose window holds it.
+ */
+function placeMessages(
+  input: RunLogInput,
+  nodeRuns: readonly NodeRun[],
+  showInline: boolean,
+  providerText: boolean
+): { messageTurns: Map<string, Turn[]>; messages: LogEntry[] } {
+  const steps = new Set([...nodeRuns.map(r => r.nodeId), ...input.providerEvents.keys()]);
+  const messageTurns = new Map<string, Turn[]>();
+  const messages: LogEntry[] = [];
+  for (const m of input.messages) {
+    const step = providerText ? relayStep(m, steps) : olderRelayStep(m, nodeRuns);
+    if (step === undefined) {
+      messages.push(...messageEntry(m, showInline));
+    } else if (!isEmpty(m) && !(providerText && stepHasText(input.providerEvents, step))) {
+      messageTurns.set(step, [...(messageTurns.get(step) ?? []), messageTurn(m, showInline)]);
+    }
+  }
+  return { messageTurns, messages };
+}
+
+function relayStep(m: Message, steps: ReadonlySet<string>): string | undefined {
+  return m.nodeText !== null && steps.has(m.nodeText.stepName) ? m.nodeText.stepName : undefined;
+}
+
+/** An older run's agent message belongs to its node by time; one with an error stays a card. */
+function olderRelayStep(m: Message, nodeRuns: readonly NodeRun[]): string | undefined {
+  if (!couldBeUnmarkedRelay(m) || m.error !== null) return undefined;
+  return nodeAt(nodeRuns, Date.parse(m.timestamp))?.nodeId;
+}
+
+function stepHasText(providerEvents: RunProviderEvents, step: string): boolean {
+  return (providerEvents.get(step) ?? []).some(r => r.event.type === 'agent_message_chunk');
+}
+
+/** A message's inline calls, drawn only for a run that recorded no tool events. */
+function inlineItems(m: Message, showInline: boolean): TurnItem[] {
+  if (!showInline) return [];
+  return m.toolCalls.map((call, idx) => ({
+    kind: 'tool',
+    key: `t:${m.id}:${idx.toString()}`,
+    call,
+    timestamp: m.timestamp,
+  }));
+}
+
+function messageTurn(m: Message, showInline: boolean): Turn {
+  return {
+    key: `m:${m.id}`,
+    text: m.content,
+    timestamp: m.timestamp,
+    items: inlineItems(m, showInline),
+  };
+}
+
+/** A node-blind message: a system row, a card, or nothing when the card would be empty. */
+function messageEntry(m: Message, showInline: boolean): LogEntry[] {
+  const at = Date.parse(m.timestamp);
+  if (isSystemCategory(m.category) || m.role === 'system') return [systemRow(m, at)];
+  const items = inlineItems(m, showInline);
+  // With no text, no error and none of its calls drawn (they come from provider events),
+  // the card would be empty.
+  if (m.content.trim().length === 0 && m.error === null && items.length === 0) return [];
+  return [{ kind: 'message', key: `m:${m.id}`, at, message: m, items }];
+}
+
+/**
+ * An older run's turns: its node's calls in their recorded order, each under the latest
+ * message recorded at or before it. Calls before the first message open a turn with no
+ * text; messages after the last call end the section.
+ */
+function byTime(turns: readonly Turn[], said: readonly Turn[]): Turn[] {
+  const messages = [...said]
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+    .map(turn => ({ ...turn, items: [...turn.items] }));
+  const placed: Turn[] = [];
+  let next = 0;
+  for (const item of turns.flatMap(turn => turn.items)) {
+    const at = Date.parse(item.timestamp);
+    while (next < messages.length && Date.parse(messages[next].timestamp) <= at) {
+      placed.push(messages[next]);
+      next += 1;
+    }
+    if (placed.length === 0) {
+      placed.push({ key: `lead:${item.key}`, text: null, timestamp: item.timestamp, items: [] });
+    }
+    placed[placed.length - 1].items.push(item);
+  }
+  return [...placed, ...messages.slice(next)];
+}
+
+/** A node's slice of the run, `[startedAt, nextNode.startedAt)`: where node-blind entries go. */
+function nodeWindow(nodeRuns: readonly NodeRun[], idx: number): { start: number; end: number } {
+  const next = nodeRuns[idx + 1];
+  return {
+    start: Date.parse(nodeRuns[idx].startedAt),
+    end: next !== undefined ? Date.parse(next.startedAt) : Infinity,
+  };
+}
+
+/** The node whose window holds `at`; none before the first node starts. */
+function nodeAt(nodeRuns: readonly NodeRun[], at: number): NodeRun | undefined {
+  return nodeRuns.find((_, idx) => {
+    const { start, end } = nodeWindow(nodeRuns, idx);
+    return at >= start && at < end;
+  });
 }
 
 /** Consecutive trivial sections, two or more, become one fold. */
@@ -461,17 +571,8 @@ export function buildRunLog(input: RunLogInput): RunLog {
 
   // The selected node's slice `[startedAt, nextNode.startedAt)`, for the entries that
   // carry no node.
-  let window: { start: number; end: number } | null = null;
-  if (input.selectedNodeId !== null) {
-    const idx = nodeRuns.findIndex(r => r.nodeId === input.selectedNodeId);
-    if (idx !== -1) {
-      const next = nodeRuns[idx + 1];
-      window = {
-        start: new Date(nodeRuns[idx].startedAt).getTime(),
-        end: next !== undefined ? new Date(next.startedAt).getTime() : Infinity,
-      };
-    }
-  }
+  const selected = nodeRuns.findIndex(r => r.nodeId === input.selectedNodeId);
+  const window = selected !== -1 ? nodeWindow(nodeRuns, selected) : null;
 
   const visible = all.flatMap((e): LogEntry[] => {
     if ((e.kind === 'system' || e.kind === 'system_row') && !input.showSystem) return [];
