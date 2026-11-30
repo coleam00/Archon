@@ -192,6 +192,8 @@ archon serve --port 4000
 archon serve --download-only
 ```
 
+The server starts [trigger bindings](/guides/workflow-triggers/) for one host: `ARCHON_TRIGGER_HOST` when set, otherwise this machine's host name, the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host and where it came from. Set `ARCHON_TRIGGER_HOST` to pin the host when the host name is not stable, or when several machines share one database.
+
 The server executable is cached at `~/.archon/server/<version>/` and the web UI at `~/.archon/web-dist/<version>/`. Upgrading the CLI downloads matching artifacts on the next `archon serve`. A failed download installs nothing for that asset and exits non-zero with its URL; retry with `archon serve --download-only`. Docker continues to bundle both.
 
 ### `version`
@@ -1859,8 +1861,9 @@ no binding matches, such as an answer choosing an option no binding names, says 
 started. The answer is
 recorded either way. A trigger file that cannot be read refuses the close that would settle the
 set, naming the file. An answer recorded through the server (the Web UI, the API or chat) writes
-the start the same way, but the server prepares only starts on the host its
-`ARCHON_TRIGGER_HOST` names; a start on any other host waits for that host's next drain. See
+the start the same way, but the server prepares only starts on its trigger host:
+`ARCHON_TRIGGER_HOST`, or the machine's host name when that is unset, the same host
+`pack bindings` defaults to. A start on any other host waits for that host's next drain. See
 [who prepares the start](/guides/workflow-triggers/#who-prepares-the-start).
 
 `--json` prints `{ ok: true, ref, action, settled?, nothingStarted?, unchanged?, waiting?, notStarted?, startsUnread? }`:
@@ -3184,7 +3187,7 @@ Chat prints text; `--json` is not supported.
 
 ### `trigger`
 
-Start workflows from deployment bindings and inspect durable resource admission; `archon trigger --help` lists the subcommands. A server with `ARCHON_TRIGGER_HOST` set hosts the same bindings without these commands. See [workflow triggers](/guides/workflow-triggers/) for configuration, capacity, overlap policy and recovery.
+Start workflows from deployment bindings and inspect durable resource admission; `archon trigger --help` lists the subcommands. A running server hosts the same bindings without these commands for its trigger host: `ARCHON_TRIGGER_HOST`, or the machine's host name when that is unset. See [workflow triggers](/guides/workflow-triggers/) for configuration, capacity, overlap policy and recovery.
 
 `trigger fire --input <name>=<value>` sets one event input from the command line; repeat it per input. It speaks the grammar `workflow run --input` does: the split is on the first `=`, and the value is text, so a number or an object still goes in the `--inputs <file>` JSON. Like `--inputs`, it sets the event inputs the binding maps onto its workflow, not the workflow's declared inputs. The two flags combine, but a name given by both is refused, naming the input; so is a malformed assignment, such as one without `=`. Both are refused before anything is recorded. `archon trigger fire --config <file> --input key=issue-946 --input source=github` starts the run a file holding `{"key": "issue-946", "source": "github"}` would.
 
@@ -3325,7 +3328,7 @@ Only `--repo` is required. `--host`, `--run-as`, `--cwd` and `--out` each have a
 
 - `<pack>` is the pack's folder name (`sdlc`), or `<owner>.<name>` for an installed pack. It is discovered from `--cwd` as a run there would find it, so a project's copy of a pack wins over the bundled one. With `--workflow-source`, it is discovered from there instead, including [a pack's own folder](#a-pack-folder-as-the-source). The output names the copy it read and any other copy in reach, as `pack graph` does; `--json` carries them as `loaded` and `otherCopies`.
 - `--repo` is the repository the bindings act on, such as `github.com/acme/widgets`.
-- `--host` is the execution host the starts are assigned to: the server's `ARCHON_TRIGGER_HOST`, or the host you pass to `trigger drain`. The default is `ARCHON_TRIGGER_HOST` when this install sets it (in the environment or `~/.archon/.env`), so the server drains the event bindings' starts, and otherwise this machine's host name. A host ID is a label each binding carries: `trigger fire` drains the host its file names, and a run end drains every host the triggers directory names, so either default matches this machine's starts. Only the server needs a setting, for event bindings: start it with `ARCHON_TRIGGER_HOST` set to the printed host.
+- `--host` is the execution host the starts are assigned to: the server's trigger host, or the host you pass to `trigger drain`. The default is the host the server on this machine drains: `ARCHON_TRIGGER_HOST` when this install sets it (in the environment or `~/.archon/.env`), and otherwise this machine's host name. Both read the same default, so a server started with no setting runs the starts these bindings write. A host ID is a label each binding carries: `trigger fire` drains the host its file names, and a run end drains every host the triggers directory names, so the default also matches this machine's other starts. Pass `--host` or set `ARCHON_TRIGGER_HOST` when the host name is not stable, such as a macOS `.local` name that changes with the network.
 - `--run-as` is the Archon user the runs act as. The default is your user, the one `archon trigger whoami` prints, created on first use. The command does not check that an explicit user exists; `trigger schedule install` and a webhook delivery do.
 - `--cwd` is the checkout the runs launch in. It is written as an absolute path. The default is the root of the git checkout around the current directory when one of its remotes is `--repo`; otherwise the command refuses and asks for `--cwd`.
 - `--config` is the default [run config](#per-run-config-files) of the written bindings' starts, written as `launch.configSource`. It is how model aliases reach a start without the pack naming a model. The file is loaded once before anything is written, so a bad path fails here. A start on an item whose most recent run recorded a config carries that run's config instead, so editing this file does not change items already in flight; `workflow run --item <key> --config <file>` changes an item's config (see [Items](#items)).
