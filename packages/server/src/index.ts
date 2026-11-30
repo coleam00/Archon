@@ -62,6 +62,7 @@ import {
   loadWebhookSourcePlugins,
 } from '@archon/core/workflows/source-plugins';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
+import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
@@ -537,13 +538,17 @@ async function createResourceStarts(): Promise<{
   const workflowHost = createSqlWorkflowHost();
   const webhookSourcesConfigPath = process.env.ARCHON_WEBHOOK_SOURCES;
   const webhookSources = webhookSourcesConfigPath
-    ? await loadWebhookSourcePlugins(webhookSourcesConfigPath, {
-        acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
-        isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
-        hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
-          workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
-        getReceipt: id => workflowHost.deps.store.getStartReceipt(id),
-      })
+    ? await loadWebhookSourcePlugins(
+        webhookSourcesConfigPath,
+        {
+          acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
+          isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
+          hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
+            workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
+          getReceipt: id => workflowHost.deps.store.getStartReceipt(id),
+        },
+        { bundled: bundledSourcePlugins }
+      )
     : undefined;
   // Explicit only: bindings choose their execution host, so the server never guesses one.
   const hostId = process.env.ARCHON_TRIGGER_HOST?.trim();

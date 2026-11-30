@@ -3,6 +3,8 @@
  * route so the route stays a thin mapping onto commands; loaded only by `wake` and by
  * `trigger check`, which reports what nothing watches.
  */
+import { z } from '@hono/zod-openapi';
+import { isObservedOnlyEvent } from '@archon/forge';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type {
   ObservingSource,
@@ -31,7 +33,10 @@ async function loadObservingSources(
   configPath = process.env.ARCHON_WEBHOOK_SOURCES
 ): Promise<WebhookSourcePluginHost | undefined> {
   if (!configPath) return undefined;
-  const { loadWebhookSourcePlugins } = await import('@archon/core/workflows/source-plugins');
+  const [{ loadWebhookSourcePlugins }, { bundledSourcePlugins }] = await Promise.all([
+    import('@archon/core/workflows/source-plugins'),
+    import('@archon/adapters/sources/bundled'),
+  ]);
   const { store } = host.deps;
   return loadWebhookSourcePlugins(
     configPath,
@@ -43,24 +48,64 @@ async function loadObservingSources(
       getReceipt: id => store.getStartReceipt(id),
     },
     // Wake receives no webhooks: a source that does not observe is never loaded here.
-    { observingOnly: true }
+    { observingOnly: true, bundled: bundledSourcePlugins }
   );
 }
 
 /**
- * The sources that observe, as `trigger check` reports them; none when nothing observes.
- * Without ARCHON_WEBHOOK_SOURCES here, the file the installed job's watcher last loaded is
- * read: install passes the installing shell's file to the job with `--sources`.
+ * The sources file `trigger check` reads. Without ARCHON_WEBHOOK_SOURCES here, the file the
+ * installed job's watcher last loaded: install passes the installing shell's file to the job
+ * with `--sources`.
  */
+async function checkedSourcesPath(target?: NativeScheduleTarget): Promise<string | undefined> {
+  const recorded = await readWakeLastPass(wakeLastPassPath(target));
+  return (
+    process.env.ARCHON_WEBHOOK_SOURCES ||
+    (recorded.kind === 'read' ? recorded.pass.sources : undefined)
+  );
+}
+
+/** The sources that observe, as `trigger check` reports them; none when nothing observes. */
 async function observingSources(
   host: WorkflowHost,
-  target: NativeScheduleTarget
+  target?: NativeScheduleTarget
 ): Promise<readonly ObservingSource[]> {
-  const recorded = await readWakeLastPass(wakeLastPassPath(target));
-  const configPath =
-    process.env.ARCHON_WEBHOOK_SOURCES ||
-    (recorded.kind === 'read' ? recorded.pass.sources : undefined);
-  return (await loadObservingSources(host, configPath))?.observing ?? [];
+  return (await loadObservingSources(host, await checkedSourcesPath(target)))?.observing ?? [];
+}
+
+const wakeBindingSchema = z.object({
+  bindingId: z.string(),
+  selector: z.object({ kind: z.string() }),
+  wake: z.object({}).passthrough(),
+});
+const sourceBindingsSchema = z.object({ bindings: z.array(z.unknown()) });
+
+/**
+ * The wake bindings on a source without `observe` whose event no forge sends, such as
+ * settled checks: only observing delivers it, so their waits go overdue. A source's config
+ * is its plugin's, so a binding not in the forge shape is skipped.
+ */
+export async function unobservedWakes(): Promise<
+  { source: string; bindingId: string; reason: string }[]
+> {
+  const configPath = await checkedSourcesPath();
+  if (!configPath) return [];
+  const { readSourceConfig } = await import('@archon/core/workflows/source-config-file');
+  const found: { source: string; bindingId: string; reason: string }[] = [];
+  for (const source of (await readSourceConfig(configPath)).sources) {
+    if (source.observe !== undefined) continue;
+    const config = sourceBindingsSchema.safeParse(source.config);
+    for (const raw of config.success ? config.data.bindings : []) {
+      const binding = wakeBindingSchema.safeParse(raw);
+      if (!binding.success || !isObservedOnlyEvent(binding.data.selector.kind)) continue;
+      found.push({
+        source: source.sourceInstanceId,
+        bindingId: binding.data.bindingId,
+        reason: `no forge sends ${binding.data.selector.kind}: only a source with observe delivers it`,
+      });
+    }
+  }
+  return found;
 }
 
 /**

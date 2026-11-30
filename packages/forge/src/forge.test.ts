@@ -6,6 +6,7 @@ import {
   forgeEventEnvelopeSchema,
   mapForgeInputs,
   matchForgeEvent,
+  settledChecks,
   sourceActorSchema,
 } from './index';
 
@@ -19,6 +20,64 @@ describe('source actor account type', () => {
   });
   test('refuses a value outside the named kinds', () => {
     expect(sourceActorSchema.safeParse({ ...base, type: 'Bot' }).success).toBe(false);
+  });
+});
+
+describe('settled checks', () => {
+  const summary = (
+    state: 'none' | 'pending' | 'green' | 'red' | 'gated' | 'unknown',
+    counts: Partial<Record<'green' | 'red' | 'pending' | 'gated' | 'unknown', number>>
+  ) => {
+    const full = { green: 0, red: 0, pending: 0, gated: 0, unknown: 0, ...counts };
+    const total = Object.values(full).reduce((sum, count) => sum + count, 0);
+    return { state, counts: { total, ...full } };
+  };
+  // Every run finished, and the base requires nothing: a known empty required set.
+  const done = { runsPending: false, required: { summary: summary('none', {}) } };
+  test.each([
+    ['one check still pending', summary('pending', { green: 2, pending: 1 }), done, null],
+    ['a failure while another still runs', summary('red', { red: 1, pending: 1 }), done, null],
+    ['all concluded green', summary('green', { green: 3 }), done, 'green'],
+    ['all concluded with a failure', summary('red', { green: 2, red: 1 }), done, 'red'],
+    [
+      'a check concluded asking for an action',
+      summary('gated', { green: 1, gated: 1 }),
+      done,
+      'gated',
+    ],
+    ['no checks registered yet', summary('none', {}), done, null],
+    [
+      'a plugin that does not say whether runs are pending',
+      summary('green', { green: 1 }),
+      { required: done.required },
+      null,
+    ],
+    [
+      'a plugin that did not establish the required set',
+      summary('green', { green: 1 }),
+      { runsPending: false, required: null },
+      null,
+    ],
+    [
+      'a required check that has not reported',
+      summary('green', { green: 1 }),
+      { runsPending: false, required: { summary: summary('pending', { green: 1, pending: 1 }) } },
+      null,
+    ],
+    [
+      'every required check concluded',
+      summary('green', { green: 2 }),
+      { runsPending: false, required: { summary: summary('green', { green: 1 }) } },
+      'green',
+    ],
+    [
+      'a CI run with no check reported yet',
+      summary('green', { green: 1 }),
+      { runsPending: true, required: done.required },
+      null,
+    ],
+  ] as const)('%s', (_name, checks, runs, expected) => {
+    expect(settledChecks({ summary: checks, ...runs })).toBe(expected);
   });
 });
 

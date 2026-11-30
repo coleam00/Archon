@@ -21,15 +21,17 @@ tier keywords or aliases at launch — the persistent config stays untouched:
 
 ```bash
 # Rebind one or more tiers / @aliases for this run only; repeat per binding
-archon workflow run archon-ship --branch fix/x "..." \
-  --model large=pi/minimax/minimax-m3 \
-  --model small=openai/gpt-5-mini
+archon workflow run <workflow> --branch fix/x "..." \
+  --model large=codex/<model> \
+  --model small=minimax/MiniMax-M3
 ```
 
-Spec format: `<tier|@alias>=<provider>/<model-ref>` where `<model-ref>` is what
-the named provider expects (for Pi backends that is itself a `<vendor>/<model>`
-ref, e.g. `pi/minimax/minimax-m3`). An unknown tier/alias errors with the list
-of defined names.
+Spec format: `<tier|@alias>=<spec>`. An Archon agent prefix (`claude/`, `codex/`,
+`pi/`) selects that agent, so `large=codex/<model>` runs on Codex. Any other
+`<vendor>/<model>` ref selects Pi: `small=minimax/MiniMax-M3` and
+`small=pi/minimax/MiniMax-M3` are the same binding. An unqualified model keeps the
+binding's current provider. An unknown tier/alias errors with the list of defined
+names.
 
 Verify before dispatching real work:
 
@@ -349,5 +351,5 @@ When the user asks about one run's discoveries before a drain has run:
   (background task). Resume skips completed nodes.
 - A "running" row with nothing alive → verify the process is truly gone, then
   `abandon`.
-- Logs live under `~/.archon/workspaces/<project>/logs/`; artifacts under
-  `.../artifacts/runs/<run-id>/`. `archon doctor` checks the installation itself.
+- `archon workflow logs <run-id>` prints the run's transcript and `archon workflow
+  artifacts <run-id>` lists its artifacts. `archon doctor` checks the installation itself.
