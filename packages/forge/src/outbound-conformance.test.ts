@@ -23,7 +23,7 @@ const fixture: ForgeReadConformanceCase = {
   },
 };
 
-function observation(units: CheckObservation[]): ForgeResponse {
+function observation(units: CheckObservation[], revision = 'head'): ForgeResponse {
   return {
     operationId: 'observe',
     ok: true,
@@ -31,7 +31,7 @@ function observation(units: CheckObservation[]): ForgeResponse {
       op: 'checks.state',
       value: {
         ref,
-        revision: 'head',
+        revision,
         units,
         summary: summarizeChecks(units),
         required: null,
@@ -43,6 +43,28 @@ function observation(units: CheckObservation[]): ForgeResponse {
 
 test('read conformance accepts matching unit identity and rerun attempt', async () => {
   expect(await runForgeReadConformance(async () => observation([check]), [fixture])).toEqual([]);
+});
+
+test('read conformance accepts an observation at the revision the request names', async () => {
+  const requested: ForgeReadConformanceCase = {
+    ...fixture,
+    request: { ...fixture.request, revision: 'pinned' },
+    expected: { ...fixture.expected, revision: 'pinned' },
+  };
+  expect(
+    await runForgeReadConformance(async () => observation([check], 'pinned'), [requested])
+  ).toEqual([]);
+});
+
+test('read conformance rejects an observation for another revision than the request names', async () => {
+  const requested: ForgeReadConformanceCase = {
+    ...fixture,
+    request: { ...fixture.request, revision: 'pinned' },
+    expected: { ...fixture.expected, revision: 'pinned' },
+  };
+  expect(
+    await runForgeReadConformance(async () => observation([check], 'head'), [requested])
+  ).toEqual(['build: correlation, target, revision or state differs']);
 });
 
 test('read conformance keeps every unit failure in fixture order', async () => {
