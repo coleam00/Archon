@@ -15,7 +15,8 @@ archon --version      # CLI present?
 archon doctor         # installed providers, default provider, database, adapters
 ```
 
-If `doctor` is green, skip to Config files. Only set up what is actually broken.
+If `doctor` is green, the install works: skip to the skills and the forge plugin if the
+person needs them, else to Config files. Only set up what is actually broken.
 
 The first run in a checkout Archon has not seen registers the project before it
 starts. On an install with many projects that takes a few seconds.
@@ -44,7 +45,7 @@ not before `curl`:
 
 ```bash
 curl -fsSL https://archon.diy/install | INSTALL_DIR="$HOME/.local/bin" bash -s -- --providers claude,codex
-command -v archon || echo "add $HOME/.local/bin to PATH"
+command -v archon        # must print $HOME/.local/bin/archon; if not, put that folder first on PATH
 ```
 
 **2. Homebrew (macOS, Linux).** Homebrew adds no providers; add them after:
