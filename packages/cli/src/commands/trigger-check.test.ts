@@ -23,7 +23,8 @@ import {
 } from '../test-support/workflow-store';
 import { installNativeSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
 import { triggerCommand } from './trigger';
-import { wakeLastPassPath, workflowWakeScheduleConfig, writeWakeLastPass } from './wake-schedule';
+import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
+import { workflowWakeScheduleConfig } from './wake-schedule';
 
 const tempRoots = trackTempRoots();
 const previousHome = process.env.ARCHON_HOME;
@@ -394,11 +395,68 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   });
   expect(failing.error).toBeUndefined();
 
+  // A record that exists but fails validation is a problem, not "no pass recorded".
+  await writeFile(lastPass, JSON.stringify({ ...failed, ok: 'yes' }));
+  const unreadable = await check();
+  expect(unreadable.observing).toEqual({
+    sources: observed,
+    watcher: { installed: true, registered: true },
+    unwatched: false,
+    problem: expect.stringContaining(`its last-pass record ${lastPass} could not be read`),
+  });
+  expect(unreadable.error).toBeUndefined();
+
   // With the sources file only in the job (passed with --sources), check reads the file the
   // job's watcher recorded.
   delete process.env.ARCHON_WEBHOOK_SOURCES;
   await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, sources });
   expect((await check()).observing).toMatchObject({ sources: observed, unwatched: false });
+});
+
+test('warns of a settled-check wake on a source that does not observe, and only there', async () => {
+  const { root, check } = await fixture();
+  const sources = join(root, 'sources.json');
+  const observing = join(root, 'observing.mjs');
+  await writeFile(
+    observing,
+    'export default () => ({ receive: async () => ({}), observe: async () => ({}) });\n'
+  );
+  const wake = (bindingId: string, kind: string) => ({
+    bindingId,
+    selector: { kind, actions: [kind === 'checks.settled' ? 'settled' : 'changed'] },
+    wake: { workflow: 'host', wait: 'checks', about: { field: `${kind.split('.')[0]}.revision` } },
+  });
+  await writeFile(
+    sources,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          sourceInstanceId: 'github',
+          module: join(root, 'not-loaded.mjs'),
+          config: { bindings: [wake('settled', 'checks.settled'), wake('each', 'check.changed')] },
+        },
+        {
+          sourceInstanceId: 'polling',
+          module: observing,
+          observe: { everySeconds: 60 },
+          config: { bindings: [wake('observed', 'checks.settled')] },
+        },
+      ],
+    })
+  );
+  process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  try {
+    const checked = (await check()) as unknown as { unobservedWakes?: unknown; error: unknown };
+    // Only the settled wake on the source that does not observe; a report, so the check
+    // still passes.
+    expect(checked.unobservedWakes).toEqual([
+      { source: 'github', bindingId: 'settled', reason: expect.stringContaining('observe') },
+    ]);
+    expect(checked.error).toBeUndefined();
+  } finally {
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+  }
 });
 
 describe('schedule finds the binding timer however ARCHON_HOME is spelled', () => {

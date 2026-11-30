@@ -279,13 +279,13 @@ current run at load time.
 
 ```yaml
 - id: review-child
-  workflow: archon-review
+  workflow: my-review
   with:
     scope: "$INPUTS.branch"
   isolation: worktree
 
 - id: review-inline
-  include: archon-review
+  include: my-review
   with:
     scope: "$INPUTS.branch"
 ```
@@ -314,7 +314,7 @@ static block should run inside the parent run:
   bash: printf '["packages/cli","packages/workflows"]'
 
 - id: review-each
-  include: archon-review
+  include: my-review
   depends_on: [list-scopes]
   fan_out:
     items: "$list-scopes.output"
@@ -405,7 +405,7 @@ concurrently.
 - `$nodeId.output` — whole text of an upstream node; unknown/skipped producer → `''`
 - `$nodeId.output.field` — strict JSON access: missing key **fails the consumer**
   (never silent-empty); declared-optional field resolves to `''`
-- `with:` bindings (#2637) — prompt/command files read bound values as
+- `with:` bindings — prompt/command files read bound values as
   `$INPUTS.<name>`; bash/script processes receive `INPUTS_<UPPER_SNAKE>` env vars.
   `{from, if_skipped}` discriminates skipped producers from ran ones; a failed
   producer fails the binding. On a script node, `{outputs: <output_type>}` binds the

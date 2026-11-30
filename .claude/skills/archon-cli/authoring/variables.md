@@ -4,30 +4,18 @@ Variables are placeholders in command files and workflow prompts that get replac
 
 ## Variable Table
 
-| Variable | Scope | Description |
-|----------|-------|-------------|
-| `$ARGUMENTS` | All modes | The user's original message passed to the workflow |
-| `$USER_MESSAGE` | All modes | Same as `$ARGUMENTS` — both resolve to the user's message |
-| `$WORKFLOW_ID` | All modes | Unique workflow run ID (for tracking and logging) |
-| `$ARTIFACTS_DIR` | All modes | Pre-created directory for this workflow run's artifacts. Write outputs here. Scratch work (a throwaway checkout, a dependency install) goes under `$ARTIFACTS_DIR/.archon/scratch/`, which Archon deletes once the run ends and its nodes have stopped (a container run's when its container is removed) |
-| `$BASE_BRANCH` | All modes | The run's resolved or recorded base branch. Throws if referenced but unresolved. See the [Variable Reference](https://archon.diy/reference/variables/#workflow-variables) for resolution and child inheritance rules |
-| `$DOCS_DIR` | All modes | Documentation directory (live runs: config `docs.path`, default `docs/`). Dry runs currently use `docs/` regardless of `docs.path`; executable fixtures resolve it under their scratch checkout. Never throws |
-| `$CONTEXT` | All modes | GitHub issue/PR context (if available from platform). Empty string if unavailable |
-| `$EXTERNAL_CONTEXT` | All modes | Alias for `$CONTEXT` |
-| `$ISSUE_CONTEXT` | All modes | Alias for `$CONTEXT` |
-| `$LOOP_USER_INPUT` | Loop / loop_group prompts | **Deprecated** with interactive loop gates; new loops end a `loop_group` body in a `wait: attention` node and read `$LOOP_PREV.<wait-id>.output.text`. Feedback from `/workflow approve <id> <text>` at an interactive loop gate. Populated ONLY on the first iteration after a resume; empty string everywhere else |
-| `$LOOP_PREV_OUTPUT` | Loop prompts | Previous iteration's cleaned output (completion tags stripped). Empty on iteration 1. Key tool for `fresh_context: true` loops that need to know what the last pass did |
-| `$LOOP_PREV.<nodeId>.output[.field]` | loop_group body prompts and `when:` conditions | Previous iteration's output of a specific body node. Empty on iteration 1. Field access follows the strict contract below (except genuinely-absent prior output → `''`). In a body `when:`, it is a typed condition reference rather than text substitution. For an `include:` body node it reads the node the included workflow returns; an id that is no enclosing body node is refused at load |
-| `$REJECTION_REASON` | Legacy `approval.on_reject` prompts | **Deprecated.** The reason from `/workflow reject <id> <reason>`. Empty string everywhere else. New workflows read an attention wait's `$<wait-id>.output.text` from a node behind `when: "$<wait-id>.output.decision == 'reject'"` |
-| `$nodeId.output` | DAG only | Full text output of a completed upstream node. Unknown/skipped producer → `''` |
-| `$nodeId.output.field` | DAG only | JSON field access — **strict**: an unresolvable field FAILS the consuming node (see below) |
+The full list of variables, with the scope each one works in, is the
+[Variable Reference](https://archon.diy/reference/variables/). Read it before using a
+variable this page does not explain. The rules below are the ones authors get wrong.
+
+Dry runs currently use `docs/` for `$DOCS_DIR` regardless of `docs.path`; executable fixtures resolve it under their scratch checkout.
 
 ## Where Variables Are Substituted
 
 - **Command files** (`.archon/commands/*.md`) — the core set (`$ARGUMENTS`/`$USER_MESSAGE`, `$WORKFLOW_ID`, `$ARTIFACTS_DIR`, `$BASE_BRANCH`, `$DOCS_DIR`, `$CONTEXT` family), plus `$nodeId.output[.field]` when the command runs as a DAG node. A command file referenced by `loop.command` or a `loop_group` body receives the same populated loop variables as an inline loop prompt. Ordinary DAG command nodes receive `''` for loop/rejection variables. `$REJECTION_REASON` is populated only in an `approval.on_reject` prompt
 - **Inline `prompt:` fields** — in DAG prompt nodes, loop prompts, and loop_group body prompts
 - **`bash:` scripts** — SPECIAL: user-controlled variables (`$ARGUMENTS`, `$USER_MESSAGE`, `$LOOP_USER_INPUT`, `$LOOP_PREV_OUTPUT`, `$REJECTION_REASON`, `$CONTEXT`) are **NOT spliced as raw text** into the script (shell-injection guard). A `loop_group` body's `bash:` node is the exception: the loop scope splices the reply (`$LOOP_USER_INPUT`) into its source, shell-quoted, so the reply arrives already quoted. Read the spliced reply as an already-quoted value — assign it and quote the variable (`value=$LOOP_USER_INPUT; printf '%s' "$value"`) — rather than as `"$LOOP_USER_INPUT"`. In `bash:`, they arrive as **environment variables** instead: `ARGUMENTS`, `USER_MESSAGE`, `LOOP_USER_INPUT`, `LOOP_PREV_OUTPUT`, `REJECTION_REASON`, `CONTEXT` (+ `EXTERNAL_CONTEXT`/`ISSUE_CONTEXT`), plus `ARTIFACTS_DIR`, `LOG_DIR`, `BASE_BRANCH` — read an environment-delivered value with `"$ARGUMENTS"` as normal shell env access. `$nodeId.output` refs ARE substituted: small string values are single-quoted inline; values exceeding 32,768 UTF-16 code units (JavaScript `string.length`) spill to a file and substitute as unquoted `$(cat '<path>')`, which drops trailing newlines; the command substitution splits words and expands globs when used as a bare argument. Assign first (`value=$nodeId.output`), then quote the shell variable (`printf '%s' "$value"`) to handle both forms. See [Shell quoting guidance](https://archon.diy/reference/variables/#shell-quoting-in-bash-vs-script).
-- **`script:` bodies** — like `bash:`, user-controlled variables (`$ARGUMENTS`, `$USER_MESSAGE`, `$LOOP_USER_INPUT`, `$LOOP_PREV_OUTPUT`, `$REJECTION_REASON`, `$CONTEXT`) are **NOT spliced as raw text** into the source (injection guard, #2115). They arrive as **environment variables** — `ARGUMENTS`, `USER_MESSAGE`, `LOOP_USER_INPUT`, `LOOP_PREV_OUTPUT`, `REJECTION_REASON`, `CONTEXT` (+ `EXTERNAL_CONTEXT`/`ISSUE_CONTEXT`), plus `ARTIFACTS_DIR`, `LOG_DIR`, `BASE_BRANCH` and managed per-project env — read via `process.env.ARGUMENTS` (bun) / `os.environ['ARGUMENTS']` (uv/python) — env vars are the general injection-safe channel for untrusted values. A literal `$ARGUMENTS`/`$USER_MESSAGE`/`$CONTEXT` left in the source is not substituted: the text stays in the source. `$nodeId.output` values are still substituted **raw** (not shell-quoted). Direct assignment (`const data = $nodeId.output;`) is safe **only with `runtime: bun` when the producer uses `output_format`**. JSON booleans and nulls are not Python literals, so a `runtime: uv` script should bind the value with `with: { data: "$nodeId.output" }` and parse `os.environ['INPUTS_DATA']` with `json.loads`. For arbitrary-text producers (bash/script stdout or prose), use the same environment binding instead of embedding the raw value in source, then parse defensively only if the text is expected to contain JSON. **Avoid wrapping `$nodeId.output` in a `String.raw` template literal** — it silently breaks when the output contains a backtick (common in AI-generated markdown and `output_format` payloads)
+- **`script:` bodies** — like `bash:`, user-controlled variables (`$ARGUMENTS`, `$USER_MESSAGE`, `$LOOP_USER_INPUT`, `$LOOP_PREV_OUTPUT`, `$REJECTION_REASON`, `$CONTEXT`) are **NOT spliced as raw text** into the source (injection guard). They arrive as **environment variables** — `ARGUMENTS`, `USER_MESSAGE`, `LOOP_USER_INPUT`, `LOOP_PREV_OUTPUT`, `REJECTION_REASON`, `CONTEXT` (+ `EXTERNAL_CONTEXT`/`ISSUE_CONTEXT`), plus `ARTIFACTS_DIR`, `LOG_DIR`, `BASE_BRANCH` and managed per-project env — read via `process.env.ARGUMENTS` (bun) / `os.environ['ARGUMENTS']` (uv/python) — env vars are the general injection-safe channel for untrusted values. A literal `$ARGUMENTS`/`$USER_MESSAGE`/`$CONTEXT` left in the source is not substituted: the text stays in the source. `$nodeId.output` values are still substituted **raw** (not shell-quoted). Direct assignment (`const data = $nodeId.output;`) is safe **only with `runtime: bun` when the producer uses `output_format`**. JSON booleans and nulls are not Python literals, so a `runtime: uv` script should bind the value with `with: { data: "$nodeId.output" }` and parse `os.environ['INPUTS_DATA']` with `json.loads`. For arbitrary-text producers (bash/script stdout or prose), use the same environment binding instead of embedding the raw value in source, then parse defensively only if the text is expected to contain JSON. **Avoid wrapping `$nodeId.output` in a `String.raw` template literal** — it silently breaks when the output contains a backtick (common in AI-generated markdown and `output_format` payloads)
 
 ## Substitution Order
 
@@ -43,7 +31,7 @@ If `$CONTEXT` / `$EXTERNAL_CONTEXT` / `$ISSUE_CONTEXT` is NOT present anywhere i
 
 ## NOT Supported: `$1` … `$9` Positional Arguments
 
-Despite older docs suggesting otherwise, positional `$1`…`$9` are **not substituted** by the workflow engine — command files and prompts receive the whole message only, via `$ARGUMENTS`/`$USER_MESSAGE`. (A legacy positional-substitution helper exists in the codebase but is not wired into the execution path.) Parse arguments inside the prompt or with a `bash:`/`script:` node instead.
+Positional `$1`…`$9` are **not substituted** by the workflow engine — command files and prompts receive the whole message only, via `$ARGUMENTS`/`$USER_MESSAGE`. Parse arguments inside the prompt or with a `bash:`/`script:` node instead.
 
 ## Node Output Details (DAG Only)
 
@@ -86,6 +74,5 @@ read its contents into a prompt, or provide an in-workflow resolver. For prompt
 handoffs inside the producing run, keep using `$ARTIFACTS_DIR/<path>`.
 
 The reader owns authorization, run reachability, and realpath containment at
-read time. Producer validation is not a read-side symlink guarantee; the artifact
-API's outstanding realpath check is tracked in #3160. Full semantics live in
-the repository's `reference/variables.md` → Artifact pointers in a result.
+read time. Producer validation is not a read-side symlink guarantee. Full semantics
+are in [Artifact pointers in a result](https://archon.diy/reference/variables/#artifact-pointers-in-a-result).

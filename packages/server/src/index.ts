@@ -62,6 +62,7 @@ import {
   loadWebhookSourcePlugins,
 } from '@archon/core/workflows/source-plugins';
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
+import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
@@ -237,7 +238,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());
   const resourceStarts = await createResourceStarts();
-  registerServerRoutes(app, {
+  const api = registerServerRoutes(app, {
     webAdapter: web.adapter,
     lockManager,
     activePlatforms: registry.activePlatforms,
@@ -299,6 +300,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info({ activePlatforms: registry.activePlatforms, port }, 'server_ready');
 
   // Non-blocking: warn at startup if gh CLI auth is unavailable
+  // Non-blocking: discover each project's workflows once, so the first board is not the one
+  // that pays for it. It never throws.
+  void api.warmPackDiscovery();
+
   checkGhAuth().catch((err: unknown) => {
     getLog().debug({ err }, 'gh_auth.check_unexpected_error');
   });
@@ -533,13 +538,17 @@ async function createResourceStarts(): Promise<{
   const workflowHost = createSqlWorkflowHost();
   const webhookSourcesConfigPath = process.env.ARCHON_WEBHOOK_SOURCES;
   const webhookSources = webhookSourcesConfigPath
-    ? await loadWebhookSourcePlugins(webhookSourcesConfigPath, {
-        acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
-        isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
-        hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
-          workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
-        getReceipt: id => workflowHost.deps.store.getStartReceipt(id),
-      })
+    ? await loadWebhookSourcePlugins(
+        webhookSourcesConfigPath,
+        {
+          acceptReceipt: input => workflowHost.deps.store.acceptStartReceipt(input),
+          isKnownUser: async id => (await workflowHost.records.users.getUserById(id)) !== null,
+          hasDeliveryReceipt: (sourceInstanceId, deliveryId) =>
+            workflowHost.deps.store.hasStartReceiptForDelivery(sourceInstanceId, deliveryId),
+          getReceipt: id => workflowHost.deps.store.getStartReceipt(id),
+        },
+        { bundled: bundledSourcePlugins }
+      )
     : undefined;
   // Explicit only: bindings choose their execution host, so the server never guesses one.
   const hostId = process.env.ARCHON_TRIGGER_HOST?.trim();
