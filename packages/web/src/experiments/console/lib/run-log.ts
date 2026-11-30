@@ -5,9 +5,9 @@
  * Order inside a node comes from the node's provider events, one `(attemptId, seq)`
  * sequence per step. Workflow events and unmarked conversation messages carry no node, so
  * they stay cards between the sections, placed by time; only a run recorded before the
- * engine marked its relays places its agent messages among a node's calls by time (see
- * `sectionsAndMessages`). Node status comes only from the engine's node states, through
- * `foldNodeRuns`.
+ * engine marked its relays shows its agent messages in a node's section, side by side with
+ * its calls (see `sectionsAndMessages`). Node status comes only from the engine's node
+ * states, through `foldNodeRuns`.
  */
 import type { InlineToolCall, Message } from '../primitives/message';
 import { isSystemCategory } from '../primitives/message';
@@ -395,9 +395,9 @@ function runEventEntries(events: RunEvent[]): LogEntry[] {
  * be an unmarked relay draws its events too, as a run with no conversation does: there is
  * no copy to draw twice. Otherwise the run is an older engine's, which relayed its text
  * unmarked: its turns draw no text from events, since drawing both would show its text
- * twice. Each of its agent messages instead becomes a turn of the one node whose own span
- * holds it, placed among that node's calls by time, so a message still comes before the
- * calls that followed it. A message no single node's span holds stays a card.
+ * twice. Its agent messages and calls show side by side in recorded order, with no call
+ * nested under a message: a message's time is when it was stored, after the calls it made
+ * finished, so time cannot tell which message a call served.
  */
 function sectionsAndMessages(
   input: RunLogInput,
@@ -410,7 +410,7 @@ function sectionsAndMessages(
   const turnsOf = (step: string, finished: boolean): Turn[] => {
     const turns = nodeTurns(step, input.providerEvents.get(step) ?? [], finished);
     const said = messageTurns.get(step) ?? [];
-    return providerText ? [...said, ...turns] : byTime(turns, said);
+    return providerText ? [...said, ...turns] : sideBySide(turns, said);
   };
   const sections = nodeRuns.map(node =>
     section(
@@ -436,7 +436,7 @@ function sectionsAndMessages(
  * Each conversation message, as a turn of the step it belongs to or as an entry of its own.
  * In a run that draws provider text, a marked relay belongs to its step, and is left out
  * when that step recorded text of its own. In an older run, an agent message belongs to
- * the one node whose own span holds it.
+ * the node whose window holds it (`nodeAt`).
  */
 function placeMessages(
   input: RunLogInput,
@@ -504,28 +504,32 @@ function messageEntry(m: Message, showInline: boolean): LogEntry[] {
 }
 
 /**
- * An older run's turns: its node's calls in their recorded order, each under the latest
- * message recorded at or before it. Calls before the first message open a turn with no
- * text; messages after the last call end the section.
+ * An older run's section: its calls and its messages side by side in recorded order, as the
+ * log showed them before the engine marked its relays. A message is its own turn with no
+ * calls under it; the calls between two messages share one turn with no text. A message
+ * stamped at the same instant as a call follows it, since it was stored after its calls.
  */
-function byTime(turns: readonly Turn[], said: readonly Turn[]): Turn[] {
-  const messages = [...said]
-    .sort((a, b) => timeOf(a.timestamp) - timeOf(b.timestamp))
-    .map(turn => ({ ...turn, items: [...turn.items] }));
-  const placed: Turn[] = [];
+function sideBySide(turns: readonly Turn[], said: readonly Turn[]): Turn[] {
+  const messages = [...said].sort((a, b) => timeOf(a.timestamp) - timeOf(b.timestamp));
+  const shown: Turn[] = [];
   let next = 0;
   for (const item of turns.flatMap(turn => turn.items)) {
     const at = timeOf(item.timestamp);
-    while (next < messages.length && timeOf(messages[next].timestamp) <= at) {
-      placed.push(messages[next]);
+    while (next < messages.length && timeOf(messages[next].timestamp) < at) {
+      shown.push(messages[next]);
       next += 1;
     }
-    if (placed.length === 0) {
-      placed.push({ key: `lead:${item.key}`, text: null, timestamp: item.timestamp, items: [] });
-    }
-    placed[placed.length - 1].items.push(item);
+    const last = shown.at(-1);
+    if (last !== undefined && last.text === null) last.items.push(item);
+    else
+      shown.push({
+        key: `calls:${item.key}`,
+        text: null,
+        timestamp: item.timestamp,
+        items: [item],
+      });
   }
-  return [...placed, ...messages.slice(next)];
+  return [...shown, ...messages.slice(next)];
 }
 
 /** A node's slice of the run, `[startedAt, nextNode.startedAt)`: what the node filter shows. */
@@ -538,16 +542,18 @@ function nodeWindow(nodeRuns: readonly NodeRun[], idx: number): { start: number;
 }
 
 /**
- * The one node whose own span, `[startedAt, endedAt]`, holds `at`. None when no span does,
- * or when the spans of parallel nodes both do: time cannot tell which of them spoke.
+ * The node whose window holds `at`: the last node that ran and started before it. A message
+ * stamped at the instant one node ended and the next started (stored times have whole
+ * seconds) is the ended node's closing message, not the next node's first; a skipped node
+ * said nothing, so a message after it stays with the node before.
  */
 function nodeAt(nodeRuns: readonly NodeRun[], at: number): NodeRun | undefined {
-  const holders = nodeRuns.filter(
-    node =>
-      at >= timeOf(node.startedAt) &&
-      at <= (node.endedAt === null ? Infinity : timeOf(node.endedAt))
-  );
-  return holders.length === 1 ? holders[0] : undefined;
+  let owner: NodeRun | undefined;
+  for (const node of nodeRuns) {
+    if (timeOf(node.startedAt) >= at) break;
+    if (node.status !== 'skipped') owner = node;
+  }
+  return owner;
 }
 
 /** Consecutive trivial sections, two or more, become one fold. */
