@@ -12,10 +12,8 @@ archon workflow list <name> --full   # exact description for one candidate
 archon plugin add owner/repo     # install a workflow pack published on GitHub
 ```
 
-The live list is authoritative. Bundled workflows ship under the `archon-` prefix
-(e.g. `archon-ship`, `archon-review`, `archon-deliver`, `archon-investigate`,
-`archon-triage`); user-authored workflows may
-claim any name and override a bundled one in that repo.
+The live list is authoritative. Bundled workflows ship under the `archon-` prefix;
+user-authored workflows may claim any name and override a bundled one in that repo.
 
 In JSON output, `descriptionTruncated: true` means `description` is a discovery preview,
 not the complete routing contract. Human output marks the same state with `[truncated]`.
@@ -119,12 +117,10 @@ Rules:
    engineer: what outcome is wanted, where the context lives (issue number, plan
    path), and any constraint the user actually stated. See
    `../authoring/prompting-mistakes.md` before writing it.
-5. **Interactive workflows need a human at their gates.** Launch them in the
-   foreground. When they pause, read the rendered gate message and declared
-   decisions from `archon workflow get <run-id> --json` under
-   `metadata.approval`; assistant JSONL rows are AI transcripts, not the gate
-   contract. Resolve the gate per `managing-runs.md`. Continuation
-   actions on the paused run may use `--detach`.
+5. **A run that pauses is read, then answered.** Launch it detached like any other.
+   When it pauses, `archon workflow attention <run-id>` shows the item: its question,
+   options and recommendation. Transcript rows are AI output, not the question.
+   Answer per `managing-runs.md`, with `--detach`.
 
 ## Inputs
 
@@ -188,7 +184,7 @@ files nothing; `archon-discoveries` decides and files them (see `queues.md`).
 
 ```bash
 archon workflow runs --open                                 # find the prior run id
-archon workflow run docs --adopt <run-id> "Now also update the docs"  # new run on the adopted worktree/branch
+archon workflow run <workflow> --adopt <run-id> "Now also update the docs"  # new run on the adopted worktree/branch
 archon complete fix/issue-42                                # remove worktree + local branch; keeps the remote branch
 archon isolation cleanup                                    # prune stale environments (7d)
 archon isolation cleanup --merged                           # prune merged ones now
