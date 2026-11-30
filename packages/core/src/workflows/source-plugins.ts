@@ -7,17 +7,15 @@
  * Loaded by the server and by `archon workflow wake`, which is why it lives here and not in
  * the server.
  */
-import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { z } from '@hono/zod-openapi';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
-import { jsonValueSchema } from '@archon/workflows/output-ref';
 import { configProblems, declaredReads } from './declared-reads';
+import { readSourceConfig, type SourceEntry } from './source-config-file';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
 import { labelSeenMarker, seenMarkerAcceptance, seenMarkerId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
@@ -37,28 +35,6 @@ import {
   sourceObservationSchema,
   webhookSourceResultSchema,
 } from '@archon/workflows/webhook-source-plugin';
-
-const sourceInstanceIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
-
-const sourceConfigSchema = z
-  .object({
-    version: z.literal(1),
-    sources: z.array(
-      z
-        .object({
-          sourceInstanceId: sourceInstanceIdSchema,
-          module: z.string().min(1),
-          config: jsonValueSchema,
-          /** Observe the open item waits this often, for an install that receives no webhooks. */
-          observe: z
-            .object({ everySeconds: z.number().int().min(15) })
-            .strict()
-            .optional(),
-        })
-        .strict()
-    ),
-  })
-  .strict();
 
 export type WebhookSourceOutcome = 'accepted' | 'malformed' | 'unauthenticated' | 'conflict';
 
@@ -119,21 +95,6 @@ function isWebhookSourcePlugin(value: unknown): value is WebhookSourcePlugin {
     'receive' in value &&
     typeof value.receive === 'function'
   );
-}
-
-type SourceEntry = z.infer<typeof sourceConfigSchema>['sources'][number];
-
-async function readSourceConfig(configPath: string): Promise<z.infer<typeof sourceConfigSchema>> {
-  try {
-    return sourceConfigSchema.parse(JSON.parse(await readFile(configPath, 'utf8')));
-  } catch (error) {
-    log.error({ err: error as Error, stage: 'config' }, 'webhook_source_load_failed');
-    // The JSON output of a CLI host shows only this message, so it names what to fix.
-    throw new Error(
-      `Webhook source configuration ${configPath} is invalid: ${configProblems(error)}`,
-      { cause: error }
-    );
-  }
 }
 
 /** One configured source's plugin: its module imported and its factory run. */
@@ -483,7 +444,9 @@ export function createItemWaitObserver(input: {
   >();
   // Each unserved wait is logged once per process, not on every pass.
   const warned = new Set<string>();
+  // Overdue waits reported as no longer polled, and those whose last read is done.
   const seenOverdue = new Set<string>();
+  const lastRead = new Set<string>();
   const backoff = new Map<string, { failures: number; retryAt: number }>();
   let running = false;
 
@@ -747,14 +710,23 @@ export function createItemWaitObserver(input: {
     now: Date
   ): Promise<ObservedSourceReport | undefined> => {
     const due = freshOverdue(source.sourceInstanceId, source.wakes, overdue, seenOverdue);
-    for (const { wait, deadlineAt } of due)
+    // A wait found overdue gets one last read, for what happened between the previous pass
+    // and its deadline, such as the last check finishing. It is reported as no longer polled
+    // on the pass after that read, so a wait the read met is closed and not reported. A read
+    // that failed temporarily is not done: the next pass the backoff allows reads it again.
+    const stopped = due.filter(({ key }) => lastRead.has(key));
+    const last = due.filter(({ key }) => !lastRead.has(key));
+    for (const { wait, deadlineAt, key } of stopped) {
+      seenOverdue.add(key);
       log.warn({ ...wait, deadlineAt }, 'source_observe_overdue');
-    const fresh = due.map(({ wait, deadlineAt }) => ({
+    }
+    const fresh = stopped.map(({ wait, deadlineAt }) => ({
       wait,
       reason: `deadline passed at ${deadlineAt}; polling stopped`,
     }));
+    const read = [...waits, ...last.map(({ wait }) => ({ ...wait, pastDeadline: true as const }))];
     const idle =
-      waits.length === 0 && source.labels.length === 0 && source.openedIssues.length === 0;
+      read.length === 0 && source.labels.length === 0 && source.openedIssues.length === 0;
     if (idle && source.unservedBindings.length === 0 && fresh.length === 0) return undefined;
     lastObserved.set(source.sourceInstanceId, now.getTime());
     if (idle) {
@@ -763,7 +735,8 @@ export function createItemWaitObserver(input: {
       if (fresh.length > 0) report.unserved = fresh;
       return report;
     }
-    const observed = await observeSource(source, waits);
+    const observed = await observeSource(source, read);
+    if (!observed.temporary) for (const { key } of last) lastRead.add(key);
     settleBackoff(source, now, observed.temporary);
     const report = observed.report;
     if (fresh.length > 0) report.unserved = [...report.unserved, ...fresh];

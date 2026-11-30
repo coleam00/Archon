@@ -57,11 +57,12 @@ function failure(operationId: string, error: ForgeError): ForgeResponse {
 function checkRunObservation(run: z.infer<typeof checkRunSchema>): CheckObservation {
   const nativeResult = run.conclusion ?? null;
   const normalizedResult = checkResult(nativeResult);
-  if (['queued', 'waiting', 'pending', 'in_progress'].includes(run.status)) {
+  const phase = checkPhase(run.status);
+  if (phase === 'pending' || phase === 'running') {
     return {
       unit: { kind: 'check', id: String(run.id), name: run.name },
       nativeState: run.status,
-      phase: checkPhase(run.status),
+      phase,
       nativeResult,
       result: normalizedResult,
       state: 'pending',
@@ -144,6 +145,7 @@ async function readCommitChecks(
   units: CheckObservation[];
   summary: ReturnType<typeof summarizeChecks>;
   approvalPending: boolean;
+  runsPending: boolean;
 }> {
   const { root, path } = location(repo);
   const ref = encodeURIComponent(revision);
@@ -193,6 +195,14 @@ async function readCommitChecks(
     approvalPending:
       workflows.some(run => run.head_sha === revision && run.conclusion === 'action_required') ||
       units.some(unit => unit.result === 'action_required'),
+    // A queued run may have no check run yet, and a run waiting for approval has not run its
+    // jobs, so the units alone can read as finished. Check suites of other apps are not read:
+    // GitHub leaves a suite queued forever for an installed app that reports no check.
+    runsPending: workflows.some(
+      run =>
+        run.head_sha === revision &&
+        (run.status !== 'completed' || run.conclusion === 'action_required')
+    ),
   };
 }
 

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { StoredItemWait } from '@archon/workflows/schemas/item-wait';
+import type { ObservedItemWait } from '@archon/workflows/webhook-source-plugin';
 import {
   createItemWaitObserver,
   type ItemWaitObserverStore,
@@ -830,114 +831,61 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
   };
 }
 
-test('before-deadline waits are read normally, after-deadline waits are not read', async () => {
-  const configPath = await observingFixture({ acceptances: [acceptance()] });
-  const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
+async function overdueObserver(waits: Partial<StoredItemWait>[]) {
+  const configPath = await observingFixture({ acceptances: [] });
   const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt,
+    acceptReceipt: mock(async () => ({ receiptId: 'unused', replay: false })),
     isKnownUser: async () => true,
     hasDeliveryReceipt: async () => false,
     getReceipt: async () => null,
   });
   const forge = forgeReader();
-
-  // Test at exactly the deadline: should be overdue
-  const deadlineTime = new Date('2026-01-01T01:00:00.000Z');
+  const observed: ObservedItemWait[][] = [];
   const observer = createItemWaitObserver({
-    sources,
-    store: waitStore([{ deadlineAt: '2026-01-01T01:00:00.000Z' }]),
+    sources: {
+      ...sources,
+      observe: (sourceInstanceId, passed, reader) => {
+        observed.push([...passed]);
+        return sources.observe(sourceInstanceId, passed, reader);
+      },
+    },
+    store: waitStore(waits),
     forge,
   });
-  const [report] = (await observer?.pass(deadlineTime)) ?? [];
-  expect(report?.waits).toBe(0);
-  expect(report?.reads).toBe(0);
-  expect(forge.reads).toEqual([]);
-  expect(report?.unserved).toHaveLength(1);
-  expect(report?.unserved?.[0]?.reason).toContain('deadline passed at');
+  return { forge, observer, observed };
+}
+
+test('a wait found overdue gets one last read, then is reported as no longer polled', async () => {
+  const { forge, observer, observed } = await overdueObserver([
+    { deadlineAt: '2026-01-01T01:00:00.000Z' },
+  ]);
+  const deadline = Date.parse('2026-01-01T01:00:00.000Z');
+  // At the deadline: the last read, marked so the plugin reads it only for settled checks.
+  const [last] = (await observer?.pass(new Date(deadline))) ?? [];
+  expect(observed[0]?.map(wait => wait.pastDeadline)).toEqual([true]);
+  expect(last?.unserved).toEqual([]);
+  expect(forge.reads).toHaveLength(1);
+  // The next pass reports it, without reading; a wait the last read met would be closed.
+  const [stopped] = (await observer?.pass(new Date(deadline + 60_000))) ?? [];
+  expect(stopped?.reads).toBe(0);
+  expect(stopped?.unserved.map(entry => entry.reason)).toEqual([
+    'deadline passed at 2026-01-01T01:00:00.000Z; polling stopped',
+  ]);
+  expect(await observer?.pass(new Date(deadline + 120_000))).toEqual([]);
+  expect(forge.reads).toHaveLength(1);
 });
 
-test('one overdue report per observer process across repeated passes', async () => {
-  const configPath = await observingFixture({ acceptances: [acceptance()] });
-  const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt,
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
-  const forge = forgeReader();
-
-  const deadlineTime = new Date('2026-01-01T02:00:00.000Z');
-  const observer = createItemWaitObserver({
-    sources,
-    store: waitStore([{ deadlineAt: '2026-01-01T01:00:00.000Z' }]),
-    forge,
-  });
-
-  // First pass: should report overdue
-  const [report1] = (await observer?.pass(deadlineTime)) ?? [];
-  expect(report1?.unserved).toHaveLength(1);
-  expect(report1?.unserved?.[0]?.reason).toContain('deadline passed at');
-
-  // Second pass: same overdue wait should not be reported again (once per process)
-  const again = (await observer?.pass(new Date(deadlineTime.getTime() + 60_000))) ?? [];
-  expect(again).toEqual([]);
-  expect(forge.reads).toEqual([]);
+test('active and overdue waits mixed: the overdue one is passed as a last read', async () => {
+  const { observer, observed } = await overdueObserver([
+    { deadlineAt: '2026-01-01T01:00:00.000Z' },
+    { deadlineAt: '2026-01-01T03:00:00.000Z', about: 'b'.repeat(40) },
+  ]);
+  const [report] = (await observer?.pass(new Date('2026-01-01T02:00:00.000Z'))) ?? [];
+  expect(report?.waits).toBe(2);
+  expect(observed[0]?.map(wait => wait.pastDeadline)).toEqual([undefined, true]);
 });
 
-test('active and overdue waits mixed: only active are read', async () => {
-  const configPath = await observingFixture({ acceptances: [acceptance()] });
-  const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt,
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
-  const forge = forgeReader();
-
-  const now = new Date('2026-01-01T02:00:00.000Z');
-  const observer = createItemWaitObserver({
-    sources,
-    store: waitStore([
-      { deadlineAt: '2026-01-01T01:00:00.000Z' }, // overdue
-      { deadlineAt: '2026-01-01T03:00:00.000Z' }, // active
-    ]),
-    forge,
-  });
-
-  const [report] = (await observer?.pass(now)) ?? [];
-  expect(report?.waits).toBe(1); // only active
-  expect(report?.reads).toBe(1); // only active is read
-  expect(report?.unserved).toHaveLength(1); // overdue is reported
-});
-
-test('only-overdue waits with no labels perform zero plugin calls but report once', async () => {
-  const configPath = await observingFixture({ acceptances: [acceptance()] });
-  const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt,
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
-  const forge = forgeReader();
-
-  const now = new Date('2026-01-01T02:00:00.000Z');
-  const observer = createItemWaitObserver({
-    sources,
-    store: waitStore([{ deadlineAt: '2026-01-01T01:00:00.000Z' }]), // only overdue
-    forge,
-  });
-
-  const [report] = (await observer?.pass(now)) ?? [];
-  expect(report?.waits).toBe(0);
-  expect(report?.reads).toBe(0);
-  expect(report?.unserved).toHaveLength(1);
-  expect(acceptReceipt).not.toHaveBeenCalled();
-});
-
-async function backedOff(kind: string, failOnce = false) {
+async function backedOff(kind: string, failOnce = false, deadlineAt = '2026-12-31T23:59:59.000Z') {
   const configPath = await observingFixture(
     { acceptances: [acceptance()], catchReads: true },
     { everySeconds: 15 }
@@ -970,11 +918,24 @@ async function backedOff(kind: string, failOnce = false) {
   };
   const observer = createItemWaitObserver({
     sources,
-    store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
+    store: waitStore([{ deadlineAt }]),
     forge: throwing,
   });
   return { forge, observer };
 }
+
+test('a last read that fails temporarily is read again once the pause ends', async () => {
+  const { forge, observer } = await backedOff('rate_limited', true, '2026-05-31T23:59:00.000Z');
+  const start = Date.parse('2026-06-01T00:00:00.000Z');
+  await observer?.pass(new Date(start));
+  expect(forge.reads).toHaveLength(1);
+  const [retried] = (await observer?.pass(new Date(start + 60_000))) ?? [];
+  expect(forge.reads).toHaveLength(2);
+  expect(retried?.unserved).toEqual([]);
+  const [stopped] = (await observer?.pass(new Date(start + 75_000))) ?? [];
+  expect(forge.reads).toHaveLength(2);
+  expect(stopped?.unserved[0]?.reason).toContain('polling stopped');
+});
 
 test.each(['rate_limited', 'unavailable'])(
   'a %s read pauses the source, and a later clean pass resumes',
