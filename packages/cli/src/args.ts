@@ -7,7 +7,9 @@ type CliArgOptions = NonNullable<ParseArgsConfig['options']>;
 // so tests can import it without executing cli.ts (whose import runs main).
 export const cliArgOptions: CliArgOptions = {
   [CHAT_PROJECT_ID_ARG]: { type: 'string' },
-  cwd: { type: 'string', default: process.cwd() },
+  // No parser default: main() falls back to the process directory, and `pack bindings`
+  // tells an omitted --cwd from one that names the current directory.
+  cwd: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   branch: { type: 'string', short: 'b' },
   from: { type: 'string' },

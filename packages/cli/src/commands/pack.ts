@@ -5,8 +5,10 @@
  * one repository.
  *
  * The pack declares each binding once (`bindings:` in its `.pack/pack.yaml`); the operator
- * supplies the repository, the host, the run-as user and the checkout, and optionally the
- * default run config of their starts (an item in flight keeps its own) and where the pack's workflows are discovered.
+ * supplies the repository, and optionally the host, the run-as user, the checkout and the
+ * output folder (each has a default on one machine, printed when used), the default run
+ * config of their starts (an item in flight keeps its own) and where the pack's workflows
+ * are discovered.
  *
  * Every file goes to `--out` and nothing registers it: the operator still runs
  * `archon trigger fire` and `archon trigger schedule install` for a timer binding, adds an
@@ -20,6 +22,7 @@
  */
 import { createHash } from 'node:crypto';
 import { access, mkdir, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/source-config';
 import { loadConfig } from '@archon/core/config/config-loader';
@@ -31,6 +34,12 @@ import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '@archon/core/services/codebase-checkout-resolver';
+import {
+  assertCheckoutRemote,
+  ProjectRegistrationError,
+} from '@archon/core/services/registration-remote';
+import { findRepoRoot } from '@archon/git';
+import { getArchonHome } from '@archon/paths';
 import { readPackGraph } from '@archon/core/workflows/pack-graph';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import {
@@ -74,10 +83,16 @@ import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine } from './pack-copies';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
+import { cliRunAsUser } from '../utils/cli-run-as';
+import { createCliWorkflowHost } from '../utils/workflow-host';
 
 export interface PackBindingsOptions {
-  /** The checkout the bindings launch in, and where the pack is discovered from. */
-  cwd: string;
+  /**
+   * `--cwd`: the checkout the bindings launch in, and where the pack is discovered from.
+   * Omitted, `pack graph` reads the current directory and `pack bindings` the checkout
+   * that holds it, when one of its remotes is `--repo`.
+   */
+  cwd?: string;
   repo?: string;
   host?: string;
   runAs?: string;
@@ -95,7 +110,7 @@ export interface PackBindingsOptions {
 }
 
 const USAGE =
-  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> --host <host-id> --run-as <user-id> --out <dir> [--cwd <checkout>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--force]';
+  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--force]';
 
 interface Target {
   packKey: string;
@@ -550,20 +565,92 @@ function nextSteps(generated: readonly Generated[], target: Target): string[] {
   return lines;
 }
 
-function targetFrom(packKey: string, options: PackBindingsOptions): Target {
-  if (!options.repo || !options.host || !options.runAs || !options.out) throw new Error(USAGE);
+/** The flags a run of `pack bindings` left out, each with the value chosen for it. */
+type Defaulted = Partial<Record<'host' | 'runAs' | 'cwd' | 'out', string>>;
+
+/**
+ * The checkout that holds the current directory, when one of its remotes is `repo`. The
+ * bindings launch there, so any other checkout is refused rather than guessed at.
+ */
+async function currentCheckout(repo: Target['repo']): Promise<string> {
+  const here = process.cwd();
+  const named = `${repo.host}/${repo.path}`;
+  const root = await findRepoRoot(here);
+  if (root === null)
+    throw new Error(
+      `Pass --cwd <checkout of ${named}>: ${here} is not in a git checkout, so the checkout the bindings launch in cannot be chosen for you.`
+    );
+  try {
+    await assertCheckoutRemote(root, `https://${named}`);
+  } catch (error) {
+    if (!(error instanceof ProjectRegistrationError)) throw error;
+    throw new Error(
+      `Pass --cwd <checkout of ${named}>: no remote of ${root} points at ${named}, so the checkout the bindings launch in cannot be chosen for you.`,
+      { cause: error }
+    );
+  }
+  // Git prints forward slashes on Windows; a launch cwd is written as a native path.
+  return resolve(root);
+}
+
+/**
+ * The target from the flags, with every omitted one defaulted for this machine: the host
+ * name, the user `trigger whoami` reports, the checkout of `--repo` around the current
+ * directory, and a folder under the Archon home, never in the repository, because the
+ * files name this machine's paths and user. An explicit flag always wins.
+ */
+async function targetFrom(
+  packKey: string,
+  options: PackBindingsOptions
+): Promise<{ target: Target; defaulted: Defaulted }> {
+  if (!options.repo) throw new Error(USAGE);
+  const repo = parseRepo(options.repo);
+  const defaulted: Defaulted = {};
   const absolute = (path: string | undefined): string | undefined =>
     path === undefined ? undefined : resolve(path);
+
+  let hostId = options.host;
+  if (hostId === undefined) {
+    hostId = defaulted.host = hostname().trim();
+    if (!hostId) throw new Error("Pass --host <host-id>: this machine's host name is empty.");
+  }
+  let cwd = absolute(options.cwd);
+  if (cwd === undefined) cwd = defaulted.cwd = await currentCheckout(repo);
+  let outDir = absolute(options.out);
+  if (outDir === undefined)
+    outDir = defaulted.out = join(getArchonHome(), 'bindings', ...repo.path.split('/'));
+  let runAsUserId = options.runAs;
+  if (runAsUserId === undefined) {
+    const host = await createCliWorkflowHost();
+    runAsUserId = defaulted.runAs = (await cliRunAsUser(host.records.users)).runAsUserId;
+  }
   return {
-    packKey,
-    repo: parseRepo(options.repo),
-    hostId: options.host,
-    runAsUserId: options.runAs,
-    cwd: resolve(options.cwd),
-    outDir: resolve(options.out),
-    configSource: absolute(options.config),
-    discoveryCwd: absolute(options.workflowSource),
+    target: {
+      packKey,
+      repo,
+      hostId,
+      runAsUserId,
+      cwd,
+      outDir,
+      configSource: absolute(options.config),
+      discoveryCwd: absolute(options.workflowSource),
+    },
+    defaulted,
   };
+}
+
+/** One line per defaulted flag, with where its value came from. */
+function defaultedLines(defaulted: Defaulted): string[] {
+  const lines: string[] = [];
+  if (defaulted.host !== undefined)
+    lines.push(`--host defaulted to ${defaulted.host} (this machine's host name).`);
+  if (defaulted.runAs !== undefined)
+    lines.push(`--run-as defaulted to ${defaulted.runAs} (your user, as trigger whoami reports).`);
+  if (defaulted.cwd !== undefined)
+    lines.push(`--cwd defaulted to ${defaulted.cwd} (the checkout of --repo you are in).`);
+  if (defaulted.out !== undefined)
+    lines.push(`--out defaulted to ${defaulted.out} (under the Archon home).`);
+  return lines;
 }
 
 /**
@@ -702,7 +789,7 @@ async function generateChecked(
 }
 
 async function packBindings(packKey: string, options: PackBindingsOptions): Promise<void> {
-  const target = targetFrom(packKey, options);
+  const { target, defaulted } = await targetFrom(packKey, options);
   const { repo } = target;
   // A bad run config path fails here, not at the first start that loads it.
   if (target.configSource !== undefined) await loadWorkflowRunConfigFile(target.configSource);
@@ -726,6 +813,7 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
     await writeJsonLine({
       pack: packKey,
       ...pack.copies,
+      defaulted,
       written: generated.map(({ id, kind, path, outcome, option }) => ({
         id,
         kind,
@@ -744,6 +832,7 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
         target.discoveryCwd ?? target.cwd,
         target.discoveryCwd !== undefined
       ),
+      ...defaultedLines(defaulted),
       `Wrote ${generated.length} binding file${generated.length === 1 ? '' : 's'} for ${repo.host}/${repo.path} to ${target.outDir}. Nothing is registered or scheduled yet.`,
       ...nextSteps(generated, target),
     ].join('\n')
@@ -785,7 +874,7 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
 }
 
 async function packGraph(packKey: string, options: PackBindingsOptions): Promise<void> {
-  const cwd = resolve(options.cwd);
+  const cwd = resolve(options.cwd ?? process.cwd());
   const workflowSource =
     options.workflowSource === undefined ? undefined : resolve(options.workflowSource);
   const graph = await readPackGraph(
