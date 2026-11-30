@@ -16,7 +16,8 @@
 #   INSTALL_DIR      - Installation directory, used exactly as given. Without it the
 #                      installer uses /usr/local/bin when it can write there without
 #                      sudo, else ~/.local/bin or ~/bin when that folder is on PATH,
-#                      else /usr/local/bin with sudo.
+#                      else /usr/local/bin with sudo. An archon already in
+#                      /usr/local/bin is upgraded there.
 #   SKIP_CHECKSUM    - Set to "true" to skip checksum verification (not recommended)
 #   ARCHON_PROVIDERS - Same as --providers; the flag wins
 #
@@ -268,7 +269,9 @@ on_path() {
 choose_install_dir() {
   if [ -z "$INSTALL_DIR" ]; then
     INSTALL_DIR="$DEFAULT_INSTALL_DIR"
-    if ! writable_without_sudo "$INSTALL_DIR"; then
+    # An archon already there is upgraded in place: a second copy elsewhere could
+    # lose to the old one on PATH, and the upgrade would silently not take effect.
+    if ! writable_without_sudo "$INSTALL_DIR" && [ ! -e "$INSTALL_DIR/$BINARY_NAME" ]; then
       local dir
       for dir in "${HOME:-}/.local/bin" "${HOME:-}/bin"; do
         if on_path "$dir" && writable_without_sudo "$dir"; then

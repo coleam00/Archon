@@ -362,6 +362,17 @@ assert_equals "-n true" "$(cat "$folder_sudo_calls")" "No terminal tries only no
 [ ! -e "$folder_home/.local/bin/archon" ] || fail "installer used ~/.local/bin although it is not on PATH"
 
 mkdir -p "$folder_home/.local/bin"
+# An existing install in the default folder is upgraded there, not copied to ~/.local/bin.
+chmod 755 "$folder_root/locked"
+mkdir -p "$folder_root/locked/bin"
+printf '%s\n' 'old installation' >"$folder_root/locked/bin/archon"
+chmod 555 "$folder_root/locked/bin" "$folder_root/locked"
+status=0
+output=$(run_default_install "$folder_home/.local/bin") || status=$?
+[ "$status" -ne 0 ] || fail "upgrade of an unwritable default install succeeded without sudo"
+[ ! -e "$folder_home/.local/bin/archon" ] || fail "upgrade wrote a second copy to ~/.local/bin"
+chmod 755 "$folder_root/locked" "$folder_root/locked/bin"
+
 output=$(INSTALL_DIR="$folder_root/explicit" run_default_install "$folder_home/.local/bin") \
   || fail "explicit INSTALL_DIR install failed: $output"
 [ -x "$folder_root/explicit/archon" ] || fail "explicit INSTALL_DIR was not used"
@@ -370,7 +381,6 @@ case "$output" in
   *"$folder_root/explicit is not in your PATH"*) ;;
   *) fail "install into a folder off PATH does not say so" ;;
 esac
-chmod 755 "$folder_root/locked"
 
 # Provider selection. The downloaded "binary" is a shell-script stub that records each
 # invocation, so these cases prove which `archon provider add` the installer runs.

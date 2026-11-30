@@ -26,8 +26,8 @@ curl -fsSL https://archon.diy/install | INSTALL_DIR="$HOME/.local/bin" bash
 ```
 
 The installer puts `archon` in `/usr/local/bin` when you can write there without
-`sudo`. Otherwise it uses `~/.local/bin` or `~/bin` if that folder is on your
-`PATH`. With neither, it asks for `sudo`; with no terminal to ask on, it stops and
+`sudo`, or when an `archon` is already there. Otherwise it uses `~/.local/bin`
+or `~/bin` if that folder is on your `PATH`. With neither, it asks for `sudo`; with no terminal to ask on, it stops and
 prints the `INSTALL_DIR` command and the `PATH` line instead. `INSTALL_DIR` is
 used exactly as given; put it before `bash`, not before `curl`.
 
