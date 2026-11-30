@@ -8,6 +8,7 @@ import {
 } from '@archon/core/workflows/run-ended';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
+import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
@@ -28,7 +29,8 @@ import { writeJsonLine } from '../utils/stdout';
  * `launch.cwd`, a run-ended binding that starts the workflow that ended, and two files that
  * start the same stage. Every other binding, including installed timers' config files
  * wherever they live, is listed under `bindings` (`checkFireBindings`); sources that observe,
- * under `observing` (`observingReport`). `stops` lists the outcomes after which an item would
+ * under `observing` (`observingReport`); wake bindings a source that does not observe never
+ * delivers, under `unobservedWakes`. `stops` lists the outcomes after which an item would
  * stop (`runEndedStops`); like `observing`, it fails nothing.
  */
 export async function checkTriggers(
@@ -41,13 +43,14 @@ export async function checkTriggers(
     throw new FileStoreUnsupportedError(
       `Run-ended and asks-settled triggers (${bindings.map(entry => entry.file).join(', ')})`
     );
-  const deps = {
+  // One read of each base and project for the whole check, not one per binding.
+  const deps = withOneDefinitionsRead({
     ...host.deps,
     // A check changes nothing: a missing global config.yaml stays missing.
     loadConfig: (cwd: string) => loadConfig(cwd, { readOnly: true }),
     projectKeyOf: (cwd: string) => registeredProjectKeyForPath(cwd, host.records.codebases),
     projectOf: (cwd: string) => registeredProjectForPath(cwd, host.records.codebases),
-  };
+  });
   const runEnded = bindings.filter(entry => 'runEnded' in entry);
   const asksSettled = bindings.filter(entry => 'asksSettled' in entry);
   const runEndedProblems = await runEndedTriggerCheck(runEnded, deps);
@@ -63,6 +66,8 @@ export async function checkTriggers(
     problems: problems ?? [],
   });
   const fire = await checkFireBindings(deps, schedules);
+  const observation = await import('./wake-observation');
+  const unobserved = await observation.unobservedWakes();
   const checked = {
     runEnded: runEnded.map((entry, index) => listed(entry, runEndedProblems[index])),
     asksSettled: asksSettled.map((entry, index) => listed(entry, asksSettledProblems[index])),
@@ -78,7 +83,9 @@ export async function checkTriggers(
     stopsExplained:
       'Outcomes of the workflows the bindings above name, started by any of them or ended or asking in an on binding, that do not end the item (returns.ends) and that no run-ended file without problems binds to a step on the item itself (a linked file starts on other items, and a file that starts a workflow declaring observes: true starts no step), of a workflow that is a step of its item (not observes: true). A run on an item that ends in one stops the item, and `archon workflow attention` lists it as stopped; `unless` names the asks or waits the workflow can leave instead, and then it stops only when the run leaves none.',
     stops: await runEndedStops([...bindings, ...fire.readable], deps),
-    observing: await (await import('./wake-observation')).observingReport(host, schedules),
+    observing: await observation.observingReport(host, schedules),
+    // A report, not a problem: a wait whose wake is never delivered goes overdue in attention.
+    ...(unobserved.length > 0 ? { unobservedWakes: unobserved } : {}),
   });
   const broken = [...checked.runEnded, ...checked.asksSettled, ...checked.bindings].filter(
     entry => entry.problems.length > 0

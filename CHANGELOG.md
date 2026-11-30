@@ -7,9 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-11-30
+
+A release install can be set up by a coding agent end to end: the installer needs no `sudo`, `pack bindings` needs only the repository, and label intake needs no source checkout.
+
 ### Added
 
-- The forge can assign one user to an issue and unassign one with `workitem.assignee.add` and `workitem.assignee.remove`, keeping the issue's other assignees. A user GitHub would not assign on that issue is refused with what to check, and a change GitHub answers but leaves undone is refused with what it showed; nothing is written in either case. `actor.self` says which account the forge plugin acts as for a repository, so a caller can assign that account without typing its login. The installed GitHub plugin answers them after `archon plugin update coleam00/Archon/plugins/forge-github` installs a release that includes them.
+- A stage can wait for a pull request's checks to settle and is woken once, when every required and visible check on its head has finished. The new `checks.settled` forge event carries the result (`green`, `red`, `gated` or `unknown`), and Archon observes it on every install by default. When the base branch's required checks cannot be read, the commit does not settle and the wait says why, and ordinary `checks.state` reads keep working. (#6445)
+- A webhook sources entry can name `"module": "archon:github"` or `"module": "archon:standard-webhooks"`. The binary carries both plugins, so label intake works on a release or Homebrew install without cloning Archon or installing Bun, and the plugin always matches the Archon that loads it. A `module` given as an absolute path loads as before. (#6507)
+
+### Changed
+
+- `archon pack bindings <pack> --repo <repo>` fills in the rest and prints each value it chose: `--host` from `ARCHON_TRIGGER_HOST` or the machine's host name, `--run-as` from the user `archon trigger whoami` reports, `--cwd` from the checkout you run it in when one of its remotes is the repository, and `--out` as `~/.archon/bindings/<owner>/<name>`. A flag you pass always wins. Run outside such a checkout without `--cwd`, it now refuses instead of using the current folder. (#6509)
+- The `archon-cli` skill's setup guide works from an agent's shell: it asks which providers to install and passes `--providers`, covers the `sudo` case, installing and logging in to the agent CLIs, the default provider, the forge plugin and installing skills for the user with `archon skill add ~`, and drops wrong flags, dead links and engine internals. (#6508)
+
+### Fixed
+
+- The curl installer no longer stops at a `sudo` prompt it cannot answer. When `/usr/local/bin` would need `sudo`, it installs into `~/.local/bin` or `~/bin` when that folder is on the PATH and says so. When neither works it prints both choices before any password prompt, and with no terminal it stops before downloading. An `archon` already in `/usr/local/bin` is upgraded in place, and an explicit `INSTALL_DIR` is used exactly. (#6506)
+
+## [0.17.1] - 2026-11-28
+
+The Console's project map loads, and `archon trigger check` finishes in about a minute, on a project with a pack's bindings installed.
+
+### Fixed
+
+- A check of many bindings reads each base branch and each project once, not once per binding. On Windows, with the software factory pack's 98 bindings, the Console's project map never loaded and `archon trigger check` did not finish within 15 minutes: every binding fetched its base branch and discovered its workflows again. The graph read now answers in about 13 seconds and `trigger check` in about a minute. Nothing is kept between operations, and a start still reads its base as it is when it starts. (#6461)
+
+## [0.17.0] - 2026-11-28
+
+A project running a pack gets a Factory section in the Console, and every word it shows comes from the pack itself.
+
+### Added
+
+- The Console has a Factory section for a project running a staged pack. Overview shows a map grouped by the pack's own stage groups, with the lines that send work back to an earlier group, a summary and a stage modal. How it works renders the pack's document. Board has one column per group, and each card shows its rounds, how many times it was sent back, its pull request and a Needs you button. Needs you lists the open asks, and Full workflow shows the whole stage graph. A pack with no words of its own still gets the Full workflow graph, labelled by id. (#6438)
+- A workflow can carry an optional `display:` block with a label, a short line and a blurb for its stage, and labels for its steps and outcomes. A bad field is dropped with a warning and never refuses the workflow, and an older engine loads a pack that uses it, with warnings. (#6438)
+- A declared option in `returns.options` can carry a `label`, which the Console shows in place of the option's id. (#6438)
+- A pack's manifest can name its document with `document`, with `how-it-works.md` as the fallback. The document's `groups:` front matter gives the Console its stage groups, each with an optional `blurb` and `kind`. (#6438)
+- `archon validate workflows` checks a pack's display words. A group that names a stage the pack lacks, an in-flow stage in no group, an unknown `means`, a `results` pointer the stage's output does not declare and a conflicting `replaces` are errors. A missing label is a warning. (#6438)
+
+### Changed
+
+- A forge subject the Console reads must belong to the requesting project's remote, and the forge caches are keyed by project and bounded in size. (#6438)
+- An item whose held start cannot be placed shows as degraded (`held_start_unplaced`) instead of vanishing from the item read. (#6438)
+- `/api/codebases` reports a codebase it cannot read instead of failing the whole request, and an unreadable wake pass is reported as unreadable. (#6438)
+
+### Fixed
+
+- `archon pack bindings` and `archon validate workflows` refuse a binding to a workflow the pack's manifest does not list, from the pack root, a subdirectory, `--workflow-source`, and a pack nested under `.archon/workflows`. Both give the same message. Before, a binding generated from the pack's own folder could slip through. (#6444)
+
+## [0.16.1] - 2026-11-27
+
+An item or a work order can be given priority, the forge can assign an issue, and stored engine records can gain a field without breaking an older binary.
+
+### Added
+
+- An item or a work order can be given priority. `archon trigger fire --priority` sets it when the start is accepted, and `archon workflow priority --item <key> [--clear]` sets or clears it later. A work order's members inherit it. Queued starts of a priority item are admitted before ordinary ones, and the flag shows on the item read and in `archon workflow attention`. (#6422)
+- The forge can assign one user to an issue and unassign one with `workitem.assignee.add` and `workitem.assignee.remove`, keeping the issue's other assignees. A user GitHub would not assign on that issue is refused with what to check, and a change GitHub answers but leaves undone is refused with what it showed; nothing is written in either case. `actor.self` says which account the forge plugin acts as for a repository, so a caller can assign that account without typing its login. The installed GitHub plugin answers them after `archon plugin update coleam00/Archon/plugins/forge-github` installs a release that includes them. (#6420)
+
+### Changed
+
+- Engine-written stored records can gain a field without breaking an older reader. A reader ignores a key it does not know in the prepared launch, a run's origin, the checkout hand-off records and a receipt's source actor; a record that is wrong, not merely newer, is still refused. Records an operator writes, such as trigger files and binding intents, stay strict so a misspelled key fails. The database reference lists which records are read which way. Binaries up to 0.16.0 may refuse a record that carries a key they do not know, so a new field in one of these records is safe only once every binary that opens the database is 0.16.1 or newer. (#6425)
+- The bundled SDLC pack says what its endings mean for the run's item. A merge-queue run that merges or parks and a build-queue run that parks end the item. The pick, drain, split and metrics workflows observe, so their runs never stop an item. The step workflows give a summary, so an item listed as stopped says why. A delivered item is still listed as stopped until its merge is recorded with `archon workflow merged`. (#6434)
+- `archon pack bindings --force` prints a warning when a file it replaces ran its starts on a different run config, or on one where the new file has none. Regenerating without `--config` used to move a lane back to the install's config without a word. (#6410)
+
+### Fixed
+
+- A script node's own `with:` key replaces a hyphenated pack setting. With `with: { my_policy: ./fixed.md }` on a pack whose file setting is `my-policy`, a missing file for the setting no longer refuses a start the node never needed. (#6435)
+- The CLI, the chat host and the Console read a run's recorded cost through the engine's own parser, and the HTTP API declares the cost field, so a change to how the engine records it cannot leave them showing nothing. (#6387)
+- The install and update guides show Docker commands that work with the published image. The one-line `docker run ... version` they showed started the server and printed nothing. (#6432)
 
 ## [0.16.0] - 2026-11-26
 
