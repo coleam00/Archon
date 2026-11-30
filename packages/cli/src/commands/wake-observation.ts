@@ -32,7 +32,10 @@ async function loadObservingSources(
   configPath = process.env.ARCHON_WEBHOOK_SOURCES
 ): Promise<WebhookSourcePluginHost | undefined> {
   if (!configPath) return undefined;
-  const { loadWebhookSourcePlugins } = await import('@archon/core/workflows/source-plugins');
+  const [{ loadWebhookSourcePlugins }, { bundledSourcePlugins }] = await Promise.all([
+    import('@archon/core/workflows/source-plugins'),
+    import('@archon/adapters/sources/bundled'),
+  ]);
   const { store } = host.deps;
   return loadWebhookSourcePlugins(
     configPath,
@@ -44,7 +47,7 @@ async function loadObservingSources(
       getReceipt: id => store.getStartReceipt(id),
     },
     // Wake receives no webhooks: a source that does not observe is never loaded here.
-    { observingOnly: true }
+    { observingOnly: true, bundled: bundledSourcePlugins }
   );
 }
 

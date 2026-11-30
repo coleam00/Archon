@@ -958,9 +958,9 @@ To update Archon, you do not need to wait for running runs to end: a run that en
 
 Every webhook route (`/webhooks/github`, `/webhooks/gitea`, and `/webhooks/sources/:sourceInstanceId`) accepts bodies up to **32 MiB (33,554,432 bytes)**, inclusive. A larger body receives HTTP **413** before its signature is checked, including a streamed delivery without `Content-Length`. Archon stops reading at the limit and creates no receipt or workflow start. Other API routes do not have this limit.
 
-GitHub event starts use an installed source plugin. The maintained plugin is temporarily housed in this repository; it has its own module entrypoint and does not require the GitHub chat adapter or an outbound GitHub token.
+GitHub event starts use the GitHub source plugin. Archon carries it: name it in a source's entry as `"module": "archon:github"`, as below. There is nothing to install or build, on a release binary, Homebrew or a source checkout, and it does not require the GitHub chat adapter or an outbound GitHub token. A release binary carries the plugin of its own version, and a source checkout runs it from source, so it always matches the engine that loads it, also after an upgrade. An `archon:` name this Archon does not carry fails to load, naming the ones it does.
 
-From a source checkout, build the module with `bun run --cwd packages/adapters build:github-source-plugin`, then copy `packages/adapters/dist/github-source-plugin.mjs` to an operator-owned plugin directory. The compiled module can load outside the Archon source tree. Installation and module paths are explicit in this release; marketplace installation is separate work.
+A `module` can instead be the absolute path of a plugin file, such as your own source plugin, or a GitHub source plugin you built: from a source checkout, `bun run --cwd packages/adapters build:github-source-plugin` writes `packages/adapters/dist/github-source-plugin.mjs`, which loads outside the Archon source tree. A file named by path stays as you built it when you upgrade Archon: rebuild it, copy it over the file your configuration names and restart the process that loads it, or name `archon:github` instead. A GitHub source plugin built before pull requests were observed reads label events without saying whether the item is an issue or a pull request, and the engine refuses each such read as an item the list did not return; each pass reports the refusal for the binding. A path to `source-plugin.ts` in the same source checkout the engine runs from needs no rebuild, only the restart. A plugin built from a newer release than the engine still loads: the engine ignores the opened-issue reads it does not know, and the plugin then observes no opened issues and reports nothing for those bindings.
 
 Set `WEBHOOK_SECRET` for the server process (the configuration's `webhookSecretEnv` names it; a source that [only observes waits](#without-a-webhook) needs none), set `ARCHON_WEBHOOK_SOURCES` to the absolute path of the host configuration below, and set `ARCHON_TRIGGER_HOST` to the `hostId` the bindings name (`build-host-1` below) so the server starts the runs. Configure GitHub's webhook URL as `https://your-archon-host/webhooks/sources/github-production`. The existing `/webhooks/github` endpoint handles conversation and wait-signaling consumers separately.
 
@@ -972,7 +972,7 @@ The following configuration starts `review-pull-request` when a pull request is 
   "sources": [
     {
       "sourceInstanceId": "github-production",
-      "module": "/opt/archon/plugins/github/source-plugin.mjs",
+      "module": "archon:github",
       "config": {
         "version": 1,
         "host": "github.com",
@@ -1170,7 +1170,7 @@ An install that receives no webhooks, such as a laptop or a machine behind NAT w
   "sources": [
     {
       "sourceInstanceId": "github-production",
-      "module": "/opt/archon/plugins/github/source-plugin.mjs",
+      "module": "archon:github",
       "observe": { "everySeconds": 60 },
       "config": { "version": 1, "host": "github.com", "bindings": [] }
     }
@@ -1281,18 +1281,13 @@ The source reports an `issue.lifecycle` binding it does not observe, with the re
 
 Your forge plugin must support `workitem.opened`. An installed plugin released before it answers `unsupported_op`: each pass reports the failure for the binding, naming the operation and `archon plugin update`, and `archon forge check --data '{"host":"github.com","operations":["workitem.opened"]}'` tests for it before you rely on it.
 
-When you upgrade Archon, rebuild the GitHub source plugin as [above](#configure-github-event-starts), copy it over the module your configuration names, and restart the observing process (`archon serve` or `workflow wake --watch`), which loads the module once when it starts. A GitHub source plugin built before pull requests were observed reads label events without saying whether the item is an issue or a pull request, and the engine refuses each such read as an item the list did not return; each pass reports the refusal for the binding. A configuration whose `module` is `source-plugin.ts` in the same source checkout the engine runs from needs no rebuild, only the restart. A source plugin built from a newer release than the engine still loads: the engine ignores the opened-issue reads it does not know, and the plugin then observes no opened issues and reports nothing for those bindings.
+When you upgrade Archon, restart the observing process (`archon serve` or `workflow wake --watch`): it loads its source plugins once when it starts. A source named `archon:github` then runs the new version's plugin. A GitHub source plugin named by path needs rebuilding first, as [above](#configure-github-event-starts).
 
 ## Start workflows from any signed webhook
 
 The Standard Webhooks source plugin accepts the published [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) `v1` HMAC-SHA256 scheme. It requires `webhook-id`, `webhook-timestamp`, and `webhook-signature`; vendor-specific signatures, `svix-*` aliases, and asymmetric signatures are unsupported. Every authenticated delivery with valid JSON evaluates every configured binding. Configure the sender to send only the events you need.
 
-From a source checkout, bundle the plugin into a standalone module in an operator-owned plugin directory. The module loads outside the Archon source tree:
-
-```bash
-bun build packages/adapters/src/sources/standard-webhooks/source-plugin.ts --target=bun \
-  --outfile=/opt/archon/plugins/standard-webhooks/source-plugin.mjs
-```
+Archon carries this plugin too: name it as `"module": "archon:standard-webhooks"`, as below.
 
 Set `ORDER_SIGNING_SECRET` in the server environment to your sender's signing secret (`whsec_` followed by base64-encoded key bytes). Missing or invalid secrets fail at server startup. The configuration contains only the environment variable name. Set `ARCHON_WEBHOOK_SOURCES` to this configuration's absolute path and `ARCHON_TRIGGER_HOST=orders-host` to execute its bindings. Use `https://your-archon-host/webhooks/sources/orders-production` as the sender's URL.
 
@@ -1302,7 +1297,7 @@ Set `ORDER_SIGNING_SECRET` in the server environment to your sender's signing se
   "sources": [
     {
       "sourceInstanceId": "orders-production",
-      "module": "/opt/archon/plugins/standard-webhooks/source-plugin.mjs",
+      "module": "archon:standard-webhooks",
       "config": {
         "version": 1,
         "signingSecretEnv": "ORDER_SIGNING_SECRET",

@@ -1,5 +1,7 @@
 /** The sources file `ARCHON_WEBHOOK_SOURCES` names: which source plugins load, and how. */
 import { readFile } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { z } from '@hono/zod-openapi';
 import { createLogger } from '@archon/paths';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
@@ -45,4 +47,38 @@ export async function readSourceConfig(
       { cause: error }
     );
   }
+}
+
+/**
+ * The source plugins this Archon carries, keyed by the `module` a sources entry names them
+ * with: `archon:` and a name. The host supplies them because it owns the plugin packages,
+ * which depend on core; each is imported only when an entry names it. A compiled binary
+ * carries them inside it and a source checkout imports them from source, so a bundled
+ * plugin always matches the engine that loads it.
+ */
+export type BundledSourcePlugins = Readonly<
+  Partial<Record<`archon:${string}`, () => Promise<unknown>>>
+>;
+
+/** How to import the module a sources entry names: a bundled plugin, or a file by absolute path. */
+export function sourceModuleImport(
+  source: SourceEntry,
+  bundled: BundledSourcePlugins
+): () => Promise<unknown> {
+  const { sourceInstanceId, module } = source;
+  if (module.startsWith('archon:')) {
+    const load = bundled[module as `archon:${string}`];
+    if (load === undefined) {
+      const carried = Object.keys(bundled).join(', ') || 'none';
+      throw new Error(
+        `Webhook source '${sourceInstanceId}' names '${module}', which this Archon does not carry (it carries: ${carried})`
+      );
+    }
+    return load;
+  }
+  if (!isAbsolute(module))
+    throw new Error(
+      `Webhook source module for '${sourceInstanceId}' must be an absolute path or an 'archon:' plugin name`
+    );
+  return () => import(pathToFileURL(module).href);
 }
