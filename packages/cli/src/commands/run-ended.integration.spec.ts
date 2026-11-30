@@ -430,6 +430,8 @@ bindings:
       HOST,
       '--run-as',
       runAsUserId,
+      '--cwd',
+      fixture.projectRoot,
       '--out',
       join(fixture.root, 'bindings'),
       '--json',

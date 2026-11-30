@@ -68,6 +68,7 @@ let logSpy: ReturnType<typeof spyOn>;
 const originalArchonHome = process.env.ARCHON_HOME;
 const originalDefaultAssistant = process.env.DEFAULT_AI_ASSISTANT;
 const originalUserId = process.env.ARCHON_USER_ID;
+const originalTriggerHost = process.env.ARCHON_TRIGGER_HOST;
 
 // `fixture-plan` ends with an outcome; `build` starts `fixture-build` from it.
 const RUN_ENDED_DECLARATION = `bindings:
@@ -210,6 +211,8 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = join(root, 'home');
   // The CLI identity a defaulted --run-as resolves, whatever the shell's $USER is.
   process.env.ARCHON_USER_ID = 'pack-operator';
+  // A shell's server host would replace the host-name default; an empty value is unset.
+  process.env.ARCHON_TRIGGER_HOST = '';
   // A shell's provider default would make config loading require a provider
   // this test never registers. An empty value counts as unset. The hostile
   // value first stands in for a developer's shell: CI leaves the key unset, so
@@ -230,6 +233,8 @@ afterEach(async () => {
   else process.env.DEFAULT_AI_ASSISTANT = originalDefaultAssistant;
   if (originalUserId === undefined) delete process.env.ARCHON_USER_ID;
   else process.env.ARCHON_USER_ID = originalUserId;
+  if (originalTriggerHost === undefined) delete process.env.ARCHON_TRIGGER_HOST;
+  else process.env.ARCHON_TRIGGER_HOST = originalTriggerHost;
 });
 
 describe('archon pack bindings', () => {
@@ -541,6 +546,17 @@ describe('archon pack bindings', () => {
     // The default folder keeps the refusal to replace a file, and --force.
     await expect(run()).rejects.toThrow('Refusing to overwrite');
     await run({ force: true });
+  });
+
+  it("defaults --host to the server's ARCHON_TRIGGER_HOST when the install names one", async () => {
+    await writePack(DECLARATION);
+    process.env.ARCHON_TRIGGER_HOST = 'server-host';
+    await packCommand('bindings', ['fixture'], options({ host: undefined, only: 'sweep' }));
+    const { binding } = triggerConfigSchema.parse(await readJson(await fileFor('sweep')));
+    expect(binding.hostId).toBe('server-host');
+    expect(logSpy.mock.calls.flat().join('\n')).toContain(
+      '--host defaulted to server-host (ARCHON_TRIGGER_HOST).'
+    );
   });
 
   it('lets each flag it passes win over its default, and prints no default for it', async () => {

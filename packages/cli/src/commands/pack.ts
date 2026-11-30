@@ -22,7 +22,6 @@
  */
 import { createHash } from 'node:crypto';
 import { access, mkdir, writeFile } from 'node:fs/promises';
-import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/source-config';
 import { loadConfig } from '@archon/core/config/config-loader';
@@ -34,12 +33,6 @@ import {
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '@archon/core/services/codebase-checkout-resolver';
-import {
-  assertCheckoutRemote,
-  ProjectRegistrationError,
-} from '@archon/core/services/registration-remote';
-import { findRepoRoot } from '@archon/git';
-import { getArchonHome } from '@archon/paths';
 import { readPackGraph } from '@archon/core/workflows/pack-graph';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import {
@@ -83,45 +76,15 @@ import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine } from './pack-copies';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
-import { cliRunAsUser } from '../utils/cli-run-as';
-import { createCliWorkflowHost } from '../utils/workflow-host';
+import {
+  defaultedLines,
+  type PackBindingsOptions,
+  type Target,
+  targetFrom,
+  USAGE,
+} from './pack-target';
 
-export interface PackBindingsOptions {
-  /**
-   * `--cwd`: the checkout the bindings launch in, and where the pack is discovered from.
-   * Omitted, `pack graph` reads the current directory and `pack bindings` the checkout
-   * that holds it, when one of its remotes is `--repo`.
-   */
-  cwd?: string;
-  repo?: string;
-  host?: string;
-  runAs?: string;
-  out?: string;
-  /**
-   * The default run config of the written bindings' starts (`launch.configSource`). A start
-   * on an item whose latest run recorded a config carries that one instead.
-   */
-  config?: string;
-  /** Where the pack's workflows are discovered when it does not live in the checkout. */
-  workflowSource?: string;
-  only?: string;
-  force?: boolean;
-  json?: boolean;
-}
-
-const USAGE =
-  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--force]';
-
-interface Target {
-  packKey: string;
-  repo: { host: string; path: string };
-  hostId: string;
-  runAsUserId: string;
-  cwd: string;
-  outDir: string;
-  configSource?: string;
-  discoveryCwd?: string;
-}
+export type { PackBindingsOptions } from './pack-target';
 
 interface Generated {
   id: string;
@@ -132,13 +95,6 @@ interface Generated {
   outcome?: string;
   /** The option an asks-settled file starts on; one file per option, when it names any. */
   option?: string;
-}
-
-function parseRepo(repo: string): Target['repo'] {
-  const match = /^([A-Za-z0-9.-]+)\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo);
-  if (!match?.[1] || !match[2])
-    throw new Error(`--repo must be <host>/<owner>/<name>, such as github.com/acme/widgets`);
-  return { host: match[1], path: match[2] };
 }
 
 /**
@@ -562,94 +518,6 @@ function nextSteps(generated: readonly Generated[], target: Target): string[] {
     );
     for (const event of events) lines.push(`  ${event.path}`);
   }
-  return lines;
-}
-
-/** The flags a run of `pack bindings` left out, each with the value chosen for it. */
-type Defaulted = Partial<Record<'host' | 'runAs' | 'cwd' | 'out', string>>;
-
-/**
- * The checkout that holds the current directory, when one of its remotes is `repo`. The
- * bindings launch there, so any other checkout is refused rather than guessed at.
- */
-async function currentCheckout(repo: Target['repo']): Promise<string> {
-  const here = process.cwd();
-  const named = `${repo.host}/${repo.path}`;
-  const root = await findRepoRoot(here);
-  if (root === null)
-    throw new Error(
-      `Pass --cwd <checkout of ${named}>: ${here} is not in a git checkout, so the checkout the bindings launch in cannot be chosen for you.`
-    );
-  try {
-    await assertCheckoutRemote(root, `https://${named}`);
-  } catch (error) {
-    if (!(error instanceof ProjectRegistrationError)) throw error;
-    throw new Error(
-      `Pass --cwd <checkout of ${named}>: no remote of ${root} points at ${named}, so the checkout the bindings launch in cannot be chosen for you.`,
-      { cause: error }
-    );
-  }
-  // Git prints forward slashes on Windows; a launch cwd is written as a native path.
-  return resolve(root);
-}
-
-/**
- * The target from the flags, with every omitted one defaulted for this machine: the host
- * name, the user `trigger whoami` reports, the checkout of `--repo` around the current
- * directory, and a folder under the Archon home, never in the repository, because the
- * files name this machine's paths and user. An explicit flag always wins.
- */
-async function targetFrom(
-  packKey: string,
-  options: PackBindingsOptions
-): Promise<{ target: Target; defaulted: Defaulted }> {
-  if (!options.repo) throw new Error(USAGE);
-  const repo = parseRepo(options.repo);
-  const defaulted: Defaulted = {};
-  const absolute = (path: string | undefined): string | undefined =>
-    path === undefined ? undefined : resolve(path);
-
-  let hostId = options.host;
-  if (hostId === undefined) {
-    hostId = defaulted.host = hostname().trim();
-    if (!hostId) throw new Error("Pass --host <host-id>: this machine's host name is empty.");
-  }
-  let cwd = absolute(options.cwd);
-  if (cwd === undefined) cwd = defaulted.cwd = await currentCheckout(repo);
-  let outDir = absolute(options.out);
-  if (outDir === undefined)
-    outDir = defaulted.out = join(getArchonHome(), 'bindings', ...repo.path.split('/'));
-  let runAsUserId = options.runAs;
-  if (runAsUserId === undefined) {
-    const host = await createCliWorkflowHost();
-    runAsUserId = defaulted.runAs = (await cliRunAsUser(host.records.users)).runAsUserId;
-  }
-  return {
-    target: {
-      packKey,
-      repo,
-      hostId,
-      runAsUserId,
-      cwd,
-      outDir,
-      configSource: absolute(options.config),
-      discoveryCwd: absolute(options.workflowSource),
-    },
-    defaulted,
-  };
-}
-
-/** One line per defaulted flag, with where its value came from. */
-function defaultedLines(defaulted: Defaulted): string[] {
-  const lines: string[] = [];
-  if (defaulted.host !== undefined)
-    lines.push(`--host defaulted to ${defaulted.host} (this machine's host name).`);
-  if (defaulted.runAs !== undefined)
-    lines.push(`--run-as defaulted to ${defaulted.runAs} (your user, as trigger whoami reports).`);
-  if (defaulted.cwd !== undefined)
-    lines.push(`--cwd defaulted to ${defaulted.cwd} (the checkout of --repo you are in).`);
-  if (defaulted.out !== undefined)
-    lines.push(`--out defaulted to ${defaulted.out} (under the Archon home).`);
   return lines;
 }
 
