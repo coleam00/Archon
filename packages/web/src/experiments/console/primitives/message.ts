@@ -14,7 +14,10 @@ import type { ProviderEvent } from '../lib/provider-events';
 export type MessageRole = 'user' | 'assistant' | 'system';
 
 export interface InlineToolCall {
+  /** The tool's own name (`Bash`, `command_execution`, an MCP tool). */
   name: string;
+  /** The provider's display title for this call when it gave one, such as the command it runs. */
+  title?: string;
   input: Extract<ProviderEvent, { type: 'tool_call' }>['rawInput'];
   output?: string;
   /** The provider cut `output` at the contract's cap. */

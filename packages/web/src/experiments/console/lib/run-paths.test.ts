@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { shortenText, stripWorktreeCd, type KnownPath, type ShortenedPart } from './run-paths';
 
+// The parent is listed before the nested run dir, so only the longest-first sort puts
+// the nested one first.
 const known: KnownPath[] = [
   { kind: 'worktree', path: 'C:\\ws\\worktrees\\task-1' },
-  { kind: 'run_artifacts', path: 'C:\\ws\\artifacts\\runs\\0a81' },
   { kind: 'artifact_runs', path: 'C:\\ws\\artifacts\\runs' },
+  { kind: 'run_artifacts', path: 'C:\\ws\\artifacts\\runs\\0a81' },
   { kind: 'workflow_source', path: '/home/op/.archon/workflow-source/runs/0a81/' },
 ];
 

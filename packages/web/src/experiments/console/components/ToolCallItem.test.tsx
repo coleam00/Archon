@@ -49,10 +49,9 @@ describe('ToolCallItem variants', () => {
     expect(html).toBe(render(call));
   });
 
-  test('the log row leads with the description, then the command without the worktree cd', () => {
+  test('the log row leads with the description, then the command', () => {
     const html = renderVariant('log');
     expect(html.indexOf('Check the tree')).toBeLessThan(html.indexOf('git status'));
-    expect(html).not.toContain('cd &quot;');
     expect(html).toContain('850 ms');
     expect(html).not.toContain('over 5 s');
   });

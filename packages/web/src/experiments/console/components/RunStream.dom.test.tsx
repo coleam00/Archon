@@ -1,6 +1,6 @@
 /**
  * The run log's controls, mounted: "Show N more", the "What it said" control that expands a
- * turn's calls in place, a fold opening onto its nodes, and the toolbar's filter. The static
+ * turn's calls in place, a tool row opening onto its full command, and the toolbar's filter. The static
  * renders in `RunStream.test.tsx` cover what each state shows.
  */
 import { afterEach, expect, test } from 'bun:test';
@@ -14,6 +14,7 @@ const { mount } = await installDom();
 // Loaded after the window exists: react-dom reads it when it loads.
 const { RunStream } = await import('./RunStream');
 const { StreamToolbar } = await import('./StreamToolbar');
+const { ToolCallItem } = await import('./ToolCallItem');
 const { StreamContextProvider } = await import('../lib/stream-context');
 
 let mounted: Mounted | undefined;
@@ -52,21 +53,14 @@ function transition(
   };
 }
 
-/** Six finished calls under one turn of a completed `implement` node, after two quick nodes. */
+/** Six finished calls under one turn of a completed `implement` node. */
 const input: Omit<RunLogInput, 'filter'> = {
   messages: [],
   events: [
-    transition('start', 'started', '2026-10-02T10:00:00.000Z'),
-    transition('start', 'completed', '2026-10-02T10:00:00.500Z', 500),
-    transition('pick', 'skipped', '2026-10-02T10:00:01.000Z'),
     transition('implement', 'started', '2026-10-02T10:00:02.000Z'),
     transition('implement', 'completed', '2026-10-02T10:01:02.000Z', 60_000),
   ],
-  nodes: [
-    { node_id: 'start', state: 'completed' },
-    { node_id: 'pick', state: 'skipped' },
-    { node_id: 'implement', state: 'completed' },
-  ],
+  nodes: [{ node_id: 'implement', state: 'completed' }],
   providerEvents: new Map([
     [
       'implement',
@@ -143,18 +137,22 @@ test('"What it said" expands a turn’s calls in place', async () => {
   expect(shownCalls(container)).toBe(4);
 });
 
-test('a fold opens onto the nodes it holds', async () => {
-  const container = await mountLog('all');
-  const fold = container.querySelector('details');
-  expect(fold?.querySelector('summary')?.textContent).toContain(
-    '2 steps · 1 done in under 5 s · 1 skipped'
+test('a log row opens onto the full recorded command', async () => {
+  const command = 'cd "C:/ws/task-1" && git status --short';
+  mounted = await mount(
+    <StreamContextProvider value={{ runStartedAt: '2026-10-02T10:00:00.000Z' }}>
+      <ToolCallItem
+        call={{ name: 'Bash', input: { command, description: 'Check the tree' } }}
+        timestamp="2026-10-02T10:00:01.000Z"
+        variant="log"
+        knownPaths={[{ kind: 'worktree', path: 'C:/ws/task-1' }]}
+      />
+    </StreamContextProvider>
   );
-  expect(fold?.open).toBe(false);
-  await act(async () => fold?.querySelector('summary')?.click());
-  expect(fold?.open).toBe(true);
-  for (const id of ['start', 'pick']) {
-    expect(fold?.querySelector(`#node-transition-${id}`)).not.toBeNull();
-  }
+  const container = mounted.container;
+  expect(container.textContent).not.toContain(command);
+  await act(async () => container.querySelector('button')?.click());
+  expect(container.textContent).toContain(command);
 });
 
 test('the toolbar filter selects what the log shows', async () => {

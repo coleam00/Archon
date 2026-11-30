@@ -69,7 +69,8 @@ function openedToolCall(
     timestamp: record.observedAt,
     nodeId: stepName,
     call: {
-      name: event.title || event.name,
+      name: event.name,
+      ...(event.title ? { title: event.title } : {}),
       input: event.rawInput === undefined ? {} : event.rawInput,
     },
   };
@@ -267,6 +268,13 @@ function isEmpty(m: Message): boolean {
   return m.content.trim().length === 0 && m.toolCalls.length === 0 && m.error === null;
 }
 
+/** Agent text with no `nodeText`: an engine notice, or an older engine's unmarked relay. */
+function isUnmarkedProse(m: Message): boolean {
+  return (
+    m.role === 'assistant' && m.nodeText === null && !isSystemCategory(m.category) && !isEmpty(m)
+  );
+}
+
 function section(
   stepName: string,
   node: NodeRun | null,
@@ -339,15 +347,18 @@ function runEventEntries(events: RunEvent[]): LogEntry[] {
  * Where agent text comes from. A run whose relays carry `nodeText` (a run recorded by
  * an engine that marks them) draws text from its provider events and leaves the marked
  * copies out; a marked message whose step recorded no text is shown in its place, so no
- * text is lost. An older run has no marked message, so its turns draw no text and its
- * messages stay cards: drawing both would show its text twice.
+ * text is lost. So does a run with no agent prose in its conversation yet, such as a
+ * batch run whose first node has not finished: there is no copy to draw twice. An older
+ * run relays its text unmarked, so its turns draw no text and its messages stay cards:
+ * drawing both would show its text twice.
  */
 function sectionsAndMessages(
   input: RunLogInput,
   nodeRuns: readonly NodeRun[],
   showInline: boolean
 ): { sections: LogSection[]; messages: LogEntry[] } {
-  const providerText = input.messages.some(m => m.nodeText !== null);
+  const providerText =
+    input.messages.some(m => m.nodeText !== null) || !input.messages.some(isUnmarkedProse);
   const hasText = (step: string): boolean =>
     (input.providerEvents.get(step) ?? []).some(r => r.event.type === 'agent_message_chunk');
   const fallback = new Map<string, Turn[]>();

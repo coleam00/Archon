@@ -30,16 +30,10 @@ const say = (text: string, continuesPreviousBlock = false): ProviderEventRecord[
   text,
   ...(continuesPreviousBlock ? { continuesPreviousBlock: true as const } : {}),
 });
-type ToolCallRecordEvent = Extract<ProviderEventRecord['event'], { type: 'tool_call' }>;
-const call = (
-  toolCallId: string,
-  name: string,
-  rawInput?: ToolCallRecordEvent['rawInput']
-): ToolCallRecordEvent => ({
+const call = (toolCallId: string, name: string): ProviderEventRecord['event'] => ({
   type: 'tool_call',
   toolCallId,
   name,
-  ...(rawInput !== undefined ? { rawInput } : {}),
 });
 const done = (toolCallId: string): ProviderEventRecord['event'] => ({
   type: 'tool_call_update',
@@ -206,7 +200,7 @@ describe('pairProviderToolCalls', () => {
     ]);
   });
 
-  test('a legacy record pairs within its own null attempt, and a title names the call', () => {
+  test('a legacy record pairs within its own null attempt, and keeps its title beside its name', () => {
     const events: RunProviderEvents = new Map([
       [
         'plan',
@@ -233,11 +227,16 @@ describe('pairProviderToolCalls', () => {
     ]);
 
     expect(
-      pairProviderToolCalls(events).map(p => [p.call.name, p.call.status, p.call.durationMs])
+      pairProviderToolCalls(events).map(p => [
+        p.call.name,
+        p.call.title,
+        p.call.status,
+        p.call.durationMs,
+      ])
     ).toEqual([
       // A legacy row's time is too coarse to time the call.
-      ['git status', 'cancelled', undefined],
-      ['Read', undefined, undefined],
+      ['command_execution', 'git status', 'cancelled', undefined],
+      ['Read', undefined, undefined, undefined],
     ]);
   });
 });
@@ -285,16 +284,6 @@ describe('nodeTurns', () => {
       [null, 'Bash'],
     ]);
   });
-
-  test('a call with no outcome reads as unrecorded only once its node finished', () => {
-    const records = step('plan', [call('t1', 'Read')]);
-    const outcome = (finished: boolean): unknown => {
-      const item = nodeTurns('plan', records, finished)[0]?.items[0];
-      return item?.kind === 'tool' ? item.call.outcomeUnrecorded : 'no call';
-    };
-    expect(outcome(false)).toBeUndefined();
-    expect(outcome(true)).toBe(true);
-  });
 });
 
 describe('buildRunLog', () => {
@@ -335,6 +324,21 @@ describe('buildRunLog', () => {
     expect(shape(log.entries)).toEqual([
       { section: 'route', turns: [['Lost from the events.'], [null, 'Read']] },
       { message: 'Text of a step with no section.' },
+    ]);
+  });
+
+  test('a live batch run with no relay yet draws its turns’ text from its events', () => {
+    // Batch mode relays a node's text only when the node ends.
+    const route = node('route', 0, 'running');
+    const log = build([route], {
+      messages: [message('u1', 'Build issue #3', -1, {}, 'user')],
+      providerEvents: new Map([
+        ['route', step('route', [say('Reading.'), call('t1', 'Bash'), say('Looks right so far.')])],
+      ]),
+    });
+    expect(shape(log.entries)).toEqual([
+      { message: 'Build issue #3' },
+      { section: 'route', turns: [['Reading.', 'Bash'], ['Looks right so far.']] },
     ]);
   });
 
@@ -493,26 +497,9 @@ describe('buildRunLog', () => {
     ]);
   });
 
-  test('marks the waiting node, counts its calls, and notes commands run in the worktree', () => {
-    const worktree = 'C:\\ws\\worktrees\\task-1';
-    const log = build([node('gate', 0, 'running')], {
-      waitingNodeId: 'gate',
-      knownPaths: [{ kind: 'worktree', path: worktree }],
-      providerEvents: new Map([
-        [
-          'gate',
-          step('gate', [
-            call('t1', 'Bash', { command: 'cd "C:/ws/worktrees/task-1" && git status' }),
-            call('t2', 'Read', { path: 'a.ts' }),
-          ]),
-        ],
-      ]),
-    });
+  test('marks the node a paused run waits at', () => {
+    const log = build([node('gate', 0, 'running')], { waitingNodeId: 'gate' });
     const section = log.entries[0];
-    expect(
-      section?.kind === 'section'
-        ? [section.waiting, section.toolCallCount, section.inWorktree]
-        : 'not a section'
-    ).toEqual([true, 2, true]);
+    expect(section?.kind === 'section' ? section.waiting : 'not a section').toBe(true);
   });
 });

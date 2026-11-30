@@ -80,7 +80,7 @@ function ChatToolCallRow({ call, timestamp }: ToolCallItemProps): ReactElement {
       </span>
       <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
         <span className="shrink-0 font-mono text-console-13 font-bold text-text-primary">
-          {call.name}
+          {call.title ?? call.name}
         </span>
         {summary.length > 0 ? (
           <span className="min-w-0 truncate font-mono text-console-12 text-text-tertiary">
@@ -156,9 +156,11 @@ function CallOutcome({ call }: Pick<ToolCallItemProps, 'call'>): ReactElement | 
 }
 
 /**
- * The run log's tool row: the agent's description (or the call's name) leads, the command
- * follows on a truncated second line, and the row expands to the recorded command and
- * the call's input and result.
+ * The run log's tool row: the tool's name, then the agent's description of the call (or the
+ * provider's title, or the name) leads; the command follows on a truncated second line. Both
+ * lines drop the worktree `cd` and show known paths as tokens unless `fullPaths` is set; a
+ * provider's title is often the command itself. The row expands to the recorded command
+ * and the call's input and result.
  */
 function LogToolCallRow({
   call,
@@ -169,9 +171,11 @@ function LogToolCallRow({
   const [expanded, setExpanded] = useState(false);
   const description = inputField(call.input, 'description');
   const command = inputField(call.input, 'command');
-  const recorded = command ?? argsSummary(call.input);
-  const shown = fullPaths ? recorded : stripWorktreeCd(recorded, knownPaths).command;
-  const lead = description ?? call.name;
+  const display = (text: string): string =>
+    fullPaths ? text : stripWorktreeCd(text, knownPaths).command;
+  const lead = display(description ?? call.title ?? call.name);
+  const shown = display(command ?? argsSummary(call.input));
+  const paths = fullPaths ? [] : knownPaths;
   const slow = call.durationMs !== undefined && call.durationMs >= SLOW_CALL_MS;
 
   return (
@@ -187,18 +191,18 @@ function LogToolCallRow({
       >
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-baseline gap-2">
-            {description !== null ? (
-              <span className="shrink-0 font-mono text-console-11 text-text-tertiary">
+            {lead !== call.name ? (
+              <span className="max-w-48 shrink-0 truncate font-mono text-console-11 text-text-tertiary">
                 {call.name}
               </span>
             ) : null}
             <span className="min-w-0 truncate text-console-13 font-medium text-text-primary">
-              {lead}
+              <PathText text={lead} knownPaths={paths} />
             </span>
           </span>
           {shown.length > 0 && shown !== lead ? (
             <span className="min-w-0 truncate font-mono text-console-11 text-text-tertiary">
-              <PathText text={shown} knownPaths={fullPaths ? [] : knownPaths} />
+              <PathText text={shown} knownPaths={paths} />
             </span>
           ) : null}
         </span>

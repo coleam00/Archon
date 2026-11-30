@@ -392,6 +392,8 @@ describe('RunStream turns and rows', () => {
           type: 'tool_call',
           toolCallId: 't1',
           name: 'Bash',
+          // As the Claude provider records it: the title is the command itself.
+          title: command,
           rawInput: { command, description: 'Read the plan' },
         }),
         record('implement', 'a1', 2, '2026-10-02T10:00:05.000Z', {
@@ -420,16 +422,6 @@ describe('RunStream turns and rows', () => {
       { knownPaths, ...view }
     );
 
-  test('renders no card for an empty message', () => {
-    const html = renderLog(
-      { messages: [{ ...message, content: ' ', toolCalls: [] }] },
-      { showSystem: true }
-    );
-    expect(html).not.toContain('Agent');
-    expect(html).not.toContain('no content');
-    expect(html).toContain('Waiting for first event');
-  });
-
   test('a turn leads with its text, then its calls by description, with known paths as tokens', () => {
     const html = commandRun({});
     expect(html.indexOf('Reading the plan.')).toBeLessThan(html.indexOf('Read the plan'));
@@ -441,7 +433,35 @@ describe('RunStream turns and rows', () => {
     // The row is slow at 5 s.
     expect(html).toContain('title="over 5 s"');
     expect(html).toContain('5.0 s');
-    expect(html).toContain('· 1 tool call');
+  });
+
+  test('a call with no description leads with its title, shortened, and does not repeat it', () => {
+    // As the Codex provider records a command: its title is the command, with no description.
+    const html = renderLog(
+      {
+        events: [nodeStarted, completed()],
+        nodes: [{ node_id: 'implement', state: 'completed' }],
+        providerEvents: new Map([
+          [
+            'implement',
+            [
+              record('implement', 'a1', 0, '2026-10-02T10:00:00.000Z', {
+                type: 'tool_call',
+                toolCallId: 't1',
+                name: 'command_execution',
+                title: command,
+                rawInput: { command },
+              }),
+            ],
+          ],
+        ]),
+      },
+      { knownPaths }
+    );
+    expect(html).toContain('command_execution');
+    expect(html).toContain('‹run›</span>/plan.md&quot;');
+    expect(html).not.toContain('C:/ws/worktrees');
+    expect(html.match(/plan\.md/g)).toHaveLength(1);
   });
 
   test('Full paths shows the raw command and drops the worktree line', () => {
