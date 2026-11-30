@@ -35,9 +35,9 @@ export interface ObservedItemWait {
   /** The repository URL of the project of the run that left the wait, when it has one. */
   remote: string | null;
   /**
-   * The wait's deadline has passed and this is its one last read, for what happened between
-   * the previous pass and the deadline. A plugin reads it only for a binding whose event no
-   * webhook carries, such as settled checks; the others keep their cutoff at the deadline.
+   * The wait's deadline has passed; it is still read because its wake is in the source's
+   * `pastDeadlineWakes`. A plugin reads it only for a binding whose event no webhook carries,
+   * such as settled checks; the others keep their cutoff at the deadline.
    */
   pastDeadline?: true;
 }
@@ -68,11 +68,11 @@ export const observedLabelsSchema = z
 export type ObservedLabels = z.input<typeof observedLabelsSchema>;
 
 /**
- * The wakes (a workflow and its wait) whose waits a source reads once more after their
- * deadline, because no webhook delivers their event late. Every other wait stops being read
- * at its deadline.
+ * The wakes (a workflow and its wait) whose waits a source keeps reading after their
+ * deadline, for as long as they stay open: no webhook delivers their event, so a late event
+ * can only be read. Every other wait stops being read at its deadline.
  */
-export const lastReadWakesSchema = z.array(
+export const pastDeadlineWakesSchema = z.array(
   z.object({ workflow: z.string().min(1), wait: z.string().min(1) }).strict()
 );
 
@@ -198,8 +198,8 @@ export interface WebhookSourcePlugin {
   readonly observedLabels?: ObservedLabels;
   /** The opened-issue reads this source's bindings name, for `observe`; none when absent. */
   readonly observedOpenedIssues?: ObservedOpenedIssues;
-  /** See `lastReadWakesSchema`; none when absent. */
-  readonly lastReadWakes?: z.input<typeof lastReadWakesSchema>;
+  /** See `pastDeadlineWakesSchema`; none when absent. */
+  readonly pastDeadlineWakes?: z.input<typeof pastDeadlineWakesSchema>;
   /**
    * The bindings of this source that no observe read serves, with why, so an install with
    * no webhooks is told instead of the binding never starting.

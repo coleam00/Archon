@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import type { RepoRef } from '@archon/forge';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
-import { githubPages, githubRequest, location, type Fetch } from './api';
+import { GitHubError, githubPages, githubRequest, location, type Fetch } from './api';
 
 const ruleSchema = z.object({ type: z.string(), parameters: z.unknown().optional() });
 const statusParametersSchema = z.object({
@@ -29,26 +29,40 @@ const branchSchema = z.object({
 });
 
 /**
- * The contexts `branch` requires, from both of GitHub's policy sources. A failed read fails
- * the observation: an empty set would read as "nothing required" and settle too early.
+ * The contexts `branch` requires, from both of GitHub's policy sources, or null when the
+ * token may not read the policy (GitHub answers 401, 403 or 404, as for a private repository
+ * without Contents read). Null is the contract's "required set not established": the check
+ * facts are still returned, and nothing settles on them. Any other failed read fails the
+ * observation, since an empty set would read as "nothing required" and settle too early.
  */
 export async function requiredContexts(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
   branch: string
-): Promise<string[]> {
+): Promise<string[] | null> {
   const { root, path } = location(repo);
   const ref = encodeURIComponent(branch);
-  const [rules, classic] = await Promise.all([
-    // Active rules on the branch, inherited ones included.
-    githubPages(fetchImpl, token, `${root}/repos/${path}/rules/branches/${ref}`, value =>
-      z.array(ruleSchema).parse(value)
-    ),
-    githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`).then(value =>
-      branchSchema.parse(value)
-    ),
-  ]);
+  let rules: z.infer<typeof ruleSchema>[];
+  let classic: z.infer<typeof branchSchema>;
+  try {
+    [rules, classic] = await Promise.all([
+      // Active rules on the branch, inherited ones included.
+      githubPages(fetchImpl, token, `${root}/repos/${path}/rules/branches/${ref}`, value =>
+        z.array(ruleSchema).parse(value)
+      ),
+      githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`).then(value =>
+        branchSchema.parse(value)
+      ),
+    ]);
+  } catch (error) {
+    if (
+      error instanceof GitHubError &&
+      (error.detail.kind === 'authorization' || error.detail.kind === 'not_found')
+    )
+      return null;
+    throw error;
+  }
   const contexts = rules
     .filter(rule => rule.type === 'required_status_checks')
     .flatMap(rule =>
@@ -65,15 +79,16 @@ export async function requiredContexts(
 
 /**
  * The required set for `units`: the units each required context names, and a pending unit
- * for each context that has not reported. With no context it is a known empty set. A context
- * names check runs by exact name and commit statuses by case-folded context, as GitHub
- * matches them. A required check's app (`integration_id`) is not matched: a check of that
+ * for each context that has not reported; null when the contexts could not be read. With no
+ * context it is a known empty set. A context names check runs by exact name and commit
+ * statuses by case-folded context, as GitHub matches them. A required check's app (`integration_id`) is not matched: a check of that
  * name from another app counts.
  */
 export function requiredSet(
-  contexts: readonly string[],
+  contexts: readonly string[] | null,
   units: readonly CheckObservation[]
-): { units: CheckObservation[]; summary: ReturnType<typeof summarizeChecks> } {
+): { units: CheckObservation[]; summary: ReturnType<typeof summarizeChecks> } | null {
+  if (contexts === null) return null;
   const required = contexts.flatMap((context): CheckObservation[] => {
     const named = units.filter(unit =>
       unit.unit.kind === 'check'

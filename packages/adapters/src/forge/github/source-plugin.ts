@@ -267,8 +267,8 @@ function planTargets(
       binding =>
         binding.wake?.workflow === wait.workflowName &&
         binding.wake.wait === wait.event &&
-        // Past its deadline a wait gets one last read, for settled checks only: no webhook
-        // carries them. Checks and reviews keep their cutoff at the deadline.
+        // Past its deadline a wait is still read for settled checks only: no webhook carries
+        // them. Checks and reviews keep their cutoff at the deadline.
         (wait.pastDeadline !== true || isObservedOnlyEvent(binding.selector.kind))
     );
     // Another source may serve a wait this one binds nothing to.
@@ -691,8 +691,8 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
     observedLabels: labelReadsOf(config),
     observedOpenedIssues: opened,
     unservedBindings: other,
-    // No webhook carries settled checks, so their waits get one last read past the deadline.
-    lastReadWakes: config.bindings.flatMap(({ wake, selector }) =>
+    // No webhook carries settled checks, so their waits are still read past the deadline.
+    pastDeadlineWakes: config.bindings.flatMap(({ wake, selector }) =>
       wake !== undefined && isObservedOnlyEvent(selector.kind)
         ? [{ workflow: wake.workflow, wait: wake.wait }]
         : []

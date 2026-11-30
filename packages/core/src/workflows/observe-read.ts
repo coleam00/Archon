@@ -44,8 +44,8 @@ export function freshOverdue(
   wakes: readonly WakeBinding[],
   overdue: readonly { wait: ObservedItemWait; deadlineAt: string }[],
   seen: Set<string>
-): { wait: ObservedItemWait; deadlineAt: string; key: string }[] {
-  const fresh: { wait: ObservedItemWait; deadlineAt: string; key: string }[] = [];
+): { wait: ObservedItemWait; deadlineAt: string }[] {
+  const fresh: { wait: ObservedItemWait; deadlineAt: string }[] = [];
   for (const entry of overdue) {
     if (
       !wakes.some(
@@ -55,7 +55,8 @@ export function freshOverdue(
       continue;
     const key = JSON.stringify([sourceId, entry.wait, entry.deadlineAt]);
     if (seen.has(key)) continue;
-    fresh.push({ ...entry, key });
+    seen.add(key);
+    fresh.push(entry);
   }
   return fresh;
 }

@@ -52,7 +52,7 @@ export interface ObservingSource {
   openedIssues: readonly ObservedOpenedIssueRead[];
   unservedBindings: readonly UnservedBinding[];
   wakes: readonly { workflow: string; wait: string }[];
-  lastReadWakes: readonly { workflow: string; wait: string }[];
+  pastDeadlineWakes: readonly { workflow: string; wait: string }[];
 }
 
 /**
@@ -445,9 +445,7 @@ export function createItemWaitObserver(input: {
   >();
   // Each unserved wait is logged once per process, not on every pass.
   const warned = new Set<string>();
-  // Overdue waits reported as no longer polled, and those whose last read is done.
   const seenOverdue = new Set<string>();
-  const lastRead = new Set<string>();
   const backoff = new Map<string, { failures: number; retryAt: number }>();
   let running = false;
 
@@ -719,28 +717,32 @@ export function createItemWaitObserver(input: {
     overdue: readonly { wait: ObservedItemWait; deadlineAt: string }[],
     now: Date
   ): Promise<ObservedSourceReport | undefined> => {
-    const due = freshOverdue(source.sourceInstanceId, source.wakes, overdue, seenOverdue);
-    // A wait of a wake the source declares in `lastReadWakes` gets one last read when found
-    // overdue, for what happened between the previous pass and its deadline, such as the last
-    // check finishing. It is reported as no longer polled on the pass after that read, so a
-    // wait the read met is closed and not reported. A read that failed temporarily is not
-    // done: the next pass the backoff allows reads it again. Any other overdue wait is not
-    // passed to the source and is reported at once.
-    const readOnceMore = (wait: ObservedItemWait): boolean =>
-      source.lastReadWakes.some(
+    // A wait of a wake the source declares in `pastDeadlineWakes` is still read after its
+    // deadline, for as long as it stays open: no webhook delivers its event, so a late event
+    // can only be read. Attention lists it as overdue all the same. Any other overdue wait is
+    // not passed to the source and is reported once as no longer polled.
+    const readPastDeadline = (wait: ObservedItemWait): boolean =>
+      source.pastDeadlineWakes.some(
         wake => wake.workflow === wait.workflowName && wake.wait === wait.event
       );
-    const last = due.filter(({ wait, key }) => readOnceMore(wait) && !lastRead.has(key));
-    const stopped = due.filter(entry => !last.includes(entry));
-    for (const { wait, deadlineAt, key } of stopped) {
-      seenOverdue.add(key);
+    const due = freshOverdue(
+      source.sourceInstanceId,
+      source.wakes,
+      overdue.filter(({ wait }) => !readPastDeadline(wait)),
+      seenOverdue
+    );
+    for (const { wait, deadlineAt } of due)
       log.warn({ ...wait, deadlineAt }, 'source_observe_overdue');
-    }
-    const fresh = stopped.map(({ wait, deadlineAt }) => ({
+    const fresh = due.map(({ wait, deadlineAt }) => ({
       wait,
       reason: `deadline passed at ${deadlineAt}; polling stopped`,
     }));
-    const read = [...waits, ...last.map(({ wait }) => ({ ...wait, pastDeadline: true as const }))];
+    const read = [
+      ...waits,
+      ...overdue
+        .filter(({ wait }) => readPastDeadline(wait))
+        .map(({ wait }) => ({ ...wait, pastDeadline: true as const })),
+    ];
     const idle =
       read.length === 0 && source.labels.length === 0 && source.openedIssues.length === 0;
     if (idle && source.unservedBindings.length === 0 && fresh.length === 0) return undefined;
@@ -752,7 +754,6 @@ export function createItemWaitObserver(input: {
       return report;
     }
     const observed = await observeSource(source, read);
-    if (!observed.temporary) for (const { key } of last) lastRead.add(key);
     settleBackoff(source, now, observed.temporary);
     const report = observed.report;
     if (fresh.length > 0) report.unserved = [...report.unserved, ...fresh];

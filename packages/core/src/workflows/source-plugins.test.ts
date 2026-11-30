@@ -322,8 +322,8 @@ async function observingFixture(
     failOnce?: boolean;
     catchReads?: boolean;
     reads?: number;
-    /** Declare the wake `host`/`checks` as one whose waits get a last read past the deadline. */
-    lastRead?: boolean;
+    /** Declare the wake `host`/`checks` as one whose waits are still read past the deadline. */
+    readPastDeadline?: boolean;
   },
   observe: unknown = { everySeconds: 60 }
 ) {
@@ -337,7 +337,7 @@ async function observingFixture(
   let failedOnce = false;
   return {
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
-  lastReadWakes: config.lastRead ? [{ workflow: 'host', wait: 'checks' }] : undefined,
+  pastDeadlineWakes: config.readPastDeadline ? [{ workflow: 'host', wait: 'checks' }] : undefined,
   observe: async ({ waits, forge }) => {
     const once = async () => {
       const pr = { remote: waits[0].remote, number: config.prNumber };
@@ -455,7 +455,7 @@ describe('observing open item waits', () => {
         openedIssues: [],
         unservedBindings: [],
         wakes: [{ workflow: 'host', wait: 'checks' }],
-        lastReadWakes: [],
+        pastDeadlineWakes: [],
       },
     ]);
     expect(await observer?.pass(new Date())).toEqual([]);
@@ -855,8 +855,8 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
   };
 }
 
-async function overdueObserver(waits: Partial<StoredItemWait>[], lastRead = true) {
-  const configPath = await observingFixture({ acceptances: [], lastRead });
+async function overdueObserver(waits: Partial<StoredItemWait>[], readPastDeadline = true) {
+  const configPath = await observingFixture({ acceptances: [], readPastDeadline });
   const sources = await loadWebhookSourcePlugins(configPath, {
     acceptReceipt: mock(async () => ({ receiptId: 'unused', replay: false })),
     isKnownUser: async () => true,
@@ -879,24 +879,23 @@ async function overdueObserver(waits: Partial<StoredItemWait>[], lastRead = true
   return { forge, observer, observed };
 }
 
-test('a wait found overdue gets one last read, then is reported as no longer polled', async () => {
+test('an overdue wait of a declared wake is read on every pass while it stays open', async () => {
   const { forge, observer, observed } = await overdueObserver([
     { deadlineAt: '2026-01-01T01:00:00.000Z' },
   ]);
   const deadline = Date.parse('2026-01-01T01:00:00.000Z');
-  // At the deadline: the last read, marked so the plugin reads it only for settled checks.
-  const [last] = (await observer?.pass(new Date(deadline))) ?? [];
-  expect(observed[0]?.map(wait => wait.pastDeadline)).toEqual([true]);
-  expect(last?.unserved).toEqual([]);
-  expect(forge.reads).toHaveLength(1);
-  // The next pass reports it, without reading; a wait the last read met would be closed.
-  const [stopped] = (await observer?.pass(new Date(deadline + 60_000))) ?? [];
-  expect(stopped?.reads).toBe(0);
-  expect(stopped?.unserved.map(entry => entry.reason)).toEqual([
-    'deadline passed at 2026-01-01T01:00:00.000Z; polling stopped',
+  // Marked so the plugin reads it only for bindings whose event no webhook carries.
+  for (const after of [0, 60_000, 120_000]) {
+    const [report] = (await observer?.pass(new Date(deadline + after))) ?? [];
+    // Still polled, so never reported as stopped; attention lists it as overdue.
+    expect(report?.unserved).toEqual([]);
+  }
+  expect(observed.map(passed => passed.map(wait => wait.pastDeadline))).toEqual([
+    [true],
+    [true],
+    [true],
   ]);
-  expect(await observer?.pass(new Date(deadline + 120_000))).toEqual([]);
-  expect(forge.reads).toHaveLength(1);
+  expect(forge.reads).toHaveLength(3);
 });
 
 test('an overdue wait of a wake the source does not declare is not read, and reported at once', async () => {
@@ -912,7 +911,7 @@ test('an overdue wait of a wake the source does not declare is not read, and rep
   ]);
 });
 
-test('active and overdue waits mixed: the overdue one is passed as a last read', async () => {
+test('active and overdue waits mixed: the overdue one is passed marked past its deadline', async () => {
   const { observer, observed } = await overdueObserver([
     { deadlineAt: '2026-01-01T01:00:00.000Z' },
     { deadlineAt: '2026-01-01T03:00:00.000Z', about: 'b'.repeat(40) },
@@ -922,9 +921,9 @@ test('active and overdue waits mixed: the overdue one is passed as a last read',
   expect(observed[0]?.map(wait => wait.pastDeadline)).toEqual([undefined, true]);
 });
 
-async function backedOff(kind: string, failOnce = false, deadlineAt = '2026-12-31T23:59:59.000Z') {
+async function backedOff(kind: string, failOnce = false) {
   const configPath = await observingFixture(
-    { acceptances: [acceptance()], catchReads: true, lastRead: true },
+    { acceptances: [acceptance()], catchReads: true },
     { everySeconds: 15 }
   );
   const sources = await loadWebhookSourcePlugins(configPath, {
@@ -955,24 +954,11 @@ async function backedOff(kind: string, failOnce = false, deadlineAt = '2026-12-3
   };
   const observer = createItemWaitObserver({
     sources,
-    store: waitStore([{ deadlineAt }]),
+    store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
     forge: throwing,
   });
   return { forge, observer };
 }
-
-test('a last read that fails temporarily is read again once the pause ends', async () => {
-  const { forge, observer } = await backedOff('rate_limited', true, '2026-05-31T23:59:00.000Z');
-  const start = Date.parse('2026-06-01T00:00:00.000Z');
-  await observer?.pass(new Date(start));
-  expect(forge.reads).toHaveLength(1);
-  const [retried] = (await observer?.pass(new Date(start + 60_000))) ?? [];
-  expect(forge.reads).toHaveLength(2);
-  expect(retried?.unserved).toEqual([]);
-  const [stopped] = (await observer?.pass(new Date(start + 75_000))) ?? [];
-  expect(forge.reads).toHaveLength(2);
-  expect(stopped?.unserved[0]?.reason).toContain('polling stopped');
-});
 
 test.each(['rate_limited', 'unavailable'])(
   'a %s read pauses the source, and a later clean pass resumes',

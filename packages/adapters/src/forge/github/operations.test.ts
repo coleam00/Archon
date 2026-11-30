@@ -574,9 +574,10 @@ describe('checks a pull request’s base requires', () => {
 
   test('a run that completes between the reads cannot leave its last job out of a finished read', async () => {
     // GitHub's state moves on while the observation reads: the Actions run completes, and
-    // its last job, which failed, registers. A check read made before the Actions read sees
-    // only the earlier green job; one made after it sees the failure too.
-    let actionsRead = false;
+    // its last job, which failed, registers, as the Actions answer arrives. A check read made
+    // before that answer, in either order, sees only the earlier green job; one made after
+    // it sees the failure too.
+    let actionsAnswered = false;
     const response = await handleGithubOperation(checksRequest, {
       token: 'token',
       fetch: async input => {
@@ -585,7 +586,9 @@ describe('checks a pull request’s base requires', () => {
         if (url.endsWith('/branches/main')) return json({});
         if (url.includes('/rules/branches/')) return json([]);
         if (url.includes('/actions/runs')) {
-          actionsRead = true;
+          // Every request already started gets to GitHub before this answer comes back.
+          await new Promise(resolve => setTimeout(resolve, 0));
+          actionsAnswered = true;
           const run = {
             id: 1,
             head_sha: 'head',
@@ -601,7 +604,7 @@ describe('checks a pull request’s base requires', () => {
         if (url.includes('/check-runs')) {
           const lint = { id: 7, name: 'lint', status: 'completed', conclusion: 'success' };
           const e2e = { id: 8, name: 'e2e', status: 'completed', conclusion: 'failure' };
-          return json({ check_runs: actionsRead ? [lint, e2e] : [lint] });
+          return json({ check_runs: actionsAnswered ? [lint, e2e] : [lint] });
         }
         return json([]);
       },
@@ -622,10 +625,21 @@ describe('checks a pull request’s base requires', () => {
     expect(response.result.value.required?.units).toEqual([]);
   });
 
-  test('a policy read that fails fails the observation, never reading as nothing required', async () => {
+  test('a policy the token may not read leaves the required set unknown, not empty', async () => {
     const response = await handleGithubOperation(checksRequest, {
       token: 'token',
-      fetch: policy(json({ message: 'Not Found' }, 404), {}),
+      fetch: policy(json({ message: 'Resource not accessible' }, 403), {}),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    // The check facts still come back; nothing can settle on them.
+    expect(response.result.value.required).toBeNull();
+    expect(response.result.value.summary.counts.total).toBe(2);
+  });
+
+  test('any other failed policy read fails the observation', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: policy(json({ message: 'Bad response' }, 400), {}),
     });
     expect(response.ok).toBe(false);
   });

@@ -1141,7 +1141,7 @@ describe('GitHub source plugin observing open waits', () => {
     ]);
   });
 
-  test('past its deadline a wait is read once for settled checks only', async () => {
+  test('past its deadline a wait is read for settled checks only', async () => {
     const { observe } = await observer([settledWake, checksWake, reviewWake]);
     const { forge, reads } = reader(
       [unit('77', 'completed')],
@@ -1159,22 +1159,21 @@ describe('GitHub source plugin observing open waits', () => {
     expect(reads).toEqual([{ remote, number: 7, revision, checks: true }]);
     expect(observed.acceptances.map(a => a.bindings[0]?.bindingId)).toEqual(['checks-settled']);
 
-    // The last read wakes nothing while a check still runs, a failure already in or not.
+    // Past the deadline a read wakes nothing while a check still runs, a failure already in
+    // or not; once the check finishes, a later read still wakes the open wait.
+    const late = { ...wait, pastDeadline: true as const };
     const running = reader([unit('77', 'completed', 'failure'), unit('78', 'in_progress')]);
     expect(
-      (
-        await observe({
-          labels: [],
-          waits: [{ ...wait, pastDeadline: true }],
-          forge: running.forge,
-        })
-      ).acceptances
+      (await observe({ labels: [], waits: [late], forge: running.forge })).acceptances
     ).toEqual([]);
+    const finished = reader([unit('77', 'completed', 'failure'), unit('78', 'completed')]);
+    const woken = await observe({ labels: [], waits: [late], forge: finished.forge });
+    expect(woken.acceptances.map(a => a.bindings[0]?.eventInputs)).toEqual([{ result: 'red' }]);
   });
 
-  test('declares a last read past the deadline only for settled-check wakes', async () => {
+  test('declares reads past the deadline only for settled-check wakes', async () => {
     const { plugin } = await observer([settledWake, checksWake, reviewWake]);
-    expect(plugin.lastReadWakes).toEqual([{ workflow: 'host', wait: 'checks' }]);
+    expect(plugin.pastDeadlineWakes).toEqual([{ workflow: 'host', wait: 'checks' }]);
   });
 
   test('a source that receives webhooks delivers settled checks only by observing', async () => {

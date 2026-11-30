@@ -14,7 +14,7 @@ test('the read serves the observing sources with their reads and the recorded la
         openedIssues: [],
         unservedBindings: [{ bindingId: 'b2', reason: 'names no label' }],
         wakes: [],
-        lastReadWakes: [],
+        pastDeadlineWakes: [],
       },
     ],
     lastPass: async () => ({ kind: 'read', pass: lastPass }),
