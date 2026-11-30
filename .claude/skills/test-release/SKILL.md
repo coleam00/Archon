@@ -407,6 +407,34 @@ In the same `$TESTREPO`:
 
 This catches regressions in the isolation subsystem that would not surface from the other tests.
 
+### Test 5b — The forge plugin from this release installs and serves GitHub
+
+The release workflow builds `archon-forge-github` for every platform and attaches it to the
+release, but no other test runs it. Every bundled `sdlc` workflow and the software factory
+pack reach GitHub only through it. Pin the tag: without one, `plugin add` installs the
+latest release's plugin, which is not the one under test when you check an older release.
+
+```bash
+FORGE_HOME=$(mktemp -d)
+forge() { env -u DATABASE_URL ARCHON_HOME="$FORGE_HOME" "$BINARY" "$@"; }
+forge plugin add coleam00/Archon/plugins/forge-github@v<version>
+forge plugin list
+forge forge check --json --data '{"host":"github.com","operations":["pr.view","pr.create","pr.merge"]}'
+rm -rf "$FORGE_HOME"
+```
+
+**Pass criteria:**
+
+- `plugin add` reports `v<version>` and a sha256
+- `plugin list` shows `coleam00/Archon/plugins/forge-github` at `v<version>`
+- `forge check` exits 0 with `"ok": true` (it needs `gh auth login` or `GH_TOKEN`)
+
+**Common failures:**
+
+- `plugin add` finds no asset → the release job did not attach `archon-forge-github-<os>-<arch>`
+- `unsupported_op` → the plugin build lags the engine's operation list
+- A failed metadata handshake → the plugin binary crashes at start, as a compiled binary can
+
 ### Test 6 — Cleanup test repos
 
 ```bash
