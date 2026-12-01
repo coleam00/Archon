@@ -15,9 +15,10 @@ settings:
   # Which ready changes may land without an ask. The land gate judges every change against it;
   # land_gate is not set, so it stays a shadow: it asks every time and records what it would have done.
   land_policy: .archon/factory/policy/land.md
-  # Who may start a factory review by putting the factory-review label on a pull request:
-  # the project's maintainers list. Anyone else's label is refused before any agent runs.
-  reviewers: .archon/sdlc/policy/maintainers.json
+  # Who may start factory work with a label: the factory label on an issue orders it, the
+  # factory-review label on a pull request reviews it. Anyone else's label is refused before
+  # any agent runs.
+  maintainers: .archon/sdlc/policy/maintainers.json
   # Archon is where the factory's shadow judgments are measured before they are wired, so
   # they run here; the pack's default for other projects is off.
   shadows: "on"
