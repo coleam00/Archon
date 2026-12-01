@@ -380,6 +380,7 @@ export function ChatPage(): ReactElement {
             <RouteSuggestionCard
               key={projectId}
               projectId={projectId}
+              projectPath={project?.path}
               conversations={webConversations}
               activeConversationId={activeConvId}
               onOpenConversation={selectConversation}

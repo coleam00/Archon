@@ -66,7 +66,7 @@ export const INVOKE_WORKFLOW_SCHEMA = defineNativeToolInputSchema({
     miss_id: {
       kind: 'string',
       description:
-        'Reference returned by report_workflow_no_match. Include it only when the user chooses this workflow to resolve that same missed request in this project chat. Omit for a new or ambiguous task.',
+        'Reference returned by report_workflow_no_match. Reuse it on each workflow the user explicitly chooses as a step of that same task in this project chat. Omit it for unrelated or ambiguous work, even in the same conversation.',
     },
     inputs: {
       kind: 'string',
@@ -301,7 +301,7 @@ export function buildReportWorkflowNoMatchTool(
         reference ??= recordMiss(label);
         const id = await reference;
         if (id)
-          return `Miss reference: ${id}. If the user later chooses a workflow for this task, pass the reference as miss_id. ${guidance}`;
+          return `Miss reference: ${id}. Keep this reference for the task. Pass it as miss_id on each workflow the user explicitly chooses for that task, including follow-up steps. Omit it for other requests. ${guidance}`;
       }
       return `No workflow match recorded. ${guidance}`;
     },

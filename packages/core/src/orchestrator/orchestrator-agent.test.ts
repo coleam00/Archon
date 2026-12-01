@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
-import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { mock, spyOn, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { NativeTool } from '@archon/providers/types';
@@ -673,6 +673,30 @@ describe('typed chat tools', () => {
     expect(mockCaptureWorkflowNoMatch).toHaveBeenCalledTimes(1);
     expect(mockCaptureWorkflowNoMatch).toHaveBeenCalledWith('native_tool');
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('route storage failures keep the driver code and omit private database details', async () => {
+    const db = await import('../db/route-misses');
+    const error = Object.assign(new Error('query included private task text'), { code: '42P01' });
+    const record = spyOn(db, 'recordRouteMiss').mockRejectedValue(error);
+    try {
+      const conversation = makeDispatchConversation();
+      mockGetOrCreateConversation.mockResolvedValueOnce(conversation);
+      mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+      mockSendQuery.mockImplementationOnce(async function* () {
+        const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
+        const report = options.nativeTools.find(tool => tool.name === 'report_workflow_no_match')!;
+        await report.handler({ label: 'draft notes' });
+        yield { type: 'result' as const, sessionId: 'session-1' };
+      });
+      await handleMessage(makePlatform(), 'conv-1', 'draft those notes', { actor: operator });
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        { conversationId: conversation.id, errorType: 'Error', code: '42P01' },
+        'orchestrator.route_miss_record_failed'
+      );
+    } finally {
+      record.mockRestore();
+    }
   });
 
   test('a scoped chat with route learning disabled still reports the anonymous miss', async () => {

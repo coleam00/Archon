@@ -299,6 +299,15 @@ export async function handleMessage(
   }
 }
 
+/** Database messages and details can contain bound values; the driver code identifies the failure. */
+function databaseErrorFields(error: unknown): { errorType: string; code?: string } {
+  if (!(error instanceof Error)) return { errorType: typeof error };
+  return {
+    errorType: error.constructor.name,
+    ...('code' in error && typeof error.code === 'string' ? { code: error.code } : {}),
+  };
+}
+
 async function dispatchPendingLaunch(
   platform: IPlatformAdapter,
   conversationId: string,
@@ -353,8 +362,11 @@ async function dispatchPendingLaunch(
                     runId,
                   });
                   if (!linked) getLog().warn({ runId }, 'orchestrator.route_miss_link_refused');
-                } catch {
-                  getLog().warn({ runId }, 'orchestrator.route_miss_link_failed');
+                } catch (error) {
+                  getLog().warn(
+                    { runId, ...databaseErrorFields(error) },
+                    'orchestrator.route_miss_link_failed'
+                  );
                 }
               }
             : undefined,
@@ -742,9 +754,9 @@ function attachNativeTools(
                   turnId: crypto.randomUUID(),
                   label,
                 });
-              } catch {
+              } catch (error) {
                 getLog().warn(
-                  { conversationId: conversation.id },
+                  { conversationId: conversation.id, ...databaseErrorFields(error) },
                   'orchestrator.route_miss_record_failed'
                 );
                 return null;

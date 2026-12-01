@@ -91,7 +91,13 @@ export function get(key: string): unknown {
   return cache.get(key);
 }
 
-export function set(key: string, value: unknown): void {
+export function set(
+  key: string,
+  value: unknown,
+  options: { supersedePendingRead?: boolean } = {}
+): void {
+  // An acknowledged mutation can be newer than a read already on its way back.
+  if (options.supersedePendingRead) latestLoad.delete(key);
   cache.set(key, value);
   errors.delete(key);
   notify(key);

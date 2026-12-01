@@ -1808,7 +1808,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Get one routing suggestion supported by cases visible to this caller */
+    /** Get one workflow route or dedicated agent suggestion supported by visible cases */
     get: {
       parameters: {
         query?: never;
@@ -1827,7 +1827,7 @@ export interface paths {
           };
           content: {
             'application/json': {
-              suggestion: components['schemas']['RouteSuggestion'];
+              suggestion: components['schemas']['RouteSuggestion'] | (never | null);
             };
           };
         };
@@ -6157,6 +6157,31 @@ export interface components {
           /** Format: date-time */
           at: string | null;
         };
+    RouteSuggestion:
+      | {
+          /** @enum {string} */
+          kind: 'route';
+          label: string;
+          workflowName: string;
+          cases: {
+            /** Format: uuid */
+            missId: string;
+            conversationId: string;
+            runId: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'agent';
+          label: string;
+          workflowNames: string[];
+          cases: {
+            /** Format: uuid */
+            missId: string;
+            conversationId: string;
+            runIds: string[];
+          }[];
+        };
     AuthStatusResponse: {
       enabled: boolean;
       /** @enum {string} */
@@ -6450,16 +6475,6 @@ export interface components {
       key: string;
       value: string;
     };
-    RouteSuggestion: {
-      label: string;
-      workflowName: string;
-      cases: {
-        /** Format: uuid */
-        missId: string;
-        runId: string;
-        conversationId: string;
-      }[];
-    } | null;
     WorkflowListResponse: {
       workflows: components['schemas']['WorkflowListEntry'][];
       recommended: string[];

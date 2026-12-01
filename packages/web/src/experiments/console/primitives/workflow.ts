@@ -48,6 +48,8 @@ export interface Workflow {
   parseWarnings: NonNullable<components['schemas']['WorkflowListEntry']['parseWarnings']>;
   /** Declared `inputs:` in declaration order; empty when the workflow declares none. */
   inputs: WorkflowInput[];
+  /** The declared result node, when the workflow names one. */
+  returns?: components['schemas']['WorkflowDefinition']['returns'];
 }
 
 type RawWorkflowShape = Pick<components['schemas']['WorkflowDefinition'], 'name'> &
@@ -85,6 +87,7 @@ export function toWorkflow(raw: RawWorkflowEntry): Workflow {
     source: src,
     parseWarnings: raw.parseWarnings ?? [],
     inputs,
+    ...(raw.workflow.returns === undefined ? {} : { returns: raw.workflow.returns }),
   };
 }
 

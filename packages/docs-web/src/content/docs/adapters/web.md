@@ -106,9 +106,14 @@ Attachments are limited to five files of at most 10 MB each. The first message i
 a new conversation cannot include attachments; create the conversation with a
 text message, then attach files on the next turn.
 
-When a native-tool project chat finds no workflow for a task, it gives the miss a short local label. If you later choose a workflow for that task in the same chat, Archon can link the miss to the run. Work finished elsewhere stays unresolved.
+When a native-tool project chat finds no workflow for a request, it gives the task a short label. If you later choose one or more workflows for that same task, the agent can link each run to the original miss. Work finished outside Archon stays unresolved.
 
-Open the project chat to see a suggestion once three visible cases share a label and a workflow. Each linked run must have completed successfully with its latest ordinary approval gate approved. Review the cases and preview a sentence to add to the workflow description. Dismiss the suggestion to hide it until another qualifying case appears. You choose whether to edit the description. [Routing suggestion settings](/reference/configuration/#project-routing-suggestions).
+Project chat can suggest two improvements:
+
+- If three visible cases with the same label used one workflow, **Preview edit** shows a sentence you could add to its routing description.
+- If three visible cases with the same label used the same sequence of workflows, **Review cases** lets you inspect each run in order. **Preview agent brief** outlines a job for a dedicated agent, the steps it could follow, and the inputs, permissions and output to review before authoring it.
+
+All linked runs must have completed successfully, with an approved gate in the final run. The brief is a proposal. Opening it creates no agent and grants no permissions. Dismiss a suggestion to hide the evidence you have already seen. [Routing suggestion settings](/reference/configuration/#project-routing-suggestions).
 
 ## Experimental workflow builder
 

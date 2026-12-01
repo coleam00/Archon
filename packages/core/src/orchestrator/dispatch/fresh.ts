@@ -69,7 +69,7 @@ export async function submitFreshForeground(
   const captured = freshCaptured;
   const submitFresh = async (): Promise<void> => {
     onSubmitted();
-    const result = await freshEngine.submit({
+    await freshEngine.submit({
       platform,
       conversationId,
       cwd,
@@ -108,7 +108,6 @@ export async function submitFreshForeground(
         ...(options?.runConfig ? { runConfig: options.runConfig } : {}),
       },
     });
-    if (options?.onFreshRun && result.workflowRunId) await options.onFreshRun(result.workflowRunId);
   };
   if (setupOwner) await submitFresh();
   else await withRunLiveOwner(captured.preparedSource.runId, {}, submitFresh);

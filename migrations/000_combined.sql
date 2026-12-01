@@ -194,11 +194,25 @@ CREATE TABLE IF NOT EXISTS remote_agent_route_misses (
   UNIQUE(codebase_id, conversation_id, turn_id)
 );
 
+CREATE TABLE IF NOT EXISTS remote_agent_route_miss_followups (
+  miss_id UUID NOT NULL REFERENCES remote_agent_route_misses(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK (position > 1),
+  run_id UUID UNIQUE REFERENCES remote_agent_workflow_runs(id) ON DELETE SET NULL,
+  PRIMARY KEY (miss_id, position)
+);
+
+CREATE OR REPLACE VIEW remote_agent_route_miss_runs AS
+  SELECT id AS miss_id, 1 AS position, run_id FROM remote_agent_route_misses WHERE run_id IS NOT NULL
+  UNION ALL SELECT miss_id, position, run_id FROM remote_agent_route_miss_followups;
+
 CREATE TABLE IF NOT EXISTS remote_agent_route_miss_dismissals (
   miss_id UUID NOT NULL REFERENCES remote_agent_route_misses(id) ON DELETE CASCADE,
   viewer TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (miss_id, viewer)
 );
+
+ALTER TABLE remote_agent_route_miss_dismissals ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 1;
 
 -- ============================================================================
 -- Table 6: Workflow Events

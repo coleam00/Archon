@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from '@hono/zod-openapi';
 import { routeLearningEnabled } from '@archon/core/config/route-learning';
 import { dismissRouteSuggestion, getRouteSuggestion } from '@archon/core/db/route-misses';
+import { routeSuggestionSchema } from '@archon/core/schemas/route-suggestion';
 import { codebaseIdParamsSchema } from './schemas/codebase.schemas';
 import { requireConversationVisibility } from './api-request-auth';
 import {
@@ -11,19 +12,17 @@ import {
   openApiRouteRegistrar,
 } from './api-route-kit';
 
-const suggestionSchema = z
-  .object({
-    label: z.string().min(1).max(80),
-    workflowName: z.string().min(1),
-    cases: z
-      .array(
-        z.object({ missId: z.uuid(), runId: z.string().min(1), conversationId: z.string().min(1) })
-      )
-      .min(3),
-  })
-  .openapi('RouteSuggestion');
+const schemaName = 'RouteSuggestion';
+const suggestionSchema = routeSuggestionSchema.openapi(schemaName);
 
-export const routeSuggestionResponseSchema = z.object({ suggestion: suggestionSchema.nullable() });
+export const routeSuggestionResponseSchema = z.object({
+  suggestion: z.union([suggestionSchema, z.literal(null)]).openapi({
+    anyOf: [
+      { $ref: `#/components/schemas/${schemaName}` },
+      { type: 'object', nullable: true, enum: [null] },
+    ],
+  }),
+});
 
 const errors = {
   401: jsonError('Authentication required'),
@@ -32,13 +31,14 @@ const errors = {
 };
 
 export function registerRouteSuggestionRoutes(app: OpenAPIHono): void {
+  app.openAPIRegistry.register(schemaName, suggestionSchema);
   const register = openApiRouteRegistrar(app);
   register(
     createRoute({
       method: 'get',
       path: '/api/codebases/{id}/route-suggestion',
       tags: ['Codebases'],
-      summary: 'Get one routing suggestion supported by cases visible to this caller',
+      summary: 'Get one workflow route or dedicated agent suggestion supported by visible cases',
       request: { params: codebaseIdParamsSchema },
       responses: {
         200: {

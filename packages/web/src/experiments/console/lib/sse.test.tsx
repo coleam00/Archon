@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { act, useState, type ReactElement } from 'react';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
-import { useAttentionStreamSSE, useConversationSSE } from './sse';
+import { useAttentionStreamSSE, useConversationSSE, useDashboardSSE } from './sse';
 
 class TestEventSource {
   static instances: TestEventSource[] = [];
@@ -227,5 +227,33 @@ test('a replayed item the loaded list does not hold refetches once at ready; a h
     await act(async () => root.unmount());
     container.remove();
     invalidate(K.runsAttention);
+  }
+});
+
+test('a completed run refreshes suggestions while the project chat stays open', async () => {
+  const read = mock(async () => null);
+  const changed = (): void => {};
+  function ProjectChat(): null {
+    useDashboardSSE(changed);
+    useEntity(K.routeSuggestion('live-project'), read);
+    return null;
+  }
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<ProjectChat />));
+    const stream = TestEventSource.instances.at(-1);
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      stream?.send({ type: 'workflow_status', status: 'running', runId: 'run-1' })
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      stream?.send({ type: 'workflow_status', status: 'completed', runId: 'run-1' })
+    );
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    invalidate(K.routeSuggestion('live-project'));
   }
 });

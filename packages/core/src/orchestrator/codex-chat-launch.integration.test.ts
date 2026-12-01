@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers/registry';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { CodexProvider } from '@archon/providers/codex/provider';
@@ -38,7 +39,7 @@ afterEach(async () => {
 });
 
 test.each(['foreground', 'background'] as const)(
-  'Codex chat links the missed task to its %s run',
+  'Codex chat links only the launches for the same task across %s turns',
   verifyMissRecovery
 );
 
@@ -53,25 +54,40 @@ async function verifyMissRecovery(dispatch: 'foreground' | 'background'): Promis
   await writeFile(join(process.env.ARCHON_HOME, 'config.yaml'), 'defaultAssistant: codex\n');
   const project = join(root, 'project');
   await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
-  await writeFile(
-    join(project, '.archon', 'workflows', 'chat-launch.yaml'),
-    `name: chat-launch
+  const steps = [
+    { workflow: 'collect-changes', prompt: 'Collect the changes for those notes', sameTask: true },
+    { workflow: 'inventory', prompt: 'Separately, list the project files', sameTask: false },
+    {
+      workflow: 'draft-notes',
+      prompt: 'Now draft those release notes from the changes',
+      sameTask: true,
+    },
+  ];
+  for (const { workflow } of steps) {
+    const node =
+      workflow === 'draft-notes'
+        ? 'wait:\n      attention: Launch reached the engine'
+        : 'bash: echo done';
+    await writeFile(
+      join(project, '.archon', 'workflows', `${workflow}.yaml`),
+      `name: ${workflow}
 description: Harmless launch proof
 worktree:
   enabled: false
 nodes:
   - id: review
-    wait:
-      attention: Launch reached the engine
+    ${node}
 `
-  );
+    );
+  }
   registerBuiltinProviders();
   const registration = getRegistration('codex');
   clearRegistry();
   let missId: string | undefined;
+  let step: (typeof steps)[number] | undefined;
   const server = createFakeAppServer(() => ({
     toolCalls: [
-      missId === undefined
+      step === undefined
         ? {
             threadId: THREAD_ID,
             turnId: TURN_ID,
@@ -87,10 +103,10 @@ nodes:
             namespace: null,
             tool: 'invoke_workflow',
             arguments: {
-              workflow: 'chat-launch',
+              workflow: step.workflow,
               project: 'fixture',
-              prompt: 'start the harmless workflow',
-              miss_id: missId,
+              prompt: step.prompt,
+              ...(step.sameTask ? { miss_id: missId } : {}),
             },
           },
     ],
@@ -108,7 +124,7 @@ nodes:
   const conversationId = crypto.randomUUID();
   const conversation = await getOrCreateConversation('web', conversationId, codebase.id);
   await updateConversationTitle(conversation.id, 'Launch proof');
-  const backgroundDone = Promise.withResolvers<void>();
+  let backgroundDone = Promise.withResolvers<void>();
   const platform: IPlatformAdapter = {
     capabilities: { messagePersistence: 'adapter', defaultWorkflowDispatch: dispatch },
     sendMessage: async () => {},
@@ -121,41 +137,68 @@ nodes:
     start: async () => {},
     stop: () => {},
   };
+  const beforeExecution: { runId: string; workflow: string }[] = [];
+  const submit = InProcessWorkflowEngine.prototype.submit;
+  const observe = spyOn(InProcessWorkflowEngine.prototype, 'submit').mockImplementation(
+    async function (this: InProcessWorkflowEngine, input) {
+      const runId = input.options?.preCreatedRun?.id;
+      if (runId) {
+        const { rowCount } = await getDatabase().query(
+          'SELECT run_id FROM remote_agent_route_miss_runs WHERE miss_id = $1 AND run_id = $2',
+          [missId, runId]
+        );
+        if (rowCount) beforeExecution.push({ runId, workflow: input.workflow.name });
+      }
+      return submit.call(this, input);
+    }
+  );
   try {
     await handleMessage(platform, conversationId, 'Draft release notes', {
       actor: { kind: 'operator' },
     });
-    const { rows: misses } = await getDatabase().query<{ id: string; run_id: string | null }>(
-      'SELECT id, run_id FROM remote_agent_route_misses WHERE conversation_id = $1',
+    const { rows: misses } = await getDatabase().query<{ id: string }>(
+      'SELECT id FROM remote_agent_route_misses WHERE conversation_id = $1',
       [conversation.id]
     );
     expect(misses).toHaveLength(1);
     missId = misses[0].id;
-    expect(misses[0].run_id).toBeNull();
     expect(server.processes[0].toolResponses[0].result.contentItems).toContainEqual({
       type: 'inputText',
       text: expect.stringContaining(missId),
     });
-    await handleMessage(platform, conversationId, 'Use the harmless workflow for those notes', {
-      actor: { kind: 'operator' },
-    });
-    expect(server.processes[1].toolResponses[0].result.success).toBe(true);
-    const { rows } = await getDatabase().query<{ id: string; parent_conversation_id: string }>(
-      "SELECT id, parent_conversation_id FROM remote_agent_workflow_runs WHERE workflow_name = 'chat-launch'"
+    for (const launch of steps) {
+      step = launch;
+      backgroundDone = Promise.withResolvers<void>();
+      await handleMessage(platform, conversationId, step.prompt, { actor: { kind: 'operator' } });
+      expect(server.processes.at(-1)?.toolResponses[0].result.success).toBe(true);
+      if (dispatch === 'background') await backgroundDone.promise;
+    }
+    const { rows: runs } = await getDatabase().query<{
+      id: string;
+      workflow_name: string;
+      status: string;
+    }>(
+      'SELECT id, workflow_name, status FROM remote_agent_workflow_runs WHERE parent_conversation_id = $1',
+      [conversation.id]
     );
-    expect(rows).toHaveLength(1);
-    expect(rows[0].parent_conversation_id).toBe(conversation.id);
-    if (dispatch === 'background') await backgroundDone.promise;
-    const linked = await getDatabase().query<{ run_id: string }>(
-      'SELECT run_id FROM remote_agent_route_misses WHERE id = $1',
+    expect(runs).toHaveLength(3);
+    expect(runs.map(run => [run.workflow_name, run.status]).sort()).toEqual([
+      ['collect-changes', 'completed'],
+      ['draft-notes', 'paused'],
+      ['inventory', 'completed'],
+    ]);
+    const linked = await getDatabase().query<{ runId: string; workflow: string }>(
+      `SELECT s.run_id AS "runId", r.workflow_name AS workflow FROM remote_agent_route_miss_runs s
+       JOIN remote_agent_workflow_runs r ON r.id = s.run_id WHERE s.miss_id = $1 ORDER BY s.position`,
       [missId]
     );
-    expect(linked.rows[0].run_id).toBe(rows[0].id);
+    expect(linked.rows.map(run => run.workflow)).toEqual(['collect-changes', 'draft-notes']);
+    expect(linked.rows).toEqual(beforeExecution);
     const { getWorkflowRun } = await import('../db/workflows');
-    const run = await getWorkflowRun(rows[0].id);
-    expect(run?.status).toBe('paused');
+    const run = await getWorkflowRun(linked.rows[1].runId);
     expect(run?.metadata.wait).toMatchObject({ kind: 'attention', nodeId: 'review' });
   } finally {
+    observe.mockRestore();
     resolveBinary.mockRestore();
   }
 }

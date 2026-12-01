@@ -172,7 +172,7 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 | POST | `/api/codebases` | Register a codebase (clone or local path) |
 | PATCH | `/api/codebases/{id}` | Rename a codebase |
 | DELETE | `/api/codebases/{id}` | Delete a codebase after container cleanup |
-| GET | `/api/codebases/{id}/route-suggestion` | Read one routing suggestion supported by workflow runs visible to this caller |
+| GET | `/api/codebases/{id}/route-suggestion` | Read one suggestion supported by visible cases: a routing description edit (`route`) or a dedicated agent brief for an ordered workflow sequence (`agent`) |
 | POST | `/api/codebases/{id}/route-suggestion/dismiss` | Dismiss the displayed cases for this viewer until another qualifying case appears |
 | GET | `/api/codebases/{id}/environments` | List isolation environments for a codebase |
 | POST | `/api/codebases/base-branch` | Inspect the remote default branch without registering a project |
