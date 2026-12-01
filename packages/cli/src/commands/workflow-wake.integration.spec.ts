@@ -110,7 +110,7 @@ import { getOrCreateConversation } from ${path('packages/core/src/db/conversatio
 import { closeDatabase } from ${path('packages/core/src/db/connection.ts')};
 import { findOrCreateUserByPlatformIdentity } from ${path('packages/core/src/db/users.ts')};
 import { InProcessWorkflowEngine } from ${path('packages/workflows/src/in-process-engine.ts')};
-import { prepareWorkflowSource, recordSelectedWorkflow } from ${path('packages/workflows/src/run-source.ts')};
+import { prepareWorkflowSource } from ${path('packages/workflows/src/run-source.ts')};
 import { discoverWorkflowsWithConfig } from ${path('packages/workflows/src/workflow-discovery.ts')};
 import { HeadlessPlatform } from ${path('packages/core/src/workflows/headless-platform.ts')};
 import { startRunLiveOwner } from ${path('packages/core/src/services/run-live-owner.ts')};
@@ -126,7 +126,6 @@ const source = await prepareWorkflowSource(deps, { sourceRoot: cwd });
 const discovery = await discoverWorkflowsWithConfig(cwd, loadConfig, deps.providers, source.roots);
 const workflow = discovery.workflows.find(entry => entry.workflow.name === 'cold')?.workflow;
 if (!workflow) throw new Error(JSON.stringify(discovery.errors));
-await recordSelectedWorkflow(source.anchor.root, workflow.name);
 const owner = await startRunLiveOwner(source.runId);
 try {
  const result = await new InProcessWorkflowEngine(deps).submit({
@@ -479,7 +478,9 @@ describe('cold CLI continuation host', () => {
       const end = pending.indexOf('\n');
       const line = pending.slice(0, end);
       pending = pending.slice(end + 1);
-      return JSON.parse(line) as { accepted: number };
+      const parsed = JSON.parse(line) as { accepted: number; action?: string };
+      // The watch's run-file retention loop reports beside the wake passes; skip it.
+      return parsed.action === 'retention' ? readPass() : parsed;
     };
     expect(await readPass()).toMatchObject({ accepted: 0 });
     const db = new Database(join(f.home, 'archon.db'));

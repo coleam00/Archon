@@ -293,6 +293,7 @@ describe('asks-settled starts', () => {
         adopted_from_run_id: null,
         output_root: null,
         checkout_baseline: null,
+        files_retired_at: null,
         item_id: ITEM.id,
       };
       const readsFor = async (files: Record<string, unknown>, waits = false) => {

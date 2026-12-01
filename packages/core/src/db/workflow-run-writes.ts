@@ -23,6 +23,8 @@ import {
   liveAdoptersRefusal,
   liveDescendantsRefusal,
   type DeletedWorkflowRun,
+  type RunFilesKeptReason,
+  type RunFilesRetention,
 } from '@archon/workflows/store';
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
@@ -332,6 +334,39 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
 const DELETE_CHUNK = 500;
 
 /**
+ * `workflow cleanup <days>`'s window: started, and last resumed, before `$1` days ago, so a
+ * run resumed inside the window is not old however long ago it began.
+ */
+function startedBefore(): string {
+  const cutoff = getDialect().nowMinusDays(1);
+  return `started_at < ${cutoff} AND COALESCE(active_phase_started_at, started_at) < ${cutoff}`;
+}
+
+/**
+ * Run-file retention's window: ended before `$1` days ago, so a long run keeps its files for
+ * the whole window after it ends. Every terminal write records `completed_at` and a resume
+ * clears it; a row with none (one that has not ended, or an older writer's) is measured from
+ * its latest start.
+ */
+function endedBefore(): string {
+  return `COALESCE(completed_at, active_phase_started_at, started_at) < ${getDialect().nowMinusDays(1)}`;
+}
+
+/** Every guard that keeps an old run, its row and its files. */
+const ENDED_AND_UNREFERENCED = `status IN (${terminalList})
+           AND ${NO_OPEN_ASKS}
+           AND ${NO_LIVE_DESCENDANTS}
+           AND ${NO_LIVE_ADOPTERS}`;
+
+function assertWindowDays(olderThanDays: number): void {
+  if (!Number.isInteger(olderThanDays) || olderThanDays < 0) {
+    throw new Error(
+      `Invalid olderThanDays: ${String(olderThanDays)} (must be a non-negative integer)`
+    );
+  }
+}
+
+/**
  * Delete terminal workflow runs older than the given number of days, except those kept above.
  * Returns the deleted rows, so the caller can remove their files.
  *
@@ -346,22 +381,13 @@ const DELETE_CHUNK = 500;
 export async function deleteOldWorkflowRuns(
   olderThanDays: number
 ): Promise<{ runs: DeletedWorkflowRun[] }> {
-  if (!Number.isInteger(olderThanDays) || olderThanDays < 0) {
-    throw new Error(
-      `Invalid olderThanDays: ${String(olderThanDays)} (must be a non-negative integer)`
-    );
-  }
-  const cutoff = getDialect().nowMinusDays(1);
+  assertWindowDays(olderThanDays);
   try {
     return await getDatabase().withTransaction(async query => {
       const selected = await query<DeletedWorkflowRun>(
         `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
-         WHERE status IN ('completed', 'failed', 'cancelled')
-           AND started_at < ${cutoff}
-           AND COALESCE(active_phase_started_at, started_at) < ${cutoff}
-           AND ${NO_OPEN_ASKS}
-           AND ${NO_LIVE_DESCENDANTS}
-           AND ${NO_LIVE_ADOPTERS}${getDialect().rowLock()}`,
+         WHERE ${startedBefore()}
+           AND ${ENDED_AND_UNREFERENCED}${getDialect().rowLock()}`,
         [olderThanDays]
       );
       const runs = [...selected.rows];
@@ -382,6 +408,86 @@ export async function deleteOldWorkflowRuns(
     const err = error as Error;
     getLog().error({ err, olderThanDays }, 'db.workflow_runs_cleanup_failed');
     throw new Error(`Failed to clean up old workflow runs: ${err.message}`);
+  }
+}
+
+/**
+ * The runs that ended more than `olderThanDays` days ago (`endedBefore`) whose files were
+ * never retired, eligible or kept with the first guard that keeps them. The guards are those
+ * `deleteOldWorkflowRuns` applies; reads only.
+ */
+export async function listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention> {
+  assertWindowDays(olderThanDays);
+  try {
+    const result = await pool.query<DeletedWorkflowRun & { kept: RunFilesKeptReason | null }>(
+      `SELECT id, output_root, codebase_id,
+              CASE WHEN status NOT IN (${terminalList}) THEN 'not_ended'
+                   WHEN NOT (${NO_OPEN_ASKS}) THEN 'open_asks_or_waits'
+                   WHEN NOT (${NO_LIVE_DESCENDANTS}) THEN 'live_sub_run'
+                   WHEN NOT (${NO_LIVE_ADOPTERS}) THEN 'live_continuation'
+              END AS kept
+         FROM remote_agent_workflow_runs
+        WHERE files_retired_at IS NULL AND ${endedBefore()}
+        ORDER BY COALESCE(completed_at, active_phase_started_at, started_at), id`,
+      [olderThanDays]
+    );
+    const retention: RunFilesRetention = { eligible: [], kept: [] };
+    for (const { kept, id, output_root, codebase_id } of result.rows) {
+      const run = { id: String(id), output_root, codebase_id };
+      if (kept === null) retention.eligible.push(run);
+      else retention.kept.push({ run, reason: kept });
+    }
+    return retention;
+  } catch (error) {
+    const err = error as Error;
+    getLog().error({ err, olderThanDays }, 'db.run_files_retention_list_failed');
+    throw new Error(`Failed to list runs for run-file retention: ${err.message}`);
+  }
+}
+
+/**
+ * Record `files_retired_at` on each listed run still past the window (`endedBefore`) and
+ * eligible, and
+ * return exactly those. The select locks what it returns, as `deleteOldWorkflowRuns` does:
+ * a resume waits for this transaction and then misses its claim, and of two passes the
+ * second finds the run retired. The SQLite adapter refuses `UPDATE ... RETURNING`, so this
+ * selects the rows and then updates exactly those ids.
+ */
+export async function retireRunFiles(
+  runIds: readonly string[],
+  olderThanDays: number
+): Promise<{ runs: DeletedWorkflowRun[] }> {
+  assertWindowDays(olderThanDays);
+  try {
+    return await getDatabase().withTransaction(async query => {
+      const runs: DeletedWorkflowRun[] = [];
+      for (let start = 0; start < runIds.length; start += DELETE_CHUNK) {
+        const chunk = runIds.slice(start, start + DELETE_CHUNK);
+        const list = chunk.map((_, index) => `$${String(index + 2)}`).join(', ');
+        const selected = await query<DeletedWorkflowRun>(
+          `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
+           WHERE id IN (${list})
+             AND files_retired_at IS NULL
+             AND ${endedBefore()}
+             AND ${ENDED_AND_UNREFERENCED}${getDialect().rowLock()}`,
+          [olderThanDays, ...chunk]
+        );
+        const ids = selected.rows.map(run => String(run.id));
+        if (ids.length === 0) continue;
+        const claim = ids.map((_, index) => `$${String(index + 1)}`).join(', ');
+        await query(
+          `UPDATE remote_agent_workflow_runs SET files_retired_at = ${getDialect().now()}
+            WHERE id IN (${claim})`,
+          ids
+        );
+        runs.push(...selected.rows);
+      }
+      return { runs };
+    });
+  } catch (error) {
+    const err = error as Error;
+    getLog().error({ err, olderThanDays }, 'db.run_files_retire_failed');
+    throw new Error(`Failed to retire run files: ${err.message}`);
   }
 }
 

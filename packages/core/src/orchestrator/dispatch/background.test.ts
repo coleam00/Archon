@@ -201,6 +201,7 @@ const mockCreateWorkflowRun = mock<IWorkflowStore['createWorkflowRun']>(() => {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   });
 });
@@ -312,8 +313,9 @@ mock.module('../../utils/error-formatter', () => ({
   classifyAndFormatError: mock((err: Error) => `⚠️ Error: ${err.message}`),
 }));
 
+const mockDiscoverWorkflowsWithConfig = mock(() => Promise.resolve({ workflows: [], errors: [] }));
 mock.module('@archon/workflows/workflow-discovery', () => ({
-  discoverWorkflowsWithConfig: mock(() => Promise.resolve({ workflows: [], errors: [] })),
+  discoverWorkflowsWithConfig: mockDiscoverWorkflowsWithConfig,
 }));
 // Resolves to a paused result so dispatchBackgroundWorkflow's fire-and-forget
 // tail is a no-op (no result card is surfaced to the parent conversation).
@@ -379,9 +381,6 @@ const mockPrepareWorkflowSource = mock<typeof WorkflowRunSource.prepareWorkflowS
       },
     })
 );
-const mockRecordSelectedWorkflow = mock<typeof WorkflowRunSource.recordSelectedWorkflow>(() =>
-  Promise.resolve()
-);
 const capturedSourceOwnerCalls: string[] = [];
 
 mock.module('@archon/workflows/executor', () => ({
@@ -406,7 +405,6 @@ mock.module('@archon/workflows/run-source', () => ({
   }),
   // Bun merges module mocks: stub each capture export to avoid real I/O.
   prepareWorkflowSource: mockPrepareWorkflowSource,
-  recordSelectedWorkflow: mockRecordSelectedWorkflow,
   disposeWorkflowSource: mock(() => Promise.resolve()),
   resolveContinuationWorkflow: mock(() => Promise.resolve(undefined)),
   withCapturedSource: mock((body: Parameters<typeof withObservableCapturedSource>[1]) =>
@@ -887,7 +885,15 @@ describe('dispatchBackgroundWorkflow', () => {
   test('keeps holding the capture when the dispatch gives up after taking it', async () => {
     // No run exists to own the bytes, so the wrapper must reclaim them — one leaked tree
     // per failed dispatch otherwise, on the console's default path.
-    mockRecordSelectedWorkflow.mockRejectedValueOnce(new Error('capture manifest is read-only'));
+    mockDiscoverWorkflowsWithConfig.mockRejectedValueOnce(new Error('capture is unreadable'));
+    const prepared = await mockPrepareWorkflowSource(
+      {} as Parameters<typeof WorkflowRunSource.prepareWorkflowSource>[0],
+      { sourceRoot: '/origin' }
+    );
+    mockPrepareWorkflowSource.mockResolvedValueOnce({
+      ...prepared,
+      manifest: { ...prepared.manifest, scopes: ['project'] },
+    });
     const workflow = makeWorkflow({ worktree: { enabled: false } });
 
     await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);

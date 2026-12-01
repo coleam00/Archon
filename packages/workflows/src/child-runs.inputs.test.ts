@@ -17,6 +17,9 @@ import type { WorkflowDeps } from './deps';
 import type { IWorkflowStore } from './store';
 import { type WorkflowRun } from './schemas/workflow-run';
 import type { ResolvedWorkflow } from './schemas/workflow';
+import { skipFsyncInThisFile } from './file-store/test-utils';
+
+skipFsyncInThisFile();
 
 /** Inputs, returns and typed values cross the parent/child run boundary (#2470, #2637). */
 // ---------------------------------------------------------------------------

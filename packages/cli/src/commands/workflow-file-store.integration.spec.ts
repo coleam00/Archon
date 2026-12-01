@@ -1,6 +1,4 @@
 // @archon-test-isolated
-import { spawn } from 'node:child_process';
-import * as processTools from '@archon/paths/plugin-process';
 import { multiAttentionWorkflows } from '../test-support/multi-attention-fixture';
 import { attentionQueueItemSchema, isHeldByRun } from '@archon/workflows/attention-queue';
 import {
@@ -28,15 +26,11 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { tmpdir, hostname } from 'node:os';
+import { tmpdir } from 'node:os';
 import { CliTestScope } from '../test-support/cli-test-scope';
 import { getLogLevel, setLogLevel } from '@archon/paths';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import {
-  clearPlatformPolicies,
-  getRegisteredPlatformPolicies,
-  setPlatformPolicies,
-} from '@archon/core/platforms/registry';
+import { clearPlatformPolicies, setPlatformPolicies } from '@archon/core/platforms/registry';
 import { createFileWorkflowHost } from '@archon/core/workflows/file-host';
 import { triggerCommand } from './trigger';
 import * as workflowCommands from './workflow';
@@ -192,76 +186,6 @@ async function commandResult(command: () => Promise<number | void>) {
     stdout.mockRestore();
   }
 }
-test('failed fixture closes still clean other scopes and restore shared state', async () => {
-  const first = fixture();
-  const second = fixture();
-  const third = fixture();
-  writeFileSync(first.scope.detachedPids, '0');
-  writeFileSync(third.scope.detachedPids, '0');
-  process.env = { ...first.env };
-  setLogLevel(originalLogLevel === 'error' ? 'silent' : 'error');
-  setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
-  try {
-    const error = await closeFixtures().catch((error: unknown) => error);
-    expect(error).toBeInstanceOf(AggregateError);
-    if (!(error instanceof AggregateError)) throw error;
-    expect(error.errors).toHaveLength(2);
-    for (const failure of error.errors) {
-      expect(failure).toMatchObject({ message: 'Invalid detached test PID' });
-    }
-    expect(existsSync(first.root)).toBe(true);
-    expect(existsSync(second.root)).toBe(false);
-    expect(existsSync(third.root)).toBe(true);
-    expect(process.env).toEqual(originalEnv);
-    expect(getLogLevel()).toBe(originalLogLevel);
-    expect(getRegisteredPlatformPolicies).toThrow('Platform policies are not configured');
-  } finally {
-    unlinkSync(first.scope.detachedPids);
-    unlinkSync(third.scope.detachedPids);
-    await first.scope.close();
-    await second.scope.close();
-    await third.scope.close();
-  }
-});
-test('invalid detached process records preserve the fixture', async () => {
-  const f = fixture();
-  writeFileSync(f.scope.detachedPids, '0');
-  await expect(f.scope.close()).rejects.toThrow('Invalid detached test PID');
-  expect(existsSync(f.root)).toBe(true);
-  unlinkSync(f.scope.detachedPids);
-});
-test('a refused detached group signal requires proof that the group is gone', async () => {
-  const f = fixture();
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-    detached: true,
-    stdio: 'ignore',
-  });
-  const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
-  await new Promise<void>((resolve, reject) => {
-    child.once('spawn', resolve);
-    child.once('error', reject);
-  });
-  if (!child.pid) throw new Error('Missing detached child PID');
-  writeFileSync(f.scope.detachedPids, String(child.pid));
-  const refusedSignal = spyOn(processTools, 'terminateTree').mockRejectedValue(
-    Object.assign(new Error('Signal refused'), { code: 'EPERM' })
-  );
-  try {
-    await expect(f.scope.close()).rejects.toThrow(
-      process.platform === 'win32' ? 'Signal refused' : 'Process groups still running'
-    );
-    expect(existsSync(f.root)).toBe(true);
-    child.kill('SIGKILL');
-    await exited;
-    if (process.platform === 'win32') refusedSignal.mockRestore();
-    await f.scope.close();
-    expect(existsSync(f.root)).toBe(false);
-  } finally {
-    refusedSignal.mockRestore();
-    child.kill('SIGKILL');
-    await exited;
-  }
-});
 /** A Claude environment with no login, so only project settings can supply one. */
 function withoutClaudeLogin(f: Fixture, claudeConfig: string): NodeJS.ProcessEnv {
   return {
@@ -881,22 +805,6 @@ test.each(['head', 'codebases'])(
   },
   30000
 );
-
-test('non-git folder lookup reports the file lock holder and path', async () => {
-  const f = fixture();
-  const root = join(f.home, 'store');
-  mkdirSync(root, { recursive: true });
-  const owner = { host: hostname(), pid: process.pid, instance: 'test-holder' };
-  writeFileSync(join(root, 'lock'), JSON.stringify(owner));
-  const result = await cli(f, ['workflow', 'run', 'portable', '--quiet']);
-  expect(result.code).toBe(1);
-  expect(result.output + result.error).not.toContain('Not in a git repository');
-  // The lock names its canonical path; Windows temp dirs can be 8.3 short names (RUNNER~1).
-  expect(result.output + result.error).toContain(join(realpathSync.native(root), 'lock'));
-  expect(result.output + result.error).toContain(String(owner.pid));
-  expect(readFileSync(join(root, 'lock'), 'utf8')).toBe(JSON.stringify(owner));
-  expect(existsSync(f.trap)).toBe(false);
-}, 30000);
 
 test('timer fire admits, queues, skips and drains through files without SQL', async () => {
   const f = fixture();

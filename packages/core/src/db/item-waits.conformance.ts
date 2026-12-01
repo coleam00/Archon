@@ -246,6 +246,50 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     }
   });
 
+  test('run-file retention keeps the files of a run whose waits are open, and a retired run still reads on its item', async () => {
+    const harness = await makeHarness();
+    try {
+      const waiting = await completeWithWaits(harness, [checks(HEAD)]);
+      // An ended run with a result on its item, which retirement must keep.
+      const doneRun = await harness.store.createWorkflowRun({
+        workflow_name: 'other',
+        user_message: '',
+        codebase_id: CONFORMANCE_CODEBASE_ID,
+        item_key: 'pr-8',
+      });
+      await harness.store.claimPendingWorkflowRun(doneRun.id);
+      await harness.store.completeWorkflowRun(doneRun.id, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'enum', value: 'planned' },
+      });
+      const done = doneRun.id;
+      const old = new Date(Date.now() - 10 * 86_400_000);
+      for (const id of [waiting, done])
+        await harness.backdate(id, {
+          started_at: old,
+          active_phase_started_at: old,
+          completed_at: old,
+        });
+      expect(await harness.store.listRunFilesRetention(1)).toEqual({
+        eligible: [expect.objectContaining({ id: done })],
+        kept: [{ run: expect.objectContaining({ id: waiting }), reason: 'open_asks_or_waits' }],
+      });
+      expect((await harness.store.retireRunFiles([waiting, done], 1)).runs).toEqual([
+        expect.objectContaining({ id: done }),
+      ]);
+      const item = await harness.store.getItemRuns(await projectKey(harness), 'pr-8');
+      expect(item?.runs).toEqual([
+        expect.objectContaining({
+          id: done,
+          status: 'completed',
+          completed_outcome: 'planned',
+          files_retired_at: expect.any(Date),
+        }),
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   test('an event for the waited revision starts the next stage on the item once', async () => {
     const harness = await makeHarness();
     try {

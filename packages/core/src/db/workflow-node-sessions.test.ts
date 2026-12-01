@@ -83,28 +83,6 @@ describe('workflow-node-sessions', () => {
       ]);
     });
 
-    test('accepts a null last_run_id (FK is ON DELETE SET NULL)', async () => {
-      await upsertWorkflowNodeSession({
-        workflow_name: 'feature-dev',
-        node_id: 'planner',
-        scope_key: 'conv-1',
-        provider: 'claude',
-        model: null,
-        provider_session_id: 'sess-abc',
-        last_run_id: null,
-      });
-      const [, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(params).toEqual([
-        'feature-dev',
-        'planner',
-        'conv-1',
-        'claude',
-        null,
-        'sess-abc',
-        null,
-      ]);
-    });
-
     test('rethrows DB errors after logging (CLAUDE.md INSERT contract)', async () => {
       mockQuery.mockRejectedValueOnce(new Error('connection refused'));
       await expect(

@@ -14,7 +14,11 @@ import { writeStdout } from '../utils/stdout';
 import { getLog, resolveRunIdArg } from './workflow-shared';
 
 export { workflowRunCommand } from './workflow-run-owned';
-export { workflowCleanupCommand, workflowOrphanCleanupCommand } from './workflow-cleanup';
+export {
+  workflowCleanupCommand,
+  workflowOrphanCleanupCommand,
+  workflowRetentionCommand,
+} from './workflow-cleanup';
 export {
   WorkflowListLookupError,
   workflowGetCommand,

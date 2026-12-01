@@ -305,7 +305,6 @@ async function twoRepos() {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
     ARCHON_TRIGGER_HOST: '',
-    ARCHON_WEBHOOK_SOURCES: '',
     DATABASE_URL: '',
     ARCHON_HOME: archonHome,
     GITHUB_TOKEN: '',

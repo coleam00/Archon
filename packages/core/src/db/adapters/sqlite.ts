@@ -547,7 +547,8 @@ export class SqliteAdapter implements IDatabase {
         output_root TEXT,
         checkout_baseline TEXT,
         item_id TEXT REFERENCES remote_agent_items(id),
-        completed_outcome TEXT
+        completed_outcome TEXT,
+        files_retired_at TEXT
       );
 
       -- The durable thing runs are about; see migrations/000_combined.sql.

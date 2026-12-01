@@ -34,6 +34,7 @@ import {
 } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
+import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import {
   HEAD,
   accept,
@@ -421,6 +422,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlRunDeleteConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
   describeSqlLaunchRecordConformance(makeHarness);
+  describeSqlChildItemRefusalConformance(makeHarness);
   test('age cleanup does not delete a run that resumes while cleanup selects it', async () => {
     const harness = await makeHarness();
     const gate = new Pool({ connectionString: harness.url, max: 1 });

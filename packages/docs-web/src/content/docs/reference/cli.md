@@ -499,9 +499,9 @@ A run freezes what an install of the folder would hold: in a git checkout, its t
 
 A pack folder that also holds `.archon/workflows/<name>/` has two copies of one pack, and neither loads. A `defaults` or `fixtures` directory there is project data, not a copy, so a pack with either name still loads from its folder. An invalid manifest fails the same way. Either is reported as that pack's load error, and the project's other workflows still run. A manifest of another kind (provider, forge) does not make its directory a pack folder.
 
-The capture lives at `~/.archon/workspaces/<project>/workflow-source/runs/<run-id>/`, beside the run's artifacts, and is kept as long as the run's other output. It is not inside `$ARTIFACTS_DIR`, which is the run's output channel. Its manifest records a content digest and the source-resolution settings, and the run row stores both too. Archon hashes the full capture during discovery, on resume and before every later command, named script or composed-source read, and refuses the read, and any container dispatch, when the capture changed. Start a fresh run to execute the current workflow.
+The capture lives at `~/.archon/workspaces/<project>/workflow-source/runs/<run-id>/`, beside the run's artifacts, and is kept as long as the run's other output. That path is a link into `workflow-source/store/<key>/`, which holds one copy of each capture for every run of the project that froze the same files, directories, permission bits and source-resolution settings, from whichever checkout. The run row records the key, and a resume reads the entry it names through the run's link. A missing entry or link fails the run with `source_unavailable`: the link is never recreated, and a copy outside the store never stands in, nor does a link placed at `store/<key>` itself. A link to anything but that entry, or an entry whose files, directories or permissions changed, is refused the same way. A run captured before the store existed holds its own copy. A damaged entry fails every run that links to it, and a new run of the same source refuses to start; remove `workflow-source/store/<key>/` and the next run stores the capture again. It is not inside `$ARTIFACTS_DIR`, which is the run's output channel. Its manifest records a content digest and the source-resolution settings, and the run row stores both too. Archon hashes the full capture during discovery, on resume and before every later command, named script or composed-source read, and refuses the read, and any container dispatch, when the capture changed. Start a fresh run to execute the current workflow.
 
-When this host cannot read the capture, or it is missing here, the run never falls back to live source. After admission, Archon releases the run so a host that can read the capture continues it (see [`workflow wake`](#workflow-wake)); if recording that release fails, the run is recorded as failed. Before admission, execution is refused until the capture is readable. A run that started before Archon captured source resumes against the current source with a warning. An older capture without stored source-resolution settings is verified against its digest, and its settings are copied from the manifest to the run row on first resume.
+When this host cannot read the capture, or a capture with its own directory is missing here, the run never falls back to live source. (A shared store entry or run link that is missing fails the run, as above.) After admission, Archon releases the run so a host that can read the capture continues it (see [`workflow wake`](#workflow-wake)); if recording that release fails, the run is recorded as failed. Before admission, execution is refused until the capture is readable. A run that started before Archon captured source resumes against the current source with a warning. An older capture without stored source-resolution settings is verified against its digest, and its settings are copied from the manifest to the run row on first resume.
 
 These checks find a mismatch that exists when Archon checks. They do not seal the directory or make execution a security sandbox: another process running as the Archon user can still change a file after a check, and parallel nodes that already started are not cancelled. Inline node bodies and command bodies compiled into an included graph are already in memory. A runtime `workflow:` child captures the live authoring source when the child starts. Under a parent whose definitions came from the base branch, that is the parent's captured definitions with the definition files the parent's checkout changed since it started laid on top. If the parent's recorded authoring directory has moved or been deleted, Archon refuses to start the child rather than capture a same-named workflow from the target checkout.
 
@@ -2352,9 +2352,9 @@ archon workflow wake schedule status --json
 archon workflow wake schedule remove --json
 ```
 
-The job is the same native schedule `trigger schedule install` writes (see [trigger schedules](#trigger-schedules) for the files on each platform): a LaunchAgent on macOS, a systemd user timer and the oneshot service it starts on Linux, and a `\Archon\<label>` Task Scheduler task on Windows. Each scheduler starts the command at an interval and never starts it while it is still running, so the job holds one long-lived watch per install, and the interval is how soon a watch that exited is started again: after a crash, after a kill, or after an update to a source install or to a binary replaced in place, when the watch exits with 75 so it starts again on the new code. The watch process itself polls every five seconds. `--interval <seconds>`, on `install` only, sets that interval: a positive integer, defaulting to 5, or on Windows a whole number of minutes, defaulting to 60, because Task Scheduler repeats a task in whole minutes. The job id is keyed on `ARCHON_HOME`, so each install on the machine gets its own job.
+The job is the same native schedule `trigger schedule install` writes (see [trigger schedules](#trigger-schedules) for the files on each platform): a LaunchAgent on macOS, a systemd user timer and the oneshot service it starts on Linux, and a `\Archon\<label>` Task Scheduler task on Windows. Each scheduler starts the command at an interval and never starts it while it is still running, so the job holds one long-lived watch per install, and the interval is how soon a watch that exited is started again: after a crash, after a kill, or after an update to a source install or to a binary replaced in place, when the watch exits with 75 so it starts again on the new code. The watch process itself polls every five seconds. `--interval <seconds>`, on `install` only, sets that interval: a positive integer, defaulting to 5, or on Windows a whole number of minutes, defaulting to 60, because Task Scheduler repeats a task in whole minutes. The job id is keyed on the real path of `ARCHON_HOME`, so each install on the machine gets its own job and any spelling of one home (a trailing slash, a symlink) names the same one. A job an earlier version installed under another spelling is not found; see [trigger schedules](#trigger-schedules) for how to remove it.
 
-The job runs at load and at login, and records an absolute executable, working directory, `ARCHON_HOME`, and the installing shell's `PATH`. When the installing shell sets `ARCHON_WEBHOOK_SOURCES` and `ARCHON_HOME/.env` does not, the job passes that file, as an absolute path, to the watch with `--sources <file>`, so the job's watch observes it while a server on the same `ARCHON_HOME` does not have to: a value in `ARCHON_HOME/.env` is loaded by every process on the install and wins over a process's own environment. Without it, the watch reads `ARCHON_WEBHOOK_SOURCES` from `ARCHON_HOME/.env` as any process does. The job's watch stops when the sources file it loaded changes or is removed, so the job starts it again on the new file within its interval. Its output is discarded, so each pass of the job's watch is recorded in `ARCHON_HOME/schedules/<job id>.last-pass.json` instead: `at`, `pid`, `ok`, per loop (`wake` for continuations and drains, `observe` for sources) the time, `ok` and `errors` of its latest pass, `lastFailure` (the time and errors of this watch's latest failed pass, kept after later passes succeed, because a watch reuses what it read of an unchanged issue, so a label start it failed to record may not be tried again until it restarts), and `sources`, the file it loaded. A job-started watch that fails before its first pass, such as on a sources file that does not load, records that as a failed pass. A watch with no job installed records nothing. The job records the resolved executable path, which for Homebrew is the versioned file, so after `brew upgrade archon` remove and install the schedule again; otherwise the scheduler keeps starting the old version, or nothing once it is removed. Reinstalling identical configuration loads the job when the scheduler has not. Remove then install to change its interval, executable, or `PATH`, to add `PATH` to a schedule installed before it was recorded, or to upgrade an existing one-shot wake schedule to watch mode.
+The job runs at load and at login, and records an absolute executable, working directory, `ARCHON_HOME`, and the installing shell's `PATH`. When the installing shell sets `ARCHON_WEBHOOK_SOURCES` and `ARCHON_HOME/.env` does not, the job passes that file, as an absolute path, to the watch with `--sources <file>`, so the job's watch observes it while a server on the same `ARCHON_HOME` does not have to: a value in `ARCHON_HOME/.env` is loaded by every process on the install and wins over a process's own environment. Without it, the watch reads `ARCHON_WEBHOOK_SOURCES` from `ARCHON_HOME/.env` as any process does. The job's watch stops when the sources file it loaded changes or is removed, so the job starts it again on the new file within its interval. Its output is discarded, so each pass of the job's watch is recorded in `ARCHON_HOME/schedules/<job id>.last-pass.json` instead: `at`, `pid`, `ok`, per loop (`wake` for continuations and drains, `observe` for sources, `retention` for [run-file retention](/reference/configuration/#run-file-retention)) the time, `ok` and `errors` of its latest pass, and for `retention` also `runs` (runs cleared whole), `bytes` (freed), `kept` (each run past the window that keeps its files, as `{ runId, reason, detail }`, such as `shared_database` on PostgreSQL) and `unlocated` (each run whose files could not be located, as `{ runId, reason }`), `lastFailure` (the time and errors of this watch's latest failed pass, kept after later passes succeed, because a watch reuses what it read of an unchanged issue, so a label start it failed to record may not be tried again until it restarts), and `sources`, the file it loaded. A job-started watch that fails before its first pass, such as on a sources file that does not load, records that as a failed pass. A watch with no job installed records nothing. The job records the resolved executable path, which for Homebrew is the versioned file, so after `brew upgrade archon` remove and install the schedule again; otherwise the scheduler keeps starting the old version, or nothing once it is removed. Reinstalling identical configuration loads the job when the scheduler has not. Remove then install to change its interval, executable, or `PATH`, to add `PATH` to a schedule installed before it was recorded, or to upgrade an existing one-shot wake schedule to watch mode.
 
 `remove` takes the job off the scheduler and deletes its files. Only launchd stops a running watch when its job is removed, so a watch that found the job's definition file when it started stops itself within one poll once that file is gone or is a different file, such as the one a later `install` writes. A remove then install therefore leaves one watch, on the new configuration. A watch started by hand while no job was installed is not affected. `status` prints `{"installed": false}`, or `"installed": true` with `path` (the job's definition file), `registered` (the scheduler has it loaded) and, once the job's watch has run a pass, `lastPass`, the record above, or `lastPassUnreadable`, why the record exists but could not be read (it is never read as no pass); without `--json` it says when the last pass ran and what it failed on, or that its record could not be read. A job that is installed but not registered is loaded again by `install`. `remove` also deletes the last-pass record. On Linux the watch shows as `activating` in `systemctl --user status <label>.service` for as long as it runs. On Windows, a launcher failure is appended to `ARCHON_HOME\schedules\<label>.log`, and Task Scheduler shows the task's last run result as `0x800710E0` ("the operator or administrator has refused the request") once a minute while the watch runs: that is the scheduler declining to start a second copy, as the job intends, not a failure. See [workflow trigger scheduling](/guides/workflow-triggers/#scheduling-limits) for login, sleep, environment, and scheduler caveats, and [`trigger check`](#trigger) for the report of observing sources that no installed watch reads.
 
@@ -2383,8 +2383,9 @@ not ended continues from is kept too, because an adopter reads its artifacts. A 
 cleanup removes it once they have closed or ended.
 
 Each deleted run's artifacts directory, log and frozen workflow source are removed with it
-(see [a run's files on disk](/reference/database/#a-runs-files-on-disk)). The command
-reports the runs deleted, the disk space their files took and the state revisions pruned.
+(see [a run's files on disk](/reference/database/#a-runs-files-on-disk)). A shared
+workflow source entry is removed once no remaining run links to it, and the command counts
+those entries. The command reports the runs deleted, the disk space their files took and the state revisions pruned.
 It prints each path it could not remove with the error to stderr and exits 1. The rows
 stay deleted, and once the cause is fixed a later `--orphans --yes` removes those paths.
 A removal that failed part way has just changed its path, and `--orphans` waits until a
@@ -2397,15 +2398,40 @@ archon workflow cleanup              # Default: 7 days
 archon workflow cleanup 30           # Custom threshold
 archon workflow cleanup --orphans    # List files of runs deleted earlier
 archon workflow cleanup --orphans --yes
+archon workflow cleanup --retention  # List files of runs that ended over retention.days ago
+archon workflow cleanup --retention --yes
 ```
 
+`--retention` deletes no rows. It runs [run-file retention](/reference/configuration/#run-file-retention)
+once: for the runs that ended more than `retention.days` days ago (default 14), it
+prints, per project storage root, how many runs and how much space their frozen workflow
+source, artifacts and log take (`<root>: <n> run(s), <size>`), then the total it would
+free. Only `--yes` removes them; it then prints the totals it freed. The run count is the
+runs cleared whole; the size counts every file that went, including those of a run whose
+removal failed part way. The runs keep their rows and
+events, and a later `--retention` does not list them again. Each run past the window that
+keeps its files is printed with why: it has not ended, it left asks or waits open on its
+item, a sub-run of it has not ended, a run that continues from it has not ended, or one
+of its run directories links outside the project workspace, or this install uses a
+PostgreSQL database other Archon homes may share (then every run is kept). A run whose
+files it could not find is printed because no storage location can be built for it. A path
+it could not check
+or remove is printed with the error to stderr, its run is not counted as freed, and the
+command exits 1. With `retention.days: false`
+it says retention is off and removes nothing. It runs from any directory, since the pass
+covers the whole install. It takes no days argument and cannot be
+combined with `--orphans`. `archon serve` and `archon workflow wake --watch` run the same
+pass on their own.
+
 `--orphans` deletes no rows. It lists run-id paths under every project whose run has no
-row in the selected store, with each size and the total. It leaves a path that changed in
-the last 6 hours, because a container run's frozen source can exist before its row does.
+row in the selected store, and shared workflow source entries that no remaining run links
+to, with each size and the total. It leaves a run path that changed in the last 6 hours,
+because a container run's frozen source can exist before its row does.
 It says how many paths it left this way and when to run it again to list them. Only
-`--yes` removes the listed paths. `--yes` is refused while this `ARCHON_HOME` also holds
-the other store's history, because those runs have no row here. Moving that history out of
-`ARCHON_HOME` does not make its runs' files safe to remove: they still belong to its rows.
+`--yes` removes the listed paths. It removes a listed source entry only if no run linked
+to it in the meantime, and also removes the entries the removed links were the last to use.
+`--yes` is refused while this `ARCHON_HOME` also holds the other store's history, because
+those runs have no row here. Moving that history out of `ARCHON_HOME` does not make its runs' files safe to remove: they still belong to its rows.
 
 A PostgreSQL database leaves nothing in `ARCHON_HOME` to detect. When the command opened
 SQLite or the file store, it says that it could not check a PostgreSQL database. If runs of
@@ -2825,7 +2851,10 @@ The interval is a positive integer in seconds, defaulting to 21600 (6 hours, the
 default). The job runs at load and then every interval, from the Archon home, and records
 an absolute executable, `ARCHON_HOME`, and the installing shell's `PATH`, which must
 contain `git` and `gh`. There is one job per install: one pass covers every project
-registered there, and the scheduler never starts a pass while the previous one runs.
+registered there, and the scheduler never starts a pass while the previous one runs. The
+job id is keyed on the real path of `ARCHON_HOME`, so any spelling of one home names the
+same job, as for [trigger schedules](#trigger-schedules), which also says how to remove a
+job an earlier version installed under another spelling.
 Reinstalling identical configuration loads the job when the scheduler has not; to
 change the interval, executable or `PATH`, remove it and install again. `install`
 refuses a file-store install, because merged cleanup needs the database.
@@ -3127,8 +3156,8 @@ or at or after it. `--by-model <node>` splits them instead by the model label th
 in its output's `metric_dimensions`; with `--compare`, each value is compared on its own. `--by-model` and
 `--by-dimension` cannot be combined.
 
-Text output prints one line per metric for its newest instrument: name, kind and unit,
-`value` (the sum for a `count`, the mean for a `score`), `n`, the 95% interval for a score
+Text output summarises each metric’s newest instrument first: name, kind and unit,
+`value` for a `count` (its sum), or `mean` and `median` for a `score`, `n`, the 95% interval for a score
 of at least two records, the latest record, and the instrument with the models that ran its
 `instrument_node`, such as `[judge-v1 on claude/claude-opus-5-5@high]`. An indented line
 gives the cost and tokens of the producing runs, with how many runs recorded no cost, no
@@ -3142,9 +3171,11 @@ then `(mixed)` and `(none)`, with its value, `n`, interval, its difference from 
 model labels combined (`vs rest`, with its interval and `separated`), the requested models
 it merges, and its cost, and the output ends with a line that the split is observational.
 With `--by-dimension`, each entry adds a `by <key>:` line, then one line per value and
-`(none)` with the same figures but no models; with `--compare`, an indented `compare` and
+`(none)`. Each dimension row prints `value` (the mean for a score), `n`, the interval when available,
+the difference from the other values when available, and cost. Only instrument summaries print a median.
+With `--compare`, an indented `compare` and
 `delta` line follows each value, and the output ends with both observational lines. `--json` prints one `MetricsReport` document, the same
-shape `GET /api/metrics` returns, with names and instruments in sorted order.
+shape `GET /api/metrics` returns, with names and instruments in sorted order. There a score's mean stays in `value`.
 
 A record that conflicts with its name's first definition is left out and reported on
 stderr as `error: metric <name> is <definition>; run <id> node <node> offered
@@ -3229,7 +3260,9 @@ archon trigger schedule status --config <timer-binding.json>
 archon trigger schedule remove --config <timer-binding.json>
 ```
 
-The job runs `archon trigger fire --config <absolute file>` every `schedule.intervalSeconds`, and once when the scheduler loads it if `schedule.runAtLoad` is true: at install and at each login. It runs as the installing user, from the binding's `launch.cwd`, with exactly two variables set: `ARCHON_HOME`, and the `PATH` of the shell that ran `install`. No other variables and no credentials are copied. The job's name is `com.archon.trigger.<id>`, where the id is derived from `ARCHON_HOME` as written, the source instance and the binding. `install`, `status` and `remove` find the binding's job by the directory `ARCHON_HOME` names, as `trigger check` does, so another spelling of the same home (a trailing slash, a symlink) reaches the same job.
+The job runs `archon trigger fire --config <absolute file>` every `schedule.intervalSeconds`, and once when the scheduler loads it if `schedule.runAtLoad` is true: at install and at each login. It runs as the installing user, from the binding's `launch.cwd`, with exactly two variables set: `ARCHON_HOME`, and the `PATH` of the shell that ran `install`. No other variables and no credentials are copied. The job's name is `com.archon.trigger.<id>`, where the id is derived from the real path of `ARCHON_HOME`, the source instance and the binding. So `install`, `status` and `remove` under any spelling of the same home (a trailing slash, a symlink) name the same job; a home that does not exist yet is named by the real path of its nearest existing parent, so the id does not change when `install` creates it. The job records `ARCHON_HOME` as spelled at install. The [wake job](#wake-timers) and the [merged cleanup job](#isolation-cleanup-schedule) are named the same way.
+
+A version before this one keyed the id on `ARCHON_HOME` as written, so a job it installed under a spelling that is not the home's real path has an id this version never computes, under any spelling. Remove such a job with the earlier version, under the spelling it was installed with, before upgrading. After upgrading, remove it through the scheduler and install it again: on macOS `launchctl bootout gui/$(id -u)/<label>`, then delete its plist; on Linux `systemctl --user disable --now <label>.timer`, then delete its `.timer` and `.service` and run `systemctl --user daemon-reload`; on Windows `schtasks.exe /Delete /TN \Archon\<label> /F`, then delete its `.xml` and `.cmd`. The labels start with `com.archon.trigger.`, followed by `workflow-wake-` for the wake job and `isolation-cleanup-` for the cleanup job, and `trigger check` lists such a trigger timer with its file under `timer`.
 
 | Platform | Scheduler | Files `install` writes |
 | --- | --- | --- |
@@ -3239,7 +3272,7 @@ The job runs `archon trigger fire --config <absolute file>` every `schedule.inte
 
 On every platform the job's standard output and error are appended to `ARCHON_HOME/schedules/<label>.log`. The log is never rotated, and `remove` keeps it.
 
-- `install` is idempotent. An identical job that is loaded is left alone, and one the scheduler has not loaded is loaded. A different job under the same name, for example after `PATH` changed or an upgrade changed the rendered job, is refused with the `remove` command to run first. A macOS timer installed before the log existed is refused this way once. Under another spelling of `ARCHON_HOME`, `install` acts on the job already installed with the spelling it recorded, so the binding never gets a second timer.
+- `install` is idempotent. An identical job that is loaded is left alone, and one the scheduler has not loaded is loaded. A different job under the same name, for example after `PATH` changed or an upgrade changed the rendered job, is refused with the `remove` and `install` commands to run, in that order, with the `--config` path quoted as one shell word. A macOS timer installed before the log existed is refused this way once. Under another spelling of `ARCHON_HOME`, `install` names the same job but records a different `ARCHON_HOME`, so it is refused this way too, and the refusal names the `ARCHON_HOME` the job was installed with: the binding never gets a second timer. To move the job to the new spelling, run the `remove` and `install` commands the refusal prints, once, from that shell. The wake and merged cleanup jobs refuse the same way.
 - `remove` unloads the job and deletes only the files `install` wrote. It succeeds for a job the scheduler has not loaded, and prints `{"bindingId", "schedule": "remove", "removed"}`, where `removed` is false when no job was installed.
 - `status` prints `{"bindingId", "schedule": "status", "installed": false}`, or for an installed job `"installed": true` with `path` (the plist, the `.timer` unit or the task XML), `registered` (the scheduler has the job loaded), `log`, and `lastRunAt`: the log's last write time, or null before the job has written to it. A run the scheduler cannot start at all, such as one whose executable is gone, writes nothing to the log, so `lastRunAt` does not move. Read that failure from the scheduler's own record: `launchctl print gui/$(id -u)/<label>` on macOS, `systemctl --user status <label>.service` on Linux, and on Windows the task's history in Task Scheduler, which shows that `conhost.exe` started but not whether `archon` did, so when `lastRunAt` stops moving, check that the `archon` path in the task's action still exists.
 

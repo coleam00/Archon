@@ -907,8 +907,15 @@ describe('a pack folder given as the source', () => {
 function runWith(
   capture: WorkflowSourceCapture,
   workflowName: string
-): { workflow_name: string; metadata: Record<string, unknown> } {
+): {
+  id: string;
+  workflow_name: string;
+  metadata: Record<string, unknown>;
+  files_retired_at: null;
+} {
   return {
+    id: 'run-with-capture',
+    files_retired_at: null,
     workflow_name: workflowName,
     metadata: {
       [WORKFLOW_SOURCE_METADATA_KEY]: {

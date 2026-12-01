@@ -1,8 +1,18 @@
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { mkdir, mkdtemp, readdir, readFile, unlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  symlink,
+  unlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { NativeScheduleConfig } from '../triggers/native-schedule';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
@@ -28,6 +38,7 @@ function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun 
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     ...overrides,
   };
@@ -83,9 +94,10 @@ mock.module('../utils/engine-fingerprint', () => ({
   engineChangedSinceLoad: () => false,
 }));
 const inspect = mock(
-  async (): Promise<
-    Awaited<ReturnType<typeof realNativeSchedule.inspectNativeSchedule>> | undefined
-  > => undefined
+  async (_target?: {
+    id: string;
+  }): Promise<Awaited<ReturnType<typeof realNativeSchedule.inspectNativeSchedule>> | undefined> =>
+    undefined
 );
 /** The wake job's definition file a watch follows; none unless a test installs one. */
 let wakeJobDefinition: string | undefined;
@@ -95,6 +107,15 @@ mock.module('../triggers/native-schedule', () => ({
   removeNativeSchedule: remove,
   inspectNativeSchedule: inspect,
   nativeScheduleDefinition: () => wakeJobDefinition,
+}));
+
+// A watch runs run-file retention beside its passes; off unless a test turns it on.
+const retentionPass = mock<
+  typeof import('@archon/core/services/cleanup/run-retention').runConfiguredRetention
+>(async () => undefined);
+mock.module('@archon/core/services/cleanup/run-retention', () => ({
+  runRetentionPass: mock(),
+  runConfiguredRetention: retentionPass,
 }));
 
 /** The command reads the host platform, which picks the default interval. */
@@ -109,10 +130,13 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
 }
 import { workflowContinuationCommand } from './workflow-continuations';
 import { workflowWakeScheduleCommand } from './wake-schedule';
+import { isolationCleanupScheduleCommand } from './isolation-schedule';
 
 beforeEach(() => {
   output.length = 0;
   fingerprint = 'engine';
+  retentionPass.mockReset();
+  retentionPass.mockResolvedValue(undefined);
   scan.mockReset();
   scan.mockResolvedValue([]);
   resume.mockReset();
@@ -450,9 +474,20 @@ test('the wake job carries the sources file the installing shell names', () =>
   }));
 
 test('a watch following the wake job records its last pass, and status reports a failure', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
+  // The job, and the watch it starts, run under a link to the home; status and remove are
+  // run under another spelling of it, and must reach the same job and record.
+  const home = join(root, 'home');
+  const link = join(root, 'home-link');
+  const otherSpelling = `${home}${sep}`;
   try {
-    await mkdir(join(home, 'schedules'));
+    await mkdir(join(home, 'schedules'), { recursive: true });
+    await symlink(home, link, 'junction');
+    await withHome(link, undefined, async () => {
+      expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(0);
+    });
+    const installedId = install.mock.calls[0]?.[0].id;
+    expect(installedId).toContain('workflow-wake-');
     const definition = join(home, 'schedules', 'job.xml');
     await writeFile(definition, 'job');
     await utimes(definition, new Date(0), new Date(0));
@@ -462,7 +497,7 @@ test('a watch following the wake job records its last pass, and status reports a
       process.emit('SIGTERM');
       return [];
     });
-    await withHome(home, undefined, () =>
+    await withHome(link, undefined, () =>
       withoutSleeps(async () => {
         expect(
           await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
@@ -486,30 +521,171 @@ test('a watch following the wake job records its last pass, and status reports a
       process.emit('SIGTERM');
       throw new Error('database unavailable');
     });
-    await withHome(home, undefined, () =>
+    await withHome(link, undefined, () =>
       withoutSleeps(async () => {
         await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
       })
     );
     inspect.mockResolvedValue({ path: definition, registered: true, log: 'log', lastRunAt: null });
-    await withHome(home, undefined, async () => {
+    await withHome(otherSpelling, undefined, async () => {
       expect(await workflowWakeScheduleCommand(['schedule', 'status'], { json: true })).toBe(0);
     });
+    expect(inspect.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
     expect(output.at(-1)).toMatchObject({
       installed: true,
       lastPass: { ok: false, parts: { wake: { ok: false, errors: ['database unavailable'] } } },
     });
 
     // remove takes the record with the job.
-    await withHome(home, undefined, async () => {
+    await withHome(otherSpelling, undefined, async () => {
       expect(await workflowWakeScheduleCommand(['schedule', 'remove'], { json: true })).toBe(0);
     });
+    expect(remove.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
     expect(
       (await readdir(join(home, 'schedules'))).filter(name => name.endsWith('.last-pass.json'))
     ).toEqual([]);
   } finally {
+    await removeTempTree(root);
+  }
+});
+
+test('cleanup schedule status and remove reach the job installed under another spelling', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-cleanup-schedule-')));
+  const home = join(root, 'home');
+  const link = join(root, 'home-link');
+  try {
+    await mkdir(home);
+    await symlink(home, link, 'junction');
+    await withHome(link, undefined, async () => {
+      expect(await isolationCleanupScheduleCommand(['install'], { json: true })).toBe(0);
+    });
+    const installedId = install.mock.calls[0]?.[0].id;
+    expect(installedId).toContain('isolation-cleanup-');
+    inspect.mockResolvedValue({ path: 'installed', registered: true, log: 'log', lastRunAt: null });
+    await withHome(`${home}${sep}`, undefined, async () => {
+      expect(await isolationCleanupScheduleCommand(['status'], { json: true })).toBe(0);
+      expect(await isolationCleanupScheduleCommand(['remove'], { json: true })).toBe(0);
+    });
+    expect(inspect.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
+    expect(remove.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
+    expect(output.slice(-2)).toMatchObject([{ installed: true }, { removed: true }]);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+test('the wake and cleanup jobs start in the resolved home, whatever its spelling', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-schedule-cwd-')));
+  const home = join(root, 'home');
+  try {
+    await mkdir(home);
+    // A spelling no scheduler can enter as written: `missing` does not exist.
+    const spelling = `${root}${sep}missing${sep}..${sep}home`;
+    await withHome(spelling, undefined, async () => {
+      expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(0);
+      expect(await isolationCleanupScheduleCommand(['install'], { json: true })).toBe(0);
+    });
+    expect(install.mock.calls.map(([config]) => config.workingDirectory)).toEqual([home, home]);
+    // The job still records ARCHON_HOME as spelled.
+    expect(install.mock.calls.map(([config]) => config.archonHome)).toEqual([spelling, spelling]);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+test('a watch runs run-file retention at its start and again after each interval, recording each pass', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'archon-wake-retention-'));
+  try {
+    await mkdir(join(home, 'schedules'));
+    const definition = join(home, 'schedules', 'job.xml');
+    await writeFile(definition, 'job');
+    await utimes(definition, new Date(0), new Date(0));
+    wakeJobDefinition = definition;
+    const report = (failed: { runId: string; path: string; error: string }[]) => ({
+      days: 14,
+      applied: true,
+      projects: [{ root: '/r', runs: 1, bytes: 10 }],
+      kept: [{ runId: 'run-linked', reason: 'shared_database' as const }],
+      failed,
+      unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' as const }],
+    });
+    const stores: unknown[] = [];
+    // The first pass fails a path; the second, after the interval, is clean.
+    retentionPass.mockImplementationOnce(async storeOf => {
+      stores.push(await storeOf());
+      return report([{ runId: 'run-1', path: '/r/logs/x.jsonl', error: 'EACCES' }]);
+    });
+    retentionPass.mockImplementationOnce(async storeOf => {
+      stores.push(await storeOf());
+      process.emit('SIGTERM');
+      return report([]);
+    });
+    // The retention interval is held until the test releases it; every other sleep (the
+    // wake loop's 5 s) ends at once, so a retention loop that did not wait would pass again.
+    const intervalMs = 2 * 3_600_000;
+    const held = Promise.withResolvers<() => void>();
+    const originalTimeout = globalThis.setTimeout;
+    const timers: {
+      setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
+    } = globalThis;
+    const timer = spyOn(timers, 'setTimeout').mockImplementation((callback, delay) => {
+      if (delay === intervalMs) {
+        held.resolve(callback);
+        return originalTimeout(() => undefined, 0);
+      }
+      return originalTimeout(callback, 0);
+    });
+    const savedInterval = process.env.CLEANUP_INTERVAL_HOURS;
+    process.env.CLEANUP_INTERVAL_HOURS = '2';
+    // Stops the watch on its own well before the test deadline if the second pass never
+    // comes, so a missing pass fails on the count below rather than on a timeout.
+    const guard = originalTimeout(() => process.emit('SIGTERM'), 1_500);
+    let watching: Promise<number> | undefined;
+    try {
+      await withHome(home, undefined, async () => {
+        watching = workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
+        // A loop that never waits ends the watch (its second pass stops it) before any hold.
+        const release = await Promise.race([held.promise, watching.then(() => undefined)]);
+        expect(release).toBeDefined();
+        // Many wake passes run while the interval is pending; retention does not.
+        for (let tick = 0; tick < 20; tick++) await new Promise(resolve => setImmediate(resolve));
+        expect(retentionPass).toHaveBeenCalledTimes(1);
+        release?.();
+        expect(await watching).toBe(1);
+      });
+    } finally {
+      // Whatever failed above, the watcher is stopped and has shut down before the next test.
+      process.emit('SIGTERM');
+      await watching;
+      clearTimeout(guard);
+      timer.mockRestore();
+      if (savedInterval === undefined) delete process.env.CLEANUP_INTERVAL_HOURS;
+      else process.env.CLEANUP_INTERVAL_HOURS = savedInterval;
+    }
+    expect(retentionPass).toHaveBeenCalledTimes(2);
+    expect(stores).toEqual([host.deps.store, host.deps.store]);
+    const record = (await readdir(join(home, 'schedules'))).find(name =>
+      name.endsWith('.last-pass.json')
+    );
+    const recorded = JSON.parse(await readFile(join(home, 'schedules', record ?? ''), 'utf8'));
+    // The installed job keeps no output, so the record carries what the pass did.
+    expect(recorded.parts.retention).toMatchObject({
+      ok: true,
+      errors: [],
+      runs: 1,
+      bytes: 10,
+      kept: [{ runId: 'run-linked', reason: 'shared_database' }],
+      unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' }],
+    });
+    expect(recorded.lastFailure.errors).toEqual([expect.stringContaining('/r/logs/x.jsonl')]);
+  } finally {
     await removeTempTree(home);
   }
+});
+
+test('a one-shot wake runs no retention pass', async () => {
+  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
+  expect(retentionPass).not.toHaveBeenCalled();
 });
 
 test('a watch the job started that fails before its first pass records the failure', async () => {
@@ -749,7 +925,10 @@ test('SIGTERM wakes installed idle sleep without firing its timer or scanning ag
   const timers: {
     setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
   } = globalThis;
-  const timer = spyOn(timers, 'setTimeout').mockImplementation(callback => {
+  // Only the wake loop's idle sleep; the retention loop's sleep runs as is, and the stop
+  // clears its timer.
+  const timer = spyOn(timers, 'setTimeout').mockImplementation((callback, delay) => {
+    if (delay !== 5_000) return originalTimeout(callback, delay);
     fireIdleTimer = callback;
     idleTimer = originalTimeout(callback, 5_000);
     installed.resolve();
@@ -769,7 +948,7 @@ test('SIGTERM wakes installed idle sleep without firing its timer or scanning ag
     expect(done).toBe(true);
     expect(await command).toBe(0);
     expect(scan).toHaveBeenCalledTimes(1);
-    expect(timer).toHaveBeenCalledTimes(1);
+    expect(timer.mock.calls.filter(([, delay]) => delay === 5_000)).toHaveLength(1);
   } finally {
     timer.mockRestore();
     if (idleTimer) clearTimeout(idleTimer);
