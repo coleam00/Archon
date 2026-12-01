@@ -594,8 +594,9 @@ its run id:
 - `logs/<run-id>.jsonl`: its log.
 - `workflow-source/runs/<run-id>/`: the workflow source it froze at start. A current run
   holds a link here into `workflow-source/store/<key>/`, where one copy of each frozen source
-  serves every run that captured the same bytes with the same settings. A run captured
-  before the store existed holds its own copy.
+  serves every run that captured the same files with the same settings, and records the key
+  as `store_key` in its `workflow_source` metadata. A run captured before the store existed
+  holds its own copy.
 
 Deleting a run removes all three, through `archon workflow cleanup <days>` or
 [`DELETE /api/workflows/runs/{runId}`](/reference/api/), which returns any path it left in
@@ -603,9 +604,9 @@ Deleting a run removes all three, through `archon workflow cleanup <days>` or
 continues from (`--adopt` or `--supersedes`) is not deleted: an adopter reads the source's
 artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the store
 entry it points to. Once no run's link names an entry, the same removal deletes the entry
-and counts it in `files.removedSourceEntries`; an entry that changed in the last 6 hours is
-left, because a starting run may be about to link it, and counted in
-`files.deferredSourceEntries`. A path that cannot be removed is reported with its error,
+and counts it in `files.removedSourceEntries`. Publishing a run's link and removing an
+entry take the store's lock, so a starting run never links an entry cleanup is removing.
+A path that cannot be removed is reported with its error,
 and the run's row stays deleted. Archon removes a path only where it sits on disk under
 `$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the path
 is reported and left in place.

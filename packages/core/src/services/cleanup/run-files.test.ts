@@ -1,15 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import {
-  lstat,
-  lutimes,
-  mkdir,
-  mkdtemp,
-  readdir,
-  symlink,
-  utimes,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, lutimes, mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -267,7 +258,6 @@ test('a shared source entry is removed with the last run that links to it, and c
   const entry = await writeStoreEntry(projectRoot, KEY_A, 100);
   const first = await linkRunSource(projectRoot, id(1), entry);
   const second = await linkRunSource(projectRoot, id(2), entry);
-  await age([entry], DAY);
 
   const one = await removeRunFiles(
     [{ id: id(1), output_root: projectRoot, codebase_id: null }],
@@ -289,20 +279,8 @@ test('a shared source entry is removed with the last run that links to it, and c
   expect(both.failed).toEqual([]);
 });
 
-test('an entry no run links to is kept while young, as a run may be about to link it', async () => {
-  const young = await writeStoreEntry(projectRoot, KEY_A);
-  const link = await linkRunSource(projectRoot, id(1), young);
-  const report = await removeRunFiles(
-    [{ id: id(1), output_root: projectRoot, codebase_id: null }],
-    noCodebase
-  );
-  expect(existsSync(link)).toBe(false);
-  expect(existsSync(young)).toBe(true);
-  expect(report.removedSourceEntries).toBe(0);
-  expect(report.deferredSourceEntries).toBe(1);
-});
-
 test('the orphan sweep lists rowless source links and unused entries, and frees what they held', async () => {
+  // Entries are not aged: an entry no run links to is removed however recent it is.
   const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
   const live = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
   const held = await writeStoreEntry(projectRoot, KEY_A, 50);
@@ -312,7 +290,6 @@ test('the orphan sweep lists rowless source links and unused entries, and frees 
   const liveLink = await linkRunSource(projectRoot, live.id, keptEntry);
   const old = new Date(Date.now() - DAY);
   for (const link of [orphanLink, liveLink]) await lutimes(link, old, old);
-  await age([held, unused, keptEntry], DAY);
 
   const { orphans } = await findOrphanRunFiles(host.deps.store);
   expect(orphans.map(orphan => [orphan.path, orphan.kind]).sort()).toEqual(
@@ -323,9 +300,16 @@ test('the orphan sweep lists rowless source links and unused entries, and frees 
     ].sort()
   );
 
+  // A run that starts after the listing links an entry the listing named.
+  const started = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  const startedLink = await linkRunSource(projectRoot, started.id, unused);
+
   const report = await removeOrphanRunFiles(orphans);
   expect(report.failed).toEqual([]);
-  expect(report.removedSourceEntries).toBe(2);
-  expect(await readdir(getWorkflowSourceStoreDirForRoot(projectRoot))).toEqual(['c'.repeat(64)]);
-  expect((await lstat(liveLink)).isSymbolicLink()).toBe(true);
+  expect(report.removedSourceEntries).toBe(1);
+  expect(existsSync(held)).toBe(false);
+  expect(existsSync(unused)).toBe(true);
+  expect(existsSync(keptEntry)).toBe(true);
+  for (const link of [liveLink, startedLink])
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
 });

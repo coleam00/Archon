@@ -928,7 +928,6 @@ describe('DELETE /api/workflows/runs/:runId', () => {
     const removal = spyOn(runFiles, 'removeRunFiles').mockResolvedValueOnce({
       removedBytes: 10,
       removedSourceEntries: 0,
-      deferredSourceEntries: 0,
       failed,
       unlocated: [],
     });

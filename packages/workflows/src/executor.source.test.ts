@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -54,7 +54,7 @@ async function sourceRun(withFile = false, shared = false) {
   await writeManifest(staging, manifest);
   const storeDir = join(temp, 'workflow-source', 'store');
   const root = shared ? join(temp, 'workflow-source', 'runs', 'run') : temp;
-  if (shared) await publishCapture({ staging, runRoot: root, storeDir });
+  const storeKey = shared ? await publishCapture({ staging, runRoot: root, storeDir }) : undefined;
   const run = makeRun({
     metadata: {
       [WORKFLOW_SOURCE_METADATA_KEY]: {
@@ -63,6 +63,7 @@ async function sourceRun(withFile = false, shared = false) {
         origin: temp,
         captured_at: manifest.captured_at,
         digest: manifest.digest,
+        ...(storeKey !== undefined ? { store_key: storeKey } : {}),
         file_count: manifest.file_count,
         byte_count: manifest.byte_count,
       },
@@ -77,7 +78,7 @@ async function sourceRun(withFile = false, shared = false) {
       return { failed: true };
     }),
   });
-  return { root, storeDir, run, store };
+  return { root, storeDir, storeKey, run, store };
 }
 
 type Rejection = 'release' | 'follow-up read' | 'source_config pin';
@@ -267,18 +268,14 @@ describe('a resumed run reads the capture it recorded', () => {
   });
 
   it('fails closed when the shared store entry it links to was altered', async () => {
-    const { run, store, storeDir } = await sourceRun(true, true);
-    const [entry] = await readdir(storeDir);
-    await writeFile(join(storeDir, entry ?? '', 'source.txt'), 'altered');
+    const { run, store, storeDir, storeKey } = await sourceRun(true, true);
+    await writeFile(join(storeDir, storeKey ?? '', 'source.txt'), 'altered');
     expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
       success: false,
-      error: expect.stringContaining('missing or altered'),
     });
-    expect(store.failWorkflowRun).toHaveBeenCalledWith(
-      run.id,
-      expect.stringContaining('missing or altered'),
-      { exitReason: 'source_unavailable' }
-    );
+    expect(store.failWorkflowRun).toHaveBeenCalledWith(run.id, expect.any(String), {
+      exitReason: 'source_unavailable',
+    });
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 });

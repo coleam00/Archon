@@ -86,7 +86,11 @@ export {
   type SourcePackFolder,
 } from './workflow-source/source-pack';
 export { captureWorkflowSource } from './workflow-source/capture';
-export { publishCapture } from './workflow-source/store';
+export {
+  publishCapture,
+  unreferencedEntries,
+  withdrawUnreferencedEntries,
+} from './workflow-source/store';
 export { projectSourceDirs } from './workflow-source/tree';
 export {
   changedPaths,

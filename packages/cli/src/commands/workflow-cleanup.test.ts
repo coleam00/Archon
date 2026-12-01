@@ -4,15 +4,16 @@
  */
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import {
   getArchonHome,
   getArchonWorkspacesPath,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   getRunWorkflowSourceDirForRoot,
+  getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { DeletedWorkflowRun } from '@archon/workflows/store';
@@ -90,6 +91,27 @@ test('removes the files of the runs the store deleted and reports runs and bytes
     )
   );
   expect(err).toEqual([]);
+});
+
+test('counts the shared workflow source entries the last deleted runs used', async () => {
+  const entry = join(getWorkflowSourceStoreDirForRoot(root), 'a'.repeat(64));
+  await mkdir(entry, { recursive: true });
+  await writeFile(join(entry, 'workflow.yaml'), 'y');
+  const link = getRunWorkflowSourceDirForRoot(root, id(1));
+  await mkdir(dirname(link), { recursive: true });
+  await symlink(
+    relative(dirname(link), entry),
+    link,
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+
+  const code = await workflowCleanupCommand(
+    storeDeleting([{ id: id(1), output_root: root, codebase_id: null }]),
+    7
+  );
+  expect(code).toBe(0);
+  expect(existsSync(entry)).toBe(false);
+  expect(out.join('\n')).toMatch(/\b1 shared workflow source entry\b/);
 });
 
 // A read-only directory stops neither root nor Windows from removing its entries.

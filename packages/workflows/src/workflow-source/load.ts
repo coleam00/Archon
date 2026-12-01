@@ -19,6 +19,7 @@ import {
 import { PROJECT_SCOPE_DIR, type InstalledPacksRoot, type WorkflowSourceRoots } from './roots';
 import { isDirectory } from './tree';
 import { getLog } from './log';
+import { assertSourceEntry } from './store';
 
 /**
  * Load a capture and prove its bytes are the ones that were frozen.
@@ -145,6 +146,8 @@ export async function resolveRunSourceCapture(
     );
   }
   if (state.kind === 'absent') return undefined;
+  if (state.record.store_key !== undefined)
+    await assertSourceEntry(state.record.root, state.record.store_key);
   const capture = await loadWorkflowSource(
     state.record.root,
     state.record.digest,

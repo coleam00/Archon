@@ -8,12 +8,12 @@
  *
  * A current run's frozen source path is a link into the project's shared source store, and
  * that link is the run's only reference to its store entry. Removing run paths therefore
- * ends with a sweep of the store: an entry no run's link names is removed once it is old
- * enough that no run can be about to link it.
+ * ends with a sweep of the store: an entry no run's link names is withdrawn under the
+ * store's lock (see `withdrawUnreferencedEntries`) and removed.
  */
 import type { Dirent } from 'node:fs';
-import { lstat, readdir, readlink, realpath, rm } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { lstat, readdir, realpath, rm } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import {
   RUN_ID_PATTERN,
   getArchonWorkspacesPath,
@@ -25,6 +25,10 @@ import {
   resolveRunStorageRoot,
 } from '@archon/paths/archon-paths';
 import { STAGED_SOURCE_TTL_MS } from '@archon/workflows/staged-source-ttl';
+import {
+  unreferencedEntries,
+  withdrawUnreferencedEntries,
+} from '@archon/workflows/workflow-source';
 import type { DeletedWorkflowRun, IWorkflowStore } from '@archon/workflows/store';
 
 import type { RunFilesReport } from '../../schemas/run-files';
@@ -97,7 +101,6 @@ function emptyReport(): RunFilesReport {
   return {
     removedBytes: 0,
     removedSourceEntries: 0,
-    deferredSourceEntries: 0,
     failed: [],
     unlocated: [],
   };
@@ -163,7 +166,7 @@ export async function removeRunFiles(
     await removePaths(runPaths(root, run.id), report, remove);
     roots.add(root);
   }
-  for (const root of roots) await sweepSourceStore(root, report, remove, Date.now());
+  for (const root of roots) await sweepSourceStore(root, report, remove);
   return report;
 }
 
@@ -191,9 +194,7 @@ export interface OrphanRunFiles {
 /**
  * Younger than this, a run-id path may belong to a run whose row does not exist yet: a
  * container run's frozen source moves to `workflow-source/runs/<id>` before its row is
- * written. The same margin the engine gives an unadopted source capture. A source store
- * entry no link names is kept for the same margin, because a run that reuses an entry
- * refreshes its age before it creates its link.
+ * written. The same margin the engine gives an unadopted source capture.
  */
 export const ORPHAN_MIN_AGE_MS = STAGED_SOURCE_TTL_MS;
 
@@ -221,8 +222,8 @@ async function children(path: string): Promise<Dirent[]> {
  * Projects sit two levels under the workspaces root (`owner/repo`, `_folder/<slug>`,
  * `@cwd/<name>`); symlinked entries are never followed (a run's source link is listed, and
  * removing it unlinks it), and a run directory that links outside the workspace is
- * reported in `linked`, not scanned. A path that changed within {@link ORPHAN_MIN_AGE_MS}
- * is counted in `deferred`, not listed.
+ * reported in `linked`, not scanned. A run path that changed within
+ * {@link ORPHAN_MIN_AGE_MS} is counted in `deferred`, not listed.
  */
 export async function findOrphanRunFiles(
   store: Pick<IWorkflowStore, 'getWorkflowRun'>,
@@ -246,7 +247,7 @@ export async function findOrphanRunFiles(
         await scanRunDirectory(project, parent, idOf, links, hasRow, now, result);
       else result.linked.push({ path: parent, linksTo: where.linksTo });
     }
-    await scanSourceStore(project, now, result);
+    await scanSourceStore(project, result);
   }
   return result;
 }
@@ -284,23 +285,6 @@ function sourceRunsDir(project: string): string {
   return join(getStoragePathsForRoot(project).workflowSourceRoot, 'runs');
 }
 
-/** Add an orphan path, last changed at `changed`, to `result`: listed when old enough, else deferred. */
-async function listOrDefer(
-  result: OrphanRunFiles,
-  orphan: Omit<OrphanRunFile, 'bytes'>,
-  changed: number,
-  now: number
-): Promise<void> {
-  if (now - changed >= ORPHAN_MIN_AGE_MS) {
-    result.orphans.push({ ...orphan, bytes: await pathBytes(orphan.path) });
-    return;
-  }
-  const ready = changed + ORPHAN_MIN_AGE_MS;
-  result.deferred.count++;
-  if (result.deferred.readyAt === null || ready > result.deferred.readyAt.getTime())
-    result.deferred.readyAt = new Date(ready);
-}
-
 /** Add one run directory's entries with no row to `result`, as orphans or deferred. */
 async function scanRunDirectory(
   project: string,
@@ -315,7 +299,15 @@ async function scanRunDirectory(
     const id = entry.isSymbolicLink() && !links ? null : idOf(entry.name);
     if (id === null || !RUN_ID_PATTERN.test(id) || (await hasRow(id))) continue;
     const path = join(parent, entry.name);
-    await listOrDefer(result, { path, project, kind: 'run' }, (await lstat(path)).mtimeMs, now);
+    const changed = (await lstat(path)).mtimeMs;
+    if (now - changed >= ORPHAN_MIN_AGE_MS) {
+      result.orphans.push({ path, project, kind: 'run', bytes: await pathBytes(path) });
+      continue;
+    }
+    const ready = changed + ORPHAN_MIN_AGE_MS;
+    result.deferred.count++;
+    if (result.deferred.readyAt === null || ready > result.deferred.readyAt.getTime())
+      result.deferred.readyAt = new Date(ready);
   }
 }
 
@@ -324,11 +316,7 @@ async function scanRunDirectory(
  * are removed. Removal re-checks this ({@link sweepSourceStore}): a run may link an entry
  * between the listing and the removal.
  */
-async function scanSourceStore(
-  project: string,
-  now: number,
-  result: OrphanRunFiles
-): Promise<void> {
+async function scanSourceStore(project: string, result: OrphanRunFiles): Promise<void> {
   const storeDir = getWorkflowSourceStoreDirForRoot(project);
   const where = await containment(storeDir);
   if (where === 'missing') return;
@@ -339,60 +327,26 @@ async function scanSourceStore(
   const leaving = new Set(
     result.orphans.filter(orphan => orphan.project === project).map(orphan => orphan.path)
   );
-  for (const entry of await unreferencedSourceEntries(project, leaving)) {
-    await listOrDefer(
-      result,
-      { path: entry.path, project, kind: 'source-entry' },
-      entry.changed,
-      now
-    );
-  }
-}
-
-/** A store entry is named by a 64-hex content key; `.replaced-*` is a damaged entry set aside. */
-const SOURCE_ENTRY_NAME = /^(?:[0-9a-f]{64}|\.replaced-[0-9a-f]{64}-.+)$/;
-
-/**
- * The project's store entries that no link under `workflow-source/runs` names, ignoring the
- * links in `ignoring`. A link is matched by the last segment of its target, not by its
- * resolved path: the same directory can be spelled more than one way (a Windows junction
- * stores an absolute target), and a spelling that failed to match would delete an entry a
- * run still uses. Matching by name can only keep an entry, never remove a used one.
- */
-async function unreferencedSourceEntries(
-  project: string,
-  ignoring: ReadonlySet<string>
-): Promise<{ path: string; changed: number }[]> {
-  const storeDir = getWorkflowSourceStoreDirForRoot(project);
-  const runsDir = sourceRunsDir(project);
-  const referenced = new Set<string>();
-  for (const entry of await children(runsDir)) {
-    const link = join(runsDir, entry.name);
-    if (!entry.isSymbolicLink() || ignoring.has(link)) continue;
-    referenced.add(basename((await readlink(link)).replace(/[\\/]+$/, '')));
-  }
-  const unreferenced: { path: string; changed: number }[] = [];
-  for (const entry of await directories(storeDir)) {
-    if (!SOURCE_ENTRY_NAME.test(entry.name) || referenced.has(entry.name)) continue;
-    const path = join(storeDir, entry.name);
-    unreferenced.push({ path, changed: (await lstat(path)).mtimeMs });
-  }
-  return unreferenced;
+  const entries = await unreferencedEntries({
+    storeDir,
+    runsDir: sourceRunsDir(project),
+    ignoring: leaving,
+  });
+  for (const path of entries)
+    result.orphans.push({ path, project, kind: 'source-entry', bytes: await pathBytes(path) });
 }
 
 /**
- * Remove the project's store entries that no run links to and that are old enough that no
- * run can be about to link one; count the younger ones as deferred. A store or runs
+ * Remove the project's store entries that no run links to, counting them. A store or runs
  * directory that cannot be read removes nothing: an unread link may name any entry.
  */
 async function sweepSourceStore(
   project: string,
   report: RunFilesReport,
-  remove: RemovePath,
-  now: number
+  remove: RemovePath
 ): Promise<void> {
   const storeDir = getWorkflowSourceStoreDirForRoot(project);
-  let entries: { path: string }[];
+  let withdrawn: string[];
   try {
     const where = await containment(storeDir);
     if (where === 'missing') return;
@@ -403,24 +357,19 @@ async function sweepSourceStore(
       });
       return;
     }
-    entries = await unreferencedSourceEntries(project, new Set());
+    withdrawn = await withdrawUnreferencedEntries({ storeDir, runsDir: sourceRunsDir(project) });
   } catch (error) {
     report.failed.push({ path: storeDir, error: `not swept: ${describe(error)}` });
     return;
   }
-  for (const entry of entries) {
+  for (const path of withdrawn) {
     try {
-      // Read again just before removal: a run reusing the entry refreshes its age first.
-      if (now - (await lstat(entry.path)).mtimeMs < ORPHAN_MIN_AGE_MS) {
-        report.deferredSourceEntries++;
-        continue;
-      }
-      const bytes = await pathBytes(entry.path);
-      await remove(entry.path);
+      const bytes = await pathBytes(path);
+      await remove(path);
       report.removedBytes += bytes;
       report.removedSourceEntries++;
     } catch (error) {
-      if (!isNotFound(error)) report.failed.push({ path: entry.path, error: describe(error) });
+      if (!isNotFound(error)) report.failed.push({ path, error: describe(error) });
     }
   }
 }
@@ -441,6 +390,6 @@ export async function removeOrphanRunFiles(
     remove
   );
   const projects = new Set(orphans.map(orphan => orphan.project));
-  for (const project of projects) await sweepSourceStore(project, report, remove, Date.now());
+  for (const project of projects) await sweepSourceStore(project, report, remove);
   return report;
 }

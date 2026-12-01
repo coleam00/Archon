@@ -29,7 +29,7 @@ const MANIFEST_FILE = 'manifest.json';
  * the bundled scope a binary embeds rather than copies.
  *
  * A capture is never written after it is taken: runs that captured the same bytes share
- * one stored copy (see {@link entryKey}), so a write into one would change them all.
+ * one stored copy (see `entryKey` in `store.ts`), so a write into one would change them all.
  */
 const manifestFields = {
   engine_version: z.string(),
@@ -78,24 +78,6 @@ export interface WorkflowSourceCapture {
   manifest: WorkflowSourceManifest;
   /** Pinned identity retained for every later filesystem-backed read. */
   anchor: WorkflowSourceAnchor;
-}
-
-/**
- * The name of a capture's entry in the shared source store.
- *
- * Not the digest alone. The digest covers the captured files, but load also compares the
- * manifest's `source_config` against the run's, and a child run reads its parent's
- * `installed_plugins`; two captures of the same bytes under different settings must not
- * share one manifest. So the key hashes the whole parsed manifest except the fields that
- * describe one run rather than the capture: when it was taken, and the workflow an older
- * build stamped on it. Fields are removed by name rather than picked, so a field added to
- * the manifest later separates entries until someone decides it may be shared.
- *
- * The parsed manifest's keys follow the schema's order, so the text hashed is stable.
- */
-export function entryKey(manifest: WorkflowSourceManifest): string {
-  const { captured_at: _capturedAt, workflow_name: _workflowName, ...shared } = manifest;
-  return createHash('sha256').update(JSON.stringify(shared)).digest('hex');
 }
 
 /** One captured file's contribution to the capture digest. */

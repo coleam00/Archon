@@ -11861,7 +11861,6 @@ export interface components {
       files: {
         removedBytes: number;
         removedSourceEntries: number;
-        deferredSourceEntries: number;
         failed: {
           path: string;
           error: string;

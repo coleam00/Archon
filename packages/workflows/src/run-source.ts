@@ -83,6 +83,8 @@ export interface PreparedWorkflowSource {
   roots: WorkflowSourceRoots;
   /** Where the project definitions came from; recorded on the run beside the capture. */
   definitions?: RunDefinitions;
+  /** The shared store entry the capture was published as; set once it is published. */
+  storeKey?: string;
 }
 
 /**
@@ -305,7 +307,7 @@ export async function finalizeWorkflowSource(
     opts.codebaseId
   );
   if (finalRoot === prepared.anchor.root) return prepared;
-  await publishCapture({
+  const storeKey = await publishCapture({
     staging: prepared.anchor.root,
     runRoot: finalRoot,
     storeDir: workflowSourceStoreDir,
@@ -313,6 +315,7 @@ export async function finalizeWorkflowSource(
   const anchor = { ...prepared.anchor, root: finalRoot };
   return {
     ...prepared,
+    storeKey,
     anchor,
     roots: capturedSourceRoots(anchor),
   };
@@ -329,6 +332,7 @@ export function preparedWorkflowSourceRecord(
     captured_at: prepared.manifest.captured_at,
     digest: prepared.manifest.digest,
     source_config: prepared.anchor.config,
+    ...(prepared.storeKey !== undefined ? { store_key: prepared.storeKey } : {}),
     file_count: prepared.manifest.file_count,
     byte_count: prepared.manifest.byte_count,
     ...(prepared.definitions !== undefined ? { definitions: prepared.definitions } : {}),
@@ -714,9 +718,10 @@ async function adoptPreparedSource(
 ): Promise<RunPhase<WorkflowSourceRoots>> {
   const { deps, workflowRun } = run;
   const finalCaptureRoot = sourcePaths.workflowSourceDir;
+  let storeKey = preparedSource.storeKey;
   try {
     if (preparedSource.anchor.root !== finalCaptureRoot) {
-      await publishCapture({
+      storeKey = await publishCapture({
         staging: preparedSource.anchor.root,
         runRoot: finalCaptureRoot,
         storeDir: sourcePaths.workflowSourceStoreDir,
@@ -737,6 +742,7 @@ async function adoptPreparedSource(
   const sourceAnchor = { ...preparedSource.anchor, root: finalCaptureRoot };
   const sourceRecord = preparedWorkflowSourceRecord({
     ...preparedSource,
+    ...(storeKey !== undefined ? { storeKey } : {}),
     anchor: sourceAnchor,
   });
   // Mirror the record onto the IN-MEMORY run as well as the row. `workflowRun` is what
