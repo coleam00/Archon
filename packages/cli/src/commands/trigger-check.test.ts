@@ -46,6 +46,30 @@ const tempRoots = trackTempRoots();
 function commandsIn(message: string): string[] {
   return [...message.matchAll(/\(`([^`]+)`\)/g)].map(match => match[1] ?? '');
 }
+
+/**
+ * The arguments `archon` receives when the operator runs `command` in their shell: PowerShell
+ * on Windows, `sh` elsewhere. The shell is the subject here, so it runs for real.
+ */
+function argumentsOf(command: string): string[] {
+  const rest = command.replace(/^archon /, '');
+  const argv =
+    process.platform === 'win32'
+      ? [
+          'powershell.exe',
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          Buffer.from(
+            `function archon { foreach ($a in $args) { [Console]::Out.WriteLine($a) } }; archon ${rest}`,
+            'utf16le'
+          ).toString('base64'),
+        ]
+      : ['sh', '-c', `printf '%s\\n' ${rest}`];
+  const result = Bun.spawnSync(argv);
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  return result.stdout.toString().split(/\r?\n/).slice(0, -1);
+}
 const previousHome = process.env.ARCHON_HOME;
 const previousSources = process.env.ARCHON_WEBHOOK_SOURCES;
 
@@ -539,8 +563,8 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
     const host = hostForTest();
     const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
     if (!user) throw new Error('No run-as user');
-    // A directory with a space: the printed commands must keep the path one argument.
-    const path = join(base.root, 'my bindings', 'timer.json');
+    // A space, a `$` and a `'`: the printed commands must pass the path as one literal argument.
+    const path = join(base.root, "my $team's bindings", 'timer.json');
     await mkdir(dirname(path));
     const timerConfig = base.config({ a: 1 });
     timerConfig.binding.runAsUserId = user.id;
@@ -632,12 +656,9 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       expect(refusal).toContain(
         `It was installed with ARCHON_HOME ${archonHome}${sep}; this install would record ${spelling}.`
       );
-      // The path, which holds a space, is one argument in the shell the operator runs:
-      // double quotes for Command Prompt and PowerShell, single quotes for a POSIX shell.
-      const config = process.platform === 'win32' ? `"${path}"` : `'${path}'`;
-      expect(commandsIn(refusal)).toEqual([
-        `archon trigger schedule remove --config ${config}`,
-        `archon trigger schedule install --config ${config}`,
+      expect(commandsIn(refusal).map(argumentsOf)).toEqual([
+        ['trigger', 'schedule', 'remove', '--config', path],
+        ['trigger', 'schedule', 'install', '--config', path],
       ]);
       expect(await timerFiles()).toEqual(installed);
     }
