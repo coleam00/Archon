@@ -283,6 +283,9 @@ else {
           url: `https://forge.example/${repo.path}/issues/${String(ref.number)}`,
           state: mode === 'recovery' ? 'closed' : 'open',
         },
+        ...(input.labels && mode !== 'recovery' && mode !== 'drop-labels'
+          ? { labels: input.labels }
+          : {}),
         markerDigest: digest(input.marker ?? ''),
         titleDigest: digest(mode === 'recovery' ? 'edited' : (input.title ?? '')),
         bodyDigest: digest(mode === 'recovery' ? 'edited' : (input.body ?? '')),

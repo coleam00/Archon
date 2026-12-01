@@ -153,6 +153,22 @@ async function markedCandidates(
   return [...found, ...newest];
 }
 
+/**
+ * The names among `wanted` the repository does not have. GitHub keeps no label it is asked
+ * for on a create and reports nothing, so a name has to be checked before the write to be
+ * refused for it.
+ */
+async function missingRepositoryLabels(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef,
+  wanted: readonly string[]
+): Promise<string[]> {
+  if (wanted.length === 0) return [];
+  const known = new Set((await repositoryLabels(fetchImpl, token, repo)).map(label => label.name));
+  return wanted.filter(name => !known.has(name));
+}
+
 export async function createWorkItem(
   request: Extract<ForgeMutationRequest, { op: 'workitem.create' }>,
   fetchImpl: Fetch,
@@ -175,7 +191,18 @@ export async function createWorkItem(
     });
   let number: number;
   const changed = matches.length === 0;
+  const wanted = request.labels ?? [];
   if (changed) {
+    // The labels ride in the create request itself. Added one call each afterwards, the issue
+    // is visible without them in between, and a create that fails in that window leaves it
+    // unlabelled for good. Every name is checked first: GitHub drops one it does not have, and
+    // the create would then be answered as unverified rather than refused.
+    const missing = await missingRepositoryLabels(fetchImpl, token, request.repo, wanted);
+    if (missing.length > 0)
+      return refused(request, {
+        kind: 'not_found',
+        message: `No such repository label: ${missing.join(', ')}`,
+      });
     submit('submitted');
     const raw = await githubRequest(
       fetchImpl,
@@ -183,7 +210,11 @@ export async function createWorkItem(
       `${root}/repos/${path}/issues`,
       {
         method: 'POST',
-        body: JSON.stringify({ title: request.title, body: request.body }),
+        body: JSON.stringify({
+          title: request.title,
+          body: request.body,
+          ...(wanted.length > 0 ? { labels: wanted } : {}),
+        }),
       },
       () => {
         submit('acknowledged');
@@ -198,7 +229,10 @@ export async function createWorkItem(
   if (
     firstLine(after.body) !== request.marker ||
     (changed &&
-      (after.title !== request.title || after.body !== request.body || after.state !== 'open'))
+      (after.title !== request.title ||
+        after.body !== request.body ||
+        after.state !== 'open' ||
+        wanted.some(name => !after.labels.some(label => label.name === name))))
   ) {
     return changed
       ? unverified(
@@ -215,6 +249,8 @@ export async function createWorkItem(
   return applied(request, {
     changed,
     workitem,
+    // The item's labels as read back; a recovery reports its own, which the request did not set.
+    labels: after.labels.map(label => label.name),
     markerDigest: contentDigest(firstLine(after.body)),
     titleDigest: contentDigest(after.title),
     bodyDigest: contentDigest(after.body ?? ''),

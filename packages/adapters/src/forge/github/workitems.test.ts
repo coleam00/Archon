@@ -36,8 +36,17 @@ function fixture(mode = 'ok') {
   let writes = 0;
   const issueList = (method: string, init?: RequestInit) => {
     if (method === 'POST') {
-      const payload = JSON.parse(String(init?.body)) as { title: string; body: string };
-      if (mode !== 'unverified') issues.push({ ...issue, ...payload });
+      const payload = JSON.parse(String(init?.body)) as {
+        title: string;
+        body: string;
+        labels?: string[];
+      };
+      if (mode !== 'unverified')
+        issues.push({
+          ...issue,
+          ...payload,
+          labels: (payload.labels ?? []).map(name => ({ name })),
+        });
       if (mode === 'lost-create') throw new Error('committed but response lost');
       return Response.json(issue, { status: 201 });
     }
@@ -143,6 +152,42 @@ test('closed recovery preserves edited content, ambiguous and failed lookups nev
   const failed = fixture('lookup-failed');
   expect(await run(create, failed)).toMatchObject({ ok: false, mutation: { outcome: 'refused' } });
   expect(failed.writes()).toBe(0);
+});
+
+test('a create writes its labels with the issue and refuses a name the repository lacks', async () => {
+  const fake = fixture();
+  const labelled = forgeRequestSchema.parse({
+    operationId: 'create-labelled',
+    op: 'workitem.create',
+    repo,
+    title: 'Title',
+    body: `${marker}\nBody`,
+    marker,
+    labels: ['other'],
+  });
+  // The read-back proves the labels, so an applied answer means they rode in the create request.
+  expect(await run(labelled, fake)).toMatchObject({
+    ok: true,
+    result: { value: { changed: true, workitem: { ref } } },
+  });
+  expect(fake.calls.filter(call => call.startsWith('POST '))).toHaveLength(1);
+
+  const other = '<!-- second -->';
+  const missing = forgeRequestSchema.parse({
+    operationId: 'create-missing-label',
+    op: 'workitem.create',
+    repo,
+    title: 'Second',
+    body: `${other}\nBody`,
+    marker: other,
+    labels: ['other', 'engine'],
+  });
+  expect(await run(missing, fake)).toMatchObject({
+    ok: false,
+    error: { kind: 'not_found' },
+    mutation: { outcome: 'refused' },
+  });
+  expect(fake.writes()).toBe(1);
 });
 
 test('marker lookup finds an old issue by search and a new one search has not indexed, never a PR', async () => {

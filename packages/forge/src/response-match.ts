@@ -395,7 +395,12 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     (!value.changed ||
       (value.workitem.state === 'open' &&
         value.titleDigest === contentDigest(request.title) &&
-        value.bodyDigest === contentDigest(request.body))),
+        value.bodyDigest === contentDigest(request.body))) &&
+    // A create that names labels is answered with them; one that recovers an item leaves its
+    // labels alone, so the request's are not required back.
+    (value.changed
+      ? (request.labels ?? []).every(name => (value.labels ?? []).includes(name))
+      : true),
   'workitem.labels.set': (request, value) =>
     sameTarget(value.target, request.ref) &&
     sameRef(value.workitem.ref, request.ref) &&

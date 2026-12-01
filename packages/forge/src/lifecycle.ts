@@ -141,6 +141,11 @@ export const workItemCreateRequestSchema = requestBase
     marker: oneLine('marker').describe(
       "Chosen for this one item and used by no other; a create that repeats a marker returns the item it first created. The body's first line must be this marker."
     ),
+    labels: labelNamesSchema
+      .optional()
+      .describe(
+        "Names of labels the issue is created with, in the same request, so it is never visible without them. Every name must exist already; a create that recovers an issue it created before leaves that issue's labels as they are."
+      ),
   })
   .refine(
     value => value.body.split(/\r?\n/, 1)[0] === value.marker,
@@ -717,6 +722,9 @@ export const mutationResultSchemas = [
       markerDigest: text,
       titleDigest: text,
       bodyDigest: text,
+      // The item's labels as read back after the write. Required when the request named any;
+      // a plugin that predates the field then fails the response check rather than dropping them.
+      labels: labelNamesSchema.optional(),
     }),
   }),
   z.object({

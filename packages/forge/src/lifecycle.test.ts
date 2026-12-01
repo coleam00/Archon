@@ -61,6 +61,40 @@ async function dispatch(
   return dispatchForge(request, { discovery, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
 }
 
+describe('a create that names its labels', () => {
+  const labelled = {
+    operationId: 'create-labels',
+    op: 'workitem.create',
+    repo: ref.repo,
+    title: 'A title',
+    body: `${marker}\nA body`,
+    marker,
+    labels: ['ready', 'engine'],
+  } satisfies ForgeRequest;
+
+  test('is answered with them, and a plugin that drops them is not believed', async () => {
+    const applied = await dispatch(labelled);
+    expect(applied.response).toMatchObject({
+      ok: true,
+      result: { op: 'workitem.create', value: { outcome: 'applied', labels: ['ready', 'engine'] } },
+    });
+    const dropped = await dispatch(labelled, 'drop-labels');
+    expect(dropped.response).toMatchObject({
+      ok: false,
+      error: { kind: 'invalid_response' },
+      mutation: { op: 'workitem.create', outcome: 'outcome_unknown' },
+    });
+  });
+
+  test('recovers an item it created before without requiring them back', async () => {
+    const recovered = await dispatch(labelled, 'recovery');
+    expect(recovered.response).toMatchObject({
+      ok: true,
+      result: { value: { changed: false } },
+    });
+  });
+});
+
 describe('mutation evidence at the dispatch boundary', () => {
   test('accepts an applied result that answers the request', async () => {
     const result = await dispatch(edit);

@@ -1224,6 +1224,7 @@ declare module 'archon:script' {
         readonly title: string;
         readonly body: string;
         readonly marker: string;
+        readonly labels?: ReadonlyArray<string>;
       };
       readonly result: {
         readonly target: {
@@ -1256,6 +1257,7 @@ declare module 'archon:script' {
         readonly markerDigest: string;
         readonly titleDigest: string;
         readonly bodyDigest: string;
+        readonly labels?: ReadonlyArray<string>;
       };
     };
     'workitem.close': {
