@@ -174,6 +174,7 @@ const HOW_TO_ANSWER = [
   '- kind attention: choose=<JSON array of option ids> (one id, several only for form multi_select), or recommended=true; form message takes text only.',
   '- kind awaiting_response: choose=<JSON array with one decision id>, e.g. ["approve"] or ["reject"].',
   '- kind usage_limit continues by itself at resetAt; kind unreadable needs someone to look at the run. Neither takes an answer.',
+  '- kind no_waker lists due continuations (paused runs ready to continue) that nothing on this install resumes. It takes no answer: tell the user to start a waker with one of wakeWith; it closes once one passes.',
   '- kind stopped is an item whose last step (stoppedIn) left nothing to move it: an outcome no step followed, with no ask (summary says why), or a start its end or settled asks caused that was refused (limit, refused). It takes no answer: a new step on the item moves it on; a run of a workflow that observes the item (observes: true) does not. One whose failed.outcomeUnknown is set (any failed run, on an item or not, whose named nodes may or may not have done their write) is different: check what they did, then resume or abandon that run; a new run or ending the item does not clear it.',
 ].join('\n');
 
@@ -273,6 +274,8 @@ function notAnswered(
           return `attention: item '${ref}' waits for ${result.item.waits.map(wait => `'${wait.event}' about ${wait.about}`).join(' or ')}, due ${result.item.deadline}. It takes no answer: the event meets it, a new run of ${result.item.waitingIn.workflow} on the item replaces it, or \`archon workflow answer --withdraw ${ref}\` closes it.`;
         case 'stopped':
           return stoppedText(ref, result.item);
+        case 'no_waker':
+          return `attention: item '${ref}' is ${String(result.item.continuations.length)} due continuation(s) (${result.item.continuations.map(due => `run ${due.runId}`).join(', ')}) that no waker on this install resumes. It takes no answer: start a waker with ${result.item.wakeWith.join(' or ')}, or resume them once with archon workflow wake.`;
       }
       return result.item satisfies never;
     case 'refused':

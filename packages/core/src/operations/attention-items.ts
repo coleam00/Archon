@@ -65,7 +65,15 @@ export type AttentionItemAnswerResult =
       kind: 'takes_no_answer';
       item: Extract<
         AttentionQueueItem,
-        { kind: 'usage_limit' | 'unreadable' | 'owner_lost' | 'overdue_wait' | 'stopped' }
+        {
+          kind:
+            | 'usage_limit'
+            | 'unreadable'
+            | 'owner_lost'
+            | 'overdue_wait'
+            | 'stopped'
+            | 'no_waker';
+        }
       >;
     }
   /**
@@ -121,16 +129,36 @@ export const NOTHING_STARTED =
 /**
  * Whether `actor` may answer `item`. An item's permission is its run's: whoever started the
  * run, or an admin. For an ask that is the run that left it; once that run is deleted,
- * nobody may answer the ask by this rule.
+ * nobody may answer the ask by this rule. Due continuations no waker resumes are each a
+ * run's, so the actor needs the permission of every run the item names.
  */
 export async function answerPermission(
   deps: AttentionItemDeps,
   item: AttentionQueueItem,
   actor: RunActor
 ): Promise<AnswerPermission> {
+  if (item.kind === 'no_waker') {
+    let allowed: AnswerPermission | undefined;
+    for (const { runId } of item.continuations) {
+      const permission = await runPermission(deps, runId, actor);
+      if (permission.kind === 'refused') return permission;
+      allowed ??= permission;
+    }
+    // The schema holds at least one continuation.
+    return allowed ?? { kind: 'refused', reason: 'This item names no run.' };
+  }
   const runId = isHeldByRun(item) ? item.run.id : leftByRun(item)?.runId;
   if (runId === undefined)
     return { kind: 'refused', reason: 'Nothing holds this item, so nobody can answer it.' };
+  return runPermission(deps, runId, actor);
+}
+
+/** Whether `actor` may answer for run `runId`: whoever started it, or an admin. */
+async function runPermission(
+  deps: AttentionItemDeps,
+  runId: string,
+  actor: RunActor
+): Promise<AnswerPermission> {
   const run = await deps.queue.store.getWorkflowRun(runId);
   if (run === null)
     return {
@@ -166,8 +194,8 @@ export async function answerAttentionItem(
   const permission = await answerPermission(deps, item, actor);
   if (permission.kind === 'refused') return { kind: 'unknown' };
   // An overdue wait is closed by its event, a new run of its workflow, or a withdrawal;
-  // a stopped item by any new run on the item.
-  if (item.kind === 'overdue_wait' || item.kind === 'stopped')
+  // a stopped item by any new run on the item; due continuations by a waker.
+  if (item.kind === 'overdue_wait' || item.kind === 'stopped' || item.kind === 'no_waker')
     return { kind: 'takes_no_answer', item };
   if (!isHeldByRun(item)) return { kind: 'unknown' };
   const holder = permission.run;

@@ -8416,6 +8416,35 @@ export interface components {
             hostId: string;
             behind: number;
           };
+        }
+      | {
+          /** @enum {string} */
+          kind: 'no_waker';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          continuations: {
+            runId: string;
+            workflow: string;
+          }[];
+          lastPass: string | null;
+          wakeWith: string[];
         };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
@@ -8935,6 +8964,35 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'no_waker';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            continuations: {
+              runId: string;
+              workflow: string;
+            }[];
+            lastPass: string | null;
+            wakeWith: string[];
           }
         | unknown;
     };
@@ -9603,6 +9661,35 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'no_waker';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            continuations: {
+              runId: string;
+              workflow: string;
+            }[];
+            lastPass: string | null;
+            wakeWith: string[];
           }
       )[];
       answers: (
@@ -10624,6 +10711,35 @@ export interface components {
                 behind: number;
               };
             }
+          | {
+              /** @enum {string} */
+              kind: 'no_waker';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string | null;
+              continuations: {
+                runId: string;
+                workflow: string;
+              }[];
+              lastPass: string | null;
+              wakeWith: string[];
+            }
         )[];
         answers: (
           | {
@@ -11564,6 +11680,35 @@ export interface components {
                   hostId: string;
                   behind: number;
                 };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'no_waker';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                continuations: {
+                  runId: string;
+                  workflow: string;
+                }[];
+                lastPass: string | null;
+                wakeWith: string[];
               };
         }
       | (

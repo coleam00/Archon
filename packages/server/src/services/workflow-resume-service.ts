@@ -8,6 +8,7 @@ import {
   type ContinuationAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
+import { recordWakePass } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
@@ -293,8 +294,20 @@ export function startWorkflowContinuationScheduler(
       void wakeDueWorkflowContinuations(host.deps.store, new Date(), (run, cursor) =>
         admitFromServer(host, run, resolveDestination, cursor)
       )
+        .then(
+          outcomes =>
+            outcomes.some(outcome => outcome.kind === 'failed' || outcome.deferError !== undefined)
+              ? ['a continuation failed; archon workflow runs shows which']
+              : [],
+          (error: unknown) => {
+            log.error({ err: error }, 'workflow_continuation_scan_failed');
+            return [error instanceof Error ? error.message : String(error)];
+          }
+        )
+        // The install's last-pass record is how attention tells that a waker passes.
+        .then(errors => recordWakePass(errors.length === 0, errors))
         .catch((error: unknown) => {
-          log.error({ err: error }, 'workflow_continuation_scan_failed');
+          log.warn({ err: error }, 'workflow_continuation_pass_record_failed');
         })
         .finally(() => {
           scanInProgress = false;

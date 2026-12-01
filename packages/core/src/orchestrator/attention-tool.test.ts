@@ -333,6 +333,37 @@ describe('attention tool', () => {
     expect(respondToWorkflow).not.toHaveBeenCalled();
   });
 
+  // Due continuations no waker resumes are each a run's: the actor needs every run's rule.
+  test('due continuations no waker resumes are listed to whoever may act on every run they name, and take no answer', async () => {
+    const mine = { ...webGate, user_id: 'user-1' };
+    const theirs = { ...apiAsk, user_id: 'user-2' };
+    const noWaker = (runs: WorkflowRun[]): AttentionQueueItemWithoutRun => ({
+      kind: 'no_waker',
+      ref: 'no-waker',
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      continuations: runs.map(run => ({ runId: run.id, workflow: run.workflow_name })),
+      lastPass: null,
+      wakeWith: ['archon workflow wake schedule install', 'archon serve'],
+    });
+    const user: RunActor = { kind: 'user', userId: 'user-1' };
+    const own = harness([mine], null, user, [noWaker([mine])]);
+    expect(listed(await own.tool.handler({ action: 'list' })).map(item => item.ref)).toContain(
+      'no-waker'
+    );
+    expect(
+      await own.tool.handler({ action: 'answer', item: 'no-waker', choose: '["x"]' })
+    ).toContain('It takes no answer: start a waker with archon workflow wake schedule install');
+
+    const mixed = harness([mine, theirs], null, user, [noWaker([mine, theirs])]);
+    const out = await mixed.tool.handler({ action: 'list' });
+    expect(out).not.toContain('no-waker');
+    expect(out).not.toContain('run-api');
+  });
+
   // An ask a completed run left is held to that run's rule: its starter, or an admin.
   test("an ask a completed run left is listed and answered by the run's starter, and withheld from others", async () => {
     const left = {

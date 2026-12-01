@@ -760,14 +760,17 @@ test('a watch the job started that fails before its first pass records the failu
   }
 });
 
-test('a watch with no wake job records nothing', async () => {
+test('a wake with no wake job records only its wake part, so attention can tell a waker passes', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-no-job-'));
   try {
-    await mkdir(join(home, 'schedules'));
     await withHome(home, undefined, async () => {
       expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
     });
-    expect(await readdir(join(home, 'schedules'))).toEqual([]);
+    const files = await readdir(join(home, 'schedules'));
+    expect(files).toHaveLength(1);
+    const recorded = JSON.parse(await readFile(join(home, 'schedules', files[0] ?? ''), 'utf8'));
+    expect(recorded).toMatchObject({ pid: process.pid, ok: true });
+    expect(Object.keys(recorded.parts)).toEqual(['wake']);
   } finally {
     await removeTempTree(home);
   }

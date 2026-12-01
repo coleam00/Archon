@@ -16,6 +16,7 @@ import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
+  noWakerItemRef,
   preparingItemRef,
   refusedStartRef,
   stoppedItemRef,
@@ -33,6 +34,7 @@ import {
   type AttentionQueueItemSources,
   type AttentionQueueItemWithoutRun,
   type CodebaseCache,
+  type NoWakerQueueItem,
   type OverdueWaitQueueItem,
   type PreparationLostQueueItem,
   type RefusedStartQueueItem,
@@ -510,4 +512,66 @@ export async function refusedStartItems(
     });
   }
   return items;
+}
+
+/** The command that installs the install's wake watcher job. */
+export const WAKE_SCHEDULE_INSTALL_COMMAND = 'archon workflow wake schedule install';
+
+/** Every command that starts a waker: the wake watcher job, or a server's scheduler. */
+const WAKER_COMMANDS = [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
+
+/** How many of the install's due continuations one read lists. */
+export const NO_WAKER_LIST_LIMIT = 100;
+
+/**
+ * That no waker passes on this install, as a host judges it from the last pass a waker
+ * recorded: `lastPass` is when it was, or null when none was ever recorded.
+ */
+export interface WakerAbsence {
+  lastPass: string | null;
+}
+
+/** The store reads a `no_waker` item needs. */
+export type NoWakerItemStore = Pick<IWorkflowStore, 'listDueWorkflowContinuations' | 'getCodebase'>;
+
+/**
+ * The due continuations no waker passes, as one queue item per project, for
+ * `AttentionQueueSource.itemsWithoutRun`. Due is what a wake pass would resume now: the
+ * same store read (`listDueWorkflowContinuations`), so the two cannot disagree. `absence`
+ * is the host's judgment of its last-pass record; undefined, a waker that may still pass,
+ * lists nothing. Once a waker passes, the next read lists nothing, and once it resumes a
+ * run, that run is no longer due.
+ */
+export async function noWakerItems(
+  store: NoWakerItemStore,
+  absence: (now: Date) => Promise<WakerAbsence | undefined>,
+  now = new Date()
+): Promise<NoWakerQueueItem[]> {
+  const absent = await absence(now);
+  if (absent === undefined) return [];
+  const codebases: CodebaseCache = new Map();
+  const items = new Map<string | null, NoWakerQueueItem>();
+  for (const run of await store.listDueWorkflowContinuations(now, NO_WAKER_LIST_LIMIT)) {
+    const project = await runProject({ store }, run, codebases);
+    const continuation = { runId: run.id, workflow: run.workflow_name };
+    const key = project?.key ?? null;
+    const listed = items.get(key);
+    if (listed !== undefined) {
+      listed.continuations.push(continuation);
+      continue;
+    }
+    items.set(key, {
+      kind: 'no_waker',
+      ref: noWakerItemRef(key),
+      project,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      continuations: [continuation],
+      lastPass: absent.lastPass,
+      wakeWith: [...WAKER_COMMANDS],
+    });
+  }
+  return [...items.values()];
 }

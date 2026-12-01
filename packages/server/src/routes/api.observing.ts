@@ -1,8 +1,8 @@
 /**
  * GET /api/observing: what this install reads for event bindings without receiving
  * webhooks. The sources this server loaded that observe, with the label reads their
- * bindings name and the label bindings they cannot serve, and the last pass the wake
- * watcher recorded. It does not say whether a scheduler job runs the watcher:
+ * bindings name and the label bindings they cannot serve, and the last pass a waker on
+ * this install recorded. It does not say whether a scheduler job runs the watcher:
  * `archon workflow wake schedule status` does.
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
@@ -27,7 +27,7 @@ export const observingResponseSchema = z
         unserved: z.array(z.object({ bindingId: z.string(), reason: z.string() })),
       })
     ),
-    /** The wake watcher's last recorded pass; null when none is recorded or it does not read. */
+    /** The last pass a waker recorded; null when none is recorded or it does not read. */
     lastPass: wakeLastPassSchema.nullable(),
     /** Why the last-pass record could not be read, when it exists but does not read; else null. */
     lastPassUnreadable: z.string().nullable(),

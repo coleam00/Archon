@@ -13,6 +13,12 @@ mock.module('@archon/core/workflows/continuation-host', () => ({
 mock.module('@archon/core/workflows/continuation-resume', () => ({
   wakeDueWorkflowContinuations: scan,
 }));
+const recordWakePass = mock(async (_ok: boolean, _errors: readonly string[]) => undefined);
+// The rest stays real on purpose: only the pass's record write is replaced.
+mock.module('@archon/core/workflows/wake-last-pass', async () => ({
+  ...(await import('@archon/core/workflows/wake-last-pass')),
+  recordWakePass,
+}));
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
@@ -24,6 +30,7 @@ afterEach(() => {
   scan.mockResolvedValue([]);
   resume.mockReset();
   resume.mockResolvedValue({ kind: 'not-accepted' });
+  recordWakePass.mockClear();
 });
 
 test('routes a scheduled continuation to its execution destination and delivers the settled result', async () => {
@@ -137,9 +144,10 @@ test('delegates immediately, guards overlap, ticks other host work and stops the
   expect(scan).toHaveBeenCalledTimes(1);
   expect(otherHostWork).toHaveBeenCalledTimes(2);
   release();
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  // The pass settles, records itself and frees the scheduler within one turn of the loop.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  // Each pass records itself, so attention can tell that a waker passes.
+  expect(recordWakePass).toHaveBeenCalledWith(true, []);
   tick?.();
   expect(scan).toHaveBeenCalledTimes(2);
   stopWorkflowContinuationScheduler();
