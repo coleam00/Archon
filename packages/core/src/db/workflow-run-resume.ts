@@ -5,7 +5,7 @@
  */
 import { CANCELLED_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { resumeTransition } from '@archon/workflows/resume-transition';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { runFilesRetiredMessage, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   CAPACITY_WAIT_METADATA_KEY,
   TOOL_CALL_ATTENTION_METADATA_KEY,
@@ -358,6 +358,7 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
              metadata = ${dialect.jsonMerge(metadataWithoutCancelledReason, 2)}
          WHERE id = $1
            AND status = 'cancelled'
+           AND files_retired_at IS NULL
            AND ${cancelledReason} IN (${reasonPlaceholders(3)})`,
         [
           id,
@@ -369,7 +370,17 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
         ]
       );
       if ((result.rowCount ?? 0) === 0) {
-        throw new Error(`Workflow run is not an engine-cancelled fan-out child (id: ${id})`);
+        const current = await query<WorkflowRunRow>(
+          'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
+          [id]
+        );
+        const row = current.rows[0];
+        const retired = row && runFilesRetiredMessage(normalizeWorkflowRun(row));
+        throw new Error(
+          retired
+            ? `Workflow run ${id} cannot be recovered: ${retired}`
+            : `Workflow run is not an engine-cancelled fan-out child (id: ${id})`
+        );
       }
       await query(
         `DELETE FROM remote_agent_workflow_events

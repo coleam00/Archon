@@ -601,11 +601,12 @@ its run id:
 Deleting a run removes all three, through `archon workflow cleanup <days>` or
 [`DELETE /api/workflows/runs/{runId}`](/reference/api/), which returns any path it left in
 `files.failed`. [Run-file retention](/reference/configuration/#run-file-retention) removes
-all three from ended runs older than `retention.days` (default 14) and keeps the row:
+all three from runs that ended more than `retention.days` days ago (default 14) and keeps
+the row:
 `archon serve` and `archon workflow wake --watch` run it every `CLEANUP_INTERVAL_HOURS`,
 and `archon workflow cleanup --retention` on demand. It first records the time on the
 run's nullable `files_retired_at` column (a field of the file store's run record), and a
-run with it set is never resumed or adopted. Any other run keeps its files. A run that a run which has not ended
+run with it set is never resumed, recovered or adopted. Any other run keeps its files. A run that a run which has not ended
 continues from (`--adopt` or `--supersedes`) is not deleted: an adopter reads the source's
 artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the store
 entry it points to. Once no run's link names an entry, the same removal deletes the entry

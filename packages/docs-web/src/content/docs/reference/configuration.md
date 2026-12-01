@@ -242,9 +242,10 @@ config only, and fresh at every pass, so a change applies to the next one.
   `archon workflow runs`, run reads, `--item` reads, open items and asks keep working, and
   the run shows the status and results it ended with. The row records when its files went
   (`files_retired_at`), so a later pass does not scan it again.
-- **Which runs.** A run that ended (completed, failed or cancelled) and started, and was
-  last resumed, more than `days` days ago: the age `archon workflow cleanup <days>`
-  measures. A run is kept, with all its files, when it has not ended, left asks or waits
+- **Which runs.** A run that ended (completed, failed or cancelled) more than `days` days
+  ago, counted from when it ended, so a long run keeps its files for the whole window after
+  it finishes. A run an older Archon ended without recording the time is counted from its
+  latest start. A run is kept, with all its files, when it has not ended, left asks or waits
   open on its item, has a `workflow:` sub-run that has not ended, or is continued from by a
   run that has not ended: the guards `workflow cleanup` applies. A run with a run
   directory that links outside `$ARCHON_HOME/workspaces` is kept too, and the path is
@@ -256,16 +257,19 @@ config only, and fresh at every pass, so a change applies to the next one.
   covered too; a failed pass shows in `archon workflow wake schedule status`.
   `archon workflow cleanup --retention` runs one on demand and lists what it would free
   before `--yes` removes it.
-- **Afterwards.** A run whose files were removed cannot be resumed or adopted, and its
-  source cannot be read: the refusal says retention removed them and gives the
-  `archon workflow run --supersedes <run-id>` line that starts it again from its record.
+- **Afterwards.** A run whose files were removed cannot be resumed, adopted or recovered by
+  its parent, and its source cannot be read: the refusal says retention removed them, and
+  a resume refusal gives the `archon workflow run --supersedes <run-id>` line that starts
+  it again from its record.
   Reading its log or artifacts finds nothing.
 - **What it reports.** Each pass logs every run whose files it removed
   (`run_files.retired`), every run it kept with the reason (`run_files.retention_kept`),
-  every path it could not remove (`run_files.retention_removal_failed`) and a total
-  (`run_files.retention_completed`). A path that fails is reported and the pass goes on to
-  other runs; the run stays retired, and `archon workflow cleanup <days>` later removes
-  what is left with its row.
+  every path it could not check or remove (`run_files.retention_removal_failed`, with the
+  run) and a total (`run_files.retention_completed`). A path that fails is reported and the
+  pass goes on to other runs and projects. A run whose removal failed part way is not
+  counted as freed; it stays retired, and `archon workflow cleanup <days>` later removes
+  what is left with its row. A run whose directories could not be checked is not retired,
+  and the next pass tries it again.
 
 `archon workflow cleanup <days>` is separate: it deletes whole runs, rows and events
 included, and is never run on a schedule.

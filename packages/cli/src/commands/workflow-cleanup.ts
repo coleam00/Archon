@@ -218,8 +218,8 @@ export async function workflowRetentionCommand(
   const bytes = report.projects.reduce((sum, project) => sum + project.bytes, 0);
   console.log(
     runs === 0
-      ? `No ended runs older than ${String(days)} days have files to remove.`
-      : `${verb} ${formatBytes(bytes)} of ${String(runs)} ended run(s) older than ${String(days)} days. Their rows and events stay.`
+      ? `No runs that ended more than ${String(days)} days ago have files to remove.`
+      : `${verb} ${formatBytes(bytes)} of ${String(runs)} run(s) that ended more than ${String(days)} days ago. Their rows and events stay.`
   );
   for (const { runId, reason, detail } of report.kept)
     console.log(`Kept ${runId}: ${KEPT_REASONS[reason]}${detail ? ` (${detail})` : ''}.`);

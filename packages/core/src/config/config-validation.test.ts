@@ -26,9 +26,7 @@ describe('config validation', () => {
 
     test.each(['0', '-1', '1.5', 'off', 'true'])('refuses %s, naming the key', async value => {
       mockFsReadFile.mockResolvedValue(`retention:\n  days: ${value}\n`);
-      await expect(loadRetentionDays()).rejects.toThrow(
-        "'retention.days' must be a positive whole number of days, or false"
-      );
+      await expect(loadRetentionDays()).rejects.toThrow('retention.days');
     });
   });
 

@@ -551,7 +551,7 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--retention',
           description:
-            'Instead, list the files of ended runs past retention.days that run-file retention removes, keeping their rows',
+            'Instead, list the files of runs that ended more than retention.days ago, which run-file retention removes while keeping their rows',
         },
         {
           spec: '--yes',

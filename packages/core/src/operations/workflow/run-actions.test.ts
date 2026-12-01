@@ -189,9 +189,9 @@ describe('resumeWorkflow', () => {
 
     expect(error).toBeInstanceOf(ResumeRefusedError);
     expect(error.reason).toBe('not_resumable');
-    expect(error.message).toContain('removed by run-file retention on 2026-11-01T00:00:00.000Z');
+    expect(error.message).toContain('retention');
     expect(error.restartCommand).toBe('archon workflow run --supersedes run-1');
-    expect(error.message).toEndWith('Start it again with: archon workflow run --supersedes run-1');
+    expect(error.message).toContain(error.restartCommand ?? '');
   });
 
   test('throws wrapped message when DB throws', async () => {

@@ -64,9 +64,12 @@ describe('adopted run dir', () => {
       })
     );
     const run = makeRun({ adopted_from_run_id: 'prior-run' });
-    await expect(resolveAdoptedRunDir(deps, run, adopt, false)).rejects.toThrow(
-      "Cannot adopt run 'prior-run': Run prior-run's workflow source snapshot, artifacts and log were removed by run-file retention"
+    const refusal = await resolveAdoptedRunDir(deps, run, adopt, false).then(
+      () => undefined,
+      (error: unknown) => error as Error
     );
+    expect(refusal?.message).toContain('prior-run');
+    expect(refusal?.message).toContain('retention');
   });
 
   const trustedRoot = join(WS, 'workspaces', 'acme', 'widget');

@@ -334,12 +334,22 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
 const DELETE_CHUNK = 500;
 
 /**
- * Older than the window: started, and last resumed, before `$1` days ago. Measured from the
- * latest start, so a run resumed inside the window is not old however long ago it began.
+ * `workflow cleanup <days>`'s window: started, and last resumed, before `$1` days ago, so a
+ * run resumed inside the window is not old however long ago it began.
  */
-function pastWindow(): string {
+function startedBefore(): string {
   const cutoff = getDialect().nowMinusDays(1);
   return `started_at < ${cutoff} AND COALESCE(active_phase_started_at, started_at) < ${cutoff}`;
+}
+
+/**
+ * Run-file retention's window: ended before `$1` days ago, so a long run keeps its files for
+ * the whole window after it ends. Every terminal write records `completed_at` and a resume
+ * clears it; a row with none (one that has not ended, or an older writer's) is measured from
+ * its latest start.
+ */
+function endedBefore(): string {
+  return `COALESCE(completed_at, active_phase_started_at, started_at) < ${getDialect().nowMinusDays(1)}`;
 }
 
 /** Every guard that keeps an old run, its row and its files. */
@@ -376,7 +386,7 @@ export async function deleteOldWorkflowRuns(
     return await getDatabase().withTransaction(async query => {
       const selected = await query<DeletedWorkflowRun>(
         `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
-         WHERE ${pastWindow()}
+         WHERE ${startedBefore()}
            AND ${ENDED_AND_UNREFERENCED}${getDialect().rowLock()}`,
         [olderThanDays]
       );
@@ -402,8 +412,9 @@ export async function deleteOldWorkflowRuns(
 }
 
 /**
- * The runs past the window whose files were never retired, eligible or kept with the first
- * guard that keeps them. The guards are those `deleteOldWorkflowRuns` applies; reads only.
+ * The runs that ended more than `olderThanDays` days ago (`endedBefore`) whose files were
+ * never retired, eligible or kept with the first guard that keeps them. The guards are those
+ * `deleteOldWorkflowRuns` applies; reads only.
  */
 export async function listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention> {
   assertWindowDays(olderThanDays);
@@ -416,8 +427,8 @@ export async function listRunFilesRetention(olderThanDays: number): Promise<RunF
                    WHEN NOT (${NO_LIVE_ADOPTERS}) THEN 'live_continuation'
               END AS kept
          FROM remote_agent_workflow_runs
-        WHERE files_retired_at IS NULL AND ${pastWindow()}
-        ORDER BY started_at, id`,
+        WHERE files_retired_at IS NULL AND ${endedBefore()}
+        ORDER BY COALESCE(completed_at, active_phase_started_at, started_at), id`,
       [olderThanDays]
     );
     const retention: RunFilesRetention = { eligible: [], kept: [] };
@@ -435,7 +446,8 @@ export async function listRunFilesRetention(olderThanDays: number): Promise<RunF
 }
 
 /**
- * Record `files_retired_at` on each listed run still past the window and eligible, and
+ * Record `files_retired_at` on each listed run still past the window (`endedBefore`) and
+ * eligible, and
  * return exactly those. The select locks what it returns, as `deleteOldWorkflowRuns` does:
  * a resume waits for this transaction and then misses its claim, and of two passes the
  * second finds the run retired. The SQLite adapter refuses `UPDATE ... RETURNING`, so this
@@ -456,7 +468,7 @@ export async function retireRunFiles(
           `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
            WHERE id IN (${list})
              AND files_retired_at IS NULL
-             AND ${pastWindow()}
+             AND ${endedBefore()}
              AND ${ENDED_AND_UNREFERENCED}${getDialect().rowLock()}`,
           [olderThanDays, ...chunk]
         );

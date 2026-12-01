@@ -1,5 +1,6 @@
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import * as runSource from '@archon/workflows/run-source';
+import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
   CONTINUATION_RETRY_MS,
   WorkflowNotResumableError,
@@ -29,7 +30,6 @@ import {
   isScheduledWorkflowResume,
   readSourceRelease,
   pendingWorkflowWaitDeadline,
-  runFilesRetiredMessage,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 
@@ -81,12 +81,12 @@ export type ResolveProject = (
 async function recordedSourceUnavailable(
   run: WorkflowRun
 ): Promise<Extract<ContinuationAdmission, { kind: 'unavailable' }> | undefined> {
-  const retired = runFilesRetiredMessage(run);
-  if (retired) return { kind: 'unavailable', reason: retired };
   try {
-    await runSource.resolveRunSourceCapture(run.metadata);
+    await resolveRecordedRunSource(run);
     return undefined;
   } catch (error) {
+    if (error instanceof RunFilesRetiredError)
+      return { kind: 'unavailable', reason: error.message };
     if (!(error instanceof runSource.WorkflowSourceIntegrityError)) throw error;
     return {
       kind: 'unavailable',

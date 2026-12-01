@@ -246,6 +246,38 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     }
   });
 
+  test('run-file retention keeps the files of a run whose waits are open, and a retired run still reads on its item', async () => {
+    const harness = await makeHarness();
+    try {
+      const waiting = await completeWithWaits(harness, [checks(HEAD)]);
+      const done = await completeWithWaits(harness, undefined, { item: 'pr-8', workflow: 'other' });
+      const old = new Date(Date.now() - 10 * 86_400_000);
+      for (const id of [waiting, done])
+        await harness.backdate(id, {
+          started_at: old,
+          active_phase_started_at: old,
+          completed_at: old,
+        });
+      expect(await harness.store.listRunFilesRetention(1)).toEqual({
+        eligible: [expect.objectContaining({ id: done })],
+        kept: [{ run: expect.objectContaining({ id: waiting }), reason: 'open_asks_or_waits' }],
+      });
+      expect((await harness.store.retireRunFiles([waiting, done], 1)).runs).toEqual([
+        expect.objectContaining({ id: done }),
+      ]);
+      const item = await harness.store.getItemRuns(await projectKey(harness), 'pr-8');
+      expect(item?.runs).toEqual([
+        expect.objectContaining({
+          id: done,
+          status: 'completed',
+          files_retired_at: expect.any(Date),
+        }),
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   test('an event for the waited revision starts the next stage on the item once', async () => {
     const harness = await makeHarness();
     try {

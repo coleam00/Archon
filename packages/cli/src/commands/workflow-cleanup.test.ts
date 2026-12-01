@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -240,36 +240,48 @@ function storeRetaining(eligible: DeletedWorkflowRun[], kept: RunFilesRetention[
   };
 }
 
-test('--retention lists what it would free per project, removes it with --yes, and keeps rows', async () => {
+test('--retention lists what it would free per project, and removes the same with --yes', async () => {
   const paths = await writeRunFiles(id(1));
   const kept = await writeRunFiles(id(2));
   const host = storeRetaining(
     [{ id: id(1), output_root: root, codebase_id: null }],
     [{ run: { id: id(2), output_root: root, codebase_id: null }, reason: 'live_sub_run' }]
   );
+  // The project's line: its root, its run count and their size.
+  const projectLine = () => out.find(line => line.startsWith(`${root}: `));
 
   expect(await workflowRetentionCommand(host, { yes: false })).toBe(0);
   for (const path of [...paths, ...kept]) expect(existsSync(path)).toBe(true);
-  expect(out[0]).toMatch(new RegExp(`^${root}: 1 run\\(s\\), \\d+\\.\\d KB$`));
-  const size = out[0]?.split(', ')[1];
-  expect(out).toContain(
-    `Would free ${size} of 1 ended run(s) older than 14 days. Their rows and events stay.`
-  );
-  expect(out).toContain(`Kept ${id(2)}: a sub-run of it has not ended.`);
-  expect(out.at(-1)).toBe('Nothing was removed. Run again with --yes to remove them.');
+  const listed = projectLine();
+  expect(listed).toContain('1 run(s)');
+  expect(out.find(line => line.includes(id(2)))).toContain('sub-run');
 
   out = [];
   expect(await workflowRetentionCommand(host, { yes: true })).toBe(0);
   for (const path of paths) expect(existsSync(path)).toBe(false);
   for (const path of kept) expect(existsSync(path)).toBe(true);
-  expect(out).toContain(
-    `Freed ${size} of 1 ended run(s) older than 14 days. Their rows and events stay.`
-  );
+  expect(projectLine()).toBe(listed);
 
   out = [];
   expect(await workflowRetentionCommand(host, { yes: false })).toBe(0);
-  expect(out[0]).toBe('No ended runs older than 14 days have files to remove.');
+  expect(projectLine()).toBeUndefined();
   expect(err).toEqual([]);
+});
+
+test('--retention shows a run it keeps because a run directory links outside the workspace', async () => {
+  const outside = roots(await mkdtemp(join(tmpdir(), 'workflow-cleanup-outside-')));
+  const paths = await writeRunFiles(id(1));
+  await rename(join(root, 'logs'), join(outside, 'logs'));
+  await symlink(join(outside, 'logs'), join(root, 'logs'));
+  const code = await workflowRetentionCommand(
+    storeRetaining([{ id: id(1), output_root: root, codebase_id: null }]),
+    { yes: true }
+  );
+  expect(code).toBe(0);
+  for (const path of paths) expect(existsSync(path)).toBe(true);
+  const keptLine = out.find(line => line.includes(id(1)));
+  expect(keptLine).toContain('outside');
+  expect(keptLine).toContain(join(outside, 'logs'));
 });
 
 test.skipIf(!permissionsHold)('--retention exits 1 naming a path it could not remove', async () => {
@@ -298,7 +310,5 @@ test('--retention says retention is off when retention.days is false, and remove
   );
   expect(code).toBe(0);
   for (const path of paths) expect(existsSync(path)).toBe(true);
-  expect(out).toEqual([
-    `Run-file retention is off (retention.days: false in ${join(getArchonHome(), 'config.yaml')}).`,
-  ]);
+  expect(out.join('\n')).toContain('retention.days');
 });

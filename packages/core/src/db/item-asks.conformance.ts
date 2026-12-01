@@ -161,7 +161,10 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       // Imported here, after the harness has pointed the connection at its database.
       const { deleteWorkflowRun } = await import('./workflow-run-writes');
       await expect(deleteWorkflowRun(runId)).rejects.toThrow('open ask(s)');
-      await harness.backdate(runId, { started_at: new Date('2020-01-01T00:00:00Z') });
+      await harness.backdate(runId, {
+        started_at: new Date('2020-01-01T00:00:00Z'),
+        completed_at: new Date('2020-01-01T00:00:00Z'),
+      });
       await harness.db.query(
         'UPDATE remote_agent_workflow_runs SET active_phase_started_at = NULL WHERE id = $1',
         [runId]

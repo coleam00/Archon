@@ -33,6 +33,7 @@ import {
   capturedSourceRoots,
   isSourceReadFailure,
   publishCapture,
+  resolveRecordedRunSource,
   resolveRunSourceCapture,
   workflowSourceConfigFrom,
   type InstalledPacksRoot,
@@ -217,14 +218,15 @@ export async function withCapturedSource<T>(
  */
 export async function resolveContinuationWorkflow(
   deps: WorkflowDeps,
-  run: Pick<WorkflowRun, 'workflow_name' | 'metadata'>,
+  run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'metadata' | 'files_retired_at'>,
   /** Target workspace — owns config; never the source. */
   cwd: string
 ): Promise<ResolvedContinuation | undefined> {
   // Verifies the digest against the value the RUN recorded, and yields the manifest whose
   // `source_config` decides how those bytes resolve. Reading the root without the config
   // is what made a repo with a custom `commands.folder` re-discover a different DAG.
-  const capture = await resolveRunSourceCapture(run.metadata);
+  // A run whose files retention removed throws `RunFilesRetiredError` here.
+  const capture = await resolveRecordedRunSource(run);
   if (!capture) return undefined; // predates capture — the caller keeps live behavior
   const roots = capturedSourceRoots(capture.anchor);
 

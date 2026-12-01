@@ -524,7 +524,7 @@ test('a watch following the wake job records its last pass, and status reports a
   }
 });
 
-test('a watch runs run-file retention on the store at its start and records a failed removal', async () => {
+test('a watch runs run-file retention at its start and again after each interval, recording each pass', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-retention-'));
   try {
     await mkdir(join(home, 'schedules'));
@@ -532,18 +532,24 @@ test('a watch runs run-file retention on the store at its start and records a fa
     await writeFile(definition, 'job');
     await utimes(definition, new Date(0), new Date(0));
     wakeJobDefinition = definition;
-    let store: unknown;
-    retentionPass.mockImplementation(async storeOf => {
-      store = await storeOf();
+    const report = (failed: { runId: string; path: string; error: string }[]) => ({
+      days: 14,
+      applied: true,
+      projects: [{ root: '/r', runs: 1, bytes: 10 }],
+      kept: [],
+      failed,
+      unlocated: [],
+    });
+    const stores: unknown[] = [];
+    // The first pass fails a path; the second, after the interval, is clean.
+    retentionPass.mockImplementationOnce(async storeOf => {
+      stores.push(await storeOf());
+      return report([{ runId: 'run-1', path: '/r/logs/x.jsonl', error: 'EACCES' }]);
+    });
+    retentionPass.mockImplementationOnce(async storeOf => {
+      stores.push(await storeOf());
       process.emit('SIGTERM');
-      return {
-        days: 14,
-        applied: true,
-        projects: [{ root: '/r', runs: 1, bytes: 10 }],
-        kept: [],
-        failed: [{ path: '/r/logs/x.jsonl', error: 'EACCES: denied' }],
-        unlocated: [],
-      };
+      return report([]);
     });
     await withHome(home, undefined, () =>
       withoutSleeps(async () => {
@@ -552,13 +558,13 @@ test('a watch runs run-file retention on the store at its start and records a fa
         ).toBe(1);
       })
     );
-    expect(store).toBe(host.deps.store);
+    expect(stores).toEqual([host.deps.store, host.deps.store]);
     const record = (await readdir(join(home, 'schedules'))).find(name =>
       name.endsWith('.last-pass.json')
     );
-    expect(JSON.parse(await readFile(join(home, 'schedules', record ?? ''), 'utf8'))).toMatchObject(
-      { parts: { retention: { ok: false, errors: ['/r/logs/x.jsonl: EACCES: denied'] } } }
-    );
+    const recorded = JSON.parse(await readFile(join(home, 'schedules', record ?? ''), 'utf8'));
+    expect(recorded.parts.retention).toMatchObject({ ok: true, errors: [] });
+    expect(recorded.lastFailure.errors).toEqual([expect.stringContaining('/r/logs/x.jsonl')]);
   } finally {
     await removeTempTree(home);
   }

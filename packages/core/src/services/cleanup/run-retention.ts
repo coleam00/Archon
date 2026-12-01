@@ -24,12 +24,19 @@ export interface RetentionReport {
   days: number;
   /** False for a dry run: the bytes are what the pass would free, and nothing was removed. */
   applied: boolean;
-  /** Per project storage root, the runs whose files were (or would be) removed. */
+  /**
+   * Per project storage root, the runs whose files were (or would be) all removed, and the
+   * bytes removed, counting those of a run whose removal failed part way.
+   */
   projects: { root: string; runs: number; bytes: number }[];
   /** Runs past the window whose files stay, with why. */
   kept: { runId: string; reason: RetentionKeptReason; detail?: string }[];
-  /** Paths that could not be removed or measured, with the error. */
-  failed: { path: string; error: string }[];
+  /**
+   * Paths that could not be checked, removed or measured, with the run and the error. A run
+   * with a failed path is not counted in `projects`; the run id stands in for a path that
+   * could not be built.
+   */
+  failed: { runId: string; path: string; error: string }[];
   /** Runs whose files cannot be located: no trusted root, or an id that is not a run id. */
   unlocated: string[];
 }
@@ -42,41 +49,50 @@ type RetentionStore = Pick<
 const measureOnly: RemovePath = async () => undefined;
 
 /**
- * The eligible runs whose files can all be removed, with their project root. A run whose
- * project lookup fails, or that cannot be located, goes in the report and is not claimed.
- * A run with a run directory linked outside the workspace keeps all its files and stays
- * resumable, rather than losing some of them.
+ * Where an eligible run's files are, when all of them can be removed. A run whose project
+ * lookup or containment check fails, or that cannot be located, goes in the report and is
+ * not claimed: the next pass tries it again. A run with a run directory linked outside the
+ * workspace keeps all its files and stays resumable, rather than losing some of them.
  */
-async function removableRuns(
-  eligible: readonly DeletedWorkflowRun[],
+async function removableRoot(
+  run: DeletedWorkflowRun,
   store: RetentionStore,
   report: RetentionReport
-): Promise<{ run: DeletedWorkflowRun; root: string }[]> {
-  const removable: { run: DeletedWorkflowRun; root: string }[] = [];
-  for (const run of eligible) {
-    const location = await locateRunFiles(run, store);
-    if (location.kind === 'failed') report.failed.push({ path: run.id, error: location.error });
-    else if (location.kind === 'unlocated') report.unlocated.push(run.id);
-    else {
-      const outside = await runPathsOutsideWorkspace(location.paths);
-      if (outside.length === 0) removable.push({ run, root: location.root });
-      else
-        report.kept.push({
-          runId: run.id,
-          reason: 'outside_workspace',
-          detail: outside.map(({ path, linksTo }) => `${path} is ${linksTo}`).join('; '),
-        });
+): Promise<string | undefined> {
+  let outside: { path: string; linksTo: string }[];
+  let location;
+  try {
+    location = await locateRunFiles(run, store);
+    if (location.kind !== 'located') {
+      if (location.kind === 'failed')
+        report.failed.push({ runId: run.id, path: run.id, error: location.error });
+      else report.unlocated.push(run.id);
+      return undefined;
     }
+    outside = await runPathsOutsideWorkspace(location.paths);
+  } catch (error) {
+    report.failed.push({ runId: run.id, path: run.id, error: describeError(error) });
+    return undefined;
   }
-  return removable;
+  if (outside.length === 0) return location.root;
+  report.kept.push({
+    runId: run.id,
+    reason: 'outside_workspace',
+    detail: outside.map(({ path, linksTo }) => `${path} is ${linksTo}`).join('; '),
+  });
+  return undefined;
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function logReport(report: RetentionReport): void {
   const log = getLog();
   for (const { runId, reason, detail } of report.kept)
     log.info({ runId, reason, detail }, 'run_files.retention_kept');
-  for (const { path, error } of report.failed)
-    log.error({ path, error }, 'run_files.retention_removal_failed');
+  for (const { runId, path, error } of report.failed)
+    log.error({ runId, path, error }, 'run_files.retention_removal_failed');
   log.info(
     {
       days: report.days,
@@ -109,7 +125,11 @@ export async function runRetentionPass(
     failed: [],
     unlocated: [],
   };
-  let removable = await removableRuns(eligible, store, report);
+  let removable: { run: DeletedWorkflowRun; root: string }[] = [];
+  for (const run of eligible) {
+    const root = await removableRoot(run, store, report);
+    if (root !== undefined) removable.push({ run, root });
+  }
   if (apply && removable.length > 0) {
     const { runs } = await store.retireRunFiles(
       removable.map(({ run }) => run.id),
@@ -122,13 +142,16 @@ export async function runRetentionPass(
   const projects = new Map<string, { runs: number; bytes: number }>();
   for (const { run, root } of removable) {
     const files = await removeRunFiles([run], store, apply ? remove : measureOnly);
-    report.failed.push(...files.failed);
+    report.failed.push(...files.failed.map(failure => ({ runId: run.id, ...failure })));
     report.unlocated.push(...files.unlocated);
     const project = projects.get(root) ?? { runs: 0, bytes: 0 };
-    project.runs++;
     project.bytes += files.removedBytes;
+    // A run counts only when every one of its paths went (or would go).
+    const whole = files.failed.length === 0 && files.unlocated.length === 0;
+    if (whole) project.runs++;
     projects.set(root, project);
-    if (apply) getLog().info({ runId: run.id, bytes: files.removedBytes }, 'run_files.retired');
+    if (apply && whole)
+      getLog().info({ runId: run.id, bytes: files.removedBytes }, 'run_files.retired');
   }
   report.projects = [...projects].map(([root, project]) => ({ root, ...project }));
   logReport(report);
