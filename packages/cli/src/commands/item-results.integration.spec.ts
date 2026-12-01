@@ -134,7 +134,8 @@ interface Fixture {
   cli: (args: string[]) => Promise<string>;
   attempt: (
     args: string[],
-    extraEnv?: Record<string, string>
+    extraEnv?: Record<string, string>,
+    cwd?: string
   ) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
 }
 
@@ -162,10 +163,11 @@ async function makeFixture(
   expect(await Bun.spawn(['git', 'init', '-q'], { cwd: projectRoot }).exited).toBe(0);
   const attempt = async (
     args: string[],
-    extraEnv: Record<string, string> = {}
+    extraEnv: Record<string, string> = {},
+    cwd = projectRoot
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> => {
     const child = Bun.spawn([process.execPath, CLI_PATH, ...args], {
-      cwd: projectRoot,
+      cwd,
       env: {
         ...process.env,
         WORKFLOW_ID: '',
@@ -328,6 +330,91 @@ test('a stage reads the latest result of its own workflow on the item', async ()
   expect((await detail(fixture, runs[0]?.id)).terminal_record.returns.value).toEqual({ round: 1 });
   expect((await detail(fixture, runs[1]?.id)).terminal_record.returns.value).toEqual({ round: 2 });
 }, 120_000);
+
+// Completes with no `returns:`, so it has no result.
+const QUIET = `name: quiet
+description: Work without a result.
+mutates_checkout: false
+nodes:
+  - id: work
+    bash: echo done
+`;
+
+// Returns what runResult() reads for the run its input names, and for its own active run.
+const READ_RESULT = `name: read-result
+description: Read another run's result through archon:script.
+mutates_checkout: false
+inputs:
+  run: { required: true }
+returns: read
+nodes:
+  - id: read
+    runtime: bun
+    script: |
+      import { emit, input, runId, runResult } from 'archon:script';
+      emit({ read: runResult(input('run')), self: runResult(runId()) });
+    output_format: { type: object, properties: { read: {}, self: {} }, required: [read, self] }
+`;
+
+test("a script reads another run's result and outcome by id, only in its own project", async () => {
+  const fixture = await makeFixture('run-result', {
+    again: AGAIN,
+    quiet: QUIET,
+    'read-result': READ_RESULT,
+  });
+  await fixture.cli(run('again'));
+  await fixture.cli(run('quiet'));
+  const [given, quiet] = await itemRuns(fixture);
+  const read = async (id: string | undefined): Promise<Record<string, Record<string, unknown>>> => {
+    await fixture.cli(run('read-result', `run=${String(id)}`));
+    const reader = (await itemRuns(fixture)).at(-1);
+    return (await detail(fixture, reader?.id)).terminal_record.returns.value as Record<
+      string,
+      Record<string, unknown>
+    >;
+  };
+
+  const ofGiven = await read(given?.id);
+  expect(ofGiven.read).toMatchObject({
+    id: given?.id,
+    workflow: 'again',
+    status: 'completed',
+    outcome: given?.outcome ?? null,
+    result: { kind: 'result', value: { round: 1 } },
+  });
+  // The reader's own run is still active, which reads as running with no result.
+  expect(ofGiven.self).toMatchObject({
+    status: 'running',
+    result: { kind: 'none', reason: 'it is running' },
+  });
+  expect((await read(quiet?.id)).read).toMatchObject({
+    status: 'completed',
+    result: { kind: 'none' },
+  });
+
+  // A run of another registered project is refused, and nothing about it is printed.
+  const other = join(fixture.projectRoot, '..', 'other');
+  mkdirSync(join(other, '.archon', 'workflows'), { recursive: true });
+  writeFileSync(join(other, '.archon', 'workflows', 'quiet.yaml'), QUIET);
+  expect(await Bun.spawn(['git', 'init', '-q'], { cwd: other }).exited).toBe(0);
+  const elsewhere = await fixture.attempt(['workflow', 'run', 'quiet', '--no-worktree'], {}, other);
+  expect(elsewhere.exitCode).toBe(0);
+  const otherRun = fixture.rows().at(-1);
+  const refused = await fixture.attempt([
+    'workflow',
+    'result',
+    String(otherRun?.id),
+    '--project-of',
+    String(given?.id),
+    '--json',
+  ]);
+  expect(refused.exitCode).toBe(1);
+  expect(JSON.parse(refused.stdout)).toEqual({
+    ok: false,
+    runId: otherRun?.id,
+    error: 'other_project',
+  });
+}, 180_000);
 
 /** Install a pack as `acme/stages`, the way `archon plugin add` leaves it; each file an entrypoint. */
 function installPack(fixture: Fixture, workflowFiles: Record<string, string>): void {

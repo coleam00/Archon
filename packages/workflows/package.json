@@ -15,6 +15,7 @@
     "./run-paths": "./src/run-paths.ts",
     "./run-source": "./src/run-source.ts",
     "./run-result": "./src/run-result.ts",
+    "./run-result-document": "./src/run-result-document.ts",
     "./resume-transition": "./src/resume-transition.ts",
     "./unknown-outcome": "./src/unknown-outcome.ts",
     "./run-resume": "./src/run-resume.ts",

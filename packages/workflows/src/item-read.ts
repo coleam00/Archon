@@ -156,8 +156,8 @@ export const itemRunSchema = z.object({
   /**
    * The run completed with a readable `returns:` value: the value a `result_of` input
    * naming its workflow reads while it is the latest completed run. Read it with
-   * `archon workflow get <id> --json` at `terminal_record.returns.value`, or from the run
-   * detail API.
+   * `runResult(id)` in `archon:script`, `archon workflow get <id> --json` at
+   * `terminal_record.returns.value`, or from the run detail API.
    */
   hasResult: z.boolean(),
   /**
@@ -427,6 +427,29 @@ async function completionEvents(
   return source.store.listEventsForRuns(completedIds, ['workflow_completed']);
 }
 
+/** A run's own fields as every read of a run lists them: an item read and `runResult()`. */
+export const runFieldsSchema = itemRunSchema.pick({
+  id: true,
+  workflow: true,
+  pack: true,
+  status: true,
+  outcome: true,
+  startedAt: true,
+  completedAt: true,
+});
+
+export function itemRunFields(run: WorkflowRun): z.infer<typeof runFieldsSchema> {
+  return {
+    id: run.id,
+    workflow: run.workflow_name,
+    pack: runPack(run),
+    status: run.status,
+    outcome: displayedRunOutcome(run),
+    startedAt: run.started_at.toISOString(),
+    completedAt: run.completed_at?.toISOString() ?? null,
+  };
+}
+
 async function itemRun(
   source: ItemReadSource,
   run: WorkflowRun,
@@ -440,13 +463,7 @@ async function itemRun(
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
   const usage = parseRunUsage(run.metadata);
   return {
-    id: run.id,
-    workflow: run.workflow_name,
-    pack: runPack(run),
-    status: run.status,
-    outcome: displayedRunOutcome(run),
-    startedAt: run.started_at.toISOString(),
-    completedAt: run.completed_at?.toISOString() ?? null,
+    ...itemRunFields(run),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,

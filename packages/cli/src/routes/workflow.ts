@@ -689,6 +689,15 @@ export async function runWorkflowItems(route: WorkflowRoute): Promise<number> {
   );
 }
 
+export async function runWorkflowResult(route: WorkflowRoute): Promise<number> {
+  const { positionals, values, json, commands } = route;
+  const runId = positionals[2];
+  const projectOf = values['project-of'] as string | undefined;
+  if (runId === undefined || projectOf === undefined || positionals[3] !== undefined)
+    return await fail(json, commands.WORKFLOW_RESULT_USAGE);
+  return await commands.workflowResultCommand(route.host, runId, projectOf, json);
+}
+
 export async function runWorkflowMerged(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, commands, effectiveCwd } = route;
   const target = itemTarget(values);
@@ -840,6 +849,6 @@ export async function runUnknownWorkflowSubcommand({
       : `Unknown workflow subcommand: ${subcommand}`;
   return await fail(
     json,
-    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, attention, rule, end, link, items, merged, landing, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
+    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, attention, rule, end, link, items, result, merged, landing, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
   );
 }

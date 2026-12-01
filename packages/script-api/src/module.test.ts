@@ -22,6 +22,7 @@ import {
   recordLanding,
   recordTitle,
   recordMerge,
+  runResult,
   state,
   trigger,
 } from './module';
@@ -72,6 +73,9 @@ if (command === 'forge') {
 } else if (command === 'workflow' && sub === 'items') {
   if (args.includes('broken')) answer({ ok: false, error: 'after is not a cursor this read returned' }, 1);
   else answer({ window: { since: 'a', until: 'b' }, items: [], next: null, args: args.slice(2) });
+} else if (command === 'workflow' && sub === 'result') {
+  if (args[2] === 'elsewhere') answer({ ok: false, runId: args[2], error: 'other_project' }, 1);
+  else answer({ id: args[2], result: { kind: 'none', reason: 'it is running' }, args: args.slice(3) });
 } else if (command === 'workflow' && ['link', 'merged', 'landing', 'title'].includes(sub)) {
   writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args.slice(1)));
   if (args.includes('missing')) answer({ ok: false, error: 'not_found' }, 1);
@@ -303,13 +307,35 @@ test('items hands its query to the host command and returns the page it printed'
   expect((failure as Error).message).toContain('not a cursor');
 });
 
+test("runResult reads a run in this run's project, and a refusal or a container run throws", () => {
+  process.env.WORKFLOW_ID = 'reader';
+  expect(runResult('given')).toEqual({
+    id: 'given',
+    result: { kind: 'none', reason: 'it is running' },
+    args: ['--project-of', 'reader', '--json'],
+  } as never);
+  const refused = thrownBy(() => runResult('elsewhere'));
+  expect(refused).toBeInstanceOf(HostCommandError);
+  expect(refused).toMatchObject({ command: 'workflow result', exitCode: 1 });
+  expect((refused as Error).message).toContain('other_project');
+  const cli = process.env.ARCHON_CLI_COMMAND;
+  delete process.env.ARCHON_CLI_COMMAND;
+  try {
+    const noHost = thrownBy(() => runResult('given'));
+    expect(noHost).toBeInstanceOf(HostCommandError);
+    expect((noHost as Error).message).toContain('a container run does not receive it');
+  } finally {
+    process.env.ARCHON_CLI_COMMAND = cli;
+  }
+});
+
 test('the declaration alone type-checks a script against the forge and state contracts', () => {
   const declaration = join(root, 'archon-script.d.ts');
   const script = join(root, 'script.ts');
   writeFileSync(declaration, scriptApiDeclaration);
   writeFileSync(
     script,
-    `import { ForgeError, ItemWriteError, forge, input, item, linkItem, outcomes, recordLanding, recordMerge, recordTitle, state, trigger } from 'archon:script';
+    `import { ForgeError, ItemWriteError, forge, input, item, linkItem, outcomes, recordLanding, recordMerge, recordTitle, runResult, state, trigger } from 'archon:script';
 const repo = { host: 'forge.example', path: 'team/repo' };
 const view = forge('pr.view', { selector: { kind: 'number', ref: { repo, number: 7 } } });
 export const head: string | undefined = view?.pr.head;
@@ -340,6 +366,10 @@ export const titled: string | null | undefined = recordTitle('Ship the order').t
 export function refusal(error: unknown): string | undefined {
   return error instanceof ItemWriteError ? error.reason : undefined;
 }
+const read = runResult('run-1');
+export const returned: unknown = read.result.kind === 'result' ? read.result.value : read.result.reason;
+// @ts-expect-error a run with no result carries no value
+export const nothing = runResult('run-1').result.value;
 export const rulings: string[] = (item()?.answers ?? []).flatMap(answer =>
   answer.kind === 'ruling' && answer.withdrawn === null ? [answer.text] : []
 );

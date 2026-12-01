@@ -2020,6 +2020,33 @@ the last 30 days; `after` is passed alone. A figure over the items, such as a me
 no script: a pack [declares it as data](/guides/metrics/#item-metrics-a-pack-declares) and
 `archon metrics --project` evaluates it. Like `item()`, it runs on the host.
 
+## Reading another run's result
+
+`runResult(id)` reads one run of the run's own project by its full id: the run's `status`,
+the `outcome` it ended with, and `result`, the value a [`result_of` input](#reading-an-earlier-runs-result)
+naming it would read. It is [`archon workflow result`](/reference/cli/#workflow-result). A
+run that is still active, did not complete, declares no `returns:`, or returned text past
+the output cap comes back with its status and `result: { kind: 'none', reason }`, never as
+an empty value. Read the runs an `item()` or `items()` read marks `hasResult`:
+
+```yaml
+nodes:
+  - id: judged
+    runtime: bun
+    script: |
+      import { emit, items, runResult } from 'archon:script';
+      const judgments = [];
+      for (const read of items({ since: '7d', limit: 100 }).items)
+        for (const run of read.runs.filter(run => run.hasResult)) {
+          const { result } = runResult(run.id);
+          if (result.kind === 'result') judgments.push({ item: read.item.key, value: result.value });
+        }
+      emit({ judgments });
+```
+
+A run of another project is refused (`HostCommandError` carrying `other_project`), as is an
+id no run has (`not_found`). Each call is one host CLI start. Like `item()`, it runs on the host.
+
 ## Durable state documents
 
 Use `archon state` for a standing agent's small JSON ledger, cursor or index when updates
