@@ -469,3 +469,65 @@ describe('credential preflight lifecycle', () => {
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 });
+
+describe("the run's repository for its exec nodes", () => {
+  const registered = (repository_url: string | null) =>
+    makeStore({
+      createWorkflowRun: mock(async () => makeRun({ codebase_id: 'cb-1' })),
+      getCodebase: mock(async () => ({
+        id: 'cb-1',
+        name: 'project',
+        repository_url,
+        default_cwd: '/tmp',
+        kind: 'repo' as const,
+      })),
+    });
+  const naming = makeWorkflow({
+    pack: {
+      key: 'factory',
+      workflow: 'test-workflow',
+      source: 'project',
+      forge: { operations: ['pr.view'], repository: { host: 'repo_host', path: 'repo_path' } },
+    },
+  });
+
+  it("is the project's registered repository URL, for the forge to resolve", async () => {
+    await startWorkflow({ store: registered('https://github.com/o/r.git') });
+    expect(dagCall()?.runRepository).toBe(JSON.stringify({ remote: 'https://github.com/o/r.git' }));
+  });
+
+  it('is the repository the pack inputs name when the run sets both, over the registered one', async () => {
+    const store = registered('https://github.com/o/r.git');
+    store.createWorkflowRun = mock(async () =>
+      makeRun({
+        codebase_id: 'cb-1',
+        metadata: { inputs_values: { repo_host: 'github.com', repo_path: 'o/target' } },
+      })
+    );
+    await startWorkflow({ store, workflow: naming });
+    expect(dagCall()?.runRepository).toBe(
+      JSON.stringify({ repo: { host: 'github.com', path: 'o/target' } })
+    );
+  });
+
+  it('is null for a run with no registered repository', async () => {
+    await startWorkflow({ store: registered(null) });
+    expect(dagCall()?.runRepository).toBe('null');
+    resetExecutorMocks();
+    await startWorkflow({ workflow: naming });
+    expect(dagCall()?.runRepository).toBe('null');
+  });
+
+  it('is empty in a container, which cannot reach the host forge', async () => {
+    const store = registered('https://github.com/o/r.git');
+    await startWorkflow({
+      store,
+      options: {
+        execContext: { kind: 'container', containerId: 'cid' },
+        container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
+      },
+    });
+    expect(dagCall()?.runRepository).toBe('');
+    expect(store.getCodebase).not.toHaveBeenCalled();
+  });
+});

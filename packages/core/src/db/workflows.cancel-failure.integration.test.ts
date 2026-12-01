@@ -102,6 +102,7 @@ test.each(
         stateDir: join(cwd, 'state'),
         logDir: join(cwd, 'logs'),
         baseBranch: 'dev',
+        runRepository: 'null',
         docsDir: 'docs',
         config,
       });

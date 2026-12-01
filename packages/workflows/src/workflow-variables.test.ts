@@ -58,6 +58,7 @@ describe('user-controlled runtime variable delivery', () => {
         typedArtifactsFile: '/listing.json',
         nodeOutcomesFile: '/outcomes.json',
         nodeExecution: null,
+        runRepository: 'null',
         inputEnvKeys: [],
       });
       const names = USER_CONTROLLED_VARIABLES.flatMap(group => group.names);
@@ -107,6 +108,7 @@ describe('user-controlled runtime variable delivery', () => {
         ISSUE_CONTEXT: value('issue'),
         TYPED_ARTIFACTS_FILE: '/listing.json',
         NODE_OUTCOMES_FILE: '/outcomes.json',
+        ARCHON_RUN_REPOSITORY: 'null',
         ARCHON_NODE_EXECUTION: '',
         ARCHON_RUN_ENV_KEYS: JSON.stringify([...EXEC_NODE_ENVIRONMENT_NAMES]),
       });

@@ -158,6 +158,7 @@ test('a second resume recomputes output invalidated before a rejected node start
     stateDir: join(scratch, 'state'),
     logDir: join(scratch, 'logs'),
     baseBranch: 'dev',
+    runRepository: 'null',
     docsDir: 'docs',
     config,
   };

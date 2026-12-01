@@ -9,6 +9,7 @@ import {
   forgeCheckFailure,
   type ForgeCheck,
   type RunForgeAccessSite,
+  runRepositorySource,
 } from './run-forge-access';
 import type { WorkflowPackMember } from './schemas/pack-settings';
 
@@ -318,6 +319,21 @@ describe('assertRunForgeAccess', () => {
       assertFor(checkout({ origin: 'git@github.com:o/r.git' }), async () => undefined)
     );
     expect(failures).toEqual([expect.objectContaining({ reason: 'no_forge_path' })]);
+  });
+});
+
+describe('runRepositorySource', () => {
+  const naming = {
+    pack: {
+      ...declaring.pack,
+      forge: { operations: ['pr.view'], repository: { host: 'repo_host', path: 'repo_path' } },
+    },
+  };
+
+  test('refuses inputs that set only one of the names, as the start check does', () => {
+    expect(() => runRepositorySource(naming, { repo_path: 'o/target' }, 'https://x/o/r')).toThrow(
+      "the run sets input 'repo_path' but not 'repo_host'"
+    );
   });
 });
 

@@ -41,6 +41,7 @@ describe('executeDagWorkflow options type contract', () => {
       stateDir: '/tmp/type-contract/state',
       logDir: '/tmp/type-contract/logs',
       baseBranch: 'main',
+      runRepository: 'null',
       docsDir: 'docs',
       config: minimalConfig,
     };

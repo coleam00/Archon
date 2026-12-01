@@ -6,6 +6,7 @@ import { itemLinkSchema } from '../schemas/item-link';
 import { itemMergeRecordedSchema } from '../schemas/item-merge';
 import { nodeOutcomesListingSchema } from '../schemas/node-outcomes';
 import { resourceStartDispositionSchema } from '../schemas/resource-start';
+import { runRepositorySourceSchema } from '../schemas/run-repository';
 import {
   stateClaimResultSchema,
   stateConflictSchema,
@@ -89,6 +90,12 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
     'StartDisposition',
     'The admission a fired trigger binding got.',
     resourceStartDispositionSchema,
+    'output',
+  ],
+  [
+    'RunRepositorySource',
+    "Where the run's repository comes from, as the engine delivers it in `ARCHON_RUN_REPOSITORY`.",
+    runRepositorySourceSchema,
     'output',
   ],
 ];

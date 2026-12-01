@@ -312,6 +312,7 @@ function dagOptions(overrides: DagOptionsOverrides): ExecuteDagWorkflowOptions {
     stateDir: join(cwd, 'state'),
     logDir: join(cwd, 'logs'),
     baseBranch: 'main',
+    runRepository: 'null',
     docsDir: 'docs/',
     config: minimalConfig,
     ...rest,

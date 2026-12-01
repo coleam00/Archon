@@ -116,3 +116,49 @@ nodes:
     await readdir(join(String(named.artifacts), RUN_ARTIFACTS_ENGINE_SUBDIR, 'script-api'))
   ).toHaveLength(1);
 });
+
+test("a script node of a run on no item is told its project's registered repository", async () => {
+  await writeFile(
+    join(cwd, '.archon', 'workflows', 'repo.yaml'),
+    `name: repo
+description: a script that reads the run's repository
+nodes:
+  - id: read
+    runtime: bun
+    script: |
+      console.log(JSON.stringify({ source: JSON.parse(process.env.ARCHON_RUN_REPOSITORY!) }))
+`
+  );
+  const { workflows, errors } = await discoverWorkflows(cwd, {
+    providers: providerRegistry,
+    loadDefaults: false,
+  });
+  const repo = workflows.find(found => found.workflow.name === 'repo')?.workflow;
+  if (!repo) throw new Error(`repo not discovered: ${JSON.stringify(errors)}`);
+  const store = Object.assign(new InMemoryStore(), {
+    getCodebase: async (id: string) => ({
+      id,
+      name: 'project',
+      repository_url: 'https://github.com/team/repo.git',
+      default_cwd: cwd,
+      kind: 'repo' as const,
+    }),
+  });
+
+  const result = await executeWorkflow(
+    makeDeps(store),
+    makePlatform(),
+    'conv-plat',
+    cwd,
+    repo,
+    'goal',
+    { conversationId: 'conv-db' },
+    { baseBranch: 'main', codebaseId: 'cb-1' }
+  );
+
+  expect(result.success).toBe(true);
+  const event = store.events.find(e => e.event_type === 'node_completed' && e.step_name === 'read');
+  expect(JSON.parse(String(event?.data?.node_output))).toEqual({
+    source: { remote: 'https://github.com/team/repo.git' },
+  });
+});

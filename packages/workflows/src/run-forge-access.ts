@@ -29,6 +29,7 @@ import type { JsonValue } from './output-ref';
 import { resolveRunStartValues } from './pack-settings';
 import { resolveWorkflowGithubEnvironment, type WorkflowGithubDeps } from './run-credential-env';
 import type { ForgeRefusalFailure } from './schemas/resource-start';
+import type { RunRepositorySource } from './schemas/run-repository';
 import type { ResolvedWorkflow } from './schemas/workflow';
 
 const log = createLogger('workflow.run-forge-access');
@@ -224,7 +225,7 @@ async function forgeTarget(
   if (named !== undefined && 'missing' in named) {
     return {
       reason: 'no_forge_repository',
-      message: `the run sets input '${named.set}' but not '${named.missing}', which together name its repository`,
+      message: halfNamed(named),
       remedy: `Set both ${named.set} and ${named.missing}, or neither to use the checkout's remotes.`,
     };
   }
@@ -251,6 +252,26 @@ async function forgeTarget(
     return true;
   });
   return { remotes: distinct };
+}
+
+/**
+ * Where the run's repository comes from, for its exec nodes (`ARCHON_RUN_REPOSITORY`): the
+ * repository the inputs it executes with name through the pack's `forge.repository`, else
+ * the project's registered repository URL, else none. The checkout's remotes are not read:
+ * the registered URL is the one the run's GitHub App credential is minted for.
+ *
+ * @throws Error when the inputs set only one of the two names. The start check refuses such
+ *   a run, so reaching it means a run that bypassed the check.
+ */
+export function runRepositorySource(
+  workflow: Pick<ResolvedWorkflow, 'pack'>,
+  inputs: Readonly<Record<string, JsonValue>> | undefined,
+  repositoryUrl: string | null
+): RunRepositorySource {
+  const named = namedRepository(workflow.pack?.forge?.repository, inputs);
+  if (named !== undefined && 'missing' in named) throw new Error(halfNamed(named));
+  if (named !== undefined) return { repo: named.repo };
+  return repositoryUrl === null || repositoryUrl === '' ? null : { remote: repositoryUrl };
 }
 
 /**
@@ -282,6 +303,10 @@ function namedRepository(
   return host === ''
     ? { set: names.path, missing: names.host }
     : { set: names.host, missing: names.path };
+}
+
+function halfNamed(named: { set: string; missing: string }): string {
+  return `the run sets input '${named.set}' but not '${named.missing}', which together name its repository`;
 }
 
 /**
