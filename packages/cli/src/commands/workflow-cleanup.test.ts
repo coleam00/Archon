@@ -4,15 +4,16 @@
  */
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import {
   getArchonHome,
   getArchonWorkspacesPath,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   getRunWorkflowSourceDirForRoot,
+  getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { DeletedWorkflowRun } from '@archon/workflows/store';
@@ -92,6 +93,33 @@ test('removes the files of the runs the store deleted and reports runs and bytes
   expect(err).toEqual([]);
 });
 
+/** A shared store entry, and run `runId`'s source as a link to it. */
+async function writeSharedSource(runId: string): Promise<{ entry: string; link: string }> {
+  const entry = join(getWorkflowSourceStoreDirForRoot(root), 'a'.repeat(64));
+  await mkdir(entry, { recursive: true });
+  await writeFile(join(entry, 'workflow.yaml'), 'y');
+  const link = getRunWorkflowSourceDirForRoot(root, runId);
+  await mkdir(dirname(link), { recursive: true });
+  await symlink(
+    relative(dirname(link), entry),
+    link,
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+  return { entry, link };
+}
+
+test('counts the shared workflow source entries the last deleted runs used', async () => {
+  const { entry } = await writeSharedSource(id(1));
+
+  const code = await workflowCleanupCommand(
+    storeDeleting([{ id: id(1), output_root: root, codebase_id: null }]),
+    7
+  );
+  expect(code).toBe(0);
+  expect(existsSync(entry)).toBe(false);
+  expect(out.join('\n')).toMatch(/\b1 shared workflow source entry\b/);
+});
+
 // A read-only directory stops neither root nor Windows from removing its entries.
 const permissionsHold = process.platform !== 'win32' && process.getuid?.() !== 0;
 
@@ -142,6 +170,18 @@ test('reports deleted rows when pruning state revisions fails', async () => {
   ).rejects.toThrow(
     'Deleted 1 workflow run(s) older than 7 days, but failed to prune state revisions: state unavailable'
   );
+});
+
+test('--orphans --yes reclaims and counts a source entry an interrupted cleanup withdrew', async () => {
+  // The only candidate: payload a stopped sweep moved out of the store but did not remove.
+  const leftover = join(getWorkflowSourceStoreDirForRoot(root), '.removing-interrupted');
+  await mkdir(leftover, { recursive: true });
+  await writeFile(join(leftover, 'workflow.yaml'), 'y');
+  const host = { deps: { store: { getWorkflowRun: async () => null } } };
+
+  expect(await workflowOrphanCleanupCommand(host, { yes: true, storeKind: 'sqlite' })).toBe(0);
+  expect(existsSync(leftover)).toBe(false);
+  expect(out.join('\n')).toMatch(/\b1 shared workflow source entry\b/);
 });
 
 test('--orphans lists without removing, and --yes removes only what it listed', async () => {

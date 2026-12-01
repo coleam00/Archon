@@ -2948,7 +2948,6 @@
       "loadWorkflowSource",
       "prepareWorkflowSource",
       "preparedWorkflowSourceRecord",
-      "recordSelectedWorkflow",
       "resolveRunSourceCapture",
       "withCapturedSource",
       "workflowSourceConfigFrom"

@@ -54,7 +54,9 @@ layout below. Existing projects keep their names and storage.
 │       │   └── uploads/<conv-id>/  #   Web UI file uploads (ephemeral)
 │       ├── logs/<run-id>.jsonl     # Workflow execution logs
 │       ├── state/                  # $STATE_DIR — cross-run state, shared per project
-│       └── workflow-source/runs/<run-id>/  # The frozen workflow source one run executes
+│       └── workflow-source/
+│           ├── store/<key>/        # One frozen workflow source, shared by every run that captured the same bytes
+│           └── runs/<run-id>/      # The source one run executes: a link into store/ (a copy for runs from before the store)
 ├── workflows/  commands/  scripts/ # Home-scoped ("global") definitions
 ├── temp/                           # Ephemeral scratch (per-simulation dry-run dirs; removed when the run ends)
 ├── worktrees/                      # Legacy global worktrees (repos not in workspaces/)

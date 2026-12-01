@@ -48,6 +48,13 @@ export function formatBytes(bytes: number): string {
   return unit === 0 ? `${String(bytes)} B` : `${value.toFixed(1)} ${units[unit] ?? ''}`;
 }
 
+/** ` and N shared workflow source entries`, or nothing when the sweep removed none. */
+function sourceEntriesRemoved(report: RunFilesReport): string {
+  const count = report.removedSourceEntries;
+  if (count === 0) return '';
+  return ` and ${String(count)} shared workflow source ${count === 1 ? 'entry' : 'entries'}`;
+}
+
 /** Print what removal left on disk to stderr; true when a path could not be removed. */
 function reportLeftovers(report: RunFilesReport): boolean {
   if (report.unlocated.length > 0)
@@ -85,7 +92,7 @@ export async function workflowCleanupCommand(
     } else {
       const files = await removeRunFiles(runs, host.deps.store);
       console.log(
-        `Deleted ${String(runs.length)} workflow run(s) older than ${days} days and removed ${formatBytes(files.removedBytes)} of their files.`
+        `Deleted ${String(runs.length)} workflow run(s) older than ${days} days and removed ${formatBytes(files.removedBytes)} of their files${sourceEntriesRemoved(files)}.`
       );
       failed = reportLeftovers(files);
     }
@@ -141,7 +148,7 @@ export async function workflowOrphanCleanupCommand(
   for (const { path, bytes } of orphans) console.log(`${formatBytes(bytes)}\t${path}`);
   const total = orphans.reduce((sum, orphan) => sum + orphan.bytes, 0);
   console.log(
-    `Found ${String(orphans.length)} path(s), ${formatBytes(total)}, of runs this store has no row for.`
+    `Found ${String(orphans.length)} path(s), ${formatBytes(total)}, of runs this store has no row for, or of shared workflow source no kept run uses.`
   );
   const kind = options.storeKind ?? (await selectedStoreKind());
   // A PostgreSQL database leaves nothing in ARCHON_HOME to detect, so a shell without
@@ -166,6 +173,6 @@ export async function workflowOrphanCleanupCommand(
     return 1;
   }
   const report = await removeOrphanRunFiles(orphans);
-  console.log(`Removed ${formatBytes(report.removedBytes)}.`);
+  console.log(`Removed ${formatBytes(report.removedBytes)}${sourceEntriesRemoved(report)}.`);
   return reportLeftovers(report) ? 1 : 0;
 }

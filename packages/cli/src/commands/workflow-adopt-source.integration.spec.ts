@@ -2,9 +2,16 @@
 import { afterEach, describe, expect, test, mock } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { canonicalizeProjectPath } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/workflow-run';
@@ -346,7 +353,6 @@ describe('public CLI adopted workflow source', () => {
           state.record.digest,
           state.record.source_config
         );
-        expect(capture.manifest.workflow_name).toBe('adopt-source');
         expect(
           await loadCommandPrompt(
             {
@@ -391,12 +397,9 @@ describe('public CLI adopted workflow source', () => {
       expect(await canonicalizeProjectPath(state.record.origin)).toBe(
         await canonicalizeProjectPath(fixture.target)
       );
-      const capture = await loadWorkflowSource(
-        state.record.root,
-        state.record.digest,
-        state.record.source_config
-      );
-      expect(capture.manifest.workflow_name).toBe('adopt-source');
+      await loadWorkflowSource(state.record.root, state.record.digest, state.record.source_config);
+      // The adopted run's source is published to the shared store under the key it recorded.
+      expect(basename(realpathSync(state.record.root))).toBe(state.record.store_key ?? '');
     }, 120_000);
   }
 });

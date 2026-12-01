@@ -11860,6 +11860,7 @@ export interface components {
       message: string;
       files: {
         removedBytes: number;
+        removedSourceEntries: number;
         failed: {
           path: string;
           error: string;

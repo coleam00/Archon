@@ -302,7 +302,7 @@ if (process.argv[2] === 'seed') {
   const { closeDatabase } = await import(${source('packages/core/src/db/connection.ts')});
   const { findOrCreateUserByPlatformIdentity } = await import(${source('packages/core/src/db/users.ts')});
   const { InProcessWorkflowEngine } = await import(${source('packages/workflows/src/in-process-engine.ts')});
-  const { prepareWorkflowSource, recordSelectedWorkflow } = await import(${source('packages/workflows/src/run-source.ts')});
+  const { prepareWorkflowSource } = await import(${source('packages/workflows/src/run-source.ts')});
   const { discoverWorkflowsWithConfig } = await import(${source('packages/workflows/src/workflow-discovery.ts')});
   const { loadConfig } = await import(${source('packages/core/src/config/config-loader.ts')});
   const { HeadlessPlatform } = await import(${source('packages/core/src/workflows/headless-platform.ts')});
@@ -318,7 +318,6 @@ if (process.argv[2] === 'seed') {
   const discovery = await discoverWorkflowsWithConfig(cwd, loadConfig, deps.providers, source.roots);
   const workflow = discovery.workflows.find(entry => entry.workflow.name === 'app')?.workflow;
   if (!workflow) throw new Error('Fixture discovery failed');
-  await recordSelectedWorkflow(source.anchor.root, workflow.name);
   const result = await new InProcessWorkflowEngine(deps).submit({ platform: new HeadlessPlatform(), conversationId: conversation.id, origin: { conversationId: conversation.id, userId: user.id }, cwd, workflow, userMessage: 'verify', options: { codebaseId: codebase.id, preparedSource: source } });
   if (!('paused' in result)) throw new Error('Fixture did not pause');
   await closeDatabase();

@@ -499,9 +499,9 @@ A run freezes what an install of the folder would hold: in a git checkout, its t
 
 A pack folder that also holds `.archon/workflows/<name>/` has two copies of one pack, and neither loads. A `defaults` or `fixtures` directory there is project data, not a copy, so a pack with either name still loads from its folder. An invalid manifest fails the same way. Either is reported as that pack's load error, and the project's other workflows still run. A manifest of another kind (provider, forge) does not make its directory a pack folder.
 
-The capture lives at `~/.archon/workspaces/<project>/workflow-source/runs/<run-id>/`, beside the run's artifacts, and is kept as long as the run's other output. It is not inside `$ARTIFACTS_DIR`, which is the run's output channel. Its manifest records a content digest and the source-resolution settings, and the run row stores both too. Archon hashes the full capture during discovery, on resume and before every later command, named script or composed-source read, and refuses the read, and any container dispatch, when the capture changed. Start a fresh run to execute the current workflow.
+The capture lives at `~/.archon/workspaces/<project>/workflow-source/runs/<run-id>/`, beside the run's artifacts, and is kept as long as the run's other output. That path is a link into `workflow-source/store/<key>/`, which holds one copy of each capture for every run of the project that froze the same files, directories, permission bits and source-resolution settings, from whichever checkout. The run row records the key, and a resume reads the entry it names through the run's link. A missing entry or link fails the run with `source_unavailable`: the link is never recreated, and a copy outside the store never stands in, nor does a link placed at `store/<key>` itself. A link to anything but that entry, or an entry whose files, directories or permissions changed, is refused the same way. A run captured before the store existed holds its own copy. A damaged entry fails every run that links to it, and a new run of the same source refuses to start; remove `workflow-source/store/<key>/` and the next run stores the capture again. It is not inside `$ARTIFACTS_DIR`, which is the run's output channel. Its manifest records a content digest and the source-resolution settings, and the run row stores both too. Archon hashes the full capture during discovery, on resume and before every later command, named script or composed-source read, and refuses the read, and any container dispatch, when the capture changed. Start a fresh run to execute the current workflow.
 
-When this host cannot read the capture, or it is missing here, the run never falls back to live source. After admission, Archon releases the run so a host that can read the capture continues it (see [`workflow wake`](#workflow-wake)); if recording that release fails, the run is recorded as failed. Before admission, execution is refused until the capture is readable. A run that started before Archon captured source resumes against the current source with a warning. An older capture without stored source-resolution settings is verified against its digest, and its settings are copied from the manifest to the run row on first resume.
+When this host cannot read the capture, or a capture with its own directory is missing here, the run never falls back to live source. (A shared store entry or run link that is missing fails the run, as above.) After admission, Archon releases the run so a host that can read the capture continues it (see [`workflow wake`](#workflow-wake)); if recording that release fails, the run is recorded as failed. Before admission, execution is refused until the capture is readable. A run that started before Archon captured source resumes against the current source with a warning. An older capture without stored source-resolution settings is verified against its digest, and its settings are copied from the manifest to the run row on first resume.
 
 These checks find a mismatch that exists when Archon checks. They do not seal the directory or make execution a security sandbox: another process running as the Archon user can still change a file after a check, and parallel nodes that already started are not cancelled. Inline node bodies and command bodies compiled into an included graph are already in memory. A runtime `workflow:` child captures the live authoring source when the child starts. Under a parent whose definitions came from the base branch, that is the parent's captured definitions with the definition files the parent's checkout changed since it started laid on top. If the parent's recorded authoring directory has moved or been deleted, Archon refuses to start the child rather than capture a same-named workflow from the target checkout.
 
@@ -2383,8 +2383,9 @@ not ended continues from is kept too, because an adopter reads its artifacts. A 
 cleanup removes it once they have closed or ended.
 
 Each deleted run's artifacts directory, log and frozen workflow source are removed with it
-(see [a run's files on disk](/reference/database/#a-runs-files-on-disk)). The command
-reports the runs deleted, the disk space their files took and the state revisions pruned.
+(see [a run's files on disk](/reference/database/#a-runs-files-on-disk)). A shared
+workflow source entry is removed once no remaining run links to it, and the command counts
+those entries. The command reports the runs deleted, the disk space their files took and the state revisions pruned.
 It prints each path it could not remove with the error to stderr and exits 1. The rows
 stay deleted, and once the cause is fixed a later `--orphans --yes` removes those paths.
 A removal that failed part way has just changed its path, and `--orphans` waits until a
@@ -2400,12 +2401,14 @@ archon workflow cleanup --orphans --yes
 ```
 
 `--orphans` deletes no rows. It lists run-id paths under every project whose run has no
-row in the selected store, with each size and the total. It leaves a path that changed in
-the last 6 hours, because a container run's frozen source can exist before its row does.
+row in the selected store, and shared workflow source entries that no remaining run links
+to, with each size and the total. It leaves a run path that changed in the last 6 hours,
+because a container run's frozen source can exist before its row does.
 It says how many paths it left this way and when to run it again to list them. Only
-`--yes` removes the listed paths. `--yes` is refused while this `ARCHON_HOME` also holds
-the other store's history, because those runs have no row here. Moving that history out of
-`ARCHON_HOME` does not make its runs' files safe to remove: they still belong to its rows.
+`--yes` removes the listed paths. It removes a listed source entry only if no run linked
+to it in the meantime, and also removes the entries the removed links were the last to use.
+`--yes` is refused while this `ARCHON_HOME` also holds the other store's history, because
+those runs have no row here. Moving that history out of `ARCHON_HOME` does not make its runs' files safe to remove: they still belong to its rows.
 
 A PostgreSQL database leaves nothing in `ARCHON_HOME` to detect. When the command opened
 SQLite or the file store, it says that it could not check a PostgreSQL database. If runs of
