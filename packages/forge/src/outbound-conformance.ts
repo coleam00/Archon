@@ -147,7 +147,7 @@ export async function runForgeOverviewConformance(
 ): Promise<string[]> {
   const failures: string[] = [];
   for (const fixture of cases) {
-    const { request, expected } = fixture;
+    const { request } = fixture;
     const parsed = forgeResponseSchema.safeParse(await invoke(request));
     if (
       !parsed.success ||
@@ -159,23 +159,38 @@ export async function runForgeOverviewConformance(
       failures.push(`${fixture.name}: no valid overview of the requested repository`);
       continue;
     }
-    const value = parsed.data.result.value;
-    for (const [stat, count] of Object.entries(expected.counts)) {
-      const observed = value.stats[stat as OverviewStat];
-      if (observed?.count !== count)
-        failures.push(
-          `${fixture.name}: ${stat} expected ${String(count)}, received ${String(observed?.count)}`
-        );
-    }
-    for (const stat of expected.absent) {
-      if (value.stats[stat] !== undefined)
-        failures.push(`${fixture.name}: ${stat} is reported but the fixture has no such fact`);
-    }
-    const numbers = (items: RepoOverview['issues']) => items?.map(item => item.ref.number);
-    if (JSON.stringify(numbers(value.pull_requests)) !== JSON.stringify(expected.pullRequests))
-      failures.push(`${fixture.name}: listed pull requests differ`);
-    if (JSON.stringify(numbers(value.issues)) !== JSON.stringify(expected.issues))
-      failures.push(`${fixture.name}: listed issues differ`);
+    checkOverviewStats(fixture, parsed.data.result.value, failures);
+    checkOverviewLists(fixture, parsed.data.result.value, failures);
   }
   return failures;
+}
+
+function checkOverviewStats(
+  { name, expected }: ForgeOverviewConformanceCase,
+  value: RepoOverview,
+  failures: string[]
+): void {
+  for (const [stat, count] of Object.entries(expected.counts)) {
+    const observed = value.stats[stat as OverviewStat];
+    if (observed?.count !== count)
+      failures.push(
+        `${name}: ${stat} expected ${String(count)}, received ${String(observed?.count)}`
+      );
+  }
+  for (const stat of expected.absent) {
+    if (value.stats[stat] !== undefined)
+      failures.push(`${name}: ${stat} is reported but the fixture has no such fact`);
+  }
+}
+
+function checkOverviewLists(
+  { name, expected }: ForgeOverviewConformanceCase,
+  value: RepoOverview,
+  failures: string[]
+): void {
+  const numbers = (items: RepoOverview['issues']) => items?.map(item => item.ref.number);
+  if (JSON.stringify(numbers(value.pull_requests)) !== JSON.stringify(expected.pullRequests))
+    failures.push(`${name}: listed pull requests differ`);
+  if (JSON.stringify(numbers(value.issues)) !== JSON.stringify(expected.issues))
+    failures.push(`${name}: listed issues differ`);
 }

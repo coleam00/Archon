@@ -48,13 +48,16 @@ import {
   prFilesSchema,
   repoFileRequestSchema,
   repoFileSchema,
+  type ForgeMutationRequest,
+} from './lifecycle';
+import {
   repoOverviewItemSchema,
   repoOverviewRequestSchema,
   repoOverviewSchema,
-  type ForgeMutationRequest,
-} from './lifecycle';
+} from './repo-overview';
 
 export * from './lifecycle';
+export * from './repo-overview';
 export * from './checks';
 import {
   checkLogSchema,
@@ -263,6 +266,7 @@ export const forgeRequestSchema = z.discriminatedUnion('op', [
   checksCommitRequestSchema,
   checksLogsRequestSchema,
   ...lifecycleReadRequestSchemas,
+  repoOverviewRequestSchema,
   ...mutationRequestSchemas,
 ]);
 export type ForgeRequest = z.infer<typeof forgeRequestSchema>;
@@ -300,6 +304,7 @@ export const forgeResponseSchema = z.discriminatedUnion('ok', [
       z.object({ op: z.literal('checks.commit'), value: commitChecksObservationSchema }),
       z.object({ op: checksLogsRequestSchema.shape.op, value: checksLogsSchema }),
       ...lifecycleReadResultSchemas,
+      z.object({ op: repoOverviewRequestSchema.shape.op, value: repoOverviewSchema }),
       ...mutationResultSchemas,
     ]),
   }),
