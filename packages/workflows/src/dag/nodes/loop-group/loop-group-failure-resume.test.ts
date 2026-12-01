@@ -9,7 +9,7 @@ import { createFileWorkflowStore } from '../../../file-store/store';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { hydrateResumableRun } from '../../../run-resume';
 import { readNodeRecordEvent } from '../../../node-record-reader';
-import { dagNodeSchema } from '../../../schemas';
+import { dagNodeSchema, isWorkflowWaitContext } from '../../../schemas';
 import {
   createMockDeps,
   createMockPlatform,
@@ -413,4 +413,108 @@ test('a body node killed mid-round gets its scratch back on the re-run, which re
     expect(dirs).toHaveLength(4);
     expect(dirs[2]).toBe(killedScratch);
     expect(existsSync(killedScratch)).toBe(false);
+  }));
+
+/**
+ * Runs a max_iterations: 1 group to its terminal attention wait in round one and answers it,
+ * which authorizes round two. The wait is skipped in round two, so a round two that runs
+ * to the end meets the exhausted limit instead of pausing.
+ */
+async function answeredPastLimit(root: string, group: Record<string, unknown>, failOnce: boolean) {
+  const store = await createFileWorkflowStore({ root: join(root, 'store') });
+  const created = await store.createWorkflowRun({ workflow_name: 'rounds', user_message: '' });
+  const run = await store.claimPendingWorkflowRun(created.id, root);
+  if (!run) throw new Error('Claim failed');
+  const rounds = roundsGroup({ max_iterations: 1, ...group }, failOnce) as {
+    loop_group: { nodes: unknown[] };
+  };
+  rounds.loop_group.nodes.push({
+    id: 'pause',
+    depends_on: ['check'],
+    when: "$check.output != 'checked-2'",
+    wait: { attention: 'Continue?' },
+  });
+  const platform = createMockPlatform();
+  const options = {
+    ...dagOptions({
+      deps: createMockDeps(store),
+      cwd: root,
+      workflowRun: run,
+      workflow: { name: 'rounds', nodes: [dagNodeSchema.parse(rounds)] },
+    }),
+    platform,
+  };
+  const resume = async () => {
+    const candidate = await store.getWorkflowRun(run.id);
+    if (!candidate) throw new Error('Missing run');
+    const resumed = await hydrateResumableRun({ store }, candidate);
+    if (!resumed) throw new Error('Missing resume');
+    await executeDagWorkflow({ ...options, ...resumed, workflowRun: resumed.preCreatedRun });
+  };
+
+  await executeDagWorkflow(options);
+  const paused = await store.getWorkflowRun(run.id);
+  expect(paused?.status).toBe('paused');
+  const wait = paused?.metadata.wait;
+  if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || !wait.pauseId)
+    throw new Error('Missing attention wait');
+  await store.answerAttentionWait(run.id, {
+    pauseId: wait.pauseId,
+    answer: { text: 'continue' },
+    answeredVia: 'web',
+    answeredAt: new Date().toISOString(),
+  });
+  return {
+    store,
+    run,
+    platform,
+    resume,
+    counter: async () => (await readFile(join(root, 'counter'), 'utf8')).trim(),
+    iterations: async () =>
+      (await store.listWorkflowEvents(run.id))
+        .filter(e => e.step_name === 'rounds' && e.event_type === 'loop_iteration_started')
+        .map(e => e.data.iteration),
+  };
+}
+
+test('a round an attention answer authorized past max_iterations re-runs when it fails and resumes', () =>
+  inTempRoot(async root => {
+    const t = await answeredPastLimit(root, { on_exhausted: 'complete' }, true);
+    // The answer authorizes round two, whose check fails.
+    await t.resume();
+    expect(await t.counter()).toBe('2');
+    expect((await t.store.getWorkflowRun(t.run.id))?.status).toBe('failed');
+
+    // Resuming the failure re-runs round two, which stays authorized, rather than exhausting
+    // the group at max_iterations with round one's output.
+    await t.resume();
+    expect(await t.counter()).toBe('3');
+    expect(await t.iterations()).toEqual([1, 2, 2]);
+    expect((await t.store.getWorkflowRun(t.run.id))?.status).toBe('paused');
+  }));
+
+test('a finished answered round does not authorize another, and the limit reported is its round', () =>
+  inTempRoot(async root => {
+    const t = await answeredPastLimit(root, {}, false);
+    // Round two runs to the end and exhausts the group; that failure never reaches the store.
+    const persist = t.store.persistWorkflowEvent.bind(t.store);
+    t.store.persistWorkflowEvent = async event => {
+      if (event.step_name === 'rounds' && event.event_type === 'node_failed') {
+        throw new Error('store unavailable');
+      }
+      return persist(event);
+    };
+    await t.resume().catch(() => undefined);
+    expect(await t.counter()).toBe('2');
+    expect((await t.store.getWorkflowRun(t.run.id))?.status).toBe('running');
+    t.store.persistWorkflowEvent = persist;
+    await t.store.failWorkflowRun(t.run.id, 'owner gone');
+    const before = deliveredMessages(t.platform).length;
+
+    await t.resume();
+    // No round three: the finished round two needs a fresh answer.
+    expect(await t.counter()).toBe('2');
+    expect(await t.iterations()).toEqual([1, 2]);
+    const resumeMessages = deliveredMessages(t.platform).slice(before).join('\n');
+    expect(resumeMessages).toContain("Loop-group node 'rounds' exceeded max iterations (2) ");
   }));

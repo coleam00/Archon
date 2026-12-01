@@ -11,6 +11,7 @@ import {
   startBindingPreparationStatusSchema,
 } from '@archon/workflows/schemas/resource-start';
 import { SqliteAdapter } from '../sqlite';
+import { PAGE_CACHE_KIB } from '../sqlite-connection';
 import { getSchemaSQL } from '../../bundled-schema';
 import { APP_VERSION, readSchemaVersion } from '../../schema-version';
 import { webPushSubscriptionRowSchema } from '../../../schemas/web-push';
@@ -690,6 +691,27 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
         expect(info?.createdAppVersion).toBe(APP_VERSION);
         expect(info?.appVersion).toBe(APP_VERSION);
         expect(info?.appliedAt).toBeTruthy();
+      });
+    });
+
+    describe('connection settings', () => {
+      /**
+       * SQLite's default is 2 MB, less than one page of enriched dashboard runs reads. A
+       * repeat of the same statement then re-reads those pages from the file instead of the
+       * cache, which is what keeps the console's run list slow as the registry grows.
+       */
+      test("gives the connection a page cache larger than SQLite's default", async () => {
+        db = shared.createTestDb();
+        // The table-valued form, so the adapter's own query path reads it.
+        const [row] = (
+          await db.query<{ cache_size: number }>('SELECT cache_size FROM pragma_cache_size')
+        ).rows;
+
+        // A negative cache_size is KiB, so the answer does not move with the page size.
+        const cacheKib = -(row?.cache_size ?? 0);
+        expect(cacheKib).toBe(PAGE_CACHE_KIB);
+        // And not the 2 MB default it replaced, which is what the threshold names.
+        expect(cacheKib).toBeGreaterThanOrEqual(65_536);
       });
     });
   });

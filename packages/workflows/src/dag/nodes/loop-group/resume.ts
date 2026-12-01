@@ -108,7 +108,10 @@ export function readLoopGroupResume(
   const answered =
     (isEscalatedWaitResume && loopOwnedWaitMeta?.kind === 'attention') ||
     (isLegacyInteractiveLoopResume && feedbackGiven);
-  const maxIterations = node.loop_group.max_iterations;
+  // The limit is at least the round the run reached: an answer authorized that round, so a
+  // failed or killed round re-runs, and a finished one reports the limit it ran under.
+  // Round + 1 still starts above it and needs a fresh answer.
+  const maxIterations = Math.max(node.loop_group.max_iterations, interruptedRound?.iteration ?? 0);
   return {
     loopGateMeta,
     loopOwnedWaitMeta,

@@ -251,7 +251,7 @@ git commit -q --allow-empty -m init
 
 **Prerequisite.** A compiled binary needs Claude Code installed on the host. It finds the
 binary from `CLAUDE_BIN_PATH`, then `assistants.claude.claudeBinaryPath` in
-`~/.archon/config.yaml`, then the native installer's path (`~/.local/bin/claude`). Run
+`~/.archon/config.yaml`, then the native installer's path (`~/.local/bin/claude`), then `claude` on PATH. Run
 `"$BINARY" provider add claude` first (see Test 2).
 
 Use a one-node workflow in `$TESTREPO`, not a bundled one: every bundled `sdlc` workflow needs
