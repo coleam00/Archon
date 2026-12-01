@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { delimiter } from 'node:path';
 import { installArchonCliShim } from '@archon/paths/cli-command';
+import { envPath } from '@archon/paths/env-path';
 import { hostCliEnvironment } from './exec-environment';
 
 const host = { kind: 'host' } as const;
@@ -31,7 +32,9 @@ describe('hostCliEnvironment', () => {
       ARCHON_CLI_COMMAND: JSON.stringify(command),
       PATH: shim + delimiter + '/project/bin',
     });
-    expect(hostCliEnvironment(host, {}).PATH).toBe(shim + delimiter + '/process/bin');
+    // With no node PATH, the process's own is used, under the key the process spells it with
+    // (`Path` on Windows), so read it by whichever key that is.
+    expect(envPath(hostCliEnvironment(host, {}))).toBe(shim + delimiter + '/process/bin');
   });
 
   it('writes PATH back under the key the env spells it with', () => {

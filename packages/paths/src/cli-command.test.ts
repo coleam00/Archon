@@ -1,6 +1,6 @@
 // @archon-test-windows
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, readdirSync, statSync } from 'fs';
+import { existsSync, readdirSync, statSync, writeFileSync } from 'fs';
 import { mkdtemp, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -74,9 +74,20 @@ describe('archon CLI shim', () => {
     else process.env.ARCHON_HOME = savedHome;
   });
 
-  /** Run the shim through `sh`, as bash nodes and agent shells reach it (Git Bash on Windows). */
+  /**
+   * Run the shim from a shell script that calls it with `args`, as a bash node does (Git Bash
+   * on Windows). The arguments are written into the script, not passed on sh's own command
+   * line: from a native Windows process, Git Bash re-parses its command line with its own
+   * quoting, which is not the path a bash node's arguments take.
+   */
   function runShim(shimDir: string, args: string[], env?: NodeJS.ProcessEnv): unknown {
-    const child = Bun.spawnSync([Bun.which('sh') ?? 'sh', join(shimDir, 'archon'), ...args], {
+    const quote = (part: string): string => `'${part.replaceAll("'", "'\\''")}'`;
+    const runner = join(process.env.ARCHON_HOME ?? '', 'run-shim.sh');
+    writeFileSync(
+      runner,
+      `${[join(shimDir, 'archon').replaceAll('\\', '/'), ...args].map(quote).join(' ')}\n`
+    );
+    const child = Bun.spawnSync([Bun.which('sh') ?? 'sh', runner], {
       stdout: 'pipe',
       env,
       timeout: 10_000,
