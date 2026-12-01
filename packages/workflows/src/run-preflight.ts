@@ -446,6 +446,16 @@ export class WorkflowCredentialPreflightError extends Error {
   }
 }
 
+function requiredStoredRefusal(vendor: string, userId: string | undefined): string {
+  const connect =
+    vendor === 'anthropic'
+      ? '`archon ai login anthropic --token` (a Claude setup token), `archon ai login anthropic` or `archon ai key set anthropic`'
+      : `\`archon ai login ${vendor}\` or \`archon ai key set ${vendor}\``;
+  return userId
+    ? `credentials.requireStored lists '${vendor}', and Archon user '${userId}' has no stored credential this provider uses. Connect one as that user (ARCHON_USER_ID set to its CLI identity): ${connect}.`
+    : `credentials.requireStored lists '${vendor}', and this run has no Archon user whose stored credential it could use. Start it as a user (a binding's --run-as, or ARCHON_USER_ID) that has one.`;
+}
+
 /**
  * A credential check that could not decide, which the run starts despite. A bad
  * credential behind it then fails the first AI node as `auth`.
@@ -605,23 +615,8 @@ export async function assertRunCredentials(
   const inconclusive = new Map<string, InconclusiveCredentialCheck>();
   const sources = new Map<string, RunCredentialSource>();
   for (const requirement of prepared.requirements) {
-    const stored = await checkStoredCredential(deps, prepared, requirement, reads);
-    const { provider, vendor } = requirement;
-    sources.set(JSON.stringify([provider, vendor]), {
-      provider,
-      ...(vendor !== undefined ? { vendor } : {}),
-      source: stored.connected ? 'archon' : 'native',
-    });
-    let check = stored.connected ? stored.inconclusive : undefined;
-    if (!stored.connected && context !== 'pending-container') {
-      check = await assertNativeCredential(
-        deps,
-        prepared,
-        requirement,
-        context,
-        stored.unconsumedKind
-      );
-    }
+    const { source, check } = await checkRequirement(deps, prepared, requirement, reads, context);
+    sources.set(JSON.stringify([source.provider, source.vendor]), source);
     // Requirements that differ only by model often share one result; record it once.
     if (check) inconclusive.set(JSON.stringify(check), check);
   }
@@ -630,6 +625,41 @@ export async function assertRunCredentials(
   }
   prepared.credentialSources = [...sources.values()];
   return [...inconclusive.values()];
+}
+
+/** Decide where one requirement's provider takes its credential from, refusing a bad one. */
+async function checkRequirement(
+  deps: CredentialCheckDeps,
+  prepared: PreparedRunAiConfiguration,
+  requirement: RunCredentialRequirement,
+  reads: StoredCredentialReads,
+  context: Parameters<typeof assertRunCredentials>[2]
+): Promise<{ source: RunCredentialSource; check?: InconclusiveCredentialCheck }> {
+  const { provider, vendor } = requirement;
+  const stored = await checkStoredCredential(deps, prepared, requirement, reads);
+  const source: RunCredentialSource = {
+    provider,
+    ...(vendor !== undefined ? { vendor } : {}),
+    source: stored.connected ? 'archon' : 'native',
+  };
+  if (stored.connected) return { source, check: stored.inconclusive };
+  // The install requires this vendor from the vault: a host-login fallback would spend
+  // an account the operator did not choose.
+  if (vendor !== undefined && prepared.config.credentials?.requireStored?.includes(vendor)) {
+    throw new WorkflowCredentialPreflightError(
+      requirement,
+      requiredStoredRefusal(vendor, prepared.executionUserId)
+    );
+  }
+  if (context === 'pending-container') return { source };
+  const check = await assertNativeCredential(
+    deps,
+    prepared,
+    requirement,
+    context,
+    stored.unconsumedKind
+  );
+  return { source, check };
 }
 
 async function checkStoredCredential(

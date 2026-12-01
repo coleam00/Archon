@@ -231,6 +231,12 @@ export interface WorkflowConfig {
   protectedCredentialValues?: readonly string[];
   aliases?: RawAliasesConfig;
   tiers?: RawTiersConfig;
+  /**
+   * Install credential policy, from global config only. A provider needing a vendor in
+   * `requireStored` must use the run user's stored credential; preflight refuses a run
+   * that would fall back to the host login.
+   */
+  credentials?: { requireStored?: readonly string[] };
   commands: { folder?: string };
   workflows?: ResolvedWorkflowPolicy;
   defaults?: {

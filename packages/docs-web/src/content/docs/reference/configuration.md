@@ -129,6 +129,13 @@ streaming:
 #       keys:
 #         - { prefix: 'issue-', kind: issue }
 
+# Credential policy (global config only). A provider that needs a listed vendor must
+# use the run user's stored credential (archon ai login / ai key set); a run that would
+# use the host login instead refuses before isolation and before its first node. See
+# "Several Claude accounts on one machine" in the AI assistants guide.
+# credentials:
+#   requireStored: [anthropic]
+
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.
 # Repository config cannot change this limit.
@@ -191,7 +198,7 @@ Invalid assistants config in '/Users/you/.archon/config.yaml':
 
 `archon doctor` reports the same failure as the **Config files** check. To repair `~/.archon/config.yaml` through Archon, change the invalid value from the console settings; any other settings, `archon ai tier set`, or `archon ai alias set` change is refused until that value is fixed, because Archon validates the whole file before writing it. An `assistants:` entry for a provider this install has not registered is ignored, as before — there is no provider to validate it.
 
-The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotices`, `itemTracker` and `concurrency.maxConversations`, fail the same way when their own check refuses a value. So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, `archon doctor`, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. Provider caps are checked differently; see [Provider concurrency caps](#provider-concurrency-caps).
+The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotices`, `itemTracker`, `credentials` and `concurrency.maxConversations`, fail the same way when their own check refuses a value. So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, `archon doctor`, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. Provider caps are checked differently; see [Provider concurrency caps](#provider-concurrency-caps).
 
 ## Provider concurrency caps
 

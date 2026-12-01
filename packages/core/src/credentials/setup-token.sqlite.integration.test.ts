@@ -13,6 +13,17 @@ mock.module('../db/connection', () => ({
   getDialect: () => sqliteDialect,
 }));
 
+// The import probe is accepted; this test is about storing and delivering, not the probe.
+const providerAdmission = await import('../services/provider-admission');
+mock.module('../services/provider-admission', () => ({
+  ...providerAdmission,
+  getAgentProvider: () => ({
+    sendQuery: async function* () {
+      yield { type: 'result' as const };
+    },
+  }),
+}));
+
 const { persistAnthropicSetupToken } = await import('./setup-token');
 const { getDecryptedProviderCredential, getUserProviderKeyRecord } = await import(
   '../db/user-provider-key-store'

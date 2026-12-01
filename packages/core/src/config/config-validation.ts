@@ -12,8 +12,10 @@ import {
 } from '@archon/workflows/schemas/model-binding';
 import { validateWorktreeConfig } from '@archon/isolation';
 import { createLogger } from '@archon/paths';
+import { KNOWN_VENDORS, normalizeCredentialVendor } from '../credentials/delivery';
 import {
   attentionNoticeRoutesSchema,
+  credentialsConfigSchema,
   itemTrackerConfigSchema,
   platformStreamingSchema,
   workflowContinuationConfigSchema,
@@ -194,6 +196,28 @@ export function validateItemTrackerConfig(parsed: unknown, configPath: string): 
   parsed.itemTracker = result.data;
 }
 
+/** Vendor ids are normalized (`claude` → `anthropic`) and must be ones Archon can deliver. */
+export function validateCredentialsConfig(parsed: unknown, configPath: string): void {
+  if (!isConfigRecord(parsed) || parsed.credentials === undefined) return;
+  const result = credentialsConfigSchema.safeParse(parsed.credentials);
+  const issues = result.success
+    ? (result.data.requireStored ?? [])
+        .filter(vendor => !KNOWN_VENDORS.has(normalizeCredentialVendor(vendor)))
+        .map(vendor => `credentials.requireStored: unknown credential vendor '${vendor}'`)
+    : result.error.issues.map(
+        issue => `credentials.${issue.path.join('.') || '<root>'}: ${issue.message}`
+      );
+  if (!result.success || issues.length > 0) {
+    throw new InvalidConfigError('Invalid credentials config', configPath, issues.join('; '));
+  }
+  parsed.credentials = {
+    ...result.data,
+    ...(result.data.requireStored && {
+      requireStored: [...new Set(result.data.requireStored.map(normalizeCredentialVendor))],
+    }),
+  };
+}
+
 export function validateConversationConcurrencyConfig(parsed: unknown, configPath: string): void {
   if (!isConfigRecord(parsed) || parsed.concurrency == null) return;
   if (!isConfigRecord(parsed.concurrency)) {
@@ -247,6 +271,7 @@ export function validateGlobalConfigBlocks(parsed: unknown, configPath: string):
   validateStreamingConfig(parsed, configPath);
   validateAttentionNoticesConfig(parsed, configPath);
   validateItemTrackerConfig(parsed, configPath);
+  validateCredentialsConfig(parsed, configPath);
   validateConversationConcurrencyConfig(parsed, configPath);
   validateGlobalWorktreeConfig(parsed, configPath);
 }

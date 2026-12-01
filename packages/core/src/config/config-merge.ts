@@ -232,6 +232,7 @@ export function mergeGlobalConfig(defaults: MergedConfig, global: GlobalConfig):
 
   if (global.attentionNotices) result.attentionNotices = global.attentionNotices;
   if (global.itemTracker) result.itemTracker = global.itemTracker;
+  if (global.credentials) result.credentials = global.credentials;
 
   // Concurrency preferences
   if (global.concurrency?.maxConversations) {

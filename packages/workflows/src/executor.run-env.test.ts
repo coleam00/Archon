@@ -446,6 +446,28 @@ describe('credential preflight lifecycle', () => {
     }
   );
 
+  it('with credentials.requireStored, a user without a stored credential refuses despite a usable host login', async () => {
+    const store = makeStore();
+    const { checkCredential, getAgentProvider } = nativeAuth('usable');
+    const result = await startWorkflow({
+      deps: {
+        ...makeDeps(store),
+        isPerUserProviderKeysEnabled: () => true,
+        getUserProviderCredential: mock(async () => undefined),
+        getAgentProvider,
+        loadConfig: configWith({ credentials: { requireStored: ['anthropic'] } }),
+      },
+      origin: { conversationId: 'db', userId: 'client' },
+    });
+    if (result.success) throw new Error('Expected credential refusal');
+    expect(result.error).toStartWith(
+      "Credential preflight failed for provider 'claude' (vendor 'anthropic'): credentials.requireStored lists 'anthropic', and Archon user 'client' has no stored credential"
+    );
+    expect(result.error).toContain('archon ai login anthropic --token');
+    expect(checkCredential).not.toHaveBeenCalled();
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
   it('a Pi-only run with its own login neither refreshes nor delivers a stored Claude subscription', async () => {
     const storedStatus = mock(async (): Promise<never> => {
       throw new Error('unused credential must not be refreshed');

@@ -80,6 +80,24 @@ describe('config-loader', () => {
     await expect(loadConfig()).rejects.toThrow('Invalid attentionNotices config');
   });
 
+  test('the credential policy loads from global config only, with vendor ids normalized', async () => {
+    mockFsReadFile.mockImplementation(async (path: string) =>
+      path.replace(/\\/g, '/').includes('/repo/.archon/')
+        ? 'credentials:\n  requireStored: []\n'
+        : 'credentials:\n  requireStored: [claude, anthropic]\n'
+    );
+    expect((await loadConfig('/repo')).credentials).toEqual({ requireStored: ['anthropic'] });
+    expect(toSafeConfig(await loadConfig())).not.toHaveProperty('credentials');
+  });
+
+  test.each([
+    'credentials:\n  requireStored: [antropic]\n',
+    'credentials:\n  requireStord: [anthropic]\n',
+  ])('an invalid credential policy refuses to load: %s', async yaml => {
+    mockFsReadFile.mockResolvedValue(yaml);
+    await expect(loadConfig()).rejects.toThrow('Invalid credentials config');
+  });
+
   const trackerYaml = (keys: string, extraProject = ''): string =>
     `itemTracker:\n  projects:\n    - project: acme/widgets\n      repo: { host: github.com, path: acme/widgets }\n      keys:${keys}${extraProject}`;
   const issueKeys = "\n        - { prefix: 'issue-', kind: issue }\n";

@@ -377,7 +377,21 @@ ARCHON_USER_ID=client archon ai login anthropic --token < client-token
 ARCHON_USER_ID=client archon trigger whoami      # the user id to run a project's binding as
 ```
 
-Point a project's binding at that user with [`archon pack bindings --run-as`](/reference/cli/#pack-bindings), or start a single run as the user with `ARCHON_USER_ID=client archon workflow run …`. Archon never picks an account by itself. The user's stored credential replaces any Claude login on the host, including a `CLAUDE_CODE_OAUTH_TOKEN` in `~/.archon/.env`. A stored credential that cannot be read blocks the run before its first node; a user with no stored Claude credential uses the host login.
+The run's account is chosen in two places, and nowhere else:
+
+- **A project's account** is its bindings' run-as user. Everything a binding starts, including every item it works on, runs as that user. Set it with [`archon pack bindings --run-as`](/reference/cli/#pack-bindings).
+- **A direct run's account** is the CLI identity that starts it: `ARCHON_USER_ID=client archon workflow run …`.
+
+Archon never picks an account by itself. `archon ai login anthropic --token` makes one small Claude request with the token before storing it and refuses a token Anthropic rejects. A token revoked later fails the run's first Claude node as `auth`. The user's stored credential replaces any Claude login on the host, including a `CLAUDE_CODE_OAUTH_TOKEN` in `~/.archon/.env`. A stored credential that cannot be read blocks the run before its first node.
+
+A user with no stored Claude credential uses the host login, unless the install requires a stored one. On a machine where every run should spend a chosen account, add this to `~/.archon/config.yaml`:
+
+```yaml
+credentials:
+  requireStored: [anthropic]
+```
+
+A run whose user has no stored credential that Claude uses then refuses before isolation and before its first node. The refusal names the Archon user, the vendor and the command that connects one. Repository config cannot set or loosen this.
 
 Each run records a `run_credential_sources` event naming, per provider, whether it used the run user's Archon vault (`archon`) or the host login (`native`). The run's account is its `user_id` in `archon workflow get <run-id> --json`; the event is in `archon workflow get <run-id> --json --verbose --events` and in the run's feed in the console.
 
@@ -386,7 +400,7 @@ Each run records a `run_credential_sources` event naming, per provider, whether 
 A run checks the credentials its AI nodes need before it creates isolation, and again before any node runs when execution starts or resumes. Vendors the run does not use are not checked, and a child workflow checks its own graph when it starts.
 
 - With `store: database`, a connected credential that cannot be read or is rejected blocks the run. Archon never falls back to another account.
-- With `store: files`, or with no connected credential, runs use the provider's native or environment account, and a missing login blocks launch. A host run checks that login before isolation; a container run checks it inside the container.
+- With `store: files`, or with no connected credential, runs use the provider's native or environment account, and a missing login blocks launch. When `credentials.requireStored` lists the provider's vendor, the run refuses instead of using that account. A host run checks that login before isolation; a container run checks it inside the container.
 - Claude checks account information in the target directory with each node's setting sources, without a model request. An `apiKeyHelper` must exit successfully with a non-empty credential, unless an environment credential authenticates instead.
 - Providers that cannot check without a model session, including Copilot, OpenCode and Claude cloud backends, report "not checked" and may proceed.
 - A check that cannot decide (the vendor or the provider's runtime gave no answer, or the 60 s check timed out) does not block the run. The run starts and records a `credential_check_inconclusive` event with the evidence, shown in the Web UI. A bad credential then fails the first AI node as `auth`, without retry. A connected credential is refreshed again when execution starts, and blocks the run then if it still cannot be used.

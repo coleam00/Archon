@@ -81,6 +81,10 @@ const keyClassifications = {
     kind: 'unavailable',
     reason: 'the item tracker is install-scoped and has no per-run consumer',
   },
+  credentials: {
+    kind: 'unavailable',
+    reason: 'the credential policy is install-scoped; a run cannot loosen it',
+  },
   concurrency: {
     kind: 'unavailable',
     reason: 'conversation concurrency is process-scoped and has no per-run consumer',

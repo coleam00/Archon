@@ -91,6 +91,16 @@ export const itemTrackerConfigSchema = z.object({
 export type ItemTrackerConfig = z.infer<typeof itemTrackerConfigSchema>;
 
 /**
+ * Install credential policy. `requireStored` lists credential vendors (`anthropic`, ...)
+ * whose providers must use the run user's stored credential: a run that would fall back to
+ * the host login refuses before isolation and before its first node. Global only.
+ */
+export const credentialsConfigSchema = z
+  .object({ requireStored: z.array(z.string().trim().min(1)).optional() })
+  .strict();
+export type CredentialsConfig = z.infer<typeof credentialsConfigSchema>;
+
+/**
  * Global configuration (non-secret user preferences)
  * Located at ~/.archon/config.yaml
  */
@@ -243,6 +253,9 @@ export interface GlobalConfig {
    * off.
    */
   itemTracker?: ItemTrackerConfig;
+
+  /** Install credential policy; see {@link credentialsConfigSchema}. Global only. */
+  credentials?: CredentialsConfig;
 
   /**
    * Install-wide worktree defaults. Only `linkFiles` is honoured here; it applies to
@@ -403,6 +416,8 @@ export interface MergedConfig {
   streaming: PlatformStreaming;
   attentionNotices: AttentionNoticeRoute[];
   itemTracker?: ItemTrackerConfig;
+  /** From global config only; a repository cannot loosen the install's credential policy. */
+  credentials?: CredentialsConfig;
   concurrency: {
     maxConversations: number;
   };
