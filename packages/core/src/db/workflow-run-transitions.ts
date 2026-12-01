@@ -103,6 +103,14 @@ export async function insertWorkflowRun(
         : data.adopted_from_run_id !== undefined
           ? await continuedItem(query, data.codebase_id, data.adopted_from_run_id)
           : null;
+    // A child belongs to its root's item: a `workflow:` child records none, and a run with
+    // its own item is a top-level start. Recording one beside a parent would make the child
+    // read under its root while its own item's end never hides it (#6451).
+    if (data.parent_run_id !== undefined && itemId !== null) {
+      throw new Error(
+        "A run cannot have both a parent run and an item of its own: a child run belongs to its root run's item"
+      );
+    }
     const row = await insertRunRow(
       query,
       data,
