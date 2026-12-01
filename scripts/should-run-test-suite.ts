@@ -267,10 +267,10 @@ export function shouldRunPackTests(
 
 /**
  * A pull request runs the Linux jobs its change can affect. The other platforms and the builds
- * (`PUSH_ONLY_MODES`) wait for the push to `dev` or `main`, which runs every job (the whole
- * Windows suite and the scheduled-only tests only on `main`; `MAIN_PUSH_ONLY_MODES`). These paths are
- * the exception: a pull request that changes one runs every job, as a push does, because the
- * change can break any job on any platform and nothing narrower is safe to assume.
+ * (`PUSH_ONLY_MODES`) wait for the push to `dev` or `main`, which runs every job (some only on
+ * `main`; `MAIN_PUSH_ONLY_MODES`). These paths are the exception: a pull request that changes
+ * one runs every job, as a push does, because the change can break any job on any platform and
+ * nothing narrower is safe to assume.
  *   - `.github/workflows/`: changing the gate must run the gate.
  *   - The install and the root test configuration: the root manifest, the lockfile, `bunfig.toml`.
  *   - The scripts that make the decision and judge the result.
@@ -665,16 +665,8 @@ export function dispatchDecision(mode: Mode, event: EventPayload): boolean {
   throw new Error(`The dispatch input ${mode} is ${JSON.stringify(value)}, not a boolean`);
 }
 
-/**
- * What a schedule can turn on: the whole Windows suite, the pack checks its job gates on, and
- * the scheduled-only test files on Linux.
- */
-const SCHEDULED_MODES = new Set<Mode>([
-  'windows-full-suite',
-  'pack-tests',
-  'pack-fixtures',
-  'scheduled-tests',
-]);
+/** What a schedule can turn on: the `main`-only push modes, and the pack checks a job gates on. */
+const SCHEDULED_MODES = new Set<Mode>([...MAIN_PUSH_ONLY_MODES, 'pack-tests', 'pack-fixtures']);
 
 export type ScheduleCoverage = { covered: boolean; why: string };
 
