@@ -226,7 +226,7 @@ async function forgeTarget(
   if (named !== undefined && 'missing' in named) {
     return {
       reason: 'no_forge_repository',
-      message: halfNamed(named),
+      message: `the run sets input '${named.set}' but not '${named.missing}', which together name its repository`,
       remedy: `Set both ${named.set} and ${named.missing}, or neither to use the checkout's remotes.`,
     };
   }
@@ -260,10 +260,8 @@ async function forgeTarget(
  * repository the inputs it executes with name through the pack's `forge.repository`, else
  * the project's registered repository URL without its credentials, else none. The
  * checkout's remotes are not read: the registered URL is the one the run's GitHub App
- * credential is minted for.
- *
- * @throws Error when the inputs set only one of the two names. The start check refuses such
- *   a run, so reaching it means a run that bypassed the check.
+ * credential is minted for. Inputs that set only one of the two names name nothing here;
+ * refusing them is the start check's, and a continuation is not checked again.
  */
 export function runRepositorySource(
   workflow: Pick<ResolvedWorkflow, 'pack'>,
@@ -271,8 +269,7 @@ export function runRepositorySource(
   repositoryUrl: string | null
 ): RunRepositorySource {
   const named = namedRepository(workflow.pack?.forge?.repository, inputs);
-  if (named !== undefined && 'missing' in named) throw new Error(halfNamed(named));
-  if (named !== undefined) return { repo: named.repo };
+  if (named !== undefined && 'repo' in named) return { repo: named.repo };
   // The registered URL can carry a password or token; the run's nodes see it without one.
   return repositoryUrl === null || repositoryUrl === ''
     ? null
@@ -308,10 +305,6 @@ function namedRepository(
   return host === ''
     ? { set: names.path, missing: names.host }
     : { set: names.host, missing: names.path };
-}
-
-function halfNamed(named: { set: string; missing: string }): string {
-  return `the run sets input '${named.set}' but not '${named.missing}', which together name its repository`;
 }
 
 /**

@@ -330,8 +330,11 @@ describe('runRepositorySource', () => {
     },
   };
 
-  test('refuses inputs that set only one of the names, as the start check does', () => {
-    expect(() => runRepositorySource(naming, { repo_path: 'o/target' }, 'https://x/o/r')).toThrow();
+  test('inputs that set only one of the names name nothing, so the registered repository stands', () => {
+    // The start check refuses them; a continuation reaching here is not refused again.
+    expect(runRepositorySource(naming, { repo_path: 'o/target' }, 'https://x/o/r')).toEqual({
+      remote: 'https://x/o/r',
+    });
   });
 });
 

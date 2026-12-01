@@ -51,7 +51,7 @@ if (command === 'forge') {
   else if (sub === 'resolve')
     answer({ operationId: 'x', ok: true, result: { op: sub, value: request.remote.includes('unclaimed')
       ? { kind: 'none', forge: 'none' }
-      : { kind: 'resolved', forge: 'github', repo: { host: 'github.com', path: 'team/repo', hostClaim: true },
+      : { kind: 'resolved', forge: 'github', repo: { host: 'github.com:443', path: 'team/repo', hostClaim: true },
           plugin: { name: 'github', version: '1' } } } });
   else {
     if (request.reason) process.stderr.write(request.reason);
@@ -252,8 +252,8 @@ test('repository reads the run repository the engine delivered, resolving a regi
     process.env.ARCHON_CLI_COMMAND = cli;
   }
   // The forge's own repo comes back unchanged, with its host claim.
-  expect(read(JSON.stringify({ remote: 'https://github.com/team/repo.git' }))).toEqual({
-    host: 'github.com',
+  expect(read(JSON.stringify({ remote: 'https://github.com:443/team/repo.git' }))).toEqual({
+    host: 'github.com:443',
     path: 'team/repo',
     hostClaim: true,
   });

@@ -483,9 +483,12 @@ describe("the run's repository for its exec nodes", () => {
     await startWorkflow(input);
     return value;
   }
-  const registered = (metadata: WorkflowRun['metadata'] = {}) =>
+  const registered = (
+    metadata: WorkflowRun['metadata'] = {},
+    codebase_id: string | null = 'cb-1'
+  ) =>
     makeStore({
-      createWorkflowRun: mock(async () => makeRun({ codebase_id: 'cb-1', metadata })),
+      createWorkflowRun: mock(async () => makeRun({ codebase_id, metadata })),
       getCodebase: mock(async () => ({
         id: 'cb-1',
         name: 'project',
@@ -509,12 +512,19 @@ describe("the run's repository for its exec nodes", () => {
     );
   });
 
-  it('is the repository the pack inputs name when the run sets both, over the registered one', async () => {
-    const store = registered({ inputs_values: { repo_host: 'github.com', repo_path: 'o/target' } });
-    expect(await delivered({ store, workflow: naming })).toBe(
-      JSON.stringify({ repo: { host: 'github.com', path: 'o/target' } })
-    );
-  });
+  it.each([
+    ['over the registered one', 'cb-1'],
+    ['in an unregistered project', null],
+  ] as const)(
+    'is the repository the pack inputs name when the run sets both, %s',
+    async (_l, codebase_id) => {
+      const inputs_values = { repo_host: 'github.com', repo_path: 'o/target' };
+      const store = registered({ inputs_values }, codebase_id);
+      expect(await delivered({ store, workflow: naming })).toBe(
+        JSON.stringify({ repo: { host: 'github.com', path: 'o/target' } })
+      );
+    }
+  );
 
   it('is empty in a container, which cannot reach the host forge', async () => {
     const store = registered();

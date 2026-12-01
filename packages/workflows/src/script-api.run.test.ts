@@ -153,17 +153,24 @@ ${readRepository}  - id: dump
     bash: env
 `
   );
-  // Stands in for \`archon\`: resolves only the registered URL, whole and without its credential.
+  // The checkout's own origin, on the same host, names another repository: it is never read.
+  for (const args of [
+    ['init', '-q', cwd],
+    ['-C', cwd, 'remote', 'add', 'origin', 'https://forge.example:443/team/other.git'],
+  ])
+    expect(Bun.spawnSync(['git', ...args]).exitCode).toBe(0);
+  // Stands in for \`archon\`: resolves only the registered URL, whole (its port included)
+  // and without its credential, into a repository whose bare host owns the claim.
   const host = join(cwd, 'host.ts');
   await writeFile(
     host,
     `import { readFileSync } from 'node:fs';
 const args = process.argv.slice(2);
 const remote = JSON.parse(readFileSync(args.at(-1)!, 'utf8')).remote;
-const known = remote === 'https://forge.example/team/repo.git';
+const known = remote === 'https://forge.example:443/team/repo.git';
 process.stdout.write(JSON.stringify(known
   ? { operationId: 'x', ok: true, result: { op: 'resolve', value: { kind: 'resolved', forge: 'fake',
-      repo: { host: 'forge.example', path: 'team/repo' }, plugin: { name: 'fake', version: '1' } } } }
+      repo: { host: 'forge.example:443', path: 'team/repo', hostClaim: true }, plugin: { name: 'fake', version: '1' } } } }
   : { operationId: 'x', ok: false, error: { kind: 'invalid_request', message: 'unexpected ' + remote } }));
 process.exitCode = known ? 0 : 1;
 `
@@ -172,7 +179,7 @@ process.exitCode = known ? 0 : 1;
     getCodebase: async (id: string) => ({
       id,
       name: 'project',
-      repository_url: 'https://archon:s3cret-token@forge.example/team/repo.git',
+      repository_url: 'https://archon:s3cret-token@forge.example:443/team/repo.git',
       default_cwd: cwd,
       kind: 'repo' as const,
     }),
@@ -202,36 +209,62 @@ process.exitCode = known ? 0 : 1;
         ?.node_output
     );
   expect(JSON.parse(output('read'))).toEqual({
-    repository: { host: 'forge.example', path: 'team/repo' },
+    repository: { host: 'forge.example:443', path: 'team/repo', hostClaim: true },
   });
   expect(output('dump')).toContain('ARCHON_RUN_REPOSITORY=');
   expect(JSON.stringify(store.events)).not.toContain('s3cret-token');
 });
 
-test("a script node of an unregistered run is told no repository, whatever its checkout's remotes", async () => {
-  Bun.spawnSync(['git', 'init', '-q', cwd]);
-  Bun.spawnSync(['git', '-C', cwd, 'remote', 'add', 'origin', 'https://github.com/team/repo.git']);
-  await writeFile(
-    join(cwd, '.archon', 'workflows', 'repo.yaml'),
-    `name: repo
+test.each([
+  ['an unregistered run', undefined],
+  ['a registered folder with no repository URL', 'folder-1'],
+] as const)(
+  "a script node of %s is told no repository, whatever its checkout's remotes",
+  async (_label, codebaseId) => {
+    expect(Bun.spawnSync(['git', 'init', '-q', cwd]).exitCode).toBe(0);
+    expect(
+      Bun.spawnSync([
+        'git',
+        '-C',
+        cwd,
+        'remote',
+        'add',
+        'origin',
+        'https://github.com/team/repo.git',
+      ]).exitCode
+    ).toBe(0);
+    await writeFile(
+      join(cwd, '.archon', 'workflows', 'repo.yaml'),
+      `name: repo
 description: reads the run's repository
 nodes:
 ${readRepository}`
-  );
-  const store = new InMemoryStore();
+    );
+    const store = Object.assign(new InMemoryStore(), {
+      getCodebase: async (id: string) => ({
+        id,
+        name: 'notes',
+        repository_url: null,
+        default_cwd: cwd,
+        kind: 'folder' as const,
+      }),
+    });
 
-  const result = await executeWorkflow(
-    makeDeps(store),
-    makePlatform(),
-    'conv-plat',
-    cwd,
-    await discovered('repo'),
-    'goal',
-    { conversationId: 'conv-db' },
-    { baseBranch: 'main' }
-  );
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discovered('repo'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main', ...(codebaseId === undefined ? {} : { codebaseId }) }
+    );
 
-  expect(result.success).toBe(true);
-  const event = store.events.find(e => e.event_type === 'node_completed' && e.step_name === 'read');
-  expect(JSON.parse(String(event?.data?.node_output))).toEqual({ repository: null });
-});
+    expect(result.success).toBe(true);
+    const event = store.events.find(
+      e => e.event_type === 'node_completed' && e.step_name === 'read'
+    );
+    expect(JSON.parse(String(event?.data?.node_output))).toEqual({ repository: null });
+  }
+);
