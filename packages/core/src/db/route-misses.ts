@@ -82,22 +82,26 @@ function recoveredCases(
       ? `json_agg(${column} ORDER BY l.position)::text`
       : `json_group_array(${column} ORDER BY l.position)`;
   }
-  return `WITH sequences AS (
+  return `WITH visible_misses AS MATERIALIZED (
+    SELECT id, label, conversation_id, codebase_id FROM remote_agent_route_misses
+    WHERE codebase_id = $1 AND conversation_id IN (
+      SELECT id FROM remote_agent_conversations WHERE codebase_id = $1 AND deleted_at IS NULL${visible})
+  ), linked AS MATERIALIZED (
+    SELECT miss_id, position, run_id FROM remote_agent_route_miss_runs
+    WHERE miss_id IN (SELECT id FROM visible_misses)
+  ), sequences AS (
     SELECT m.id, m.conversation_id, m.label, MAX(l.position) AS steps,
            ${orderedArray('r.workflow_name')} AS workflow_names,
            ${orderedArray('l.run_id')} AS run_ids, MAX(r.completed_at) AS completed_at
-    FROM remote_agent_route_misses m
-    JOIN remote_agent_route_miss_runs l ON l.miss_id = m.id
+    FROM visible_misses m JOIN linked l ON l.miss_id = m.id
     LEFT JOIN remote_agent_workflow_runs r ON r.id = l.run_id AND r.codebase_id = m.codebase_id
-    WHERE m.codebase_id = $1 AND m.conversation_id IN (
-      SELECT id FROM remote_agent_conversations WHERE codebase_id = $1 AND deleted_at IS NULL${visible})
     GROUP BY m.id, m.conversation_id, m.label
     HAVING COUNT(*) = COUNT(CASE WHEN r.status = 'completed'
                  AND COALESCE(r.completed_outcome, r.outcome, 'succeeded') = 'succeeded' THEN 1 END)
        AND (COUNT(*) = 1 OR COUNT(DISTINCT r.workflow_name) > 1)
-  ), eligible AS (
-    SELECT s.*, d.position AS dismissed_position FROM sequences s
-    JOIN remote_agent_route_miss_runs last ON last.miss_id = s.id AND last.position = s.steps
+  ), eligible AS MATERIALIZED (
+    SELECT s.*, last.run_id AS final_run_id, d.position AS dismissed_position FROM sequences s
+    JOIN linked last ON last.miss_id = s.id AND last.position = s.steps
     LEFT JOIN remote_agent_route_miss_dismissals d ON d.miss_id = s.id AND d.viewer = $2
     WHERE (SELECT ${db.sql.jsonText('e.data', 'decision')} FROM remote_agent_workflow_events e
            WHERE e.workflow_run_id = last.run_id AND e.event_type = 'approval_received'
@@ -183,9 +187,8 @@ export async function dismissRouteSuggestion(
       : 'SELECT value FROM json_each($5)';
   await db.query(
     `${evidence} INSERT INTO remote_agent_route_miss_dismissals (miss_id, viewer, position)
-     SELECT e.id, $2, e.steps FROM eligible e JOIN remote_agent_route_miss_runs l
-       ON l.miss_id = e.id AND l.position = e.steps
-     WHERE e.label = $3 AND ${samePattern} AND CAST(l.run_id AS TEXT) IN (${lastIds})
+     SELECT e.id, $2, e.steps FROM eligible e
+     WHERE e.label = $3 AND ${samePattern} AND CAST(e.final_run_id AS TEXT) IN (${lastIds})
      ON CONFLICT (miss_id, viewer) DO UPDATE SET position = excluded.position
      WHERE remote_agent_route_miss_dismissals.position < excluded.position`,
     params
