@@ -104,7 +104,7 @@ export const orderedFlags: FlagHelp[] = [
     spec: '--supersedes <run-id>',
     description:
       "Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance,\n" +
-      "and the prior run's recorded inputs, each --input replacing the one it names.\n" +
+      "and when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.\n" +
       'With no name, start that run again from its record: project, workflow, source, base, inputs and\n' +
       'checkout hand-off; an explicit --base wins over the recorded base',
     owners: [{ command: 'workflow', subcommand: 'run' }],

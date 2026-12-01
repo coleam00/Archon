@@ -148,7 +148,8 @@ export interface WorkflowRunOptions {
    */
   inputFiles?: Readonly<Record<string, string>>;
   /**
-   * The inputs recorded on the run `--supersedes` names, which the start begins from:
+   * The inputs recorded on the run `--supersedes` names, when the start names that run's
+   * workflow (or names none). The start begins from them:
    * `--input` and `--input-file` each replace the one input they name, and add one the
    * record lacks. The route reads them with `recordedLaunchInputs`.
    */

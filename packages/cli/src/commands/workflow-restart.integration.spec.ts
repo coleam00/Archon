@@ -216,14 +216,7 @@ test.skipIf(process.platform === 'win32')(
   120_000
 );
 
-test.skipIf(process.platform === 'win32')(
-  'naming the workflow with --supersedes starts from the recorded inputs, and each --input overrides one',
-  async () => {
-    const setup = await setUp();
-    const { repo, source, env, rows } = setup;
-    writeFileSync(
-      join(source, '.archon', 'workflows', 'pair.yaml'),
-      `name: "@restart-pair"
+const PAIR = `name: "@restart-pair"
 description: restart probe with several inputs
 mutates_checkout: false
 inputs:
@@ -233,31 +226,47 @@ inputs:
 nodes:
   - id: hold
     wait: { attention: hold, form: approval }
-`
-    );
-    const start = (...args: string[]) =>
-      run(
-        [
-          'archon',
-          'workflow',
-          'run',
-          '@restart-pair',
-          '--no-worktree',
-          '--workflow-source',
-          source,
-          ...args,
-        ],
-        repo,
-        env
-      );
-    const first = await start('--input', `note=${NOTE}`, '--input', 'round=1');
-    expect(first.exitCode, first.stderr).toBe(0);
-    const [started] = rows();
-    if (!started) throw new Error('The first run left no row');
-    const abandon = await run(['archon', 'workflow', 'abandon', started.id], repo, env);
-    expect(abandon.exitCode, abandon.stderr).toBe(0);
+`;
 
+/** Start `@restart-pair` with note and round, then abandon it: a terminal run to supersede. */
+async function abandonedPair() {
+  const { repo, source, env, rows } = await setUp();
+  writeFileSync(join(source, '.archon', 'workflows', 'pair.yaml'), PAIR);
+  const start = (workflow: string, ...args: string[]) =>
+    run(
+      [
+        'archon',
+        'workflow',
+        'run',
+        workflow,
+        '--no-worktree',
+        '--workflow-source',
+        source,
+        ...args,
+      ],
+      repo,
+      env
+    );
+  const first = await start('@restart-pair', '--input', `note=${NOTE}`, '--input', 'round=1');
+  expect(first.exitCode, first.stderr).toBe(0);
+  const [started] = rows();
+  if (!started) throw new Error('The first run left no row');
+  const abandon = await run(['archon', 'workflow', 'abandon', started.id], repo, env);
+  expect(abandon.exitCode, abandon.stderr).toBe(0);
+  const nextInputs = () => {
+    const next = rows().find(row => row.id !== started.id);
+    expect(next).toMatchObject({ status: 'paused', adopted_from_run_id: started.id });
+    return (JSON.parse(next?.metadata ?? '{}') as { inputs?: Record<string, unknown> }).inputs;
+  };
+  return { started, start, nextInputs };
+}
+
+test.skipIf(process.platform === 'win32')(
+  'naming the same workflow with --supersedes starts from the recorded inputs, and each --input overrides one',
+  async () => {
+    const { started, start, nextInputs } = await abandonedPair();
     const restarted = await start(
+      '@restart-pair',
       '--supersedes',
       started.id,
       '--input',
@@ -266,10 +275,19 @@ nodes:
       'extra=added'
     );
     expect(restarted.exitCode, restarted.stderr + restarted.stdout).toBe(0);
-    const next = rows().find(row => row.id !== started.id);
-    expect(next).toMatchObject({ status: 'paused', adopted_from_run_id: started.id });
-    const metadata = JSON.parse(next?.metadata ?? '{}') as { inputs?: Record<string, unknown> };
-    expect(metadata.inputs).toEqual({ note: NOTE, round: '2', extra: 'added' });
+    expect(nextInputs()).toEqual({ note: NOTE, round: '2', extra: 'added' });
+  },
+  120_000
+);
+
+test.skipIf(process.platform === 'win32')(
+  'naming another workflow with --supersedes takes only the inputs typed for it',
+  async () => {
+    const { started, start, nextInputs } = await abandonedPair();
+    // The probe declares no `round`: inheriting the pair's inputs would refuse this start.
+    const other = await start('@restart-probe', '--supersedes', started.id, '--input', 'note=x');
+    expect(other.exitCode, other.stderr + other.stdout).toBe(0);
+    expect(nextInputs()).toEqual({ note: 'x' });
   },
   120_000
 );

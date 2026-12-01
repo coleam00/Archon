@@ -487,7 +487,7 @@ Options:
   --config-from-run <run-id> Start a fresh run with the run config another run was started with
   --adopt <run-id>           Start a new run adopting a terminal run's worktree/branch + artifacts ($ADOPTED_RUN_DIR)
   --supersedes <run-id>      Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance,
-                             and the prior run's recorded inputs, each --input replacing the one it names.
+                             and when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.
                              With no name, start that run again from its record: project, workflow, source, base, inputs and
                              checkout hand-off; an explicit --base wins over the recorded base
   --dry-run                  Simulate workflow DAG control flow without creating a run or contacting a provider
