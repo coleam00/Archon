@@ -666,12 +666,18 @@ describe('checks a pull request’s base requires', () => {
     }
   );
 
+  /** A request that never answers and, like fetch, rejects once its signal aborts. */
+  const untilCancelled = (init?: RequestInit) =>
+    new Promise<Response>((_, reject) =>
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+    );
+
   test('a policy read that stalls is cut off as unknown, and its requests are aborted', async () => {
     const signals: (AbortSignal | null | undefined)[] = [];
-    // A forge that never answers the policy reads, and ignores the abort.
+    // A forge that never answers the policy reads: like fetch, it only rejects once cancelled.
     const stalled = async (_input: string | URL | Request, init?: RequestInit) => {
       signals.push(init?.signal);
-      return new Promise<Response>(() => {});
+      return untilCancelled(init);
     };
     const read = await readRequiredContexts(
       stalled,
@@ -692,7 +698,7 @@ describe('checks a pull request’s base requires', () => {
     const fetchImpl: Fetch = async (input, init) => {
       signals.push(init?.signal);
       return String(input).includes('/rules/branches/')
-        ? new Promise<Response>(() => {})
+        ? untilCancelled(init)
         : json({ message: 'refused' }, 403);
     };
     const started = Date.now();
