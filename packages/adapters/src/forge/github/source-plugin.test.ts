@@ -570,7 +570,6 @@ describe('GitHub source plugin observing open waits', () => {
     pr: {
       required?: CheckObservation[] | null;
       requiredUnknownReason?: string;
-      head?: string;
     } = {}
   ) {
     const reads: unknown[] = [];
@@ -607,7 +606,6 @@ describe('GitHub source plugin observing open waits', () => {
             required:
               required === null ? null : { units: required, summary: summarizeChecks(required) },
             runsPending,
-            headRevision: pr.head ?? input.revision,
             ...(required === null && pr.requiredUnknownReason !== undefined
               ? { requiredUnknownReason: pr.requiredUnknownReason }
               : {}),
@@ -1119,21 +1117,6 @@ describe('GitHub source plugin observing open waits', () => {
       {
         wait: { workflowName: 'host', event: 'checks', about: revision, itemKey: 'pr-7' },
         reason: 'the checks cannot settle: GitHub API request failed with HTTP 403',
-      },
-    ]);
-  });
-
-  test('a wait on a commit that is no longer the pull request head says so', async () => {
-    const { observe } = await observer([settledWake]);
-    const { forge } = reader([unit('77', 'in_progress')], [], 'github.com', false, {
-      head: 'newer-head',
-    });
-    const observed = await observe({ labels: [], waits: [wait], forge });
-    expect(observed.acceptances).toEqual([]);
-    expect(observed.unserved).toEqual([
-      {
-        wait: { workflowName: 'host', event: 'checks', about: revision, itemKey: 'pr-7' },
-        reason: `the wait is on commit ${revision}, which is no longer the pull request's head (newer-head)`,
       },
     ]);
   });

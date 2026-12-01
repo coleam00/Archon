@@ -178,23 +178,17 @@ function targetOf(
   return { reason: `${binding.selector.kind} wakes about ${String(field)} are not observed` };
 }
 
-/** Why a settled-check read cannot settle a wait, when the read itself says so. */
-interface SettlementBlock {
-  requiredUnknownReason: string | null;
-  headRevision: string | null;
-}
-
 /**
  * The events one target's read makes, each with the key that makes it one delivery; for a
- * pull request's checks, also what keeps them from settling when the read knows.
+ * pull request's checks, also why they cannot settle when the read knows.
  */
 async function targetEvents(
   target: ObserveTarget,
   forge: ObserveInput['forge']
-): Promise<{ host: string; events: ObservedEvent[]; settlement: SettlementBlock | null }> {
+): Promise<{ host: string; events: ObservedEvent[]; cannotSettle: string | null }> {
   if (target.kind === 'commit') {
     const observed = await forge.commitChecks({ remote: target.remote, revision: target.revision });
-    return { host: observed.repo.host, events: commitCheckEvents(observed), settlement: null };
+    return { host: observed.repo.host, events: commitCheckEvents(observed), cannotSettle: null };
   }
   if (target.kind === 'pr-checks') {
     const { remote, number, revision } = target;
@@ -202,32 +196,16 @@ async function targetEvents(
     return {
       host: observed.ref.repo.host,
       events: prCheckEvents(observed),
-      settlement: {
-        // A plugin released before this field answers null without a reason; say why anyway,
-        // because `required: null` alone never settles a commit.
-        requiredUnknownReason:
-          observed.required === null
-            ? (observed.requiredUnknownReason ?? "the base branch's required checks are unknown")
-            : null,
-        headRevision: observed.headRevision ?? null,
-      },
+      // A plugin released before this field answers null without a reason; say why anyway,
+      // because `required: null` alone never settles a commit.
+      cannotSettle:
+        observed.required === null
+          ? `the checks cannot settle: ${observed.requiredUnknownReason ?? "the base branch's required checks are unknown"}`
+          : null,
     };
   }
   const observed = await forge.prReviews({ remote: target.remote, number: target.number });
-  return { host: observed.ref.repo.host, events: reviewEvents(observed), settlement: null };
-}
-
-/** Why the checks at `wait.about` cannot settle yet, from what the read said about them. */
-function settlementReasons(settlement: SettlementBlock | null, wait: ObservedWaitRef): string[] {
-  if (settlement === null) return [];
-  const reasons: string[] = [];
-  if (settlement.requiredUnknownReason !== null)
-    reasons.push(`the checks cannot settle: ${settlement.requiredUnknownReason}`);
-  if (settlement.headRevision !== null && settlement.headRevision !== wait.about)
-    reasons.push(
-      `the wait is on commit ${wait.about}, which is no longer the pull request's head (${settlement.headRevision})`
-    );
-  return reasons;
+  return { host: observed.ref.repo.host, events: reviewEvents(observed), cannotSettle: null };
 }
 
 /** What one wait's read admits, or why it cannot: its binding's start, or the reasons. */
@@ -246,9 +224,8 @@ function acceptancesForWait(
     };
   const result = waitAcceptances(sourceInstanceId, receivedAt, wait, binding, read.events);
   // Only a wait the read could not wake needs a reason; a settled one has its acceptance.
-  if (result.acceptances.length === 0 && result.unserved.length === 0)
-    for (const reason of settlementReasons(read.settlement, wait))
-      result.unserved.push({ wait, reason });
+  if (result.acceptances.length === 0 && result.unserved.length === 0 && read.cannotSettle !== null)
+    result.unserved.push({ wait, reason: read.cannotSettle });
   return result;
 }
 

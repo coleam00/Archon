@@ -662,7 +662,6 @@ describe('checks a pull request’s base requires', () => {
       expect(response.result.value.required).toBeNull();
       // The operator can tell this from a wait that is merely pending.
       expect(response.result.value.requiredUnknownReason).toContain(`HTTP ${String(status)}`);
-      expect(response.result.value.headRevision).toBe('head');
       expect(response.result.value.summary.counts.total).toBe(2);
     }
   );

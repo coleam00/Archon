@@ -239,7 +239,6 @@ export async function handleGithubChecksState(
       value: {
         ref: request.ref,
         revision,
-        headRevision: pull.head.sha,
         ...checks,
         required: policy.contexts === null ? null : requiredSet(policy.contexts, checks.units),
         requiredUnknownReason: policy.reason,

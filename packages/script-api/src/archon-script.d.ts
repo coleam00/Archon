@@ -109,7 +109,6 @@ declare module 'archon:script' {
           };
         } | null;
         readonly requiredUnknownReason?: string | null;
-        readonly headRevision?: string;
         readonly approvalPending?: boolean | null;
         readonly runsPending?: boolean | null;
       };
