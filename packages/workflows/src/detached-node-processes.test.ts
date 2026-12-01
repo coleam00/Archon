@@ -66,8 +66,9 @@ posixOnly(
   async () => {
     const dir = fixtureDir();
     const ready = join(dir, 'ready');
-    const marker = join(dir, 'marker');
-    const grandchild = `require('fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'leaked'), 2200)`;
+    // The grandchild outlives the deadline unless the timeout ends it; the PID checks below
+    // prove that it did, so no wait for a leaked write is needed.
+    const grandchild = `require('fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setTimeout(() => {}, 30000)`;
     const child = `const c = Bun.spawn([process.execPath, '-e', ${JSON.stringify(grandchild)}], {stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(join(dir, 'child'))}, String(process.pid)); await c.exited;`;
     const wrapper = `const c = Bun.spawn([process.execPath, '-e', ${JSON.stringify(child)}], {stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(join(dir, 'root'))}, String(process.pid)); await c.exited;`;
     const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
@@ -78,8 +79,6 @@ posixOnly(
       expect(existsSync(ready)).toBe(true);
       for (const file of ['root', 'child', 'ready'])
         expect(alive(Number(readFileSync(join(dir, file), 'utf8')))).toBe(false);
-      await Bun.sleep(2300);
-      expect(existsSync(marker)).toBe(false);
     } finally {
       trees.release();
       for (const file of ['root', 'child', 'ready']) {

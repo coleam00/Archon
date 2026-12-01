@@ -332,7 +332,8 @@ describe('executeDagWorkflow -- node scratch', () => {
 
   it('deregisters only the ending node worktrees, not a running sibling', async () => {
     const repo = await initRepo(join(testDir, 'repo'));
-    // `slow` sleeps well past `fast`'s end and release, then checks its own worktree.
+    // `slow` waits until `fast` has added its worktree and its release has deregistered it
+    // (bounded at about 5 s), then checks its own worktree.
     await executeDagWorkflow(
       dagOptions({
         deps: createMockDeps(),
@@ -341,13 +342,18 @@ describe('executeDagWorkflow -- node scratch', () => {
         workflow: {
           name: 'node-scratch-siblings',
           nodes: [
-            exec('fast', 'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD'),
+            exec(
+              'fast',
+              'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD && touch "$ARTIFACTS_DIR/fast-added"'
+            ),
             exec(
               'slow',
               [
                 'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD',
-                'sleep 3',
-                'n=$(git worktree list --porcelain | grep -c "^worktree ")',
+                'count() { git worktree list --porcelain | grep -c "^worktree "; }',
+                'i=0; until [ -e "$ARTIFACTS_DIR/fast-added" ] || [ $i -ge 100 ]; do sleep 0.05; i=$((i+1)); done',
+                'i=0; until [ "$(count)" -le 2 ] || [ $i -ge 100 ]; do sleep 0.05; i=$((i+1)); done',
+                'n=$(count)',
                 '[ -e "$NODE_SCRATCH_DIR/wt/.git" ] && f=present || f=missing',
                 'echo "$n $f" > "$ARTIFACTS_DIR/slow.txt"',
               ].join('\n')
