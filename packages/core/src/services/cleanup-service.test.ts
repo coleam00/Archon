@@ -167,6 +167,7 @@ describe('runScheduledCleanup', () => {
           runs: 2,
           bytes: 6_000_000,
           byKind: { artifacts: 6_000_000, logs: 0, source: 0 },
+          sourceEntries: [],
         },
       ],
       kept: [],

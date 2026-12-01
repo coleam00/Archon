@@ -9,6 +9,7 @@
  *   check reads the home only, so a scratch ARCHON_HOME clears it and a
  *   DATABASE_URL is then opened as given.
  */
+import { existsSync } from 'node:fs';
 import { join } from 'path';
 import { getArchonHome } from '@archon/paths';
 import { runningBuildInsideWorkspaces } from '@archon/paths/source-tree-paths';
@@ -102,6 +103,35 @@ export function getDatabase(): IDatabase {
   }
 
   return database;
+}
+
+/**
+ * Open the database read-only, for a command that inspects it: nothing is created,
+ * migrated or written, and a database not at this build's schema is refused
+ * (`DatabaseSchemaNotCurrentError`). 'absent' when there is no SQLite database yet; a
+ * PostgreSQL database is always opened. Every later read in this process goes through it.
+ */
+export async function openDatabaseReadOnly(): Promise<'absent' | 'opened'> {
+  if (database) throw new Error('The database is already open, so it cannot be opened read-only');
+  refuseCodeUnderWork();
+  if (process.env.DATABASE_URL) {
+    const postgres = new PostgresAdapter(process.env.DATABASE_URL, { readOnly: true });
+    try {
+      // Its schema is checked before the first query: run one, so a refusal comes from here.
+      await postgres.query('SELECT 1');
+    } catch (error) {
+      await postgres.close();
+      throw error;
+    }
+    database = postgres;
+    dialect = postgresDialect;
+    return 'opened';
+  }
+  const dbPath = getSqliteDbPath();
+  if (!existsSync(dbPath)) return 'absent';
+  database = new SqliteAdapter(dbPath, { readOnly: true });
+  dialect = sqliteDialect;
+  return 'opened';
 }
 
 /**

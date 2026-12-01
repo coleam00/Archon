@@ -72,19 +72,27 @@ In GitHub App mode, doctor validates the App ID and RSA private key from `GITHUB
 
 Show where the Archon home's disk goes, per project and kind of file, and how much of it
 the next [run-file retention](/reference/configuration/#run-file-retention) pass would
-free. It only reads: it removes, moves and records nothing, so it is safe to run on a live
-install, with or without `archon serve`, from any directory. `--json` prints the same
-report as one JSON object.
+free. It reads only, so it is safe to run on a live install, with or without
+`archon serve`, from any directory. `--json` prints the same report as one JSON object.
 
 ```bash
 archon home status
 archon home status --json
 ```
 
-```text
-Archon home /home/me/.archon: 18.0 GB; SQLite database 4.4 GB, 1,204,331 event rows; retention frees the files of runs that ended more than 14 days ago.
+It opens the store for inspection only: SQLite read-only, PostgreSQL in read-only
+transactions, and the file store from its committed logs without taking its lock. It
+creates, migrates, recovers and removes nothing, and it does not wait on a live run's
+writes. A home with no store yet, or a database another Archon version last opened, is
+refused with a message saying so, and the command exits 1 without changing it. The only
+file it may write is the CLI's daily usage-telemetry marker, which every `archon` command
+writes unless [telemetry](/reference/configuration/#telemetry) is turned off.
 
-owner/repo: 13.2 GB, 812 run(s) the next pass clears whole
+```text
+Archon home /home/me/.archon: 18.0 GB; retention frees the files of runs that ended more than 14 days ago.
+SQLite database: 4.4 GB shared by every project, 1,204,331 event rows. All held: retention keeps every run's row and events.
+
+owner/repo: 13.2 GB, 1,190,020 event rows, 812 run(s) the next pass clears whole
   kind            total       held   eligible     orphan     recent
   source         7.4 GB     1.1 GB     6.2 GB    48.0 MB        0 B
   artifacts      2.1 GB   402.6 MB     1.7 GB     2.3 MB   120.0 KB
@@ -99,21 +107,31 @@ Next retention pass would free 8.3 GB (`archon workflow cleanup --retention --ye
 Orphans: 51.3 MB (`archon workflow cleanup --orphans` lists them).
 ```
 
+The store line gives its size and its event rows. Its bytes are shared by every project
+and are not split between them; each project's line gives the event rows of the runs
+whose files are under it, and rows of a run no project can be found for are counted on
+the store line. Retention keeps every row and event, so all of the store is held.
+
 Each project under `$ARCHON_HOME/workspaces` gets one row per kind of file:
 
 - `source` is the project's `workflow-source/` directory: each run's frozen workflow
   source link and the shared source store the links name.
-- `artifacts`, `logs` and `worktrees` are the project's `artifacts/`, `logs/` and
-  `worktrees/` directories.
-- `other` is everything else under the project root, such as `state/` and the `source`
-  link, so a project's rows add up to its size.
+- `artifacts` and `logs` are the project's `artifacts/` and `logs/` directories.
+- `worktrees` is the project's `worktrees/` directory, where Archon checks out isolation
+  worktrees by default. A repository that sets `worktree.path` keeps its worktrees inside
+  the repository instead: outside the home for a local checkout, and in `other` (as part
+  of the project's `source/` clone) for a clone Archon made.
+- `other` is everything else under the project root, such as `state/` and `source/`, so
+  a project's rows add up to its size.
 
 Each row's `total` is split into four parts that add up to it:
 
 - `eligible` is what the next retention pass would free. The report gets it from the
   pass itself, run without removing anything (the dry run of
-  `archon workflow cleanup --retention`), so the two cannot disagree. Worktrees are never
-  eligible: retention does not remove them, and
+  `archon workflow cleanup --retention`), so the two cannot disagree. The dry run checks
+  that each path could be removed: a path removal would be refused, such as one in a
+  directory without write permission, is not counted and is printed as a failure.
+  Worktrees are never eligible: retention does not remove them, and
   [`isolation cleanup`](#isolation-cleanup-days) owns them.
 - `orphan` is files that belong to no run the store records, which
   `archon workflow cleanup --orphans` lists. A shared source entry no run links to is
@@ -123,13 +141,14 @@ Each row's `total` is split into four parts that add up to it:
 - `held` is the rest: files of runs that keep them (inside the window, or kept for a
   reason printed below the table), worktrees, and directory entries.
 
-The header gives the home's size on disk, the store and its size and event rows, and the
-retention window. Sizes are bytes on disk as `lstat` reports them, without following
-symlinks. A directory that links outside `$ARCHON_HOME/workspaces` is printed as not
-measured, with where it points, and is not counted. `Other files in the home` is the
-home's size less its projects, its legacy worktrees and, for SQLite or the file store, its
-store: configuration, caches, plugins and the like. A PostgreSQL database is not in the
-home, so the header's size for it is not part of the home's.
+Sizes are bytes on disk as `lstat` reports them: a symlink counts as the link itself,
+never what it names. A path that links elsewhere is printed as not measured, with where
+it points, and nothing behind it is counted: a project root that is a link, a project's
+category directory that is one, and a run-id log or artifact with no recorded run that
+is one. Archon never follows or removes such a path. `Other files in the home` is
+the home's size less its projects, its legacy worktrees and, for SQLite or the file store,
+its store: configuration, caches, plugins and the like. A PostgreSQL database is not in
+the home, so its size is not part of the home's. Each path is walked once.
 
 Below the totals, each reason the pass keeps runs past the window is printed with how
 many runs it keeps, followed by each run whose files it cannot locate. With a PostgreSQL
@@ -140,12 +159,12 @@ eligible; see [run-file retention](/reference/configuration/#run-file-retention)
 Running `archon workflow cleanup --retention --yes` right after frees the eligible
 bytes. Free space on disk can grow slightly more, because the `logs/` and `artifacts/runs/`
 directories shrink as entries leave them, and less or more again by whatever runs write in
-between. When a part measures larger than the whole it belongs to because files changed
-while the report read them, the report says so and shows that `held` as 0.
+between.
 
-A path it cannot check or measure is printed with the error to stderr and the command
-exits 1; the rest of the report stands. The report walks every file in the home, so a home
-with large worktrees takes a few seconds.
+A path it cannot read, check or remove is printed with the error to stderr, the rows it
+belongs to are marked incomplete (`complete: false` in `--json`), and the command exits 1;
+the rest of the report stands. The report walks every file in the home, so a home with
+large worktrees takes a few seconds.
 
 ### `provider add`
 
@@ -2496,7 +2515,9 @@ PostgreSQL database other Archon homes may share (then every run is kept). A run
 files it could not find is printed because no storage location can be built for it. A path
 it could not check
 or remove is printed with the error to stderr, its run is not counted as freed, and the
-command exits 1. With `retention.days: false`
+command exits 1. Without `--yes` it checks that each path could be removed, so a path
+removal would be refused, such as one in a directory without write permission, is
+printed the same way and not counted in what it would free. With `retention.days: false`
 it says retention is off and removes nothing. It runs from any directory, since the pass
 covers the whole install. It takes no days argument and cannot be
 combined with `--orphans`. `archon serve` and `archon workflow wake --watch` run the same
@@ -2506,7 +2527,9 @@ pass on their own.
 row in the selected store, and shared workflow source entries that no remaining run links
 to, with each size and the total. It leaves a run path that changed in the last 6 hours,
 because a container run's frozen source can exist before its row does.
-It says how many paths it left this way and when to run it again to list them. Only
+It says how many paths it left this way and when to run it again to list them.
+A project root, run directory or run-id entry that is a link is printed as skipped, with
+where it leads, and is never followed or removed. Only
 `--yes` removes the listed paths. It removes a listed source entry only if no run linked
 to it in the meantime, and also removes the entries the removed links were the last to use.
 `--yes` is refused while this `ARCHON_HOME` also holds the other store's history, because

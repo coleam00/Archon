@@ -1,0 +1,89 @@
+/**
+ * The selected store opened for inspection only. Nothing is created, migrated, recovered
+ * or written: SQLite is opened read-only, PostgreSQL in read-only transactions, and the
+ * file store is read from its committed logs without its lock. A store that does not
+ * exist yet is reported absent, not created.
+ */
+import { pathBytes } from '@archon/paths/path-bytes';
+import { getFileStoreRoot } from '@archon/paths/archon-paths';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { readFileStoreSnapshot } from '@archon/workflows/file-store';
+import { loadOpenedStoreKind, type OpenedStoreKind } from '../../config/store-selection';
+import { codebaseRowSchema } from '../../schemas/codebase';
+import type { DatabaseStorage } from '../../db/database-storage';
+
+/** What a store keeps on disk and the event rows it holds; the database's shape is the one. */
+export type StoreStorage = DatabaseStorage;
+
+export type InspectionStore = Pick<
+  IWorkflowStore,
+  'listRunFilesRetention' | 'retireRunFiles' | 'getCodebase' | 'getWorkflowRun'
+>;
+
+export interface StoreInspection {
+  kind: OpenedStoreKind;
+  store: InspectionStore;
+  measure(): Promise<StoreStorage>;
+}
+
+/** The type's `retireRunFiles` exists because the retention pass's store has it. */
+const refuseRetire: IWorkflowStore['retireRunFiles'] = async () => {
+  throw new Error('This store was opened for inspection; it retires no run files');
+};
+
+export async function openStoreForInspection(): Promise<StoreInspection | { absent: string }> {
+  const kind = await loadOpenedStoreKind();
+  if (kind === 'files') return inspectFileStore();
+  const connection = await import('../../db/connection');
+  if ((await connection.openDatabaseReadOnly()) === 'absent')
+    return { absent: connection.getSqliteDbPath() };
+  const [
+    { listRunFilesRetention },
+    { getWorkflowRun },
+    { getCodebase },
+    { measureDatabaseStorage },
+  ] = await Promise.all([
+    import('../../db/workflow-run-writes'),
+    import('../../db/workflow-run-reads'),
+    import('../../db/codebases'),
+    import('../../db/database-storage'),
+  ]);
+  return {
+    kind,
+    store: { listRunFilesRetention, retireRunFiles: refuseRetire, getCodebase, getWorkflowRun },
+    measure: measureDatabaseStorage,
+  };
+}
+
+async function inspectFileStore(): Promise<StoreInspection | { absent: string }> {
+  const root = getFileStoreRoot();
+  const { readFileHostCodebases } = await import('../../workflows/file-host');
+  const getCodebase: IWorkflowStore['getCodebase'] = async id => {
+    const row = (await readFileHostCodebases(root)).find(codebase => codebase.id === id);
+    return row ? codebaseRowSchema.parse(row) : null;
+  };
+  const snapshot = await readFileStoreSnapshot(root, getCodebase);
+  if (snapshot === 'absent') return { absent: root };
+  return {
+    kind: 'files',
+    store: {
+      listRunFilesRetention: days => snapshot.listRunFilesRetention(days),
+      retireRunFiles: refuseRetire,
+      getCodebase,
+      getWorkflowRun: async id => snapshot.runs.get(id) ?? null,
+    },
+    measure: async () => {
+      const eventsByOwner = [...snapshot.runs.values()].map(run => ({
+        output_root: run.output_root ?? null,
+        codebase_id: run.codebase_id ?? null,
+        events: snapshot.events.get(run.id) ?? 0,
+      }));
+      return {
+        paths: [root],
+        bytes: await pathBytes(root),
+        events: eventsByOwner.reduce((sum, owner) => sum + owner.events, 0),
+        eventsByOwner,
+      };
+    },
+  };
+}

@@ -20,8 +20,7 @@ import {
   type RetentionKeptReason,
   type RetentionUnlocatedReason,
 } from '@archon/core/services/cleanup/run-retention';
-import { getArchonConfigPath } from '@archon/paths/archon-paths';
-import { getFileStoreRoot } from '../utils/workflow-host';
+import { getArchonConfigPath, getFileStoreRoot } from '@archon/paths/archon-paths';
 import { getLog } from './workflow-shared';
 
 /**
@@ -136,7 +135,7 @@ export async function workflowOrphanCleanupCommand(
 ): Promise<number> {
   const { orphans, linked, deferred } = await findOrphanRunFiles(host.deps.store);
   for (const { path, linksTo } of linked)
-    console.log(`Skipped ${path}: it is ${linksTo}, outside the project workspace.`);
+    console.log(`Skipped ${path}: it links to ${linksTo}, and Archon never follows or removes it.`);
   if (deferred.paths.length > 0 && deferred.readyAt)
     console.log(
       `Left ${String(deferred.paths.length)} path(s) of runs with no row for now: each changed in the last ${String(ORPHAN_MIN_AGE_MS / 3_600_000)} hours and may belong to a run being created. Run again after ${deferred.readyAt.toISOString()} to list them.`

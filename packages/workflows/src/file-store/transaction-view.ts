@@ -113,8 +113,6 @@ export type TransactionView = Omit<
   | 'withdrawItemAsk'
   | 'listOpenItemWaits'
   | 'withdrawItemWaits'
-  // The store measures its own files; a view holds runs and events, not bytes on disk.
-  | 'measureStorage'
 > & {
   /**
    * The run `resumeWorkflowRun(id, cursor)` would continue; throws what it would throw

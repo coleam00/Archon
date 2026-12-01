@@ -8,6 +8,7 @@ import { dirname } from 'path';
 import type { IDatabase, QueryResult, SqlDialect } from './types';
 import { createLogger } from '@archon/paths';
 import { APP_VERSION } from '../schema-version';
+import { DatabaseSchemaNotCurrentError } from './schema-not-current';
 import {
   isSqliteSchemaCurrent,
   recordSqliteSchemaFingerprint,
@@ -64,7 +65,25 @@ export class SqliteAdapter implements IDatabase {
     SqliteAdapter.prototype.createSchema,
   ]);
 
-  constructor(dbPath: string) {
+  /**
+   * With `readOnly`, the file must exist and be at this build's schema: nothing is created,
+   * migrated or written, and SQLite itself refuses a write on the connection. In WAL mode
+   * the reader takes no lock a writer waits on.
+   */
+  constructor(dbPath: string, { readOnly = false }: { readOnly?: boolean } = {}) {
+    if (readOnly) {
+      this.db = new Database(dbPath, { readonly: true });
+      this.db.run('PRAGMA busy_timeout = 5000');
+      try {
+        const digest = SqliteAdapter.schemaDigest;
+        if (!this.db.transaction(() => isSqliteSchemaCurrent(this.db, digest)).deferred())
+          throw new DatabaseSchemaNotCurrentError(dbPath);
+      } catch (error) {
+        this.db.close();
+        throw error;
+      }
+      return;
+    }
     // Ensure directory exists
     const dir = dirname(dbPath);
     if (!existsSync(dir)) {

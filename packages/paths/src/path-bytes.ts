@@ -37,11 +37,12 @@ function callLimit(limit: number): <T>(call: () => Promise<T>) => Promise<T> {
 /**
  * Bytes under `path`: every entry's own size, directories included, without following
  * symlinks (a link counts as the link itself). A missing path is 0, and so is an entry
- * removed while it is walked.
+ * removed while it is walked. Paths in `skip`, measured elsewhere, count as 0.
  */
-export async function pathBytes(path: string): Promise<number> {
+export async function pathBytes(path: string, skip?: ReadonlySet<string>): Promise<number> {
   const limited = callLimit(FS_CALLS);
   const measure = async (at: string): Promise<number> => {
+    if (skip?.has(at)) return 0;
     let info;
     try {
       info = await limited(() => lstat(at));

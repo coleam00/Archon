@@ -29,6 +29,7 @@ import {
   mkdirSync,
   renameSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from 'node:fs';
@@ -1886,24 +1887,58 @@ describe('pre-dispatch gates --json error envelope', () => {
     expect(status).toBe(0);
   });
 
-  it('runs home status outside a git repository, and refuses home without status', () => {
-    const report = spawnJsonError(['home', 'status', '--json', '--cwd', tmpdir()], {
-      DATABASE_URL: '',
-    });
-    expect(report.status).toBe(0);
-    expect(report.envelope()).toMatchObject({
-      home: jsonEnvelopeHome,
-      store: { kind: 'sqlite', events: 0 },
-      projects: [],
-      failed: [],
-    });
+  it('home status creates nothing in a home with no store, of either kind', async () => {
+    for (const config of ['', 'store: files\n']) {
+      const home = mkdtempSync(join(tmpdir(), 'archon-home-status-empty-'));
+      try {
+        if (config) writeFileSync(join(home, 'config.yaml'), config);
+        const before = readdirSync(home).sort();
+        const { status, envelope } = spawnJsonError(
+          ['home', 'status', '--json', '--cwd', tmpdir()],
+          {
+            ARCHON_HOME: home,
+            DATABASE_URL: '',
+          }
+        );
+        expect(status).toBe(1);
+        expect(envelope()).toMatchObject({ ok: false });
+        expect(readdirSync(home).sort()).toEqual(before);
+      } finally {
+        await removeTempTree(home);
+      }
+    }
+  });
+
+  it('home status reads a SQLite home while another connection holds a write transaction', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-home-status-busy-'));
+    try {
+      await new SqliteAdapter(join(home, 'archon.db')).close();
+      const writer = new Database(join(home, 'archon.db'));
+      writer.run('BEGIN IMMEDIATE');
+      try {
+        const { status, envelope } = spawnJsonError(
+          ['home', 'status', '--json', '--cwd', tmpdir()],
+          {
+            ARCHON_HOME: home,
+            DATABASE_URL: '',
+          }
+        );
+        expect(status).toBe(0);
+        expect(envelope()).toMatchObject({ store: { kind: 'sqlite', events: 0 }, failed: [] });
+      } finally {
+        writer.run('ROLLBACK');
+        writer.close();
+      }
+    } finally {
+      await removeTempTree(home);
+    }
+  });
+
+  it('home takes only the status subcommand', () => {
     for (const argv of [['home'], ['home', 'clean'], ['home', 'status', 'extra']]) {
       const refused = spawnJsonError([...argv, '--json', '--cwd', tmpdir()], { DATABASE_URL: '' });
       expect(refused.status).toBe(1);
-      expect(refused.envelope()).toEqual({
-        ok: false,
-        error: 'Usage: archon home status [--json]',
-      });
+      expect(refused.envelope()).toMatchObject({ ok: false });
     }
   });
 

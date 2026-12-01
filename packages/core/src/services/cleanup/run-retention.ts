@@ -16,6 +16,7 @@ import { loadRetentionDays } from '../../config/retention-config';
 import { getLog } from './log';
 import { getRunWorkflowSourceDirForRoot } from '@archon/paths/archon-paths';
 import {
+  checkRemovable,
   locateRunFiles,
   removeRunPaths,
   runPathsOutsideWorkspace,
@@ -38,7 +39,11 @@ export type RetentionUnlocatedReason = 'no_storage_root';
 
 export interface RetentionReport {
   days: number;
-  /** False for a dry run: the bytes are what the pass would free, and nothing was removed. */
+  /**
+   * False for a dry run: the bytes are what the pass would free, and nothing was removed. A
+   * dry run checks each path can be removed, so a path removal would refuse is in `failed`
+   * and its bytes are not counted.
+   */
   applied: boolean;
   /**
    * Per project storage root, the runs whose files were (or would be) all removed, and the
@@ -46,7 +51,17 @@ export interface RetentionReport {
    * `bytes` by the kind of run file; the shared source store entries a pass frees are
    * `source`.
    */
-  projects: { root: string; runs: number; bytes: number; byKind: Record<RunFileKind, number> }[];
+  projects: {
+    root: string;
+    runs: number;
+    bytes: number;
+    byKind: Record<RunFileKind, number>;
+    /**
+     * In a dry run, the shared source store entries the sweep of this project would free.
+     * An applied pass lists none: its sweep renames each entry aside before removing it.
+     */
+    sourceEntries: string[];
+  }[];
   /** Runs past the window whose files stay, with why. */
   kept: { runId: string; reason: RetentionKeptReason; detail?: string }[];
   /**
@@ -63,8 +78,6 @@ type RetentionStore = Pick<
   IWorkflowStore,
   'listRunFilesRetention' | 'retireRunFiles' | 'getCodebase'
 >;
-
-const measureOnly: RemovePath = async () => undefined;
 
 /**
  * Where an eligible run's files are, when all of them can be removed. Whether the run is
@@ -207,12 +220,13 @@ async function removeFiles(
       runs: 0,
       bytes: 0,
       byKind: { artifacts: 0, logs: 0, source: 0 },
+      sourceEntries: [],
     };
     projects.set(root, project);
     let runBytes = 0;
     let runFailed = false;
     for (const { kind, path } of paths) {
-      const files = await removeRunPaths([path], report.applied ? remove : measureOnly);
+      const files = await removeRunPaths([path], report.applied ? remove : checkRemovable);
       report.failed.push(...files.failed.map(failure => ({ runId: run.id, ...failure })));
       project.byKind[kind] += files.removedBytes;
       runBytes += files.removedBytes;
@@ -226,8 +240,9 @@ async function removeFiles(
   }
   for (const [root, project] of projects) {
     const freed = await storeBytes(root, removable, report, remove);
-    project.bytes += freed;
-    project.byKind.source += freed;
+    project.bytes += freed.bytes;
+    project.byKind.source += freed.bytes;
+    project.sourceEntries = freed.entries;
   }
   return [...projects].map(([root, project]) => ({ root, ...project }));
 }
@@ -236,39 +251,55 @@ async function removeFiles(
  * A run's frozen source path links into its project's shared source store, so removing it
  * frees the store entry only when no other run links to that entry. Applied, the project's
  * store is swept once. A dry run must not sweep, because withdrawal moves entries even with
- * a no-op remove; it measures what the sweep would free instead.
+ * a no-op remove; it measures what the sweep would free instead, counting only the entries
+ * removal would not refuse. Returns the bytes and the entries freed.
  */
 async function storeBytes(
   root: string,
   removable: readonly Removable[],
   report: RetentionReport,
   remove: RemovePath | undefined
-): Promise<number> {
+): Promise<{ bytes: number; entries: string[] }> {
+  const freed = { bytes: 0, entries: [] as string[] };
   if (report.applied) {
     const swept = await sweepSourceStores([root], remove);
     report.failed.push(...swept.failed);
-    return swept.removedBytes;
+    freed.bytes = swept.removedBytes;
+    return freed;
   }
   const leaving = new Set(
     removable
       .filter(item => item.root === root)
       .map(item => getRunWorkflowSourceDirForRoot(root, item.run.id))
   );
+  let found;
   try {
-    const freed = await sourceEntriesFreedBy(root, leaving);
-    if (freed === 'missing') return 0;
-    if ('linksTo' in freed) {
-      report.failed.push({
-        path: root,
-        error: `source store not swept: it is ${freed.linksTo}, outside the project workspace`,
-      });
-      return 0;
-    }
-    return freed.entries.reduce((sum, entry) => sum + entry.bytes, 0);
+    found = await sourceEntriesFreedBy(root, leaving);
   } catch (error) {
     report.failed.push({ path: root, error: `source store not measured: ${describeError(error)}` });
-    return 0;
+    return freed;
   }
+  if (found === 'missing') return freed;
+  if ('linksTo' in found) {
+    report.failed.push({
+      path: root,
+      error: `source store not swept: it is ${found.linksTo}, outside the project workspace`,
+    });
+    return freed;
+  }
+  for (const { path, bytes } of found.entries) {
+    try {
+      await checkRemovable(path);
+    } catch (error) {
+      // An entry gone since the listing frees nothing and fails nothing.
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+        report.failed.push({ path, error: describeError(error) });
+      continue;
+    }
+    freed.bytes += bytes;
+    freed.entries.push(path);
+  }
+  return freed;
 }
 
 /**

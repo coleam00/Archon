@@ -14,7 +14,8 @@
  * store's lock (see `withdrawUnreferencedEntries`) and removed.
  */
 import type { Dirent } from 'node:fs';
-import { lstat, readdir, realpath, rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, lstat, readdir, readlink, realpath, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import {
   RUN_ID_PATTERN,
@@ -42,6 +43,22 @@ export type { RunFilesReport };
 export type RemovePath = (path: string) => Promise<void>;
 
 const removeTree: RemovePath = path => rm(path, { recursive: true, force: true });
+
+/**
+ * A dry run's stand-in for removal: removes nothing, and throws where removing `path` would
+ * be refused, so a dry run counts only what a pass can free. Unlinking an entry needs write
+ * and search on its directory, and emptying a directory needs to read, write and search it.
+ */
+export const checkRemovable: RemovePath = async path => {
+  const { R_OK, W_OK, X_OK } = constants;
+  await access(dirname(path), W_OK | X_OK);
+  const check = async (dir: string): Promise<void> => {
+    await access(dir, R_OK | W_OK | X_OK);
+    for (const entry of await readdir(dir, { withFileTypes: true }))
+      if (entry.isDirectory()) await check(join(dir, entry.name));
+  };
+  if ((await lstat(path)).isDirectory()) await check(path);
+};
 
 /** Which of a run's paths a path is: its artifacts, its log, or its frozen workflow source. */
 export type RunFileKind = 'artifacts' | 'logs' | 'source';
@@ -160,15 +177,26 @@ export async function locateRunFiles(
 ): Promise<RunFilesLocation> {
   // The id becomes a path segment, so only a run id's shape may build one.
   if (!RUN_ID_PATTERN.test(run.id)) return { kind: 'unlocated' };
-  let root = resolveRunStorageRoot(run, null);
-  if (!root && run.codebase_id) {
-    try {
-      root = resolveRunStorageRoot(run, await store.getCodebase(run.codebase_id));
-    } catch (error) {
-      return { kind: 'failed', error: `project lookup failed: ${describe(error)}` };
-    }
-  }
+  const root = await runStorageRoot(run, store);
+  if (root !== null && typeof root === 'object') return root;
   return root ? { kind: 'located', root, paths: runPaths(root, run.id) } : { kind: 'unlocated' };
+}
+
+/**
+ * The project storage root a run's files are under: its trusted recorded root, or its
+ * project's. Null when there is neither.
+ */
+export async function runStorageRoot(
+  run: Pick<DeletedWorkflowRun, 'output_root' | 'codebase_id'>,
+  store: Pick<IWorkflowStore, 'getCodebase'>
+): Promise<string | null | { kind: 'failed'; error: string }> {
+  const root = resolveRunStorageRoot(run, null);
+  if (root || !run.codebase_id) return root;
+  try {
+    return resolveRunStorageRoot(run, await store.getCodebase(run.codebase_id));
+  } catch (error) {
+    return { kind: 'failed', error: `project lookup failed: ${describe(error)}` };
+  }
 }
 
 /**
@@ -243,7 +271,10 @@ export type DeferredRunFile = Omit<OrphanRunFile, 'kind'>;
 
 export interface OrphanRunFiles {
   orphans: OrphanRunFile[];
-  /** Run directories left unscanned because they link outside the workspace. */
+  /**
+   * Paths that link elsewhere, never followed or removed: project roots and run
+   * directories left unscanned, and run-id entries with no row that are links themselves.
+   */
   linked: { path: string; linksTo: string }[];
   /**
    * Paths with no row that changed within {@link ORPHAN_MIN_AGE_MS}, left for now, and when
@@ -283,19 +314,27 @@ async function children(path: string): Promise<Dirent[]> {
  * source store entries that no run's link would name once those paths are removed.
  * Projects sit two levels under the workspaces root (`owner/repo`, `_folder/<slug>`,
  * `@cwd/<name>`); symlinked entries are never followed (a run's source link is listed, and
- * removing it unlinks it), and a run directory that links outside the workspace is
+ * removing it unlinks it), and a project root or run directory that links elsewhere is
  * reported in `linked`, not scanned. A run path that changed within
- * {@link ORPHAN_MIN_AGE_MS} is counted in `deferred`, not listed.
+ * {@link ORPHAN_MIN_AGE_MS} is counted in `deferred`, not listed. `projects` scans only
+ * those roots, so a caller can keep the projects whose scan succeeded.
  */
 export async function findOrphanRunFiles(
   store: Pick<IWorkflowStore, 'getWorkflowRun'>,
-  now: number = Date.now()
+  now: number = Date.now(),
+  projects?: readonly string[]
 ): Promise<OrphanRunFiles> {
   const result: OrphanRunFiles = {
     orphans: [],
     linked: [],
     deferred: { paths: [], readyAt: null },
   };
+  let roots = projects;
+  if (roots === undefined) {
+    const workspace = await workspaceProjects();
+    result.linked.push(...workspace.linked);
+    roots = workspace.roots;
+  }
   const known = new Map<string, boolean>();
   const hasRow = async (id: string): Promise<boolean> => {
     let value = known.get(id);
@@ -305,7 +344,7 @@ export async function findOrphanRunFiles(
     }
     return value;
   };
-  for (const project of await projectRoots()) {
+  for (const project of roots) {
     for (const directory of runDirectories(project)) {
       const where = await containment(directory.parent);
       if (where === 'missing') continue;
@@ -320,15 +359,35 @@ export async function findOrphanRunFiles(
 /** The run id a run directory's entry is named for, or null when it is not a run's. */
 type RunIdOf = (name: string) => string | null;
 
-/** Every project root, two levels under the workspaces root. */
-export async function projectRoots(): Promise<string[]> {
+/**
+ * Every project root, two levels under the workspaces root, and the project roots there
+ * that are links: they are not followed, so their files are not Archon's to scan.
+ */
+export async function workspaceProjects(): Promise<{
+  roots: string[];
+  linked: { path: string; linksTo: string }[];
+}> {
   const workspaces = getArchonWorkspacesPath();
-  const found: string[] = [];
+  const found = { roots: [] as string[], linked: [] as { path: string; linksTo: string }[] };
   for (const owner of await directories(workspaces)) {
-    for (const project of await directories(join(workspaces, owner.name)))
-      found.push(join(workspaces, owner.name, project.name));
+    for (const project of await children(join(workspaces, owner.name))) {
+      const path = join(workspaces, owner.name, project.name);
+      if (project.isDirectory()) found.roots.push(path);
+      else if (project.isSymbolicLink())
+        found.linked.push({ path, linksTo: await linkTarget(path) });
+    }
   }
   return found;
+}
+
+/** Where a link leads: its resolved path, or what it names when that does not exist. */
+async function linkTarget(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (isNotFound(error)) return readlink(path);
+    throw error;
+  }
 }
 
 /** One of a project's run directories, holding one kind of run file. */
@@ -367,9 +426,15 @@ async function scanRunDirectory(
   result: OrphanRunFiles
 ): Promise<void> {
   for (const entry of await children(parent)) {
-    const id = entry.isSymbolicLink() && !links ? null : idOf(entry.name);
+    const id = idOf(entry.name);
     if (id === null || !RUN_ID_PATTERN.test(id) || (await hasRow(id))) continue;
     const path = join(parent, entry.name);
+    // The engine writes links only into the source runs directory; any other link is not
+    // its own, so it is shown and never removed.
+    if (entry.isSymbolicLink() && !links) {
+      result.linked.push({ path, linksTo: await linkTarget(path) });
+      continue;
+    }
     const changed = (await lstat(path)).mtimeMs;
     const found = { path, project, file: kind, bytes: await pathBytes(path) };
     if (now - changed >= ORPHAN_MIN_AGE_MS) {

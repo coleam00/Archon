@@ -411,11 +411,6 @@ export interface IWorkflowStore
     runIds: readonly string[],
     olderThanDays: number
   ): Promise<{ runs: DeletedWorkflowRun[] }>;
-  /**
-   * The bytes this store holds on disk and the event rows it holds. Reads only; never
-   * locks against writers.
-   */
-  measureStorage(): Promise<{ bytes: number; events: number }>;
   /** Event reads use explicit UTC offsets; batched reads preserve durable append order. */
   listWorkflowEvents(
     runId: string,

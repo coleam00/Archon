@@ -1,19 +1,22 @@
 /**
- * `archon home status` renders the core home report: one row per category with its parts,
- * the kept runs by reason, and what the next pass and the orphan listing would free.
+ * `archon home status` renders the core home report: each category's parts per project and
+ * summed, the paths it does not follow, and an exit code that says whether it is complete.
  */
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   getArchonConfigPath,
   getArchonWorkspacesPath,
+  getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { ORPHAN_MIN_AGE_MS } from '@archon/core/services/cleanup/run-files';
+import type { StoreInspection } from '@archon/core/services/cleanup/store-inspection';
 import { homeStatusCommand } from './home-status';
+import { formatBytes } from './workflow-cleanup';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
@@ -51,72 +54,91 @@ afterEach(() => {
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
 
-function hostOf(rows: readonly string[]) {
+/** Run 1 ended past the window; runs 1 to 3 have rows. */
+function inspection(): StoreInspection {
   return {
-    deps: {
-      store: {
-        listRunFilesRetention: async () => ({
-          eligible: [{ id: id(1), output_root: root, codebase_id: null }],
-          kept: [
-            {
-              run: { id: id(2), output_root: root, codebase_id: null },
-              reason: 'not_ended' as const,
-            },
-            {
-              run: { id: id(3), output_root: root, codebase_id: null },
-              reason: 'not_ended' as const,
-            },
-          ],
-        }),
-        retireRunFiles: async () => {
-          throw new Error('a report never retires');
-        },
-        getCodebase: async () => null,
-        getWorkflowRun: async (runId: string) => (rows.includes(runId) ? ({} as never) : null),
-        measureStorage: async () => ({ bytes: 2048, events: 12345 }),
+    kind: 'sqlite',
+    store: {
+      listRunFilesRetention: async () => ({
+        eligible: [{ id: id(1), output_root: root, codebase_id: null }],
+        kept: [],
+      }),
+      retireRunFiles: async () => {
+        throw new Error('a report never retires');
       },
+      getCodebase: async () => null,
+      getWorkflowRun: async runId =>
+        [id(1), id(2), id(3)].includes(runId) ? ({ id: runId } as never) : null,
     },
+    measure: async () => ({
+      paths: [],
+      bytes: 2048,
+      events: 12,
+      eventsByOwner: [{ output_root: root, codebase_id: null, events: 12 }],
+    }),
   };
 }
 
-test('prints each category with its parts, kept runs by reason, and what the next pass frees', async () => {
+/** The table row of `category` printed under the line for `heading`. */
+function row(heading: string, category: string): string[] {
+  const start = out.findIndex(line => line.startsWith(heading));
+  const line = out.slice(start).find(entry => entry.trim().startsWith(`${category} `)) ?? '';
+  return line.trim().split(/\s{2,}/);
+}
+
+test('prints each category with its parts, the paths it does not follow, and what the next pass frees', async () => {
   await mkdir(join(root, 'logs'), { recursive: true });
   await writeFile(getRunLogPathForRoot(root, id(1)), 'x'.repeat(1000));
   const orphan = getRunLogPathForRoot(root, id(9));
   await writeFile(orphan, 'y'.repeat(500));
   const old = new Date(Date.now() - 2 * ORPHAN_MIN_AGE_MS);
   await utimes(orphan, old, old);
+  await mkdir(join(root, 'worktrees', 'task'), { recursive: true });
+  await writeFile(join(root, 'worktrees', 'task', 'file.ts'), 'z'.repeat(700));
+  const elsewhere = roots(await mkdtemp(join(tmpdir(), 'home-status-elsewhere-')));
+  await mkdir(dirname(getRunArtifactsDirForRoot(root, id(1))), { recursive: true });
+  await symlink(elsewhere, join(root, 'artifacts', 'runs', id(8)));
 
-  expect(await homeStatusCommand(hostOf([id(1), id(2), id(3)]), { json: false })).toBe(0);
-  const text = out.join('\n');
-  expect(text).toContain('SQLite database 2.0 KB, 12,345 event rows');
-  expect(text).toContain('runs that ended more than 14 days ago');
-  expect(text).toContain('owner/repo:');
-  expect(text).toMatch(/kind\s+total\s+held\s+eligible\s+orphan\s+recent/);
-  expect(text).toMatch(/logs\s+\S+ \S+\s+\S+ \S+\s+1000 B\s+500 B\s+0 B/);
-  expect(text).toContain('Kept 2 run(s) past the window: it has not ended.');
-  expect(text).toContain('Next retention pass would free 1000 B');
-  expect(text).toContain('Orphans: 500 B (`archon workflow cleanup --orphans` lists them).');
+  // A second project, so the summed table is printed.
+  const other = join(getArchonWorkspacesPath(), 'owner', 'other');
+  await mkdir(join(other, 'worktrees', 'w'), { recursive: true });
+  await writeFile(join(other, 'worktrees', 'w', 'file.ts'), 'w'.repeat(300));
+
+  expect(await homeStatusCommand(inspection(), { json: false })).toBe(0);
   expect(err).toEqual([]);
+  expect(row('All projects', 'logs').slice(3, 6)).toEqual(row('owner/repo', 'logs').slice(3, 6));
+  expect(row('All projects', 'worktrees')[1]).not.toBe(row('owner/repo', 'worktrees')[1]);
+  // kind, total, held, eligible, orphan, recent
+  expect(row('owner/repo', 'logs').slice(3, 6)).toEqual([
+    formatBytes(1000),
+    formatBytes(500),
+    formatBytes(0),
+  ]);
+  const worktrees = row('owner/repo', 'worktrees');
+  expect(worktrees[0]).toBe('worktrees');
+  expect(worktrees[1]).toBe(worktrees[2]);
+  expect(worktrees.slice(3, 6)).toEqual([formatBytes(0), formatBytes(0), formatBytes(0)]);
+  expect(row('owner/repo', 'source')[0]).toBe('source');
+  const text = out.join('\n');
+  expect(text).toContain(join(root, 'artifacts', 'runs', id(8)));
+  expect(text).toContain(formatBytes(2048));
 });
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-  'a path that cannot be measured is printed and exits 1; the rest of the report stands',
+  'a path that cannot be read is named with its error and exits 1; the rest of the report stands',
   async () => {
+    await mkdir(join(root, 'logs'), { recursive: true });
+    await writeFile(getRunLogPathForRoot(root, id(1)), 'x'.repeat(1000));
     const locked = join(root, 'worktrees', 'locked');
     await mkdir(join(locked, 'inner'), { recursive: true });
     await chmod(locked, 0o000);
     try {
-      expect(await homeStatusCommand(hostOf([id(1)]), { json: false })).toBe(1);
+      expect(await homeStatusCommand(inspection(), { json: false })).toBe(1);
     } finally {
       await chmod(locked, 0o755);
     }
-    expect(out.join('\n')).toContain('owner/repo:');
-    // The project's worktrees and the home's total both walk the locked directory.
-    expect(err).toEqual([
-      'Could not check or measure 2 path(s):',
-      expect.stringContaining(`${join(root, 'worktrees')}: not measured: EACCES`),
-      expect.stringContaining(`${process.env.ARCHON_HOME ?? ''}: not measured: EACCES`),
-    ]);
+    expect(row('owner/repo', 'logs').slice(1, 4)).toContain(formatBytes(1000));
+    expect(err.join('\n')).toContain(join(root, 'worktrees'));
+    expect(err.join('\n')).toContain('EACCES');
   }
 );

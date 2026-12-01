@@ -441,11 +441,6 @@ export function createInMemoryWorkflowStore(
     deleteOldWorkflowRuns: days => write(view => view.deleteOldWorkflowRuns(days)),
     listRunFilesRetention: days => write(view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) => write(view => view.retireRunFiles(ids, days)),
-    // Nothing is on disk; its records' serialized size stands in for the bytes.
-    measureStorage: async () => ({
-      bytes: Buffer.byteLength(JSON.stringify({ runs: [...runs.values()], events })),
-      events: events.length,
-    }),
     listWorkflowNodeSessions: async scope =>
       structuredClone(
         [...sessions.values()].filter(

@@ -2,35 +2,39 @@
  * What the Archon home holds, per project and kind of file, and how much of it the next
  * retention pass would free.
  *
- * Read-only: this module removes, moves and records nothing. It composes the cleanup
- * service's own reads, so the report cannot disagree with them:
+ * Read-only: this module removes, moves and records nothing, and it reads the store opened
+ * for inspection (`openStoreForInspection`). It composes the cleanup service's own reads,
+ * so the report cannot disagree with them:
  * - what the next pass frees is `runRetentionPass`'s dry run, never applied;
  * - files no recorded run owns are `findOrphanRunFiles`'s;
- * - every size is `pathBytes`, the walk removal measures with;
- * - a directory that links outside the workspaces root is `containment`'s answer, listed
- *   and never measured.
+ * - every size is `pathBytes`, the walk removal measures with, and each path is walked once;
+ * - a path that links elsewhere is `containment`'s or the orphan scan's answer, listed and
+ *   never measured;
+ * - which project a run's event rows belong to is `runStorageRoot`, the rule its files use.
  */
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   getArchonHome,
+  getArchonWorkspacesPath,
   getArchonWorktreesPath,
   getStoragePathsForRoot,
   isPathInside,
   projectKeyForStorageRoot,
 } from '@archon/paths/archon-paths';
 import { pathBytes } from '@archon/paths/path-bytes';
-import type { IWorkflowStore } from '@archon/workflows/store';
 import { loadRetentionDays } from '../../config/retention-config';
-import { loadOpenedStoreKind, type OpenedStoreKind } from '../../config/store-selection';
+import type { OpenedStoreKind } from '../../config/store-selection';
 import {
   containment,
   findOrphanRunFiles,
-  projectRoots,
-  sourceEntriesFreedBy,
+  runStorageRoot,
+  workspaceProjects,
+  type OrphanRunFiles,
   type RunFileKind,
 } from './run-files';
 import { runRetentionPass, type RetentionReport } from './run-retention';
+import type { StoreInspection } from './store-inspection';
 
 /** The kinds of file a project holds: the three kinds of run file, worktrees, and the rest. */
 export type HomeCategory = RunFileKind | 'worktrees' | 'other';
@@ -49,7 +53,7 @@ export const HOME_CATEGORIES: readonly HomeCategory[] = [
  */
 export interface CategoryBytes {
   total: number;
-  /** What the next retention pass would free. */
+  /** What the next retention pass would free: what its dry run found it can remove. */
   eligible: number;
   /** Files of no recorded run, which `archon workflow cleanup --orphans` lists. */
   orphan: number;
@@ -57,6 +61,14 @@ export interface CategoryBytes {
   recent: number;
   /** Everything else: files of kept runs, worktrees, and what no pass removes. */
   held: number;
+  /** False when a path in it could not be read; its path and error are in `failed`. */
+  complete: boolean;
+}
+
+/** A path that links elsewhere: listed, never followed, measured or removed. */
+export interface LinkedPath {
+  path: string;
+  linksTo: string;
 }
 
 export interface HomeProject {
@@ -67,50 +79,62 @@ export interface HomeProject {
   categories: Record<HomeCategory, CategoryBytes>;
   /** Runs the next pass would clear whole. */
   eligibleRuns: number;
-  /** Directories that link outside the workspaces root: listed, never measured. */
-  outside: { path: string; linksTo: string }[];
+  /** Event rows of the runs whose files are under this project; retention keeps them all. */
+  events: number;
+  outside: LinkedPath[];
 }
 
 export interface HomeReport {
   home: string;
+  /** The home's size: its projects, legacy worktrees, store (when it is in the home) and `other`. */
   total: number;
   /** The retention window, or false when retention is off. */
   days: number | false;
-  store: { kind: OpenedStoreKind; bytes: number; events: number };
+  /**
+   * The store. Its bytes are shared by every project and cannot be split between them;
+   * retention keeps every row and event, so all of it is held.
+   */
+  store: {
+    kind: OpenedStoreKind;
+    bytes: number;
+    events: number;
+    /** False for PostgreSQL: its bytes are not part of the home's. */
+    inHome: boolean;
+    /** Event rows of runs no project storage root can be found for, or with no run row. */
+    unattributedEvents: number;
+  };
   /** Legacy worktrees under `<home>/worktrees`, outside any project. */
   globalWorktrees: number;
   /** What the home holds besides its projects, its store and its legacy worktrees. */
   other: number;
   projects: HomeProject[];
+  /** Project roots that are links: never followed or measured. */
+  outside: LinkedPath[];
   /** Each category summed over the projects. */
   totals: Record<HomeCategory, CategoryBytes>;
   kept: RetentionReport['kept'];
   unlocated: RetentionReport['unlocated'];
-  /** Paths the pass could not check or measure, and paths this report could not measure. */
+  /** Paths the pass could not check or remove, and paths this report could not read. */
   failed: RetentionReport['failed'];
-  /**
-   * True when a part measured larger than the whole it belongs to, because files were
-   * written between the two reads. The remainder it made negative was set to 0.
-   */
-  measuredWhileChanging: boolean;
-}
-
-type HomeReportStore = Pick<
-  IWorkflowStore,
-  'listRunFilesRetention' | 'retireRunFiles' | 'getCodebase' | 'getWorkflowRun' | 'measureStorage'
->;
-
-function emptyBytes(): CategoryBytes {
-  return { total: 0, eligible: 0, orphan: 0, recent: 0, held: 0 };
+  /** False when anything is in `failed`: some figures are smaller than what is on disk. */
+  complete: boolean;
 }
 
 function emptyCategories(): Record<HomeCategory, CategoryBytes> {
+  const empty = (): CategoryBytes => ({
+    total: 0,
+    eligible: 0,
+    orphan: 0,
+    recent: 0,
+    held: 0,
+    complete: true,
+  });
   return {
-    source: emptyBytes(),
-    artifacts: emptyBytes(),
-    logs: emptyBytes(),
-    worktrees: emptyBytes(),
-    other: emptyBytes(),
+    source: empty(),
+    artifacts: empty(),
+    logs: empty(),
+    worktrees: empty(),
+    other: empty(),
   };
 }
 
@@ -122,150 +146,184 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * Measure the home. `store` is read: `retireRunFiles` is in its type only because the
- * retention pass's is, and a dry run never calls it.
- */
+/** Measure the home. Reads only, through a store opened for inspection. */
 export async function readHomeReport(
-  store: HomeReportStore,
+  inspection: StoreInspection,
   now: number = Date.now()
 ): Promise<HomeReport> {
+  const { store } = inspection;
   const days = await loadRetentionDays();
   const retention =
     days === false ? undefined : await runRetentionPass(store, { days, apply: false });
-  const orphans = await findOrphanRunFiles(store, now);
   const failed: RetentionReport['failed'] = [...(retention?.failed ?? [])];
-  let changing = false;
-  /** `whole` less `parts`, or 0 and flagged when the parts were measured larger. */
-  const remainder = (whole: number, parts: number): number => {
-    if (parts <= whole) return whole - parts;
-    changing = true;
-    return 0;
-  };
-  /** The root's own size and its entries' names; nothing when it is gone. */
-  const topLevel = async (root: string): Promise<{ size: number; names: string[] } | 'failed'> => {
+  /** Bytes under `path`, or undefined with the failure recorded. */
+  const measure = async (path: string, skip?: ReadonlySet<string>): Promise<number | undefined> => {
     try {
-      return { size: (await lstat(root)).size, names: await readdir(root) };
-    } catch (error) {
-      if (isNotFound(error)) return { size: 0, names: [] };
-      failed.push({ path: root, error: `not measured: ${describeError(error)}` });
-      return 'failed';
-    }
-  };
-  const measure = async (path: string): Promise<number> => {
-    try {
-      return await pathBytes(path);
+      return await pathBytes(path, skip);
     } catch (error) {
       failed.push({ path, error: `not measured: ${describeError(error)}` });
-      return 0;
+      return undefined;
     }
   };
 
-  // Every project the home has, the pass reached or the orphan scan found.
-  const roots = new Set(await projectRoots());
+  const storage = await inspection.measure();
+  const workspace = await workspaceProjects();
+  const eventsByRoot = new Map<string, number>();
+  let unattributedEvents = 0;
+  for (const owner of storage.eventsByOwner) {
+    const root = await runStorageRoot(owner, store);
+    if (typeof root === 'string' && isPathInside(getArchonWorkspacesPath(), root))
+      eventsByRoot.set(root, (eventsByRoot.get(root) ?? 0) + owner.events);
+    else unattributedEvents += owner.events;
+    if (root !== null && typeof root === 'object')
+      failed.push({ path: `codebase ${owner.codebase_id ?? ''}`, error: root.error });
+  }
+
+  // Every project the home has, the pass reached, or event rows name.
+  const roots = new Set([...workspace.roots, ...eventsByRoot.keys()]);
   for (const { root } of retention?.projects ?? []) roots.add(root);
-  for (const { project } of [...orphans.orphans, ...orphans.deferred.paths]) roots.add(project);
 
   const projects: HomeProject[] = [];
   for (const root of [...roots].sort()) {
-    const eligible = retention?.projects.find(project => project.root === root);
-    // A store entry no link names today is listed as an orphan, and the pass's sweep of a
-    // project it reached frees it too: count it once, as eligible, where the pass frees it.
-    let freedBySweep = new Set<string>();
-    if (eligible) {
-      try {
-        const freed = await sourceEntriesFreedBy(root, new Set());
-        if (typeof freed === 'object' && 'entries' in freed)
-          freedBySweep = new Set(freed.entries.map(entry => entry.path));
-      } catch (error) {
-        failed.push({ path: root, error: `source store not measured: ${describeError(error)}` });
-      }
+    const project = await measureProject(root, measure, failed);
+    if (project === undefined) continue;
+    const { categories } = project;
+    let orphans: OrphanRunFiles | undefined;
+    try {
+      orphans = await findOrphanRunFiles(store, now, [root]);
+    } catch (error) {
+      failed.push({
+        path: root,
+        error: `files of no recorded run not scanned: ${describeError(error)}`,
+      });
+      for (const kind of ['artifacts', 'logs', 'source'] as const)
+        categories[kind].complete = false;
     }
-    const categories = emptyCategories();
-    const outside = orphans.linked.filter(({ path }) => isPathInside(root, path));
-    const storage = getStoragePathsForRoot(root);
-    const dirs = new Map<string, Exclude<HomeCategory, 'other'>>([
-      [storage.workflowSourceRoot, 'source'],
-      [storage.artifactsRoot, 'artifacts'],
-      [storage.logsDir, 'logs'],
-      [storage.worktreesDir, 'worktrees'],
-    ]);
-    // Each top-level entry is walked once: a category's directory is its total, and every
-    // other entry, with the root's own, is `other`, so the categories add up to the project.
-    const top = await topLevel(root);
-    if (top === 'failed') continue;
-    categories.other.total = top.size;
-    for (const name of top.names) {
-      const path = join(root, name);
-      const category = dirs.get(path);
-      if (category === undefined) {
-        categories.other.total += await measure(path);
-        continue;
-      }
-      let where;
-      try {
-        where = await containment(path);
-      } catch (error) {
-        failed.push({ path, error: `not checked: ${describeError(error)}` });
-        continue;
-      }
-      if (where === 'missing') continue;
-      if (where !== 'contained') {
-        if (!outside.some(entry => entry.path === path))
-          outside.push({ path, linksTo: where.linksTo });
-        continue;
-      }
-      categories[category].total = await measure(path);
-    }
-    const total = Object.values(categories).reduce((sum, bytes) => sum + bytes.total, 0);
-
+    const eligible = retention?.projects.find(entry => entry.root === root);
     for (const kind of ['artifacts', 'logs', 'source'] as const)
       categories[kind].eligible = eligible?.byKind[kind] ?? 0;
-    for (const orphan of orphans.orphans)
-      if (orphan.project === root && !freedBySweep.has(orphan.path))
-        categories[orphan.file].orphan += orphan.bytes;
-    for (const recent of orphans.deferred.paths)
-      if (recent.project === root) categories[recent.file].recent += recent.bytes;
+    // The pass's sweep frees a store entry no link names today; the orphan scan lists it
+    // too. It is counted once, as eligible, where the pass frees it.
+    const swept = new Set(eligible?.sourceEntries ?? []);
+    for (const orphan of orphans?.orphans ?? [])
+      if (!swept.has(orphan.path)) categories[orphan.file].orphan += orphan.bytes;
+    for (const recent of orphans?.deferred.paths ?? [])
+      categories[recent.file].recent += recent.bytes;
+    for (const linked of orphans?.linked ?? [])
+      if (!project.outside.some(entry => entry.path === linked.path)) project.outside.push(linked);
+    // Files written between two reads can make the parts exceed the whole.
     for (const bytes of Object.values(categories))
-      bytes.held = remainder(bytes.total, bytes.eligible + bytes.orphan + bytes.recent);
-
+      bytes.held = Math.max(0, bytes.total - bytes.eligible - bytes.orphan - bytes.recent);
     projects.push({
       root,
       key: projectKeyForStorageRoot(root),
-      total,
+      total: project.total,
       categories,
       eligibleRuns: eligible?.runs ?? 0,
-      outside,
+      events: eventsByRoot.get(root) ?? 0,
+      outside: project.outside,
     });
   }
 
   const totals = emptyCategories();
   for (const project of projects)
-    for (const category of HOME_CATEGORIES)
-      for (const part of ['total', 'eligible', 'orphan', 'recent', 'held'] as const)
-        totals[category][part] += project.categories[category][part];
+    for (const category of HOME_CATEGORIES) {
+      const sum = totals[category];
+      const part = project.categories[category];
+      sum.total += part.total;
+      sum.eligible += part.eligible;
+      sum.orphan += part.orphan;
+      sum.recent += part.recent;
+      sum.held += part.held;
+      sum.complete &&= part.complete;
+    }
 
-  const kind = await loadOpenedStoreKind();
-  const measured = await store.measureStorage();
-  const globalWorktrees = await measure(getArchonWorktreesPath());
+  // Each path is walked once: the home's own walk skips what was measured on its own.
   const home = getArchonHome();
-  const homeTotal = await measure(home);
-  // A SQLite database and the file store live in this home; a PostgreSQL database does not.
-  const storeInHome = kind === 'postgresql' ? 0 : measured.bytes;
+  const globalWorktreesPath = getArchonWorktreesPath();
+  const storeInHome = storage.paths.filter(path => isPathInside(home, path));
+  const globalWorktrees = (await measure(globalWorktreesPath)) ?? 0;
+  const other =
+    (await measure(home, new Set([...roots, globalWorktreesPath, ...storeInHome]))) ?? 0;
+  const inHome = storeInHome.length > 0;
   const projectBytes = projects.reduce((sum, project) => sum + project.total, 0);
 
   return {
     home,
-    total: homeTotal,
+    total: other + projectBytes + globalWorktrees + (inHome ? storage.bytes : 0),
     days,
-    store: { kind, ...measured },
+    store: {
+      kind: inspection.kind,
+      bytes: storage.bytes,
+      events: storage.events,
+      inHome,
+      unattributedEvents,
+    },
     globalWorktrees,
-    other: remainder(homeTotal, projectBytes + globalWorktrees + storeInHome),
+    other,
     projects,
+    outside: workspace.linked,
     totals,
     kept: retention?.kept ?? [],
     unlocated: retention?.unlocated ?? [],
     failed,
-    measuredWhileChanging: changing,
+    complete: failed.length === 0,
   };
+}
+
+/**
+ * A project's categories, each top-level entry walked once: a category's directory is its
+ * total, and every other entry, with the root's own, is `other`, so the categories add up
+ * to the project. A category directory that links elsewhere is listed, and counts as
+ * the link itself.
+ */
+async function measureProject(
+  root: string,
+  measure: (path: string) => Promise<number | undefined>,
+  failed: RetentionReport['failed']
+): Promise<
+  | { total: number; categories: Record<HomeCategory, CategoryBytes>; outside: LinkedPath[] }
+  | undefined
+> {
+  const categories = emptyCategories();
+  const outside: LinkedPath[] = [];
+  let names: string[];
+  try {
+    categories.other.total = (await lstat(root)).size;
+    names = await readdir(root);
+  } catch (error) {
+    // A root the pass or event rows name may have no directory: nothing is on disk for it.
+    if (isNotFound(error)) return { total: 0, categories, outside };
+    failed.push({ path: root, error: `not measured: ${describeError(error)}` });
+    return undefined;
+  }
+  const storage = getStoragePathsForRoot(root);
+  const dirs = new Map<string, Exclude<HomeCategory, 'other'>>([
+    [storage.workflowSourceRoot, 'source'],
+    [storage.artifactsRoot, 'artifacts'],
+    [storage.logsDir, 'logs'],
+    [storage.worktreesDir, 'worktrees'],
+  ]);
+  for (const name of names) {
+    const path = join(root, name);
+    const category = dirs.get(path) ?? 'other';
+    if (category !== 'other') {
+      let where;
+      try {
+        where = await containment(path);
+      } catch (error) {
+        failed.push({ path, error: `not checked: ${describeError(error)}` });
+        categories[category].complete = false;
+        continue;
+      }
+      if (where === 'missing') continue;
+      // Measured all the same: a link counts as the link, never what it names.
+      if (where !== 'contained') outside.push({ path, linksTo: where.linksTo });
+    }
+    const bytes = await measure(path);
+    if (bytes === undefined) categories[category].complete = false;
+    else categories[category].total += bytes;
+  }
+  const total = Object.values(categories).reduce((sum, bytes) => sum + bytes.total, 0);
+  return { total, categories, outside };
 }

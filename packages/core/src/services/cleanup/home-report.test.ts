@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { lstat, lutimes, mkdir, mkdtemp, readdir, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  lutimes,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -10,12 +20,12 @@ import {
   getRunWorkflowSourceDirForRoot,
   getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
-import { pathBytes } from '@archon/paths/path-bytes';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
+import type { DeletedWorkflowRun } from '@archon/workflows/store';
 import { readHomeReport } from './home-report';
 import { ORPHAN_MIN_AGE_MS } from './run-files';
 import { runRetentionPass } from './run-retention';
+import type { StoreInspection } from './store-inspection';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
@@ -25,8 +35,8 @@ const prior = Object.fromEntries(
   ])
 );
 let home: string;
-let projectRoot: string;
-let linkedRoot: string;
+let repo: string;
+let other: string;
 
 beforeEach(async () => {
   home = roots(await mkdtemp(join(tmpdir(), 'home-report-')));
@@ -35,8 +45,8 @@ beforeEach(async () => {
   process.env.WORKSPACE_PATH = '';
   // SQLite, whatever the shell has: the pass decides ownership by the database kind.
   process.env.DATABASE_URL = '';
-  projectRoot = join(getArchonWorkspacesPath(), 'owner', 'repo');
-  linkedRoot = join(getArchonWorkspacesPath(), 'owner', 'linked');
+  repo = join(getArchonWorkspacesPath(), 'owner', 'repo');
+  other = join(getArchonWorkspacesPath(), 'owner', 'other');
   await writeFile(getArchonConfigPath(), 'retention:\n  days: 14\n');
 });
 afterEach(() => {
@@ -47,11 +57,6 @@ afterEach(() => {
 });
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
-const run = (n: number, root = projectRoot): DeletedWorkflowRun => ({
-  id: id(n),
-  output_root: root,
-  codebase_id: null,
-});
 const old = new Date(Date.now() - 2 * ORPHAN_MIN_AGE_MS);
 
 async function file(path: string, bytes: number): Promise<string> {
@@ -61,164 +66,270 @@ async function file(path: string, bytes: number): Promise<string> {
   return path;
 }
 
-async function linkSource(n: number, entry: string): Promise<string> {
-  const path = getRunWorkflowSourceDirForRoot(projectRoot, id(n));
+async function link(path: string, target: string): Promise<string> {
   await mkdir(dirname(path), { recursive: true });
-  await symlink(relative(dirname(path), entry), path);
+  await symlink(relative(dirname(path), target), path);
   await lutimes(path, old, old);
   return path;
+}
+
+/** Every entry's own size under `path`, links not followed: what `du` by lstat would say. */
+async function lstatSum(path: string): Promise<number> {
+  const info = await lstat(path);
+  if (!info.isDirectory()) return info.size;
+  let total = info.size;
+  for (const name of await readdir(path)) total += await lstatSum(join(path, name));
+  return total;
 }
 
 /** Paths, sizes and change times of every entry under `dir`, without following links. */
 async function tree(dir: string): Promise<string[]> {
   const info = await lstat(dir);
-  const line = `${dir} ${String(info.size)} ${String(info.mtimeMs)}`;
-  if (!info.isDirectory()) return [line];
-  const lines = [line];
-  for (const name of (await readdir(dir)).sort()) lines.push(...(await tree(join(dir, name))));
+  const lines = [`${dir} ${String(info.size)} ${String(info.mtimeMs)}`];
+  if (info.isDirectory())
+    for (const name of (await readdir(dir)).sort()) lines.push(...(await tree(join(dir, name))));
   return lines;
 }
 
-/**
- * The store's guards already ran: runs 1 and 5 are eligible, run 4 is past the window but
- * kept by an open ask, run 2 is inside the window. Runs 1 to 5 have rows; 8 and 9 do not.
- */
-function storeOf(retention: RunFilesRetention) {
-  const claims: string[][] = [];
-  return {
-    claims,
-    store: {
-      listRunFilesRetention: async () => structuredClone(retention),
-      retireRunFiles: async (ids: readonly string[]) => {
-        claims.push([...ids]);
-        return { runs: retention.eligible.filter(r => ids.includes(r.id)) };
-      },
-      getCodebase: async () => null,
-      getWorkflowRun: async (runId: string) =>
-        [1, 2, 3, 4, 5].map(id).includes(runId) ? ({ id: runId } as never) : null,
-      measureStorage: async () => ({ bytes: 1234, events: 7 }),
-    },
-  };
+interface StubRun {
+  n: number;
+  root: string;
+  /** Days since it ended; the stub's selection applies the window to it. */
+  ended: number;
+  keptBy?: 'open_asks_or_waits';
 }
 
-test('the report splits each category of each project into eligible, orphan, recent and held, and the pass then frees what it said', async () => {
-  const storeDir = getWorkflowSourceStoreDirForRoot(projectRoot);
+/**
+ * A store whose guards already ran: `listRunFilesRetention(days)` lists the runs that ended
+ * more than `days` days ago, as the stores do. Runs 1 to 20 have rows.
+ */
+function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) {
+  const claims: string[][] = [];
+  const owner = (run: StubRun): DeletedWorkflowRun => ({
+    id: id(run.n),
+    output_root: run.root,
+    codebase_id: null,
+  });
+  const inspection: StoreInspection = {
+    kind: 'sqlite',
+    store: {
+      listRunFilesRetention: async days => {
+        const past = runs.filter(run => run.ended > days);
+        return {
+          eligible: past.filter(run => !run.keptBy).map(owner),
+          kept: past.flatMap(run => (run.keptBy ? [{ run: owner(run), reason: run.keptBy }] : [])),
+        };
+      },
+      retireRunFiles: async ids => {
+        claims.push([...ids]);
+        const past = runs.filter(run => run.ended > 14 && !run.keptBy).map(owner);
+        return { runs: past.filter(run => ids.includes(run.id)) };
+      },
+      getCodebase: async () => null,
+      getWorkflowRun: async runId =>
+        Array.from({ length: 20 }, (_, n) => id(n + 1)).includes(runId)
+          ? ({ id: runId } as never)
+          : null,
+    },
+    measure: async () => ({
+      paths: [join(home, 'archon.db')],
+      bytes: 1234,
+      events: [...events.values()].reduce((sum, count) => sum + count, 0) + 5,
+      eventsByOwner: [
+        ...[...events].map(([root, count]) => ({
+          output_root: root,
+          codebase_id: null,
+          events: count,
+        })),
+        // A run with no row and no location.
+        { output_root: null, codebase_id: null, events: 5 },
+      ],
+    }),
+  };
+  return { inspection, claims };
+}
+
+test('each category of each project splits into eligible, orphan, recent and held, the home adds up, and the pass then frees what the report said', async () => {
+  const storeDir = getWorkflowSourceStoreDirForRoot(repo);
   const shared = join(storeDir, 'a'.repeat(64));
   const own = join(storeDir, 'b'.repeat(64));
   const unlinked = join(storeDir, 'c'.repeat(64));
   await file(join(shared, 'workflow.yaml'), 1000);
   await file(join(own, 'workflow.yaml'), 500);
   await file(join(unlinked, 'workflow.yaml'), 40);
-  // Run 1 (eligible) shares an entry with run 2 (held); run 5 (eligible) has its own.
-  const artifacts1 = await file(getRunArtifactsDirForRoot(projectRoot, id(1)), 100);
-  const log1 = await file(getRunLogPathForRoot(projectRoot, id(1)), 200);
-  const link1 = await linkSource(1, shared);
-  await file(getRunArtifactsDirForRoot(projectRoot, id(2)), 300);
-  await file(getRunLogPathForRoot(projectRoot, id(2)), 400);
-  await linkSource(2, shared);
-  await file(getRunLogPathForRoot(projectRoot, id(4)), 50);
-  const link5 = await linkSource(5, own);
+  // Run 1 (ended 20 days ago) shares an entry with run 2 (10 days ago, inside the window);
+  // run 5 (30 days ago) has its own entry; run 4 is past the window but kept by an open ask.
+  await file(getRunArtifactsDirForRoot(repo, id(1)), 100);
+  await file(getRunLogPathForRoot(repo, id(1)), 200);
+  const link1 = await link(getRunWorkflowSourceDirForRoot(repo, id(1)), shared);
+  await file(getRunArtifactsDirForRoot(repo, id(2)), 300);
+  await file(getRunLogPathForRoot(repo, id(2)), 400);
+  await link(getRunWorkflowSourceDirForRoot(repo, id(2)), shared);
+  await file(getRunLogPathForRoot(repo, id(4)), 50);
+  const link5 = await link(getRunWorkflowSourceDirForRoot(repo, id(5)), own);
   // No row: an old log is an orphan, a fresh artifact may be a run being created.
-  const orphanLog = await file(getRunLogPathForRoot(projectRoot, id(9)), 70);
-  const recent = getRunArtifactsDirForRoot(projectRoot, id(8));
+  await file(getRunLogPathForRoot(repo, id(39)), 70);
+  const recent = getRunArtifactsDirForRoot(repo, id(38));
   await mkdir(dirname(recent), { recursive: true });
   await writeFile(recent, 'y'.repeat(30));
-  await file(join(projectRoot, 'worktrees', 'task', 'file.ts'), 600);
-  await file(join(projectRoot, 'state', 'doc.json'), 20);
-  // Another project's logs were moved elsewhere and linked back.
-  const outside = roots(await mkdtemp(join(tmpdir(), 'home-report-outside-')));
-  await file(join(outside, 'logs', `${id(7)}.jsonl`), 900);
-  await mkdir(linkedRoot, { recursive: true });
-  await symlink(join(outside, 'logs'), join(linkedRoot, 'logs'));
+  // A worktree holding a link to a large file elsewhere, which is not measured through.
+  const elsewhere = roots(await mkdtemp(join(tmpdir(), 'home-report-elsewhere-')));
+  await file(join(elsewhere, 'big.bin'), 100_000);
+  await file(join(repo, 'worktrees', 'task', 'file.ts'), 600);
+  await link(join(repo, 'worktrees', 'task', 'big.bin'), join(elsewhere, 'big.bin'));
+  await file(join(repo, 'state', 'doc.json'), 20);
+  // A log with no row that is itself a link, which removal never follows.
+  const linkedLog = await link(getRunLogPathForRoot(repo, id(37)), join(elsewhere, 'big.bin'));
+  // Another project with a run that ended 20 days ago, and a third whose logs were moved
+  // elsewhere and linked back.
+  await file(getRunArtifactsDirForRoot(other, id(3)), 900);
+  await file(join(other, 'worktrees', 'w', 'file.ts'), 700);
+  const linked = join(getArchonWorkspacesPath(), 'owner', 'linked');
+  await mkdir(join(elsewhere, 'logs'), { recursive: true });
+  await link(join(linked, 'logs'), join(elsewhere, 'logs'));
+  // A project root that is a link, and legacy worktrees.
+  await link(join(getArchonWorkspacesPath(), 'owner', 'moved'), elsewhere);
   await file(join(home, 'worktrees', 'legacy', 'file.ts'), 25);
-  // The database the stub store stands for, and a file of the home's own.
   await file(join(home, 'archon.db'), 1234);
 
-  const { store, claims } = storeOf({
-    eligible: [run(1), run(5)],
-    kept: [{ run: run(4), reason: 'open_asks_or_waits' }],
-  });
+  const { inspection, claims } = inspectionOf(
+    [
+      { n: 1, root: repo, ended: 20 },
+      { n: 2, root: repo, ended: 10 },
+      { n: 4, root: repo, ended: 20, keptBy: 'open_asks_or_waits' },
+      { n: 5, root: repo, ended: 30 },
+      { n: 3, root: other, ended: 20 },
+    ],
+    new Map([
+      [repo, 40],
+      [other, 2],
+    ])
+  );
   const before = await tree(home);
-  const report = await readHomeReport(store);
+  const report = await readHomeReport(inspection);
 
   // Read-only: nothing on disk changed and no run was claimed.
   expect(await tree(home)).toEqual(before);
   expect(claims).toEqual([]);
 
-  expect(report.days).toBe(14);
-  expect(report.store).toEqual({ kind: 'sqlite', bytes: 1234, events: 7 });
-  expect(report.kept).toEqual([{ runId: id(4), reason: 'open_asks_or_waits' }]);
   expect(report.failed).toEqual([]);
-  expect(report.measuredWhileChanging).toBe(false);
-  expect(report.projects.map(project => project.key)).toEqual(['owner/linked', 'owner/repo']);
-
-  const [linked, project] = report.projects;
-  expect(linked?.outside).toEqual([
-    { path: join(linkedRoot, 'logs'), linksTo: expect.stringContaining('home-report-outside-') },
-  ]);
-  expect(linked?.categories.logs.total).toBe(0);
-
-  expect(project?.eligibleRuns).toBe(2);
-  expect(project?.total).toBe(await pathBytes(projectRoot));
-  const categories = project?.categories;
-  // The unlinked entry is listed by the orphan scan too, but the pass's sweep frees it.
-  const sourceEligible =
-    (await pathBytes(link1)) +
-    (await pathBytes(link5)) +
-    (await pathBytes(own)) +
-    (await pathBytes(unlinked));
-  expect(categories?.source).toMatchObject({ eligible: sourceEligible, orphan: 0, recent: 0 });
-  expect(categories?.artifacts).toMatchObject({
-    eligible: await pathBytes(artifacts1),
-    orphan: 0,
-    recent: 30,
+  expect(report.complete).toBe(true);
+  expect(report.days).toBe(14);
+  expect(report.kept).toEqual([{ runId: id(4), reason: 'open_asks_or_waits' }]);
+  expect(report.store).toMatchObject({
+    bytes: 1234,
+    events: 47,
+    inHome: true,
+    unattributedEvents: 5,
   });
-  expect(categories?.logs).toMatchObject({
-    eligible: await pathBytes(log1),
-    orphan: await pathBytes(orphanLog),
+  expect(report.outside).toEqual([
+    { path: join(getArchonWorkspacesPath(), 'owner', 'moved'), linksTo: expect.any(String) },
+  ]);
+  const byKey = Object.fromEntries(report.projects.map(project => [project.key, project]));
+  expect(Object.keys(byKey).sort()).toEqual(['owner/linked', 'owner/other', 'owner/repo']);
+  expect(byKey['owner/linked']?.outside).toEqual([
+    { path: join(linked, 'logs'), linksTo: expect.any(String) },
+  ]);
+  // The link counts as itself, not the directory it names.
+  expect(byKey['owner/linked']?.categories.logs.total).toBe(
+    (await lstat(join(linked, 'logs'))).size
+  );
+  const [r, o] = [byKey['owner/repo'], byKey['owner/other']];
+
+  expect(r?.events).toBe(40);
+  expect(r?.eligibleRuns).toBe(2);
+  expect(r?.total).toBe(await lstatSum(repo));
+  // Eligible source: the two eligible runs' links, the entry only run 5 used, and the
+  // entry no link names (the orphan scan lists it too; it is counted once, as eligible).
+  const linkBytes = (await lstat(link1)).size + (await lstat(link5)).size;
+  const ownBytes = await lstatSum(own);
+  const unlinkedBytes = await lstatSum(unlinked);
+  expect(r?.categories.source).toMatchObject({
+    total: await lstatSum(join(repo, 'workflow-source')),
+    eligible: linkBytes + ownBytes + unlinkedBytes,
+    orphan: 0,
     recent: 0,
   });
-  expect(categories?.worktrees).toMatchObject({
-    total: await pathBytes(join(projectRoot, 'worktrees')),
+  expect(r?.categories.artifacts).toMatchObject({ eligible: 100, orphan: 0, recent: 30 });
+  expect(r?.categories.logs).toMatchObject({ eligible: 200, orphan: 70, recent: 0 });
+  // The worktree's link counts as the link, not the 100 KB file it names.
+  const worktrees = await lstatSum(join(repo, 'worktrees'));
+  expect(worktrees).toBeLessThan(100_000);
+  expect(r?.categories.worktrees).toEqual({
+    total: worktrees,
     eligible: 0,
+    orphan: 0,
+    recent: 0,
+    held: worktrees,
+    complete: true,
   });
-  for (const bytes of Object.values(categories ?? {})) {
+  expect(r?.outside).toContainEqual({
+    path: linkedLog,
+    linksTo: await realpath(join(elsewhere, 'big.bin')),
+  });
+  for (const bytes of Object.values(r?.categories ?? {}))
     expect(bytes.eligible + bytes.orphan + bytes.recent + bytes.held).toBe(bytes.total);
-    expect(bytes.held).toBeGreaterThan(0);
-  }
-  expect(report.globalWorktrees).toBe(await pathBytes(join(home, 'worktrees')));
-  expect(report.total).toBe(await pathBytes(home));
-  expect(report.other).toBe(
-    report.total - report.globalWorktrees - 1234 - (linked?.total ?? 0) - (project?.total ?? 0)
-  );
+
+  expect(o?.events).toBe(2);
+  expect(o?.categories.artifacts).toMatchObject({ eligible: 900 });
+  expect(o?.categories.worktrees.held).toBe(await lstatSum(join(other, 'worktrees')));
+
+  for (const category of ['source', 'artifacts', 'logs', 'worktrees', 'other'] as const)
+    for (const part of ['total', 'eligible', 'held'] as const)
+      expect(report.totals[category][part]).toBe(
+        report.projects.reduce((sum, project) => sum + project.categories[category][part], 0)
+      );
+  // The home walked once adds up to the home on disk.
+  expect(report.globalWorktrees).toBe(await lstatSum(join(home, 'worktrees')));
+  expect(report.total).toBe(await lstatSum(home));
 
   // The pass, applied right after, frees what the report called eligible, kind by kind.
-  const applied = await runRetentionPass(store, { days: 14, apply: true });
+  const applied = await runRetentionPass(inspection.store, { days: 14, apply: true });
   expect(applied.failed).toEqual([]);
-  expect(applied.projects).toEqual([
-    {
-      root: projectRoot,
-      runs: 2,
-      bytes:
-        sourceEligible + (categories?.artifacts.eligible ?? 0) + (categories?.logs.eligible ?? 0),
-      byKind: {
-        source: categories?.source.eligible,
-        artifacts: categories?.artifacts.eligible,
-        logs: categories?.logs.eligible,
-      },
-    },
-  ]);
+  const freed = Object.fromEntries(applied.projects.map(project => [project.root, project]));
+  for (const project of [r, o])
+    expect(freed[project?.root ?? '']?.byKind).toEqual({
+      source: project?.categories.source.eligible,
+      artifacts: project?.categories.artifacts.eligible,
+      logs: project?.categories.logs.eligible,
+    });
 });
 
 test('with retention off nothing is eligible, and orphans are still shown', async () => {
   await writeFile(getArchonConfigPath(), 'retention:\n  days: false\n');
-  await file(getRunLogPathForRoot(projectRoot, id(1)), 200);
-  const orphanLog = await file(getRunLogPathForRoot(projectRoot, id(9)), 70);
-  const { store } = storeOf({ eligible: [run(1)], kept: [] });
+  await file(getRunLogPathForRoot(repo, id(1)), 200);
+  await file(getRunLogPathForRoot(repo, id(39)), 70);
+  const { inspection } = inspectionOf([{ n: 1, root: repo, ended: 30 }]);
 
-  const report = await readHomeReport(store);
+  const report = await readHomeReport(inspection);
   expect(report.days).toBe(false);
   expect(report.kept).toEqual([]);
-  expect(report.totals.logs).toMatchObject({ eligible: 0, orphan: await pathBytes(orphanLog) });
-  expect(report.totals.logs.held).toBe(report.totals.logs.total - report.totals.logs.orphan);
+  expect(report.totals.logs).toMatchObject({ eligible: 0, orphan: 70 });
 });
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a directory that cannot be read leaves the rest of the report, marked incomplete where it belongs',
+  async () => {
+    await file(getRunLogPathForRoot(repo, id(1)), 200);
+    await file(getRunArtifactsDirForRoot(other, id(3)), 900);
+    await chmod(join(repo, 'logs'), 0o000);
+    try {
+      const { inspection } = inspectionOf([
+        { n: 1, root: repo, ended: 30 },
+        { n: 3, root: other, ended: 30 },
+      ]);
+      const report = await readHomeReport(inspection);
+      expect(report.complete).toBe(false);
+      expect(report.failed.map(failure => failure.path)).toContain(join(repo, 'logs'));
+      const byKey = Object.fromEntries(report.projects.map(project => [project.key, project]));
+      expect(byKey['owner/repo']?.categories.logs.complete).toBe(false);
+      expect(byKey['owner/other']?.categories.artifacts).toMatchObject({
+        eligible: 900,
+        complete: true,
+      });
+      expect(report.total).toBeGreaterThan(0);
+    } finally {
+      await chmod(join(repo, 'logs'), 0o755);
+    }
+  }
+);

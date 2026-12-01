@@ -550,19 +550,6 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect(await store.getWorkflowRunStatus(fanOut.id)).toBe('cancelled');
       expect(await rejection(store.listRunFilesRetention(-1))).toBeInstanceOf(Error);
     });
-    test('measuring storage counts every event row the store holds and reports its bytes', async () => {
-      const run = await running(store);
-      const before = await store.measureStorage();
-      for (const node of ['plan', 'build', 'test'])
-        await store.createWorkflowEvent({
-          workflow_run_id: run.id,
-          event_type: 'workflow_artifact',
-          step_name: node,
-        });
-      const after = await store.measureStorage();
-      expect(after.events).toBe(before.events + 3);
-      expect(after.bytes).toBeGreaterThan(0);
-    });
     test('origin-free and chat runs round-trip the supplied provenance', async () => {
       const free = await create(store);
       expect(await store.getWorkflowRun(free.id)).toMatchObject({

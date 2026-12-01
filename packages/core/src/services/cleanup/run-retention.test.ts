@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -168,7 +168,13 @@ test('on SQLite a run whose files are already gone is claimed and counted at 0 b
   const report = await runRetentionPass(store, { days: 14, apply: true });
   expect(claims).toEqual([[id(1)]]);
   expect(report.projects).toEqual([
-    { root: projectRoot, runs: 1, bytes: 0, byKind: { artifacts: 0, logs: 0, source: 0 } },
+    {
+      root: projectRoot,
+      runs: 1,
+      bytes: 0,
+      byKind: { artifacts: 0, logs: 0, source: 0 },
+      sourceEntries: [],
+    },
   ]);
   expect(report.unlocated).toEqual([]);
 });
@@ -207,6 +213,7 @@ test('a run whose removal fails part way is reported, not counted as freed, and 
         runs: 1,
         bytes: 123 + 456,
         byKind: { artifacts: 0, logs: 123 + 456, source: 0 },
+        sourceEntries: [],
       },
     ]);
     const retired = info.mock.calls.filter(([, event]) => event === 'run_files.retired');
@@ -261,6 +268,7 @@ test('the bytes reported are the sizes of the files that go, by kind, dry run an
       runs: 2,
       bytes: 579 + 77 + 11,
       byKind: { artifacts: 77, logs: 579, source: 11 },
+      sourceEntries: [],
     },
   ];
   expect((await runRetentionPass(store, { days: 14, apply: false })).projects).toEqual(expected);
@@ -323,7 +331,10 @@ test('a shared source entry is measured by a dry run without being touched, and 
   expect(existsSync(own)).toBe(false);
   expect(existsSync(shared)).toBe(true);
   // The dry run counted the entry the pass then freed, and not the one run 3 still links.
-  expect(applied.projects).toEqual(dry.projects);
+  expect(dry.projects.map(project => project.sourceEntries)).toEqual([[own]]);
+  expect(applied.projects).toEqual(
+    dry.projects.map(project => ({ ...project, sourceEntries: [] }))
+  );
   // Directory sizes differ by filesystem, so only that something was freed is fixed here.
   expect(applied.projects[0]?.bytes).toBeGreaterThan(0);
   // Links and the store entries they free are all frozen source.
@@ -333,3 +344,33 @@ test('a shared source entry is measured by a dry run without being touched, and 
     source: applied.projects[0]?.bytes ?? -1,
   });
 });
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a dry run counts no bytes a removal would be refused, and reports the path as the pass would',
+  async () => {
+    const artifacts = getRunArtifactsDirForRoot(projectRoot, id(1));
+    await mkdir(artifacts, { recursive: true });
+    await writeFile(join(artifacts, 'out.bin'), 'x'.repeat(65_536));
+    await mkdir(join(projectRoot, 'logs'), { recursive: true });
+    await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'y'.repeat(123));
+    // Its files can be read but not unlinked.
+    await chmod(artifacts, 0o555);
+    try {
+      const { store } = storeOf({ eligible: [run(1)], kept: [] });
+      const dry = await runRetentionPass(store, { days: 14, apply: false });
+      expect(dry.failed).toEqual([
+        { runId: id(1), path: artifacts, error: expect.stringContaining('EACCES') },
+      ]);
+      expect(dry.projects).toMatchObject([
+        { runs: 0, byKind: { artifacts: 0, logs: 123, source: 0 } },
+      ]);
+      const applied = await runRetentionPass(store, { days: 14, apply: true });
+      expect(applied.failed.map(({ runId, path }) => ({ runId, path }))).toEqual([
+        { runId: id(1), path: artifacts },
+      ]);
+      expect(applied.projects).toMatchObject([{ runs: 0, byKind: { artifacts: 0, logs: 123 } }]);
+    } finally {
+      await chmod(artifacts, 0o755);
+    }
+  }
+);
