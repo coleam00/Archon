@@ -33,6 +33,9 @@ export const persistedRunSchema = workflowRunSchema.extend({
   item_id: z.null().default(null),
   // Absent from runs a binary before #5660 wrote.
   completed_outcome: z.string().nullable().default(null),
+  // Absent from runs a binary before #6527 wrote. Such a binary drops it on rewrite; the
+  // next retention pass then claims the run again and removes nothing.
+  files_retired_at: z.coerce.date().nullable().default(null),
 });
 const lineSchema = z.object({
   seq: z.number().int().positive(),

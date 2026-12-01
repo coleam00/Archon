@@ -76,9 +76,12 @@ export function wakeJobChange(
  */
 export function lastPassRecorder(
   job: FollowedWakeJob | undefined
-): (part: 'wake' | 'observe', ok: boolean, errors: readonly string[]) => Promise<void> {
+): (part: keyof WakeLastPass['parts'], ok: boolean, errors: readonly string[]) => Promise<void> {
   const parts: WakeLastPass['parts'] = {};
   let lastFailure: WakeLastPass['lastFailure'];
+  // The watch's loops record concurrently, and every write goes through one temporary
+  // path, so writes take turns.
+  let writing: Promise<void> = Promise.resolve();
   return async (part, ok, errors) => {
     if (job === undefined || fileIdentity(job.path) !== job.identity) return;
     const at = new Date().toISOString();
@@ -92,7 +95,8 @@ export function lastPassRecorder(
       ...(lastFailure ? { lastFailure } : {}),
       ...(job.sources ? { sources: job.sources.path } : {}),
     };
-    await writeWakeLastPass(job.lastPass, pass).catch(() => undefined);
+    writing = writing.then(() => writeWakeLastPass(job.lastPass, pass).catch(() => undefined));
+    await writing;
   };
 }
 

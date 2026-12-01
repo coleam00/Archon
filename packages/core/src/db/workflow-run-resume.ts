@@ -249,6 +249,7 @@ async function casResumeRun(
          last_activity_at = ${dialect.now()},
          metadata = ${dialect.jsonMerge('metadata', 2)}
      WHERE id = $1
+       AND files_retired_at IS NULL
        AND ${resumable}`,
     params
   );

@@ -119,7 +119,9 @@ layout below. Existing projects keep their names and storage.
   A failed measurement is logged and reports a null estimate if removal succeeds; failed
   removals are logged without changing the run's outcome.
   `archon workflow cleanup` deletes old runs together with these directories, their logs and
-  their frozen workflow sources (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)).
+  their frozen workflow sources, and [run-file retention](/reference/configuration/#run-file-retention)
+  removes the three from ended runs after `retention.days` (default 14) while keeping their
+  rows (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)).
 - `workspaces/<project>/logs/` - One JSONL execution log per run.
 - `workspaces/<project>/state/` - `$STATE_DIR`. Cross-run workflow state, shared by every
   workflow in the project. Survives worktree teardown; never visible to git.

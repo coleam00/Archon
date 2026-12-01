@@ -29,6 +29,7 @@ const pausedRun: WorkflowRun = {
   adopted_from_run_id: null,
   output_root: null,
   checkout_baseline: null,
+  files_retired_at: null,
   item_id: null,
 };
 const close = mock(async () => {});
@@ -66,6 +67,18 @@ test('a codebase run without a project resolver stays unresolved and is never re
     kind: 'unavailable',
     reason: expect.stringContaining('only the Archon host that registered it'),
   });
+  expect(resume).not.toHaveBeenCalled();
+});
+
+test('a run whose files retention removed is unavailable, naming retention, before its source is read', async () => {
+  const retired = { ...pausedRun, status: 'failed' as const, files_retired_at: new Date(0) };
+  const { host, resume } = headlessHost(retired);
+  const admission = await resumeRunContinuation(host, retired.id, headlessContext);
+  expect(admission).toEqual({
+    kind: 'unavailable',
+    reason: expect.stringContaining('removed by run-file retention'),
+  });
+  expect(resolveRunWorkflow).not.toHaveBeenCalled();
   expect(resume).not.toHaveBeenCalled();
 });
 

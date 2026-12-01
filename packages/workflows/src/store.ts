@@ -57,6 +57,7 @@ import type { WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
   DeletedWorkflowRun,
   FanOutCancelReason,
+  RunFilesRetention,
   OperatorPauseRequest,
   SourceReleaseWrite,
   WorkflowCancellationEventDetails,
@@ -395,6 +396,21 @@ export interface IWorkflowStore
   /** Top-level `pending`, `running` or `paused` runs, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
+  /**
+   * Runs older than the window `deleteOldWorkflowRuns` measures whose files were never
+   * retired, split into those whose files may go and those its guards keep. Reads only.
+   */
+  listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention>;
+  /**
+   * Record `files_retired_at` on each of `runIds` that `listRunFilesRetention` would still
+   * call eligible, re-checking every guard in the write; returns exactly those runs. The
+   * row and its events stay, and a run it returns can no longer be resumed or adopted, so
+   * the caller may remove its files. A run claimed once is never returned again.
+   */
+  retireRunFiles(
+    runIds: readonly string[],
+    olderThanDays: number
+  ): Promise<{ runs: DeletedWorkflowRun[] }>;
   /** Event reads use explicit UTC offsets; batched reads preserve durable append order. */
   listWorkflowEvents(
     runId: string,

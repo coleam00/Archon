@@ -53,6 +53,22 @@ describe('adopted run dir', () => {
     expect(deps.store.getWorkflowRun).not.toHaveBeenCalled();
   });
 
+  it('refuses to adopt a run whose files retention removed, naming retention', async () => {
+    const deps = makeDeps();
+    deps.store.getWorkflowRun = mock(async (id: string) =>
+      makeRun({
+        id,
+        status: 'completed',
+        output_root: join(WS, 'workspaces', 'acme', 'widget'),
+        files_retired_at: new Date(0),
+      })
+    );
+    const run = makeRun({ adopted_from_run_id: 'prior-run' });
+    await expect(resolveAdoptedRunDir(deps, run, adopt, false)).rejects.toThrow(
+      "Cannot adopt run 'prior-run': Run prior-run's workflow source snapshot, artifacts and log were removed by run-file retention"
+    );
+  });
+
   const trustedRoot = join(WS, 'workspaces', 'acme', 'widget');
   const roots = [
     ['inside ARCHON_HOME', trustedRoot, null, trustedRoot],

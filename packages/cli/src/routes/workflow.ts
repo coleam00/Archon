@@ -571,6 +571,11 @@ async function runWorkflowAttentionLabel(route: WorkflowRoute): Promise<number> 
 
 export async function runWorkflowCleanup(route: WorkflowRoute): Promise<number> {
   const daysArg = route.positionals[2];
+  // The window is retention.days in the config, so it takes no days argument.
+  if (route.values.retention)
+    return daysArg === undefined && !route.values.orphans
+      ? await route.commands.workflowRetentionCommand(route.host, { yes: !!route.values.yes })
+      : await fail(route.json, 'Usage: archon workflow cleanup --retention [--yes]');
   if (route.values.orphans)
     return daysArg === undefined
       ? await route.commands.workflowOrphanCleanupCommand(route.host, { yes: !!route.values.yes })
@@ -579,7 +584,7 @@ export async function runWorkflowCleanup(route: WorkflowRoute): Promise<number> 
   if (Number.isNaN(days) || days < 0) {
     return await fail(
       route.json,
-      'Usage: archon workflow cleanup [days] | archon workflow cleanup --orphans [--yes]\n' +
+      'Usage: archon workflow cleanup [days] | --orphans [--yes] | --retention [--yes]\n' +
         '  days: delete terminal runs older than N days, with their files (default: 7)'
     );
   }

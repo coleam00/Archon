@@ -21,7 +21,12 @@ export const wakeLastPassSchema = z.object({
   at: z.string(),
   pid: z.number(),
   ok: z.boolean(),
-  parts: z.object({ wake: partSchema.optional(), observe: partSchema.optional() }),
+  parts: z.object({
+    wake: partSchema.optional(),
+    observe: partSchema.optional(),
+    /** The run-file retention pass the watch runs every cleanup interval. */
+    retention: partSchema.optional(),
+  }),
   lastFailure: z.object({ at: z.string(), errors: z.array(z.string()) }).optional(),
   /** The sources file the watcher loaded, so a reader can tell what the job observes. */
   sources: z.string().optional(),

@@ -16,8 +16,12 @@ import {
   getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { DeletedWorkflowRun } from '@archon/workflows/store';
-import { workflowCleanupCommand, workflowOrphanCleanupCommand } from './workflow-cleanup';
+import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
+import {
+  workflowCleanupCommand,
+  workflowOrphanCleanupCommand,
+  workflowRetentionCommand,
+} from './workflow-cleanup';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
@@ -213,4 +217,88 @@ test('--orphans --yes refuses while another store history is on this ARCHON_HOME
   expect(await workflowOrphanCleanupCommand(host, { yes: true, storeKind: 'files' })).toBe(1);
   for (const path of orphan) expect(existsSync(path)).toBe(true);
   expect(err.join('\n')).toContain('a SQLite database');
+});
+
+/** A store whose guards already ran: `eligible` are past the window, retiring them once. */
+function storeRetaining(eligible: DeletedWorkflowRun[], kept: RunFilesRetention['kept'] = []) {
+  const retired = new Set<string>();
+  return {
+    deps: {
+      store: {
+        listRunFilesRetention: async () => ({
+          eligible: eligible.filter(run => !retired.has(run.id)),
+          kept,
+        }),
+        retireRunFiles: async (ids: readonly string[]) => {
+          const runs = eligible.filter(run => ids.includes(run.id) && !retired.has(run.id));
+          for (const run of runs) retired.add(run.id);
+          return { runs };
+        },
+        getCodebase: async () => null,
+      },
+    },
+  };
+}
+
+test('--retention lists what it would free per project, removes it with --yes, and keeps rows', async () => {
+  const paths = await writeRunFiles(id(1));
+  const kept = await writeRunFiles(id(2));
+  const host = storeRetaining(
+    [{ id: id(1), output_root: root, codebase_id: null }],
+    [{ run: { id: id(2), output_root: root, codebase_id: null }, reason: 'live_sub_run' }]
+  );
+
+  expect(await workflowRetentionCommand(host, { yes: false })).toBe(0);
+  for (const path of [...paths, ...kept]) expect(existsSync(path)).toBe(true);
+  expect(out[0]).toMatch(new RegExp(`^${root}: 1 run\\(s\\), \\d+\\.\\d KB$`));
+  const size = out[0]?.split(', ')[1];
+  expect(out).toContain(
+    `Would free ${size} of 1 ended run(s) older than 14 days. Their rows and events stay.`
+  );
+  expect(out).toContain(`Kept ${id(2)}: a sub-run of it has not ended.`);
+  expect(out.at(-1)).toBe('Nothing was removed. Run again with --yes to remove them.');
+
+  out = [];
+  expect(await workflowRetentionCommand(host, { yes: true })).toBe(0);
+  for (const path of paths) expect(existsSync(path)).toBe(false);
+  for (const path of kept) expect(existsSync(path)).toBe(true);
+  expect(out).toContain(
+    `Freed ${size} of 1 ended run(s) older than 14 days. Their rows and events stay.`
+  );
+
+  out = [];
+  expect(await workflowRetentionCommand(host, { yes: false })).toBe(0);
+  expect(out[0]).toBe('No ended runs older than 14 days have files to remove.');
+  expect(err).toEqual([]);
+});
+
+test.skipIf(!permissionsHold)('--retention exits 1 naming a path it could not remove', async () => {
+  const [artifacts] = await writeRunFiles(id(1));
+  const { chmod } = await import('node:fs/promises');
+  const parent = join(artifacts ?? '', '..');
+  await chmod(parent, 0o500);
+  try {
+    const code = await workflowRetentionCommand(
+      storeRetaining([{ id: id(1), output_root: root, codebase_id: null }]),
+      { yes: true }
+    );
+    expect(code).toBe(1);
+    expect(err.join('\n')).toContain(artifacts ?? '');
+  } finally {
+    await chmod(parent, 0o700);
+  }
+});
+
+test('--retention says retention is off when retention.days is false, and removes nothing', async () => {
+  const paths = await writeRunFiles(id(1));
+  await writeFile(join(getArchonHome(), 'config.yaml'), 'retention:\n  days: false\n');
+  const code = await workflowRetentionCommand(
+    storeRetaining([{ id: id(1), output_root: root, codebase_id: null }]),
+    { yes: true }
+  );
+  expect(code).toBe(0);
+  for (const path of paths) expect(existsSync(path)).toBe(true);
+  expect(out).toEqual([
+    `Run-file retention is off (retention.days: false in ${join(getArchonHome(), 'config.yaml')}).`,
+  ]);
 });

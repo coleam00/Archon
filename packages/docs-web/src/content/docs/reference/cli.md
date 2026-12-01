@@ -2398,7 +2398,23 @@ archon workflow cleanup              # Default: 7 days
 archon workflow cleanup 30           # Custom threshold
 archon workflow cleanup --orphans    # List files of runs deleted earlier
 archon workflow cleanup --orphans --yes
+archon workflow cleanup --retention  # List files of ended runs past retention.days
+archon workflow cleanup --retention --yes
 ```
+
+`--retention` deletes no rows. It runs [run-file retention](/reference/configuration/#run-file-retention)
+once: for the ended runs older than `retention.days` (default 14), it prints, per project
+storage root, how many runs and how much space their frozen workflow source, artifacts
+and log take (`<root>: <n> run(s), <size>`), then the total it would free. Only `--yes`
+removes them; it then prints the same totals as freed. The runs keep their rows and
+events, and a later `--retention` does not list them again. Each run past the window that
+keeps its files is printed with why: it has not ended, it left asks or waits open on its
+item, a sub-run of it has not ended, a run that continues from it has not ended, or one
+of its run directories links outside the project workspace. A path it could not remove
+is printed with the error to stderr, and the command exits 1. With `retention.days: false`
+it says retention is off and removes nothing. It takes no days argument and cannot be
+combined with `--orphans`. `archon serve` and `archon workflow wake --watch` run the same
+pass on their own.
 
 `--orphans` deletes no rows. It lists run-id paths under every project whose run has no
 row in the selected store, and shared workflow source entries that no remaining run links

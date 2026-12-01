@@ -149,6 +149,11 @@ concurrency:
   # See "Run limit" below.
   # runs: 6
 
+# Days an ended run keeps its workflow source snapshot, artifacts and log (global config
+# only). Its row and events stay. See "Run-file retention" below.
+# retention:
+#   days: 14  # the default; false turns retention off
+
 # Live tool attention and the provider-limit wait are both on by default.
 workflows:
   toolCallAttentionMs: 1800000  # 30 minutes; 0 disables tool-call advisories
@@ -191,7 +196,7 @@ Invalid assistants config in '/Users/you/.archon/config.yaml':
 
 `archon doctor` reports the same failure as the **Config files** check. To repair `~/.archon/config.yaml` through Archon, change the invalid value from the console settings; any other settings, `archon ai tier set`, or `archon ai alias set` change is refused until that value is fixed, because Archon validates the whole file before writing it. An `assistants:` entry for a provider this install has not registered is ignored, as before — there is no provider to validate it.
 
-The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotices`, `itemTracker` and `concurrency.maxConversations`, fail the same way when their own check refuses a value. So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, `archon doctor`, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. Provider caps are checked differently; see [Provider concurrency caps](#provider-concurrency-caps).
+The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotices`, `itemTracker`, `retention` and `concurrency.maxConversations`, fail the same way when their own check refuses a value. So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, `archon doctor`, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. Provider caps are checked differently; see [Provider concurrency caps](#provider-concurrency-caps).
 
 ## Provider concurrency caps
 
@@ -221,6 +226,49 @@ The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotice
 - **Strict.** A value that is not a positive integer, or a config file that cannot be parsed, refuses every new run with an error naming the file, the key and the problem, instead of running without a limit. A hand start is refused with that error.
 - **One install, one number.** The count covers every Archon process sharing this database. On SQLite that is one machine. Machines that share one PostgreSQL database share one limit.
 - **Database storage only.** `store: files` refuses `concurrency.runs` at startup.
+
+## Run-file retention
+
+`retention.days: N` sets how many days an ended run keeps its files: its frozen workflow
+source (`workflow-source/runs/<run-id>/`, a few megabytes per run with the bundled
+workflows), its artifacts directory (`artifacts/runs/<run-id>/`) and its log
+(`logs/<run-id>.jsonl`), under its project's storage root (see
+[a run's files on disk](/reference/database/#a-runs-files-on-disk)). It is on by default,
+at 14 days. `retention.days: false` turns it off; 0, a negative number, a fraction or any
+other value refuses the config with an error naming the key. It is read from the global
+config only, and fresh at every pass, so a change applies to the next one.
+
+- **What it removes.** Only those three paths. The run's row and its events stay, so
+  `archon workflow runs`, run reads, `--item` reads, open items and asks keep working, and
+  the run shows the status and results it ended with. The row records when its files went
+  (`files_retired_at`), so a later pass does not scan it again.
+- **Which runs.** A run that ended (completed, failed or cancelled) and started, and was
+  last resumed, more than `days` days ago: the age `archon workflow cleanup <days>`
+  measures. A run is kept, with all its files, when it has not ended, left asks or waits
+  open on its item, has a `workflow:` sub-run that has not ended, or is continued from by a
+  run that has not ended: the guards `workflow cleanup` applies. A run with a run
+  directory that links outside `$ARCHON_HOME/workspaces` is kept too, and the path is
+  reported.
+- **When it runs.** `archon serve` runs a pass at startup and then every
+  `CLEANUP_INTERVAL_HOURS` (default 6), with its other cleanup.
+  `archon workflow wake --watch`, the job `archon workflow wake schedule install` installs,
+  runs one at its start and at the same interval, so an install without a server is
+  covered too; a failed pass shows in `archon workflow wake schedule status`.
+  `archon workflow cleanup --retention` runs one on demand and lists what it would free
+  before `--yes` removes it.
+- **Afterwards.** A run whose files were removed cannot be resumed or adopted, and its
+  source cannot be read: the refusal says retention removed them and gives the
+  `archon workflow run --supersedes <run-id>` line that starts it again from its record.
+  Reading its log or artifacts finds nothing.
+- **What it reports.** Each pass logs every run whose files it removed
+  (`run_files.retired`), every run it kept with the reason (`run_files.retention_kept`),
+  every path it could not remove (`run_files.retention_removal_failed`) and a total
+  (`run_files.retention_completed`). A path that fails is reported and the pass goes on to
+  other runs; the run stays retired, and `archon workflow cleanup <days>` later removes
+  what is left with its row.
+
+`archon workflow cleanup <days>` is separate: it deletes whole runs, rows and events
+included, and is never run on a schedule.
 
 ## Run-scoped configuration
 
@@ -763,7 +811,7 @@ Signup uses email + password (no email verification by default). **Signup postur
 | --- | --- | --- |
 | `STALE_THRESHOLD_DAYS` | Days before an inactive worktree is considered stale. Must be a positive integer; invalid values stop startup. | `14` |
 | `MAX_WORKTREES_PER_CODEBASE` | Max worktrees per codebase before auto-cleanup | `25` |
-| `CLEANUP_INTERVAL_HOURS` | How often the background cleanup service runs. Must be a positive integer from 1 to 596 (the runtime timer limit); invalid values stop startup. | `6` |
+| `CLEANUP_INTERVAL_HOURS` | How often the background cleanup service runs, and how often `archon serve` and `archon workflow wake --watch` run a [run-file retention](#run-file-retention) pass. Must be a positive integer from 1 to 596 (the runtime timer limit); invalid values stop startup. | `6` |
 
 ### Docker / Deployment
 

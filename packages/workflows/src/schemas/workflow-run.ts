@@ -145,9 +145,33 @@ export const workflowRunSchema = z.object({
    * sub-run, which belongs to its item through `parent_run_id`.
    */
   item_id: z.string().nullable(),
+  /**
+   * When run-file retention removed this run's frozen workflow source, artifacts and log.
+   * The retention pass writes it once, when it claims the ended run's files for removal;
+   * the row and its events stay. Null means the files were never retired. A run with it
+   * set cannot be resumed or adopted: `runFilesRetiredMessage` says why.
+   */
+  files_retired_at: z.date().nullable(),
 });
 
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
+
+/**
+ * Why a run whose files retention removed cannot be resumed, adopted or have its source
+ * read; undefined for a run whose files were never retired. The one wording every refusal
+ * uses, so each names retention rather than a missing file.
+ */
+export function runFilesRetiredMessage(
+  run: Pick<WorkflowRun, 'id' | 'files_retired_at'>
+): string | undefined {
+  // A record without the key was written before retention existed, so it was never retired.
+  if (run.files_retired_at == null) return undefined;
+  return (
+    `Run ${run.id}'s workflow source snapshot, artifacts and log were removed by run-file ` +
+    `retention on ${run.files_retired_at.toISOString()} (retention.days in the Archon config), ` +
+    'so it cannot be resumed and its source cannot be read.'
+  );
+}
 
 /**
  * The outcome to show for a run. A run completed by a binary from before

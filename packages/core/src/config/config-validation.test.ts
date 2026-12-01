@@ -2,10 +2,35 @@
 import { describe, test, expect } from 'bun:test';
 import { join } from 'path';
 import { loadGlobalConfig, loadRepoConfig, updateGlobalConfig } from './config-loader';
+import { loadRetentionDays } from './retention-config';
 import { archonHome, mockFsReadFile, mockFsWriteFile, useConfigTestEnv } from './test-harness';
 
 describe('config validation', () => {
   useConfigTestEnv();
+
+  describe('retention.days', () => {
+    test('defaults to 14 days with no config file or no key', async () => {
+      mockFsReadFile.mockRejectedValue(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+      expect(await loadRetentionDays()).toBe(14);
+      mockFsReadFile.mockResolvedValue('retention:\n');
+      expect(await loadRetentionDays()).toBe(14);
+    });
+
+    test.each([
+      ['30', 30],
+      ['false', false],
+    ] as const)('reads %s', async (value, expected) => {
+      mockFsReadFile.mockResolvedValue(`retention:\n  days: ${value}\n`);
+      expect(await loadRetentionDays()).toBe(expected);
+    });
+
+    test.each(['0', '-1', '1.5', 'off', 'true'])('refuses %s, naming the key', async value => {
+      mockFsReadFile.mockResolvedValue(`retention:\n  days: ${value}\n`);
+      await expect(loadRetentionDays()).rejects.toThrow(
+        "'retention.days' must be a positive whole number of days, or false"
+      );
+    });
+  });
 
   describe('assistants validation', () => {
     test('global config refuses to load an effort the provider would drop', async () => {

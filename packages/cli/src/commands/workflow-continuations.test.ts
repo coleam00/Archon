@@ -28,6 +28,7 @@ function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun 
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     ...overrides,
   };
@@ -97,6 +98,15 @@ mock.module('../triggers/native-schedule', () => ({
   nativeScheduleDefinition: () => wakeJobDefinition,
 }));
 
+// A watch runs run-file retention beside its passes; off unless a test turns it on.
+const retentionPass = mock<
+  typeof import('@archon/core/services/cleanup/run-retention').runConfiguredRetention
+>(async () => undefined);
+mock.module('@archon/core/services/cleanup/run-retention', () => ({
+  runRetentionPass: mock(),
+  runConfiguredRetention: retentionPass,
+}));
+
 /** The command reads the host platform, which picks the default interval. */
 async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): Promise<T> {
   const original = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -113,6 +123,8 @@ import { workflowWakeScheduleCommand } from './wake-schedule';
 beforeEach(() => {
   output.length = 0;
   fingerprint = 'engine';
+  retentionPass.mockReset();
+  retentionPass.mockResolvedValue(undefined);
   scan.mockReset();
   scan.mockResolvedValue([]);
   resume.mockReset();
@@ -512,6 +524,51 @@ test('a watch following the wake job records its last pass, and status reports a
   }
 });
 
+test('a watch runs run-file retention on the store at its start and records a failed removal', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'archon-wake-retention-'));
+  try {
+    await mkdir(join(home, 'schedules'));
+    const definition = join(home, 'schedules', 'job.xml');
+    await writeFile(definition, 'job');
+    await utimes(definition, new Date(0), new Date(0));
+    wakeJobDefinition = definition;
+    let store: unknown;
+    retentionPass.mockImplementation(async storeOf => {
+      store = await storeOf();
+      process.emit('SIGTERM');
+      return {
+        days: 14,
+        applied: true,
+        projects: [{ root: '/r', runs: 1, bytes: 10 }],
+        kept: [],
+        failed: [{ path: '/r/logs/x.jsonl', error: 'EACCES: denied' }],
+        unlocated: [],
+      };
+    });
+    await withHome(home, undefined, () =>
+      withoutSleeps(async () => {
+        expect(
+          await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
+        ).toBe(1);
+      })
+    );
+    expect(store).toBe(host.deps.store);
+    const record = (await readdir(join(home, 'schedules'))).find(name =>
+      name.endsWith('.last-pass.json')
+    );
+    expect(JSON.parse(await readFile(join(home, 'schedules', record ?? ''), 'utf8'))).toMatchObject(
+      { parts: { retention: { ok: false, errors: ['/r/logs/x.jsonl: EACCES: denied'] } } }
+    );
+  } finally {
+    await removeTempTree(home);
+  }
+});
+
+test('a one-shot wake runs no retention pass', async () => {
+  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
+  expect(retentionPass).not.toHaveBeenCalled();
+});
+
 test('a watch the job started that fails before its first pass records the failure', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-start-failure-'));
   try {
@@ -749,7 +806,10 @@ test('SIGTERM wakes installed idle sleep without firing its timer or scanning ag
   const timers: {
     setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
   } = globalThis;
-  const timer = spyOn(timers, 'setTimeout').mockImplementation(callback => {
+  // Only the wake loop's idle sleep; the retention loop's sleep runs as is, and the stop
+  // clears its timer.
+  const timer = spyOn(timers, 'setTimeout').mockImplementation((callback, delay) => {
+    if (delay !== 5_000) return originalTimeout(callback, delay);
     fireIdleTimer = callback;
     idleTimer = originalTimeout(callback, 5_000);
     installed.resolve();
@@ -769,7 +829,7 @@ test('SIGTERM wakes installed idle sleep without firing its timer or scanning ag
     expect(done).toBe(true);
     expect(await command).toBe(0);
     expect(scan).toHaveBeenCalledTimes(1);
-    expect(timer).toHaveBeenCalledTimes(1);
+    expect(timer.mock.calls.filter(([, delay]) => delay === 5_000)).toHaveLength(1);
   } finally {
     timer.mockRestore();
     if (idleTimer) clearTimeout(idleTimer);

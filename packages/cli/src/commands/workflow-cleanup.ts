@@ -1,6 +1,7 @@
 /**
- * `archon workflow cleanup`: delete old runs with their files, or remove the files of runs
- * deleted before cleanup removed files (`--orphans`).
+ * `archon workflow cleanup`: delete old runs with their files, remove the files of runs
+ * deleted before cleanup removed files (`--orphans`), or remove the files of ended runs past
+ * `retention.days` while keeping their rows (`--retention`).
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,6 +13,12 @@ import {
   removeRunFiles,
   type RunFilesReport,
 } from '@archon/core/services/cleanup/run-files';
+import { loadRetentionDays } from '@archon/core/config/retention-config';
+import {
+  runRetentionPass,
+  type RetentionKeptReason,
+} from '@archon/core/services/cleanup/run-retention';
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { getFileStoreRoot } from '../utils/workflow-host';
 import { getLog } from './workflow-shared';
 
@@ -175,4 +182,57 @@ export async function workflowOrphanCleanupCommand(
   const report = await removeOrphanRunFiles(orphans);
   console.log(`Removed ${formatBytes(report.removedBytes)}${sourceEntriesRemoved(report)}.`);
   return reportLeftovers(report) ? 1 : 0;
+}
+
+const KEPT_REASONS: Record<RetentionKeptReason, string> = {
+  not_ended: 'it has not ended',
+  open_asks_or_waits: 'it left asks or waits open on its item',
+  live_sub_run: 'a sub-run of it has not ended',
+  live_continuation: 'a run that continues from it has not ended',
+  outside_workspace: 'a run directory links outside the project workspace',
+};
+
+/**
+ * Run-file retention on demand: list the ended runs past `retention.days` whose snapshot,
+ * artifacts and log the pass removes, per project, and with `yes` remove them. Their rows
+ * and events stay. Exits 1 when a path could not be removed.
+ */
+export async function workflowRetentionCommand(
+  host: {
+    deps: {
+      store: Pick<IWorkflowStore, 'listRunFilesRetention' | 'retireRunFiles' | 'getCodebase'>;
+    };
+  },
+  options: { yes: boolean }
+): Promise<number> {
+  const days = await loadRetentionDays();
+  if (days === false) {
+    console.log(`Run-file retention is off (retention.days: false in ${getArchonConfigPath()}).`);
+    return 0;
+  }
+  const report = await runRetentionPass(host.deps.store, { days, apply: options.yes });
+  const verb = options.yes ? 'Freed' : 'Would free';
+  for (const { root, runs, bytes } of report.projects)
+    console.log(`${root}: ${String(runs)} run(s), ${formatBytes(bytes)}`);
+  const runs = report.projects.reduce((sum, project) => sum + project.runs, 0);
+  const bytes = report.projects.reduce((sum, project) => sum + project.bytes, 0);
+  console.log(
+    runs === 0
+      ? `No ended runs older than ${String(days)} days have files to remove.`
+      : `${verb} ${formatBytes(bytes)} of ${String(runs)} ended run(s) older than ${String(days)} days. Their rows and events stay.`
+  );
+  for (const { runId, reason, detail } of report.kept)
+    console.log(`Kept ${runId}: ${KEPT_REASONS[reason]}${detail ? ` (${detail})` : ''}.`);
+  if (report.unlocated.length > 0)
+    console.log(
+      `${String(report.unlocated.length)} run(s) had no storage location to remove files from: ${report.unlocated.join(', ')}`
+    );
+  if (report.failed.length > 0) {
+    console.error(`Could not remove ${String(report.failed.length)} path(s):`);
+    for (const { path, error } of report.failed) console.error(`  ${path}: ${error}`);
+    return 1;
+  }
+  if (!options.yes && runs > 0)
+    console.log('Nothing was removed. Run again with --yes to remove them.');
+  return 0;
 }

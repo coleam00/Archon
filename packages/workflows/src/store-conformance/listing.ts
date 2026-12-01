@@ -440,6 +440,69 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         }
       }
     );
+    test('run-file retention keeps what cleanup keeps, retires the rest once, and keeps their rows', async () => {
+      const old = new Date(Date.now() - 10 * 86_400_000);
+      const age = (id: string) =>
+        harness.backdate(id, { started_at: old, active_phase_started_at: old });
+      const finish = (id: string) => store.completeWorkflowRun(id, { duration_ms: 1 });
+      const ended = await running(store);
+      await finish(ended.id);
+      const failed = await running(store);
+      await store.failWorkflowRun(failed.id, 'boom');
+      const stillRunning = await running(store);
+      const parent = await running(store);
+      const child = await running(store, { parent_run_id: parent.id });
+      const grandchild = await running(store, { parent_run_id: child.id });
+      for (const run of [child, parent]) await finish(run.id);
+      const source = await running(store);
+      await store.failWorkflowRun(source.id, 'boom');
+      const adopter = await create(store, { adopted_from_run_id: source.id });
+      for (const run of [ended, failed, stillRunning, parent, child, grandchild, source])
+        await age(run.id);
+      const recent = await running(store);
+      await finish(recent.id);
+      const eventsBefore = await store.listWorkflowEvents(ended.id);
+
+      const listed = await store.listRunFilesRetention(7);
+      expect(listed.eligible.map(run => run.id).sort()).toEqual([ended.id, failed.id].sort());
+      expect(listed.eligible.find(run => run.id === ended.id)).toEqual({
+        id: ended.id,
+        output_root: null,
+        codebase_id: null,
+      });
+      const kept = Object.fromEntries(listed.kept.map(({ run, reason }) => [run.id, reason]));
+      expect(kept).toEqual({
+        [stillRunning.id]: 'not_ended',
+        [grandchild.id]: 'not_ended',
+        [parent.id]: 'live_sub_run',
+        [child.id]: 'live_sub_run',
+        [source.id]: 'live_continuation',
+      });
+
+      // The claim re-checks every guard: only runs still eligible are retired.
+      const claimed = await store.retireRunFiles(
+        [ended.id, failed.id, parent.id, recent.id, adopter.id, stillRunning.id],
+        7
+      );
+      expect(claimed.runs.map(run => run.id).sort()).toEqual([ended.id, failed.id].sort());
+      expect((await store.retireRunFiles([ended.id, failed.id], 7)).runs).toEqual([]);
+      const after = await store.listRunFilesRetention(7);
+      expect(after.eligible).toEqual([]);
+      expect(after.kept.map(({ run }) => run.id)).not.toContain(ended.id);
+
+      // The row and its events stay; only the retirement is new.
+      const retired = await store.getWorkflowRun(ended.id);
+      expect(retired?.status).toBe('completed');
+      expect(retired?.files_retired_at).toBeInstanceOf(Date);
+      expect(await store.listWorkflowEvents(ended.id)).toEqual(eventsBefore);
+      expect((await store.listWorkflowRuns()).runs.map(run => run.id)).toContain(ended.id);
+      expect((await store.getWorkflowRun(recent.id))?.files_retired_at).toBeNull();
+
+      // A retired failed run cannot be resumed: its frozen source is gone.
+      expect(await rejection(store.resumeWorkflowRun(failed.id))).toBeInstanceOf(Error);
+      expect(await store.getWorkflowRunStatus(failed.id)).toBe('failed');
+      expect(await rejection(store.listRunFilesRetention(-1))).toBeInstanceOf(Error);
+    });
     test('origin-free and chat runs round-trip the supplied provenance', async () => {
       const free = await create(store);
       expect(await store.getWorkflowRun(free.id)).toMatchObject({

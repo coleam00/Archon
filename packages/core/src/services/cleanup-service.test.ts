@@ -57,6 +57,7 @@ import {
   mockDeactivateSession,
   mockDeleteOldSessions,
   mockLoadRepoConfig,
+  mockRunConfiguredRetention,
   storeHolds,
   scheduledSweepFinds,
   selectedEnvironment,
@@ -153,6 +154,29 @@ describe('runScheduledCleanup', () => {
       sessionsDeleted: 0,
       releasedFailedRuns: [],
     });
+  });
+
+  test('runs the run-file retention pass with the configured window and reports it', async () => {
+    const retention = {
+      days: 14,
+      applied: true,
+      projects: [{ root: '/home/.archon/workspaces/o/r', runs: 2, bytes: 6_000_000 }],
+      kept: [],
+      failed: [],
+      unlocated: [],
+    };
+    mockRunConfiguredRetention.mockResolvedValue(retention);
+    const report = await runScheduledCleanup();
+    expect(mockRunConfiguredRetention).toHaveBeenCalledTimes(1);
+    expect(report.retention).toEqual(retention);
+    expect(report.errors).toEqual([]);
+  });
+
+  test('a retention pass that fails is reported under its id', async () => {
+    mockRunConfiguredRetention.mockRejectedValue(new Error('store down'));
+    const report = await runScheduledCleanup();
+    expect(report.errors).toEqual([{ id: 'retention', error: 'store down' }]);
+    expect(report.retention).toBeUndefined();
   });
 
   test.each(['github', RETAINING_PLATFORM])(
