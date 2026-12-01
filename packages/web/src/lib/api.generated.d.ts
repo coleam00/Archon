@@ -13203,6 +13203,11 @@ export interface components {
             errors: string[];
             runs?: number;
             bytes?: number;
+            kept?: {
+              runId: string;
+              reason: string;
+              detail?: string;
+            }[];
             unlocated?: {
               runId: string;
               reason: string;

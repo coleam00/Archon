@@ -536,7 +536,7 @@ test('a watch runs run-file retention at its start and again after each interval
       days: 14,
       applied: true,
       projects: [{ root: '/r', runs: 1, bytes: 10 }],
-      kept: [],
+      kept: [{ runId: 'run-linked', reason: 'shared_database' as const }],
       failed,
       unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' as const }],
     });
@@ -605,6 +605,7 @@ test('a watch runs run-file retention at its start and again after each interval
       errors: [],
       runs: 1,
       bytes: 10,
+      kept: [{ runId: 'run-linked', reason: 'shared_database' }],
       unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' }],
     });
     expect(recorded.lastFailure.errors).toEqual([expect.stringContaining('/r/logs/x.jsonl')]);

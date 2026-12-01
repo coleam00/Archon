@@ -37,6 +37,7 @@ export async function startRetentionLoop(
     else
       console.log(
         `retention: freed ${String(result.bytes)} B from ${String(result.runs)} run(s)` +
+          result.kept.map(({ runId, reason }) => `; kept ${runId} (${reason})`).join('') +
           result.unlocated.map(({ runId, reason }) => `; left ${runId} (${reason})`).join('')
       );
   };
@@ -72,6 +73,7 @@ export async function startRetentionLoop(
           result = {
             runs: pass.projects.reduce((sum, project) => sum + project.runs, 0),
             bytes: pass.projects.reduce((sum, project) => sum + project.bytes, 0),
+            kept: pass.kept,
             unlocated: pass.unlocated,
           };
       } catch (error) {

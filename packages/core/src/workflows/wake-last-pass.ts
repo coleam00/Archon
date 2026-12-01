@@ -18,16 +18,20 @@ const partSchema = z.object({ at: z.string(), ok: z.boolean(), errors: z.array(z
 
 /**
  * What the watcher's latest retention pass did, beside its errors: the runs it cleared
- * whole, the bytes it freed, and each run whose files it could not locate. The installed
+ * whole, the bytes it freed, each run it kept with why, and each run whose files it could
+ * not locate. The installed
  * job discards the watcher's output, so this record is where an operator sees it.
  */
 const retentionPartSchema = partSchema.extend({
   runs: z.number().optional(),
   bytes: z.number().optional(),
+  kept: z
+    .array(z.object({ runId: z.string(), reason: z.string(), detail: z.string().optional() }))
+    .optional(),
   unlocated: z.array(z.object({ runId: z.string(), reason: z.string() })).optional(),
 });
 export type WakeRetentionResult = Required<
-  Pick<z.infer<typeof retentionPartSchema>, 'runs' | 'bytes' | 'unlocated'>
+  Pick<z.infer<typeof retentionPartSchema>, 'runs' | 'bytes' | 'kept' | 'unlocated'>
 >;
 
 // A persisted document older and newer binaries both read: unknown keys are dropped, not refused.
