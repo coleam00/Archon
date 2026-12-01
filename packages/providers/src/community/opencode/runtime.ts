@@ -1,4 +1,5 @@
 import { createLogger } from '@archon/paths';
+import { archonCliShimPath } from '@archon/paths/cli-command';
 import { execSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
@@ -61,14 +62,32 @@ async function startEmbeddedOpencode(
     delete process.env.OPENCODE_SERVER_USERNAME;
   }
 
-  // The SDK binds startup signals for the process lifetime; caller cancellation
-  // belongs to acquisition and sessions, while the final release owns shutdown.
-  return await createOpencode({
-    hostname: '127.0.0.1',
-    port: startupPort,
-    timeout: OPENCODE_START_TIMEOUT_MS,
-    config: buildEmbeddedServerConfig(startupPort),
-  });
+  // The server runs every OpenCode agent's shell, and it takes no per-node environment,
+  // so `archon` there reaches this engine only if the server itself starts with the
+  // engine's archon shim first on PATH. The shim is per process, not per node, so it is
+  // safe to share. The SDK spawns from `process.env` (it takes no env option) synchronously
+  // inside `createOpencode`, so the entry is laid over `process.env` for that call only and
+  // restored before anything else runs. runtime-launch-env.test.ts pins that ordering.
+  const shimPath = archonCliShimPath(process.env);
+  const saved = Object.keys(shimPath).map(key => [key, process.env[key]] as const);
+  Object.assign(process.env, shimPath);
+  let started: ReturnType<typeof createOpencode>;
+  try {
+    // The SDK binds startup signals for the process lifetime; caller cancellation
+    // belongs to acquisition and sessions, while the final release owns shutdown.
+    started = createOpencode({
+      hostname: '127.0.0.1',
+      port: startupPort,
+      timeout: OPENCODE_START_TIMEOUT_MS,
+      config: buildEmbeddedServerConfig(startupPort),
+    });
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  return await started;
 }
 
 export interface OpencodeClientLike {

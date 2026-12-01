@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, readdirSync, statSync } from 'fs';
 import { mkdtemp, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { delimiter, join } from 'path';
 import {
   archonCliInvocation,
   installArchonCliShim,
@@ -53,26 +53,73 @@ describe('archon CLI shim', () => {
     else process.env.ARCHON_HOME = savedHome;
   });
 
-  // Run through `sh`, as bash nodes and agent shells reach it (Git Bash on Windows).
-  it('execs the baked argv with the caller arguments verbatim', async () => {
-    const home = process.env.ARCHON_HOME ?? '';
-    const fixture = join(home, "print args's.ts");
-    await writeFile(fixture, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
-    const shimDir = installArchonCliShim([process.execPath, fixture]);
-    const args = ['a b', "it's", '$x', '"q"'];
-    const child = Bun.spawnSync(['sh', join(shimDir, 'archon'), ...args], { stdout: 'pipe' });
+  /** Run the shim through `sh`, as bash nodes and agent shells reach it (Git Bash on Windows). */
+  function runShim(shimDir: string, args: string[], env?: NodeJS.ProcessEnv): unknown {
+    const child = Bun.spawnSync([Bun.which('sh') ?? 'sh', join(shimDir, 'archon'), ...args], {
+      stdout: 'pipe',
+      env,
+      timeout: 10_000,
+    });
     expect(child.exitCode).toBe(0);
-    expect(JSON.parse(child.stdout.toString())).toEqual(args);
+    return JSON.parse(child.stdout.toString());
+  }
+
+  async function argsFixture(): Promise<string> {
+    const fixture = join(process.env.ARCHON_HOME ?? '', "print args's.ts");
+    await writeFile(fixture, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+    return fixture;
+  }
+
+  it('execs the baked argv with the caller arguments verbatim', async () => {
+    const shimDir = installArchonCliShim([process.execPath, await argsFixture()], undefined);
+    const args = ['a b', "it's", '$x', '"q"'];
+    expect(runShim(shimDir, args)).toEqual(args);
     expect(readdirSync(shimDir)).toEqual(['archon']);
   });
 
+  // The Windows branch rewrites the executable's separators for Git Bash; a fixed argument
+  // after it reaches the engine exactly as a script node's direct spawn passes it.
+  it('keeps a baked argument verbatim on Windows, backslashes included', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    let shimDir: string;
+    try {
+      shimDir = installArchonCliShim(
+        [process.execPath, await argsFixture(), 'literal\\argument'],
+        undefined
+      );
+    } finally {
+      if (platform) Object.defineProperty(process, 'platform', platform);
+    }
+    expect(runShim(shimDir, ['x'])).toEqual(['literal\\argument', 'x']);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'bakes a bare executable name as the file it names on the PATH it is put in front of',
+    async () => {
+      const sdkBin = track(await mkdtemp(join(tmpdir(), 'sdk-bin-')));
+      await writeFile(join(sdkBin, 'archon'), '#!/bin/sh\nprintf \'["sdk-archon","%s"]\' "$1"\n', {
+        mode: 0o755,
+      });
+      const shimDir = installArchonCliShim(['archon'], sdkBin);
+      // With the shim first on PATH, the bare name would find the shim itself.
+      expect(runShim(shimDir, ['x'], { PATH: shimDir + delimiter + sdkBin })).toEqual([
+        'sdk-archon',
+        'x',
+      ]);
+      expect(() => installArchonCliShim(['archon'], join(sdkBin, 'missing'))).toThrow(
+        "ARCHON_CLI_COMMAND names 'archon', which is not on PATH"
+      );
+    }
+  );
+
   it('gives each engine argv its own directory and leaves an unchanged shim alone', () => {
-    const first = installArchonCliShim(['/opt/a/archon']);
-    const second = installArchonCliShim(['/opt/b/archon']);
+    const first = installArchonCliShim(['/opt/a/archon'], undefined);
+    const second = installArchonCliShim(['/opt/b/archon'], undefined);
     expect(first).not.toBe(second);
     const shim = join(first, 'archon');
     const before = statSync(shim).mtimeMs;
-    expect(installArchonCliShim(['/opt/a/archon'])).toBe(first);
+    expect(installArchonCliShim(['/opt/a/archon'], undefined)).toBe(first);
     expect(statSync(shim).mtimeMs).toBe(before);
   });
 });

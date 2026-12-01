@@ -2119,11 +2119,11 @@ An AI node's agent can also write state itself, by running `archon state` from i
 On Claude, Codex, Pi and Copilot the agent's shell receives the same `WORKFLOW_ID` and
 `ARCHON_NODE_EXECUTION`, and `ARCHON_CLI_COMMAND` on the host (empty in a container run),
 so the write records the run and the AI node's path. On the host the shell's PATH also starts
-with the `archon` shim for that command; a Codex shell keeps Codex's own PATH, and an OpenCode
-shell gets no shim (see below), so invoke the argv there. Configured project env cannot override
-these keys. OpenCode runs every node in one shared server that receives no per-node
-environment: an OpenCode agent's shell carries whatever identity the process hosting that
-server had. Its write is recorded as a CLI write from outside any run when Archon was started
+with the `archon` shim for that command; a Codex shell keeps Codex's own PATH, so invoke the
+argv there. Configured project env cannot override these keys. OpenCode runs every node in one
+shared server that receives no per-node environment: an OpenCode agent's shell finds the
+engine's `archon` shim first on the server's PATH, but carries whatever identity the process
+hosting that server had. Its write is recorded as a CLI write from outside any run when Archon was started
 outside a run, and as the launching node when the run was started from another run's node. Commit
 through a script node when the run must be recorded. Any process that sets a run's `WORKFLOW_ID` and matching
 `ARCHON_NODE_EXECUTION` is recorded as that run: the writer is provenance, not access control.

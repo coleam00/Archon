@@ -105,6 +105,7 @@ mock.module('@archon/paths/server-discovery', () => ({
 mock.module('@archon/paths/cli-command', () => ({
   publishArchonCliCommand: (): void => undefined,
   readArchonCliCommand: (): undefined => undefined,
+  archonCliShimPath: (): Record<string, string> => ({}),
   installArchonCliShim: (): string => {
     throw new Error('the boot test installs no archon shim');
   },

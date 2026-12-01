@@ -594,7 +594,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       else process.env.ARCHON_CLI_COMMAND = savedCliCommand;
     });
 
-    const shimDir = (): string => installArchonCliShim(['/opt/archon/bin/archon']);
+    const shimDir = (): string => installArchonCliShim(['/opt/archon/bin/archon'], undefined);
 
     const shadowingEnv = {
       MY_VAR: 'keep-me',
