@@ -7067,6 +7067,8 @@ export interface components {
           }
         | unknown;
       item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
       codebase_name: string | null;
       platform_type: string | null;
       worker_platform_id: string | null;
@@ -11951,6 +11953,8 @@ export interface components {
           }
         | unknown;
       item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
       /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
@@ -13192,6 +13196,22 @@ export interface components {
             at: string;
             ok: boolean;
             errors: string[];
+          };
+          retention?: {
+            at: string;
+            ok: boolean;
+            errors: string[];
+            runs?: number;
+            bytes?: number;
+            kept?: {
+              runId: string;
+              reason: string;
+              detail?: string;
+            }[];
+            unlocated?: {
+              runId: string;
+              reason: string;
+            }[];
           };
         };
         lastFailure?: {

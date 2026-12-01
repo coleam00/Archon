@@ -22,6 +22,7 @@ import {
   CAPACITY_WAIT_METADATA_KEY,
   TOOL_CALL_ATTENTION_METADATA_KEY,
   readCapacityWait,
+  assertRunFilesNotRetired,
   toolCallAttentionArraySchema,
 } from '../schemas/workflow-run';
 import { replaceStreamToolCallAttention } from '../schemas/run-attention';
@@ -32,6 +33,9 @@ import {
   type IWorkflowStore,
   type WorkflowEventInput,
   type ResumeClaimCursor,
+  type DeletedWorkflowRun,
+  type RunFilesKeptReason,
+  type RunFilesRetention,
   waitCompletionEvents,
   FAN_OUT_CANCEL_REASONS,
   requireOwnerlessLease,
@@ -141,6 +145,51 @@ function ancestorsOfLiveRuns(runs: ReadonlyMap<string, WorkflowRun>): Set<string
   return ancestors;
 }
 
+/** `workflow cleanup <days>`'s clock: the run's latest start, so a resumed run is young. */
+const lastStart = (run: WorkflowRun): number =>
+  Math.max(run.started_at.getTime(), run.active_phase_started_at?.getTime() ?? -Infinity);
+
+/**
+ * Run-file retention's clock: when the run ended. Every terminal write records
+ * `completed_at` and a resume clears it; a run with none (one that has not ended, or an older
+ * writer's) is measured from its latest start.
+ */
+const endedAt = (run: WorkflowRun): number => run.completed_at?.getTime() ?? lastStart(run);
+
+/**
+ * What keeps a run from an old-run sweep (`deleteOldWorkflowRuns` by `lastStart`, run-file
+ * retention by `endedAt`), judged against every run in the store; null when nothing does. A
+ * run younger than the window by the sweep's clock is not old. A sub-run that has not ended
+ * keeps every run above it, and a continuation that has not ended keeps its source, whose
+ * artifacts it reads. This store has no items, so no run is kept for open asks or waits.
+ */
+function oldRunGuard(
+  runs: ReadonlyMap<string, WorkflowRun>,
+  days: number,
+  clock: (run: WorkflowRun) => number
+): (run: WorkflowRun) => RunFilesKeptReason | 'inside_window' | null {
+  if (!Number.isInteger(days) || days < 0) throw new Error('Invalid olderThanDays');
+  const liveSubRuns = ancestorsOfLiveRuns(runs);
+  const liveAdopters = new Set<string>();
+  for (const run of runs.values())
+    if (run.adopted_from_run_id !== null && !isTerminalRunStatus(run.status))
+      liveAdopters.add(run.adopted_from_run_id);
+  const cutoff = Date.now() - days * 86_400_000;
+  return run => {
+    if (clock(run) >= cutoff) return 'inside_window';
+    if (!isTerminalRunStatus(run.status)) return 'not_ended';
+    if (liveSubRuns.has(run.id)) return 'live_sub_run';
+    if (liveAdopters.has(run.id)) return 'live_continuation';
+    return null;
+  };
+}
+
+const runFilesOwner = ({ id, output_root, codebase_id }: WorkflowRun): DeletedWorkflowRun => ({
+  id,
+  output_root,
+  codebase_id,
+});
+
 /**
  * `artifacts` holds the manifests the caller walked before taking the store lock; a
  * terminal write never walks the filesystem itself.
@@ -184,6 +233,7 @@ export function createTransactionView(
   const resumableRun = (id: string, cursor?: ResumeClaimCursor): WorkflowRun => {
     requireOwnerlessLease(id, cursor);
     const run = row(id);
+    assertRunFilesNotRetired(run);
     const statusAllows = isResumable(run) || cursor?.kind === 'ownerless';
     if (!statusAllows || (cursor !== undefined && !resumeCursorMatches(run, cursor)))
       throw new WorkflowNotResumableError(id, run.status);
@@ -281,6 +331,7 @@ export function createTransactionView(
       working_path: input.working_path ?? null,
       output_root: null,
       checkout_baseline: null,
+      files_retired_at: null,
       parent_run_id: input.parent_run_id ?? null,
       adopted_from_run_id: input.adopted_from_run_id ?? null,
       item_id: null,
@@ -499,24 +550,8 @@ export function createTransactionView(
       return { persisted: true };
     },
     deleteOldWorkflowRuns: async days => {
-      if (!Number.isInteger(days) || days < 0) throw new Error('Invalid olderThanDays');
-      const retained = ancestorsOfLiveRuns(runs);
-      // A continuation that has not ended reads its source's artifacts, so the source stays.
-      for (const run of runs.values())
-        if (run.adopted_from_run_id !== null && !isTerminalRunStatus(run.status))
-          retained.add(run.adopted_from_run_id);
-      const removed = [...runs.values()]
-        .filter(
-          run =>
-            isTerminalRunStatus(run.status) &&
-            !retained.has(run.id) &&
-            Math.max(
-              run.started_at.getTime(),
-              run.active_phase_started_at?.getTime() ?? -Infinity
-            ) <
-              Date.now() - days * 86_400_000
-        )
-        .map(({ id, output_root, codebase_id }) => ({ id, output_root, codebase_id }));
+      const guard = oldRunGuard(runs, days, lastStart);
+      const removed = [...runs.values()].filter(run => guard(run) === null).map(runFilesOwner);
       const deleted = new Set(removed.map(run => run.id));
       for (const id of deleted) runs.delete(id);
       const kept = events.filter(event => !deleted.has(event.workflow_run_id));
@@ -527,6 +562,30 @@ export function createTransactionView(
           run.adopted_from_run_id = null;
       }
       return { runs: removed };
+    },
+    listRunFilesRetention: async days => {
+      const guard = oldRunGuard(runs, days, endedAt);
+      const retention: RunFilesRetention = { eligible: [], kept: [] };
+      const unretired = [...runs.values()].filter(run => run.files_retired_at === null);
+      unretired.sort((a, b) => endedAt(a) - endedAt(b) || a.id.localeCompare(b.id));
+      for (const run of unretired) {
+        const kept = guard(run);
+        if (kept === null) retention.eligible.push(runFilesOwner(run));
+        else if (kept !== 'inside_window')
+          retention.kept.push({ run: runFilesOwner(run), reason: kept });
+      }
+      return retention;
+    },
+    retireRunFiles: async (ids, days) => {
+      const guard = oldRunGuard(runs, days, endedAt);
+      const retired: DeletedWorkflowRun[] = [];
+      for (const id of new Set(ids)) {
+        const run = runs.get(id);
+        if (!run || run.files_retired_at !== null || guard(run) !== null) continue;
+        run.files_retired_at = new Date();
+        retired.push(runFilesOwner(run));
+      }
+      return { runs: retired };
     },
     resolveAndCancelApprovalGate: async (id, gateEvents, cancellation, expected) => {
       const run = structuredClone(runs.get(id));
@@ -603,6 +662,7 @@ export function createTransactionView(
         )
       )
         throw new Error('Not an engine-cancelled fan-out child');
+      assertRunFilesNotRetired(run);
       run.status = 'running';
       run.completed_at = null;
       run.active_phase_started_at = new Date();

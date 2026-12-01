@@ -160,6 +160,8 @@ mock.module('@archon/paths', () => ({
   getSourceWebDistDir: (): string => '/tmp/web-dist',
 }));
 
+// Serve's scheduled cleanup, which runs run-file retention, starts once per boot.
+let cleanupSchedulerStarts = 0;
 mock.module('@archon/core', () => ({
   handleMessage: async (): Promise<void> => undefined,
   pool: {
@@ -169,6 +171,7 @@ mock.module('@archon/core', () => ({
   ConversationLockManager,
   classifyAndFormatError: (error: unknown): string => String(error),
   startCleanupScheduler: (): void => {
+    cleanupSchedulerStarts++;
     expect(retainsWorkspace('telegram')).toBe(true);
   },
   stopCleanupScheduler: (): void => undefined,
@@ -731,9 +734,11 @@ describe('server platform composition', () => {
     })) as unknown as typeof Bun.serve);
     try {
       const { startServer } = await import('./index');
+      const before = cleanupSchedulerStarts;
       await startServer({ port: 12345, skipPlatformAdapters: true });
       expect(mockRegisterHostProviders).toHaveBeenCalledTimes(1);
       expect(retainsWorkspace('telegram')).toBe(true);
+      expect(cleanupSchedulerStarts).toBe(before + 1);
     } finally {
       serveSpy.mockRestore();
     }

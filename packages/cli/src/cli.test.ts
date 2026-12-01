@@ -1879,6 +1879,13 @@ describe('pre-dispatch gates --json error envelope', () => {
     expect(envelope().error).toContain('Not in a git repository');
   });
 
+  it('lets workflow cleanup --retention past the git gate: the pass covers the whole install', () => {
+    const { status } = spawnJsonError(['workflow', 'cleanup', '--retention', '--cwd', tmpdir()], {
+      DATABASE_URL: '',
+    });
+    expect(status).toBe(0);
+  });
+
   it('lets workflow attention past the git gate in every scope', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'archon-attention-outside-'));
     try {

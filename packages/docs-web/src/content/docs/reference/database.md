@@ -600,7 +600,17 @@ its run id:
 
 Deleting a run removes all three, through `archon workflow cleanup <days>` or
 [`DELETE /api/workflows/runs/{runId}`](/reference/api/), which returns any path it left in
-`files.failed`. A run that is not deleted keeps them. A run that a run which has not ended
+`files.failed`. [Run-file retention](/reference/configuration/#run-file-retention) removes
+all three from runs that ended more than `retention.days` days ago (default 14) and keeps
+the row:
+`archon serve` and `archon workflow wake --watch` run it every `CLEANUP_INTERVAL_HOURS`,
+and `archon workflow cleanup --retention` on demand. It first records the time on the
+run's nullable `files_retired_at` column (a field of the file store's run record), and a
+run with it set is never resumed, recovered or adopted. If a removal fails part way, the
+row stays retired and the paths left are reported: retention keeps the row whatever
+happens to the files, unlike `cleanup <days>`, whose row stays deleted. On PostgreSQL,
+which other Archon homes may share, retention marks no run and removes no files: it
+reports every run past the window as kept. Any other run keeps its files. A run that a run which has not ended
 continues from (`--adopt` or `--supersedes`) is not deleted: an adopter reads the source's
 artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the store
 entry it points to. Once no run's link names an entry, the same removal deletes the entry
@@ -608,8 +618,8 @@ and counts it in `files.removedSourceEntries`. Publishing a run's link and remov
 entry take the store's lock, so a starting run never links an entry cleanup is removing.
 When a project's `workflow-source/runs/` exists but cannot be read (a relocated directory
 whose volume is offline), cleanup removes none of its entries and reports why.
-A path that cannot be removed is reported with its error,
-and the run's row stays deleted. Archon removes a path only where it sits on disk under
+When `cleanup <days>` cannot remove a path it reports it
+with its error, and the run's row stays deleted. Archon removes a path only where it sits on disk under
 `$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the path
 is reported and left in place.
 

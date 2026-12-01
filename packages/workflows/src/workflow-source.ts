@@ -111,5 +111,7 @@ export {
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,
   runProjectConfigRoot,
+  resolveRecordedRunSource,
   resolveRunSourceCapture,
+  RunFilesRetiredError,
 } from './workflow-source/load';

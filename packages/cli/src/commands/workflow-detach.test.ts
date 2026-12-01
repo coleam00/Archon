@@ -1438,6 +1438,7 @@ describe('workflowApproveCommand / workflowRejectCommand / workflowResumeCommand
     conversation_id: 'conv-123',
     user_message: 'hello',
     metadata: { approval: { nodeId: 'gate', message: 'Approve?' } },
+    files_retired_at: null,
   };
 
   it('approve --detach spawns a detached child (minus --detach) without changing run state in the parent', async () => {

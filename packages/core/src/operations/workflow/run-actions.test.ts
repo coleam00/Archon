@@ -177,6 +177,23 @@ describe('resumeWorkflow', () => {
     expect(orphan.message).not.toContain('--supersedes');
   });
 
+  test('a run whose files retention removed is refused, naming retention and the restart', async () => {
+    const retiredAt = new Date('2026-11-01T00:00:00.000Z');
+    mockGetWorkflowRun.mockResolvedValueOnce(
+      makePausedRun({ status: 'failed', files_retired_at: retiredAt })
+    );
+
+    const error = (await resumeWorkflow('run-1', operator).catch(
+      (e: unknown) => e
+    )) as InstanceType<typeof ResumeRefusedError>;
+
+    expect(error).toBeInstanceOf(ResumeRefusedError);
+    expect(error.reason).toBe('not_resumable');
+    expect(error.message).toContain('retention');
+    expect(error.restartCommand).toBe('archon workflow run --supersedes run-1');
+    expect(error.message).toContain(error.restartCommand ?? '');
+  });
+
   test('throws wrapped message when DB throws', async () => {
     mockGetWorkflowRun.mockRejectedValueOnce(new Error('connection reset'));
 
