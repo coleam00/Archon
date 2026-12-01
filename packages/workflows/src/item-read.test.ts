@@ -334,6 +334,7 @@ describe('reading an item', () => {
         id: 'first',
         workflow: 'deliver',
         pack: null,
+        observes: false,
         status: 'completed',
         outcome: 'built',
         startedAt: '2026-11-01T09:00:00.000Z',
@@ -352,6 +353,7 @@ describe('reading an item', () => {
         id: 'second',
         workflow: 'deliver',
         pack: null,
+        observes: false,
         status: 'running',
         outcome: null,
         startedAt: '2026-11-01T11:00:00.000Z',
@@ -678,6 +680,28 @@ describe('reading an item', () => {
         pack: { key: 'acme.archon-software-factory', workflow: 'stage-check' },
       },
       { workflow: 'stage-check', pack: null },
+    ]);
+  });
+
+  test('a run reads whether it observes its item from its recorded metadata', async () => {
+    const observer = run('observer', {
+      status: 'completed',
+      metadata: { observes_item: true },
+    });
+    const read = await readItem(
+      {
+        ...source,
+        store: {
+          ...source.store,
+          getItemRuns: async () => ({ item, runs: [first, observer], descendantIds: [] }),
+        },
+      },
+      item.projectKey,
+      item.key
+    );
+    expect(read?.runs.map(row => [row.id, row.observes])).toEqual([
+      ['first', false],
+      ['observer', true],
     ]);
   });
 

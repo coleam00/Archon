@@ -38,6 +38,7 @@ import {
   type ItemMergeDegraded,
 } from './schemas/item-merge';
 import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schemas/item-landing';
+import { observesItemRecorded } from './schemas/item-role';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -116,6 +117,12 @@ export const itemRunSchema = z.object({
   workflow: z.string(),
   /** Match your own pack's runs by `pack.key` and `pack.workflow`; null outside a pack or on older runs. */
   pack: runPackSchema.nullable(),
+  /**
+   * Whether the run acts on its item without being one of its steps, read from the
+   * `observes_item` fact its creation recorded (`observesItemRecorded`). An item only
+   * observing runs touched is backlog, not work in progress.
+   */
+  observes: z.boolean(),
   status: workflowRunStatusSchema,
   /** The outcome the run completed with, of either form; null until it completes. */
   outcome: z.string().nullable(),
@@ -443,6 +450,7 @@ async function itemRun(
     id: run.id,
     workflow: run.workflow_name,
     pack: runPack(run),
+    observes: observesItemRecorded(run.metadata),
     status: run.status,
     outcome: displayedRunOutcome(run),
     startedAt: run.started_at.toISOString(),

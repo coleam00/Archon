@@ -5,8 +5,9 @@
  * aside and when its last run ended. A row opens the item's run log, as a card does. Nothing
  * when none is set aside.
  *
- * `SurveyedStrip` is the same collapsed list for the items only a survey has read: the key,
- * the title and the survey's verdict. Nothing when no item is backlog.
+ * `SurveyedStrip` is the same collapsed list for the items only observing runs have touched:
+ * the key, the title and the observer's verdict. Nothing when no item is backlog. The title
+ * uses the engine's word, "observed", not one pack's stage name.
  */
 import { useState, type ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -119,8 +120,8 @@ function SetAsideList({
 const SURVEYED_LIST_ID = 'surveyed-list';
 
 /**
- * The items only a survey has read: a collapsed "Surveyed, not ordered" strip, one row per
- * item with its key, title and the survey's verdict. A row opens its newest run.
+ * The items only observing runs have touched: a collapsed "Observed, not ordered" strip, one
+ * row per item with its key, title and the observer's verdict. A row opens its newest run.
  */
 export function SurveyedStrip({
   projectId,
@@ -135,7 +136,7 @@ export function SurveyedStrip({
     <section data-surveyed className="mb-6 flex flex-col gap-3">
       <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-3">
         <h2 className="min-w-0 rounded-console-12 border border-border bg-surface px-4 py-2 text-console-15 font-semibold text-text-primary md:flex-1">
-          Surveyed, not ordered{' '}
+          Observed, not ordered{' '}
           <span data-surveyed-count className="tabular-nums">
             {entries.length}
           </span>

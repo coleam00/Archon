@@ -15,6 +15,7 @@ function item(
     links?: Link[];
     status?: string;
     outcome?: string;
+    observes?: boolean;
   } = {}
 ): ItemRead {
   const starts = rest.starts ?? ['2026-11-20 10:00:00'];
@@ -27,6 +28,7 @@ function item(
       completedAt: startedAt,
       status: rest.status ?? 'completed',
       outcome: rest.outcome ?? null,
+      observes: rest.observes ?? false,
     })),
     questions: [],
     links: rest.links ?? [],
@@ -39,11 +41,11 @@ function item(
 const words = (): OutcomeWords => (_run, outcome) => `words for ${outcome}`;
 
 /**
- * An item only a survey has read: its one run finished with `outcome` and it stands at no run,
- * as `itemStanding` derives for runs that observe it instead of stepping on it.
+ * An item only an observing run has touched: its one run recorded `observes` and finished with
+ * `outcome`, and it stands at no run.
  */
 const surveyed = (key: string, outcome: string, start = '2026-11-20 10:00:00'): ItemRead => {
-  const read = item(key, 'resting', { starts: [start], outcome });
+  const read = item(key, 'resting', { starts: [start], outcome, observes: true });
   return { ...read, standing: { ...read.standing, runId: null } };
 };
 
@@ -175,7 +177,7 @@ test('an item a step ran is set aside at rest, never backlog', () => {
 });
 
 test('a survey still running is backlog with its state, not set aside', () => {
-  const read = item('live', 'resting', { starts: ['2026-11-22 10:00:00'] });
+  const read = item('live', 'resting', { starts: ['2026-11-22 10:00:00'], observes: true });
   const running: ItemRead = {
     ...read,
     standing: { ...read.standing, runId: null },
@@ -197,6 +199,7 @@ test('a survey rerun in progress keeps the verdict the previous run left', () =>
   const read = item('rerun', 'resting', {
     starts: ['2026-11-20 10:00:00', '2026-11-22 10:00:00'],
     outcome: 'drop',
+    observes: true,
   });
   const rerunning: ItemRead = {
     ...read,
@@ -242,6 +245,7 @@ test('a surveyed item an order started is no longer backlog', () => {
     ...survey,
     id: 'r-step',
     workflow: 'build',
+    observes: false,
     outcome: null,
     status: 'pending',
   };

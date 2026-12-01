@@ -25,6 +25,7 @@ export function itemOn(
         id: `run-${key}`,
         workflow: workflow ?? 'by-hand',
         pack: workflow === null ? null : { key: 'Wirasm.archon-software-factory', workflow },
+        observes: false,
         status: state === 'running' ? 'running' : 'completed',
         outcome: null,
         startedAt: '2026-11-20T10:00:00.000Z',

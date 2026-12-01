@@ -57,17 +57,16 @@ export interface SetAside {
 }
 
 /**
- * Whether the item is backlog and not set aside: only a survey has read it, and no step of its
- * own ever ran. It stands at no run (`standing.runId` null) with runs recorded, so every one of
- * them observes the item: `itemStanding` leaves `runId` null only when it has no step run. The
- * newest outcome is the survey's verdict, or the newest run's status while none has one. Once
- * a step runs, an operator ends the item, or its change merges, it is set aside or on the board.
+ * Whether the item is backlog and not set aside: every run recorded on it observes the item,
+ * and no step of its own ever ran. The role is the run's recorded `observes` fact, not an
+ * inference from `standing.runId`; the newest outcome is the observer's verdict, or the newest
+ * run's status while none has one. Once a step runs, an operator ends the item, or its change
+ * merges, it is set aside or on the board.
  */
 export function isSurveyedBacklog(read: ItemRead): boolean {
   if (isOrder(read)) return false;
-  if (read.standing.state !== 'resting' || read.standing.runId !== null) return false;
   if (read.ended !== null || read.merged !== null) return false;
-  return read.runs.length > 0;
+  return read.runs.length > 0 && read.runs.every(run => run.observes);
 }
 
 /**

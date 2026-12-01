@@ -8971,6 +8971,7 @@ export interface components {
           key: string;
           workflow: string;
         } | null;
+        observes: boolean;
         /** @enum {string} */
         status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         outcome: string | null;
@@ -9985,6 +9986,7 @@ export interface components {
             key: string;
             workflow: string;
           } | null;
+          observes: boolean;
           /** @enum {string} */
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           outcome: string | null;
