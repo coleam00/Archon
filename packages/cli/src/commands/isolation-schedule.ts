@@ -21,16 +21,17 @@ export const ISOLATION_CLEANUP_INTERVAL_SECONDS = 21600;
 
 /**
  * One job per install: the id is keyed on the home's identity, so any spelling of
- * `ARCHON_HOME` names the same job, and the job runs from that home because
- * one pass covers every project registered in that install.
+ * `ARCHON_HOME` names the same job, and the job runs from the home because one pass covers
+ * every project registered in that install.
  */
 export function isolationCleanupScheduleConfig(
   intervalSeconds = ISOLATION_CLEANUP_INTERVAL_SECONDS,
   env: NodeJS.ProcessEnv = process.env
 ): NativeScheduleConfig {
-  const archonHome = archonHomeIdentity(getArchonHome(env));
+  const archonHome = getArchonHome(env);
+  const identity = archonHomeIdentity(archonHome);
   return {
-    id: `isolation-cleanup-${createHash('sha256').update(archonHome).digest('hex')}`,
+    id: `isolation-cleanup-${createHash('sha256').update(identity).digest('hex')}`,
     programArguments: [...cliProgramArguments(), 'isolation', 'cleanup', '--merged'],
     workingDirectory: archonHome,
     archonHome,

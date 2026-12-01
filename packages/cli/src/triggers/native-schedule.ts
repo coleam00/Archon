@@ -264,7 +264,7 @@ function errorMessage(error: unknown): string {
 function differentConfiguration(path: string, removeCommand: string): Error {
   return new Error(
     `Refusing to replace an existing native schedule with different configuration: ${path}. ` +
-      "The job records the installing shell's PATH, so a different PATH or an upgrade changes it. " +
+      "The job records the installing shell's PATH and ARCHON_HOME as spelled, so a different PATH, another spelling of ARCHON_HOME or an upgrade changes it. " +
       `Remove it (\`${removeCommand}\`), then install it again from the shell whose PATH the job should use.`
   );
 }
@@ -429,8 +429,8 @@ export async function listNativeSchedules(
   const platform = options.platform ?? process.platform;
   const backend = backendFor(platform, archonHome, options);
   if (!backend) return [];
-  // Jobs record the home's identity; a job an older version installed may record another
-  // spelling of the same home, so entries are compared by identity, not text.
+  // A job records ARCHON_HOME as spelled when it was installed, so another spelling of the
+  // same home (a trailing slash, a symlink) is the same install: compare identities, not text.
   const home = archonHomeIdentity(archonHome);
   const installed: InstalledSchedule[] = [];
   for (const entry of await backend.installed())

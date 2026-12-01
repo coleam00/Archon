@@ -11,7 +11,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
@@ -803,20 +803,37 @@ describe('isolation cleanup native schedule', () => {
     }
   );
 
-  it('names one job, recording one home, under any spelling of the home', async () => {
+  itOnPosixHost('names one job per home under any spelling of it', async () => {
     const { isolationCleanupScheduleConfig } = await import('../commands/isolation-schedule');
     const root = await realpath(await scratchDirectory());
     const archonHome = join(root, 'home');
     const alias = join(root, 'home-link');
     await mkdir(archonHome);
-    await symlink(archonHome, alias, 'junction');
-    const spellings = [archonHome, `${archonHome}${sep}`, alias].map(ARCHON_HOME => {
-      const { id, archonHome: recorded } = isolationCleanupScheduleConfig(undefined, {
-        ARCHON_HOME,
-      });
-      return { id, recorded };
+    await symlink(archonHome, alias);
+    const generated = (ARCHON_HOME: string) =>
+      isolationCleanupScheduleConfig(undefined, { ARCHON_HOME, PATH: '/usr/bin' });
+    const { id } = generated(archonHome);
+    expect([`${archonHome}/`, alias].map(spelling => generated(spelling).id)).toEqual([id, id]);
+    expect(generated(join(root, 'other')).id).not.toBe(id);
+
+    const units = join(root, 'units');
+    const runtime = {
+      platform: 'linux' as const,
+      systemdUserDirectory: units,
+      runCommand: recorder().runCommand,
+    };
+    const installed = await installNativeSchedule(generated(archonHome), runtime);
+    const files = await readdir(units);
+    // The job records ARCHON_HOME as spelled, so another spelling is a different job: refused,
+    // never a second one.
+    await expect(installNativeSchedule(generated(alias), runtime)).rejects.toThrow(
+      'Refusing to replace an existing native schedule with different configuration'
+    );
+    expect(await readdir(units)).toEqual(files);
+    expect(await inspectNativeSchedule(generated(alias), runtime)).toMatchObject({
+      path: installed.path,
     });
-    expect(new Set(spellings.map(spelling => JSON.stringify(spelling))).size).toBe(1);
-    expect(spellings[0]?.recorded).toBe(archonHome);
+    expect(await removeNativeSchedule(generated(`${archonHome}/`), runtime)).toBe(true);
+    expect(await readdir(units)).toEqual([]);
   });
 });

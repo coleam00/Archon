@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from '@hono/zod-openapi';
+import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 
 const partSchema = z.object({ at: z.string(), ok: z.boolean(), errors: z.array(z.string()) });
@@ -35,10 +36,7 @@ export function wakeJobId(archonHome = archonHomeIdentity()): string {
 
 /** Where a watcher that follows the installed job records its last pass. */
 export function wakeLastPassPath(
-  target: { id: string; archonHome: string } = {
-    id: wakeJobId(),
-    archonHome: archonHomeIdentity(),
-  }
+  target: { id: string; archonHome: string } = { id: wakeJobId(), archonHome: getArchonHome() }
 ): string {
   return join(target.archonHome, 'schedules', `${target.id}.last-pass.json`);
 }

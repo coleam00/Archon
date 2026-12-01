@@ -4,6 +4,7 @@
  * the same home names the same job.
  */
 import { createHash } from 'node:crypto';
+import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
@@ -28,17 +29,17 @@ export interface ScheduleRequest {
   assertKnownRunAsUser: () => Promise<void>;
 }
 
-/** The id of the binding's timer in the install whose identity is `archonHome`. */
-function timerId(archonHome: string, config: TriggerConfig): string {
+/** The id of the binding's timer in the install whose identity is `identity`. */
+function timerId(identity: string, config: TriggerConfig): string {
   return createHash('sha256')
-    .update(JSON.stringify([archonHome, config.sourceInstanceId, config.binding.bindingId]))
+    .update(JSON.stringify([identity, config.sourceInstanceId, config.binding.bindingId]))
     .digest('hex');
 }
 
 export async function scheduleTimer(request: ScheduleRequest): Promise<void> {
   const { operation, config, schedules } = request;
-  const archonHome = archonHomeIdentity();
-  const target = { id: timerId(archonHome, config), archonHome };
+  // The job records the home as spelled, as every other process on the install reads it.
+  const target = { id: timerId(archonHomeIdentity(), config), archonHome: getArchonHome() };
   const bindingId = config.binding.bindingId;
   if (operation === 'status') {
     // Status needs no schedule, so a timer whose file lost its `schedule` can still be read.
