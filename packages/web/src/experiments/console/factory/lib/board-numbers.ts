@@ -60,8 +60,8 @@ export interface SetAside {
  * Whether the item is backlog and not set aside: only a survey has read it, and no step of its
  * own ever ran. It stands at no run (`standing.runId` null) with runs recorded, so every one of
  * them observes the item: `itemStanding` leaves `runId` null only when it has no step run. The
- * newest run's outcome is the survey's verdict, or its status while it has none. Once a step
- * runs, an operator ends the item, or its change merges, it is set aside or on the board.
+ * newest outcome is the survey's verdict, or the newest run's status while none has one. Once
+ * a step runs, an operator ends the item, or its change merges, it is set aside or on the board.
  */
 export function isSurveyedBacklog(read: ItemRead): boolean {
   if (isOrder(read)) return false;
@@ -70,12 +70,18 @@ export function isSurveyedBacklog(read: ItemRead): boolean {
   return read.runs.length > 0;
 }
 
-/** The newest run of an item only observing runs touched; null when it has none. */
+/**
+ * The newest run of an item only observing runs touched; null when it has none. A rerun that
+ * has not finished must not hide the verdict the previous run left, so the newest outcome wins
+ * and the newest run only speaks while no run has one.
+ */
 function latestSurveyRun(read: ItemRead): ItemRead['runs'][number] | null {
-  return read.runs.reduce<ItemRead['runs'][number] | null>(
-    (newest, run) => (newest === null || ms(run.startedAt) >= ms(newest.startedAt) ? run : newest),
-    null
-  );
+  const newest = (runs: ItemRead['runs']): ItemRead['runs'][number] | null =>
+    runs.reduce<ItemRead['runs'][number] | null>(
+      (found, run) => (found === null || ms(run.startedAt) >= ms(found.startedAt) ? run : found),
+      null
+    );
+  return newest(read.runs.filter(run => run.outcome !== null)) ?? newest(read.runs);
 }
 
 /** What a survey run that left no outcome reads as, so a running survey is not "no outcome". */
@@ -145,8 +151,9 @@ export interface Surveyed {
 
 /**
  * The items only a survey has read, newest survey first: the ones `isSurveyedBacklog` names,
- * with the newest run's outcome worded by `wordsFor` (`outcomeWordsFor`), or its status while
- * it has none. They are backlog, not set aside, and no board group or number counts them.
+ * with the newest outcome worded by `wordsFor` (`outcomeWordsFor`), or the newest run's status
+ * while none has an outcome. They are backlog, not set aside, and no board group or number
+ * counts them.
  */
 export function projectSurveyed(
   items: readonly ItemRead[],

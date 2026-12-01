@@ -176,11 +176,16 @@ test('an item a step ran is set aside at rest, never backlog', () => {
 
 test('a survey still running is backlog with its state, not set aside', () => {
   const read = item('live', 'resting', { starts: ['2026-11-22 10:00:00'] });
-  const running = {
+  const running: ItemRead = {
     ...read,
     standing: { ...read.standing, runId: null },
-    runs: read.runs.map(run => ({ ...run, completedAt: null, status: 'running', outcome: null })),
-  } as unknown as ItemRead;
+    runs: read.runs.map((run): ItemRead['runs'][number] => ({
+      ...run,
+      completedAt: null,
+      status: 'running',
+      outcome: null,
+    })),
+  };
   expect(isSurveyedBacklog(running)).toBe(true);
   expect(projectSetAside([running], words)).toEqual([]);
   expect(projectSurveyed([running], words)).toEqual([
@@ -188,10 +193,41 @@ test('a survey still running is backlog with its state, not set aside', () => {
   ]);
 });
 
+test('a survey rerun in progress keeps the verdict the previous run left', () => {
+  const read = item('rerun', 'resting', {
+    starts: ['2026-11-20 10:00:00', '2026-11-22 10:00:00'],
+    outcome: 'drop',
+  });
+  const rerunning: ItemRead = {
+    ...read,
+    standing: { ...read.standing, runId: null },
+    runs: read.runs.map((run): ItemRead['runs'][number] =>
+      run.id === 'r1' ? { ...run, completedAt: null, status: 'running', outcome: null } : run
+    ),
+  };
+  expect(projectSurveyed([rerunning], words)).toEqual([
+    {
+      read: rerunning,
+      run: rerunning.runs[0],
+      verdict: 'words for drop',
+      at: '2026-11-20 10:00:00',
+    },
+  ]);
+});
+
 test('a survey item an operator ended is set aside, never backlog', () => {
-  const ended = {
+  const end: NonNullable<ItemRead['ended']> = {
+    kind: 'ended',
+    id: 'end-1',
+    reason: 'operator ended the survey',
+    at: '2026-11-21T10:00:00.000Z',
+    via: 'cli',
+    by: { declared: 'operator' },
+    fromRun: null,
+  };
+  const ended: ItemRead = {
     ...surveyed('ended', 'drop'),
-    ended: { at: '2026-11-21T10:00:00.000Z', via: 'cli' } as unknown as ItemRead['ended'],
+    ended: end,
   };
   expect(isSurveyedBacklog(ended)).toBe(false);
   expect(projectSurveyed([ended], words)).toEqual([]);
@@ -202,13 +238,13 @@ test('a surveyed item an order started is no longer backlog', () => {
   const read = surveyed('ordered', 'drop');
   const survey = read.runs[0];
   if (survey === undefined) throw new Error('Expected the survey run');
-  const step = {
+  const step: ItemRead['runs'][number] = {
     ...survey,
     id: 'r-step',
     workflow: 'build',
     outcome: null,
     status: 'pending',
-  } as ItemRead['runs'][number];
+  };
   const ordered: ItemRead = {
     ...read,
     standing: { runId: 'r-step', state: 'queued', pack: 'flow' },
