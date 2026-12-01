@@ -175,12 +175,12 @@ export async function runRetentionPass(
     if (location !== undefined) removable.push({ run, ...location });
   }
   if (apply && removable.length > 0) {
-    const { runs } = await store.retireRunFiles(
+    const { runIds } = await store.retireRunFiles(
       removable.map(({ run }) => run.id),
       days
     );
     // A run resumed, or retired by another pass, since the listing is not this pass's.
-    const claimed = new Set(runs.map(run => run.id));
+    const claimed = new Set(runIds);
     removable = removable.filter(({ run }) => claimed.has(run.id));
   }
   report.projects = await removeFiles(removable, report, remove);

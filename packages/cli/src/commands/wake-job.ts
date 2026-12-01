@@ -96,9 +96,10 @@ export function lastPassRecorder(job: FollowedWakeJob | undefined): (
       at,
       pid: process.pid,
       ok: Object.values(parts).every(entry => entry?.ok !== false),
-      // A snapshot: a record still queued behind an earlier write must keep the parts its
-      // own `ok` was computed from, not a later loop's.
-      parts: structuredClone(parts),
+      // A snapshot of which entries this record saw, so a record still queued behind an
+      // earlier write keeps the parts its own `ok` was computed from. A record replaces its
+      // part's whole entry and never edits one, so a shallow copy is enough.
+      parts: { ...parts },
       ...(lastFailure ? { lastFailure } : {}),
       ...(job.sources ? { sources: job.sources.path } : {}),
     };

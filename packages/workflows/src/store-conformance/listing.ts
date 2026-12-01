@@ -515,10 +515,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         ],
         7
       );
-      expect(claimed.runs.map(run => run.id).sort()).toEqual(
-        [ended.id, failed.id, cancelled.id, fanOut.id].sort()
-      );
-      expect((await store.retireRunFiles([ended.id, failed.id], 7)).runs).toEqual([]);
+      expect(claimed.runIds.sort()).toEqual([ended.id, failed.id, cancelled.id, fanOut.id].sort());
+      expect((await store.retireRunFiles([ended.id, failed.id], 7)).runIds).toEqual([]);
       const after = await store.listRunFilesRetention(7);
       expect(after.eligible).toEqual([]);
       expect(after.kept.map(({ run }) => run.id)).not.toContain(ended.id);

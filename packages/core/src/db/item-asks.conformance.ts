@@ -175,7 +175,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
         eligible: [],
         kept: [{ run: expect.objectContaining({ id: runId }), reason: 'open_asks_or_waits' }],
       });
-      expect((await harness.store.retireRunFiles([runId], 1)).runs).toEqual([]);
+      expect((await harness.store.retireRunFiles([runId], 1)).runIds).toEqual([]);
       // Still answerable by its run's rule, and once closed the run deletes as before.
       const [ref] = await openRefs(harness);
       expect(
