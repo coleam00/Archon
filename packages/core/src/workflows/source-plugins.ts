@@ -155,11 +155,8 @@ export async function loadWebhookSourcePlugins(
   dependencies: WebhookSourceHostDependencies,
   options: { observingOnly?: boolean; bundled?: BundledSourcePlugins } = {}
 ): Promise<WebhookSourcePluginHost> {
-  return loadWebhookSourceEntries(
-    (await readSourceConfig(configPath)).sources,
-    dependencies,
-    options
-  );
+  const { sources } = await readSourceConfig(configPath);
+  return loadWebhookSourceEntries(sources, dependencies, options);
 }
 
 /**
