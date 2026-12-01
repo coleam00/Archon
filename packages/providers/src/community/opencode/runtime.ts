@@ -66,11 +66,11 @@ async function startEmbeddedOpencode(
   // so `archon` there reaches this engine only if the server itself starts with the
   // engine's archon shim first on PATH. The shim is per process, not per node, so it is
   // safe to share. The SDK spawns from `process.env` (it takes no env option) synchronously
-  // inside `createOpencode`, so the entry is laid over `process.env` for that call only and
-  // restored before anything else runs. runtime-launch-env.test.ts pins that ordering.
+  // inside `createOpencode`, so the search path is laid over `process.env` for that call
+  // only and restored before anything else runs. runtime-launch-env.test.ts pins that ordering.
   const shimPath = archonCliShimPath(process.env);
-  const saved = Object.keys(shimPath).map(key => [key, process.env[key]] as const);
-  Object.assign(process.env, shimPath);
+  const saved = shimPath === undefined ? undefined : process.env[shimPath[0]];
+  if (shimPath) process.env[shimPath[0]] = shimPath[1];
   let started: ReturnType<typeof createOpencode>;
   try {
     // The SDK binds startup signals for the process lifetime; caller cancellation
@@ -82,9 +82,9 @@ async function startEmbeddedOpencode(
       config: buildEmbeddedServerConfig(startupPort),
     });
   } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+    if (shimPath) {
+      if (saved === undefined) delete process.env[shimPath[0]];
+      else process.env[shimPath[0]] = saved;
     }
   }
   return await started;
