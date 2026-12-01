@@ -170,7 +170,13 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
         [runId]
       );
       expect((await harness.store.deleteOldWorkflowRuns(1)).runs).toEqual([]);
-      // Run-file retention keeps its files for the same reason, and names it.
+      // Run-file retention keeps its files for the same reason, and names it first, ahead of
+      // a sub-run that has not ended.
+      const child = await harness.store.createWorkflowRun({
+        workflow_name: 'child',
+        user_message: '',
+        parent_run_id: runId,
+      });
       expect(await harness.store.listRunFilesRetention(1)).toEqual({
         eligible: [],
         kept: [{ run: expect.objectContaining({ id: runId }), reason: 'open_asks_or_waits' }],
@@ -181,6 +187,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       expect(
         await withdrawAttentionItem(itemDeps(harness), ref ?? '', operator, 'cli')
       ).toMatchObject({ kind: 'withdrawn', settled: true });
+      await harness.store.cancelWorkflowRun(child.id);
       expect((await harness.store.deleteOldWorkflowRuns(1)).runs.map(run => run.id)).toEqual([
         runId,
       ]);

@@ -463,6 +463,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const fanOut = await running(store);
       await store.cancelFanOutRun(fanOut.id, 'fan_out_orphan');
       const stillRunning = await running(store);
+      // A run that has not ended is kept as such, ahead of its own live sub-run.
+      await running(store, { parent_run_id: stillRunning.id });
       const parent = await running(store);
       const child = await running(store, { parent_run_id: parent.id });
       const grandchild = await running(store, { parent_run_id: child.id });
@@ -510,6 +512,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           cancelled.id,
           fanOut.id,
           parent.id,
+          child.id,
           source.id,
           longRun.id,
           adopter.id,
