@@ -12,6 +12,9 @@ import { listAttentionQueue } from '../../../attention-queue';
 import { dagNodeSchema, workflowDefinitionSchema } from '../../../schemas';
 import { expandWorkflowIncludes } from '../../../include-expander';
 import { createMockDeps, createMockPlatform, dagOptions, mockSendQueryDag } from '../../test-utils';
+import { skipFsyncInThisFile } from '../../../file-store/test-utils';
+
+skipFsyncInThisFile();
 
 // Every wait kind takes the same `kind === 'wait'` suspension path, so one stands for all.
 for (const [name, suspension] of [

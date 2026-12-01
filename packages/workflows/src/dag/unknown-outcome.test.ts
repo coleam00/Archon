@@ -35,6 +35,9 @@ import {
   mockGetAgentProviderDag,
   stubMissingContainer,
 } from './test-utils';
+import { skipFsyncInThisFile } from '../file-store/test-utils';
+
+skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const realRecordNodeState = nodeEventWrite.recordNodeState;
