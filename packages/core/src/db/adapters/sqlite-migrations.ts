@@ -66,6 +66,27 @@ export function migrateColumns(
 /** The migrations, in the order they run. */
 const sqliteMigrations: readonly Migration[] = [
   {
+    kind: 'required',
+    scope: 'schema',
+    apply: db => {
+      db.run(`CREATE TABLE IF NOT EXISTS remote_agent_route_misses (
+        id TEXT PRIMARY KEY NOT NULL,
+        codebase_id TEXT NOT NULL REFERENCES remote_agent_codebases(id) ON DELETE CASCADE,
+        conversation_id TEXT NOT NULL REFERENCES remote_agent_conversations(id) ON DELETE CASCADE,
+        turn_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        run_id TEXT UNIQUE REFERENCES remote_agent_workflow_runs(id) ON DELETE CASCADE,
+        UNIQUE(codebase_id, conversation_id, turn_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS remote_agent_route_miss_dismissals (
+        miss_id TEXT NOT NULL REFERENCES remote_agent_route_misses(id) ON DELETE CASCADE,
+        viewer TEXT NOT NULL,
+        PRIMARY KEY (miss_id, viewer)
+      );`);
+    },
+  },
+  {
     kind: 'tolerated',
     scope: 'schema',
     failureEvent: 'db.sqlite_migration_schema_fingerprint_failed',

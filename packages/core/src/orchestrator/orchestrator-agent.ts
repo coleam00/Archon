@@ -21,6 +21,8 @@ import type { SendQueryOptions } from '@archon/providers/types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
+import { routeLearningEnabled } from '../config/route-learning';
+import { recordRouteMiss, linkRouteMiss } from '../db/route-misses';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
@@ -314,7 +316,7 @@ async function dispatchPendingLaunch(
       'orchestrator.invoke_workflow_dropped_unfinished_turn'
     );
   } else if (launch !== null) {
-    const { entry, codebase, prompt, inputs } = launch;
+    const { entry, codebase, prompt, inputs, missId } = launch;
     getLog().info(
       {
         conversationId,
@@ -338,7 +340,25 @@ async function dispatchPendingLaunch(
       context.actor,
       context.isolationHints,
       entry.source,
-      { inputs }
+      {
+        inputs,
+        onFreshRun:
+          missId && conversation.codebase_id === codebase.id && routeLearningEnabled()
+            ? async runId => {
+                try {
+                  const linked = await linkRouteMiss({
+                    codebaseId: codebase.id,
+                    conversationId: conversation.id,
+                    missId,
+                    runId,
+                  });
+                  if (!linked) getLog().warn({ runId }, 'orchestrator.route_miss_link_refused');
+                } catch {
+                  getLog().warn({ runId }, 'orchestrator.route_miss_link_failed');
+                }
+              }
+            : undefined,
+      }
     );
   }
 }
@@ -700,6 +720,7 @@ function attachNativeTools(
   // Project-scoped chats also get `manage_run` to inspect and operate that project's runs.
   if (caps.nativeTools) {
     const operations = createSqlWorkflowOperations();
+    const codebaseId = conversation.codebase_id;
     const tools = [
       buildInvokeWorkflowTool({
         workflows: workflowsWithSource,
@@ -711,7 +732,26 @@ function attachNativeTools(
         },
       }),
       buildRegisterProjectTool({ registerProject }),
-      buildReportWorkflowNoMatchTool(),
+      buildReportWorkflowNoMatchTool(
+        codebaseId && routeLearningEnabled()
+          ? async label => {
+              try {
+                return await recordRouteMiss({
+                  codebaseId,
+                  conversationId: conversation.id,
+                  turnId: crypto.randomUUID(),
+                  label,
+                });
+              } catch {
+                getLog().warn(
+                  { conversationId: conversation.id },
+                  'orchestrator.route_miss_record_failed'
+                );
+                return null;
+              }
+            }
+          : undefined
+      ),
       buildAttentionTool({
         actor,
         operations,

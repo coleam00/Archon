@@ -184,6 +184,22 @@ CREATE TABLE IF NOT EXISTS remote_agent_workflow_runs (
 COMMENT ON TABLE remote_agent_workflow_runs IS
   'Tracks workflow execution state for resumption and observability';
 
+CREATE TABLE IF NOT EXISTS remote_agent_route_misses (
+  id UUID PRIMARY KEY NOT NULL,
+  codebase_id UUID NOT NULL REFERENCES remote_agent_codebases(id) ON DELETE CASCADE,
+  conversation_id UUID NOT NULL REFERENCES remote_agent_conversations(id) ON DELETE CASCADE,
+  turn_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  run_id UUID UNIQUE REFERENCES remote_agent_workflow_runs(id) ON DELETE CASCADE,
+  UNIQUE(codebase_id, conversation_id, turn_id)
+);
+
+CREATE TABLE IF NOT EXISTS remote_agent_route_miss_dismissals (
+  miss_id UUID NOT NULL REFERENCES remote_agent_route_misses(id) ON DELETE CASCADE,
+  viewer TEXT NOT NULL,
+  PRIMARY KEY (miss_id, viewer)
+);
+
 -- ============================================================================
 -- Table 6: Workflow Events
 -- ============================================================================

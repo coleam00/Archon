@@ -42,6 +42,8 @@ mock.module('./console/skills', () => ({
   inspectProjectBaseBranch: inspect,
   addProjectByUrl: addUrl,
   addProjectByPath: addPath,
+  getRouteSuggestion: mock(),
+  dismissRouteSuggestion: mock(),
   getMetrics: mock(),
   getMetricViews: mock(),
   answerAttentionItem: mock(),

@@ -106,6 +106,10 @@ Attachments are limited to five files of at most 10 MB each. The first message i
 a new conversation cannot include attachments; create the conversation with a
 text message, then attach files on the next turn.
 
+When a native-tool project chat finds no workflow for a task, it gives the miss a short local label. If you later choose a workflow for that task in the same chat, Archon can link the miss to the run. Work finished elsewhere stays unresolved.
+
+Open the project chat to see a suggestion once three visible cases share a label and a workflow. Each linked run must have completed successfully with its latest ordinary approval gate approved. Review the cases and preview a sentence to add to the workflow description. Dismiss the suggestion to hide it until another qualifying case appears. You choose whether to edit the description. [Routing suggestion settings](/reference/configuration/#project-routing-suggestions).
+
 ## Experimental workflow builder
 
 The builder is retained as a bounded experiment inside the console. Use its

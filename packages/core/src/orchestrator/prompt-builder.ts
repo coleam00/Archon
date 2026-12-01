@@ -391,6 +391,7 @@ ${!projectName && channel === 'cli' ? 'Before launching or managing runs, ask th
       project: 'my-project',
       prompt: exampleTask,
       inputs: '{"base_branch":"dev"}',
+      miss_id: '{reference from the same missed task}',
     } satisfies Record<keyof typeof INVOKE_WORKFLOW_SCHEMA.properties, string>;
     const registerExample = {
       name: 'my-new-app',

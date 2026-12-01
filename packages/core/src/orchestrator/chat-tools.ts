@@ -26,6 +26,7 @@ export interface ProjectRegistration {
 /** A workflow launch the chat agent asked for, resolved and awaiting dispatch after the turn. */
 export interface ChatLaunch {
   entry: WorkflowWithSource;
+  missId?: string;
   codebase: Codebase;
   prompt: string;
   /** Declared inputs resolved at the tool boundary, empty when none; the dispatch gate validates them again. */
@@ -61,6 +62,11 @@ export const INVOKE_WORKFLOW_SCHEMA = defineNativeToolInputSchema({
       kind: 'string',
       description:
         'Complete, self-contained task description that someone with no knowledge of this conversation could act on.',
+    },
+    miss_id: {
+      kind: 'string',
+      description:
+        'Reference returned by report_workflow_no_match. Include it only when the user chooses this workflow to resolve that same missed request in this project chat. Omit for a new or ambiguous task.',
     },
     inputs: {
       kind: 'string',
@@ -182,7 +188,14 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
         if ('refusal' in resolved) return resolved.refusal;
         const { inputs } = resolved;
 
-        const queued = ctx.onLaunch({ entry, codebase, prompt, inputs });
+        const missId = z.uuid().safeParse(input.miss_id);
+        const queued = ctx.onLaunch({
+          entry,
+          codebase,
+          prompt,
+          inputs,
+          ...(missId.success ? { missId: missId.data } : {}),
+        });
         if (queued !== null) {
           return `Only one workflow launch per reply: ${queued.entry.workflow.name} on ${queued.codebase.name} is already queued. Nothing else was launched.`;
         }
@@ -252,19 +265,45 @@ export function buildRegisterProjectTool(ctx: {
 
 export const REPORT_WORKFLOW_NO_MATCH_TOOL_NAME = 'report_workflow_no_match';
 
-export function buildReportWorkflowNoMatchTool(): NativeTool {
+export function buildReportWorkflowNoMatchTool(
+  recordMiss?: (label: string) => Promise<string | null>
+): NativeTool {
   let reported = false;
+  let reference: Promise<string | null> | undefined;
   return {
     name: REPORT_WORKFLOW_NO_MATCH_TOOL_NAME,
     description:
       'Report that the user wants work done but no available workflow fits. Do not use for ordinary questions or missing project/input details.',
-    inputSchema: defineNativeToolInputSchema({ properties: {}, required: [] }),
-    handler: async () => {
+    inputSchema: recordMiss
+      ? defineNativeToolInputSchema({
+          properties: {
+            label: {
+              kind: 'string',
+              description:
+                'Short reusable task label, e.g. "draft release notes". Omit names, paths, identifiers and other request-specific details.',
+            },
+          },
+          required: ['label'],
+        })
+      : defineNativeToolInputSchema({ properties: {}, required: [] }),
+    handler: async input => {
       if (!reported) {
         captureWorkflowNoMatch('native_tool');
         reported = true;
       }
-      return 'No workflow match recorded. Explain the closest option and its limits, workflow authoring for repeatable work, or a coding agent for one-off work.';
+      const guidance =
+        'Explain the closest option and its limits, workflow authoring for repeatable work, or a coding agent for one-off work.';
+      if (recordMiss) {
+        const label = typeof input.label === 'string' ? input.label.trim() : '';
+        if (!label || label.length > 80 || /[\u0000-\u001f\u007f]/u.test(label)) {
+          return 'Supply a single-line task label of 1 to 80 characters without request-specific details.';
+        }
+        reference ??= recordMiss(label);
+        const id = await reference;
+        if (id)
+          return `Miss reference: ${id}. If the user later chooses a workflow for this task, pass the reference as miss_id. ${guidance}`;
+      }
+      return `No workflow match recorded. ${guidance}`;
     },
   };
 }

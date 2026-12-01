@@ -675,6 +675,28 @@ describe('typed chat tools', () => {
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
+  test('a scoped chat with route learning disabled still reports the anonymous miss', async () => {
+    const original = process.env.ARCHON_ROUTE_LEARNING_DISABLED;
+    try {
+      process.env.ARCHON_ROUTE_LEARNING_DISABLED = '1';
+      mockCaptureWorkflowNoMatch.mockClear();
+      mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+      mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+      mockSendQuery.mockImplementationOnce(async function* () {
+        const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
+        const report = options.nativeTools.find(tool => tool.name === 'report_workflow_no_match')!;
+        expect(report.inputSchema).toEqual({ properties: {}, required: [] });
+        expect(await report.handler({})).not.toContain('Miss reference');
+        yield { type: 'result' as const, sessionId: 'session-1' };
+      });
+      await handleMessage(makePlatform(), 'conv-1', 'please do this work', { actor: operator });
+      expect(mockCaptureWorkflowNoMatch.mock.calls).toEqual([['native_tool']]);
+    } finally {
+      if (original === undefined) delete process.env.ARCHON_ROUTE_LEARNING_DISABLED;
+      else process.env.ARCHON_ROUTE_LEARNING_DISABLED = original;
+    }
+  });
+
   test('every chat gets the launch, project and attention tools; scoped chats also get manage_run', async () => {
     await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
     expect(turnToolNames()).toEqual([

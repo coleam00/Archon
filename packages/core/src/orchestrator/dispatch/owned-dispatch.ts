@@ -108,6 +108,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
         source: scope.source,
         parseWarnings: scope.parseWarnings,
         inputs: resolvedInputs,
+        onFreshRun: options?.onFreshRun,
         modelOverrides: options?.modelOverrides,
         runConfig: options?.runConfig,
         declaredContinuation,

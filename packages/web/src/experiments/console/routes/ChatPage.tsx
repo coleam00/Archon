@@ -4,6 +4,7 @@ import { ChatStream } from '../components/ChatStream';
 import { ChatComposer } from '../components/ChatComposer';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { WorkingIndicator } from '../components/WorkingIndicator';
+import { RouteSuggestionCard } from '../components/RouteSuggestionCard';
 import { WorkflowDock } from '../components/WorkflowDock';
 import { EmptyState } from '../components/EmptyState';
 import { SELECT_CLASS_COMPACT, SelectShell } from '../components/SettingsFormPrimitives';
@@ -376,6 +377,13 @@ export function ChatPage(): ReactElement {
                 ) : null}
               </StreamContextProvider>
             )}
+            <RouteSuggestionCard
+              key={projectId}
+              projectId={projectId}
+              conversations={webConversations}
+              activeConversationId={activeConvId}
+              onOpenConversation={selectConversation}
+            />
           </div>
         </div>
         {!atBottom ? (

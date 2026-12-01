@@ -55,10 +55,25 @@ const originalFetch = globalThis.fetch;
 const CONV = 'web-1-abc';
 const requests: string[] = [];
 const cancelBodies: unknown[] = [];
+const routeSuggestion = {
+  label: 'draft release notes',
+  workflowName: 'release-notes',
+  cases: [1, 2, 3].map(n => ({
+    missId: `miss-${n}`,
+    runId: `run-${n}`,
+    conversationId: `db-${n}`,
+  })),
+};
+let currentSuggestion: typeof routeSuggestion | null = null;
+let dismissFails = false;
+const dismissBodies: unknown[] = [];
 
 beforeEach(() => {
   requests.length = 0;
   cancelBodies.length = 0;
+  dismissBodies.length = 0;
+  currentSuggestion = null;
+  dismissFails = false;
   set(K.project('project-1'), {
     id: 'project-1',
     name: 'demo',
@@ -90,6 +105,15 @@ beforeEach(() => {
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       requests.push(`${init?.method ?? 'GET'} ${url}`);
+      if (url.endsWith('/route-suggestion')) {
+        return Response.json({ suggestion: currentSuggestion });
+      }
+      if (url.endsWith('/route-suggestion/dismiss')) {
+        dismissBodies.push(JSON.parse(String(init?.body)));
+        if (dismissFails) return Response.json({ error: 'Please retry' }, { status: 503 });
+        currentSuggestion = null;
+        return Response.json({ dismissed: true });
+      }
       if (url.endsWith(`/api/conversations/${CONV}/cancel`)) {
         cancelBodies.push(JSON.parse(String(init?.body)));
         return Response.json({ cancelled: true });
@@ -107,9 +131,12 @@ afterEach(async () => {
   root = undefined;
   router.dispose();
   container.remove();
+  invalidate(K.routeSuggestion('project-1'));
   invalidate(K.project('project-1'));
   invalidate(K.conversations('project-1'));
   invalidate(K.messages(CONV));
+  invalidate(K.messages('web-case'));
+  dom.localStorage.clear();
   globalThis.fetch = originalFetch;
 });
 
@@ -129,9 +156,15 @@ function stopButton(): HTMLButtonElement | undefined {
 
 async function openChat(): Promise<void> {
   jest.useFakeTimers();
-  router = createMemoryRouter([{ path: '/console/p/:projectId/chat', element: <ChatPage /> }], {
-    initialEntries: ['/console/p/project-1/chat'],
-  });
+  router = createMemoryRouter(
+    [
+      { path: '/console/p/:projectId/chat', element: <ChatPage /> },
+      { path: '/console', element: null },
+    ],
+    {
+      initialEntries: ['/console/p/project-1/chat'],
+    }
+  );
   root = createRoot(container);
   await act(async () => root?.render(<RouterProvider router={router} />));
   expect(FakeEventSource.last?.url).toContain(`/api/stream/${CONV}`);
@@ -166,4 +199,71 @@ test('a stream that closes for good no longer holds the composer busy', async ()
   await act(async () => FakeEventSource.last?.closeForGood());
   await act(async () => jest.advanceTimersByTime(310_000));
   expect(stopButton()).toBeUndefined();
+});
+
+test('project chat previews a routing change and dismisses only the evidence reviewed', async () => {
+  currentSuggestion = routeSuggestion;
+  set(K.conversations('project-1'), [
+    { id: CONV, databaseId: 'db-1', title: 'Today', platformType: 'web', lastActivityAt: null },
+    {
+      id: 'web-case',
+      databaseId: 'db-2',
+      title: 'Release notes',
+      platformType: 'web',
+      lastActivityAt: null,
+    },
+    {
+      id: 'slack-case',
+      databaseId: 'db-3',
+      title: null,
+      platformType: 'slack',
+      lastActivityAt: null,
+    },
+  ]);
+  await openChat();
+  const card = container.querySelector('aside[aria-label="Routing suggestion"]');
+  if (!card) throw new Error('Routing suggestion was not rendered');
+  expect(card.textContent).toContain('draft release notes');
+  const [evidence, preview] = card.querySelectorAll('details');
+  expect(evidence?.open).toBe(false);
+  expect(preview?.open).toBe(false);
+  evidence?.querySelector('summary')?.click();
+  preview?.querySelector('summary')?.click();
+  expect(evidence?.open).toBe(true);
+  expect(preview?.open).toBe(true);
+  expect([...card.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual(
+    ['run-1', 'run-2', 'run-3'].map(id => `/console/p/project-1/r/${id}`)
+  );
+  expect(card.querySelector('blockquote')?.textContent).toContain('“draft release notes”');
+  const chats = card.querySelectorAll<HTMLButtonElement>('button[aria-label^="Open chat"]');
+  expect(chats.length).toBe(1);
+  expect(chats[0]?.getAttribute('aria-label')).toBe('Open chat for run run2');
+  await act(async () => chats[0]?.click());
+  expect(
+    container.querySelector<HTMLSelectElement>('select[aria-label="Conversation"]')?.value
+  ).toBe('web-case');
+  expect(FakeEventSource.last?.url).toContain('/api/stream/web-case');
+  expect(requests.filter(r => r.startsWith('POST'))).toEqual([]);
+
+  const dismiss = [...card.querySelectorAll('button')].find(
+    button => button.textContent === 'Dismiss'
+  );
+
+  dismissFails = true;
+  await act(async () => dismiss?.click());
+  expect(card.querySelector('[role=alert]')?.textContent).toContain('Please retry');
+  dismissFails = false;
+  await act(async () => dismiss?.click());
+  expect(dismissBodies).toEqual([routeSuggestion, routeSuggestion]);
+  expect(container.querySelector('aside[aria-label="Routing suggestion"]')).toBeNull();
+
+  await act(async () => router.navigate('/console'));
+  currentSuggestion = {
+    ...routeSuggestion,
+    cases: [...routeSuggestion.cases, { missId: 'miss-4', runId: 'run-4', conversationId: CONV }],
+  };
+  await act(async () => router.navigate('/console/p/project-1/chat'));
+  expect(container.querySelector('aside[aria-label="Routing suggestion"]')?.textContent).toContain(
+    'Review 4 cases'
+  );
 });

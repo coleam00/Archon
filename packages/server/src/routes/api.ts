@@ -34,6 +34,7 @@ import { requireWebUser, resolveAuthContext } from './api-request-auth';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
 import { registerCodebaseEnvironmentRoute, registerCodebaseRoutes } from './api.codebases';
+import { registerRouteSuggestionRoutes } from './api.route-suggestion';
 import { registerConfigRoutes } from './api.config';
 import { registerConversationRoutes } from './api.conversations';
 import { registerConversationProcessingRoute } from './api.conversation-processing';
@@ -136,6 +137,7 @@ export function registerApiRoutes(
   registerConversationRoutes(app, { webAdapter, dispatchToOrchestrator });
   registerMessageRoutes(app, { webAdapter, dispatchToOrchestrator, lockManager });
   registerCodebaseRoutes(app, registration);
+  registerRouteSuggestionRoutes(app);
 
   app.doc('/api/openapi.json', {
     openapi: '3.0.0',
