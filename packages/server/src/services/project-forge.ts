@@ -99,11 +99,13 @@ async function readProjectForge(
   const metadata = discovery.plugins.find(
     plugin => plugin.metadata.name === forge.plugin.name
   )?.metadata;
+  // `repo.overview` is optional: a plugin that does not declare it gives the project no tab.
+  if (metadata?.capabilities.includes('repo.overview') !== true) return { kind: 'none' };
   const identity = {
     kind: 'forge' as const,
     forge: {
-      name: metadata?.display?.name ?? forge.forge,
-      ...(metadata?.display?.icon ? { icon: metadata.display.icon } : {}),
+      name: metadata.display?.name ?? forge.forge,
+      ...(metadata.display?.icon ? { icon: metadata.display.icon } : {}),
     },
     repo: { host: forge.repo.host, path: forge.repo.path },
     plugin: { name: forge.plugin.name, version: forge.plugin.version },

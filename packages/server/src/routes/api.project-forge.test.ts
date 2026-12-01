@@ -80,9 +80,10 @@ function forgeWorld(
   overview: (request: ForgeRequest) => RepoOverview | ForgeError,
   faults: Faults = {},
   /** Each plugin's `token_env` from Archon's config, which replaces the plugin's own. */
-  pluginTokenEnv: ReadonlyMap<string, string> = new Map()
+  pluginTokenEnv: ReadonlyMap<string, string> = new Map(),
+  installed: PluginMetadata[] = [github, gitlab]
 ) {
-  const plugins = [github, gitlab].map(metadata => ({
+  const plugins = installed.map(metadata => ({
     metadata,
     command: 'unused',
     args: [],
@@ -238,7 +239,23 @@ describe('GET /api/codebases/{id}/forge', () => {
     expect(body.overview.value.stats.prs_open?.count).toBe(0);
   });
 
-  test('a plugin that predates the operation fails the overview with its remedy', async () => {
+  test('a plugin that does not declare the operation gives no forge and is never asked for it', async () => {
+    const world = forgeWorld(
+      () => ({ kind: 'invalid_request', message: 'unexpected operation' }),
+      {},
+      new Map(),
+      [{ ...github, capabilities: ['resolve'] }, gitlab]
+    );
+    expect(await world.get('archon')).toEqual({ status: 200, body: { kind: 'none' } });
+    expect(world.overviews()).toHaveLength(0);
+    // The plugin of another remote that declares it still gives that project its forge.
+    expect((await world.get('lab')).body).toMatchObject({
+      kind: 'forge',
+      forge: { name: 'GitLab' },
+    });
+  });
+
+  test('a plugin that declares the operation and then refuses it fails the overview with its remedy', async () => {
     const { status, body } = await failing({
       kind: 'unsupported_op',
       message: 'plugin github does not support repo.overview',

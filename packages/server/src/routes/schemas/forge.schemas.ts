@@ -17,8 +17,8 @@ const projectForgeErrorSchema = z.object({
 /**
  * A project's repository on its forge.
  *
- * `none` is a project with no forge: a folder, or a remote no plugin claims. `unresolved`
- * means Archon could not tell which forge serves the remote. A `forge` names the plugin
+ * `none` is a project with no forge to show: a folder, a remote no plugin claims, or a
+ * remote whose plugin does not declare `repo.overview`. `unresolved` means Archon could not tell which forge serves the remote. A `forge` names the plugin
  * that answered and carries the forge contract's overview as it is, where an absent
  * optional fact is one the forge does not have, never zero; a failed read is a state
  * with its reason, never an empty overview.
