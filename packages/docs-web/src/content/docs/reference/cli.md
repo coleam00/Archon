@@ -2412,10 +2412,10 @@ removal failed part way. The runs keep their rows and
 events, and a later `--retention` does not list them again. Each run past the window that
 keeps its files is printed with why: it has not ended, it left asks or waits open on its
 item, a sub-run of it has not ended, a run that continues from it has not ended, or one
-of its run directories links outside the project workspace. A run whose files it could not
-find is printed with why: no storage location can be built for it, or none of its files is
-on this disk (when machines share one database, the one holding a run's files removes
-them). A path it could not check
+of its run directories links outside the project workspace, or this install uses a
+PostgreSQL database other Archon homes may share (then every run is kept). A run whose
+files it could not find is printed because no storage location can be built for it. A path
+it could not check
 or remove is printed with the error to stderr, its run is not counted as freed, and the
 command exits 1. With `retention.days: false`
 it says retention is off and removes nothing. It takes no days argument and cannot be

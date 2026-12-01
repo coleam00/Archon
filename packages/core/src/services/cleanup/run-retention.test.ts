@@ -21,7 +21,10 @@ import { runConfiguredRetention, runRetentionPass } from './run-retention';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH'].map(key => [key, process.env[key]])
+  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH', 'DATABASE_URL'].map(key => [
+    key,
+    process.env[key],
+  ])
 );
 let projectRoot: string;
 let otherRoot: string;
@@ -30,6 +33,8 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = roots(await mkdtemp(join(tmpdir(), 'run-retention-')));
   process.env.ARCHON_DOCKER = '';
   process.env.WORKSPACE_PATH = '';
+  // SQLite, whatever the shell has: the pass decides ownership by the database kind.
+  process.env.DATABASE_URL = '';
   projectRoot = join(getArchonWorkspacesPath(), 'owner', 'repo');
   otherRoot = join(getArchonWorkspacesPath(), 'owner', 'other');
 });
@@ -136,22 +141,33 @@ test('a run with a directory linked outside the workspace is kept whole and neve
   }
 });
 
-test('a run none of whose files is on this disk is reported by id and reason, and never claimed', async () => {
-  // Another machine sharing the database ran it, under the same home path as this one.
+test('on PostgreSQL every eligible run keeps its files and is reported as a shared database', async () => {
+  // Only the env is read; no connection is made.
+  process.env.DATABASE_URL = 'postgres://archon@localhost/archon';
+  const paths = await writeRunFiles(projectRoot, id(1));
   const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
   const info = spyOn(getLog(), 'info');
   try {
     const report = await runRetentionPass(store, { days: 14, apply: true });
     expect(claims).toEqual([]);
+    for (const path of paths) expect(existsSync(path)).toBe(true);
     expect(report.projects).toEqual([]);
-    expect(report.unlocated).toEqual([{ runId: id(1), reason: 'not_on_this_disk' }]);
+    expect(report.kept).toEqual([{ runId: id(1), reason: 'shared_database' }]);
     expect(info).toHaveBeenCalledWith(
-      { runId: id(1), reason: 'not_on_this_disk' },
-      'run_files.retention_unlocated'
+      expect.objectContaining({ runId: id(1), reason: 'shared_database' }),
+      'run_files.retention_kept'
     );
   } finally {
     info.mockRestore();
   }
+});
+
+test('on SQLite a run whose files are already gone is claimed and counted at 0 bytes', async () => {
+  const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
+  const report = await runRetentionPass(store, { days: 14, apply: true });
+  expect(claims).toEqual([[id(1)]]);
+  expect(report.projects).toEqual([{ root: projectRoot, runs: 1, bytes: 0 }]);
+  expect(report.unlocated).toEqual([]);
 });
 
 test('a run whose removal fails part way is reported, not counted as freed, and the pass goes on', async () => {

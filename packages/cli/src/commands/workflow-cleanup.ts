@@ -191,12 +191,12 @@ const KEPT_REASONS: Record<RetentionKeptReason, string> = {
   live_sub_run: 'a sub-run of it has not ended',
   live_continuation: 'a run that continues from it has not ended',
   outside_workspace: 'a run directory links outside the project workspace',
+  shared_database:
+    "this install uses a PostgreSQL database that other Archon homes may share, so retention removes no run's files on it",
 };
 
 const UNLOCATED_REASONS: Record<RetentionUnlocatedReason, string> = {
   no_storage_root: 'no storage location can be built for it',
-  not_on_this_disk:
-    'none of its files is on this disk; the install that ran it (another machine sharing this database) removes them',
 };
 
 /**

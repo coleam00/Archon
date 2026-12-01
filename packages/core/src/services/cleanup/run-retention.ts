@@ -12,22 +12,22 @@ import type {
   IWorkflowStore,
   RunFilesKeptReason,
 } from '@archon/workflows/store';
-import { lstat } from 'node:fs/promises';
 import { loadRetentionDays } from '../../config/retention-config';
 import { getLog } from './log';
 import { locateRunFiles, removeRunFiles, runPathsOutsideWorkspace } from './run-files';
 import type { RemovePath } from './run-files';
 
-/** Why a pass left a run's files: a store guard, or a run directory linked elsewhere. */
-export type RetentionKeptReason = RunFilesKeptReason | 'outside_workspace';
+/**
+ * Why a pass left a run's files: a store guard, a run directory linked elsewhere, or a
+ * database other Archon homes may share (`runRetentionPass` decides that once per pass).
+ */
+export type RetentionKeptReason = RunFilesKeptReason | 'outside_workspace' | 'shared_database';
 
 /**
- * Why a pass could not find an eligible run's files here: no storage root can be built for
- * it (no trusted root, or an id that is not a run id), or none of its paths is on this
- * disk. The second is how a run another install ran looks from here, when several machines
- * share one database: only the install holding the files may retire the run.
+ * Why a pass could not find an eligible run's files: no storage root can be built for it
+ * (no trusted root, or an id that is not a run id).
  */
-export type RetentionUnlocatedReason = 'no_storage_root' | 'not_on_this_disk';
+export type RetentionUnlocatedReason = 'no_storage_root';
 
 export interface RetentionReport {
   days: number;
@@ -57,23 +57,10 @@ type RetentionStore = Pick<
 
 const measureOnly: RemovePath = async () => undefined;
 
-/** Whether `path` exists, without following a symlink. */
-async function present(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
-    throw error;
-  }
-}
-
 /**
- * Where an eligible run's files are, when this install holds them and all of them can be
- * removed. A run is claimed only when at least one of its paths is on this disk: a matching
- * path is not proof by itself, since machines sharing one database may share a home path
- * too, and a run claimed here would never be swept by the install that holds its files. A
- * run whose project lookup or containment check fails goes in the report and is not
+ * Where an eligible run's files are, when all of them can be removed. Whether the run is
+ * this install's at all is decided once per pass, by the database kind (`runRetentionPass`).
+ * A run whose project lookup or containment check fails goes in the report and is not
  * claimed, so the next pass tries it again. A run with a run directory linked outside the
  * workspace keeps all its files and stays resumable, rather than losing some of them.
  */
@@ -99,11 +86,9 @@ async function removableRoot(
   }
   const outside: { path: string; linksTo: string }[] = [];
   let checked = true;
-  let found = false;
   for (const path of location.paths) {
     try {
       outside.push(...(await runPathsOutsideWorkspace([path])));
-      if (await present(path)) found = true;
     } catch (error) {
       report.failed.push({ runId: run.id, path, error: describeError(error) });
       checked = false;
@@ -116,10 +101,6 @@ async function removableRoot(
       reason: 'outside_workspace',
       detail: outside.map(({ path, linksTo }) => `${path} is ${linksTo}`).join('; '),
     });
-    return undefined;
-  }
-  if (!found) {
-    report.unlocated.push({ runId: run.id, reason: 'not_on_this_disk' });
     return undefined;
   }
   return location.root;
@@ -169,6 +150,18 @@ export async function runRetentionPass(
     failed: [],
     unlocated: [],
   };
+  // On PostgreSQL several Archon homes may share the database, and nothing records which
+  // home ran a run, so no run is provably this install's: keep every one. A SQLite database
+  // and the file store live in this home, so every run in them is this install's. A
+  // home-owner record that lets PostgreSQL installs retire their own runs is a later item.
+  // Loaded here so a file-store wake does not load the database adapters.
+  if ((await import('../../db/connection')).getDatabaseType() === 'postgresql') {
+    report.kept.push(
+      ...eligible.map(run => ({ runId: run.id, reason: 'shared_database' as const }))
+    );
+    logReport(report);
+    return report;
+  }
   let removable: { run: DeletedWorkflowRun; root: string }[] = [];
   for (const run of eligible) {
     const root = await removableRoot(run, store, report);
@@ -183,9 +176,24 @@ export async function runRetentionPass(
     const claimed = new Set(runs.map(run => run.id));
     removable = removable.filter(({ run }) => claimed.has(run.id));
   }
+  report.projects = await removeFiles(removable, store, report, apply ? remove : measureOnly);
+  logReport(report);
+  return report;
+}
+
+/**
+ * Remove (or, with `measureOnly`, measure) each run's files one run at a time, adding
+ * failures to `report`; returns the per-project totals.
+ */
+async function removeFiles(
+  removable: readonly { run: DeletedWorkflowRun; root: string }[],
+  store: RetentionStore,
+  report: RetentionReport,
+  remove: RemovePath | undefined
+): Promise<RetentionReport['projects']> {
   const projects = new Map<string, { runs: number; bytes: number }>();
   for (const { run, root } of removable) {
-    const files = await removeRunFiles([run], store, apply ? remove : measureOnly);
+    const files = await removeRunFiles([run], store, remove);
     report.failed.push(...files.failed.map(failure => ({ runId: run.id, ...failure })));
     report.unlocated.push(
       ...files.unlocated.map(runId => ({ runId, reason: 'no_storage_root' as const }))
@@ -196,12 +204,10 @@ export async function runRetentionPass(
     const whole = files.failed.length === 0 && files.unlocated.length === 0;
     if (whole) project.runs++;
     projects.set(root, project);
-    if (apply && whole)
+    if (report.applied && whole)
       getLog().info({ runId: run.id, bytes: files.removedBytes }, 'run_files.retired');
   }
-  report.projects = [...projects].map(([root, project]) => ({ root, ...project }));
-  logReport(report);
-  return report;
+  return [...projects].map(([root, project]) => ({ root, ...project }));
 }
 
 /**
