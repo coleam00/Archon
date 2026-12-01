@@ -102,6 +102,17 @@ export interface PreparingBinding {
  * process that claimed it. A claim by an older binary records none, and a record that does
  * not read is treated the same: such a preparer can never be proven gone.
  */
+/**
+ * Every binding a process is preparing now, with its owner. Exported, with `heldStartsSql`, so the
+ * index test in `sqlite-migrations.test.ts` asserts the statement that ships, not a copy of it.
+ */
+export const preparingBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
+            b.preparation_owner, b.preparation_process, b.updated_at, r.item_key AS receipt_item_key
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.preparation_status = 'preparing' AND b.preparation_owner IS NOT NULL
+      ORDER BY b.updated_at, b.binding_id`;
+
 export async function listPreparingBindings(): Promise<PreparingBinding[]> {
   const rows = await getDatabase().query<{
     receipt_id: string;
@@ -113,14 +124,7 @@ export async function listPreparingBindings(): Promise<PreparingBinding[]> {
     preparation_owner: string | null;
     preparation_process: unknown;
     updated_at: string | Date;
-  }>(
-    `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key, b.preparation_owner,
-            b.preparation_process, b.updated_at, r.item_key AS receipt_item_key
-       FROM remote_agent_start_receipt_bindings b
-       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.preparation_status = 'preparing' AND b.preparation_owner IS NOT NULL
-      ORDER BY b.updated_at, b.binding_id`
-  );
+  }>(preparingBindingsSql);
   return rows.rows.map(row => {
     const intent = heldIntent(row.intent);
     return {
@@ -190,6 +194,14 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
   }));
 }
 
+/** Every start waiting to be prepared, oldest first; exported for the index test. */
+export const heldStartsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
+            r.item_key AS receipt_item_key, r.received_at
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.preparation_status IN ('pending','failed')
+      ORDER BY b.created_at, b.binding_id`;
+
 export async function listHeldStarts(): Promise<HeldStart[]> {
   const db = getDatabase();
   const bindings = await db.query<{
@@ -200,14 +212,7 @@ export async function listHeldStarts(): Promise<HeldStart[]> {
     item_key: string | null;
     receipt_item_key: string | null;
     received_at: string | Date;
-  }>(
-    `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
-            r.item_key AS receipt_item_key, r.received_at
-       FROM remote_agent_start_receipt_bindings b
-       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.preparation_status IN ('pending','failed')
-      ORDER BY b.created_at, b.binding_id`
-  );
+  }>(heldStartsSql);
   const queued = await db.query<{
     id: string;
     host_id: string;

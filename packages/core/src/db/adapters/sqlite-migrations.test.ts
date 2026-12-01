@@ -11,6 +11,8 @@ import { getSchemaSQL } from '../bundled-schema';
 import { runEventsSql } from '../run-events-sql';
 import { metricRecordsSql } from '../workflow-metrics';
 import { queuedItemStartsSql, receiptBindingsSql, skippedItemStartsSql } from '../resource-starts';
+import { heldStartsSql, preparingBindingsSql } from '../install-hold';
+import { refusedStartBindingsSql } from '../refused-starts';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -587,6 +589,56 @@ describe('idx_workflow_events_run_type', () => {
       detail: string;
     }[];
     expect(plan.map(row => row.detail).join('\n')).toContain('idx_workflow_events_run_type');
+  });
+});
+
+describe('start ledger indexes', () => {
+  /**
+   * Every attention stream reads the start ledger whole each time its tail reaches the head: the
+   * bindings being prepared, the held starts and the refusals. Each asks for one preparation
+   * status and names no host, so `idx_start_binding_preparation` — which leads with host_id —
+   * cannot serve them, and each read was a full scan of the table.
+   */
+  test('are created on an existing database and serve the ledger reads', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const raw = new Database(path);
+    try {
+      raw.run('DROP INDEX idx_start_binding_status_updated');
+      raw.run('DROP INDEX idx_start_binding_status_created');
+    } finally {
+      raw.close();
+    }
+    expect(raw_indexes(path)).not.toContain('idx_start_binding_status_updated');
+
+    // The digest covers createSchema's source and the migration steps, so reopening converges
+    // both indexes on a database that predates them.
+    await new SqliteAdapter(path).close();
+
+    expect(raw_indexes(path)).toContain('idx_start_binding_status_updated');
+    expect(raw_indexes(path)).toContain('idx_start_binding_status_created');
+
+    const shape = raw_query(
+      path,
+      "SELECT sql FROM sqlite_master WHERE name = 'idx_start_binding_status_created'"
+    ) as { sql: string }[];
+    expect(shape[0]?.sql).toContain('(preparation_status, created_at, binding_id)');
+
+    const plan = (sql: string): string =>
+      (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
+        .map(row => row.detail)
+        .join('\n');
+    expect(plan(preparingBindingsSql)).toContain(
+      'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
+    );
+    expect(plan(refusedStartBindingsSql)).toContain(
+      'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
+    );
+    // The held starts ask for two statuses, so their rows are merged and sorted; the seeks are
+    // what leave the scan.
+    expect(plan(heldStartsSql)).toContain(
+      'USING INDEX idx_start_binding_status_created (preparation_status=?)'
+    );
   });
 });
 
