@@ -107,6 +107,18 @@ describe('parsePiConfig', () => {
     expect(parsePiConfig({ maxConcurrent: null })).toEqual({});
   });
 
+  test('parses shellTimeoutMs as a positive integer of milliseconds', () => {
+    expect(parsePiConfig({ shellTimeoutMs: 1_800_000 })).toEqual({ shellTimeoutMs: 1_800_000 });
+  });
+
+  test('drops invalid shellTimeoutMs values silently', () => {
+    expect(parsePiConfig({ shellTimeoutMs: 0 })).toEqual({});
+    expect(parsePiConfig({ shellTimeoutMs: -1 })).toEqual({});
+    expect(parsePiConfig({ shellTimeoutMs: 1.5 })).toEqual({});
+    expect(parsePiConfig({ shellTimeoutMs: '30m' })).toEqual({});
+    expect(parsePiConfig({ shellTimeoutMs: null })).toEqual({});
+  });
+
   test('parses nodes with per-node overrides', () => {
     expect(
       parsePiConfig({

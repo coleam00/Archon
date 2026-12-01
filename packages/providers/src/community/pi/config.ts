@@ -78,6 +78,18 @@ const portableFields = {
   model: piModelRefSchema.optional(),
   ...extensionFields,
   nodes: z.record(z.string(), z.strictObject(extensionFields)).optional(),
+  /**
+   * A deadline, in milliseconds, for every shell command a Pi node runs: a `bash` (or
+   * `powershell`) call that names no timeout of its own is given this one, and a command that
+   * names one keeps it.
+   *
+   * Pi's shell tools have no default timeout, and an open tool call suspends the node's idle
+   * watchdog, so a command that never returns — a blocked pipe, a FIFO open, a read on a terminal
+   * — holds the node until the run is abandoned. With this set, the command ends as a tool error
+   * ("Command timed out after N seconds"), which the agent sees and can work around, and the turn
+   * survives. Unset is Pi's own behaviour and is the default.
+   */
+  shellTimeoutMs: z.number().int().positive().optional(),
 };
 const processFields = {
   /**

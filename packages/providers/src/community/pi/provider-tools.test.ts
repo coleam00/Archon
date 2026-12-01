@@ -242,6 +242,101 @@ describe('PiProvider tools', () => {
     expect(merged.env.PATH).toBeUndefined();
   });
 
+  test('assistants.pi.shellTimeoutMs reaches the bash tool Archon builds', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateBashTool.mockClear();
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        assistantConfig: { shellTimeoutMs: 1_800_000 },
+      })
+    );
+
+    const bash = mockCreateBashTool.mock.calls[0] as [string, { operations?: unknown }];
+    expect(bash[1].operations).toBeDefined();
+  });
+
+  test('no shellTimeoutMs leaves the bash tool untouched', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateBashTool.mockClear();
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, { model: 'google/gemini-2.5-pro' })
+    );
+
+    // Nothing for Archon to supply: the session starts without customTools and Pi builds its own.
+    expect(mockCreateBashTool).not.toHaveBeenCalled();
+  });
+
+  test('a Pi shellPath setting reaches the bash tool Archon builds', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateBashTool.mockClear();
+    mockSettingsManagerInMemory.mockImplementationOnce(() => ({
+      getDefaultTools: () => undefined,
+      getShellPath: () => '/bin/zsh',
+      getShellCommandPrefix: () => undefined,
+    }));
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        nodeConfig: { allowed_tools: ['bash'] },
+      })
+    );
+
+    // Pi applies its own `shellPath` setting only inside the operations it builds, so a tool
+    // Archon supplies operations to has to carry the path itself.
+    const bash = mockCreateBashTool.mock.calls[0] as [string, { operations?: unknown }];
+    expect(bash[1].operations).toBeDefined();
+  });
+
+  test('a Pi shellCommandPrefix setting reaches the bash tool Archon builds', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateBashTool.mockClear();
+    mockSettingsManagerInMemory.mockImplementationOnce(() => ({
+      getDefaultTools: () => undefined,
+      getShellPath: () => undefined,
+      getShellCommandPrefix: () => 'export PRELOADED=1',
+    }));
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        nodeConfig: { allowed_tools: ['bash'] },
+      })
+    );
+
+    const bash = mockCreateBashTool.mock.calls[0] as [string, { commandPrefix?: string }];
+    expect(bash[1].commandPrefix).toBe('export PRELOADED=1');
+  });
+
+  test('a shell deadline reaches the PowerShell tool too', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreatePowerShellTool.mockClear();
+    mockSettingsManagerInMemory.mockImplementationOnce(() => ({
+      // `powershell` reaches Pi through the user's defaultTools setting, not `allowed_tools`.
+      getDefaultTools: () => ['read', 'powershell'],
+      getShellPath: () => undefined,
+      getShellCommandPrefix: () => undefined,
+    }));
+
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        assistantConfig: { shellTimeoutMs: 1_800_000 },
+      })
+    );
+
+    const shell = mockCreatePowerShellTool.mock.calls[0] as [string, { operations?: unknown }];
+    expect(shell[1].operations).toBeDefined();
+  });
+
   test('empty requestOptions.env does NOT construct a spawnHook', async () => {
     process.env.GEMINI_API_KEY = 'sk-test';
     resetScript(scriptedAgentEnd());
@@ -264,6 +359,8 @@ describe('PiProvider tools', () => {
     resetScript(scriptedAgentEnd());
     mockSettingsManagerInMemory.mockImplementationOnce(() => ({
       getDefaultTools: () => ['read', 'grep', 'ls', 'powershell'],
+      getShellPath: () => undefined,
+      getShellCommandPrefix: () => undefined,
     }));
 
     await consume(
@@ -289,6 +386,8 @@ describe('PiProvider tools', () => {
     resetScript(scriptedAgentEnd());
     mockSettingsManagerInMemory.mockImplementationOnce(() => ({
       getDefaultTools: () => ['read', 'bash', 'powershell'],
+      getShellPath: () => undefined,
+      getShellCommandPrefix: () => undefined,
     }));
 
     await consume(

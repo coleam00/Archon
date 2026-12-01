@@ -222,6 +222,8 @@ export const mockSettingsManagerCreate = mock(() => ({
 }));
 export const mockSettingsManagerInMemory = mock((_settings?: unknown) => ({
   getDefaultTools: (): string[] | undefined => undefined,
+  getShellPath: (): string | undefined => undefined,
+  getShellCommandPrefix: (): string | undefined => undefined,
 }));
 export const mockResourceLoaderReload = mock(async () => undefined);
 
