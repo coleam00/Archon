@@ -22,7 +22,7 @@ import {
   sourceEntriesFreedBy,
   sweepSourceStores,
 } from './run-files';
-import type { RemovePath } from './run-files';
+import type { RemovePath, RunFileKind, RunPath } from './run-files';
 
 /**
  * Why a pass left a run's files: a store guard, a run directory linked elsewhere, or a
@@ -42,9 +42,11 @@ export interface RetentionReport {
   applied: boolean;
   /**
    * Per project storage root, the runs whose files were (or would be) all removed, and the
-   * bytes removed, counting those of a run whose removal failed part way.
+   * bytes removed, counting those of a run whose removal failed part way. `byKind` splits
+   * `bytes` by the kind of run file; the shared source store entries a pass frees are
+   * `source`.
    */
-  projects: { root: string; runs: number; bytes: number }[];
+  projects: { root: string; runs: number; bytes: number; byKind: Record<RunFileKind, number> }[];
   /** Runs past the window whose files stay, with why. */
   kept: { runId: string; reason: RetentionKeptReason; detail?: string }[];
   /**
@@ -75,7 +77,7 @@ async function removableRoot(
   run: DeletedWorkflowRun,
   store: RetentionStore,
   report: RetentionReport
-): Promise<{ root: string; paths: string[] } | undefined> {
+): Promise<{ root: string; paths: RunPath[] } | undefined> {
   let location;
   try {
     location = await locateRunFiles(run, store);
@@ -93,7 +95,7 @@ async function removableRoot(
   }
   const outside: { path: string; linksTo: string }[] = [];
   let checked = true;
-  for (const path of location.paths) {
+  for (const { path } of location.paths) {
     try {
       outside.push(...(await runPathsOutsideWorkspace([path])));
     } catch (error) {
@@ -188,7 +190,7 @@ export async function runRetentionPass(
   return report;
 }
 
-type Removable = { run: DeletedWorkflowRun; root: string; paths: string[] };
+type Removable = { run: DeletedWorkflowRun; root: string; paths: RunPath[] };
 
 /**
  * Remove (in a dry run, measure) each run's paths one run at a time, then what each
@@ -199,20 +201,34 @@ async function removeFiles(
   report: RetentionReport,
   remove: RemovePath | undefined
 ): Promise<RetentionReport['projects']> {
-  const projects = new Map<string, { runs: number; bytes: number }>();
+  const projects = new Map<string, Omit<RetentionReport['projects'][number], 'root'>>();
   for (const { run, root, paths } of removable) {
-    const files = await removeRunPaths(paths, report.applied ? remove : measureOnly);
-    report.failed.push(...files.failed.map(failure => ({ runId: run.id, ...failure })));
-    const project = projects.get(root) ?? { runs: 0, bytes: 0 };
-    project.bytes += files.removedBytes;
-    // A run counts only when every one of its paths went (or would go).
-    if (files.failed.length === 0) project.runs++;
+    const project = projects.get(root) ?? {
+      runs: 0,
+      bytes: 0,
+      byKind: { artifacts: 0, logs: 0, source: 0 },
+    };
     projects.set(root, project);
-    if (report.applied && files.failed.length === 0)
-      getLog().info({ runId: run.id, bytes: files.removedBytes }, 'run_files.retired');
+    let runBytes = 0;
+    let runFailed = false;
+    for (const { kind, path } of paths) {
+      const files = await removeRunPaths([path], report.applied ? remove : measureOnly);
+      report.failed.push(...files.failed.map(failure => ({ runId: run.id, ...failure })));
+      project.byKind[kind] += files.removedBytes;
+      runBytes += files.removedBytes;
+      if (files.failed.length > 0) runFailed = true;
+    }
+    project.bytes += runBytes;
+    // A run counts only when every one of its paths went (or would go).
+    if (!runFailed) project.runs++;
+    if (report.applied && !runFailed)
+      getLog().info({ runId: run.id, bytes: runBytes }, 'run_files.retired');
   }
-  for (const [root, project] of projects)
-    project.bytes += await storeBytes(root, removable, report, remove);
+  for (const [root, project] of projects) {
+    const freed = await storeBytes(root, removable, report, remove);
+    project.bytes += freed;
+    project.byKind.source += freed;
+  }
   return [...projects].map(([root, project]) => ({ root, ...project }));
 }
 

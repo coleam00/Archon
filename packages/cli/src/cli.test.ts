@@ -1886,6 +1886,27 @@ describe('pre-dispatch gates --json error envelope', () => {
     expect(status).toBe(0);
   });
 
+  it('runs home status outside a git repository, and refuses home without status', () => {
+    const report = spawnJsonError(['home', 'status', '--json', '--cwd', tmpdir()], {
+      DATABASE_URL: '',
+    });
+    expect(report.status).toBe(0);
+    expect(report.envelope()).toMatchObject({
+      home: jsonEnvelopeHome,
+      store: { kind: 'sqlite', events: 0 },
+      projects: [],
+      failed: [],
+    });
+    for (const argv of [['home'], ['home', 'clean'], ['home', 'status', 'extra']]) {
+      const refused = spawnJsonError([...argv, '--json', '--cwd', tmpdir()], { DATABASE_URL: '' });
+      expect(refused.status).toBe(1);
+      expect(refused.envelope()).toEqual({
+        ok: false,
+        error: 'Usage: archon home status [--json]',
+      });
+    }
+  });
+
   it('lets workflow attention past the git gate in every scope', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'archon-attention-outside-'));
     try {

@@ -160,7 +160,7 @@ test('the orphan sweep lists only old run-id paths without a row, and removes on
   const { orphans: listed, linked, deferred } = await findOrphanRunFiles(host.deps.store);
   expect(linked).toEqual([]);
   // The young paths with no row are counted, with when the newest becomes old enough.
-  expect(deferred.count).toBe(young.length);
+  expect(deferred.paths.map(({ path }) => path).sort()).toEqual([...young].sort());
   expect(deferred.readyAt?.getTime()).toBeGreaterThan(Date.now());
   expect(listed.map(entry => entry.path).sort()).toEqual([...orphan].sort());
   expect(listed.every(entry => entry.bytes >= 50)).toBe(true);

@@ -167,7 +167,9 @@ test('on SQLite a run whose files are already gone is claimed and counted at 0 b
   const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
   const report = await runRetentionPass(store, { days: 14, apply: true });
   expect(claims).toEqual([[id(1)]]);
-  expect(report.projects).toEqual([{ root: projectRoot, runs: 1, bytes: 0 }]);
+  expect(report.projects).toEqual([
+    { root: projectRoot, runs: 1, bytes: 0, byKind: { artifacts: 0, logs: 0, source: 0 } },
+  ]);
   expect(report.unlocated).toEqual([]);
 });
 
@@ -199,7 +201,14 @@ test('a run whose removal fails part way is reported, not counted as freed, and 
     expect(existsSync(artifacts)).toBe(true);
     // Only the run whose files all went counts; the bytes are everything that went: the
     // failing run's log and the other run's log, not the artifacts that stayed.
-    expect(report.projects).toEqual([{ root: projectRoot, runs: 1, bytes: 123 + 456 }]);
+    expect(report.projects).toEqual([
+      {
+        root: projectRoot,
+        runs: 1,
+        bytes: 123 + 456,
+        byKind: { artifacts: 0, logs: 123 + 456, source: 0 },
+      },
+    ]);
     const retired = info.mock.calls.filter(([, event]) => event === 'run_files.retired');
     expect(retired.map(([fields]) => (fields as { runId: string }).runId)).toEqual([id(2)]);
     expect(error).toHaveBeenCalledWith(
@@ -236,13 +245,24 @@ test('a project whose run directory cannot be checked fails its run alone; other
   ]);
 });
 
-test('the bytes reported are the sizes of the files that go, dry run and applied alike', async () => {
-  // Runs with only a log: the files' own sizes, with no directory entries to count.
+test('the bytes reported are the sizes of the files that go, by kind, dry run and applied alike', async () => {
+  // Plain files only: their own sizes, with no directory entries to count.
   await mkdir(join(projectRoot, 'logs'), { recursive: true });
   await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'x'.repeat(123));
   await writeFile(getRunLogPathForRoot(projectRoot, id(2)), 'y'.repeat(456));
+  await mkdir(dirname(getRunArtifactsDirForRoot(projectRoot, id(1))), { recursive: true });
+  await writeFile(getRunArtifactsDirForRoot(projectRoot, id(1)), 'z'.repeat(77));
+  await mkdir(dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(2))), { recursive: true });
+  await writeFile(getRunWorkflowSourceDirForRoot(projectRoot, id(2)), 'w'.repeat(11));
   const { store } = storeOf({ eligible: [run(1), run(2)], kept: [] });
-  const expected = [{ root: projectRoot, runs: 2, bytes: 579 }];
+  const expected = [
+    {
+      root: projectRoot,
+      runs: 2,
+      bytes: 579 + 77 + 11,
+      byKind: { artifacts: 77, logs: 579, source: 11 },
+    },
+  ];
   expect((await runRetentionPass(store, { days: 14, apply: false })).projects).toEqual(expected);
   expect((await runRetentionPass(store, { days: 14, apply: true })).projects).toEqual(expected);
 });
@@ -306,4 +326,10 @@ test('a shared source entry is measured by a dry run without being touched, and 
   expect(applied.projects).toEqual(dry.projects);
   // Directory sizes differ by filesystem, so only that something was freed is fixed here.
   expect(applied.projects[0]?.bytes).toBeGreaterThan(0);
+  // Links and the store entries they free are all frozen source.
+  expect(applied.projects[0]?.byKind).toEqual({
+    artifacts: 0,
+    logs: 0,
+    source: applied.projects[0]?.bytes ?? -1,
+  });
 });

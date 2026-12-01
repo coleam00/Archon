@@ -400,6 +400,8 @@ async function dispatchCommand(base: CliRouteContext): Promise<number> {
 const NO_GIT_COMMANDS = [
   'state',
   'metrics',
+  // The home report covers the whole install and never reads the working project.
+  'home',
   'tracker',
   'trigger',
   'hold',
@@ -528,6 +530,8 @@ async function dispatchGatedCommand(ctx: CliRouteContext): Promise<number> {
       return await routes.runState(ctx);
     case 'metrics':
       return await routes.runMetrics(ctx);
+    case 'home':
+      return await routes.runHome(ctx);
     case 'tracker':
       return await routes.runTracker(ctx);
     case 'trigger':

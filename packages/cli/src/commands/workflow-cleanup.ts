@@ -14,6 +14,7 @@ import {
   type RunFilesReport,
 } from '@archon/core/services/cleanup/run-files';
 import { loadRetentionDays } from '@archon/core/config/retention-config';
+import { loadOpenedStoreKind, type OpenedStoreKind } from '@archon/core/config/store-selection';
 import {
   runRetentionPass,
   type RetentionKeptReason,
@@ -22,15 +23,6 @@ import {
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { getFileStoreRoot } from '../utils/workflow-host';
 import { getLog } from './workflow-shared';
-
-/** The store this CLI process opened: the file store, or the database `DATABASE_URL` picks. */
-export type CleanupStoreKind = 'files' | 'sqlite' | 'postgresql';
-
-async function selectedStoreKind(): Promise<CleanupStoreKind> {
-  const { loadStoreSelection } = await import('@archon/core/config/store-selection');
-  if ((await loadStoreSelection()) === 'files') return 'files';
-  return (await import('@archon/core/db/connection')).getDatabaseType();
-}
 
 /**
  * The retry hint after a failed removal. `--orphans` waits until a path is
@@ -123,7 +115,7 @@ export async function workflowCleanupCommand(
  * Another store history on this ARCHON_HOME. Switching stores keeps the old one, and its
  * runs have no row in the open store, so their files would read as orphans here.
  */
-async function otherStoreHistory(kind: CleanupStoreKind): Promise<string | undefined> {
+async function otherStoreHistory(kind: OpenedStoreKind): Promise<string | undefined> {
   // Loaded here so a file-store install does not load the database adapters to list files.
   const { getSqliteDbPath } = await import('@archon/core/db/connection');
   const sqlitePath = getSqliteDbPath();
@@ -140,17 +132,17 @@ async function otherStoreHistory(kind: CleanupStoreKind): Promise<string | undef
  */
 export async function workflowOrphanCleanupCommand(
   host: { deps: { store: Pick<IWorkflowStore, 'getWorkflowRun'> } },
-  options: { yes: boolean; storeKind?: CleanupStoreKind }
+  options: { yes: boolean; storeKind?: OpenedStoreKind }
 ): Promise<number> {
   const { orphans, linked, deferred } = await findOrphanRunFiles(host.deps.store);
   for (const { path, linksTo } of linked)
     console.log(`Skipped ${path}: it is ${linksTo}, outside the project workspace.`);
-  if (deferred.count > 0 && deferred.readyAt)
+  if (deferred.paths.length > 0 && deferred.readyAt)
     console.log(
-      `Left ${String(deferred.count)} path(s) of runs with no row for now: each changed in the last ${String(ORPHAN_MIN_AGE_MS / 3_600_000)} hours and may belong to a run being created. Run again after ${deferred.readyAt.toISOString()} to list them.`
+      `Left ${String(deferred.paths.length)} path(s) of runs with no row for now: each changed in the last ${String(ORPHAN_MIN_AGE_MS / 3_600_000)} hours and may belong to a run being created. Run again after ${deferred.readyAt.toISOString()} to list them.`
     );
   if (orphans.length === 0) {
-    if (deferred.count === 0) console.log('No files of deleted runs found.');
+    if (deferred.paths.length === 0) console.log('No files of deleted runs found.');
     return 0;
   }
   for (const { path, bytes } of orphans) console.log(`${formatBytes(bytes)}\t${path}`);
@@ -158,7 +150,7 @@ export async function workflowOrphanCleanupCommand(
   console.log(
     `Found ${String(orphans.length)} path(s), ${formatBytes(total)}, of runs this store has no row for, or of shared workflow source no kept run uses.`
   );
-  const kind = options.storeKind ?? (await selectedStoreKind());
+  const kind = options.storeKind ?? (await loadOpenedStoreKind());
   // A PostgreSQL database leaves nothing in ARCHON_HOME to detect, so a shell without
   // DATABASE_URL lists its runs' files here. Say so before anything is removed.
   if (kind !== 'postgresql')
@@ -185,7 +177,7 @@ export async function workflowOrphanCleanupCommand(
   return reportLeftovers(report) ? 1 : 0;
 }
 
-const KEPT_REASONS: Record<RetentionKeptReason, string> = {
+export const KEPT_REASONS: Record<RetentionKeptReason, string> = {
   not_ended: 'it has not ended',
   open_asks_or_waits: 'it left asks or waits open on its item',
   live_sub_run: 'a sub-run of it has not ended',
@@ -195,7 +187,7 @@ const KEPT_REASONS: Record<RetentionKeptReason, string> = {
     "this install uses a PostgreSQL database that other Archon homes may share, so retention removes no run's files on it",
 };
 
-const UNLOCATED_REASONS: Record<RetentionUnlocatedReason, string> = {
+export const UNLOCATED_REASONS: Record<RetentionUnlocatedReason, string> = {
   no_storage_root: 'no storage location can be built for it',
 };
 

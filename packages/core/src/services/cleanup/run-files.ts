@@ -26,6 +26,7 @@ import {
   getWorkflowSourceStoreDirForRoot,
   resolveRunStorageRoot,
 } from '@archon/paths/archon-paths';
+import { pathBytes } from '@archon/paths/path-bytes';
 import { STAGED_SOURCE_TTL_MS } from '@archon/workflows/staged-source-ttl';
 import {
   unreferencedEntries,
@@ -42,12 +43,21 @@ export type RemovePath = (path: string) => Promise<void>;
 
 const removeTree: RemovePath = path => rm(path, { recursive: true, force: true });
 
+/** Which of a run's paths a path is: its artifacts, its log, or its frozen workflow source. */
+export type RunFileKind = 'artifacts' | 'logs' | 'source';
+
+/** One of a run's paths, with which of them it is. */
+export interface RunPath {
+  kind: RunFileKind;
+  path: string;
+}
+
 /** The paths the engine writes for a run under its project root. */
-function runPaths(root: string, runId: string): string[] {
+function runPaths(root: string, runId: string): RunPath[] {
   return [
-    getRunArtifactsDirForRoot(root, runId),
-    getRunLogPathForRoot(root, runId),
-    getRunWorkflowSourceDirForRoot(root, runId),
+    { kind: 'artifacts', path: getRunArtifactsDirForRoot(root, runId) },
+    { kind: 'logs', path: getRunLogPathForRoot(root, runId) },
+    { kind: 'source', path: getRunWorkflowSourceDirForRoot(root, runId) },
   ];
 }
 
@@ -63,21 +73,6 @@ function describe(error: unknown): string {
   return String(error);
 }
 
-/** Bytes under `path`, without following symlinks. A missing path is 0. */
-async function pathBytes(path: string): Promise<number> {
-  let info;
-  try {
-    info = await lstat(path);
-  } catch (error) {
-    if (isNotFound(error)) return 0;
-    throw error;
-  }
-  if (!info.isDirectory()) return info.size;
-  let total = info.size;
-  for (const entry of await readdir(path)) total += await pathBytes(join(path, entry));
-  return total;
-}
-
 /**
  * Where a run directory (`logs/`, `artifacts/runs/`, `workflow-source/runs/`) really is.
  * It is `contained` only when it sits on disk where its name says, under the real
@@ -85,7 +80,9 @@ async function pathBytes(path: string): Promise<number> {
  * the workspaces root and the directory would take removal outside the workspace.
  * `resolveRunStorageRoot` checks names only, so this is the check that reads the disk.
  */
-async function containment(dir: string): Promise<'contained' | 'missing' | { linksTo: string }> {
+export async function containment(
+  dir: string
+): Promise<'contained' | 'missing' | { linksTo: string }> {
   const workspaces = getArchonWorkspacesPath();
   const rel = relative(workspaces, dir);
   if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return { linksTo: dir };
@@ -151,7 +148,7 @@ async function removePaths(
 
 /** Where a run's files are: its project root and its three paths. */
 export type RunFilesLocation =
-  | { kind: 'located'; root: string; paths: string[] }
+  | { kind: 'located'; root: string; paths: RunPath[] }
   /** No trusted root, or an id that is not a run id. */
   | { kind: 'unlocated' }
   /** The project lookup failed, so no path can be built. */
@@ -218,7 +215,11 @@ export async function removeRunFiles(
     if (location.kind === 'failed') report.failed.push({ path: run.id, error: location.error });
     else if (location.kind === 'unlocated') report.unlocated.push(run.id);
     else {
-      await removePaths(location.paths, report, remove);
+      await removePaths(
+        location.paths.map(({ path }) => path),
+        report,
+        remove
+      );
       roots.add(location.root);
     }
   }
@@ -233,7 +234,12 @@ export interface OrphanRunFile {
   project: string;
   /** A run's own path, or a shared source store entry no kept run links to. */
   kind: 'run' | 'source-entry';
+  /** Which kind of run file it is; a source store entry is `source`. */
+  file: RunFileKind;
 }
+
+/** A path with no row too recent to list as an orphan ({@link ORPHAN_MIN_AGE_MS}). */
+export type DeferredRunFile = Omit<OrphanRunFile, 'kind'>;
 
 export interface OrphanRunFiles {
   orphans: OrphanRunFile[];
@@ -244,7 +250,7 @@ export interface OrphanRunFiles {
    * the last of them is old enough to list. A removal that failed part way changes its path,
    * so its leftovers land here first.
    */
-  deferred: { count: number; readyAt: Date | null };
+  deferred: { paths: DeferredRunFile[]; readyAt: Date | null };
 }
 
 /**
@@ -285,7 +291,11 @@ export async function findOrphanRunFiles(
   store: Pick<IWorkflowStore, 'getWorkflowRun'>,
   now: number = Date.now()
 ): Promise<OrphanRunFiles> {
-  const result: OrphanRunFiles = { orphans: [], linked: [], deferred: { count: 0, readyAt: null } };
+  const result: OrphanRunFiles = {
+    orphans: [],
+    linked: [],
+    deferred: { paths: [], readyAt: null },
+  };
   const known = new Map<string, boolean>();
   const hasRow = async (id: string): Promise<boolean> => {
     let value = known.get(id);
@@ -296,12 +306,11 @@ export async function findOrphanRunFiles(
     return value;
   };
   for (const project of await projectRoots()) {
-    for (const { parent, idOf, links } of runDirectories(project)) {
-      const where = await containment(parent);
+    for (const directory of runDirectories(project)) {
+      const where = await containment(directory.parent);
       if (where === 'missing') continue;
-      if (where === 'contained')
-        await scanRunDirectory(project, parent, idOf, links, hasRow, now, result);
-      else result.linked.push({ path: parent, linksTo: where.linksTo });
+      if (where === 'contained') await scanRunDirectory(project, directory, hasRow, now, result);
+      else result.linked.push({ path: directory.parent, linksTo: where.linksTo });
     }
     await scanSourceStore(project, result);
   }
@@ -312,7 +321,7 @@ export async function findOrphanRunFiles(
 type RunIdOf = (name: string) => string | null;
 
 /** Every project root, two levels under the workspaces root. */
-async function projectRoots(): Promise<string[]> {
+export async function projectRoots(): Promise<string[]> {
   const workspaces = getArchonWorkspacesPath();
   const found: string[] = [];
   for (const owner of await directories(workspaces)) {
@@ -322,18 +331,26 @@ async function projectRoots(): Promise<string[]> {
   return found;
 }
 
+/** One of a project's run directories, holding one kind of run file. */
+interface RunDirectory {
+  parent: string;
+  kind: RunFileKind;
+  idOf: RunIdOf;
+  links: boolean;
+}
+
 /**
  * A project's three run directories. Only `workflow-source/runs` holds links of the
  * engine's own: a run's link into the source store.
  */
-function runDirectories(project: string): { parent: string; idOf: RunIdOf; links: boolean }[] {
+function runDirectories(project: string): RunDirectory[] {
   const storage = getStoragePathsForRoot(project);
   const named: RunIdOf = name => name;
   const log: RunIdOf = name => (name.endsWith('.jsonl') ? name.slice(0, -6) : null);
   return [
-    { parent: join(storage.artifactsRoot, 'runs'), idOf: named, links: false },
-    { parent: sourceRunsDir(project), idOf: named, links: true },
-    { parent: storage.logsDir, idOf: log, links: false },
+    { parent: join(storage.artifactsRoot, 'runs'), kind: 'artifacts', idOf: named, links: false },
+    { parent: sourceRunsDir(project), kind: 'source', idOf: named, links: true },
+    { parent: storage.logsDir, kind: 'logs', idOf: log, links: false },
   ];
 }
 
@@ -344,9 +361,7 @@ function sourceRunsDir(project: string): string {
 /** Add one run directory's entries with no row to `result`, as orphans or deferred. */
 async function scanRunDirectory(
   project: string,
-  parent: string,
-  idOf: RunIdOf,
-  links: boolean,
+  { parent, kind, idOf, links }: RunDirectory,
   hasRow: (id: string) => Promise<boolean>,
   now: number,
   result: OrphanRunFiles
@@ -356,12 +371,13 @@ async function scanRunDirectory(
     if (id === null || !RUN_ID_PATTERN.test(id) || (await hasRow(id))) continue;
     const path = join(parent, entry.name);
     const changed = (await lstat(path)).mtimeMs;
+    const found = { path, project, file: kind, bytes: await pathBytes(path) };
     if (now - changed >= ORPHAN_MIN_AGE_MS) {
-      result.orphans.push({ path, project, kind: 'run', bytes: await pathBytes(path) });
+      result.orphans.push({ ...found, kind: 'run' });
       continue;
     }
     const ready = changed + ORPHAN_MIN_AGE_MS;
-    result.deferred.count++;
+    result.deferred.paths.push(found);
     if (result.deferred.readyAt === null || ready > result.deferred.readyAt.getTime())
       result.deferred.readyAt = new Date(ready);
   }
@@ -383,7 +399,7 @@ async function scanSourceStore(project: string, result: OrphanRunFiles): Promise
     return;
   }
   for (const entry of freed.entries)
-    result.orphans.push({ ...entry, project, kind: 'source-entry' });
+    result.orphans.push({ ...entry, project, kind: 'source-entry', file: 'source' });
 }
 
 /**

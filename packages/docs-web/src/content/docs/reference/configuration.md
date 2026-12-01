@@ -267,7 +267,8 @@ config only, and fresh at every pass, so a change applies to the next one.
   error, and
   `archon workflow wake schedule status --json` shows it.
   `archon workflow cleanup --retention` runs one on demand and lists what it would free
-  before `--yes` removes it.
+  before `--yes` removes it. [`archon home status`](/reference/cli/#home-status) shows
+  what the next pass would free beside what each project holds, without removing anything.
 - **Afterwards.** A run whose files were retired cannot be resumed, adopted or recovered by
   its parent, and its source cannot be read: the refusal says retention retired them, and
   a resume refusal gives the `archon workflow run --supersedes <run-id>` line that starts

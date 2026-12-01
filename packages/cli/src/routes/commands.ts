@@ -134,9 +134,8 @@ export async function runState({
   const database = await usesDatabaseStore();
   const { stateCommand } = await loadRoute(() => import('../commands/state'), { database });
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const storeKind = database
-    ? (await import('@archon/core/db/connection')).getDatabaseType()
-    : 'files';
+  const { loadOpenedStoreKind } = await import('@archon/core/config/store-selection');
+  const storeKind = await loadOpenedStoreKind();
   return await stateCommand(
     await createCliWorkflowHost(),
     subcommand,
@@ -156,6 +155,16 @@ export async function runState({
     },
     { storeKind }
   );
+}
+
+export async function runHome({ subcommand, positionals, json }: CliRouteContext): Promise<number> {
+  if (subcommand !== 'status' || positionals[2] !== undefined)
+    return await fail(json, 'Usage: archon home status [--json]');
+  const { homeStatusCommand } = await loadRoute(() => import('../commands/home-status'), {
+    database: await usesDatabaseStore(),
+  });
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  return await homeStatusCommand(await createCliWorkflowHost(), { json: json === true });
 }
 
 export async function runMetrics({ positionals, values }: CliRouteContext): Promise<number> {

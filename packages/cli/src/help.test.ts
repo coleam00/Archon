@@ -327,6 +327,7 @@ Commands:
   state <get|put|patch|log|delete|list|claim>
                              Read and audit durable project or install JSON documents
   metrics [name]             Aggregate metric records by name, window and instrument
+  home status                Show what the home holds per project and what the next retention pass frees
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)
   tracker release <project>  Let go of a project's tracker pass held by a process this host cannot prove gone
   forge resolve              Resolve an explicit remote through optional forge plugins

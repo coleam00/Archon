@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
+import { pathBytes } from '@archon/paths/path-bytes';
 import type { IWorkflowStore } from '../store';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
 import {
@@ -486,6 +487,15 @@ export async function createFileWorkflowStore(
     listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) =>
       write('all', view => view.retireRunFiles(ids, days), { events: false }),
+    // The committed logs of the runs the store holds, read without the commit lock; a
+    // deleted run's archived log keeps no event rows.
+    measureStorage: async () => {
+      await recoverBeforeRead(root);
+      let events = 0;
+      for (const dir of await readdir(join(root, 'runs'), { withFileTypes: true }))
+        if (dir.isDirectory()) events += (await readRunState(root, dir.name))?.events.length ?? 0;
+      return { bytes: await pathBytes(root), events };
+    },
     deleteWorkflowRun: id =>
       commit(root, 'all', async runs => {
         const run = runs.get(id);

@@ -14,6 +14,7 @@
     "./server-launch": "./src/server-launch.ts",
     "./source-tree-paths": "./src/source-tree-paths.ts",
     "./archon-paths": "./src/archon-paths.ts",
+    "./path-bytes": "./src/path-bytes.ts",
     "./credential-redaction": "./src/credential-redaction.ts",
     "./logger": "./src/logger.ts",
     "./strip-cwd-env": "./src/strip-cwd-env.ts",

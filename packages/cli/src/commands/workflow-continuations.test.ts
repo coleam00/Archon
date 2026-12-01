@@ -535,7 +535,7 @@ test('a watch runs run-file retention at its start and again after each interval
     const report = (failed: { runId: string; path: string; error: string }[]) => ({
       days: 14,
       applied: true,
-      projects: [{ root: '/r', runs: 1, bytes: 10 }],
+      projects: [{ root: '/r', runs: 1, bytes: 10, byKind: { artifacts: 10, logs: 0, source: 0 } }],
       kept: [{ runId: 'run-linked', reason: 'shared_database' as const }],
       failed,
       unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' as const }],
