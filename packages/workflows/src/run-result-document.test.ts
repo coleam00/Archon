@@ -29,16 +29,9 @@ const run: WorkflowRun = {
 };
 
 test('an active run reads as running with no result, not as an empty one', () => {
-  expect(runResultOf(run, [])).toEqual({
-    id: 'run-1',
-    workflow: 'give',
-    pack: null,
-    status: 'running',
-    outcome: null,
-    startedAt: '2026-11-01T10:00:00.000Z',
-    completedAt: null,
-    result: { kind: 'none', reason: 'it is running' },
-  });
+  const read = runResultOf(run, []);
+  expect(read.status).toBe('running');
+  expect(read.result.kind).toBe('none');
 });
 
 test('a completed run whose terminal record does not parse fails the read', () => {

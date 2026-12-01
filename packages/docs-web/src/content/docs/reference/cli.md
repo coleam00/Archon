@@ -1613,7 +1613,7 @@ run reads, or `{ kind: 'none', reason }` for a run still active, one that did no
 one with no `returns:`, or a text result past the output cap. It exits 1 with
 `{ ok: false, runId, error }` when no run has either id (`not_found`), the `--project-of`
 run belongs to no project (`no_project`), or the run is in another project
-(`other_project`), and then prints nothing about the run. It needs no working directory.
+(`other_project`), and then prints nothing about the run. A run whose terminal record does not read fails the command instead of reading as `none`. It needs no working directory.
 It is the host command behind the `archon:script`
 [`runResult()`](/reference/workflow-language/#reading-another-runs-result) export; to read any
 project's run by id, use [`workflow get`](#workflow-get).

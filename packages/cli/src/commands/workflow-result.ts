@@ -55,7 +55,8 @@ export async function workflowResultCommand(
   if (!run) return refuse(json, runId, 'not_found');
   // Nothing about a run of another project is printed, not even its status.
   if ((await projectKeyOf(host, run)) !== project) return refuse(json, runId, 'other_project');
-  const events = await store.listEventsForRuns([run.id], ['workflow_completed']);
+  // A tolerant read turns a malformed record into an empty one, which would read as no result.
+  const events = await store.listEventsForRuns([run.id], ['workflow_completed'], { strict: true });
   const read = runResultOf(run, events.get(run.id) ?? []);
   if (json) {
     await writeJsonLine(read);

@@ -323,7 +323,7 @@ test("runResult reads a run in this run's project, and a refusal or a container 
   try {
     const noHost = thrownBy(() => runResult('given'));
     expect(noHost).toBeInstanceOf(HostCommandError);
-    expect((noHost as Error).message).toContain('a container run does not receive it');
+    expect(noHost).toMatchObject({ command: 'workflow result', exitCode: null });
   } finally {
     process.env.ARCHON_CLI_COMMAND = cli;
   }
