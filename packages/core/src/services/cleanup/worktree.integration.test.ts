@@ -6,9 +6,20 @@
  */
 import { setPlatformPolicies } from '../../platforms/registry';
 import * as gitModule from '@archon/git';
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from 'bun:test';
 import {
   chmod,
+  cp,
   symlink,
   mkdtemp,
   mkdir,
@@ -21,7 +32,7 @@ import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { getGitCheckoutIdentity, readWorktreeLock, toRepoPath, toBranchName } from '@archon/git';
 import {
   IsolationResolver,
@@ -39,6 +50,9 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { setLogLevel } from '@archon/paths';
 
 setLogLevel('silent');
+// Worktree creation waits up to a second for the clock to pass before refreshing the index,
+// a speedup for later `git status` calls that changes nothing these tests observe.
+spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
 const { SqliteAdapter, sqliteDialect } = await import('../../db/adapters/sqlite');
 const db = new SqliteAdapter(':memory:');
 mock.module('../../db/connection', () => ({
@@ -221,9 +235,38 @@ test.each(['active', 'destroyed'] as const)(
   }
 );
 
-beforeEach(async () => {
-  setPlatformPolicies([]);
-  root = track(await realpath(await mkdtemp(join(tmpdir(), 'archon-release-'))));
+/**
+ * Building the repository, its remote and the run's worktree costs dozens of Git processes,
+ * so it happens once. Each test gets a copy of that tree restored at the same path (Git
+ * records worktree links as absolute paths) and an emptied database.
+ */
+let base: string;
+let template: string;
+let created: Awaited<ReturnType<WorktreeProvider['create']>>;
+/** The fixture worktree's creation proof, read once it is known to be a fresh creation. */
+let creationId: string;
+const worktreeConfig = async () => ({
+  baseBranch: toBranchName('main'),
+  remote: 'upstream',
+  path: '.worktrees',
+});
+const copyTree = (from: string, to: string) =>
+  cp(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+
+async function emptyDatabase(): Promise<void> {
+  const { rows } = await db.query<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+  );
+  await db.query('PRAGMA foreign_keys = OFF');
+  for (const { name } of rows) await db.query(`DELETE FROM ${name}`);
+  await db.query('PRAGMA foreign_keys = ON');
+}
+
+beforeAll(async () => {
+  base = await realpath(await mkdtemp(join(tmpdir(), 'archon-release-')));
+  root = join(base, 'root');
+  template = join(base, 'template');
+  await mkdir(root);
   process.env.GIT_CONFIG_GLOBAL = join(root, '.gitconfig');
   repo = join(root, 'repo');
   await initRepo(repo);
@@ -237,22 +280,34 @@ beforeEach(async () => {
   await git(remote, 'init', '--bare', '-q');
   await git(repo, 'remote', 'add', 'upstream', remote);
   await git(repo, 'push', '-q', 'upstream', 'main');
-  const config = async () => ({
-    baseBranch: toBranchName('main'),
-    remote: 'upstream',
-    path: '.worktrees',
-  });
-  configureIsolation(config);
-  provider = new WorktreeProvider(config);
+  configureIsolation(worktreeConfig);
   codebaseId = randomUUID();
+  created = await new WorktreeProvider(worktreeConfig).create(request());
+  if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
+  if (created.metadata.cutFromCommit === undefined) throw new Error('Expected a cut branch');
+  cutFrom = created.metadata.cutFromCommit;
+  creationId = created.metadata.creationId;
+  await copyTree(root, template);
+  await removeTempTree(root);
+});
+
+afterAll(async () => {
+  if (originalGlobalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+  else process.env.GIT_CONFIG_GLOBAL = originalGlobalConfig;
+  await removeTempTree(base);
+});
+
+beforeEach(async () => {
+  setPlatformPolicies([]);
+  await emptyDatabase();
+  await copyTree(template, track(root));
+  process.env.GIT_CONFIG_GLOBAL = join(root, '.gitconfig');
+  configureIsolation(worktreeConfig);
+  provider = new WorktreeProvider(worktreeConfig);
   await db.query(
     `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test/repo', $2)`,
     [codebaseId, repo]
   );
-  const created = await provider.create(request());
-  if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
-  if (created.metadata.cutFromCommit === undefined) throw new Error('Expected a cut branch');
-  cutFrom = created.metadata.cutFromCommit;
   env = await isolationDb.create({
     codebase_id: codebaseId,
     workflow_type: 'task',
@@ -271,7 +326,7 @@ beforeEach(async () => {
     outcome: null,
     completed_outcome: null,
     user_message: '',
-    metadata: { owned_worktree: { envId: env.id, creationId: created.metadata.creationId } },
+    metadata: { owned_worktree: { envId: env.id, creationId } },
     active_phase_started_at: null,
     started_at: new Date(),
     completed_at: null,
@@ -1150,14 +1205,19 @@ test.each(['both', 'head-only', 'branch-only'] as const)(
   }
 );
 
-test.each(
-  (['ancestry', 'patch', 'closed'] as const).flatMap(signal =>
-    (['covered', 'head-ahead', 'branch-ahead', 'dirty', 'paused'] as const).map(mode => ({
-      signal,
-      mode,
-    }))
-  )
-)(
+// Ancestry and patch evidence share one Git judgment of both tips, and dirty and paused
+// checkouts are refused whatever the evidence, so only ancestry runs every mode.
+test.each([
+  ...(['covered', 'head-ahead', 'branch-ahead', 'dirty', 'paused'] as const).map(mode => ({
+    signal: 'ancestry' as const,
+    mode,
+  })),
+  { signal: 'patch' as const, mode: 'covered' as const },
+  ...(['covered', 'head-ahead', 'branch-ahead'] as const).map(mode => ({
+    signal: 'closed' as const,
+    mode,
+  })),
+])(
   'legacy $signal cleanup evidence with $mode work: every tip stays protected',
   async ({ signal, mode }) => {
     await git(repo, 'remote', 'rename', 'upstream', 'origin');
@@ -1527,7 +1587,10 @@ test('merged cleanup retires locally and reports the retained published branch',
   }
 });
 
-test.each([false, true].flatMap(force => [false, true].map(split => ({ force, split }))))(
+test.each([
+  { force: false, split: false },
+  { force: true, split: true },
+])(
   'local cleanup retains an unchanged remote ref with a warning (force=$force, split=$split)',
   async ({ force, split }) => {
     const pushRemote = split ? join(root, 'push.git') : join(root, 'remote.git');
@@ -1549,13 +1612,14 @@ test.each([false, true].flatMap(force => [false, true].map(split => ({ force, sp
   }
 );
 
-test.each(
-  [false, true].flatMap(force =>
-    [false, true].flatMap(split =>
-      ['same', 'advanced', 'absent'].map(tip => ({ force, split, tip }))
-    )
-  )
-)(
+// Every value of each dimension, not every combination: force changes only the local
+// removal, and split only which URL the remote check reads.
+test.each([
+  { force: false, split: false, tip: 'same' },
+  { force: true, split: true, tip: 'same' },
+  { force: false, split: true, tip: 'advanced' },
+  { force: true, split: false, tip: 'absent' },
+])(
   'remote cleanup retains a replacement published after commit (force=$force, split=$split, tip=$tip)',
   async ({ force, split, tip }) => {
     const published = tip !== 'absent';

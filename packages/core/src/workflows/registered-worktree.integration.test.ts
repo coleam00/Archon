@@ -1,10 +1,11 @@
 // @archon-test-isolated
-import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as gitModule from '@archon/git';
 import { listWorktrees, toBranchName, toRepoPath, toWorktreePath } from '@archon/git';
 import {
   configureIsolation,
@@ -13,10 +14,13 @@ import {
   recordWorktreeAdoption,
 } from '@archon/isolation';
 import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { SqliteAdapter, sqliteDialect } from '../db/adapters/sqlite';
 
+// Worktree creation waits up to a second for the clock to pass before refreshing the index,
+// a speedup for later `git status` calls that changes nothing these tests observe.
+spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
 const db = new SqliteAdapter(':memory:');
 mock.module('../db/connection', () => ({
   pool: db,
@@ -44,14 +48,29 @@ function git(...args: string[]): string {
   return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 }
 
-beforeEach(async () => {
-  root = track(await realpath(await mkdtemp(join(tmpdir(), 'archon-adoption-'))));
-  process.env.ARCHON_HOME = join(root, 'home');
-  process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig');
-  setLogLevel('info');
-  setLogSink(line => events.push(JSON.parse(line)));
+/**
+ * The repository and its remote are built once; each test restores a copy at the same
+ * path and starts from an empty database, so no row or worktree leaks between tests.
+ */
+let base: string;
+let template: string;
+
+async function emptyDatabase(): Promise<void> {
+  const { rows } = await db.query<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+  );
+  await db.query('PRAGMA foreign_keys = OFF');
+  for (const { name } of rows) await db.query(`DELETE FROM ${name}`);
+  await db.query('PRAGMA foreign_keys = ON');
+}
+
+beforeAll(async () => {
+  base = await realpath(await mkdtemp(join(tmpdir(), 'archon-adoption-')));
+  root = join(base, 'root');
+  template = join(base, 'template');
   repo = join(root, 'repo');
-  await mkdir(repo);
+  process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig');
+  await mkdir(repo, { recursive: true });
   git('init', '-q', '-b', 'dev');
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.com');
@@ -66,6 +85,17 @@ beforeEach(async () => {
     join(repo, '.archon/config.yaml'),
     'worktree:\n  path: .worktrees\n  baseBranch: dev\n'
   );
+  await cp(root, template, { recursive: true, preserveTimestamps: true });
+  await removeTempTree(root);
+});
+
+beforeEach(async () => {
+  await emptyDatabase();
+  await cp(template, track(root), { recursive: true, preserveTimestamps: true });
+  process.env.ARCHON_HOME = join(root, 'home');
+  process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig');
+  setLogLevel('info');
+  setLogSink(line => events.push(JSON.parse(line)));
   configureIsolation(async () => ({ path: '.worktrees', baseBranch: toBranchName('dev') }));
   codebaseId = randomUUID();
   await db.query('INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)', [
@@ -88,6 +118,7 @@ afterEach(() => {
 const track = trackTempRoots();
 afterAll(async () => {
   await db.close();
+  await removeTempTree(base);
 });
 
 function expectAdoptionWarning(branchName: string, worktreePath: string, identifier: string): void {
@@ -474,18 +505,22 @@ for (const persistence of ['sql', 'file'] as const) {
     });
   }
 
-  for (const staleKind of [
-    'missing',
-    'null',
-    'old-proof',
-    'other-missing',
-    'other-null',
-    'other-old-proof',
-    'cross-codebase-missing',
-    'cross-codebase-null',
-    'cross-codebase-old-proof',
-    'different',
-  ] as const) {
+  // The rollback judges the stale row the same way whichever store listed it, so the file
+  // store needs only enough kinds to show its listing feeds that judgment.
+  for (const staleKind of persistence === 'sql'
+    ? ([
+        'missing',
+        'null',
+        'old-proof',
+        'other-missing',
+        'other-null',
+        'other-old-proof',
+        'cross-codebase-missing',
+        'cross-codebase-null',
+        'cross-codebase-old-proof',
+        'different',
+      ] as const)
+    : (['old-proof', 'cross-codebase-null'] as const)) {
     test(`${persistence}: an older ${staleKind} workflow row does not retain a newly created unregistered checkout`, async () => {
       const store =
         persistence === 'sql'

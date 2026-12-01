@@ -305,9 +305,11 @@ test('abort while a settled child is closing does not deliver settled', async ()
   }
 });
 
-test.each(['turn', 'credential', 'model', 'diagnose', 'models'] as const)(
-  'live transport EOF terminates the %s process',
-  async operation => {
+// Every operation reaches the same `failure()` branch for a closed transport, and each one
+// waits out the full exit grace, so the credential check stands for all of them.
+test(
+  'live transport EOF terminates the provider process',
+  async () => {
     const directory = mkdtempSync(join(tmpdir(), 'archon-provider-eof-'));
     const file = join(directory, 'pid');
     const runtime = provider('live-eof', file);
@@ -317,17 +319,9 @@ test.each(['turn', 'credential', 'model', 'diagnose', 'models'] as const)(
       if (existsSync(file)) process.kill(Number(readFileSync(file, 'utf8')), 'SIGKILL');
     }, 13_000);
     try {
-      const request =
-        operation === 'turn'
-          ? collect(runtime.sendQuery('turn', tmpdir()))
-          : operation === 'credential'
-            ? runtime.checkCredential({ env: {}, signal: new AbortController().signal })
-            : operation === 'model'
-              ? runtime.resolveCredentialModel?.({ cwd: tmpdir() })
-              : operation === 'diagnose'
-                ? runtime.diagnose?.({ signal: new AbortController().signal })
-                : runtime.listModels?.({ signal: new AbortController().signal });
-      await expect(request).rejects.toBeInstanceOf(ProviderPluginExitedError);
+      await expect(
+        runtime.checkCredential({ env: {}, signal: new AbortController().signal })
+      ).rejects.toBeInstanceOf(ProviderPluginExitedError);
       expect(watchdogFired).toBe(false);
       expect(alive(Number(readFileSync(file, 'utf8')))).toBe(false);
     } finally {

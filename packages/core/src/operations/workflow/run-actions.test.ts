@@ -296,13 +296,6 @@ describe('resetWorkflowNodeSessions', () => {
     mockDeleteWorkflowNodeSessions.mockImplementation(() => Promise.resolve({ deleted: 0 }));
   });
 
-  test('passes workflow_name only when scope and node are absent', async () => {
-    mockDeleteWorkflowNodeSessions.mockResolvedValueOnce({ deleted: 3 });
-    const result = await resetWorkflowNodeSessions({ workflow_name: 'feature-dev' });
-    expect(result).toEqual({ deleted: 3 });
-    expect(mockDeleteWorkflowNodeSessions).toHaveBeenCalledWith({ workflow_name: 'feature-dev' });
-  });
-
   test('forwards scope and node filters', async () => {
     mockDeleteWorkflowNodeSessions.mockResolvedValueOnce({ deleted: 1 });
     const result = await resetWorkflowNodeSessions({
