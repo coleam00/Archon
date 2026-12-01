@@ -7,6 +7,7 @@
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { writeStdout } from '../utils/stdout';
+import type { WakeRetentionResult } from '@archon/core/workflows/wake-last-pass';
 import type { lastPassRecorder } from './wake-job';
 
 interface RetentionControl {
@@ -30,6 +31,15 @@ export async function startRetentionLoop(
   control: RetentionControl,
   record: ReturnType<typeof lastPassRecorder>
 ): Promise<{ done: Promise<boolean> }> {
+  const announce = async (result: WakeRetentionResult): Promise<void> => {
+    if (json)
+      await writeStdout(`${JSON.stringify({ ok: true, action: 'retention', ...result })}\n`);
+    else
+      console.log(
+        `retention: freed ${String(result.bytes)} B from ${String(result.runs)} run(s)` +
+          result.unlocated.map(({ runId, reason }) => `; left ${runId} (${reason})`).join('')
+      );
+  };
   const report = async (error: string): Promise<void> => {
     if (json) await writeStdout(`${JSON.stringify({ ok: false, action: 'retention', error })}\n`);
     else console.error(`retention: ${error}`);
@@ -54,15 +64,25 @@ export async function startRetentionLoop(
     // which ends this loop's sleep; this loop only checks that the watch is still running.
     while (!control.stopped()) {
       const errors: string[] = [];
+      let result: WakeRetentionResult | undefined;
       try {
         const pass = await runConfiguredRetention(async () => host.deps.store);
         errors.push(...(pass?.failed ?? []).map(({ path, error }) => `${path}: ${error}`));
+        if (pass)
+          result = {
+            runs: pass.projects.reduce((sum, project) => sum + project.runs, 0),
+            bytes: pass.projects.reduce((sum, project) => sum + project.bytes, 0),
+            unlocated: pass.unlocated,
+          };
       } catch (error) {
         errors.push(errorMessage(error));
       }
       for (const error of errors) await report(error);
+      // The installed job discards this output and keeps the record; a watch run by hand
+      // shows it here.
+      if (result) await announce(result);
       ok = errors.length === 0 && ok;
-      await record('retention', errors.length === 0, errors);
+      await record('retention', errors.length === 0, errors, result);
       if (control.stopped()) break;
       await control.sleep(intervalHours * 3_600_000);
     }

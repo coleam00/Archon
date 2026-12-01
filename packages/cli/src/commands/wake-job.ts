@@ -11,6 +11,7 @@ import {
   wakeLastPassPath,
   writeWakeLastPass,
   type WakeLastPass,
+  type WakeRetentionResult,
 } from '@archon/core/workflows/wake-last-pass';
 import { workflowWakeScheduleTarget } from './wake-schedule';
 
@@ -74,18 +75,22 @@ export function wakeJobChange(
  * follows no job, nor once the job was removed or replaced, so a pass that ends after
  * `remove` leaves no record behind. A record that cannot be written never fails the pass.
  */
-export function lastPassRecorder(
-  job: FollowedWakeJob | undefined
-): (part: keyof WakeLastPass['parts'], ok: boolean, errors: readonly string[]) => Promise<void> {
+export function lastPassRecorder(job: FollowedWakeJob | undefined): (
+  part: keyof WakeLastPass['parts'],
+  ok: boolean,
+  errors: readonly string[],
+  /** The retention pass's result, kept on its part. */
+  result?: WakeRetentionResult
+) => Promise<void> {
   const parts: WakeLastPass['parts'] = {};
   let lastFailure: WakeLastPass['lastFailure'];
   // The watch's loops record concurrently, and every write goes through one temporary
   // path, so writes take turns.
   let writing: Promise<void> = Promise.resolve();
-  return async (part, ok, errors) => {
+  return async (part, ok, errors, result) => {
     if (job === undefined || fileIdentity(job.path) !== job.identity) return;
     const at = new Date().toISOString();
-    parts[part] = { at, ok, errors: [...errors] };
+    parts[part] = { at, ok, errors: [...errors], ...result };
     if (!ok) lastFailure = { at, errors: [...errors] };
     const pass: WakeLastPass = {
       at,

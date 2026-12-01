@@ -13201,6 +13201,12 @@ export interface components {
             at: string;
             ok: boolean;
             errors: string[];
+            runs?: number;
+            bytes?: number;
+            unlocated?: {
+              runId: string;
+              reason: string;
+            }[];
           };
         };
         lastFailure?: {

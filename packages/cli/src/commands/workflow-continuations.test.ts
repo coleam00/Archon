@@ -538,7 +538,7 @@ test('a watch runs run-file retention at its start and again after each interval
       projects: [{ root: '/r', runs: 1, bytes: 10 }],
       kept: [],
       failed,
-      unlocated: [],
+      unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' as const }],
     });
     const stores: unknown[] = [];
     // The first pass fails a path; the second, after the interval, is clean.
@@ -599,7 +599,14 @@ test('a watch runs run-file retention at its start and again after each interval
       name.endsWith('.last-pass.json')
     );
     const recorded = JSON.parse(await readFile(join(home, 'schedules', record ?? ''), 'utf8'));
-    expect(recorded.parts.retention).toMatchObject({ ok: true, errors: [] });
+    // The installed job keeps no output, so the record carries what the pass did.
+    expect(recorded.parts.retention).toMatchObject({
+      ok: true,
+      errors: [],
+      runs: 1,
+      bytes: 10,
+      unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' }],
+    });
     expect(recorded.lastFailure.errors).toEqual([expect.stringContaining('/r/logs/x.jsonl')]);
   } finally {
     await removeTempTree(home);

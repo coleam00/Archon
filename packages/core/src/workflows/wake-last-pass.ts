@@ -16,6 +16,20 @@ import { getArchonHome } from '@archon/paths';
 
 const partSchema = z.object({ at: z.string(), ok: z.boolean(), errors: z.array(z.string()) });
 
+/**
+ * What the watcher's latest retention pass did, beside its errors: the runs it cleared
+ * whole, the bytes it freed, and each run whose files it could not locate. The installed
+ * job discards the watcher's output, so this record is where an operator sees it.
+ */
+const retentionPartSchema = partSchema.extend({
+  runs: z.number().optional(),
+  bytes: z.number().optional(),
+  unlocated: z.array(z.object({ runId: z.string(), reason: z.string() })).optional(),
+});
+export type WakeRetentionResult = Required<
+  Pick<z.infer<typeof retentionPartSchema>, 'runs' | 'bytes' | 'unlocated'>
+>;
+
 // A persisted document older and newer binaries both read: unknown keys are dropped, not refused.
 export const wakeLastPassSchema = z.object({
   at: z.string(),
@@ -25,7 +39,7 @@ export const wakeLastPassSchema = z.object({
     wake: partSchema.optional(),
     observe: partSchema.optional(),
     /** The run-file retention pass the watch runs every cleanup interval. */
-    retention: partSchema.optional(),
+    retention: retentionPartSchema.optional(),
   }),
   lastFailure: z.object({ at: z.string(), errors: z.array(z.string()) }).optional(),
   /** The sources file the watcher loaded, so a reader can tell what the job observes. */

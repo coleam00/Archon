@@ -257,7 +257,9 @@ config only, and fresh at every pass, so a change applies to the next one.
   `CLEANUP_INTERVAL_HOURS` (default 6), with its other cleanup.
   `archon workflow wake --watch`, the job `archon workflow wake schedule install` installs,
   runs one at its start and at the same interval, so an install without a server is
-  covered too; a failed pass shows in `archon workflow wake schedule status`.
+  covered too. The job discards the watch's output, so its last-pass record holds what
+  the latest pass freed, each run it could not locate and any error, and
+  `archon workflow wake schedule status --json` shows it.
   `archon workflow cleanup --retention` runs one on demand and lists what it would free
   before `--yes` removes it.
 - **Afterwards.** A run whose files were retired cannot be resumed, adopted or recovered by
