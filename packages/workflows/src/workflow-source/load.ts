@@ -11,6 +11,7 @@ import type { BaseRunDefinitions, RunDefinitions } from '../schemas/run-metadata
 import { sourceReadError, WorkflowSourceIntegrityError } from './integrity';
 import {
   digestEntries,
+  entryKey,
   foldDigest,
   readManifest,
   type DigestEntry,
@@ -19,7 +20,7 @@ import {
 import { PROJECT_SCOPE_DIR, type InstalledPacksRoot, type WorkflowSourceRoots } from './roots';
 import { isDirectory } from './tree';
 import { getLog } from './log';
-import { assertSourceEntry } from './store';
+import { linkRecordedEntry } from './store';
 
 /**
  * Load a capture and prove its bytes are the ones that were frozen.
@@ -42,7 +43,13 @@ export async function loadWorkflowSource(
    */
   expectedDigest?: string,
   /** The source resolution config the RUN recorded, when new enough to have one. */
-  expectedConfig?: WorkflowSourceConfig
+  expectedConfig?: WorkflowSourceConfig,
+  /**
+   * The store entry's content key the run recorded, for a capture published to the shared
+   * store. The digest covers file bytes; the key also covers the tree shape and permission
+   * bits, so a capture whose layout changed is refused like one whose bytes changed.
+   */
+  expectedKey?: string
 ): Promise<WorkflowSourceCapture & { verifiedFiles: ReadonlySet<string> }> {
   const manifest = await readManifest(captureRoot);
   if (expectedDigest !== undefined && manifest.digest !== expectedDigest) {
@@ -81,6 +88,22 @@ export async function loadWorkflowSource(
       captureRoot
     );
   }
+  if (expectedKey !== undefined) {
+    let key: string;
+    try {
+      key = await entryKey(captureRoot);
+    } catch (error) {
+      throw sourceReadError(captureRoot, error);
+    }
+    if (key !== expectedKey) {
+      throw new WorkflowSourceIntegrityError(
+        `Workflow source capture at ${captureRoot} is not the stored capture this run recorded ` +
+          `(run expects entry ${expectedKey.slice(0, 12)}…, found ${key.slice(0, 12)}…). ` +
+          'Its files, directories or permissions have changed.',
+        captureRoot
+      );
+    }
+  }
   if (manifest.engine_version !== BUNDLED_VERSION) {
     // Recorded, never enforced: the verified captured bytes remain authoritative across
     // an upgrade; the version is provenance for diagnostics, not source identity.
@@ -97,6 +120,7 @@ export async function loadWorkflowSource(
       root: captureRoot,
       digest: expectedDigest ?? manifest.digest,
       config: expectedConfig ?? manifest.source_config,
+      ...(expectedKey !== undefined ? { key: expectedKey } : {}),
     },
   };
 }
@@ -113,7 +137,8 @@ export async function assertWorkflowSourceIntegrity(
   const capture = await loadWorkflowSource(
     roots.anchor.root,
     roots.anchor.digest,
-    roots.anchor.config
+    roots.anchor.config,
+    roots.anchor.key
   );
   return capture.verifiedFiles;
 }
@@ -146,12 +171,15 @@ export async function resolveRunSourceCapture(
     );
   }
   if (state.kind === 'absent') return undefined;
+  // A keyed capture is read from its store entry, served at the run's own path (the path a
+  // container binds). A missing link is restored from the recorded key.
   if (state.record.store_key !== undefined)
-    await assertSourceEntry(state.record.root, state.record.store_key);
+    await linkRecordedEntry(state.record.root, state.record.store_key);
   const capture = await loadWorkflowSource(
     state.record.root,
     state.record.digest,
-    state.record.source_config
+    state.record.source_config,
+    state.record.store_key
   );
   if (state.record.source_config === undefined) {
     getLog().warn(

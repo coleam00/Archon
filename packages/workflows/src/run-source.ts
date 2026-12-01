@@ -83,8 +83,6 @@ export interface PreparedWorkflowSource {
   roots: WorkflowSourceRoots;
   /** Where the project definitions came from; recorded on the run beside the capture. */
   definitions?: RunDefinitions;
-  /** The shared store entry the capture was published as; set once it is published. */
-  storeKey?: string;
 }
 
 /**
@@ -307,15 +305,14 @@ export async function finalizeWorkflowSource(
     opts.codebaseId
   );
   if (finalRoot === prepared.anchor.root) return prepared;
-  const storeKey = await publishCapture({
+  const key = await publishCapture({
     staging: prepared.anchor.root,
     runRoot: finalRoot,
     storeDir: workflowSourceStoreDir,
   });
-  const anchor = { ...prepared.anchor, root: finalRoot };
+  const anchor = { ...prepared.anchor, root: finalRoot, key };
   return {
     ...prepared,
-    storeKey,
     anchor,
     roots: capturedSourceRoots(anchor),
   };
@@ -332,7 +329,7 @@ export function preparedWorkflowSourceRecord(
     captured_at: prepared.manifest.captured_at,
     digest: prepared.manifest.digest,
     source_config: prepared.anchor.config,
-    ...(prepared.storeKey !== undefined ? { store_key: prepared.storeKey } : {}),
+    ...(prepared.anchor.key !== undefined ? { store_key: prepared.anchor.key } : {}),
     file_count: prepared.manifest.file_count,
     byte_count: prepared.manifest.byte_count,
     ...(prepared.definitions !== undefined ? { definitions: prepared.definitions } : {}),
@@ -718,14 +715,15 @@ async function adoptPreparedSource(
 ): Promise<RunPhase<WorkflowSourceRoots>> {
   const { deps, workflowRun } = run;
   const finalCaptureRoot = sourcePaths.workflowSourceDir;
-  let storeKey = preparedSource.storeKey;
+  let sourceAnchor = preparedSource.anchor;
   try {
     if (preparedSource.anchor.root !== finalCaptureRoot) {
-      storeKey = await publishCapture({
+      const key = await publishCapture({
         staging: preparedSource.anchor.root,
         runRoot: finalCaptureRoot,
         storeDir: sourcePaths.workflowSourceStoreDir,
       });
+      sourceAnchor = { ...preparedSource.anchor, root: finalCaptureRoot, key };
     }
     // The staged capture is now at the run's own source path — the run owns the
     // bytes from this point on. Adopting here (not earlier, at the call site) is
@@ -739,12 +737,7 @@ async function adoptPreparedSource(
       `Could not move this run's captured workflow source into place: ${(error as Error).message}`
     );
   }
-  const sourceAnchor = { ...preparedSource.anchor, root: finalCaptureRoot };
-  const sourceRecord = preparedWorkflowSourceRecord({
-    ...preparedSource,
-    ...(storeKey !== undefined ? { storeKey } : {}),
-    anchor: sourceAnchor,
-  });
+  const sourceRecord = preparedWorkflowSourceRecord({ ...preparedSource, anchor: sourceAnchor });
   // Mirror the record onto the IN-MEMORY run as well as the row. `workflowRun` is what
   // gets handed to child, fan-out, and `workflow:` dispatch, and those read the record
   // to find the parent's authoring origin — a stale in-memory copy sends them to the

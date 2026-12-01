@@ -3,7 +3,7 @@
  * frozen workflow source live inside its project's storage.
  */
 
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { isInsideArchonHome } from './home-paths';
 import {
   getFolderProjectArtifactsPath,
@@ -187,6 +187,14 @@ export function getRunWorkflowSourceDirForRoot(root: string, workflowRunId: stri
  */
 export function getWorkflowSourceStoreDirForRoot(root: string): string {
   return join(getStoragePathsForRoot(root).workflowSourceRoot, 'store');
+}
+
+/**
+ * The store a run's source directory ({@link getRunWorkflowSourceDirForRoot}) links into, from
+ * that directory alone: a run's record names its source directory, not its project root.
+ */
+export function getWorkflowSourceStoreDirForRunDir(runSourceDir: string): string {
+  return join(dirname(dirname(runSourceDir)), 'store');
 }
 
 /**

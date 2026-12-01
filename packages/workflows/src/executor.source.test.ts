@@ -267,6 +267,26 @@ describe('a resumed run reads the capture it recorded', () => {
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
   });
 
+  it('fails closed when only its recorded entry key is wrong', async () => {
+    const { run, store } = await sourceRun(true, true);
+    const record = run.metadata[WORKFLOW_SOURCE_METADATA_KEY] as Record<string, unknown>;
+    run.metadata[WORKFLOW_SOURCE_METADATA_KEY] = { ...record, store_key: 'f'.repeat(64) };
+    expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
+      success: false,
+    });
+    expect(store.failWorkflowRun).toHaveBeenCalledWith(run.id, expect.any(String), {
+      exitReason: 'source_unavailable',
+    });
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('resumes after losing the link to its stored capture', async () => {
+    const { root, run, store } = await sourceRun(true, true);
+    await rm(root, { recursive: true, force: true });
+    await startWorkflow({ store, options: resumeOf(run) });
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+  });
+
   it('fails closed when the shared store entry it links to was altered', async () => {
     const { run, store, storeDir, storeKey } = await sourceRun(true, true);
     await writeFile(join(storeDir, storeKey ?? '', 'source.txt'), 'altered');

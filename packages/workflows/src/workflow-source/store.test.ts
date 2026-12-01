@@ -2,7 +2,8 @@
  * The shared source store: a run's capture is stored once per content key, and the run's
  * own source path is a link to it.
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import * as fsp from 'fs/promises';
 import {
   chmod,
   lstat,
@@ -18,13 +19,12 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { withFileStoreLock } from '../file-store/lock';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
 import { WorkflowSourceIntegrityError } from './integrity';
 import { loadWorkflowSource } from './load';
 import { digestEntries, foldDigest, writeManifest, type WorkflowSourceManifest } from './manifest';
 import {
-  assertSourceEntry,
+  linkRecordedEntry,
   publishCapture,
   unreferencedEntries,
   withdrawUnreferencedEntries,
@@ -53,8 +53,8 @@ interface Staged {
   files?: Record<string, string>;
   config?: WorkflowSourceConfig;
   manifest?: Partial<WorkflowSourceManifest>;
-  /** Files to mark executable. */
-  executable?: string[];
+  /** Permission bits by file. */
+  modes?: Record<string, number>;
   /** Directories to create empty. */
   emptyDirs?: string[];
 }
@@ -73,7 +73,8 @@ async function stage(
     await mkdir(join(staging, rel, '..'), { recursive: true });
     await writeFile(join(staging, rel), content);
   }
-  for (const rel of shape.executable ?? []) await chmod(join(staging, rel), 0o755);
+  for (const [rel, mode] of Object.entries(shape.modes ?? {}))
+    await chmod(join(staging, rel), mode);
   for (const rel of shape.emptyDirs ?? []) await mkdir(join(staging, rel), { recursive: true });
   const manifest = {
     version: 1,
@@ -111,15 +112,22 @@ describe('publishCapture', () => {
     for (let i = 0; i < 10; i++) {
       const { runRoot, manifest, key } = await publish(at, `run-${String(i)}`);
       expect((await lstat(runRoot)).isSymbolicLink()).toBe(true);
-      await assertSourceEntry(runRoot, key);
-      await loadWorkflowSource(runRoot, manifest.digest, CONFIG);
+      await loadWorkflowSource(runRoot, manifest.digest, CONFIG, key);
     }
     expect(await entries(at)).toHaveLength(1);
     expect(await readdir(at.runsDir)).toHaveLength(10);
     expect(await readdir(join(at.root, 'staged-source'))).toHaveLength(0);
 
-    await publish(at, 'run-changed', { files: { ...PACK, 'project/extra.md': 'x' } });
+    // The same file, edited in place to bytes of the same length: only the digest differs.
+    const changed = await publish(at, 'run-changed', {
+      files: { 'project/.archon/workflows/flow.yaml': 'name: flox\n' },
+    });
     expect(await entries(at)).toHaveLength(2);
+    const read = (run: string) =>
+      readFile(join(at.runsDir, run, 'project/.archon/workflows/flow.yaml'), 'utf-8');
+    expect(await read('run-0')).toBe('name: flow\n');
+    expect(await read('run-changed')).toBe('name: flox\n');
+    await loadWorkflowSource(changed.runRoot, changed.manifest.digest, CONFIG, changed.key);
   });
 
   test('a capture from another checkout or another Archon shares the entry', async () => {
@@ -134,7 +142,7 @@ describe('publishCapture', () => {
 
   test.each<[string, Staged]>([
     ['different settings', { config: { ...CONFIG, env_var_names: ['TOKEN'] } }],
-    ['an executable file', { executable: ['project/.archon/workflows/flow.yaml'] }],
+    ['other permission bits', { modes: { 'project/.archon/workflows/flow.yaml': 0o645 } }],
     ['an empty directory', { emptyDirs: ['project/.archon/scripts'] }],
   ])('the same bytes with %s are a separate entry', async (_name, shape) => {
     const at = await projectSource();
@@ -144,6 +152,16 @@ describe('publishCapture', () => {
     expect(other.key).not.toBe(plain.key);
     expect(await entries(at)).toHaveLength(2);
     await loadWorkflowSource(other.runRoot, other.manifest.digest, other.manifest.source_config);
+  });
+
+  test('captures differing only in which permission bits are set are separate entries', async () => {
+    const at = await projectSource();
+    const flow = 'project/.archon/workflows/flow.yaml';
+    const a = await publish(at, 'run-a', { modes: { [flow]: 0o645 } });
+    const b = await publish(at, 'run-b', { modes: { [flow]: 0o755 } });
+    expect(b.key).not.toBe(a.key);
+    expect((await fsp.stat(join(a.runRoot, flow))).mode & 0o777).toBe(0o645);
+    expect((await fsp.stat(join(b.runRoot, flow))).mode & 0o777).toBe(0o755);
   });
 
   test('two publishes of one key at once leave one entry both runs read', async () => {
@@ -167,15 +185,34 @@ describe('publishCapture', () => {
     await loadWorkflowSource(join(at.runsDir, 'run-b'), b.manifest.digest, CONFIG);
   });
 
-  test('a damaged entry is reused as it is, and its runs refuse it', async () => {
+  test('a damaged entry refuses a new run of the same source', async () => {
     const at = await projectSource();
     const first = await publish(at, 'run-a');
     await writeFile(join(at.storeDir, first.key, 'project/.archon/workflows/flow.yaml'), 'x');
-    const second = await publish(at, 'run-b');
-    expect(second.key).toBe(first.key);
+    await expect(publish(at, 'run-b')).rejects.toBeInstanceOf(WorkflowSourceIntegrityError);
+    expect(await readdir(at.runsDir)).toEqual(['run-a']);
+  });
+
+  test('a keyed load refuses an entry whose layout changed', async () => {
+    const at = await projectSource();
+    const run = await publish(at, 'run-a', {
+      modes: { 'project/.archon/workflows/flow.yaml': 0o755 },
+      emptyDirs: ['project/.archon/scripts'],
+    });
+    await chmod(join(at.storeDir, run.key, 'project/.archon/workflows/flow.yaml'), 0o644);
     await expect(
-      loadWorkflowSource(second.runRoot, second.manifest.digest, CONFIG)
+      loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key)
     ).rejects.toBeInstanceOf(WorkflowSourceIntegrityError);
+  });
+
+  test('publishes through a runs directory relocated by a link', async () => {
+    const at = await projectSource();
+    const elsewhere = join(at.root, 'elsewhere', 'runs');
+    await mkdir(elsewhere, { recursive: true });
+    await mkdir(join(at.root, 'workflow-source'), { recursive: true });
+    await symlink(elsewhere, at.runsDir, process.platform === 'win32' ? 'junction' : 'dir');
+    const run = await publish(at, 'run-a');
+    await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
   });
 
   test('writes a manifest an older Archon reads', async () => {
@@ -207,14 +244,24 @@ describe('publishCapture', () => {
   });
 });
 
-describe('assertSourceEntry', () => {
+describe('linkRecordedEntry', () => {
   test('refuses a run path that links to another entry', async () => {
     const at = await projectSource();
     const first = await publish(at, 'run-a');
     const other = await publish(at, 'run-b', { files: { 'project/other.md': 'y' } });
-    await expect(assertSourceEntry(other.runRoot, first.key)).rejects.toBeInstanceOf(
+    await expect(linkRecordedEntry(other.runRoot, first.key)).rejects.toBeInstanceOf(
       WorkflowSourceIntegrityError
     );
+  });
+
+  test('restores a lost link from the recorded key', async () => {
+    const at = await projectSource();
+    const kept = await publish(at, 'run-a');
+    const run = await publish(at, 'run-b');
+    await rm(run.runRoot, { recursive: true, force: true });
+    await linkRecordedEntry(run.runRoot, run.key);
+    await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
+    expect(kept.key).toBe(run.key);
   });
 });
 
@@ -231,25 +278,36 @@ describe('withdrawUnreferencedEntries', () => {
     await loadWorkflowSource(kept.runRoot, kept.manifest.digest, CONFIG);
   });
 
-  test('waits for a publication holding the store, and keeps the entry it linked', async () => {
+  test('a sweep during a publication keeps the entry the publication chose', async () => {
     const at = await projectSource();
     const old = await publish(at, 'run-old');
     await rm(old.runRoot, { recursive: true, force: true });
-    const reused = join(at.runsDir, 'run-new');
-    let withdrawal: Promise<string[]> | undefined;
-    await withFileStoreLock(at.storeDir, async () => {
-      // A publication holds the store and is about to link the unreferenced entry. A sweep
-      // that did not wait would withdraw it first and strand the new run.
-      withdrawal = withdrawUnreferencedEntries(at);
+    // Pause the real publication after it has chosen the existing entry and before it links
+    // the run to it, and sweep the store in that moment.
+    const link = fsp.symlink;
+    let sweep: Promise<string[]> | undefined;
+    const paused = spyOn(fsp, 'symlink').mockImplementationOnce(async (...args) => {
+      sweep = withdrawUnreferencedEntries(at);
       await Bun.sleep(50);
-      await symlink(
-        join('..', 'store', old.key),
-        reused,
-        process.platform === 'win32' ? 'junction' : 'dir'
-      );
+      return link(...args);
     });
-    expect(await withdrawal).toEqual([]);
-    await loadWorkflowSource(reused, old.manifest.digest, CONFIG);
+    let run: Awaited<ReturnType<typeof publish>>;
+    try {
+      run = await publish(at, 'run-new');
+    } finally {
+      paused.mockRestore();
+    }
+    expect(await sweep).toEqual([]);
+    await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
+  });
+
+  test('lists and returns an entry a reclamation withdrew but did not remove', async () => {
+    const at = await projectSource();
+    await publish(at, 'run-a');
+    const leftover = join(at.storeDir, '.removing-interrupted');
+    await mkdir(leftover, { recursive: true });
+    expect(await unreferencedEntries(at)).toEqual([leftover]);
+    expect(await withdrawUnreferencedEntries(at)).toEqual([leftover]);
   });
 
   test('a listing ignores the links it is told will go', async () => {

@@ -443,6 +443,9 @@ describe('cold CLI continuation host', () => {
     db = reset();
     db.close();
     const source = JSON.parse(original.metadata) as { workflow_source: { root: string } };
+    // The capture itself, not only the run's link to it: a lost link is restored from the
+    // recorded store key while the stored capture still exists.
+    await removeTempTree(realpathSync(source.workflow_source.root));
     await removeTempTree(source.workflow_source.root);
     output = await runProcess(f, [cli, 'workflow', 'wake', '--json']);
     expect(output.exitCode).toBe(1);

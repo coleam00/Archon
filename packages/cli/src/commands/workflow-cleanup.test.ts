@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
+import { lutimes, mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -93,17 +93,23 @@ test('removes the files of the runs the store deleted and reports runs and bytes
   expect(err).toEqual([]);
 });
 
-test('counts the shared workflow source entries the last deleted runs used', async () => {
+/** A shared store entry, and run `runId`'s source as a link to it. */
+async function writeSharedSource(runId: string): Promise<{ entry: string; link: string }> {
   const entry = join(getWorkflowSourceStoreDirForRoot(root), 'a'.repeat(64));
   await mkdir(entry, { recursive: true });
   await writeFile(join(entry, 'workflow.yaml'), 'y');
-  const link = getRunWorkflowSourceDirForRoot(root, id(1));
+  const link = getRunWorkflowSourceDirForRoot(root, runId);
   await mkdir(dirname(link), { recursive: true });
   await symlink(
     relative(dirname(link), entry),
     link,
     process.platform === 'win32' ? 'junction' : 'dir'
   );
+  return { entry, link };
+}
+
+test('counts the shared workflow source entries the last deleted runs used', async () => {
+  const { entry } = await writeSharedSource(id(1));
 
   const code = await workflowCleanupCommand(
     storeDeleting([{ id: id(1), output_root: root, codebase_id: null }]),
@@ -163,6 +169,19 @@ test('reports deleted rows when pruning state revisions fails', async () => {
     )
   ).rejects.toThrow(
     'Deleted 1 workflow run(s) older than 7 days, but failed to prune state revisions: state unavailable'
+  );
+});
+
+test('--orphans --yes counts the shared workflow source entries it removes', async () => {
+  const { entry, link } = await writeSharedSource(id(1));
+  const old = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  await lutimes(link, old, old);
+  const host = { deps: { store: { getWorkflowRun: async () => null } } };
+
+  expect(await workflowOrphanCleanupCommand(host, { yes: true, storeKind: 'sqlite' })).toBe(0);
+  expect(existsSync(entry)).toBe(false);
+  expect(out).toContainEqual(
+    expect.stringMatching(/^Removed .* and 1 shared workflow source entry\.$/)
   );
 });
 
