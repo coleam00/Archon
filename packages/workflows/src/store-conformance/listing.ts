@@ -470,6 +470,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const source = await running(store);
       await store.failWorkflowRun(source.id, 'boom');
       const adopter = await create(store, { adopted_from_run_id: source.id });
+      // `parent` also has a live continuation: the listing names the first guard that keeps it.
+      await create(store, { adopted_from_run_id: parent.id });
       for (const run of [ended, failed, cancelled, fanOut, parent, child, source])
         await age(run.id, true);
       for (const run of [stillRunning, grandchild]) await age(run.id, false);
