@@ -267,17 +267,21 @@ describe('a resumed run reads the capture it recorded', () => {
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
   });
 
-  it('fails closed when only the permissions in its stored capture changed', async () => {
-    const { run, store, storeDir, storeKey } = await sourceRun(true, true);
-    await chmod(join(storeDir, storeKey ?? '', 'source.txt'), 0o755);
-    expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
-      success: false,
-    });
-    expect(store.failWorkflowRun).toHaveBeenCalledWith(run.id, expect.any(String), {
-      exitReason: 'source_unavailable',
-    });
-    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
-  });
+  // Windows has no POSIX permission bits to change; the case runs on POSIX hosts only.
+  it.skipIf(process.platform === 'win32')(
+    'fails closed when only the permissions in its stored capture changed',
+    async () => {
+      const { run, store, storeDir, storeKey } = await sourceRun(true, true);
+      await chmod(join(storeDir, storeKey ?? '', 'source.txt'), 0o755);
+      expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
+        success: false,
+      });
+      expect(store.failWorkflowRun).toHaveBeenCalledWith(run.id, expect.any(String), {
+        exitReason: 'source_unavailable',
+      });
+      expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+    }
+  );
 
   // A keyed run's link is its one reference to its entry: a missing entry or link fails the
   // run, the link is never recreated, and no copy outside the store stands in.

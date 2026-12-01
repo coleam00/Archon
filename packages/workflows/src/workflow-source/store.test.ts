@@ -145,12 +145,7 @@ describe('publishCapture', () => {
     expect(await entries(at)).toHaveLength(1);
   });
 
-  test.each<[string, Staged]>([
-    ['different settings', { config: { ...CONFIG, env_var_names: ['TOKEN'] } }],
-    ['other permission bits', { modes: { 'project/.archon/workflows/flow.yaml': 0o645 } }],
-    ['an empty directory', { emptyDirs: ['project/.archon/scripts'] }],
-    ['a directory with other search permissions', { dirModes: { 'project/.archon': 0o711 } }],
-  ])('the same bytes with %s are a separate entry', async (_name, shape) => {
+  const separateEntry = async (_name: string, shape: Staged) => {
     const at = await projectSource();
     const plain = await publish(at, 'run-a');
     const other = await publish(at, 'run-b', shape);
@@ -158,17 +153,32 @@ describe('publishCapture', () => {
     expect(other.key).not.toBe(plain.key);
     expect(await entries(at)).toHaveLength(2);
     await loadWorkflowSource(other.runRoot, other.manifest.digest, other.manifest.source_config);
-  });
+  };
+  test.each<[string, Staged]>([
+    ['different settings', { config: { ...CONFIG, env_var_names: ['TOKEN'] } }],
+    ['an empty directory', { emptyDirs: ['project/.archon/scripts'] }],
+  ])('the same bytes with %s are a separate entry', separateEntry);
 
-  test('captures differing only in which permission bits are set are separate entries', async () => {
-    const at = await projectSource();
-    const flow = 'project/.archon/workflows/flow.yaml';
-    const a = await publish(at, 'run-a', { modes: { [flow]: 0o645 } });
-    const b = await publish(at, 'run-b', { modes: { [flow]: 0o755 } });
-    expect(b.key).not.toBe(a.key);
-    expect((await fsp.stat(join(a.runRoot, flow))).mode & 0o777).toBe(0o645);
-    expect((await fsp.stat(join(b.runRoot, flow))).mode & 0o777).toBe(0o755);
-  });
+  // Windows has no POSIX permission bits: its modes reflect only the read-only flag, so the
+  // permission cases run on POSIX hosts only.
+  const posixOnly = process.platform === 'win32';
+  test.skipIf(posixOnly).each<[string, Staged]>([
+    ['other permission bits', { modes: { 'project/.archon/workflows/flow.yaml': 0o645 } }],
+    ['a directory with other search permissions', { dirModes: { 'project/.archon': 0o711 } }],
+  ])('the same bytes with %s are a separate entry', separateEntry);
+
+  test.skipIf(posixOnly)(
+    'captures differing only in which permission bits are set are separate entries',
+    async () => {
+      const at = await projectSource();
+      const flow = 'project/.archon/workflows/flow.yaml';
+      const a = await publish(at, 'run-a', { modes: { [flow]: 0o645 } });
+      const b = await publish(at, 'run-b', { modes: { [flow]: 0o755 } });
+      expect(b.key).not.toBe(a.key);
+      expect((await fsp.stat(join(a.runRoot, flow))).mode & 0o777).toBe(0o645);
+      expect((await fsp.stat(join(b.runRoot, flow))).mode & 0o777).toBe(0o755);
+    }
+  );
 
   test('two publishes of one key at once leave one entry both runs read', async () => {
     const at = await projectSource();
@@ -199,7 +209,7 @@ describe('publishCapture', () => {
     expect(await readdir(at.runsDir)).toEqual(['run-a']);
   });
 
-  test('a keyed load refuses an entry whose layout changed', async () => {
+  test.skipIf(posixOnly)('a keyed load refuses an entry whose layout changed', async () => {
     const at = await projectSource();
     const run = await publish(at, 'run-a', {
       modes: { 'project/.archon/workflows/flow.yaml': 0o755 },
