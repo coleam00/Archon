@@ -2361,6 +2361,7 @@ declare module 'archon:script' {
         readonly key: string;
         readonly workflow: string;
       } | null;
+      readonly observes: boolean;
       readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
       readonly outcome: string | null;
       readonly startedAt: string;
@@ -3169,6 +3170,7 @@ declare module 'archon:script' {
           readonly key: string;
           readonly workflow: string;
         } | null;
+        readonly observes: boolean;
         readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         readonly outcome: string | null;
         readonly startedAt: string;
