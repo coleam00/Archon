@@ -4,7 +4,6 @@ import {
   classifyIsolationError,
   ExistingBranchDivergedError,
   isKnownIsolationError,
-  IsolationBlockedError,
   IsolationFailure,
   recordCleanupFailure,
   WorktreePostCreateError,
@@ -125,5 +124,3 @@ describe('typed isolation failures', () => {
     );
   });
 });
-
-describe('IsolationBlockedError', () => {});
