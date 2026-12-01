@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'bun:test';
+import { summarizeChecks } from './operations';
 import { matchesForgeOperationResponse } from './response-match';
 
 const metadata = {
@@ -126,6 +127,40 @@ test('an applied review answers the request only when it echoes its commit, key 
   expect(answer({ commit: 'commit-b' })).toBe(false);
   expect(answer({ comments: [...placed].reverse() })).toBe(false);
   expect(answer({ comments: placed.slice(0, 1) })).toBe(false);
+});
+
+test('a checks observation answers a revision request only at that revision', () => {
+  const ref = { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 };
+  const request = (revision?: string) => ({
+    operationId: 'checks',
+    op: 'checks.state' as const,
+    ref,
+    ...(revision === undefined ? {} : { revision }),
+  });
+  const observation = (revision: string) => ({
+    operationId: 'checks',
+    ok: true as const,
+    result: {
+      op: 'checks.state' as const,
+      value: {
+        ref,
+        revision,
+        units: [],
+        summary: summarizeChecks([]),
+        required: null,
+      },
+    },
+  });
+  const matches = (requested: string | undefined, answered: string) =>
+    matchesForgeOperationResponse(
+      request(requested),
+      observation(answered),
+      metadata,
+      'forge.example'
+    );
+  expect(matches('pinned', 'pinned')).toBe(true);
+  expect(matches('pinned', 'head')).toBe(false);
+  expect(matches(undefined, 'head')).toBe(true);
 });
 
 test('a stored attachment answers the request only when its digest, size and type are those of the bytes sent', () => {

@@ -8,6 +8,7 @@ import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts
 import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { cliArgOptions } from './args';
+import { orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 
 const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
@@ -63,6 +64,13 @@ it('renders every scopedFlags entry in its own scoped --help Options block', () 
         formatSpecLine(flag.spec, flag.description)
       );
     }
+  }
+});
+
+it('advertises only flags the strict parser accepts', () => {
+  for (const { spec } of orderedFlags) {
+    const name = spec.slice(2).split(/[ ,<]/)[0];
+    expect(cliArgOptions[name], `${spec} is missing from cliArgOptions`).toBeDefined();
   }
 });
 
@@ -334,7 +342,7 @@ Commands:
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
-                             registers and schedules nothing. Needs --repo, --host, --run-as and --out
+                             registers and schedules nothing. Needs --repo; prints each default it uses
   chat <message>             Send a message to the orchestrator
   setup [--scope <home|project>] Interactive setup wizard for credentials and config
   workflow list [name] [--full] [--json]
@@ -478,7 +486,8 @@ Options:
   --config <path>            Load a sparse YAML config layer for one fresh workflow run
   --config-from-run <run-id> Start a fresh run with the run config another run was started with
   --adopt <run-id>           Start a new run adopting a terminal run's worktree/branch + artifacts ($ADOPTED_RUN_DIR)
-  --supersedes <run-id>      Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance.
+  --supersedes <run-id>      Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance,
+                             and when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.
                              With no name, start that run again from its record: project, workflow, source, base, inputs and
                              checkout hand-off; an explicit --base wins over the recorded base
   --dry-run                  Simulate workflow DAG control flow without creating a run or contacting a provider
@@ -506,6 +515,7 @@ Options:
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the resource when the workflow's
                              resource is full, or the holding run when another run of the workflow on the same --item
                              is not terminal (with or without a resource:), or who set the install hold while it is set
+  --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
   --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on

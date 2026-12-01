@@ -26,6 +26,7 @@ Route by intent:
 |---|---|
 | Run a workflow on real work | `operate/running.md` |
 | Inspect, answer, cancel or resume runs | `operate/managing-runs.md` |
+| Set up or run the software factory (the recommended factory pack, `dynamous-community/archon-software-factory`) | its README's setup guide (https://github.com/dynamous-community/archon-software-factory), then the pack's own skill (`setup/setup-and-config.md`, "Install the skills") |
 | Set up the SDLC pack on a project | the pack README's setup guide (see `operate/queues.md`, "Setting up the pack"), then `operate/queues.md` |
 | Drive the SDLC pack's queues | `operate/queues.md` |
 | Find out why a run failed or hangs | `operate/troubleshooting.md` |
@@ -63,10 +64,12 @@ Route by intent:
    archon workflow attention --watch --json        # this project; add --all for the install
    ```
 
-   Its `needs` field says what a line asks of you: `answer` for an `attention` line that
-   wants a decision, `look` for a `terminal` line (a run failed or completed with
-   `outcome: "failed"`), and `nothing` for a `resolved` line, which only tells you an
-   ask you were shown has closed, so stop working on it. A run that completes otherwise writes no line unless you add
+   Act on each line's `needs` field, not its `type`: `answer` means a decision waits
+   for you; `look` means something went wrong that no question describes (a run
+   failed or lost its owner, hit a usage limit, stopped, was refused at start, or the
+   stream itself degraded or errored), so read the run; `nothing` means no action,
+   and a `resolved` line with it tells you an ask you were shown has closed, so stop
+   working on it. A run that completes otherwise writes no line unless you add
    `--notices`, which also writes the `needs: "nothing"` lines for runs that completed,
    were cancelled or resumed. Or check `archon workflow runs --json`, or block on one run
    with `archon workflow wait <run-id> --json`. Act on the line, then keep reading.

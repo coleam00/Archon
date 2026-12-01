@@ -4,13 +4,9 @@ Where to look when a workflow fails, hangs, or does the wrong thing.
 
 ## Log Locations
 
-Workflow run logs are written as JSONL per run:
-
-```text
-~/.archon/workspaces/<owner>/<repo>/logs/<run-id>.jsonl
-```
-
-Each line is a structured event. The discriminator is the `type` field. Values (see `packages/workflows/src/logger.ts` for the canonical list):
+Each run writes a JSONL transcript. `archon workflow logs <run-id>` prints it
+(`--follow` streams a live run). Each line is a structured event. The discriminator is
+the `type` field:
 
 | `type` | Meaning |
 |--------|---------|
@@ -22,48 +18,44 @@ Each line is a structured event. The discriminator is the `type` field. Values (
 | `assistant` | AI assistant message — has `content` field with the full AI output |
 | `tool` | SDK tool invocation — has `tool_name` and `tool_input` |
 | `exec_output` | What a `bash`/`script` node or `until_bash` probe printed — `stdout_tail`, `stderr_tail`, `exit_code` |
-| `watchdog_reset` | A streamed chunk renewed a node's idle watchdog — `chunk_type` only, never content. Renewals closer together than `WATCHDOG_RESET_BURST_GAP_MS` form a burst, recorded as its first and last renewal; `chunk_count` is the renewals since the node's previous record (absent on older transcripts, which wrote one row per renewal). A burst's last record can land after later rows, so order by `ts` |
+| `watchdog_reset` | A streamed chunk renewed a node's idle watchdog — `chunk_type` only, never content. Renewals close together form a burst, recorded as its first and last renewal; `chunk_count` is the renewals since the node's previous record (absent on older transcripts, which wrote one row per renewal). A burst's last record can land after later rows, so order by `ts` |
 | `validation` | Historical compatibility only; current runs do not emit this type |
 
-> **Loop iteration lifecycle events are NOT in the JSONL file.** `loop_iteration_started` / `loop_iteration_completed` go through the workflow event emitter (WebSocket / `workflow_events` DB table) — query the DB or the Web UI dashboard for those. Per-iteration rows that DO reach the JSONL are keyed `<node-id>-iteration-<n>`: a loop's `node_complete` row, its `watchdog_reset` rows, and the `exec_output` row for each `until_bash` probe.
+> **Loop iteration lifecycle events are NOT in the JSONL file.** `loop_iteration_started` / `loop_iteration_completed` are run events, not transcript rows: read them with `archon workflow get <run-id> --verbose --events --json` or in the Web UI. Per-iteration rows that DO reach the JSONL are keyed `<node-id>-iteration-<n>`: a loop's `node_complete` row, its `watchdog_reset` rows, and the `exec_output` row for each `until_bash` probe.
 
 Find the run ID from `archon workflow runs --status failed` (or `archon workflow runs` for the most recent run of any status; `workflow status` only shows active runs). Then:
 
 ```bash
 # Last assistant message (what the AI said before failure)
-jq -sr 'map(select(.type == "assistant") | .content) | last // empty' <log-file>
+archon workflow logs <run-id> | jq -sr 'map(select(.type == "assistant") | .content) | last // empty'
 
 # All error events (node failures + workflow-level failures)
-jq 'select(.type == "node_error" or .type == "workflow_error")' <log-file>
+archon workflow logs <run-id> | jq 'select(.type == "node_error" or .type == "workflow_error")'
 
 # What a specific node actually printed (evidence for "did this really do X?")
-jq 'select(.type == "exec_output" and .step == "<node-id>")' <log-file>
+archon workflow logs <run-id> | jq 'select(.type == "exec_output" and .step == "<node-id>")'
 
 # Where the run was resumed, and how each gate was decided
-jq 'select(.type == "workflow_resume" or .type == "gate_decision")' <log-file>
+archon workflow logs <run-id> | jq 'select(.type == "workflow_resume" or .type == "gate_decision")'
 
 # When a node's stream last renewed its watchdog, and with what chunk type
-jq -s 'map(select(.type == "watchdog_reset" and .step == "<node-id>")) | sort_by(.ts) | last' <log-file>
+archon workflow logs <run-id> | jq -s 'map(select(.type == "watchdog_reset" and .step == "<node-id>")) | sort_by(.ts) | last'
 
 # Full event stream
-cat <log-file> | jq .
+archon workflow logs <run-id> | jq .
 ```
 
 Adapter logs (Slack / Telegram / Web / GitHub) are emitted to stderr when `LOG_LEVEL=debug` is set on the server.
 
 ## Artifact Locations
 
-```text
-~/.archon/workspaces/<owner>/<repo>/artifacts/runs/<run-id>/
-```
-
 Inspect artifacts when a multi-node workflow produces wrong output. The failing node's upstream artifact is usually where the problem originated.
 
-Nodes with `output_type:` also get engine-written sidecars under `runs/<run-id>/nodes/` (`<node-id>.md` + `<node-id>.meta.json`), and — for session-persisted workflows — mirrored copies under `artifacts/scopes/<workflow>/<scope>/nodes/` that survive across runs.
+Nodes with `output_type:` also get engine-written sidecars under `nodes/` (`<node-id>.md` + `<node-id>.meta.json`).
 
 ```bash
-ls ~/.archon/workspaces/<owner>/<repo>/artifacts/runs/<run-id>/
-cat ~/.archon/workspaces/<owner>/<repo>/artifacts/runs/<run-id>/issues/issue-42.md
+archon workflow artifacts <run-id>                     # list the run's artifact files
+archon workflow artifacts <run-id> review/report.md    # print one
 ```
 
 Artifacts are **external** to the repo on purpose — they don't pollute git. They are kept until you remove them, except `.archon/scratch/` inside the run's directory, which holds throwaway checkouts and installs and is deleted once the run is completed, failed or cancelled and its nodes have stopped (for a container run, when its container is removed). A run whose nodes Archon cannot confirm stopped keeps its scratch.
@@ -92,7 +84,7 @@ Compiled-binary builds of Archon no longer embed Claude Code / Codex — you ins
 - Install: `curl -fsSL https://claude.ai/install.sh | bash` (or `npm install -g @anthropic-ai/claude-code`)
 - Set `CLAUDE_BIN_PATH=/path/to/claude` in `~/.archon/.env`, OR
 - Set `assistants.claude.claudeBinaryPath: /absolute/path` in `.archon/config.yaml`
-- Autodetect covers `$HOME/.local/bin/claude` (native installer) — no config needed if you used that path
+- Autodetect covers `$HOME/.local/bin/claude` (native installer), then `claude` on PATH (Homebrew, npm global) — no config needed for either
 
 **Fix (Codex):**
 - Install: `npm install -g @openai/codex` (or platform-specific instructions)
@@ -105,8 +97,8 @@ See [archon.diy/getting-started/installation/](https://archon.diy/getting-starte
 
 Four possibilities:
 
-1. **The AI is actually working.** Check `~/.archon/workspaces/<owner>/<repo>/logs/<run-id>.jsonl` — if you see recent `tool` or `assistant` events in the tail, it's fine. Wait.
-2. **The server crashed and left an orphan row.** Server startup no longer auto-fails orphaned `running` rows (per the "Do not guess lifecycle ownership" rule — `AGENTS.md`). Transition it manually:
+1. **The AI is actually working.** Check `archon workflow logs <run-id> | tail` — if you see recent `tool` or `assistant` events, it's fine. Wait.
+2. **The server crashed and left an orphan row.** Archon never marks a `running` row failed on its own, because it cannot tell a live owner from a dead one. Transition it manually:
    - Any cancel (Web UI Cancel, `archon workflow cancel <run-id>`, chat `/workflow cancel [id]`) stops a live owner process before marking the row cancelled, and refuses when no owner answers — an orphan row gets that refusal, with the host and pid it recorded
    - Verified orphan: `archon workflow abandon <run-id>` (or Abandon in the Web UI after the refused Cancel, or `/workflow abandon <id>` in chat) — marks the row cancelled
 3. **A node is past its `idle_timeout`.** The default is 30 minutes of complete silence (the timer resets on every streamed message — it's a deadlock detector, not a work limiter). Override with per-node `idle_timeout` (ms) if a node legitimately goes quiet for longer.
@@ -179,7 +171,7 @@ The node's provider cannot fork a session (no `sessionFork` in the [provider cap
 ## Useful Diagnostic Commands
 
 ```bash
-# Environment sanity first: providers, DB, adapters (forge access: archon forge check; see reference/forge.md)
+# Environment sanity first: providers, DB, adapters (forge access: archon forge check; see https://archon.diy/reference/forge/)
 archon doctor
 
 # One run, any status, with raw events — the fastest "why did node X skip/fail"
@@ -210,13 +202,13 @@ archon validate workflows my-workflow
 archon validate commands my-command
 
 # Dump the last 50 lines of a workflow's log
-tail -n 50 ~/.archon/workspaces/<owner>/<repo>/logs/<run-id>.jsonl | jq .
+archon workflow logs <run-id> | tail -n 50 | jq .
 
 # Increase log verbosity (workflow run)
 archon workflow run my-workflow --verbose "..."
 
 # Increase server log verbosity
-LOG_LEVEL=debug bun run start
+LOG_LEVEL=debug archon serve
 ```
 
 ## Escalation: when nothing makes sense
@@ -224,5 +216,5 @@ LOG_LEVEL=debug bun run start
 1. Run `archon version` and note the version.
 2. Run `archon validate workflows <name>` and capture the output.
 3. Grab the last ~50 lines of the run's JSONL log.
-4. Check the `CHANGELOG.md` for known issues / recent changes to the subsystem you're hitting.
+4. Check the release notes (https://github.com/coleam00/Archon/releases) for recent changes to the subsystem you're hitting.
 5. File an issue at https://github.com/coleam00/Archon/issues with version, validate output, log tail, and the YAML.

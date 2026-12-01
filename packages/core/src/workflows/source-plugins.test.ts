@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { StoredItemWait } from '@archon/workflows/schemas/item-wait';
+import type { ObservedItemWait } from '@archon/workflows/webhook-source-plugin';
 import {
   createItemWaitObserver,
   type ItemWaitObserverStore,
@@ -124,6 +125,44 @@ describe('webhook source plugin host', () => {
     });
     await expect(load).rejects.toThrow(configPath);
     await expect(load).rejects.toThrow('sources.0.observe.everySeconds');
+  });
+
+  test('an archon: module loads the bundled plugin of that name, and an unknown one says what is carried', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
+    roots.push(root);
+    const write = async (module: string): Promise<string> => {
+      const configPath = join(root, `${module.replace(':', '-')}.json`);
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          version: 1,
+          sources: [{ sourceInstanceId: 'source-1', module, config: { status: 'bundled' } }],
+        }),
+        'utf8'
+      );
+      return configPath;
+    };
+    const dependencies = {
+      acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
+      isKnownUser: async () => true,
+      hasDeliveryReceipt: async () => false,
+      getReceipt: async () => null,
+    };
+    const bundled = {
+      'archon:fake': async () => ({
+        default: ({ config }: { config: unknown }) => ({ receive: async () => config }),
+      }),
+    };
+
+    const host = await loadWebhookSourcePlugins(await write('archon:fake'), dependencies, {
+      bundled,
+    });
+    expect(host.hasSource('source-1')).toBe(true);
+    await expect(
+      loadWebhookSourcePlugins(await write('archon:missing'), dependencies, { bundled })
+    ).rejects.toThrow(
+      "names 'archon:missing', which this Archon does not carry (it carries: archon:fake)"
+    );
   });
 
   test('rejects an acceptance for a different configured source', async () => {
@@ -316,10 +355,13 @@ async function observingFixture(
     acceptances: unknown[];
     revision?: string;
     prNumber?: number;
+    prChecks?: boolean;
     failed?: unknown[];
     failOnce?: boolean;
     catchReads?: boolean;
     reads?: number;
+    /** Declare the wake `host`/`checks` as one whose waits are still read past the deadline. */
+    readPastDeadline?: boolean;
   },
   observe: unknown = { everySeconds: 60 }
 ) {
@@ -333,9 +375,12 @@ async function observingFixture(
   let failedOnce = false;
   return {
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+  pastDeadlineWakes: config.readPastDeadline ? [{ workflow: 'host', wait: 'checks' }] : undefined,
   observe: async ({ waits, forge }) => {
     const once = async () => {
-      if (config.prNumber) await forge.prReviews({ remote: waits[0].remote, number: config.prNumber });
+      const pr = { remote: waits[0].remote, number: config.prNumber };
+      if (config.prNumber && config.prChecks) await forge.prChecks({ ...pr, revision: config.revision ?? waits[0].about });
+      else if (config.prNumber) await forge.prReviews(pr);
       else await forge.commitChecks({ remote: waits[0].remote, revision: config.revision ?? waits[0].about });
     };
     const caught = [];
@@ -412,6 +457,10 @@ function forgeReader() {
       reads.push(input);
       return {} as never;
     },
+    prChecks: async (input: { remote: string; number: number }) => {
+      reads.push(input);
+      return {} as never;
+    },
     issuesWithLabel: async (): Promise<never> => {
       throw new Error('no label read expected');
     },
@@ -444,6 +493,7 @@ describe('observing open item waits', () => {
         openedIssues: [],
         unservedBindings: [],
         wakes: [{ workflow: 'host', wait: 'checks' }],
+        pastDeadlineWakes: [],
       },
     ]);
     expect(await observer?.pass(new Date())).toEqual([]);
@@ -472,35 +522,48 @@ describe('observing open item waits', () => {
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
-  test('a pull request is read only when an open wait is on the item it names', async () => {
-    const observeNumber = async (prNumber: number, itemKey?: string) => {
-      const configPath = await observingFixture({ acceptances: [], prNumber });
-      const sources = await loadWebhookSourcePlugins(configPath, {
-        acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
-        isKnownUser: async () => true,
-        hasDeliveryReceipt: async () => false,
-        getReceipt: async () => null,
-      });
-      const forge = forgeReader();
-      const observer = createItemWaitObserver({
-        sources,
-        store: waitStore([{}], itemKey),
-        forge,
-      });
-      const [report] = (await observer?.pass(new Date())) ?? [];
-      return { report, reads: forge.reads };
-    };
-    // The wait is on item pr-7.
-    expect(await observeNumber(7)).toMatchObject({
-      report: { reads: 1 },
-      reads: [{ remote: REMOTE, number: 7 }],
-    });
-    const refused = await observeNumber(8);
-    expect(refused.reads).toEqual([]);
-    expect(refused.report?.error).toContain('No open wait is on pull request 8');
-    // A mapping whose prefix ends in a digit (`pr2` and 7 make `pr27`) still names 7.
-    expect((await observeNumber(7, 'pr27')).reads).toEqual([{ remote: REMOTE, number: 7 }]);
-  });
+  test.each([false, true])(
+    'a pull request is read only when an open wait is on the item it names (checks: %p)',
+    async prChecks => {
+      const observeNumber = async (prNumber: number, itemKey?: string, revision?: string) => {
+        const configPath = await observingFixture({
+          acceptances: [],
+          prNumber,
+          prChecks,
+          revision,
+        });
+        const sources = await loadWebhookSourcePlugins(configPath, {
+          acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
+          isKnownUser: async () => true,
+          hasDeliveryReceipt: async () => false,
+          getReceipt: async () => null,
+        });
+        const forge = forgeReader();
+        const observer = createItemWaitObserver({
+          sources,
+          store: waitStore([{}], itemKey),
+          forge,
+        });
+        const [report] = (await observer?.pass(new Date())) ?? [];
+        return { report, reads: forge.reads };
+      };
+      // The wait is on item pr-7. Checks are read at the commit the wait names.
+      const read = prChecks
+        ? { remote: REMOTE, number: 7, revision: REVISION }
+        : { remote: REMOTE, number: 7 };
+      expect(await observeNumber(7)).toMatchObject({ report: { reads: 1 }, reads: [read] });
+      const refused = await observeNumber(8);
+      expect(refused.reads).toEqual([]);
+      expect(refused.report?.error).toContain('No open wait is on pull request 8');
+      // A mapping whose prefix ends in a digit (`pr2` and 7 make `pr27`) still names 7.
+      expect((await observeNumber(7, 'pr27')).reads).toEqual([read]);
+      if (!prChecks) return;
+      // A pull request's checks at a commit no open wait names are refused too.
+      const otherCommit = await observeNumber(7, undefined, 'b'.repeat(40));
+      expect(otherCommit.reads).toEqual([]);
+      expect(otherCommit.report?.error).toContain('No open wait names commit');
+    }
+  );
 
   test('a read the source could not make fails the pass, and what it did read is still admitted', async () => {
     const configPath = await observingFixture({
@@ -830,111 +893,70 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
   };
 }
 
-test('before-deadline waits are read normally, after-deadline waits are not read', async () => {
-  const configPath = await observingFixture({ acceptances: [acceptance()] });
-  const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
+async function overdueObserver(waits: Partial<StoredItemWait>[], readPastDeadline = true) {
+  const configPath = await observingFixture({ acceptances: [], readPastDeadline });
   const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt,
+    acceptReceipt: mock(async () => ({ receiptId: 'unused', replay: false })),
     isKnownUser: async () => true,
     hasDeliveryReceipt: async () => false,
     getReceipt: async () => null,
   });
   const forge = forgeReader();
-
-  // Test at exactly the deadline: should be overdue
-  const deadlineTime = new Date('2026-01-01T01:00:00.000Z');
+  const observed: ObservedItemWait[][] = [];
   const observer = createItemWaitObserver({
-    sources,
-    store: waitStore([{ deadlineAt: '2026-01-01T01:00:00.000Z' }]),
+    sources: {
+      ...sources,
+      observe: (sourceInstanceId, passed, reader) => {
+        observed.push([...passed]);
+        return sources.observe(sourceInstanceId, passed, reader);
+      },
+    },
+    store: waitStore(waits),
     forge,
   });
-  const [report] = (await observer?.pass(deadlineTime)) ?? [];
-  expect(report?.waits).toBe(0);
-  expect(report?.reads).toBe(0);
+  return { forge, observer, observed };
+}
+
+test('an overdue wait of a declared wake is read on every pass while it stays open', async () => {
+  const { forge, observer, observed } = await overdueObserver([
+    { deadlineAt: '2026-01-01T01:00:00.000Z' },
+  ]);
+  const deadline = Date.parse('2026-01-01T01:00:00.000Z');
+  // Marked so the plugin reads it only for bindings whose event no webhook carries.
+  for (const after of [0, 60_000, 120_000]) {
+    const [report] = (await observer?.pass(new Date(deadline + after))) ?? [];
+    // Still polled, so never reported as stopped; attention lists it as overdue.
+    expect(report?.unserved).toEqual([]);
+  }
+  expect(observed.map(passed => passed.map(wait => wait.pastDeadline))).toEqual([
+    [true],
+    [true],
+    [true],
+  ]);
+  expect(forge.reads).toHaveLength(3);
+});
+
+test('an overdue wait of a wake the source does not declare is not read, and reported at once', async () => {
+  const { forge, observer, observed } = await overdueObserver(
+    [{ deadlineAt: '2026-01-01T01:00:00.000Z' }],
+    false
+  );
+  const [report] = (await observer?.pass(new Date('2026-01-01T02:00:00.000Z'))) ?? [];
+  expect(observed).toEqual([]);
   expect(forge.reads).toEqual([]);
-  expect(report?.unserved).toHaveLength(1);
-  expect(report?.unserved?.[0]?.reason).toContain('deadline passed at');
+  expect(report?.unserved.map(entry => entry.reason)).toEqual([
+    'deadline passed at 2026-01-01T01:00:00.000Z; polling stopped',
+  ]);
 });
 
-test('one overdue report per observer process across repeated passes', async () => {
-  const configPath = await observingFixture({ acceptances: [acceptance()] });
-  const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt,
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
-  const forge = forgeReader();
-
-  const deadlineTime = new Date('2026-01-01T02:00:00.000Z');
-  const observer = createItemWaitObserver({
-    sources,
-    store: waitStore([{ deadlineAt: '2026-01-01T01:00:00.000Z' }]),
-    forge,
-  });
-
-  // First pass: should report overdue
-  const [report1] = (await observer?.pass(deadlineTime)) ?? [];
-  expect(report1?.unserved).toHaveLength(1);
-  expect(report1?.unserved?.[0]?.reason).toContain('deadline passed at');
-
-  // Second pass: same overdue wait should not be reported again (once per process)
-  const again = (await observer?.pass(new Date(deadlineTime.getTime() + 60_000))) ?? [];
-  expect(again).toEqual([]);
-  expect(forge.reads).toEqual([]);
-});
-
-test('active and overdue waits mixed: only active are read', async () => {
-  const configPath = await observingFixture({ acceptances: [acceptance()] });
-  const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt,
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
-  const forge = forgeReader();
-
-  const now = new Date('2026-01-01T02:00:00.000Z');
-  const observer = createItemWaitObserver({
-    sources,
-    store: waitStore([
-      { deadlineAt: '2026-01-01T01:00:00.000Z' }, // overdue
-      { deadlineAt: '2026-01-01T03:00:00.000Z' }, // active
-    ]),
-    forge,
-  });
-
-  const [report] = (await observer?.pass(now)) ?? [];
-  expect(report?.waits).toBe(1); // only active
-  expect(report?.reads).toBe(1); // only active is read
-  expect(report?.unserved).toHaveLength(1); // overdue is reported
-});
-
-test('only-overdue waits with no labels perform zero plugin calls but report once', async () => {
-  const configPath = await observingFixture({ acceptances: [acceptance()] });
-  const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt,
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
-  const forge = forgeReader();
-
-  const now = new Date('2026-01-01T02:00:00.000Z');
-  const observer = createItemWaitObserver({
-    sources,
-    store: waitStore([{ deadlineAt: '2026-01-01T01:00:00.000Z' }]), // only overdue
-    forge,
-  });
-
-  const [report] = (await observer?.pass(now)) ?? [];
-  expect(report?.waits).toBe(0);
-  expect(report?.reads).toBe(0);
-  expect(report?.unserved).toHaveLength(1);
-  expect(acceptReceipt).not.toHaveBeenCalled();
+test('active and overdue waits mixed: the overdue one is passed marked past its deadline', async () => {
+  const { observer, observed } = await overdueObserver([
+    { deadlineAt: '2026-01-01T01:00:00.000Z' },
+    { deadlineAt: '2026-01-01T03:00:00.000Z', about: 'b'.repeat(40) },
+  ]);
+  const [report] = (await observer?.pass(new Date('2026-01-01T02:00:00.000Z'))) ?? [];
+  expect(report?.waits).toBe(2);
+  expect(observed[0]?.map(wait => wait.pastDeadline)).toEqual([undefined, true]);
 });
 
 async function backedOff(kind: string, failOnce = false) {

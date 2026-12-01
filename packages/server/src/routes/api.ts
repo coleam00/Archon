@@ -166,7 +166,7 @@ export function registerApiRoutes(
   // the first lookup: registering the routes reads nothing, not even the home.
   let forgePlugins: ReturnType<typeof forgePluginsOnce> | undefined;
   const forgeOptions = {
-    plugins: () => (forgePlugins ??= forgePluginsOnce(getArchonHome(), process.env))(),
+    plugins: () => (forgePlugins ??= forgePluginsOnce(process.env))(),
     env: process.env,
   };
   const queueSource = attentionQueueSource(

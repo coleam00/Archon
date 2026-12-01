@@ -12,7 +12,8 @@
  *    picks the wrong variant, e.g. glibc Linux + musl SDK package)
  * 2. `assistants.claude.claudeBinaryPath` in config (honored in both modes)
  * 3. Autodetect canonical install path (binary mode only — native installer default)
- * 4. Throw with install instructions (binary mode only)
+ * 4. `claude` on PATH (binary mode only — Homebrew, npm global and other installs)
+ * 5. Throw with install instructions (binary mode only)
  *
  * In dev mode (BUNDLED_IS_BINARY=false), if neither pin is set, returns
  * undefined so the caller omits `pathToClaudeCodeExecutable` entirely and
@@ -91,9 +92,19 @@ function validateAndExpand(
   );
 }
 
-function findAutodetectedBinary(): string | undefined {
+/**
+ * The native installer path, else `claude` on PATH. Both must be a file: a directory
+ * or other non-file would ENOENT inside the SDK's spawn. On Windows the lookup is for
+ * `claude.exe` only, so an npm `.cmd` shim, which the SDK cannot spawn, is never picked.
+ */
+function findUnpinnedBinary(): ClaudeBinaryResolution | undefined {
   const nativeInstallerPath = join(homedir(), '.local', 'bin', CLAUDE_BINARY_NAME);
-  return pathKind(nativeInstallerPath) === 'file' ? nativeInstallerPath : undefined;
+  if (pathKind(nativeInstallerPath) === 'file') {
+    return { path: nativeInstallerPath, source: 'autodetect' };
+  }
+  const onPath = Bun.which(CLAUDE_BINARY_NAME, { PATH: process.env.PATH });
+  if (onPath && pathKind(onPath) === 'file') return { path: onPath, source: 'path' };
+  return undefined;
 }
 
 /** Lazy-initialized logger */
@@ -104,8 +115,7 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 const INSTALL_INSTRUCTIONS =
-  'Claude Code not found. Archon requires the Claude Code executable to be\n' +
-  'reachable at a configured path in compiled builds.\n\n' +
+  'Claude Code not found. Archon looked for it at ~/.local/bin/claude and on PATH.\n\n' +
   'To fix, install Claude Code and point Archon at it:\n\n' +
   '  macOS / Linux (recommended — native installer):\n' +
   '    curl -fsSL https://claude.ai/install.sh | bash\n' +
@@ -123,7 +133,7 @@ const INSTALL_INSTRUCTIONS =
   'See: https://archon.diy/docs/reference/configuration#claude';
 
 /** Which resolution tier produced the Claude binary path. */
-export type ClaudeBinarySource = 'env' | 'config' | 'autodetect';
+export type ClaudeBinarySource = 'env' | 'config' | 'autodetect' | 'path';
 
 /** A resolved Claude binary path plus the tier that produced it. */
 export interface ClaudeBinaryResolution {
@@ -139,7 +149,7 @@ export interface ClaudeBinaryResolution {
  * In dev mode: honors env and config pins; otherwise returns undefined
  * (let SDK resolve from its bundled per-platform native binary in
  * `@anthropic-ai/claude-agent-sdk-<platform>`).
- * In binary mode: resolves from env/config/autodetect, or throws with
+ * In binary mode: resolves from env/config/autodetect/PATH, or throws with
  * install instructions.
  */
 export async function resolveClaudeBinaryPath(
@@ -152,7 +162,7 @@ export async function resolveClaudeBinaryPath(
 /**
  * Same resolution as {@link resolveClaudeBinaryPath}, but also reports which
  * tier produced the path. Used by `archon doctor` to tell the user how the
- * binary was found (env / config / autodetect) instead of asserting that only
+ * binary was found (env / config / autodetect / path) instead of asserting that only
  * `CLAUDE_BIN_PATH` counts (#2263). Returns undefined when the SDK should
  * resolve the binary itself; throws with install instructions in binary mode
  * when the whole chain comes up empty.
@@ -168,7 +178,7 @@ export async function resolveClaudeBinaryWithSource(
     const resolvedEnv = validateAndExpand(
       envPath,
       { sourceLabel: 'CLAUDE_BIN_PATH', removableSetting: 'CLAUDE_BIN_PATH' },
-      BUNDLED_IS_BINARY ? findAutodetectedBinary : undefined
+      BUNDLED_IS_BINARY ? () => findUnpinnedBinary()?.path : undefined
     );
     getLog().info({ binaryPath: resolvedEnv, source: 'env' }, 'claude.binary_resolved');
     return { path: resolvedEnv, source: 'env' };
@@ -182,7 +192,7 @@ export async function resolveClaudeBinaryWithSource(
         sourceLabel: 'assistants.claude.claudeBinaryPath',
         removableSetting: 'claudeBinaryPath',
       },
-      BUNDLED_IS_BINARY ? findAutodetectedBinary : undefined
+      BUNDLED_IS_BINARY ? () => findUnpinnedBinary()?.path : undefined
     );
     getLog().info({ binaryPath: resolvedConfig, source: 'config' }, 'claude.binary_resolved');
     return { path: resolvedConfig, source: 'config' };
@@ -190,22 +200,18 @@ export async function resolveClaudeBinaryWithSource(
 
   if (!BUNDLED_IS_BINARY) return undefined;
 
-  // 3. Autodetect — the Anthropic native installer
+  // 3-4. The Anthropic native installer
   // (`curl -fsSL https://claude.ai/install.sh | bash` on macOS/Linux,
   // `irm https://claude.ai/install.ps1 | iex` on Windows) writes the
-  // executable to a fixed location relative to $HOME. Users who follow
-  // the recommended install path don't need any env var or config entry;
-  // users who deviate (npm global, custom path, etc.) still set one of
-  // the higher-priority sources above.
-  const nativeInstallerPath = findAutodetectedBinary();
-  if (nativeInstallerPath) {
-    getLog().info(
-      { binaryPath: nativeInstallerPath, source: 'autodetect' },
-      'claude.binary_resolved'
-    );
-    return { path: nativeInstallerPath, source: 'autodetect' };
+  // executable to a fixed location relative to $HOME; any other install
+  // (Homebrew, npm global) is found on PATH. A path outside both still
+  // needs one of the pins above.
+  const unpinned = findUnpinnedBinary();
+  if (unpinned) {
+    getLog().info({ binaryPath: unpinned.path, source: unpinned.source }, 'claude.binary_resolved');
+    return unpinned;
   }
 
-  // 4. Not found — throw with install instructions
+  // 5. Not found — throw with install instructions
   throw new ClassifiedProviderError('misconfigured', INSTALL_INSTRUCTIONS);
 }

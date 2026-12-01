@@ -7,28 +7,28 @@
 class Archon < Formula
   desc "Governed agentic automation engine"
   homepage "https://github.com/coleam00/Archon"
-  version "0.17.0"
+  version "0.17.2"
   license "MIT"
 
   on_macos do
     on_arm do
       url "https://github.com/coleam00/Archon/releases/download/v#{version}/archon-darwin-arm64"
-      sha256 "9c1b3800ea12003fede9c8425ebfc96a9148fbeb6effad0161ddd0797ef0ca8c"
+      sha256 "f7c8568d9febdb058d6ccf4f469379f739fc3fea5facaedae173bf4d33d3f62f"
     end
     on_intel do
       url "https://github.com/coleam00/Archon/releases/download/v#{version}/archon-darwin-x64"
-      sha256 "97315d4bf8909fd414091e910ff118b0a3d601e89269d629651911a1d260f695"
+      sha256 "36460451bd18063418725e57c5e514219ea83ebb89503cd5f08f81c529d5895c"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/coleam00/Archon/releases/download/v#{version}/archon-linux-arm64"
-      sha256 "1271228e538c0e5051cbe1ca7e8efbf131c7dcfa6f067e1e9e7a33bb29a34edd"
+      sha256 "6308789dd028b94c3ef2f64af98663ac90727b56927754db9b3d3523a7c5fc96"
     end
     on_intel do
       url "https://github.com/coleam00/Archon/releases/download/v#{version}/archon-linux-x64"
-      sha256 "97a26efd2fbd441b27693ce0f2349d2f8066c1007c25064c772b12714bc3b09e"
+      sha256 "27d9407438ae16061e3367e31b84ec5a48fdfdaf3cab4908b911a371352f68b3"
     end
   end
 

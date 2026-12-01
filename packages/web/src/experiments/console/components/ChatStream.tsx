@@ -37,30 +37,33 @@ export function ChatStream({ messages, showTools = false }: ChatStreamProps): Re
 
   return (
     <div className="flex flex-col gap-3.5">
-      {visible.map(message => (
-        <Fragment key={message.id}>
-          {message.category === 'chat_interrupted' ? (
-            <p className="pl-10 font-mono text-console-11 text-text-tertiary">Response stopped</p>
-          ) : message.category === 'workflow_result' && message.workflowResult !== null ? (
-            <ConsoleWorkflowResultCard
-              runId={message.workflowResult.runId}
-              workflowName={message.workflowResult.workflowName}
-              summary={message.content}
-            />
-          ) : (
-            <MessageItem message={message} />
-          )}
-          {showTools
-            ? message.toolCalls.map((call, i) => (
-                <ToolCallItem
-                  key={`${message.id}:tool:${i.toString()}`}
-                  call={call}
-                  timestamp={message.timestamp}
-                />
-              ))
-            : null}
-        </Fragment>
-      ))}
+      {visible.map(message => {
+        const hasMessageBody = message.content.trim().length > 0 || message.error !== null;
+        return (
+          <Fragment key={message.id}>
+            {message.category === 'chat_interrupted' ? (
+              <p className="pl-10 font-mono text-console-11 text-text-tertiary">Response stopped</p>
+            ) : message.category === 'workflow_result' && message.workflowResult !== null ? (
+              <ConsoleWorkflowResultCard
+                runId={message.workflowResult.runId}
+                workflowName={message.workflowResult.workflowName}
+                summary={message.content}
+              />
+            ) : hasMessageBody ? (
+              <MessageItem message={message} />
+            ) : null}
+            {showTools
+              ? message.toolCalls.map((call, i) => (
+                  <ToolCallItem
+                    key={`${message.id}:tool:${i.toString()}`}
+                    call={call}
+                    timestamp={message.timestamp}
+                  />
+                ))
+              : null}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
