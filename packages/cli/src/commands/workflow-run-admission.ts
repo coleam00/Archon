@@ -574,13 +574,14 @@ export async function admitRunExecution(
  * The inputs an invocation supplies: `--input name=value` as typed, and `--input-file
  * name=path` as the file's exact contents (no trimming, unlike `$(cat file)`). Only the
  * explicit flag reads a file; a `--input` value that looks like a path stays a string.
- * The CLI route has already resolved each path from `--cwd`.
+ * The CLI route has already resolved each path from `--cwd`. A supersede starts from the
+ * superseded run's recorded inputs, and each flag replaces the input it names.
  *
  * @throws WorkflowInputContractError on a grammar error, a name given by both flags, or a
  *   file that cannot be read. Messages name the input and path, never the contents.
  */
 export async function readSuppliedInputs(
-  options: Pick<WorkflowRunOptions, 'inputs' | 'inputFiles'>
+  options: Pick<WorkflowRunOptions, 'inputs' | 'inputFiles' | 'recordedInputs'>
 ): Promise<Record<string, string> | undefined> {
   const supplied = options.inputs ? parseInputAssignments(options.inputs) : {};
   for (const [name, path] of Object.entries(options.inputFiles ?? {})) {
@@ -598,7 +599,8 @@ export async function readSuppliedInputs(
       );
     }
   }
-  return Object.keys(supplied).length > 0 ? supplied : undefined;
+  const inputs = { ...options.recordedInputs, ...supplied };
+  return Object.keys(inputs).length > 0 ? inputs : undefined;
 }
 
 /**

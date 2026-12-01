@@ -212,12 +212,22 @@ export async function runWorkflowRun(route: WorkflowRoute): Promise<number> {
     route.cwd,
     values['input-file'] as string[] | undefined
   );
+  const options: WorkflowRunOptions = buildRunOptions(
+    route,
+    workflowSource,
+    codebaseId,
+    inputFiles
+  );
+  if (values.supersedes !== undefined) {
+    const { recordedLaunchInputs } = await import('../commands/workflow-run-restart');
+    options.recordedInputs = recordedLaunchInputs(await supersededRun(route, codebaseId));
+  }
   await route.commands.workflowRunCommand(
     route.host,
     route.effectiveCwd,
     workflowName,
     userMessage,
-    buildRunOptions(route, workflowSource, codebaseId, inputFiles)
+    options
   );
   return 0;
 }
@@ -266,8 +276,10 @@ async function restartCwd(route: WorkflowRoute, failed: WorkflowRun): Promise<st
 }
 
 /**
- * The run `--supersedes` names. A full run id is resolved in its own run's project, so it
- * restarts from any directory; a prefix, in the launch project as the start resolves it.
+ * The run `--supersedes` names, which both forms start from: the nameless form takes its
+ * whole record, the named form its inputs. A full run id is resolved in its own run's
+ * project, so it restarts from any directory; a prefix, in the launch project as the
+ * start resolves it.
  */
 async function supersededRun(route: WorkflowRoute, codebaseId: string | undefined) {
   const { findLaunchCodebase } = await import('../commands/workflow-isolation');
@@ -346,9 +358,7 @@ async function runRestart(route: WorkflowRoute): Promise<number> {
     codebaseId,
     undefined
   );
-  options.inputs = restart.inputs
-    ? Object.entries(restart.inputs).map(([name, value]) => `${name}=${value}`)
-    : undefined;
+  options.recordedInputs = restart.inputs;
   await applyRestartLane(host, options, restart, failed);
   await route.commands.workflowRunCommand(
     host,

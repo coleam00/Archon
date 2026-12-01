@@ -216,6 +216,64 @@ test.skipIf(process.platform === 'win32')(
   120_000
 );
 
+test.skipIf(process.platform === 'win32')(
+  'naming the workflow with --supersedes starts from the recorded inputs, and each --input overrides one',
+  async () => {
+    const setup = await setUp();
+    const { repo, source, env, rows } = setup;
+    writeFileSync(
+      join(source, '.archon', 'workflows', 'pair.yaml'),
+      `name: "@restart-pair"
+description: restart probe with several inputs
+mutates_checkout: false
+inputs:
+  note: { required: true }
+  round: { required: true }
+  extra: { default: none }
+nodes:
+  - id: hold
+    wait: { attention: hold, form: approval }
+`
+    );
+    const start = (...args: string[]) =>
+      run(
+        [
+          'archon',
+          'workflow',
+          'run',
+          '@restart-pair',
+          '--no-worktree',
+          '--workflow-source',
+          source,
+          ...args,
+        ],
+        repo,
+        env
+      );
+    const first = await start('--input', `note=${NOTE}`, '--input', 'round=1');
+    expect(first.exitCode, first.stderr).toBe(0);
+    const [started] = rows();
+    if (!started) throw new Error('The first run left no row');
+    const abandon = await run(['archon', 'workflow', 'abandon', started.id], repo, env);
+    expect(abandon.exitCode, abandon.stderr).toBe(0);
+
+    const restarted = await start(
+      '--supersedes',
+      started.id,
+      '--input',
+      'round=2',
+      '--input',
+      'extra=added'
+    );
+    expect(restarted.exitCode, restarted.stderr + restarted.stdout).toBe(0);
+    const next = rows().find(row => row.id !== started.id);
+    expect(next).toMatchObject({ status: 'paused', adopted_from_run_id: started.id });
+    const metadata = JSON.parse(next?.metadata ?? '{}') as { inputs?: Record<string, unknown> };
+    expect(metadata.inputs).toEqual({ note: NOTE, round: '2', extra: 'added' });
+  },
+  120_000
+);
+
 /** Two git repositories under one scratch home, with `archon` on PATH as above. */
 async function twoRepos() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-restart-')));
