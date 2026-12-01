@@ -672,16 +672,6 @@ export function expectLoopGateEvidence(
   expect(sentMessages.some(message => message.includes(approval.message))).toBe(true);
 }
 
-export function loaderBypassingWorkflow(
-  workflow: TestWorkflowDefinition & {
-    modelReasoningEffort: string;
-  }
-): ResolvedWorkflow & { modelReasoningEffort: string } {
-  return Object.assign(resolveTestWorkflow(workflow), {
-    modelReasoningEffort: workflow.modelReasoningEffort,
-  });
-}
-
 /**
  * A run's JSONL transcript, parsed. Module-scoped so every describe reads a run's
  * transcript the same way.
