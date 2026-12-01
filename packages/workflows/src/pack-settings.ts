@@ -51,6 +51,14 @@ import {
 } from './schemas/pack-settings';
 import { defaultRunInputs } from './workflow-inputs';
 import { packSettingsKey, splitInstalledPackKey } from './pack-key';
+import { createLogger } from '@archon/paths';
+
+/** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
+let cachedLog: ReturnType<typeof createLogger> | undefined;
+function getLog(): ReturnType<typeof createLogger> {
+  if (!cachedLog) cachedLog = createLogger('workflow.pack-settings');
+  return cachedLog;
+}
 
 /** Every pack-settings failure a caller reports: it names the file and the key. */
 export class PackSettingsError extends Error {
@@ -319,7 +327,9 @@ export interface MisnamedPackSettings {
  * of the same name, `<name>.yaml` or `<owner>.<name>.yaml` for any owner. Undefined when
  * there is nothing to report.
  *
- * @throws PackSettingsError when `.archon/packs/` exists but cannot be listed.
+ * This is a diagnostic beside the lookup, never a gate: a project may allow its settings
+ * file to be opened by name but not `.archon/packs/` to be listed, and a run there starts as
+ * it did before this check existed. Such a scan is skipped with a warning naming the folder.
  */
 export async function misnamedPackSettingsFiles(
   cwd: string,
@@ -333,8 +343,9 @@ export async function misnamedPackSettingsFiles(
   try {
     entries = await readdir(folder);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw new PackSettingsError(`${folder}: could not be read: ${(error as Error).message}`);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      getLog().warn({ err: error, folder }, 'pack_settings_misnamed_scan_failed');
+    return undefined;
   }
   const name = pack.published?.name ?? pack.key;
   const found = entries

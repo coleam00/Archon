@@ -5,7 +5,7 @@
  */
 import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdir, rm, symlink, writeFile } from 'fs/promises';
+import { chmod, mkdir, rm, symlink, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join, sep } from 'path';
 import { tmpdir } from 'os';
@@ -748,9 +748,11 @@ describe('the settings file a pack reads', () => {
     expect(
       await misnamedPackSettingsFiles(cwd, {
         ...installedPack,
+        key: 'carol.kit',
         published: { owner: 'carol', name: 'kit' },
       })
-    ).toMatchObject({
+    ).toEqual({
+      read: join(packsDir(), 'carol.kit.yaml'),
       found: [join(packsDir(), 'acme.kit.yaml'), join(packsDir(), 'bob.kit.yaml')],
     });
   });
@@ -766,6 +768,20 @@ describe('the settings file a pack reads', () => {
       `${join('.archon', 'packs', 'kit.yaml')} is not read`
     );
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'starts on defaults when .archon/packs/ cannot be listed, as it did before the scan',
+    async () => {
+      await mkdir(packsDir(), { recursive: true });
+      await chmod(packsDir(), 0o111);
+      try {
+        expect(await start(plainPack)).toEqual({ inputs: { tone: 'plain' } });
+        expect(await misnamedPackSettingsFiles(cwd, folderPack)).toBeUndefined();
+      } finally {
+        await chmod(packsDir(), 0o755);
+      }
+    }
+  );
 
   it('reports nothing without settings, without the folder, or when only unrelated files exist', async () => {
     expect(await misnamedPackSettingsFiles(cwd, folderPack)).toBeUndefined();
