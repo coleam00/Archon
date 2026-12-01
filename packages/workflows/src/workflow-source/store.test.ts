@@ -104,7 +104,7 @@ async function publish(
 ): Promise<{ runRoot: string; manifest: WorkflowSourceManifest; key: string }> {
   const { staging, manifest } = await stage(at, runId, shape);
   const runRoot = join(at.runsDir, runId);
-  const key = await publishCapture({ staging, runRoot, storeDir: at.storeDir });
+  const key = await publishCapture({ staging, runRoot });
   return { runRoot, manifest, key };
 }
 
@@ -188,12 +188,10 @@ describe('publishCapture', () => {
       publishCapture({
         staging: a.staging,
         runRoot: join(at.runsDir, 'run-a'),
-        storeDir: at.storeDir,
       }),
       publishCapture({
         staging: b.staging,
         runRoot: join(at.runsDir, 'run-b'),
-        storeDir: at.storeDir,
       }),
     ]);
     expect(await entries(at)).toHaveLength(1);

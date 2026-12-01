@@ -92,7 +92,7 @@ export async function loadWorkflowSource(
   if (expectedKey !== undefined) {
     let key: string;
     try {
-      key = await entryKey(captureRoot);
+      key = await entryKey(captureRoot, manifest);
     } catch (error) {
       throw sourceReadError(captureRoot, error);
     }
