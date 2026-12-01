@@ -15,7 +15,7 @@ import { metricOutputSchema } from './schemas/metric';
 const ajv = new Ajv({ allErrors: true, strict: false, verbose: true });
 
 /**
- * Compiled-validator cache keyed by the schema's JSON text. Compilation is the
+ * Compiled-validator cache keyed by {@link schemaKey}. Compilation is the
  * cost (validation is cheap), and equal schemas reach here as distinct objects:
  * include expansion clones a node's `output_format`, and every discovery re-parses
  * each file. Keying on content compiles each distinct schema once per process, and
@@ -32,6 +32,21 @@ const ajv = new Ajv({ allErrors: true, strict: false, verbose: true });
 const validatorCache = new Map<string, ValidateFunction>();
 
 /**
+ * The schema's content as a key that two schemas share only when ajv would read them
+ * alike. Plain JSON text is not that: a YAML schema can hold `.inf` or `.nan`, which
+ * `JSON.stringify` writes as `null`, so `maximum: .inf` and `maximum: null` would share
+ * one entry and the second would skip its own compile error. Tagging every string and
+ * every non-finite number keeps them apart; `"s.inf"` and `"nInfinity"` cannot meet.
+ */
+function schemaKey(schema: Record<string, unknown>): string {
+  return JSON.stringify(schema, (_key, value: unknown) => {
+    if (typeof value === 'string') return `s${value}`;
+    if (typeof value === 'number' && !Number.isFinite(value)) return `n${value}`;
+    return value;
+  });
+}
+
+/**
  * The validator for `schema`, compiled on the first sight of its content and kept
  * in {@link validatorCache}. Throws ajv's compile error unchanged; both public
  * entry points translate it.
@@ -45,7 +60,7 @@ const validatorCache = new Map<string, ValidateFunction>();
  * schema, so the registry has no other job.
  */
 function compiledValidator(schema: Record<string, unknown>): ValidateFunction {
-  const key = JSON.stringify(schema);
+  const key = schemaKey(schema);
   const cached = validatorCache.get(key);
   if (cached) return cached;
   try {

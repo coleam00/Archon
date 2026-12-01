@@ -14,7 +14,6 @@ import type {
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { resolveDryRunEnvironment } from './workflow-dry-run';
-import { WorkflowListLookupError } from './workflow-list-lookup-error';
 
 /**
  * Load workflows from the DISCOVERY root with standardized error handling.
@@ -100,6 +99,16 @@ async function reportUnavailablePlugins(): Promise<void> {
   const { broken } = scan;
   for (const entry of broken) {
     if (entry.unavailableReason) await writeStderr(`${entry.message}\n`);
+  }
+}
+
+export class WorkflowListLookupError extends Error {
+  readonly loadErrors: readonly WorkflowLoadError[];
+
+  constructor(message: string, loadErrors: readonly WorkflowLoadError[]) {
+    super(message);
+    this.name = 'WorkflowListLookupError';
+    this.loadErrors = loadErrors;
   }
 }
 

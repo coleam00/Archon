@@ -13,7 +13,6 @@ import {
 import { writeStdout } from '../utils/stdout';
 import { getLog, resolveRunIdArg } from './workflow-shared';
 
-export { WorkflowListLookupError } from './workflow-list-lookup-error';
 export {
   WORKFLOW_ANSWER_REF_USAGE,
   WORKFLOW_END_USAGE,
@@ -32,7 +31,6 @@ export {
 // and the loader included; scripts/check-cli-import-boundary.ts holds that line.
 type RunOwnedModule = typeof import('./workflow-run-owned');
 type CleanupModule = typeof import('./workflow-cleanup');
-type ListModule = typeof import('./workflow-list');
 type GetModule = typeof import('./workflow-get');
 type QueryModule = typeof import('./workflow-query');
 type ItemRunsModule = typeof import('./workflow-item-runs');
@@ -68,16 +66,6 @@ export async function workflowRetentionCommand(
   ...args: Parameters<CleanupModule['workflowRetentionCommand']>
 ): ReturnType<CleanupModule['workflowRetentionCommand']> {
   return (await import('./workflow-cleanup')).workflowRetentionCommand(...args);
-}
-export async function workflowListCommand(
-  ...args: Parameters<ListModule['workflowListCommand']>
-): ReturnType<ListModule['workflowListCommand']> {
-  return (await import('./workflow-list')).workflowListCommand(...args);
-}
-export async function workflowTestCommand(
-  ...args: Parameters<ListModule['workflowTestCommand']>
-): ReturnType<ListModule['workflowTestCommand']> {
-  return (await import('./workflow-list')).workflowTestCommand(...args);
 }
 export async function workflowGetCommand(
   ...args: Parameters<GetModule['workflowGetCommand']>
