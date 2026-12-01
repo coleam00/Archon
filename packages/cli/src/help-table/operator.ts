@@ -56,18 +56,27 @@ export const operatorHelp: HelpGroup = {
       subcommand: 'bindings',
       spec: 'pack bindings <pack>',
       description:
-        "Write a pack's recommended trigger bindings as files for one repository;\nregisters and schedules nothing. Needs --repo, --host, --run-as and --out",
+        "Write a pack's recommended trigger bindings as files for one repository;\nregisters and schedules nothing. Needs --repo; prints each default it uses",
       scopedFlags: [
         { spec: '--repo <host>/<owner>/<name>', description: 'The repository the bindings act on' },
-        { spec: '--host <host-id>', description: 'The execution host that runs the starts' },
+        {
+          spec: '--host <host-id>',
+          description:
+            "The execution host that runs the starts (default: this machine's host name)",
+        },
         {
           spec: '--run-as <user-id>',
-          description: 'The Archon user the runs act as (see trigger whoami)',
+          description: 'The Archon user the runs act as (default: yours, as trigger whoami prints)',
         },
-        { spec: '--out <dir>', description: 'Where the binding files are written' },
+        {
+          spec: '--out <dir>',
+          description:
+            'Where the binding files are written (default: ~/.archon/bindings/<owner>/<name>)',
+        },
         {
           spec: '--cwd <checkout>',
-          description: 'The checkout the runs launch in and the pack is read from',
+          description:
+            'The checkout the runs launch in and the pack is read from (default: the checkout of --repo you are in)',
         },
         {
           spec: '--config <file>',
@@ -124,7 +133,7 @@ export const operatorHelp: HelpGroup = {
     {
       command: 'trigger',
       subcommand: 'fire',
-      spec: 'trigger fire --config <file> [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item]',
+      spec: 'trigger fire --config <file> [--delivery-id <key>] [--inputs <file>] [--input <name>=<value>] [--item <key> | --no-item] [--priority]',
       description: 'Record a configured start and drain its execution host',
       scopedFlags: [
         {

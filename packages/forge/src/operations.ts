@@ -1,8 +1,16 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { checkChangedEventSchema, type CheckResult } from './events';
+import {
+  checkChangedEventSchema,
+  checksStateSchema,
+  type CheckResult,
+  type ChecksState,
+  type SettledChecksResult,
+} from './events';
 import { gitObjectIdSchema, prRefSchema, repoRefSchema } from './identity';
 import {
+  actorSelfRequestSchema,
+  actorSelfSchema,
   mergeConditionSchema,
   prReviewsSchema,
   prThreadsSchema,
@@ -51,8 +59,7 @@ import {
   rerunGroupSchema,
 } from './checks';
 
-export const checksStateSchema = z.enum(['none', 'pending', 'green', 'red', 'gated', 'unknown']);
-export type ChecksState = z.infer<typeof checksStateSchema>;
+export { checksStateSchema, type ChecksState } from './events';
 
 /**
  * How a concluded check's result gates. `action_required` waits on a maintainer's
@@ -118,6 +125,11 @@ export const checksObservationSchema = checkSetSchema.safeExtend({
   revision: gitObjectIdSchema,
   required: checkSetSchema.nullable(),
   approvalPending: z.boolean().nullable().optional(),
+  /**
+   * Whether a CI run on the commit has not finished or waits for approval to run, perhaps
+   * with no check reported yet. Absent when the plugin does not say.
+   */
+  runsPending: z.boolean().nullable().optional(),
 });
 export type ChecksObservation = z.infer<typeof checksObservationSchema>;
 /** Checks on one commit; `branch` names the default branch when that is how the commit was chosen. */
@@ -126,6 +138,8 @@ export const commitChecksObservationSchema = checkSetSchema.safeExtend({
   branch: z.string().min(1).nullable(),
   revision: gitObjectIdSchema,
   approvalPending: z.boolean().nullable().optional(),
+  /** As on `checksObservationSchema`. */
+  runsPending: z.boolean().nullable().optional(),
 });
 export type CommitChecksObservation = z.infer<typeof commitChecksObservationSchema>;
 export type PrReviewsObservation = z.infer<typeof prReviewsSchema>;
@@ -204,6 +218,11 @@ export const checksRequestSchema = z.object({
   operationId: z.string().min(1),
   op: z.literal('checks.state'),
   ref: prRefSchema,
+  /**
+   * Read the checks at this commit instead of the pull request's head; the pull request
+   * still names the base whose required checks apply.
+   */
+  revision: gitObjectIdSchema.optional(),
 });
 export const checksCommitRequestSchema = z.object({
   operationId: z.string().min(1),
@@ -324,6 +343,7 @@ const auditResponseSchema = z.discriminatedUnion('ok', [
         value: workItemLabelAddedSchema,
       }),
       z.object({ op: workItemOpenedRequestSchema.shape.op, value: workItemOpenedSchema }),
+      z.object({ op: actorSelfRequestSchema.shape.op, value: actorSelfSchema }),
       z.object({
         op: workItemSearchRequestSchema.shape.op,
         value: workItemSearchSchema.omit({ text: true }).extend({
@@ -520,4 +540,27 @@ export function summarizeChecks(
     (['red', 'gated', 'unknown', 'pending', 'green'] as const).find(value => counts[value] > 0) ??
     'none';
   return { state, counts };
+}
+
+/**
+ * What a pull request's checks came to, or null while they have not settled: while a check
+ * is pending, a required check of the base has not reported (a pending unit in `required`),
+ * or a CI run has not finished or waits for approval to run (it may have reported no check
+ * yet). A plugin that did not establish the required set (`required` null or absent) or
+ * whether runs are pending gives no evidence of settling, so nothing settles. The pending
+ * count decides, not the state: the state is red as soon as one check fails, while others
+ * still run. No checks at all is not settled either: right after a push none may be
+ * registered yet. A check that concluded asking for an action has finished; it settles as
+ * gated.
+ */
+export function settledChecks(set: {
+  summary: z.infer<typeof checksSummarySchema>;
+  required?: { summary: z.infer<typeof checksSummarySchema> } | null;
+  runsPending?: boolean | null;
+}): SettledChecksResult | null {
+  const { state, counts } = set.summary;
+  if (counts.pending > 0 || set.runsPending !== false) return null;
+  if (!set.required || set.required.summary.counts.pending > 0) return null;
+  if (state === 'none' || state === 'pending') return null;
+  return state;
 }

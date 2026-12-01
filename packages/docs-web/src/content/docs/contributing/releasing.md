@@ -192,7 +192,7 @@ Check the Actions tab for specific errors. Common issues:
 The install script requires:
 - `curl` for downloading
 - `sha256sum` or `shasum` for verification
-- Write access to `/usr/local/bin` (or custom `INSTALL_DIR`)
+- Write access to `/usr/local/bin`, a `~/.local/bin` or `~/bin` on `PATH`, `sudo` from a terminal, or a custom `INSTALL_DIR`
 
 ### Checksums Don't Match
 

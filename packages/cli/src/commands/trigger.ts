@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import {
   drainResourceStartHost,
+  findOrRegisterCodebase,
   isPreparationStageFailure,
   ResourceStartDrainError,
   startAdmittedResourceStart,
@@ -33,7 +34,6 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { releaseQueuedLaunchSource } from '@archon/core/workflows/queued-launch-source';
-import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { drainFailureReasons } from '../utils/install-hosts';
 import { writeJsonLine } from '../utils/stdout';
@@ -45,7 +45,7 @@ import { registerOwnedRunTermination } from '../utils/owned-run-termination';
 import { addTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { fireConfig } from '../triggers/fire-binding-check';
-import { resolveCliUserId } from './auth';
+import { cliRunAsUser } from '../utils/cli-run-as';
 import { readCallingNode } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
@@ -91,6 +91,8 @@ type TriggerOptions = {
   input?: readonly string[];
   item?: string;
   noItem?: boolean;
+  /** Give the start's item priority when the fire is first accepted. */
+  priority?: boolean;
 };
 
 /**
@@ -103,12 +105,7 @@ export type TriggerDispatch = (
 ) => Promise<StartedExecutor | null>;
 
 async function triggerWhoami(host: WorkflowHost): Promise<void> {
-  const cliId = resolveCliUserId();
-  if (!cliId)
-    throw new Error('Could not determine your CLI identity. Set ARCHON_USER_ID or $USER.');
-  const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
-  if (!user) throw new FileStoreUnsupportedError('trigger identities');
-  await writeJsonLine({ runAsUserId: user.id, cliIdentity: cliId });
+  await writeJsonLine(await cliRunAsUser(host.records.users));
 }
 
 /**
@@ -235,6 +232,27 @@ async function inheritedItemKey(
   return item.key;
 }
 
+/**
+ * Whether the fire asks its acceptance to give the item priority. The acceptance that records
+ * the delivery writes it, so the item must be known and its checkout's project registered
+ * first, as preparation would register it. A recorded delivery replays and gives nothing.
+ */
+async function firePriority(
+  host: WorkflowHost,
+  options: TriggerOptions,
+  recorded: boolean,
+  itemKey: string | undefined,
+  cwd: string
+): Promise<boolean> {
+  if (options.priority !== true || recorded) return false;
+  if (itemKey === undefined)
+    throw new Error(
+      '--priority needs an item: pass --item <key>. Nothing was recorded or started.'
+    );
+  await findOrRegisterCodebase(host, cwd);
+  return true;
+}
+
 function assertItemOptions(options: TriggerOptions): void {
   if (options.item === undefined) return;
   if (options.noItem) throw new Error('--item and --no-item are mutually exclusive.');
@@ -347,6 +365,7 @@ async function triggerFire(
     recorded,
     inherited: () => inheritedItemKey(host, sourceActor, config.binding.launch.cwd),
   });
+  const priority = await firePriority(host, options, recorded, itemKey, config.binding.launch.cwd);
   const binding = {
     ...config.binding,
     ...(eventInputs !== undefined ? { eventInputs } : {}),
@@ -365,6 +384,7 @@ async function triggerFire(
         occurredAt: null,
         sourceActor,
         ...(itemKey === undefined ? {} : { itemKey }),
+        ...(priority ? { priority: true as const } : {}),
       },
       outcome: 'matched',
       bindings: [binding],

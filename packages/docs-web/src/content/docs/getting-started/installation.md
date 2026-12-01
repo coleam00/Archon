@@ -20,7 +20,16 @@ curl -fsSL https://archon.diy/install | bash
 
 # Choose providers without the question
 curl -fsSL https://archon.diy/install | bash -s -- --providers codex
+
+# Install into a folder you choose
+curl -fsSL https://archon.diy/install | INSTALL_DIR="$HOME/.local/bin" bash
 ```
+
+The installer puts `archon` in `/usr/local/bin` when you can write there without
+`sudo`, or when an `archon` is already there. Otherwise it uses `~/.local/bin`
+or `~/bin` if that folder is on your `PATH`. With neither, it asks for `sudo`; with no terminal to ask on, it stops and
+prints the `INSTALL_DIR` command and the `PATH` line instead. `INSTALL_DIR` is
+used exactly as given; put it before `bash`, not before `curl`.
 
 > **x64 compatibility:** Compiled x64 binaries require AVX2. Older Intel/AMD
 > hardware and virtual machines that mask AVX2 cannot use the x64 quick install;
@@ -44,9 +53,25 @@ archon setup        # or: archon provider add <claude|codex|pi>
 
 ### Docker
 
+The published image runs the Archon server under Docker Compose. Set it up
+with the [pre-built image](/deployment/docker/#pre-built-image) steps, then run
+CLI commands inside the running container as `appuser`:
+
 ```bash
-docker run --rm -v "$PWD:/workspace" ghcr.io/coleam00/archon:latest workflow list
+docker compose exec -u appuser app bun run cli version
 ```
+
+Workflow commands act on a git checkout inside the container; pass it with
+`--cwd`. A project Archon cloned from a URL is checked out at
+`/.archon/workspaces/<owner>/<repo>/source` (see the
+[directory layout](/reference/archon-directories/#directory-structure)):
+
+```bash
+docker compose exec -u appuser app bun run cli workflow list --cwd /.archon/workspaces/<owner>/<repo>/source
+```
+
+The image has no `archon` executable on its `PATH`, and the container starts the
+server whatever arguments `docker run` passes.
 
 ## Providers
 
@@ -101,6 +126,7 @@ path configured by the user always wins. Otherwise, read the manifest, require
 `binary` to be an absolute executable path, and launch it directly. If the file
 is absent or invalid, fall back to the documented platform default or ask the
 user to choose a binary. The quick-installer defaults are `/usr/local/bin/archon`
+(or `~/.local/bin/archon` or `~/bin/archon`, see [Quick Install](#macos--linux))
 on macOS/Linux and `%USERPROFILE%\.archon\bin\archon.exe` on Windows; expand
 `%USERPROFILE%` to the user's home directory before invoking the Windows path.
 
@@ -138,7 +164,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 irm https://claude.ai/install.ps1 | iex
 ```
 
-The installed Claude provider finds Claude Code at the native installer's path (`~/.local/bin/claude`, or `%USERPROFILE%\.local\bin\claude.exe` on Windows) without configuration. Source installs (`bun run`) find it through `node_modules`. For any other install, such as `npm install -g @anthropic-ai/claude-code`, point Archon at it:
+The installed Claude provider finds Claude Code at the native installer's path (`~/.local/bin/claude`, or `%USERPROFILE%\.local\bin\claude.exe` on Windows), then on `PATH`, without configuration. Source installs (`bun run`) find it through `node_modules`. For an install that is in neither place, point Archon at it:
 
 ```bash
 export CLAUDE_BIN_PATH="$(npm root -g)/@anthropic-ai/claude-code/cli.js"

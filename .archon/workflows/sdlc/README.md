@@ -385,31 +385,26 @@ An install that runs no server also needs the merged-worktree sweep a server run
 itself: `archon isolation cleanup schedule install` schedules it. It is an engine command,
 not a pack binding.
 
-**Ask the user** which to enable. Then write them as files:
+**Ask the user** which to enable. Then write them as files, from the repository's
+checkout:
 
 ```bash
-archon trigger whoami
 archon pack bindings sdlc \
   --repo github.com/acme/widgets \
-  --host build-host-1 \
-  --run-as <the id whoami printed> \
-  --cwd /path/to/the/clone \
-  --out /path/for/binding/files \
   --only intake,build-queue,build-after-intake,build-after-answer,build-pick,build-pick-after-build,merge-queue,merge-after-build,merge-after-checks,merge-after-answer,build-after-merge-return,merge-pick,discoveries
 ```
 
-`--host` is the id of the execution host that starts the runs: a name you choose for
-this install, which `archon trigger fire` then serves. Use the one this install already
-uses, the `hostId` in a binding file written earlier or the server's
-`ARCHON_TRIGGER_HOST`; no command reports it. On a first install, the machine's short
-name works: `hostname -s`. `--repo` is `<host>/<owner>/<name>` from `git remote get-url
-origin`. `--out` has no default: give it a
-directory outside the checkout, such as `~/.archon/bindings`, so the binding files do
-not show up as changes in it. `--cwd` is the checkout the runs launch in; point
-it at one that tracks the default branch. The command writes one file per binding and
-prints what registers each. It registers and schedules nothing, and refuses to replace
-a file unless `--force`. A binding whose input names another binding's file needs that
-binding in `--only` too, or its file already in `--out`.
+`--repo` is `<host>/<owner>/<name>` from `git remote get-url origin`. The command
+defaults the rest on this machine and prints each value it chose: `--host` is the
+server's `ARCHON_TRIGGER_HOST`, else the machine's host name; `--run-as` is the user
+`archon trigger whoami` reports; `--cwd` is the checkout you run it in, when one of its
+remotes is `--repo`; `--out` is `~/.archon/bindings/<owner>/<name>`, outside the
+checkout. Pass a flag to choose otherwise: `--host` to keep the host an earlier binding
+file names, `--cwd` for a checkout that tracks the default branch when this one does
+not. The command writes one file per binding and prints what registers each. It
+registers and schedules nothing, and refuses to replace a file unless `--force`. A
+binding whose input names another binding's file needs that binding in `--only` too,
+or its file already in `--out`.
 
 Registering a file starts runs, so ask first:
 
@@ -700,6 +695,25 @@ node. The composer owns what follows a stage's ending and, when it needs a perso
 ends with an ask on its item, as the build queue does. A workflow that
 includes `archon-deliver` keeps running after a failed delivery, because the report
 node completes either way, so it gates what follows on `$deliver.output.ready`.
+
+### A workflow says what its ending means for the item
+
+The engine lists an item as stopped when a run on it completes, leaves no ask and no
+wait, and no step follows. So each workflow declares its endings:
+
+- An outcome after which the item is done goes in `returns.ends`: a merged change, a
+  parked item, a refuted investigation. Only when the outcome is about the item the run
+  is on: intake's `close` is not one, since a run can claim another issue than its own.
+- A workflow that is no step of the item it runs on declares `observes: true`: a pass
+  over many items, a drain, a metrics run. A failed observing run is not listed on the
+  item, so a workflow whose failure the item's operator must see stays a step. An
+  `include:` drops the declaration with a warning on every load, so a workflow another
+  one includes does not declare it.
+- Every other outcome stops the item on purpose. `returns.summary` names the property
+  that says why, which the attention queue shows on the stop.
+
+`archon validate workflows` warns `[stops]` for each outcome left stopping. A warning
+that remains is an outcome a person or a later pass has to take.
 
 ### A node's streams are the operator's channel
 
