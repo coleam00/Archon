@@ -3,10 +3,11 @@
  * elsewhere, before setup writes anything.
  *
  * Archon applies a backend key from its env over Pi's own login (see
- * `applyPiEnvOverride` in the Pi provider), so choosing Pi's login only takes
- * effect when no such key is set. A pasted key, in turn, only lands in the env
- * file when it replaces the value already there. Setup asks in both cases and
- * never removes a key the user did not agree to remove.
+ * `applyPiEnvOverride` in the Pi provider), which reads every name Pi accepts for the
+ * vendor and takes the first with a value. Choosing Pi's login therefore only takes
+ * effect when none of them is set — not just the one name setup would write. A pasted
+ * key, in turn, only lands in the env file when it replaces the value already there.
+ * Setup asks in both cases and never removes a key the user did not agree to remove.
  */
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
@@ -30,12 +31,12 @@ function readEnvFile(path: string): Record<string, string> {
 }
 
 /** A parsed YAML file, or undefined when it is missing or unparseable; the latter is reported. */
-function readYamlFile(path: string, envVar: string): unknown {
+function readYamlFile(path: string): unknown {
   if (!existsSync(path)) return undefined;
   try {
     return parseYaml(readFileSync(path, 'utf8'));
   } catch {
-    log.warning(`Could not parse ${path}, so setup could not check it for ${envVar}.`);
+    log.warning(`Could not parse ${path}, so setup could not check it for a key.`);
     return undefined;
   }
 }
@@ -55,33 +56,66 @@ function configEnvValue(config: unknown, path: readonly string[], envVar: string
   return node;
 }
 
-/** Places outside the env file setup writes where `envVar` is set and would win over Pi's login. */
-export function externalPiKeySources(
-  envVar: string,
-  target: PiCredentialTarget,
-  inheritedEnv: NodeJS.ProcessEnv
-): string[] {
-  const sources: string[] = [];
-  if (nonEmpty(inheritedEnv[envVar])) sources.push('your shell environment');
+/** One place a backend key can come from, and how to read one name out of it. */
+interface KeyPlace {
+  /** How the place is named in the warning; the env file setup writes names its path. */
+  place: string;
+  keyOf(name: string): unknown;
+}
+
+/**
+ * Every place Archon's env can carry a backend key, each file read once. The target env
+ * file is included: a fallback name saved there overrides Pi's login just as well, and
+ * setup only ever writes the primary name, so it reports rather than rewrites that one.
+ */
+function keyPlaces(target: PiCredentialTarget, inheritedEnv: NodeJS.ProcessEnv): KeyPlace[] {
+  const saved = readEnvFile(target.targetEnvPath);
   const otherEnvPath = resolveScopedEnvPath(
     target.scope === 'home' ? 'project' : 'home',
     target.repoPath
   );
-  if (otherEnvPath !== target.targetEnvPath && nonEmpty(readEnvFile(otherEnvPath)[envVar])) {
-    sources.push(otherEnvPath);
-  }
+  const otherEnv = otherEnvPath === target.targetEnvPath ? {} : readEnvFile(otherEnvPath);
   const homeConfigPath = join(getArchonHome(), 'config.yaml');
-  const homeConfig = readYamlFile(homeConfigPath, envVar);
-  if (nonEmpty(configEnvValue(homeConfig, ['assistants', 'pi', 'env'], envVar))) {
-    sources.push(`assistants.pi.env in ${homeConfigPath}`);
-  }
+  const homeConfig = readYamlFile(homeConfigPath);
   const repoConfigPath = join(target.repoPath, '.archon', 'config.yaml');
-  const repoConfig = readYamlFile(repoConfigPath, envVar);
-  if (nonEmpty(configEnvValue(repoConfig, ['assistants', 'pi', 'env'], envVar))) {
-    sources.push(`assistants.pi.env in ${repoConfigPath}`);
+  const repoConfig = readYamlFile(repoConfigPath);
+  return [
+    { place: 'your shell environment', keyOf: name => inheritedEnv[name] },
+    { place: target.targetEnvPath, keyOf: name => saved[name] },
+    { place: otherEnvPath, keyOf: name => otherEnv[name] },
+    {
+      place: `assistants.pi.env in ${homeConfigPath}`,
+      keyOf: name => configEnvValue(homeConfig, ['assistants', 'pi', 'env'], name),
+    },
+    {
+      place: `assistants.pi.env in ${repoConfigPath}`,
+      keyOf: name => configEnvValue(repoConfig, ['assistants', 'pi', 'env'], name),
+    },
+    { place: `env in ${repoConfigPath}`, keyOf: name => configEnvValue(repoConfig, ['env'], name) },
+  ];
+}
+
+/**
+ * Places where a name Pi accepts for the chosen backend is set and would win over Pi's
+ * login. The name setup writes is skipped in the target env file, where the saved-key
+ * flow owns it and offers to remove it; every other name is reported wherever it is set.
+ */
+export function externalPiKeySources(
+  envVars: readonly string[],
+  target: PiCredentialTarget,
+  inheritedEnv: NodeJS.ProcessEnv
+): string[] {
+  const [written, ...fallbacks] = envVars;
+  const places = keyPlaces(target, inheritedEnv);
+  const sources: string[] = [];
+  for (const { place, keyOf } of places) {
+    if (place === target.targetEnvPath) continue;
+    if (written !== undefined && nonEmpty(keyOf(written))) sources.push(place);
   }
-  if (nonEmpty(configEnvValue(repoConfig, ['env'], envVar))) {
-    sources.push(`env in ${repoConfigPath}`);
+  for (const name of fallbacks) {
+    for (const { place, keyOf } of places) {
+      if (nonEmpty(keyOf(name))) sources.push(`${name} in ${place}`);
+    }
   }
   return sources;
 }
@@ -115,13 +149,13 @@ async function resolveSavedKey(
 }
 
 /** The key is somewhere setup does not write: say where, and continue only if the user agrees. */
-async function confirmExternalKeys(envVar: string, sources: string[]): Promise<void> {
+async function confirmExternalKeys(sources: string[]): Promise<void> {
   note(
-    `${envVar} is set in:\n${sources.map(source => `  - ${source}`).join('\n')}\n\nArchon uses that key instead of Pi's login until it is removed there. Setup does not change these, and it cannot see codebase env vars set in the Web UI or per-user keys, which also take precedence.`,
+    `Archon will keep using the key set in:\n${sources.map(source => `  - ${source}`).join('\n')}\n\nIt does not change these, and it cannot see codebase env vars set in the Web UI or per-user keys, which also take precedence.`,
     "Pi's login will not be used yet"
   );
   const proceed = await confirm({
-    message: `Continue setup anyway? Archon keeps using ${envVar} until you remove it.`,
+    message: 'Continue setup anyway? Archon keeps using that key until you remove it.',
     initialValue: false,
   });
   if (isCancel(proceed) || !proceed) cancelUnchanged();
@@ -150,6 +184,9 @@ export async function reconcilePiCredential(
 ): Promise<string[]> {
   const envVar = ai.piApiKeyEnvVar;
   if (!ai.pi || !envVar) return [];
+  // A fallback name is enough for Archon to keep using it over Pi's login, so the check
+  // covers every name Pi accepts, not only the one setup writes.
+  const envVars = ai.piApiKeyEnvVars?.length ? ai.piApiKeyEnvVars : [envVar];
   // --force rewrites the target file from scratch, so nothing saved there survives.
   const saved = target.force ? {} : readEnvFile(target.targetEnvPath);
   if (ai.piApiKey) {
@@ -163,19 +200,19 @@ export async function reconcilePiCredential(
     const { replaceKeys, keepKey } = await resolveSavedKey(envVar, target.targetEnvPath);
     // Keeping the key means Pi's login is not used, so other keys no longer matter.
     if (keepKey) return [];
-    await confirmExternalSources(envVar, target, inheritedEnv);
+    await confirmExternalSources(envVars, target, inheritedEnv);
     return replaceKeys;
   }
-  await confirmExternalSources(envVar, target, inheritedEnv);
+  await confirmExternalSources(envVars, target, inheritedEnv);
   return [];
 }
 
 /** Look for the key outside the file setup writes, and stop unless the user agrees to go on. */
 async function confirmExternalSources(
-  envVar: string,
+  envVars: readonly string[],
   target: PiCredentialTarget,
   inheritedEnv: NodeJS.ProcessEnv
 ): Promise<void> {
-  const sources = externalPiKeySources(envVar, target, inheritedEnv);
-  if (sources.length > 0) await confirmExternalKeys(envVar, sources);
+  const sources = externalPiKeySources(envVars, target, inheritedEnv);
+  if (sources.length > 0) await confirmExternalKeys(sources);
 }

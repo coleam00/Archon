@@ -574,7 +574,9 @@ describe('setup with a Pi login over a key it cannot remove', () => {
         await setupCommand({ repoPath: root, inheritedEnv: { XAI_API_KEY: 'shell-key' } })
       ).toBe(0);
       expect(note).toHaveBeenCalledWith(
-        expect.stringContaining('XAI_API_KEY is set in:\n  - your shell environment'),
+        expect.stringContaining(
+          'Archon will keep using the key set in:\n  - your shell environment'
+        ),
         "Pi's login will not be used yet"
       );
       expect(platforms).not.toHaveBeenCalled();

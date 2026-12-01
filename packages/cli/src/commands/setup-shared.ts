@@ -29,6 +29,9 @@ export interface SetupConfig {
     piApiKey?: string;
     /** Canonical env var name for the chosen Pi backend, e.g. 'ANTHROPIC_API_KEY' */
     piApiKeyEnvVar?: string;
+    /** Every name Pi reads for that backend, primary first: a hand-set fallback overrides
+     *  Pi's own login too, so the credential check walks the whole list. */
+    piApiKeyEnvVars?: readonly string[];
     /** True when the user chose Pi's own login (`pi /login`) over a key */
     piLogin?: boolean;
     defaultAssistant: string | undefined;
