@@ -181,13 +181,14 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
         eligible: [],
         kept: [{ run: expect.objectContaining({ id: runId }), reason: 'open_asks_or_waits' }],
       });
+      // With the sub-run ended, the open ask is all that keeps the claim from the run.
+      await harness.store.cancelWorkflowRun(child.id);
       expect((await harness.store.retireRunFiles([runId], 1)).runIds).toEqual([]);
       // Still answerable by its run's rule, and once closed the run deletes as before.
       const [ref] = await openRefs(harness);
       expect(
         await withdrawAttentionItem(itemDeps(harness), ref ?? '', operator, 'cli')
       ).toMatchObject({ kind: 'withdrawn', settled: true });
-      await harness.store.cancelWorkflowRun(child.id);
       expect((await harness.store.deleteOldWorkflowRuns(1)).runs.map(run => run.id)).toEqual([
         runId,
       ]);
