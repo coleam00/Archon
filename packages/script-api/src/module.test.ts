@@ -367,6 +367,7 @@ export function refusal(error: unknown): string | undefined {
   return error instanceof ItemWriteError ? error.reason : undefined;
 }
 const read = runResult('run-1');
+export const ended: string | null = read.outcome;
 export const returned: unknown = read.result.kind === 'result' ? read.result.value : read.result.reason;
 // @ts-expect-error a run with no result carries no value
 export const nothing = runResult('run-1').result.value;

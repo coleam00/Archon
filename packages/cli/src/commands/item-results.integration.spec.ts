@@ -355,7 +355,7 @@ nodes:
     bash: echo done
 `;
 
-// Returns what runResult() reads for the run its input names.
+// Returns what runResult() reads for the run its input names, and for its own active run.
 const READ_RESULT = `name: read-result
 description: Read another run's result through archon:script.
 mutates_checkout: false
@@ -366,9 +366,9 @@ nodes:
   - id: read
     runtime: bun
     script: |
-      import { emit, input, runResult } from 'archon:script';
-      emit({ read: runResult(input('run')) });
-    output_format: { type: object, properties: { read: {} }, required: [read] }
+      import { emit, input, runId, runResult } from 'archon:script';
+      emit({ read: runResult(input('run')), self: runResult(runId()) });
+    output_format: { type: object, properties: { read: {}, self: {} }, required: [read, self] }
 `;
 
 test("a script reads another run's result and outcome by id, only in its own project", async () => {
@@ -380,14 +380,18 @@ test("a script reads another run's result and outcome by id, only in its own pro
   await fixture.cli(run('give'));
   await fixture.cli(run('quiet'));
   const [given, quiet] = await itemRuns(fixture);
-  const read = async (id: string | undefined): Promise<Record<string, unknown>> => {
+  const reads = async (id: string | undefined) => {
     await fixture.cli(run('read-result', `run=${String(id)}`));
     const reader = (await itemRuns(fixture)).at(-1);
     const value = (await detail(fixture, reader?.id)).terminal_record.returns.value;
-    return (value as { read: Record<string, unknown> }).read;
+    return value as { read: Record<string, unknown>; self: Record<string, unknown> };
   };
+  const read = async (id: string | undefined) => (await reads(id)).read;
 
-  expect(await read(given?.id)).toMatchObject({
+  const ofGiven = await reads(given?.id);
+  // The host reads the script's own run while it is active: running, with no result.
+  expect(ofGiven.self).toMatchObject({ status: 'running', result: { kind: 'none' } });
+  expect(ofGiven.read).toMatchObject({
     id: given?.id,
     workflow: 'give',
     status: 'completed',
