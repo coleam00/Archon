@@ -455,6 +455,29 @@ export function sameForgeLogin(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+/** The values each of a selector's predicates on `field` names, one list per predicate. */
+export function predicateValues(selector: ForgeEventSelector, field: ForgeEventField): string[][] {
+  return (selector.predicates ?? []).flatMap(predicate =>
+    predicate.field !== field ? [] : [predicate.in ?? [predicate.equals ?? '']]
+  );
+}
+
+/**
+ * The logins a selector admits as who changed the label: those every `label.actor.login`
+ * predicate admits, as `matchForgeEvent` compares them, once each in the first predicate's
+ * spelling. Undefined when it has no such predicate, so it admits anyone; empty when its
+ * predicates admit no login in common.
+ */
+export function admittedLabellers(selector: ForgeEventSelector): string[] | undefined {
+  const [first, ...rest] = predicateValues(selector, 'label.actor.login');
+  if (first === undefined) return undefined;
+  return first.filter(
+    (login, index) =>
+      first.findIndex(other => sameForgeLogin(other, login)) === index &&
+      rest.every(list => list.some(other => sameForgeLogin(other, login)))
+  );
+}
+
 export type MapForgeInputsResult<T> =
   | { ok: true; inputs: Record<string, T | ForgeFieldValue> }
   | { ok: false; input: string; field: ForgeEventField; reason: string };

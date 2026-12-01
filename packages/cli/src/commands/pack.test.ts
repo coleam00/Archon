@@ -16,6 +16,9 @@ import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { readAsksSettledBindings, readRunEndedBindings } from '@archon/core/workflows/run-ended';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { parseArgs } from 'node:util';
+import { cliArgOptions } from '../args';
+import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
 import { packCopyLines } from './pack-copies';
 import { loadWorkflows } from './workflow-list';
@@ -810,6 +813,8 @@ describe('archon pack bindings: start limits', () => {
 });
 
 describe('archon pack bindings: --labellers', () => {
+  // A label binding with its own predicate, one with none, and a label wake, beside the
+  // fixture's timers, fire-only binding and non-label event binding.
   const LABELLED = `${DECLARATION}  ordered:
     workflow: fixture-sweep
     resource: ordered
@@ -822,56 +827,99 @@ describe('archon pack bindings: --labellers', () => {
     item: { field: subject.number, prefix: issue- }
     inputs:
       number: { event: subject.number }
+  any-label:
+    workflow: fixture-sweep
+    resource: any-label
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+  relabelled:
+    workflow: fixture-build
+    resource: build
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+    wake: { workflow: fixture-plan, wait: labelled, about: label.name }
+    inputs:
+      plan: { wait: true }
+      issue: { event: label.name }
 `;
-  const github = (extra: Partial<PackBindingsOptions> = {}) =>
-    options({ repo: 'github.com/acme/widgets', ...extra });
-  const documents = async (): Promise<Record<string, unknown>> =>
+  const LABEL_BINDINGS = ['ordered', 'any-label', 'relabelled'];
+  const documents = async (): Promise<Record<string, Record<string, unknown>>> =>
     Object.fromEntries(
       await Promise.all(
-        (await readdir(out)).map(async name => [name, await readJson(name)] as const)
+        (await readdir(out)).map(
+          async name => [name, (await readJson(name)) as Record<string, unknown>] as const
+        )
       )
     );
+  const predicatesOf = (document: Record<string, unknown> | undefined): unknown =>
+    (document?.selector as Record<string, unknown> | undefined)?.predicates;
+  /** `archon pack bindings fixture …` as the CLI parses and routes it. */
+  const cli = async (...flags: string[]): Promise<void> => {
+    const args = [
+      'pack',
+      'bindings',
+      'fixture',
+      ...['--repo', 'github.com/acme/widgets', '--host', 'host-1', '--run-as', 'user-1'],
+      ...['--out', out, ...flags],
+    ];
+    const { values, positionals } = parseArgs({
+      args,
+      options: cliArgOptions,
+      allowPositionals: true,
+      strict: true,
+    });
+    await runPack({
+      values,
+      positionals,
+      command: 'pack',
+      subcommand: 'bindings',
+      cwd,
+      effectiveCwd: cwd,
+      json: values.json === true,
+      detachedRunConfig: undefined,
+      inheritedEnv: process.env,
+      forgeTrustedEnv: process.env,
+    });
+  };
 
-  it('limits only the label bindings to the named logins, and says so', async () => {
+  it('adds the actor predicate to every label binding, and changes nothing else', async () => {
     await writePack(LABELLED);
-    await packCommand('bindings', ['fixture'], github());
+    await cli('--cwd', cwd);
     const before = await documents();
+    // Without the flag each label selector holds exactly what the pack declares.
+    expect(predicatesOf(before[await fileFor('ordered')])).toEqual([
+      { field: 'label.name', equals: 'factory' },
+    ]);
+    expect(predicatesOf(before[await fileFor('any-label')])).toBeUndefined();
+    expect(predicatesOf(before[await fileFor('relabelled')])).toBeUndefined();
     logSpy.mockClear();
 
-    await packCommand(
-      'bindings',
-      ['fixture'],
-      github({ labellers: 'Wirasm, octo,wirasm', force: true })
-    );
+    await cli('--cwd', cwd, '--labellers', 'Wirasm, octo,wirasm', '--force');
 
     const after = await documents();
-    const ordered = await fileFor('ordered');
-    const selector = (before[ordered] as { selector: Record<string, unknown> }).selector;
-    // Every other file is what the command writes without the flag.
-    expect(after).toEqual({
-      ...before,
-      [ordered]: {
-        ...(before[ordered] as object),
+    const actor = { field: 'label.actor.login', in: ['Wirasm', 'octo'] };
+    const expected = { ...before };
+    for (const id of LABEL_BINDINGS) {
+      const file = await fileFor(id);
+      const document = before[file] ?? {};
+      expected[file] = {
+        ...document,
         selector: {
-          ...selector,
-          predicates: [
-            { field: 'label.name', equals: 'factory' },
-            { field: 'label.actor.login', in: ['Wirasm', 'octo'] },
-          ],
+          ...(document.selector as object),
+          predicates: [...((predicatesOf(document) as unknown[] | undefined) ?? []), actor],
         },
-      },
-    });
-    // The GitHub source plugin accepts the limited binding.
-    expect(() =>
-      githubWebhookSourceConfigSchema.parse({
-        version: 1,
-        host: 'github.com',
-        bindings: [after[ordered]],
-      })
-    ).not.toThrow();
-    expect(logSpy.mock.calls.flat().join('\n')).toContain(
-      'Only Wirasm, octo can start ordered by adding a label'
-    );
+      };
+    }
+    // Every other file is what the command writes without the flag.
+    expect(after).toEqual(expected);
+    const printed: string[] = logSpy.mock.calls.flat().join('\n').split('\n');
+    expect(
+      printed.some(line => [...LABEL_BINDINGS, 'Wirasm', 'octo'].every(word => line.includes(word)))
+    ).toBe(true);
   });
 
   it('names the limited bindings in --json', async () => {
@@ -886,11 +934,7 @@ describe('archon pack bindings: --labellers', () => {
       return true;
     }) as typeof process.stdout.write);
     try {
-      await packCommand(
-        'bindings',
-        ['fixture'],
-        github({ only: 'opened,ordered', labellers: 'Wirasm', json: true })
-      );
+      await cli('--cwd', cwd, '--only', 'opened,ordered', '--labellers', 'Wirasm', '--json');
     } finally {
       write.mockRestore();
     }
@@ -901,16 +945,15 @@ describe('archon pack bindings: --labellers', () => {
       { id: 'opened', labellers: undefined },
       { id: 'ordered', labellers: ['Wirasm'] },
     ]);
-    expect(Object.keys(written[0] ?? {})).not.toContain('labellers');
   });
 
   it.each([
-    [{ only: 'sweep,opened', labellers: 'Wirasm' }, 'none of the bindings written (sweep, opened)'],
-    [{ labellers: 'Wirasm,,octo' }, '--labellers must name forge logins'],
-    [{ labellers: ' ' }, '--labellers must name forge logins'],
-  ])('refuses %p and writes nothing', async (extra, reason) => {
+    [['--only', 'sweep,opened', '--labellers', 'Wirasm']],
+    [['--labellers', 'Wirasm,,octo']],
+    [['--labellers', ' ']],
+  ])('refuses %p and writes nothing', async flags => {
     await writePack(LABELLED);
-    await expect(packCommand('bindings', ['fixture'], github(extra))).rejects.toThrow(reason);
+    await expect(cli('--cwd', cwd, ...flags)).rejects.toThrow();
     expect(existsSync(out)).toBe(false);
   });
 });

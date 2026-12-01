@@ -1675,15 +1675,16 @@ describe('GitHub source plugin observing label bindings', () => {
     expect(accepted?.bindings).toEqual(recorded.calls[0]?.bindings ?? []);
   });
 
+  // Issue 8 only, whose add the reader records, so a pass reads nothing else.
   const limitedTo = (...logins: string[]) =>
     intake({
       selector: {
         kind: 'label.changed',
         actions: ['added'],
         repository: repo,
+        subject: { kind: 'issue', number: 8 },
         predicates: [
           { field: 'label.name', equals: 'factory' },
-          { field: 'subject.kind', equals: 'issue' },
           { field: 'label.actor.login', in: logins },
         ],
       },
@@ -1740,7 +1741,9 @@ describe('GitHub source plugin observing label bindings', () => {
       labels: [read],
       forge: labelReader().forge,
     });
+    // Not a refusal and not a failure: the add is simply not this binding's.
     expect(stranger?.labelAcceptances).toEqual([]);
+    expect(stranger?.labelFailures).toEqual([]);
     // The labeller is `maintainer`; the binding names `MAINTAINER`.
     const listed = await (await labelSource([limitedTo('MAINTAINER')])).observe?.({
       waits: [],

@@ -3,10 +3,11 @@ import type { z } from '@hono/zod-openapi';
 import {
   type ForgeEvent,
   isObservedOnlyEvent,
+  admittedLabellers,
   mapForgeInputs,
   matchForgeEvent,
+  predicateValues,
   readForgeEventField,
-  sameForgeLogin,
 } from '@archon/forge';
 import { normalizeGitHubWebhook } from './normalize-event';
 import {
@@ -379,9 +380,8 @@ function waitAcceptances(
 }
 
 /**
- * The label reads this source's `label.changed` bindings name, one per label name, and the
- * label bindings it cannot observe, with why. A read names the labellers its binding admits,
- * when it admits only some, so a report shows who can start it; the match decides.
+ * The label reads this source's `label.changed` bindings name, one per label name with the
+ * labellers its binding admits, and the label bindings it cannot observe, with why.
  */
 function labelReadsOf(config: GitHubSourceConfig): ObservedLabels {
   const reads: ObservedLabels['reads'] = [];
@@ -389,14 +389,8 @@ function labelReadsOf(config: GitHubSourceConfig): ObservedLabels {
   for (const binding of config.bindings) {
     const { selector, bindingId } = binding;
     if (selector.kind !== 'label.changed') continue;
-    const valuesOf = (field: 'label.name' | 'label.actor.login'): string[][] =>
-      (selector.predicates ?? []).flatMap(predicate =>
-        predicate.field !== field
-          ? []
-          : [predicate.equals === undefined ? (predicate.in ?? []) : [predicate.equals]]
-      );
-    const names = valuesOf('label.name').flat();
-    const labellers = admittedLabellers(valuesOf('label.actor.login'));
+    const names = predicateValues(selector, 'label.name').flat();
+    const labellers = admittedLabellers(selector);
     const read = labelReadOf(config, binding, names);
     if ('reason' in read) unserved.push({ bindingId, reason: read.reason });
     else
@@ -404,21 +398,6 @@ function labelReadsOf(config: GitHubSourceConfig): ObservedLabels {
         reads.push({ bindingId, repo: read.repo, label, ...(labellers && { labellers }) });
   }
   return { reads, unserved };
-}
-
-/**
- * The logins every one of a binding's labeller predicates admits, compared without regard to
- * case as the match compares them, in the first predicate's spelling; undefined when the
- * binding has none, and empty when its predicates admit no login in common.
- */
-function admittedLabellers(lists: string[][]): string[] | undefined {
-  const [first, ...rest] = lists;
-  if (first === undefined) return undefined;
-  return first.filter(
-    (login, index) =>
-      first.findIndex(other => sameForgeLogin(other, login)) === index &&
-      rest.every(list => list.some(other => sameForgeLogin(other, login)))
-  );
 }
 
 /**

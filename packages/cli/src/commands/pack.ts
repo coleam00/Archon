@@ -78,6 +78,7 @@ import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
   defaultedLines,
+  eventSelector,
   type PackBindingsOptions,
   type Target,
   targetFrom,
@@ -269,31 +270,16 @@ function generate(
         },
       ];
     case 'event': {
-      const { event } = kinded.binding;
-      const own = event.predicates ?? [];
-      // `--labellers` narrows a label binding to the operator's logins, ANDed with the
-      // pack's own predicates. Predicates that are not a list are left for the loader's
-      // check to refuse.
-      const limited =
-        target.labellers !== undefined && event.kind === 'label.changed' && Array.isArray(own)
-          ? {
-              labellers: target.labellers,
-              predicates: [...own, { field: 'label.actor.login', in: target.labellers }],
-            }
-          : undefined;
+      const { selector, labellers } = eventSelector(kinded.binding.event, target);
       return [
         {
           id,
           kind: kinded.kind,
           path,
-          ...(limited === undefined ? {} : { labellers: limited.labellers }),
+          ...(labellers === undefined ? {} : { labellers }),
           document: {
             ...intent,
-            selector: {
-              ...event,
-              repository: target.repo,
-              ...(limited === undefined ? {} : { predicates: limited.predicates }),
-            },
+            selector,
             inputMapping: fields,
             ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
             ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
@@ -731,7 +717,8 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
       ...(target.labellers === undefined
         ? []
         : [
-            `Only ${target.labellers.join(', ')} can start ${limited.map(item => item.id).join(', ')} by adding a label: each selector admits label.actor.login in [${target.labellers.join(', ')}]. A label anyone else adds starts nothing.`,
+            // Says what was added, not who can start: the pack's own predicates still apply.
+            `Added label.actor.login in [${target.labellers.join(', ')}] to the selector of ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
           ]),
       ...nextSteps(generated, target),
     ].join('\n')

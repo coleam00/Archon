@@ -148,6 +148,9 @@ describe('authored forge bindings', () => {
     expect(matchForgeEvent(only({ field: 'label.actor.login', equals: 'WIRASM' }), labelled)).toBe(
       true
     );
+    expect(matchForgeEvent(only({ field: 'label.actor.login', equals: 'octo' }), labelled)).toBe(
+      false
+    );
     expect(
       matchForgeEvent(only({ field: 'label.actor.login', equals: 'wirasm' }), {
         ...labelled,

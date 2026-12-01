@@ -71,6 +71,25 @@ function parseLabellers(labellers: string): string[] {
   );
 }
 
+/**
+ * The selector an event binding is written with: the pack's `event` on `--repo`, and for a
+ * label binding under `--labellers` the operator's logins ANDed with the pack's own
+ * predicates, with those logins. Predicates that are not a list are left for the loader's
+ * check to refuse.
+ */
+export function eventSelector(
+  event: Readonly<Record<string, unknown>>,
+  target: Target
+): { selector: Record<string, unknown>; labellers?: string[] } {
+  const selector = { ...event, repository: target.repo };
+  const own = event.predicates ?? [];
+  const { labellers } = target;
+  if (labellers === undefined || event.kind !== 'label.changed' || !Array.isArray(own))
+    return { selector };
+  const actor = { field: 'label.actor.login', in: labellers };
+  return { selector: { ...selector, predicates: [...own, actor] }, labellers };
+}
+
 function parseRepo(repo: string): Target['repo'] {
   const match = /^([A-Za-z0-9.-]+)\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo);
   if (!match?.[1] || !match[2])
