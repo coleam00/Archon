@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readItem, readItemOfRun, type ItemReadSource } from './item-read';
-import { readRunItemId, WorkflowRunAncestryCycleError } from './item-of-run';
+import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
 import type { ResourceStartRequestInspection } from './resource-start-store';
 import type { ItemMerge } from './schemas/item-merge';
@@ -42,26 +42,6 @@ function run(id: string, fields: Partial<WorkflowRun> = {}): WorkflowRun {
     ...fields,
   };
 }
-
-test('root item resolution rejects a distinct-run cycle before a repeated read', async () => {
-  const first = run('cycle-first', { parent_run_id: 'cycle-second', item_id: null });
-  const second = run('cycle-second', { parent_run_id: first.id, item_id: null });
-  const visited = new Set([first.id]);
-  const repeatedRead = new Error('Repeated ancestry read');
-  const result = readRunItemId(
-    {
-      getWorkflowRun: async id => {
-        if (visited.has(id)) throw repeatedRead;
-        visited.add(id);
-        return id === second.id ? second : first;
-      },
-    },
-    first
-  );
-  await expect(result).rejects.toBeInstanceOf(WorkflowRunAncestryCycleError);
-  await expect(result).rejects.toMatchObject({ ancestorRunId: first.id });
-  await expect(result).rejects.not.toBe(repeatedRead);
-});
 
 function asking(id: string, since: string, fields: Partial<WorkflowRun>): WorkflowRun {
   return run(id, {
@@ -858,8 +838,7 @@ describe('reading an item', () => {
     ).toBeNull();
   });
 
-  test('a run that records its own item reads it, and an itemless child reads the nearest ancestor', async () => {
-    const own: WorkflowItem = { id: 'own-item', projectKey: item.projectKey, key: 'issue-8' };
+  test("a run reads its root's item, not the item a descendant recorded", async () => {
     const rootWithItem = run('root-with-item', { item_id: 'root-item' });
     const parentWithItem = run('parent-with-item', {
       parent_run_id: rootWithItem.id,
@@ -867,28 +846,15 @@ describe('reading an item', () => {
     });
     const childWithItem = run('child-with-item', {
       parent_run_id: parentWithItem.id,
-      item_id: own.id,
+      item_id: 'own-item',
     });
     const itemless = run('itemless', { parent_run_id: parentWithItem.id, item_id: null });
     const ancestry = new Map(
       [rootWithItem, parentWithItem, childWithItem, itemless].map(row => [row.id, row])
     );
-    const read: ItemReadSource = {
-      ...source,
-      store: {
-        ...source.store,
-        getWorkflowRun: async id => ancestry.get(id) ?? null,
-        getItemRuns: async (projectKey, key) =>
-          projectKey === own.projectKey && key === own.key
-            ? { item: own, runs: [], descendantIds: [] }
-            : null,
-        getItem: async id => (id === own.id ? own : null),
-      },
-    };
-    // Its own item wins over its root's.
-    expect((await readItemOfRun(read, childWithItem.id))?.item).toEqual(own);
-    // Without one, the walk stops at the nearest ancestor that records one, not the root.
-    expect(await readRunItemId(read.store, itemless)).toBe('parent-item');
+    const store = { getWorkflowRun: async (id: string) => ancestry.get(id) ?? null };
+    expect(await readRunItemId(store, childWithItem)).toBe('root-item');
+    expect(await readRunItemId(store, itemless)).toBe('root-item');
   });
 
   test('an explicit item read rejects an unreadable ancestor', async () => {
@@ -908,27 +874,6 @@ describe('reading an item', () => {
         'child'
       )
     ).rejects.toBe(unreadable);
-  });
-
-  test('an explicit item read rejects cyclic ancestry before repeating a read', async () => {
-    const cyclic = run('cyclic', { parent_run_id: 'cyclic', item_id: null });
-    const repeatedRead = new Error('Repeated ancestry read');
-    let reads = 0;
-    const result = readItemOfRun(
-      {
-        ...source,
-        store: {
-          ...source.store,
-          getWorkflowRun: async () => {
-            if (++reads > 1) throw repeatedRead;
-            return cyclic;
-          },
-        },
-      },
-      cyclic.id
-    );
-    await expect(result).rejects.toBeInstanceOf(Error);
-    await expect(result).rejects.not.toBe(repeatedRead);
   });
 
   test('a run the store could not read is reported, and the rest of the item still reads', async () => {

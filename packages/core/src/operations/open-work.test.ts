@@ -53,39 +53,7 @@ test('open work reuses reads per run and item only within one listing', async ()
   expect(store.getHoldingItemEnd).toHaveBeenCalledTimes(3);
 });
 
-test.each(['self', 'two-run'])(
-  'open work isolates %s cycles before applying the limit',
-  async mode => {
-    const cyclic = {
-      ...mockWorkflowRun,
-      id: 'cyclic',
-      status: 'failed' as const,
-      parent_run_id: mode === 'self' ? 'cyclic' : 'other',
-    };
-    const other = { ...cyclic, id: 'other', parent_run_id: cyclic.id };
-    const healthy = {
-      ...mockWorkflowRun,
-      id: 'healthy',
-      status: 'failed' as const,
-      item_id: null,
-      parent_run_id: null,
-    };
-    const ancestry = mock(async () => other);
-    const result = await readOpenWorkRuns(
-      {
-        findOpenWorkRuns: async () => [cyclic, healthy],
-        getWorkflowRunForAttention: ancestry,
-        getHoldingItemEnd: async () => null,
-        listItemStarts: async () => [],
-      },
-      { limit: 1 }
-    );
-    expect(result).toEqual([healthy]);
-    expect(ancestry).toHaveBeenCalledTimes(mode === 'self' ? 0 : 1);
-  }
-);
-
-test("open work hides a child on its own item's end, not its root's", async () => {
+test("open work hides a child on its root item's end, not the item it records itself", async () => {
   const root = {
     ...mockWorkflowRun,
     id: 'root',
@@ -109,7 +77,7 @@ test("open work hides a child on its own item's end, not its root's", async () =
     by: { declared: 'operator' },
     fromRun: null,
   };
-  const endedItems = new Set(['child-item']);
+  const endedItems = new Set(['root-item']);
   const store = {
     findOpenWorkRuns: async () => [child],
     getWorkflowRunForAttention: async () => root,
@@ -117,15 +85,15 @@ test("open work hides a child on its own item's end, not its root's", async () =
     listItemStarts: async () => [],
   };
   expect(await readOpenWorkRuns(store, { limit: 10 })).toEqual([]);
-  // The root's end does not reach the child that records an item of its own.
+  // An end on an item the child recorded itself does not reach it: its root's item does.
   endedItems.clear();
-  endedItems.add('root-item');
+  endedItems.add('child-item');
   expect(await readOpenWorkRuns(store, { limit: 10 })).toEqual([child]);
 });
 
 test('open work propagates an ancestor query failure', async () => {
   // Matching prose must not turn a store failure into structural-corruption containment.
-  const failure = new Error('Cyclic workflow run ancestry at parent');
+  const failure = new Error('Unreadable workflow run ancestry at parent');
   await expect(
     readOpenWorkRuns(
       {

@@ -4,7 +4,7 @@
  * end rule; a run on no item remains eligible under the store's status and adopter rules.
  */
 import { readHoldingItemEnd, type ItemEndStore } from '@archon/workflows/item-end';
-import { readRunItemId, WorkflowRunAncestryCycleError } from '@archon/workflows/item-of-run';
+import { readRunItemId } from '@archon/workflows/item-of-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
@@ -28,8 +28,10 @@ export async function readOpenWorkRuns(
   const runs: WorkflowRun[] = [];
   for (const run of candidates) {
     if (runs.length === options.limit) break;
-    const itemId = await readCandidateItemId(store, run, ancestors);
-    if (itemId === undefined) continue;
+    const itemId = await readRunItemId(
+      { getWorkflowRun: id => readAncestor(store, id, run.id, ancestors) },
+      run
+    );
     if (itemId !== null) {
       let read = ends.get(itemId);
       if (read === undefined) {
@@ -66,26 +68,4 @@ async function readAncestor(
     return null;
   }
   return ancestor;
-}
-
-/** Undefined excludes a cyclic candidate; null preserves the resolver's unknown-item behavior. */
-async function readCandidateItemId(
-  store: OpenWorkStore,
-  run: WorkflowRun,
-  ancestors: Map<string, ReturnType<IWorkflowStore['getWorkflowRunForAttention']>>
-): Promise<string | null | undefined> {
-  try {
-    return await readRunItemId(
-      { getWorkflowRun: id => readAncestor(store, id, run.id, ancestors) },
-      run
-    );
-  } catch (error) {
-    if (!(error instanceof WorkflowRunAncestryCycleError)) throw error;
-    log ??= createLogger('operations.open-work');
-    log.error(
-      { workflowRunId: run.id, ancestorRunId: error.ancestorRunId },
-      'open_work_ancestry_cycle'
-    );
-    return undefined;
-  }
 }
