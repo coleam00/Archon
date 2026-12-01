@@ -423,7 +423,9 @@ export interface IWorkflowStore
     working_path?: string;
     /**
      * Run-tree parent (#2121 Phase 2). Set for a `workflow:` sub-run so its row
-     * links back to the spawning parent run; omitted for top-level runs.
+     * links back to the spawning parent run; omitted for top-level runs. A child belongs
+     * to its root's item, so a run naming a parent cannot also name an item (`item_key`
+     * here, or a prepared start's item): the store refuses that combination.
      */
     parent_run_id?: string;
     /**
@@ -435,7 +437,8 @@ export interface IWorkflowStore
     /**
      * The key of the item this run belongs to, in the project of `codebase_id`, which it
      * needs. The item is created on first use. Absent: a run with `adopted_from_run_id`
-     * belongs to that run's item, and any other run has no item.
+     * belongs to that run's item, and any other run has no item. Refused beside
+     * `parent_run_id`: a run tree's item is its root's.
      */
     item_key?: string;
   }): Promise<WorkflowRun>;
