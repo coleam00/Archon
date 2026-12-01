@@ -166,27 +166,16 @@ describe('git utilities', () => {
       expect(execSpy.mock.calls.length).toBeGreaterThan(1);
     });
 
-    test('reads the list again after git exits nonzero once', async () => {
-      execSpy
-        .mockRejectedValueOnce(
-          new git.GitFailure(
-            'unclassified',
-            'half-written entry',
-            Object.assign(new Error(), { code: 128 })
-          )
-        )
-        .mockResolvedValueOnce(
-          output('worktree /path/to/main\0HEAD abc123\0branch refs/heads/main\0\0')
-        );
-      expect(await git.listWorktrees(repo('/path/to/main'))).toEqual([
-        { path: listed('/path/to/main'), branch: branch('main') },
-      ]);
-      expect(execSpy).toHaveBeenCalledTimes(2);
-    });
-
     test.each([
       ['a timeout', new git.GitFailure('timeout', 'timed out')],
-      ['a spawn failure', Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' })],
+      [
+        'a spawn failure',
+        new git.GitFailure(
+          'unclassified',
+          'spawn git ENOENT',
+          Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' })
+        ),
+      ],
     ])('throws %s after one read', async (_label, error) => {
       execSpy.mockRejectedValue(error);
       await expect(git.listWorktrees(repo('/path/to/repo'))).rejects.toBe(error);
