@@ -12,13 +12,7 @@ import { join } from 'node:path';
 import { execFileAsync } from '@archon/git';
 import { testTimeout, trackTempRoots } from '@archon/paths/test-utils';
 
-import {
-  findUnsafeContent,
-  indexEntryScanner,
-  isUnsafeIndexEntry,
-  isUnsafeStatusEntry,
-  statusScanner,
-} from './worktree/setup-lock';
+import { findUnsafeContent, isUnsafeIndexEntry, isUnsafeStatusEntry } from './worktree/setup-lock';
 
 const trackTempRoot = trackTempRoots();
 let previousGlobalConfig: string | undefined;
@@ -68,22 +62,7 @@ describe('isUnsafeIndexEntry', () => {
   });
 });
 
-describe('indexEntryScanner', () => {
-  test('judges a record split across chunks once it is complete', () => {
-    const scan = indexEntryScanner();
-    const safe = `${entry('H', '100644', 'README.md')}\0`;
-    const unsafe = `${entry('H', '160000', 'sub')}\0`;
-    expect(scan(Buffer.from(safe + unsafe.slice(0, 20)))).toBeNull();
-    expect(scan(Buffer.from(unsafe.slice(20)))).toContain('submodules or index flags');
-  });
-
-  test('cleans to null when no record is unsafe', () => {
-    const scan = indexEntryScanner();
-    expect(scan(Buffer.from(`${entry('H', '100644', 'a')}\0`))).toBeNull();
-  });
-});
-
-describe('statusScanner', () => {
+describe('isUnsafeStatusEntry', () => {
   test('keeps a checkout with a modification, an addition or an ignored file', () => {
     expect(isUnsafeStatusEntry(' M README.md')).toBe(true);
     expect(isUnsafeStatusEntry('?? notes.txt')).toBe(true);
@@ -93,17 +72,6 @@ describe('statusScanner', () => {
 
   test('accepts a tracked file missing from the working tree', () => {
     expect(isUnsafeStatusEntry(' D README.md')).toBe(false);
-  });
-
-  test('judges a record split across chunks once it is complete', () => {
-    const scan = statusScanner();
-    expect(scan(Buffer.from(' D README.md\0 M pack'))).toBeNull();
-    expect(scan(Buffer.from('age.json\0'))).toContain('contains changes');
-  });
-
-  test('cleans to null for a checkout that only lost tracked files', () => {
-    const scan = statusScanner();
-    expect(scan(Buffer.from(' D README.md\0 D src/a.ts\0'))).toBeNull();
   });
 });
 
