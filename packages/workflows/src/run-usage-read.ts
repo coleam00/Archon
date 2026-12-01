@@ -28,7 +28,6 @@ function getLog(): ReturnType<typeof createLogger> {
 export const USAGE_REPORT_EVENT_TYPES = [
   ...NODE_STATE_EVENT_TYPES,
   DEFERRED_NODE_USAGE_EVENT_TYPE,
-  'workflow_completed',
 ] as const;
 export type RunUsageReadStore = Pick<IWorkflowStore, 'getWorkflowRunsByIds' | 'listEventsForRuns'>;
 
@@ -66,8 +65,7 @@ function readHistory(run: WorkflowRun, events: readonly WorkflowEventRow[]): Usa
   const limitations: UsageLimitation[] = [];
   for (const event of events) {
     if (!event.step_name) {
-      if (event.event_type !== 'workflow_completed')
-        limitations.push({ runId: run.id, reason: 'record_unreadable' });
+      limitations.push({ runId: run.id, reason: 'record_unreadable' });
       continue;
     }
     const row = { ...event, step_name: event.step_name };
@@ -208,11 +206,18 @@ function resolveEvidence(
 
 export async function readRunUsageReports(
   store: RunUsageReadStore,
-  roots: readonly WorkflowRun[]
+  roots: readonly WorkflowRun[],
+  options: { events?: ReadonlyMap<string, readonly WorkflowEventRow[]> } = {}
 ): Promise<Map<string, RunUsageReport>> {
   const histories = new Map<string, UsageHistory>();
   const unavailable = new Map<string, UsageEvidence>();
-  await loadHistories(store, roots, histories, unavailable);
+  const missing: WorkflowRun[] = [];
+  for (const root of roots) {
+    const events = options.events?.get(root.id);
+    if (events === undefined) missing.push(root);
+    else histories.set(root.id, readHistory(root, events));
+  }
+  await loadHistories(store, missing, histories, unavailable);
   await loadReferencedChildren(store, roots, histories, unavailable);
   const cache = new Map<string, UsageEvidence>();
   const result = new Map<string, RunUsageReport>();
@@ -230,8 +235,13 @@ export async function readRunUsageReports(
 
 export async function readRunUsageReport(
   store: RunUsageReadStore,
-  run: WorkflowRun
+  run: WorkflowRun,
+  options: { events?: readonly WorkflowEventRow[] } = {}
 ): Promise<RunUsageReport> {
-  const reports = await readRunUsageReports(store, [run]);
+  const reports = await readRunUsageReports(
+    store,
+    [run],
+    options.events === undefined ? {} : { events: new Map([[run.id, options.events]]) }
+  );
   return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
 }

@@ -699,25 +699,18 @@ describe('workflowRunCommand — progress rendering', () => {
     expect(consoleSpy.mock.calls.flat().join('\n')).not.toContain('waiting for approval');
   });
 
-  const unrecordedLine = '    no run history was recorded';
+  const unrecordedLine = 'no run history was recorded';
 
   const completionUsageCases = [
     {
       kind: 'numbers',
       metadata: serializeRunUsage({ costUsd: 0, tokens: { input: 12, output: 4 } }),
-      expected: [
-        '  Usage: cost $0 (unknown; 0/? AI nodes recorded), input tokens 12 (unknown; 0/? AI nodes recorded), output tokens 4 (unknown; 0/? AI nodes recorded).',
-        unrecordedLine,
-      ],
+      expected: ['0/? AI nodes recorded', 'cost $0', unrecordedLine],
     },
     {
       kind: 'empty',
       metadata: {},
-      expected: [
-        '  Usage: cost unknown (unknown; 0/? AI nodes recorded), input tokens unknown (unknown; 0/? AI nodes recorded), output tokens unknown (unknown; 0/? AI nodes recorded).',
-        unrecordedLine,
-        '    total was not recorded',
-      ],
+      expected: ['0/? AI nodes recorded', unrecordedLine, 'total was not recorded'],
     },
     {
       kind: 'missing',

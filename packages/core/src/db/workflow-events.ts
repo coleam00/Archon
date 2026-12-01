@@ -47,6 +47,14 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/** What a log may say about a value that failed to parse: its name, never the rejected text. */
+function parseFailure(error: unknown): { errorName: string } {
+  const cause = error instanceof Error ? error.cause : undefined;
+  const parse =
+    error instanceof SyntaxError ? error : cause instanceof SyntaxError ? cause : undefined;
+  return { errorName: parse?.name ?? (error instanceof Error ? error.name : typeof error) };
+}
+
 export type { WorkflowEventRow } from '../schemas/workflow-event';
 
 /**
@@ -60,7 +68,7 @@ function parseEventRow(row: WorkflowEventRow): WorkflowEventRow {
     return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
   } catch (err) {
     getLog().warn(
-      { err: err as Error, eventId: row.id, runId: row.workflow_run_id },
+      { ...parseFailure(err), eventId: row.id, runId: row.workflow_run_id },
       'db.workflow_event_data_parse_failed'
     );
     return { ...row, data: {} };
@@ -322,15 +330,27 @@ export async function listEventsForRuns(
       [...workflowRunIds, ...eventTypes]
     );
     for (const row of result.rows) {
-      const parsed = options.strict
-        ? { ...row, data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data }
-        : parseEventRow(row);
-      byRun.get(row.workflow_run_id)?.push(parsed);
+      if (!options.strict) {
+        byRun.get(row.workflow_run_id)?.push(parseEventRow(row));
+        continue;
+      }
+      try {
+        byRun.get(row.workflow_run_id)?.push({
+          ...row,
+          data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data,
+        });
+      } catch (error) {
+        getLog().warn(
+          { ...parseFailure(error), workflowRunId: row.workflow_run_id, eventId: row.id },
+          'db.events_for_runs_row_unparseable'
+        );
+        throw new Error('A stored workflow event could not be parsed');
+      }
     }
     return byRun;
   } catch (error) {
-    getLog().error({ err: error as Error }, 'db.events_for_runs_list_failed');
-    throw new Error(`Failed to list events for runs: ${(error as Error).message}`);
+    getLog().error({ ...parseFailure(error) }, 'db.events_for_runs_list_failed');
+    throw new Error('Failed to list events for runs');
   }
 }
 

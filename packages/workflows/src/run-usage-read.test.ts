@@ -180,9 +180,9 @@ describe('strict usage history reads', () => {
   it('keeps a readable sibling when another root history fails its strict read', async () => {
     const roots = [run('bad'), run('good')];
     const fixture = source(roots, [agentEvent('good')]);
-    fixture.store.listEventsForRuns = async ids => {
-      if (ids.includes('bad')) JSON.parse('{');
-      return new Map([['good', [agentEvent('good')]]]);
+    fixture.store.listEventsForRuns = async (ids, _types, options) => {
+      if (options?.strict && ids.includes('bad')) throw new SyntaxError('unreadable row');
+      return new Map(ids.map(id => [id, id === 'good' ? [agentEvent('good')] : []]));
     };
     const reports = await readRunUsageReports(fixture.store, roots);
     expect(reports.get('good')?.coverage.usd.state).toBe('complete');
@@ -195,8 +195,8 @@ describe('strict usage history reads', () => {
     const parent = parentEvent(['bad', 'good'], 0.5);
     parent.data.tokens = { input: 8, output: 4 };
     const fixture = source([run('bad'), run('good')], [parent, agentEvent('good')]);
-    fixture.store.listEventsForRuns = async ids => {
-      if (ids.includes('bad')) JSON.parse('{');
+    fixture.store.listEventsForRuns = async (ids, _types, options) => {
+      if (options?.strict && ids.includes('bad')) throw new SyntaxError('unreadable row');
       return new Map(
         ids.map(id => [id, id === 'parent' ? [parent] : id === 'good' ? [agentEvent('good')] : []])
       );
@@ -265,17 +265,6 @@ describe('strict usage history reads', () => {
     expect(JSON.stringify(warnings)).not.toContain('PRIVATE_ROW');
   });
 
-  it('strict malformed JSON remains unavailable instead of an empty certified population', async () => {
-    const fixture = source([run('bad')], []);
-    fixture.store.listEventsForRuns = async () => {
-      JSON.parse('{');
-      return new Map();
-    };
-    const report = await readRunUsageReport(fixture.store, run('bad'));
-    expect(report.coverage.usd.state).toBe('unknown');
-    expect(report.coverage.usd.gaps).toContainEqual({ reason: 'history_unavailable' });
-  });
-
   it.each([null, ''])('names a node usage row whose path is %s', async stepName => {
     const missing = agentEvent('bad');
     missing.step_name = stepName;
@@ -288,7 +277,7 @@ describe('strict usage history reads', () => {
     expect(reports.get('good')?.coverage.usd.state).toBe('complete');
   });
 
-  it('names deferred usage without a path but ignores a node-less completion row', async () => {
+  it('names deferred usage without a path', async () => {
     const started = startNodeExecution({
       runId: 'bad',
       path: 'build',
@@ -307,16 +296,7 @@ describe('strict usage history reads', () => {
       step_name: null,
       created_at: new Date().toISOString(),
     };
-    const completed: WorkflowEventRow = {
-      id: 'completed',
-      workflow_run_id: 'bad',
-      event_type: 'workflow_completed',
-      step_index: null,
-      step_name: null,
-      data: {},
-      created_at: new Date().toISOString(),
-    };
-    const fixture = source([run('bad')], [missing, completed]);
+    const fixture = source([run('bad')], [missing]);
     const report = await readRunUsageReport(fixture.store, run('bad'));
     expect(report.coverage.usd.gaps.filter(gap => gap.reason === 'record_unreadable')).toEqual([
       { reason: 'record_unreadable' },

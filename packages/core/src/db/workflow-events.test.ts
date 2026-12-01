@@ -397,8 +397,37 @@ describe('workflow-events', () => {
       mockQuery.mockRejectedValueOnce(new Error('connection lost'));
 
       await expect(listEventsForRuns(['run-a'], ['node_started'])).rejects.toThrow(
-        'Failed to list events for runs: connection lost'
+        'Failed to list events for runs'
       );
+    });
+
+    test('keeps a malformed row out of the log and the error it throws', async () => {
+      const privateText = 'PRIVATE_EVENT_TEXT';
+      mockQuery.mockResolvedValueOnce(
+        createQueryResult([
+          {
+            workflow_run_id: 'run-a',
+            step_name: 'plan',
+            event_type: 'node_started',
+            data: `{"broken":"${privateText}`,
+          },
+        ])
+      );
+
+      const error = await listEventsForRuns(['run-a'], ['node_started'], {
+        strict: true,
+      }).then(
+        () => null,
+        (caught: unknown) => caught
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe('Failed to list events for runs');
+      const logged = JSON.stringify([
+        ...mockLogger.warn.mock.calls,
+        ...mockLogger.error.mock.calls,
+      ]);
+      expect(logged).not.toContain(privateText);
+      expect(logged).toContain('SyntaxError');
     });
 
     test('returns an empty map without querying for an empty run list', async () => {

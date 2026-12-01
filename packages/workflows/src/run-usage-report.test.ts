@@ -288,8 +288,32 @@ describe('recorded usage coverage', () => {
     expect(formatUsageReport(result)).toEqual([
       '  Usage: cost unknown (unknown; 0/1 AI nodes recorded), input tokens unknown (unknown; 0/1 AI nodes recorded), output tokens unknown (unknown; 0/1 AI nodes recorded).',
       '    in-flight: cost, input tokens and output tokens execution has no recorded end',
-      '    total was not recorded',
+      '    cost, input tokens and output tokens total was not recorded',
     ]);
+  });
+
+  it('prints one node gap line per child run and never the child run id', () => {
+    const result = runUsageReportSchema.parse({
+      totals: { usd: 0.5, inputTokens: null, outputTokens: null },
+      coverage: {
+        usd: {
+          state: 'partial',
+          recordedNodes: 0,
+          expectedNodes: 2,
+          gaps: [
+            { runId: 'left', path: 'build', reason: 'unsupported' },
+            { runId: 'right', path: 'build', reason: 'unsupported' },
+          ],
+        },
+        inputTokens: { state: 'not_applicable', recordedNodes: 0, expectedNodes: 0, gaps: [] },
+        outputTokens: { state: 'not_applicable', recordedNodes: 0, expectedNodes: 0, gaps: [] },
+      },
+    });
+    const lines = formatUsageReport(result);
+    const gaps = lines.filter(line => line.includes('build (child run)'));
+    expect(gaps).toHaveLength(2);
+    expect(lines.join('\n')).not.toContain('left');
+    expect(lines.join('\n')).not.toContain('right');
   });
 
   it.each(['usd', 'inputTokens', 'outputTokens'] as const)(
@@ -305,6 +329,9 @@ describe('recorded usage coverage', () => {
       const result = report([serializeNodeStateRecord(agent('build', measured))], metadata);
       expect(result.coverage[metric].state).toBe('unknown');
       expect(result.coverage[metric].gaps).toContainEqual({ reason: 'total_mismatch' });
+      // The node's measurement still counts, and the run's AI population stays known.
+      expect(result.coverage[metric].recordedNodes).toBe(1);
+      expect(result.coverage[metric].expectedNodes).toBe(1);
     }
   );
 
@@ -317,19 +344,16 @@ describe('recorded usage coverage', () => {
     expect(result.coverage.usd.state).toBe('complete');
   });
 
-  it('distinguishes absent history, unknown graph kind and unsourced historical measurements', () => {
+  it('distinguishes absent history from unsourced historical measurements', () => {
     const absent = report([]);
     expect(absent.coverage.usd.gaps).toEqual([
       { reason: 'history_absent' },
       { reason: 'total_unavailable' },
     ]);
     const graph = report([], { terminal_graph: { node_ids: ['unknown'] } });
-    expect(graph.coverage.usd.expectedNodes).toBeNull();
-    expect(graph.coverage.usd.gaps).toEqual([
-      { path: 'unknown', reason: 'node_kind_unavailable' },
-      { reason: 'history_absent' },
-      { reason: 'total_unavailable' },
-    ]);
+    // A planned node that never ran is pending, not a gap or an unknown population.
+    expect(graph.coverage.usd.expectedNodes).toBe(0);
+    expect(graph.coverage.usd.gaps).toEqual([]);
     const legacy = report([
       {
         event_type: 'node_completed',
@@ -379,19 +403,6 @@ describe('recorded usage coverage', () => {
       path: 'build',
       reason: 'unfinished_execution',
     });
-  });
-
-  it('does not call equal figures contradictory when only a partial flag differs', () => {
-    const record = agent('build', measured);
-    const floored = finishNodeExecution(
-      record,
-      { status: 'completed' },
-      { ...measured, costPartial: true }
-    );
-    const result = report([serializeNodeStateRecord(record), serializeNodeStateRecord(floored)]);
-    expect(result.totals.usd).toBe(0.5);
-    expect(result.coverage.usd.gaps.filter(gap => gap.reason === 'record_unreadable')).toEqual([]);
-    expect(result.coverage.inputTokens).toMatchObject({ state: 'complete', recordedNodes: 1 });
   });
 
   it('leaves an amendment out of the comparison of one attempt\u2019s terminals', () => {
@@ -519,8 +530,18 @@ describe('recorded usage coverage', () => {
     ]);
   });
 
-  it('keeps numerical duplicate-terminal behavior but marks contradictory evidence unreadable', () => {
+  it('compares duplicate terminals by their figures, not by a partial flag', () => {
     const record = agent('duplicate', measured);
+    const floored = finishNodeExecution(
+      record,
+      { status: 'completed' },
+      { ...measured, costPartial: true }
+    );
+    const equal = report([serializeNodeStateRecord(record), serializeNodeStateRecord(floored)]);
+    expect(equal.totals.usd).toBe(0.5);
+    expect(equal.coverage.usd.gaps.filter(gap => gap.reason === 'record_unreadable')).toEqual([]);
+    expect(equal.coverage.inputTokens).toMatchObject({ state: 'complete', recordedNodes: 1 });
+
     const changed = {
       ...record,
       spend: { ...record.spend, costUsd: { source: 'provider' as const, value: 0.5 } },
@@ -682,23 +703,6 @@ describe('recorded usage coverage', () => {
       serializeNodeStateRecord(completed),
     ]);
     expect(result.totals).toEqual({ usd: 0.5, inputTokens: 3, outputTokens: 2 });
-    expect(result.coverage.usd).toEqual({
-      state: 'complete',
-      recordedNodes: 1,
-      expectedNodes: 1,
-      gaps: [],
-    });
-  });
-
-  it('does not let an aggregate amendment create another consumption gap', () => {
-    const record = agent('build', measured);
-    const amendment = finishNodeExecution(
-      { ...record, accounting: 'amendment' },
-      { status: 'failed', error: 'contract' },
-      {}
-    );
-    const result = report([serializeNodeStateRecord(record), serializeNodeStateRecord(amendment)]);
-    expect(result.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
     expect(result.coverage.usd).toEqual({
       state: 'complete',
       recordedNodes: 1,

@@ -87,18 +87,26 @@ function joinLabels(labels: readonly string[]): string {
 
 /** One line per distinct gap about a run rather than a node, after the node lines. */
 function runGapLines(coverage: UsageCoverage): string[] {
-  const seen = new Set<string>();
-  const lines: string[] = [];
+  const groups = new Map<string, { child: boolean; metrics: string[]; reason: UsageGapReason }>();
   for (const metric of USAGE_METRICS) {
     for (const gap of coverage[metric].gaps) {
       if (gap.path !== undefined) continue;
       const key = JSON.stringify([gap.runId ?? '', gap.reason]);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      lines.push(`    ${gap.runId === undefined ? '' : 'child run: '}${GAP_TEXT[gap.reason]}`);
+      const group = groups.get(key) ?? {
+        child: gap.runId !== undefined,
+        metrics: [],
+        reason: gap.reason,
+      };
+      group.metrics.push(METRIC_LABELS[metric]);
+      groups.set(key, group);
     }
   }
-  return lines;
+  return [...groups.values()].map(
+    group =>
+      `    ${group.child ? 'child run: ' : ''}${joinLabels(group.metrics)} ${
+        GAP_TEXT[group.reason]
+      }`
+  );
 }
 
 /**

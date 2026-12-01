@@ -1,21 +1,5 @@
 import { z } from 'zod';
-import {
-  nodeDescriptorSchema,
-  nodeInvocationSchema,
-  unavailableMeasurementSchema,
-} from './node-execution';
-
-/** Which run and node a usage record is about. Internal to the report builder. */
-export const usageNodeIdentitySchema = z.object({
-  runId: z.string(),
-  path: z.string(),
-  nodeKind: z.enum(nodeDescriptorSchema.options.map(option => option.shape.kind.value)).optional(),
-  provider: z.string().optional(),
-  invocationId: z.string().optional(),
-  loopPath: nodeInvocationSchema.shape.loopPath.optional(),
-  attemptId: z.string().optional(),
-});
-export type UsageNodeIdentity = z.infer<typeof usageNodeIdentitySchema>;
+import { unavailableMeasurementSchema } from './node-execution';
 
 /** What the report builder found about evidence it could not use. */
 export const usageLimitationReasonSchema = z.enum([

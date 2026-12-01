@@ -22,7 +22,7 @@ import { attentionAnswerLines } from '@archon/workflows/deps';
 import type { CLIAdapter } from '../adapters/cli-adapter';
 import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
-import { formatRunUsage } from './workflow-usage';
+import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { refusedStartLines } from './workflow-attention-text';
@@ -199,7 +199,6 @@ export async function presentRunResult(
       );
     else printPausedRun(run, result.workflowRunId);
   } else if (result.success) {
-    const usage = await readPresentationUsage(host, run);
     // Surface workflow result to Web UI as a result card (mirrors the background dispatch
     // result message in core's orchestrator/dispatch/background-run.ts).
     // Paused workflows are handled in the branch above and intentionally do not get a result card.
@@ -212,6 +211,7 @@ export async function presentRunResult(
         result.summary
       );
     }
+    const usage = await readPresentationUsage(host, run);
     if (!printRunFacts(workflow, run, '\nWorkflow finished.')) {
       console.log('\nWorkflow completed successfully.');
     }
@@ -322,9 +322,8 @@ async function readPresentationUsage(
 }
 
 function runUsageLines(run: WorkflowRun | null, usage?: RunUsageReport): string[] {
-  return run === null
-    ? ['  Usage: unavailable (persisted run unavailable)']
-    : formatRunUsage(run.metadata, usage);
+  if (run === null) return ['  Usage: unavailable (persisted run unavailable)'];
+  return usage === undefined ? [] : formatUsageReport(usage);
 }
 
 function printRunUsage(run: WorkflowRun | null, usage?: RunUsageReport): void {
