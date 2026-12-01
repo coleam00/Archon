@@ -3156,8 +3156,8 @@ or at or after it. `--by-model <node>` splits them instead by the model label th
 in its output's `metric_dimensions`; with `--compare`, each value is compared on its own. `--by-model` and
 `--by-dimension` cannot be combined.
 
-Text output prints one line per metric for its newest instrument: name, kind and unit,
-`value` (the sum for a `count`, the mean for a `score`), `n`, the 95% interval for a score
+Text output summarises each metric’s newest instrument first: name, kind and unit,
+`value` for a `count` (its sum), or `mean` and `median` for a `score`, `n`, the 95% interval for a score
 of at least two records, the latest record, and the instrument with the models that ran its
 `instrument_node`, such as `[judge-v1 on claude/claude-opus-5-5@high]`. An indented line
 gives the cost and tokens of the producing runs, with how many runs recorded no cost, no
@@ -3171,9 +3171,11 @@ then `(mixed)` and `(none)`, with its value, `n`, interval, its difference from 
 model labels combined (`vs rest`, with its interval and `separated`), the requested models
 it merges, and its cost, and the output ends with a line that the split is observational.
 With `--by-dimension`, each entry adds a `by <key>:` line, then one line per value and
-`(none)` with the same figures but no models; with `--compare`, an indented `compare` and
+`(none)`. Each dimension row prints `value` (the mean for a score), `n`, the interval when available,
+the difference from the other values when available, and cost. Only instrument summaries print a median.
+With `--compare`, an indented `compare` and
 `delta` line follows each value, and the output ends with both observational lines. `--json` prints one `MetricsReport` document, the same
-shape `GET /api/metrics` returns, with names and instruments in sorted order.
+shape `GET /api/metrics` returns, with names and instruments in sorted order. There a score's mean stays in `value`.
 
 A record that conflicts with its name's first definition is left out and reported on
 stderr as `error: metric <name> is <definition>; run <id> node <node> offered
