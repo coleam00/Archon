@@ -66,7 +66,9 @@ function commentsOf(source: ts.SourceFile): Comment[] {
   const walk = (node: ts.Node): void => {
     add(ts.getLeadingCommentRanges(text, node.getFullStart()));
     add(ts.getTrailingCommentRanges(text, node.getEnd()));
-    ts.forEachChild(node, walk);
+    // `forEachChild` skips punctuation, so a comment inside an empty object literal belongs to
+    // a token only `getChildren` returns.
+    for (const child of node.getChildren(source)) walk(child);
   };
   walk(source);
   return comments;
@@ -155,30 +157,104 @@ function isPropertyNamed(property: ts.ObjectLiteralElementLike, name: string): b
   return (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === name;
 }
 
-/** The call's options object: the first object literal among its arguments. */
-function optionsOf(call: ts.CallExpression): ts.ObjectLiteralExpression | null {
-  return (
-    call.arguments.find((argument): argument is ts.ObjectLiteralExpression =>
-      ts.isObjectLiteralExpression(argument)
-    ) ?? null
-  );
+/** Object literals a local name may hold, so options passed by name stay readable. */
+function objectLiterals(file: ts.SourceFile): ReadonlyMap<string, ts.ObjectLiteralExpression> {
+  const objects = new Map<string, ts.ObjectLiteralExpression>();
+  const walk = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      ts.isObjectLiteralExpression(node.initializer)
+    )
+      objects.set(node.name.text, node.initializer);
+    ts.forEachChild(node, walk);
+  };
+  walk(file);
+  return objects;
 }
 
-function propertyOf(
-  object: ts.ObjectLiteralExpression,
+type Objects = ReadonlyMap<string, ts.ObjectLiteralExpression>;
+
+/** Where each spawner takes its options, counting the command as argument 0. */
+const OPTIONS_INDEX: Readonly<Record<string, number>> = {
+  spawn: 2,
+  spawnSync: 2,
+  exec: 1,
+  execSync: 1,
+  execFile: 2,
+  execFileSync: 2,
+  'Bun.spawn': 1,
+  'Bun.spawnSync': 1,
+};
+
+/**
+ * The call's options: the object literal or name in its options slot. `execFile` and `spawn`
+ * may omit the args array, which moves options one slot earlier.
+ */
+function optionsOf(
+  call: ts.CallExpression,
+  spawner: string,
+  objects: Objects
+): ts.Expression | null {
+  const index = OPTIONS_INDEX[spawner] ?? call.arguments.length - 1;
+  for (const candidate of [call.arguments[index], call.arguments[index - 1]]) {
+    if (candidate === undefined) continue;
+    if (ts.isObjectLiteralExpression(candidate)) return candidate;
+    if (ts.isIdentifier(candidate)) return candidate;
+  }
+  return null;
+}
+
+function objectOf(expression: ts.Expression, objects: Objects): ts.ObjectLiteralExpression | null {
+  if (ts.isObjectLiteralExpression(expression)) return expression;
+  return ts.isIdentifier(expression) ? (objects.get(expression.text) ?? null) : null;
+}
+
+/** What the options say about `name`: true, false, unknown, or null when they say nothing. */
+function flagValue(
+  options: ts.Expression | null,
+  objects: Objects,
   name: string
-): ts.ObjectLiteralElementLike | undefined {
-  return object.properties.find(property => isPropertyNamed(property, name));
+): 'true' | 'false' | 'unknown' | null {
+  if (options === null) return null;
+  const object = objectOf(options, objects);
+  return object === null ? 'unknown' : flagIn(object, objects, name, new Set());
 }
 
-/** Whether the object sets `name: true` as its own property. */
-function setsTrue(object: ts.ObjectLiteralExpression, name: string): boolean {
-  const property = propertyOf(object, name);
-  return (
-    property !== undefined &&
-    ts.isPropertyAssignment(property) &&
-    property.initializer.kind === ts.SyntaxKind.TrueKeyword
-  );
+function flagIn(
+  object: ts.ObjectLiteralExpression,
+  objects: Objects,
+  name: string,
+  seen: Set<ts.ObjectLiteralExpression>
+): 'true' | 'false' | 'unknown' | null {
+  if (seen.has(object)) return 'unknown';
+  seen.add(object);
+  let value: 'true' | 'false' | 'unknown' | null = null;
+  for (const property of object.properties) {
+    const propertyValue = propertyFlag(property, objects, name, seen);
+    if (propertyValue !== undefined) value = propertyValue;
+  }
+  return value;
+}
+
+/** What one property says about `name`, or undefined when it says nothing. */
+function propertyFlag(
+  property: ts.ObjectLiteralElementLike,
+  objects: Objects,
+  name: string,
+  seen: Set<ts.ObjectLiteralExpression>
+): 'true' | 'false' | 'unknown' | undefined {
+  if (ts.isSpreadAssignment(property)) {
+    // A later spread overrides what came before; one that cannot be read makes it unknown.
+    const spread = objectOf(property.expression, objects);
+    return spread === null ? 'unknown' : (flagIn(spread, objects, name, seen) ?? undefined);
+  }
+  if (!isPropertyNamed(property, name)) return undefined;
+  if (!ts.isPropertyAssignment(property)) return 'unknown';
+  const kind = property.initializer.kind;
+  if (kind === ts.SyntaxKind.TrueKeyword) return 'true';
+  return kind === ts.SyntaxKind.FalseKeyword ? 'false' : 'unknown';
 }
 
 function isExempt(
@@ -212,6 +288,7 @@ function scriptKindOf(file: string): ts.ScriptKind {
 export function checkSource(file: string, text: string): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindOf(file));
   const bindings = childProcessBindings(source);
+  const objects = objectLiterals(source);
   const comments = commentsOf(source);
   const test = isTestPath(file);
   const failures: string[] = [];
@@ -219,12 +296,12 @@ export function checkSource(file: string, text: string): string[] {
     if (ts.isCallExpression(node)) {
       const spawner = spawnerOf(node.expression, bindings);
       if (spawner !== null) {
-        const options = optionsOf(node);
+        const options = optionsOf(node, spawner, objects);
         // A non-detached test child inherits the test runner's console; only a detached one gets
-        // a new console window of its own.
-        const checked =
-          !test || (options !== null && propertyOf(options, 'detached') !== undefined);
-        if (checked && !(options !== null && setsTrue(options, 'windowsHide'))) {
+        // a new console window of its own. Options that cannot be read may detach, so they count.
+        const detached = flagValue(options, objects, 'detached');
+        const checked = !test || detached === 'true' || detached === 'unknown';
+        if (checked && flagValue(options, objects, 'windowsHide') !== 'true') {
           if (!isExempt(comments, node, source)) {
             const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
             failures.push(

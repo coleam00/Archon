@@ -133,6 +133,63 @@ describe('checkSource', () => {
         `${CHILD_PROCESS}spawn('git', ['status'], { ...base, windowsHide: true });\n`
       )
     ).toEqual([]);
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}const base = { windowsHide: true };\nspawn('git', ['status'], { ...base });\n`
+      )
+    ).toEqual([]);
+  });
+
+  test('rejects windowsHide that a later spread can override', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}spawn('git', ['status'], { windowsHide: true, ...shared });\n`
+      )
+    ).toHaveLength(1);
+  });
+
+  test('accepts an exemption written inside an empty options object', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}Bun.spawn(['cmd.exe'], {\n  // windows-hide-exempt: the operator needs the console\n});\n`
+      )
+    ).toEqual([]);
+  });
+
+  test('does not require windowsHide for a test spawn that is explicitly not detached', () => {
+    expect(
+      checkSource(
+        'src/a.test.ts',
+        `${CHILD_PROCESS}spawn('git', ['init'], { detached: false, stdio: 'ignore' });\n`
+      )
+    ).toEqual([]);
+  });
+
+  test('reads detachment through a local options object', () => {
+    expect(
+      checkSource(
+        'src/a.test.ts',
+        `${CHILD_PROCESS}const options = { detached: true, stdio: 'ignore' };\nspawn('git', ['init'], options);\n`
+      )
+    ).toHaveLength(1);
+    expect(
+      checkSource(
+        'src/a.test.ts',
+        `${CHILD_PROCESS}const options = { detached: false, stdio: 'ignore' };\nspawn('git', ['init'], options);\n`
+      )
+    ).toEqual([]);
+  });
+
+  test('holds a test spawn to windowsHide when its options cannot be read', () => {
+    expect(
+      checkSource(
+        'src/a.test.ts',
+        `${CHILD_PROCESS}function run(options: object) {\n  spawn('git', ['init'], options);\n}\n`
+      )
+    ).toHaveLength(1);
   });
 
   test('keeps a template with a nested template or object literal opaque', () => {

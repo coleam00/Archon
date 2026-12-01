@@ -64,6 +64,7 @@ if (role === 'native') {
     create: () =>
       createProvider(
         (_command, _args, options) =>
+          // windows-hide-exempt: the provider's own spawn sets windowsHide.
           spawn(
             process.execPath,
             [import.meta.filename, 'native', mode, directory, String(++count)],

@@ -149,6 +149,7 @@ describe('AppServerConnection', () => {
         [],
         process.env as Record<string, string>,
         (_command, _args, options) => {
+          // windows-hide-exempt: the provider's own spawn sets windowsHide.
           root = spawn(process.execPath, ['-e', script], options);
           return root;
         }
