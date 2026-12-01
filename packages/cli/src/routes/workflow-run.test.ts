@@ -491,14 +491,18 @@ test('without a workflow name, --supersedes starts the run from its record', asy
     supersedesRunId: failedRun({}).id,
     adoptRunId: undefined,
     fromBranch: undefined,
-    inputs: ["note=it's $x"],
+    recordedInputs: { note: "it's $x" },
   });
 });
 
 test('without a workflow name, --supersedes passes a recorded number or boolean as its text', async () => {
   const result = await restart(runInputsMetadata({ count: 12, enabled: true, note: 'x' }));
   expect(result.exitCode, result.output).toBe(0);
-  expect(result.run.mock.calls[0]?.[4]?.inputs).toEqual(['count=12', 'enabled=true', 'note=x']);
+  expect(result.run.mock.calls[0]?.[4]?.recordedInputs).toEqual({
+    count: '12',
+    enabled: 'true',
+    note: 'x',
+  });
 });
 
 test('without a workflow name, a continue hand-off restarts as adoption of the hand-off run on the same item', async () => {
