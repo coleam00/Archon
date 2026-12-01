@@ -568,14 +568,13 @@ test('a watch runs run-file retention at its start and again after each interval
     });
     const savedInterval = process.env.CLEANUP_INTERVAL_HOURS;
     process.env.CLEANUP_INTERVAL_HOURS = '2';
-    // Stops the watch on its own if the second pass never comes, so the test fails fast.
-    const guard = originalTimeout(() => process.emit('SIGTERM'), 5_000);
+    // Stops the watch on its own well before the test deadline if the second pass never
+    // comes, so a missing pass fails on the count below rather than on a timeout.
+    const guard = originalTimeout(() => process.emit('SIGTERM'), 1_500);
+    let watching: Promise<number> | undefined;
     try {
       await withHome(home, undefined, async () => {
-        const watching = workflowContinuationCommand(host, 'wake', [], {
-          json: true,
-          watch: true,
-        });
+        watching = workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
         // A loop that never waits ends the watch (its second pass stops it) before any hold.
         const release = await Promise.race([held.promise, watching.then(() => undefined)]);
         expect(release).toBeDefined();
@@ -586,6 +585,9 @@ test('a watch runs run-file retention at its start and again after each interval
         expect(await watching).toBe(1);
       });
     } finally {
+      // Whatever failed above, the watcher is stopped and has shut down before the next test.
+      process.emit('SIGTERM');
+      await watching;
       clearTimeout(guard);
       timer.mockRestore();
       if (savedInterval === undefined) delete process.env.CLEANUP_INTERVAL_HOURS;

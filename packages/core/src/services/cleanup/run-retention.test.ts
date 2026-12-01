@@ -136,13 +136,22 @@ test('a run with a directory linked outside the workspace is kept whole and neve
   }
 });
 
-test('a run whose files another Archon home recorded is kept and never claimed', async () => {
-  const foreign = '/another/machine/.archon/workspaces/owner/repo';
-  const { store, claims } = storeOf({ eligible: [run(1, foreign)], kept: [] });
-  const report = await runRetentionPass(store, { days: 14, apply: true });
-  expect(claims).toEqual([]);
-  expect(report.projects).toEqual([]);
-  expect(report.kept).toEqual([{ runId: id(1), reason: 'other_home', detail: foreign }]);
+test('a run none of whose files is on this disk is reported by id and reason, and never claimed', async () => {
+  // Another machine sharing the database ran it, under the same home path as this one.
+  const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
+  const info = spyOn(getLog(), 'info');
+  try {
+    const report = await runRetentionPass(store, { days: 14, apply: true });
+    expect(claims).toEqual([]);
+    expect(report.projects).toEqual([]);
+    expect(report.unlocated).toEqual([{ runId: id(1), reason: 'not_on_this_disk' }]);
+    expect(info).toHaveBeenCalledWith(
+      { runId: id(1), reason: 'not_on_this_disk' },
+      'run_files.retention_unlocated'
+    );
+  } finally {
+    info.mockRestore();
+  }
 });
 
 test('a run whose removal fails part way is reported, not counted as freed, and the pass goes on', async () => {

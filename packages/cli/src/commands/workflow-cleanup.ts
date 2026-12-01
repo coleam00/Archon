@@ -17,6 +17,7 @@ import { loadRetentionDays } from '@archon/core/config/retention-config';
 import {
   runRetentionPass,
   type RetentionKeptReason,
+  type RetentionUnlocatedReason,
 } from '@archon/core/services/cleanup/run-retention';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { getFileStoreRoot } from '../utils/workflow-host';
@@ -190,7 +191,12 @@ const KEPT_REASONS: Record<RetentionKeptReason, string> = {
   live_sub_run: 'a sub-run of it has not ended',
   live_continuation: 'a run that continues from it has not ended',
   outside_workspace: 'a run directory links outside the project workspace',
-  other_home: 'its files were recorded under another Archon home, whose own pass removes them',
+};
+
+const UNLOCATED_REASONS: Record<RetentionUnlocatedReason, string> = {
+  no_storage_root: 'no storage location can be built for it',
+  not_on_this_disk:
+    'none of its files is on this disk; the install that ran it (another machine sharing this database) removes them',
 };
 
 /**
@@ -226,10 +232,8 @@ export async function workflowRetentionCommand(
   );
   for (const { runId, reason, detail } of report.kept)
     console.log(`Kept ${runId}: ${KEPT_REASONS[reason]}${detail ? ` (${detail})` : ''}.`);
-  if (report.unlocated.length > 0)
-    console.log(
-      `${String(report.unlocated.length)} run(s) had no storage location to remove files from: ${report.unlocated.join(', ')}`
-    );
+  for (const { runId, reason } of report.unlocated)
+    console.log(`Left ${runId}: ${UNLOCATED_REASONS[reason]}.`);
   if (report.failed.length > 0) {
     console.error(`Could not check or remove ${String(report.failed.length)} path(s):`);
     for (const { path, error } of report.failed) console.error(`  ${path}: ${error}`);

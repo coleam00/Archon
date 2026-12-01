@@ -12,18 +12,22 @@ import type {
   IWorkflowStore,
   RunFilesKeptReason,
 } from '@archon/workflows/store';
-import { isInsideArchonHome } from '@archon/paths/archon-paths';
+import { lstat } from 'node:fs/promises';
 import { loadRetentionDays } from '../../config/retention-config';
 import { getLog } from './log';
 import { locateRunFiles, removeRunFiles, runPathsOutsideWorkspace } from './run-files';
 import type { RemovePath } from './run-files';
 
+/** Why a pass left a run's files: a store guard, or a run directory linked elsewhere. */
+export type RetentionKeptReason = RunFilesKeptReason | 'outside_workspace';
+
 /**
- * Why a pass left a run's files: a store guard, a run directory linked elsewhere, or files
- * recorded under another Archon home (a database several machines share), which that home's
- * own pass removes.
+ * Why a pass could not find an eligible run's files here: no storage root can be built for
+ * it (no trusted root, or an id that is not a run id), or none of its paths is on this
+ * disk. The second is how a run another install ran looks from here, when several machines
+ * share one database: only the install holding the files may retire the run.
  */
-export type RetentionKeptReason = RunFilesKeptReason | 'outside_workspace' | 'other_home';
+export type RetentionUnlocatedReason = 'no_storage_root' | 'not_on_this_disk';
 
 export interface RetentionReport {
   days: number;
@@ -42,8 +46,8 @@ export interface RetentionReport {
    * could not be built.
    */
   failed: { runId: string; path: string; error: string }[];
-  /** Runs whose files cannot be located: no trusted root, or an id that is not a run id. */
-  unlocated: string[];
+  /** Runs whose files this pass could not find, with why; none of them is marked retired. */
+  unlocated: { runId: string; reason: RetentionUnlocatedReason }[];
 }
 
 type RetentionStore = Pick<
@@ -53,24 +57,31 @@ type RetentionStore = Pick<
 
 const measureOnly: RemovePath = async () => undefined;
 
+/** Whether `path` exists, without following a symlink. */
+async function present(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 /**
- * Where an eligible run's files are, when all of them can be removed by this home. A run
- * whose project lookup or containment check fails, or that cannot be located, goes in the
- * report and is not claimed: the next pass tries it again. A run whose files another home
- * recorded, or with a run directory linked outside the workspace, keeps all its files and
- * stays resumable, rather than being marked retired here with its files left there.
+ * Where an eligible run's files are, when this install holds them and all of them can be
+ * removed. A run is claimed only when at least one of its paths is on this disk: a matching
+ * path is not proof by itself, since machines sharing one database may share a home path
+ * too, and a run claimed here would never be swept by the install that holds its files. A
+ * run whose project lookup or containment check fails goes in the report and is not
+ * claimed, so the next pass tries it again. A run with a run directory linked outside the
+ * workspace keeps all its files and stays resumable, rather than losing some of them.
  */
 async function removableRoot(
   run: DeletedWorkflowRun,
   store: RetentionStore,
   report: RetentionReport
 ): Promise<string | undefined> {
-  // The path readers re-derive a foreign root under this home for display; retention must
-  // not, or it would retire a run whose files it never touches.
-  if (run.output_root !== null && !isInsideArchonHome(run.output_root)) {
-    report.kept.push({ runId: run.id, reason: 'other_home', detail: run.output_root });
-    return undefined;
-  }
   let location;
   try {
     location = await locateRunFiles(run, store);
@@ -83,27 +94,35 @@ async function removableRoot(
     return undefined;
   }
   if (location.kind === 'unlocated') {
-    report.unlocated.push(run.id);
+    report.unlocated.push({ runId: run.id, reason: 'no_storage_root' });
     return undefined;
   }
   const outside: { path: string; linksTo: string }[] = [];
   let checked = true;
+  let found = false;
   for (const path of location.paths) {
     try {
       outside.push(...(await runPathsOutsideWorkspace([path])));
+      if (await present(path)) found = true;
     } catch (error) {
       report.failed.push({ runId: run.id, path, error: describeError(error) });
       checked = false;
     }
   }
   if (!checked) return undefined;
-  if (outside.length === 0) return location.root;
-  report.kept.push({
-    runId: run.id,
-    reason: 'outside_workspace',
-    detail: outside.map(({ path, linksTo }) => `${path} is ${linksTo}`).join('; '),
-  });
-  return undefined;
+  if (outside.length > 0) {
+    report.kept.push({
+      runId: run.id,
+      reason: 'outside_workspace',
+      detail: outside.map(({ path, linksTo }) => `${path} is ${linksTo}`).join('; '),
+    });
+    return undefined;
+  }
+  if (!found) {
+    report.unlocated.push({ runId: run.id, reason: 'not_on_this_disk' });
+    return undefined;
+  }
+  return location.root;
 }
 
 function describeError(error: unknown): string {
@@ -116,6 +135,8 @@ function logReport(report: RetentionReport): void {
     log.info({ runId, reason, detail }, 'run_files.retention_kept');
   for (const { runId, path, error } of report.failed)
     log.error({ runId, path, error }, 'run_files.retention_removal_failed');
+  for (const { runId, reason } of report.unlocated)
+    log.info({ runId, reason }, 'run_files.retention_unlocated');
   log.info(
     {
       days: report.days,
@@ -166,7 +187,9 @@ export async function runRetentionPass(
   for (const { run, root } of removable) {
     const files = await removeRunFiles([run], store, apply ? remove : measureOnly);
     report.failed.push(...files.failed.map(failure => ({ runId: run.id, ...failure })));
-    report.unlocated.push(...files.unlocated);
+    report.unlocated.push(
+      ...files.unlocated.map(runId => ({ runId, reason: 'no_storage_root' as const }))
+    );
     const project = projects.get(root) ?? { runs: 0, bytes: 0 };
     project.bytes += files.removedBytes;
     // A run counts only when every one of its paths went (or would go).
