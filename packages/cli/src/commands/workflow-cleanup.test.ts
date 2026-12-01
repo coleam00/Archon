@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { lutimes, mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -172,17 +172,16 @@ test('reports deleted rows when pruning state revisions fails', async () => {
   );
 });
 
-test('--orphans --yes counts the shared workflow source entries it removes', async () => {
-  const { entry, link } = await writeSharedSource(id(1));
-  const old = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  await lutimes(link, old, old);
+test('--orphans --yes reclaims and counts a source entry an interrupted cleanup withdrew', async () => {
+  // The only candidate: payload a stopped sweep moved out of the store but did not remove.
+  const leftover = join(getWorkflowSourceStoreDirForRoot(root), '.removing-interrupted');
+  await mkdir(leftover, { recursive: true });
+  await writeFile(join(leftover, 'workflow.yaml'), 'y');
   const host = { deps: { store: { getWorkflowRun: async () => null } } };
 
   expect(await workflowOrphanCleanupCommand(host, { yes: true, storeKind: 'sqlite' })).toBe(0);
-  expect(existsSync(entry)).toBe(false);
-  expect(out).toContainEqual(
-    expect.stringMatching(/^Removed .* and 1 shared workflow source entry\.$/)
-  );
+  expect(existsSync(leftover)).toBe(false);
+  expect(out.join('\n')).toMatch(/\b1 shared workflow source entry\b/);
 });
 
 test('--orphans lists without removing, and --yes removes only what it listed', async () => {

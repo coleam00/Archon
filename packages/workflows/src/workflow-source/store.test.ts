@@ -20,11 +20,12 @@ import { join } from 'path';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
-import { WorkflowSourceIntegrityError } from './integrity';
+import { WorkflowSourceIntegrityError, WorkflowSourceUnavailableError } from './integrity';
 import { loadWorkflowSource } from './load';
 import { digestEntries, foldDigest, writeManifest, type WorkflowSourceManifest } from './manifest';
+import { readManifest as readManifestBeforeStore } from './__fixtures__/manifest-before-store';
 import {
-  linkRecordedEntry,
+  assertRecordedEntry,
   publishCapture,
   unreferencedEntries,
   withdrawUnreferencedEntries,
@@ -57,6 +58,8 @@ interface Staged {
   modes?: Record<string, number>;
   /** Directories to create empty. */
   emptyDirs?: string[];
+  /** Permission bits by directory, set after the files are written. */
+  dirModes?: Record<string, number>;
 }
 
 const PACK = { 'project/.archon/workflows/flow.yaml': 'name: flow\n' };
@@ -76,6 +79,8 @@ async function stage(
   for (const [rel, mode] of Object.entries(shape.modes ?? {}))
     await chmod(join(staging, rel), mode);
   for (const rel of shape.emptyDirs ?? []) await mkdir(join(staging, rel), { recursive: true });
+  for (const [rel, mode] of Object.entries(shape.dirModes ?? {}))
+    await chmod(join(staging, rel), mode);
   const manifest = {
     version: 1,
     engine_version: BUNDLED_VERSION,
@@ -144,6 +149,7 @@ describe('publishCapture', () => {
     ['different settings', { config: { ...CONFIG, env_var_names: ['TOKEN'] } }],
     ['other permission bits', { modes: { 'project/.archon/workflows/flow.yaml': 0o645 } }],
     ['an empty directory', { emptyDirs: ['project/.archon/scripts'] }],
+    ['a directory with other search permissions', { dirModes: { 'project/.archon': 0o711 } }],
   ])('the same bytes with %s are a separate entry', async (_name, shape) => {
     const at = await projectSource();
     const plain = await publish(at, 'run-a');
@@ -215,53 +221,50 @@ describe('publishCapture', () => {
     await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
   });
 
-  test('writes a manifest an older Archon reads', async () => {
-    // The manifest contract of the build before the shared store: versions 1 and 2, with
-    // these keys. An older binary resumes a shared capture by reading it through the link.
-    const olderKeys = new Set([
-      'version',
-      'engine_version',
-      'origin',
-      'captured_at',
-      'digest',
-      'file_count',
-      'byte_count',
-      'scopes',
-      'source_config',
-      'workflow_name',
-      'unavailable_installed_workflows',
-      'installed_plugins',
-    ]);
+  test('an older Archon reads a published capture through the run link', async () => {
     const at = await projectSource();
     const { runRoot, manifest } = await publish(at, 'run-a');
-    const written = JSON.parse(await readFile(join(runRoot, 'manifest.json'), 'utf-8')) as Record<
-      string,
-      unknown
-    >;
-    expect([1, 2]).toContain(written.version as number);
-    expect(Object.keys(written).filter(key => !olderKeys.has(key))).toEqual([]);
-    await loadWorkflowSource(runRoot, manifest.digest, CONFIG);
+    expect((await readManifestBeforeStore(runRoot)).digest).toBe(manifest.digest);
   });
 });
 
-describe('linkRecordedEntry', () => {
+describe('assertRecordedEntry', () => {
+  test('accepts the run link to the entry its key names', async () => {
+    const at = await projectSource();
+    const run = await publish(at, 'run-a');
+    await assertRecordedEntry(run.runRoot, run.key);
+  });
+
   test('refuses a run path that links to another entry', async () => {
     const at = await projectSource();
     const first = await publish(at, 'run-a');
     const other = await publish(at, 'run-b', { files: { 'project/other.md': 'y' } });
-    await expect(linkRecordedEntry(other.runRoot, first.key)).rejects.toBeInstanceOf(
+    await expect(assertRecordedEntry(other.runRoot, first.key)).rejects.toBeInstanceOf(
       WorkflowSourceIntegrityError
     );
   });
 
-  test('restores a lost link from the recorded key', async () => {
+  test('does not recreate a lost link', async () => {
     const at = await projectSource();
-    const kept = await publish(at, 'run-a');
-    const run = await publish(at, 'run-b');
+    const run = await publish(at, 'run-a');
     await rm(run.runRoot, { recursive: true, force: true });
-    await linkRecordedEntry(run.runRoot, run.key);
-    await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
-    expect(kept.key).toBe(run.key);
+    await expect(assertRecordedEntry(run.runRoot, run.key)).rejects.toBeInstanceOf(
+      WorkflowSourceUnavailableError
+    );
+    expect(await readdir(at.runsDir)).toEqual([]);
+  });
+
+  test('never reads a same-named copy outside the store', async () => {
+    const at = await projectSource();
+    const run = await publish(at, 'run-a');
+    const backup = join(at.root, 'backup', run.key);
+    await mkdir(join(at.root, 'backup'), { recursive: true });
+    await fsp.rename(join(at.storeDir, run.key), backup);
+    await rm(run.runRoot, { recursive: true, force: true });
+    await symlink(backup, run.runRoot, process.platform === 'win32' ? 'junction' : 'dir');
+    await expect(assertRecordedEntry(run.runRoot, run.key)).rejects.toBeInstanceOf(
+      WorkflowSourceUnavailableError
+    );
   });
 });
 

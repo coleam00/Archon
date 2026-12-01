@@ -20,7 +20,7 @@ import {
 import { PROJECT_SCOPE_DIR, type InstalledPacksRoot, type WorkflowSourceRoots } from './roots';
 import { isDirectory } from './tree';
 import { getLog } from './log';
-import { linkRecordedEntry } from './store';
+import { assertRecordedEntry } from './store';
 
 /**
  * Load a capture and prove its bytes are the ones that were frozen.
@@ -171,10 +171,10 @@ export async function resolveRunSourceCapture(
     );
   }
   if (state.kind === 'absent') return undefined;
-  // A keyed capture is read from its store entry, served at the run's own path (the path a
-  // container binds). A missing link is restored from the recorded key.
+  // A keyed capture is read from the store entry its key names, through the run's own path
+  // (the path a container binds), which must be the run's link to that entry.
   if (state.record.store_key !== undefined)
-    await linkRecordedEntry(state.record.root, state.record.store_key);
+    await assertRecordedEntry(state.record.root, state.record.store_key);
   const capture = await loadWorkflowSource(
     state.record.root,
     state.record.digest,

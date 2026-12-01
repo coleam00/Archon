@@ -59,57 +59,47 @@ export async function publishCapture(opts: {
 }
 
 /**
- * Serve a keyed capture at the run's own source path: the store entry its record names, at
- * the path its record names (which a container binds). A link that names another entry, or a
- * directory where the link belongs, is refused like any other replaced capture. A missing
- * link is the run's reference lost, not its capture: it is restored from the recorded key
- * while the entry still exists, under the store's lock so cleanup cannot remove the entry in
- * between.
+ * Fail unless the run's source path is its link to the store entry its record names. The
+ * entry is resolved from the recorded key first: when `store/<key>` is missing, the run's
+ * source is unavailable, whatever its link points at, so a same-named copy elsewhere never
+ * stands in for it. A missing link is the run's reference gone; it is not recreated. A link
+ * that resolves anywhere but the entry is refused like any other replaced capture.
  */
-export async function linkRecordedEntry(root: string, key: string): Promise<void> {
-  const storeDir = getWorkflowSourceStoreDirForRunDir(root);
-  const entry = join(storeDir, key);
-  let link;
+export async function assertRecordedEntry(root: string, key: string): Promise<void> {
+  const entry = join(getWorkflowSourceStoreDirForRunDir(root), key);
+  let stored: string;
+  let linked: string;
   try {
-    link = await lstat(root);
+    stored = await realpath(entry);
   } catch (error) {
-    if (!(isSystemError(error) && error.code === 'ENOENT')) throw sourceReadError(root, error);
-    await mkdir(dirname(root), { recursive: true });
-    try {
-      await withFileStoreLock(storeDir, async () => {
-        await stat(entry);
-        // Another reader may have restored it while this one waited for the lock.
-        if (!(await exists(root))) await linkEntry(root, entry);
-      });
-    } catch (linkError) {
-      throw sourceReadError(entry, linkError);
-    }
-    return;
+    throw sourceReadError(entry, error);
   }
-  let target: string;
   try {
-    target = await realpath(root);
+    if (!(await lstat(root)).isSymbolicLink()) linked = root;
+    else linked = await realpath(root);
   } catch (error) {
     throw sourceReadError(root, error);
   }
-  if (!link.isSymbolicLink() || basename(target) !== key) {
+  if (linked !== stored) {
     throw new WorkflowSourceIntegrityError(
       `Workflow source at ${root} is not the stored capture this run recorded ` +
-        `(run expects entry ${key.slice(0, 12)}…, found ${basename(target)}).`,
+        `(run expects ${entry}, found ${linked}).`,
       root
     );
   }
 }
 
 /**
- * Link `runRoot` to `entry`. The target is relative to where both really are on disk, so a
- * moved Archon home keeps its links, and a relocated runs directory (itself a link) still
- * reaches the store. Windows makes a junction's target absolute itself; a junction needs no
- * symlink privilege.
+ * Link `runRoot` to `entry`. A POSIX symlink's target is relative to where both really are
+ * on disk, so a moved Archon home keeps its links and a relocated runs directory (itself a
+ * link) still reaches the store. A Windows junction gets the entry's absolute physical path:
+ * Bun anchors a relative junction target to the lexical parent of the link, which a
+ * relocated runs directory would send elsewhere. A junction needs no symlink privilege.
  */
 async function linkEntry(runRoot: string, entry: string): Promise<void> {
-  const target = relative(await realpath(dirname(runRoot)), await realpath(entry));
-  await symlink(target, runRoot, process.platform === 'win32' ? 'junction' : 'dir');
+  const physical = await realpath(entry);
+  if (process.platform === 'win32') await symlink(physical, runRoot, 'junction');
+  else await symlink(relative(await realpath(dirname(runRoot)), physical), runRoot, 'dir');
 }
 
 /**

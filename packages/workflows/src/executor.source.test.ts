@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -267,10 +267,9 @@ describe('a resumed run reads the capture it recorded', () => {
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
   });
 
-  it('fails closed when only its recorded entry key is wrong', async () => {
-    const { run, store } = await sourceRun(true, true);
-    const record = run.metadata[WORKFLOW_SOURCE_METADATA_KEY] as Record<string, unknown>;
-    run.metadata[WORKFLOW_SOURCE_METADATA_KEY] = { ...record, store_key: 'f'.repeat(64) };
+  it('fails closed when only the permissions in its stored capture changed', async () => {
+    const { run, store, storeDir, storeKey } = await sourceRun(true, true);
+    await chmod(join(storeDir, storeKey ?? '', 'source.txt'), 0o755);
     expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
       success: false,
     });
@@ -280,12 +279,30 @@ describe('a resumed run reads the capture it recorded', () => {
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
-  it('resumes after losing the link to its stored capture', async () => {
-    const { root, run, store } = await sourceRun(true, true);
-    await rm(root, { recursive: true, force: true });
-    await startWorkflow({ store, options: resumeOf(run) });
-    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
-  });
+  // A missing entry or link is unreadable source, released for a host that can read it, as
+  // an unreadable capture always was; the link is never recreated and no copy stands in.
+  it.each(['a lost link', 'a same-named copy outside the store', 'a wrong recorded key'])(
+    'does not run when its stored entry is reached only through %s',
+    async variant => {
+      const { root, run, store, storeDir, storeKey } = await sourceRun(true, true);
+      if (variant === 'a wrong recorded key') {
+        const record = run.metadata[WORKFLOW_SOURCE_METADATA_KEY] as Record<string, unknown>;
+        run.metadata[WORKFLOW_SOURCE_METADATA_KEY] = { ...record, store_key: 'f'.repeat(64) };
+      } else if (variant === 'a lost link') {
+        await rm(root, { recursive: true, force: true });
+      } else {
+        const backup = join(storeDir, '..', 'backup', storeKey ?? '');
+        await mkdir(join(backup, '..'), { recursive: true });
+        await rename(join(storeDir, storeKey ?? ''), backup);
+        await rm(root, { recursive: true, force: true });
+        await symlink(backup, root, process.platform === 'win32' ? 'junction' : 'dir');
+      }
+      store.releaseRunForUnreadableSource = mock(async () => ({ released: true }));
+      await startWorkflow({ store, options: resumeOf(run) });
+      expect(store.releaseRunForUnreadableSource).toHaveBeenCalledTimes(1);
+      expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+    }
+  );
 
   it('fails closed when the shared store entry it links to was altered', async () => {
     const { run, store, storeDir, storeKey } = await sourceRun(true, true);
