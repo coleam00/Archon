@@ -120,32 +120,21 @@ export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<Workfl
   return { ...ctx, commands, host };
 }
 
-/** `workflow list`: reads definitions only, so it loads no workflow host and no run store. */
-export async function runWorkflowList({
-  positionals,
-  values,
-  json,
-  effectiveCwd,
-}: CliRouteContext): Promise<number> {
+export async function runWorkflowList(ctx: CliRouteContext): Promise<number> {
+  const { positionals, values, json, effectiveCwd } = ctx;
   if (positionals[3] !== undefined) {
     return await fail(json, 'Usage: archon workflow list [name] [--full] [--json]');
   }
-  const { workflowListCommand, WorkflowListLookupError } = await loadRoute(
-    () => import('../commands/workflow-list')
-  );
+  const list = await loadRoute(() => import('../commands/workflow-list'));
   try {
-    await workflowListCommand(effectiveCwd, {
+    await list.workflowListCommand(effectiveCwd, {
       json,
       name: positionals[2],
       full: values.full as boolean | undefined,
     });
   } catch (error) {
-    if (json && error instanceof WorkflowListLookupError) {
-      await writeJsonLine({
-        ok: false,
-        error: error.message,
-        errors: error.loadErrors,
-      });
+    if (json && error instanceof list.WorkflowListLookupError) {
+      await writeJsonLine({ ok: false, error: error.message, errors: error.loadErrors });
       return 1;
     }
     throw error;
