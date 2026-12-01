@@ -40,11 +40,7 @@ import {
   resolveContinuationWorkflow,
   withCapturedSource,
 } from '@archon/workflows/run-source';
-import {
-  preparedSourceConfigRoot,
-  runProjectConfigRoot,
-  type WorkflowSourceRoots,
-} from '@archon/workflows/workflow-source';
+import { preparedSourceConfigRoot, runProjectConfigRoot } from '@archon/workflows/workflow-source';
 import { canonicalValueText, type JsonValue } from '@archon/workflows/output-ref';
 import {
   readWorkflowRunConfigMetadata,
@@ -69,6 +65,7 @@ import {
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
+import type { WorkflowSourceRoots } from '@archon/workflows/workflow-source';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import {
   itemRunConfig,
