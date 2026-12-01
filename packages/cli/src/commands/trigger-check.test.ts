@@ -38,6 +38,7 @@ import {
 } from '../triggers/native-schedule';
 import { triggerCommand } from './trigger';
 import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
+import * as sourceConfigFile from '@archon/core/workflows/source-config-file';
 import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
 
 const tempRoots = trackTempRoots();
@@ -511,7 +512,7 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
   expect(await Bun.file(path).exists()).toBe(false);
 });
 
-test('warns of a settled-check wake on a source that does not observe, and only there', async () => {
+test('warns of a settled-check wake on a source that does not observe, and only there, from one read of the sources file', async () => {
   const { root, check } = await fixture();
   const sources = join(root, 'sources.json');
   const observing = join(root, 'observing.mjs');
@@ -543,16 +544,49 @@ test('warns of a settled-check wake on a source that does not observe, and only 
       ],
     })
   );
+  // The watcher's last pass names another file; ARCHON_WEBHOOK_SOURCES comes first.
+  const recorded = join(root, 'recorded-sources.json');
+  await writeFile(
+    recorded,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          sourceInstanceId: 'recorded',
+          module: join(root, 'not-loaded.mjs'),
+          config: { bindings: [wake('settled', 'checks.settled')] },
+        },
+      ],
+    })
+  );
+  const lastPass = wakeLastPassPath();
+  await mkdir(dirname(lastPass), { recursive: true });
+  await writeWakeLastPass(lastPass, {
+    at: '2026-11-23T21:30:00.000Z',
+    pid: 1,
+    ok: true,
+    parts: {},
+    sources: recorded,
+  });
   process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  // Both reports come from one read, so an edit to the file during a check cannot split them.
+  const reads = spyOn(sourceConfigFile, 'readSourceConfig');
   try {
-    const checked = (await check()) as unknown as { unobservedWakes?: unknown; error: unknown };
+    const checked = (await check()) as unknown as {
+      unobservedWakes?: unknown;
+      observing?: { sources: { source: string }[] };
+      error: unknown;
+    };
     // Only the settled wake on the source that does not observe; a report, so the check
     // still passes.
     expect(checked.unobservedWakes).toEqual([
       { source: 'github', bindingId: 'settled', reason: expect.stringContaining('observe') },
     ]);
+    expect(checked.observing?.sources.map(source => source.source)).toEqual(['polling']);
     expect(checked.error).toBeUndefined();
+    expect(reads.mock.calls).toEqual([[sources]]);
   } finally {
+    reads.mockRestore();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
   }
 });

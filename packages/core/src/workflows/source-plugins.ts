@@ -149,23 +149,32 @@ async function loadSourcePlugin(
   return plugin;
 }
 
+/** `loadWebhookSourceEntries` for the sources file at `configPath`. */
+export async function loadWebhookSourcePlugins(
+  configPath: string,
+  dependencies: WebhookSourceHostDependencies,
+  options: { observingOnly?: boolean; bundled?: BundledSourcePlugins } = {}
+): Promise<WebhookSourcePluginHost> {
+  const { sources } = await readSourceConfig(configPath);
+  return loadWebhookSourceEntries(sources, dependencies, options);
+}
+
 /**
  * The configured sources' plugins. `observingOnly` loads just the sources that declare
  * `observe`, for a host that receives no webhooks: a source it would never call cannot
  * stop it, such as one whose webhook secret is only in the server's environment. `bundled`
  * is what an `archon:` module resolves to; without it, an entry that names one fails to load.
  */
-export async function loadWebhookSourcePlugins(
-  configPath: string,
+export async function loadWebhookSourceEntries(
+  sources: readonly SourceEntry[],
   dependencies: WebhookSourceHostDependencies,
   options: { observingOnly?: boolean; bundled?: BundledSourcePlugins } = {}
 ): Promise<WebhookSourcePluginHost> {
-  const parsed = await readSourceConfig(configPath);
   const plugins = new Map<string, WebhookSourcePlugin>();
   const observing: ObservingSource[] = [];
   const loaded = options.observingOnly
-    ? parsed.sources.filter(source => source.observe !== undefined)
-    : parsed.sources;
+    ? sources.filter(source => source.observe !== undefined)
+    : sources;
 
   for (const source of loaded) {
     if (plugins.has(source.sourceInstanceId))
