@@ -1590,6 +1590,8 @@ Properties worth knowing:
 
 Successful bash stdout is retained by default on the completed run as a bounded audit preview in `node_completed.data.node_output`. Output over 32 KiB (32,768 UTF-8 bytes) ends with a truncation marker, and the event also includes `node_output_truncated: true` plus `node_output_original_bytes`. Because stdout is persisted, never print secrets or credentials from bash nodes. This preview is separate from `output_type`: declaring `output_type` opts into a best-effort file sidecar that may contain the full output and is not required for ordinary bash audit retention.
 
+Each of a bash or script node's stdout and stderr is limited to 64 MiB (67,108,864 bytes), in a container as on the host. Output past it ends the process and fails the node with a message naming the limit, not a slice of the output; output cut short at the limit is never passed on as the node's output.
+
 ### Reading what other nodes did: `$NODE_OUTCOMES_FILE`
 
 A node joined past a failure with `trigger_rule: all_done` can run, but a binding to the
