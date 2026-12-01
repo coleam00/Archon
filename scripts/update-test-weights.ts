@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { GROUP_TIMING_LINE } from './package-test-groups';
 
 /**
  * Rewrites `scripts/test-weights.json` from the Windows test jobs (`test-windows`) of one CI
@@ -8,7 +9,7 @@ import { join } from 'node:path';
  *
  *   bun scripts/update-test-weights.ts <run-id>
  *
- * `package-tests.ts` ends every group with a `◀ <package> <first selector> <seconds>s` line, and
+ * `package-tests.ts` ends every group with a `◀ <package> <first selector> <seconds>s ...` line, and
  * `partitionTestGroups` splits a shard into parts by these times. Windows is the slower leg, so
  * its times decide the split for both. The weights only balance the parts; a stale or missing
  * weight never drops a group, so refresh them when a part runs visibly longer than its sibling.
@@ -16,7 +17,6 @@ import { join } from 'node:path';
 
 const REPO = 'coleam00/Archon';
 const WEIGHTS_PATH = join(import.meta.dir, 'test-weights.json');
-const TIMING_LINE = /◀ (@[\w-]+\/[\w-]+) (\S+) (\d+(?:\.\d+)?)s\s*$/;
 
 function gh(path: string): string {
   const result = Bun.spawnSync(['gh', 'api', path], { stdout: 'pipe', stderr: 'pipe' });
@@ -43,7 +43,7 @@ for (const job of windowsTestJobs) {
   if (job.conclusion !== 'success')
     throw new Error(`${job.name} finished ${String(job.conclusion)}`);
   for (const line of gh(`repos/${REPO}/actions/jobs/${String(job.id)}/logs`).split('\n')) {
-    const match = TIMING_LINE.exec(line);
+    const match = GROUP_TIMING_LINE.exec(line);
     if (match === null) continue;
     const [, packageName, selector, seconds] = match;
     weights[packageName] ??= {};
