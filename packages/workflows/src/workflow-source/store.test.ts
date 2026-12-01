@@ -20,7 +20,7 @@ import { join } from 'path';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
-import { WorkflowSourceIntegrityError, WorkflowSourceUnavailableError } from './integrity';
+import { WorkflowSourceIntegrityError } from './integrity';
 import { loadWorkflowSource } from './load';
 import { digestEntries, foldDigest, writeManifest, type WorkflowSourceManifest } from './manifest';
 import { readManifest as readManifestBeforeStore } from './__fixtures__/manifest-before-store';
@@ -249,7 +249,7 @@ describe('assertRecordedEntry', () => {
     const run = await publish(at, 'run-a');
     await rm(run.runRoot, { recursive: true, force: true });
     await expect(assertRecordedEntry(run.runRoot, run.key)).rejects.toBeInstanceOf(
-      WorkflowSourceUnavailableError
+      WorkflowSourceIntegrityError
     );
     expect(await readdir(at.runsDir)).toEqual([]);
   });
@@ -263,8 +263,25 @@ describe('assertRecordedEntry', () => {
     await rm(run.runRoot, { recursive: true, force: true });
     await symlink(backup, run.runRoot, process.platform === 'win32' ? 'junction' : 'dir');
     await expect(assertRecordedEntry(run.runRoot, run.key)).rejects.toBeInstanceOf(
-      WorkflowSourceUnavailableError
+      WorkflowSourceIntegrityError
     );
+  });
+
+  test('a link at the store key is not the entry, for resume or publication', async () => {
+    const at = await projectSource();
+    const run = await publish(at, 'run-a');
+    const backup = join(at.root, 'backup', run.key);
+    await mkdir(join(at.root, 'backup'), { recursive: true });
+    await fsp.rename(join(at.storeDir, run.key), backup);
+    await symlink(
+      backup,
+      join(at.storeDir, run.key),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    );
+    await expect(assertRecordedEntry(run.runRoot, run.key)).rejects.toBeInstanceOf(
+      WorkflowSourceIntegrityError
+    );
+    await expect(publish(at, 'run-b')).rejects.toBeInstanceOf(WorkflowSourceIntegrityError);
   });
 });
 
@@ -301,6 +318,27 @@ describe('withdrawUnreferencedEntries', () => {
       paused.mockRestore();
     }
     expect(await sweep).toEqual([]);
+    await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
+  });
+
+  test('removes nothing when the run links cannot be read', async () => {
+    // A relocated runs directory whose volume is offline: the link inventory is unknown, not
+    // empty, so no entry is called unused. Once the volume is back, the run still reads.
+    const at = await projectSource();
+    const volume = join(at.root, 'volume', 'runs');
+    await mkdir(volume, { recursive: true });
+    await mkdir(join(at.root, 'workflow-source'), { recursive: true });
+    const link = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(volume, at.runsDir, link);
+    const run = await publish(at, 'run-a');
+    await fsp.rename(join(at.root, 'volume'), join(at.root, 'offline'));
+
+    await expect(unreferencedEntries(at)).rejects.toThrow(at.runsDir);
+    await expect(withdrawUnreferencedEntries(at)).rejects.toThrow(at.runsDir);
+    expect(await entries(at)).toEqual([run.key]);
+
+    await fsp.rename(join(at.root, 'offline'), join(at.root, 'volume'));
+    await assertRecordedEntry(run.runRoot, run.key);
     await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
   });
 

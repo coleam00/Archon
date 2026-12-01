@@ -606,6 +606,8 @@ artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the 
 entry it points to. Once no run's link names an entry, the same removal deletes the entry
 and counts it in `files.removedSourceEntries`. Publishing a run's link and removing an
 entry take the store's lock, so a starting run never links an entry cleanup is removing.
+When a project's `workflow-source/runs/` exists but cannot be read (a relocated directory
+whose volume is offline), cleanup removes none of its entries and reports why.
 A path that cannot be removed is reported with its error,
 and the run's row stays deleted. Archon removes a path only where it sits on disk under
 `$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the path

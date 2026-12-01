@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { lstat, lutimes, mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  lutimes,
+  mkdir,
+  mkdtemp,
+  rename,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -312,4 +321,32 @@ test('the orphan sweep lists rowless source links and unused entries, and frees 
   expect(existsSync(keptEntry)).toBe(true);
   for (const link of [liveLink, startedLink])
     expect((await lstat(link)).isSymbolicLink()).toBe(true);
+});
+
+test('cleanup removes no shared entry while the run links cannot be read', async () => {
+  // The project's runs directory is relocated to a volume that is offline during cleanup.
+  const entry = await writeStoreEntry(projectRoot, KEY_A);
+  const runsDir = dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
+  const volume = join(process.env.ARCHON_HOME ?? '', 'volume');
+  await mkdir(join(volume, 'runs'), { recursive: true });
+  await symlink(join(volume, 'runs'), runsDir, process.platform === 'win32' ? 'junction' : 'dir');
+  const link = getRunWorkflowSourceDirForRoot(projectRoot, id(1));
+  await symlink(entry, link, process.platform === 'win32' ? 'junction' : 'dir');
+  await rename(volume, `${volume}-offline`);
+
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  await expect(findOrphanRunFiles(host.deps.store)).rejects.toThrow(runsDir);
+  const report = await removeRunFiles(
+    [{ id: id(2), output_root: projectRoot, codebase_id: null }],
+    noCodebase
+  );
+  expect(report.removedSourceEntries).toBe(0);
+  expect(report.failed).toContainEqual({
+    path: getWorkflowSourceStoreDirForRoot(projectRoot),
+    error: expect.stringContaining('not swept'),
+  });
+  expect(existsSync(entry)).toBe(true);
+
+  await rename(`${volume}-offline`, volume);
+  expect(existsSync(join(link, 'workflow.yaml'))).toBe(true);
 });

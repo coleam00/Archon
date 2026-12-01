@@ -9,7 +9,7 @@
  * cross-process lock, whose holder is a recorded process, not a timer.
  */
 import { randomUUID } from 'crypto';
-import { lstat, mkdir, readdir, readlink, realpath, rename, rm, stat, symlink } from 'fs/promises';
+import { lstat, mkdir, readdir, readlink, realpath, rename, rm, symlink } from 'fs/promises';
 import { basename, dirname, join, relative } from 'path';
 import { getWorkflowSourceStoreDirForRunDir } from '@archon/paths/archon-paths';
 import { withFileStoreLock } from '../file-store/lock';
@@ -48,7 +48,7 @@ export async function publishCapture(opts: {
   await rm(runRoot, { recursive: true, force: true });
   await mkdir(dirname(runRoot), { recursive: true });
   const stored = await withFileStoreLock(storeDir, async () => {
-    const moved = !(await exists(entry));
+    const moved = !(await isStoredEntry(entry));
     if (moved) await rename(staging, entry);
     else await loadWorkflowSource(entry, manifest.digest, manifest.source_config, key);
     await linkEntry(runRoot, entry);
@@ -59,26 +59,60 @@ export async function publishCapture(opts: {
 }
 
 /**
+ * Whether `store/<key>` holds a stored capture: a directory in the store itself, read without
+ * following a link. A link or junction placed at the key is not the entry, whatever it points
+ * at, so publication and resume both refuse it rather than adopt bytes outside the store.
+ */
+async function isStoredEntry(entry: string): Promise<boolean> {
+  let info;
+  try {
+    info = await lstat(entry);
+  } catch (error) {
+    if (isSystemError(error) && error.code === 'ENOENT') return false;
+    throw sourceReadError(entry, error);
+  }
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new WorkflowSourceIntegrityError(
+      `Workflow source store entry ${entry} is not a stored capture: it is a link or a file, ` +
+        'not a directory in the store.',
+      entry
+    );
+  }
+  return true;
+}
+
+/**
  * Fail unless the run's source path is its link to the store entry its record names. The
- * entry is resolved from the recorded key first: when `store/<key>` is missing, the run's
- * source is unavailable, whatever its link points at, so a same-named copy elsewhere never
- * stands in for it. A missing link is the run's reference gone; it is not recreated. A link
- * that resolves anywhere but the entry is refused like any other replaced capture.
+ * entry is resolved from the recorded key first, so a same-named copy elsewhere never stands
+ * in for it. A missing entry or a missing link fails the run: the link is the run's one
+ * reference to its entry and is never recreated. A link that resolves anywhere but the entry
+ * is refused like any other replaced capture.
  */
 export async function assertRecordedEntry(root: string, key: string): Promise<void> {
   const entry = join(getWorkflowSourceStoreDirForRunDir(root), key);
-  let stored: string;
+  if (!(await isStoredEntry(entry))) {
+    throw new WorkflowSourceIntegrityError(
+      `This run's stored workflow source ${entry} is missing.`,
+      entry
+    );
+  }
   let linked: string;
+  try {
+    linked = await realpath(root);
+  } catch (error) {
+    if (isSystemError(error) && error.code === 'ENOENT') {
+      throw new WorkflowSourceIntegrityError(
+        `This run's link to its stored workflow source, ${root}, is missing.`,
+        root
+      );
+    }
+    throw sourceReadError(root, error);
+  }
+  let stored: string;
   try {
     stored = await realpath(entry);
   } catch (error) {
     throw sourceReadError(entry, error);
-  }
-  try {
-    if (!(await lstat(root)).isSymbolicLink()) linked = root;
-    else linked = await realpath(root);
-  } catch (error) {
-    throw sourceReadError(root, error);
   }
   if (linked !== stored) {
     throw new WorkflowSourceIntegrityError(
@@ -160,8 +194,13 @@ async function referencedKeys(
   try {
     entries = await readdir(runsDir, { withFileTypes: true });
   } catch (error) {
-    if (isSystemError(error) && error.code === 'ENOENT') return referenced;
-    throw error;
+    // Absent is an empty inventory. Present but unreadable (a relocated runs directory whose
+    // volume is offline) is not: its links are unknown, so no entry may be called unused.
+    if (isSystemError(error) && error.code === 'ENOENT' && !(await present(runsDir)))
+      return referenced;
+    throw new Error(`Cannot read the run links in ${runsDir}: ${(error as Error).message}`, {
+      cause: error,
+    });
   }
   for (const entry of entries) {
     const link = join(runsDir, entry.name);
@@ -180,9 +219,10 @@ async function names(dir: string): Promise<string[]> {
   }
 }
 
-async function exists(path: string): Promise<boolean> {
+/** Whether anything, a dangling link included, is at `path`. */
+async function present(path: string): Promise<boolean> {
   try {
-    await stat(path);
+    await lstat(path);
     return true;
   } catch (error) {
     if (isSystemError(error) && error.code === 'ENOENT') return false;
