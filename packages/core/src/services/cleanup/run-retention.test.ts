@@ -374,3 +374,28 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     }
   }
 );
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a source link the dry run cannot remove still holds its store entry, as it does in the pass',
+  async () => {
+    const store = getWorkflowSourceStoreDirForRoot(projectRoot);
+    const entry = join(store, 'a'.repeat(64));
+    await mkdir(entry, { recursive: true });
+    await writeFile(join(entry, 'workflow.yaml'), 'x'.repeat(65_536));
+    const runsDir = dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
+    await mkdir(runsDir, { recursive: true });
+    await symlink(relative(runsDir, entry), getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
+    // The run's only link sits in a directory nothing can be unlinked from.
+    await chmod(runsDir, 0o555);
+    try {
+      const { store: runs } = storeOf({ eligible: [run(1)], kept: [] });
+      const dry = await runRetentionPass(runs, { days: 14, apply: false });
+      const applied = await runRetentionPass(runs, { days: 14, apply: true });
+      expect(existsSync(entry)).toBe(true);
+      expect(dry.projects).toMatchObject([{ byKind: { source: 0 }, sourceEntries: [] }]);
+      expect(applied.projects).toMatchObject([{ byKind: { source: 0 } }]);
+    } finally {
+      await chmod(runsDir, 0o755);
+    }
+  }
+);

@@ -100,7 +100,10 @@ export interface HomeReport {
     events: number;
     /** False for PostgreSQL: its bytes are not part of the home's. */
     inHome: boolean;
-    /** Event rows of runs no project storage root can be found for, or with no run row. */
+    /**
+     * Event rows not counted in a measured project: of runs with no row, of runs no project
+     * storage root can be found for, and of projects whose root links elsewhere.
+     */
     unattributedEvents: number;
   };
   /** Legacy worktrees under `<home>/worktrees`, outside any project. */
@@ -108,7 +111,7 @@ export interface HomeReport {
   /** What the home holds besides its projects, its store and its legacy worktrees. */
   other: number;
   projects: HomeProject[];
-  /** Project roots that are links: never followed or measured. */
+  /** Project roots that link elsewhere: never followed or measured. */
   outside: LinkedPath[];
   /** Each category summed over the projects. */
   totals: Record<HomeCategory, CategoryBytes>;
@@ -169,22 +172,33 @@ export async function readHomeReport(
   const storage = await inspection.measure();
   const workspace = await workspaceProjects();
   const eventsByRoot = new Map<string, number>();
-  let unattributedEvents = 0;
   for (const owner of storage.eventsByOwner) {
     const root = await runStorageRoot(owner, store);
     if (typeof root === 'string' && isPathInside(getArchonWorkspacesPath(), root))
       eventsByRoot.set(root, (eventsByRoot.get(root) ?? 0) + owner.events);
-    else unattributedEvents += owner.events;
     if (root !== null && typeof root === 'object')
       failed.push({ path: `codebase ${owner.codebase_id ?? ''}`, error: root.error });
   }
 
-  // Every project the home has, the pass reached, or event rows name.
-  const roots = new Set([...workspace.roots, ...eventsByRoot.keys()]);
-  for (const { root } of retention?.projects ?? []) roots.add(root);
-
+  // Every project the home has, the pass reached, or event rows name, each decided once by
+  // where it is on disk: a root that links elsewhere is listed and never measured.
+  const candidates = new Set([...workspace.roots, ...eventsByRoot.keys()]);
+  for (const { root } of retention?.projects ?? []) candidates.add(root);
+  const outside = [...workspace.linked];
   const projects: HomeProject[] = [];
-  for (const root of [...roots].sort()) {
+  for (const root of [...candidates].sort()) {
+    let where;
+    try {
+      where = await containment(root);
+    } catch (error) {
+      failed.push({ path: root, error: `not checked: ${describeError(error)}` });
+      continue;
+    }
+    if (typeof where === 'object') {
+      if (!outside.some(entry => entry.path === root))
+        outside.push({ path: root, linksTo: where.linksTo });
+      continue;
+    }
     const project = await measureProject(root, measure, failed);
     if (project === undefined) continue;
     const { categories } = project;
@@ -243,8 +257,9 @@ export async function readHomeReport(
   const globalWorktreesPath = getArchonWorktreesPath();
   const storeInHome = storage.paths.filter(path => isPathInside(home, path));
   const globalWorktrees = (await measure(globalWorktreesPath)) ?? 0;
+  const measured = projects.map(project => project.root);
   const other =
-    (await measure(home, new Set([...roots, globalWorktreesPath, ...storeInHome]))) ?? 0;
+    (await measure(home, new Set([...measured, globalWorktreesPath, ...storeInHome]))) ?? 0;
   const inHome = storeInHome.length > 0;
   const projectBytes = projects.reduce((sum, project) => sum + project.total, 0);
 
@@ -257,12 +272,13 @@ export async function readHomeReport(
       bytes: storage.bytes,
       events: storage.events,
       inHome,
-      unattributedEvents,
+      unattributedEvents:
+        storage.events - projects.reduce((sum, project) => sum + project.events, 0),
     },
     globalWorktrees,
     other,
     projects,
-    outside: workspace.linked,
+    outside,
     totals,
     kept: retention?.kept ?? [],
     unlocated: retention?.unlocated ?? [],

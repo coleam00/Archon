@@ -14,7 +14,6 @@ import type {
 } from '@archon/workflows/store';
 import { loadRetentionDays } from '../../config/retention-config';
 import { getLog } from './log';
-import { getRunWorkflowSourceDirForRoot } from '@archon/paths/archon-paths';
 import {
   checkRemovable,
   locateRunFiles,
@@ -215,6 +214,8 @@ async function removeFiles(
   remove: RemovePath | undefined
 ): Promise<RetentionReport['projects']> {
   const projects = new Map<string, Omit<RetentionReport['projects'][number], 'root'>>();
+  // Per project, the source links that went (or would go): only those stop naming an entry.
+  const unlinked = new Map<string, Set<string>>();
   for (const { run, root, paths } of removable) {
     const project = projects.get(root) ?? {
       runs: 0,
@@ -231,6 +232,7 @@ async function removeFiles(
       project.byKind[kind] += files.removedBytes;
       runBytes += files.removedBytes;
       if (files.failed.length > 0) runFailed = true;
+      else if (kind === 'source') unlinked.set(root, (unlinked.get(root) ?? new Set()).add(path));
     }
     project.bytes += runBytes;
     // A run counts only when every one of its paths went (or would go).
@@ -239,7 +241,7 @@ async function removeFiles(
       getLog().info({ runId: run.id, bytes: runBytes }, 'run_files.retired');
   }
   for (const [root, project] of projects) {
-    const freed = await storeBytes(root, removable, report, remove);
+    const freed = await storeBytes(root, unlinked.get(root) ?? new Set(), report, remove);
     project.bytes += freed.bytes;
     project.byKind.source += freed.bytes;
     project.sourceEntries = freed.entries;
@@ -251,12 +253,14 @@ async function removeFiles(
  * A run's frozen source path links into its project's shared source store, so removing it
  * frees the store entry only when no other run links to that entry. Applied, the project's
  * store is swept once. A dry run must not sweep, because withdrawal moves entries even with
- * a no-op remove; it measures what the sweep would free instead, counting only the entries
- * removal would not refuse. Returns the bytes and the entries freed.
+ * a no-op remove; it measures what the sweep would free once the links in `leaving` are
+ * gone, counting only the entries removal would not refuse. A link whose removal was (or
+ * would be) refused still names its entry, so it is not in `leaving`. Returns the bytes and
+ * the entries freed.
  */
 async function storeBytes(
   root: string,
-  removable: readonly Removable[],
+  leaving: ReadonlySet<string>,
   report: RetentionReport,
   remove: RemovePath | undefined
 ): Promise<{ bytes: number; entries: string[] }> {
@@ -267,11 +271,6 @@ async function storeBytes(
     freed.bytes = swept.removedBytes;
     return freed;
   }
-  const leaving = new Set(
-    removable
-      .filter(item => item.root === root)
-      .map(item => getRunWorkflowSourceDirForRoot(root, item.run.id))
-  );
   let found;
   try {
     found = await sourceEntriesFreedBy(root, leaving);

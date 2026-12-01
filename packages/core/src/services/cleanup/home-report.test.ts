@@ -180,6 +180,11 @@ test('each category of each project splits into eligible, orphan, recent and hel
   await file(join(repo, 'state', 'doc.json'), 20);
   // A log with no row that is itself a link, which removal never follows.
   const linkedLog = await link(getRunLogPathForRoot(repo, id(37)), join(elsewhere, 'big.bin'));
+  // A frozen-source link with no row that leads out of the workspace, not into the store.
+  const outsideSource = await link(
+    getRunWorkflowSourceDirForRoot(repo, id(36)),
+    join(elsewhere, 'big.bin')
+  );
   // Another project with a run that ended 20 days ago, and a third whose logs were moved
   // elsewhere and linked back.
   await file(getRunArtifactsDirForRoot(other, id(3)), 900);
@@ -187,8 +192,11 @@ test('each category of each project splits into eligible, orphan, recent and hel
   const linked = join(getArchonWorkspacesPath(), 'owner', 'linked');
   await mkdir(join(elsewhere, 'logs'), { recursive: true });
   await link(join(linked, 'logs'), join(elsewhere, 'logs'));
-  // A project root that is a link, and legacy worktrees.
-  await link(join(getArchonWorkspacesPath(), 'owner', 'moved'), elsewhere);
+  // A project moved elsewhere and linked back, with a worktree there and recorded events,
+  // and legacy worktrees.
+  const moved = join(getArchonWorkspacesPath(), 'owner', 'moved');
+  await file(join(elsewhere, 'worktrees', 'w', 'file.bin'), 65_536);
+  await link(moved, elsewhere);
   await file(join(home, 'worktrees', 'legacy', 'file.ts'), 25);
   await file(join(home, 'archon.db'), 1234);
 
@@ -203,6 +211,7 @@ test('each category of each project splits into eligible, orphan, recent and hel
     new Map([
       [repo, 40],
       [other, 2],
+      [moved, 3],
     ])
   );
   const before = await tree(home);
@@ -218,13 +227,12 @@ test('each category of each project splits into eligible, orphan, recent and hel
   expect(report.kept).toEqual([{ runId: id(4), reason: 'open_asks_or_waits' }]);
   expect(report.store).toMatchObject({
     bytes: 1234,
-    events: 47,
+    events: 50,
     inHome: true,
-    unattributedEvents: 5,
+    // The run with no row, and the moved project's, which is not measured.
+    unattributedEvents: 8,
   });
-  expect(report.outside).toEqual([
-    { path: join(getArchonWorkspacesPath(), 'owner', 'moved'), linksTo: expect.any(String) },
-  ]);
+  expect(report.outside).toEqual([{ path: moved, linksTo: await realpath(elsewhere) }]);
   const byKey = Object.fromEntries(report.projects.map(project => [project.key, project]));
   expect(Object.keys(byKey).sort()).toEqual(['owner/linked', 'owner/other', 'owner/repo']);
   expect(byKey['owner/linked']?.outside).toEqual([
@@ -263,6 +271,12 @@ test('each category of each project splits into eligible, orphan, recent and hel
     held: worktrees,
     complete: true,
   });
+  // Listed with where it leads, and not an orphan --orphans would remove.
+  expect(r?.outside).toContainEqual({
+    path: outsideSource,
+    linksTo: await realpath(join(elsewhere, 'big.bin')),
+  });
+  expect(r?.categories.source.orphan).toBe(0);
   expect(r?.outside).toContainEqual({
     path: linkedLog,
     linksTo: await realpath(join(elsewhere, 'big.bin')),

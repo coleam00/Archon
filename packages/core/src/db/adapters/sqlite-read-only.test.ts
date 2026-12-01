@@ -4,7 +4,7 @@
  */
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,4 +84,36 @@ test('refuses a database not at this build schema, and leaves it as it was', asy
   const before = files(dir);
   expect(() => new SqliteAdapter(path, { readOnly: true })).toThrow(DatabaseSchemaNotCurrentError);
   expect(files(dir)).toEqual(before);
+});
+
+test('reads a checkpointed database with no write-ahead log or index beside it, creating neither', async () => {
+  const { dir, path } = await currentDatabase();
+  const checkpoint = new Database(path);
+  checkpoint.run('PRAGMA wal_checkpoint(TRUNCATE)');
+  checkpoint.close();
+  for (const sidecar of [`${path}-wal`, `${path}-shm`]) rmSync(sidecar, { force: true });
+  const before = files(dir);
+  const reader = new SqliteAdapter(path, { readOnly: true });
+  try {
+    expect((await reader.query('SELECT id FROM remote_agent_codebases')).rows).toEqual([]);
+  } finally {
+    await reader.close();
+  }
+  expect(files(dir)).toEqual(before);
+});
+
+test('sees what a live writer committed to its write-ahead log', async () => {
+  const { path } = await currentDatabase();
+  const writer = new Database(path);
+  writer.run('PRAGMA wal_autocheckpoint = 0');
+  writer.run("INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ('c', 'c', '/c')");
+  const reader = new SqliteAdapter(path, { readOnly: true });
+  try {
+    expect((await reader.query('SELECT id FROM remote_agent_codebases')).rows).toEqual([
+      { id: 'c' },
+    ]);
+  } finally {
+    await reader.close();
+    writer.close();
+  }
 });

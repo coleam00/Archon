@@ -1,3 +1,4 @@
+import { leavesHomeUntouched } from './home-untouched';
 import { parseArgs } from 'util';
 import type { ArchonStoreKind } from '@archon/paths';
 import { cliArgOptions } from '../args';
@@ -9,7 +10,8 @@ import { DETACHED_RUN_OWNER_ENV } from './detached-run-control';
  * process already reports: a `serve` that boots the server, whose boot sends the
  * `server` event with deployment shape, and a detached run owner, whose parent
  * CLI already counted the invocation. `serve --help` and `serve --download-only`
- * never boot the server, so the CLI counts them.
+ * never boot the server, so the CLI counts them. A command that must leave the home
+ * untouched (`leavesHomeUntouched`) is not counted: counting writes its marker there.
  */
 export function shouldReportCliStart(args: readonly string[], env: NodeJS.ProcessEnv): boolean {
   if (env[DETACHED_RUN_OWNER_ENV] === '1') return false;
@@ -22,7 +24,7 @@ export function shouldReportCliStart(args: readonly string[], env: NodeJS.Proces
     strict: false,
   });
   const bootsServer = positionals[0] === 'serve' && !values.help && !values['download-only'];
-  return !bootsServer;
+  return !bootsServer && !leavesHomeUntouched(positionals[0], positionals[1]);
 }
 
 /**

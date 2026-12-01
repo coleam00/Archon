@@ -69,6 +69,7 @@ installPipeSafeConsole();
 import { parseArgs } from 'util';
 import { cliArgOptions } from './args';
 import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry';
+import { leavesHomeUntouched } from './utils/home-untouched';
 import { resolve } from 'path';
 import { existsSync } from 'fs';
 import { type CliRouteContext, fail, getLog, printUsageFor } from './routes/context';
@@ -259,7 +260,8 @@ async function runParsedCommand({ values, positionals }: ParsedCliArgs): Promise
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
   applyOutputPolicy(values, command, subcommand);
-  refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
+  if (!leavesHomeUntouched(command, subcommand))
+    refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
 
   // Handle help flag — route through the scoped renderer using the already-
   // parsed positionals so `archon <command> [--subcommand] --help` shows only

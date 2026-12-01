@@ -16,10 +16,11 @@
 import type { Dirent } from 'node:fs';
 import { constants } from 'node:fs';
 import { access, lstat, readdir, readlink, realpath, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   RUN_ID_PATTERN,
   getArchonWorkspacesPath,
+  isPathInside,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   getRunWorkflowSourceDirForRoot,
@@ -380,12 +381,12 @@ export async function workspaceProjects(): Promise<{
   return found;
 }
 
-/** Where a link leads: its resolved path, or what it names when that does not exist. */
+/** Where a link leads: its resolved path, or the path it names when that does not exist. */
 async function linkTarget(path: string): Promise<string> {
   try {
     return await realpath(path);
   } catch (error) {
-    if (isNotFound(error)) return readlink(path);
+    if (isNotFound(error)) return resolve(dirname(path), await readlink(path));
     throw error;
   }
 }
@@ -427,14 +428,20 @@ async function scanRunDirectory(
 ): Promise<void> {
   for (const entry of await children(parent)) {
     const id = idOf(entry.name);
-    if (id === null || !RUN_ID_PATTERN.test(id) || (await hasRow(id))) continue;
+    if (id === null || !RUN_ID_PATTERN.test(id)) continue;
     const path = join(parent, entry.name);
-    // The engine writes links only into the source runs directory; any other link is not
-    // its own, so it is shown and never removed.
-    if (entry.isSymbolicLink() && !links) {
-      result.linked.push({ path, linksTo: await linkTarget(path) });
-      continue;
+    // A link is shown and never removed when it is not the engine's: one out of the
+    // workspaces root, whatever run it is named for, or one with no row in a directory
+    // where the engine writes no links (only the source runs directory holds its links).
+    if (entry.isSymbolicLink()) {
+      const linksTo = await linkTarget(path);
+      const workspaces = await realpath(getArchonWorkspacesPath());
+      if (!isPathInside(workspaces, linksTo) || (!links && !(await hasRow(id)))) {
+        result.linked.push({ path, linksTo });
+        continue;
+      }
     }
+    if (await hasRow(id)) continue;
     const changed = (await lstat(path)).mtimeMs;
     const found = { path, project, file: kind, bytes: await pathBytes(path) };
     if (now - changed >= ORPHAN_MIN_AGE_MS) {

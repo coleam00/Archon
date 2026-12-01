@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Database, SQLiteError, type SQLQueryBindings } from 'bun:sqlite';
 import { existsSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
+import { pathToFileURL } from 'node:url';
 import type { IDatabase, QueryResult, SqlDialect } from './types';
 import { createLogger } from '@archon/paths';
 import { APP_VERSION } from '../schema-version';
@@ -72,7 +73,13 @@ export class SqliteAdapter implements IDatabase {
    */
   constructor(dbPath: string, { readOnly = false }: { readOnly?: boolean } = {}) {
     if (readOnly) {
-      this.db = new Database(dbPath, { readonly: true });
+      // A reader of a WAL database needs its `-shm` index, which a read-only connection
+      // cannot create. With no `-wal`, every committed page is in the main file (no writer
+      // has it open), so it is read as immutable: SQLite then creates and locks nothing. A
+      // writer that opens it meanwhile writes to a WAL this reader does not see.
+      this.db = existsSync(`${dbPath}-wal`)
+        ? new Database(dbPath, { readonly: true })
+        : new Database(`${pathToFileURL(dbPath).href}?immutable=1`, { readonly: true });
       this.db.run('PRAGMA busy_timeout = 5000');
       try {
         const digest = SqliteAdapter.schemaDigest;

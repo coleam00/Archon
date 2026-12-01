@@ -31,6 +31,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -1887,25 +1888,35 @@ describe('pre-dispatch gates --json error envelope', () => {
     expect(status).toBe(0);
   });
 
-  it('home status creates nothing in a home with no store, of either kind', async () => {
-    for (const config of ['', 'store: files\n']) {
-      const home = mkdtempSync(join(tmpdir(), 'archon-home-status-empty-'));
-      try {
-        if (config) writeFileSync(join(home, 'config.yaml'), config);
-        const before = readdirSync(home).sort();
-        const { status, envelope } = spawnJsonError(
-          ['home', 'status', '--json', '--cwd', tmpdir()],
-          {
-            ARCHON_HOME: home,
-            DATABASE_URL: '',
-          }
-        );
-        expect(status).toBe(1);
-        expect(envelope()).toMatchObject({ ok: false });
-        expect(readdirSync(home).sort()).toEqual(before);
-      } finally {
-        await removeTempTree(home);
+  it('home status creates nothing in a home with no store, of either kind, with telemetry on', async () => {
+    // Telemetry goes to this test's own server, so an event would leave the machine for no one.
+    const telemetry = Bun.serve({ port: 0, fetch: () => new Response('{}') });
+    try {
+      for (const config of ['', 'store: files\n']) {
+        const home = mkdtempSync(join(tmpdir(), 'archon-home-status-empty-'));
+        try {
+          if (config) writeFileSync(join(home, 'config.yaml'), config);
+          const before = readdirSync(home).sort();
+          const { status, envelope } = spawnJsonError(
+            ['home', 'status', '--json', '--cwd', tmpdir()],
+            {
+              ARCHON_HOME: home,
+              DATABASE_URL: '',
+              ARCHON_TELEMETRY_DISABLED: '',
+              DO_NOT_TRACK: '',
+              CI: '',
+              POSTHOG_HOST: telemetry.url.origin,
+            }
+          );
+          expect(status).toBe(1);
+          expect(envelope()).toMatchObject({ ok: false });
+          expect(readdirSync(home).sort()).toEqual(before);
+        } finally {
+          await removeTempTree(home);
+        }
       }
+    } finally {
+      await telemetry.stop(true);
     }
   });
 
@@ -1929,6 +1940,28 @@ describe('pre-dispatch gates --json error envelope', () => {
         writer.run('ROLLBACK');
         writer.close();
       }
+    } finally {
+      await removeTempTree(home);
+    }
+  });
+
+  it('home status reads a checkpointed SQLite home with no write-ahead log, creating none', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-home-status-quiet-'));
+    try {
+      const path = join(home, 'archon.db');
+      await new SqliteAdapter(path).close();
+      const checkpoint = new Database(path);
+      checkpoint.run('PRAGMA wal_checkpoint(TRUNCATE)');
+      checkpoint.close();
+      for (const sidecar of [`${path}-wal`, `${path}-shm`]) rmSync(sidecar, { force: true });
+      const before = readdirSync(home).sort();
+      const { status, envelope } = spawnJsonError(['home', 'status', '--json', '--cwd', tmpdir()], {
+        ARCHON_HOME: home,
+        DATABASE_URL: '',
+      });
+      expect(status).toBe(0);
+      expect(envelope()).toMatchObject({ store: { kind: 'sqlite' }, failed: [] });
+      expect(readdirSync(home).sort()).toEqual(before);
     } finally {
       await removeTempTree(home);
     }
