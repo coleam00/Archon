@@ -1,6 +1,6 @@
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { describe, expect, spyOn, test } from 'bun:test';
-import { mkdtemp, mkdir as realMkdir, symlink, writeFile } from 'fs/promises';
+import { mkdtemp, mkdir as realMkdir, realpath, symlink, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { saveEnvironment } from './test-fixtures/environment';
@@ -197,6 +197,67 @@ describe('git utilities', () => {
       if (!(failure instanceof git.GitFailure)) throw new Error('expected GitFailure');
       expect(failure.kind).toBe('timeout');
       expect(failure.killed).toBe(true);
+    });
+  });
+
+  describe('a worktree list that meets another add mid-write', () => {
+    // `git worktree add` creates an admin entry's `commondir` before writing it, and a list
+    // that reads the empty file exits 128. Emptying it reproduces that state without a race.
+    async function repoWithHalfWrittenWorktree(): Promise<{
+      root: string;
+      checkout: string;
+      commondir: string;
+    }> {
+      const root = await realpath(
+        trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-half-written-')))
+      );
+      await git.execFileAsync('git', ['init', '-q', '-b', 'main', root]);
+      await git.execFileAsync('git', [
+        '-C',
+        root,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@t',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'init',
+      ]);
+      const checkout = join(root, 'wt');
+      await git.execFileAsync('git', [
+        '-C',
+        root,
+        'worktree',
+        'add',
+        '-q',
+        '-b',
+        'topic',
+        checkout,
+      ]);
+      const commondir = join(root, '.git', 'worktrees', 'wt', 'commondir');
+      await writeFile(commondir, '');
+      return { root, checkout, commondir };
+    }
+
+    test('waits for the entry to be completed and reads the whole list', async () => {
+      const { root, checkout, commondir } = await repoWithHalfWrittenWorktree();
+      const listing = git.listWorktrees(repo(root));
+      const registration = git.readWorktreeRegistration(repo(root), checkout);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      await writeFile(commondir, '../..\n');
+      expect(await listing).toContainEqual({ path: worktree(checkout), branch: branch('topic') });
+      expect(await registration).toEqual({ lockReason: null });
+    });
+
+    test("an entry that is never completed fails with Git's message", async () => {
+      const { root } = await repoWithHalfWrittenWorktree();
+      const failure = await git.listWorktrees(repo(root)).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toContain('failed to read');
+      expect((failure as Error).message).toContain('worktrees/wt/commondir');
+      expect((failure as Error).cause).toBeInstanceOf(git.GitFailure);
     });
   });
 
