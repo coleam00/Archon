@@ -809,6 +809,112 @@ describe('archon pack bindings: start limits', () => {
   });
 });
 
+describe('archon pack bindings: --labellers', () => {
+  const LABELLED = `${DECLARATION}  ordered:
+    workflow: fixture-sweep
+    resource: ordered
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+      predicates:
+        - { field: label.name, equals: factory }
+    item: { field: subject.number, prefix: issue- }
+    inputs:
+      number: { event: subject.number }
+`;
+  const github = (extra: Partial<PackBindingsOptions> = {}) =>
+    options({ repo: 'github.com/acme/widgets', ...extra });
+  const documents = async (): Promise<Record<string, unknown>> =>
+    Object.fromEntries(
+      await Promise.all(
+        (await readdir(out)).map(async name => [name, await readJson(name)] as const)
+      )
+    );
+
+  it('limits only the label bindings to the named logins, and says so', async () => {
+    await writePack(LABELLED);
+    await packCommand('bindings', ['fixture'], github());
+    const before = await documents();
+    logSpy.mockClear();
+
+    await packCommand(
+      'bindings',
+      ['fixture'],
+      github({ labellers: 'Wirasm, octo,wirasm', force: true })
+    );
+
+    const after = await documents();
+    const ordered = await fileFor('ordered');
+    const selector = (before[ordered] as { selector: Record<string, unknown> }).selector;
+    // Every other file is what the command writes without the flag.
+    expect(after).toEqual({
+      ...before,
+      [ordered]: {
+        ...(before[ordered] as object),
+        selector: {
+          ...selector,
+          predicates: [
+            { field: 'label.name', equals: 'factory' },
+            { field: 'label.actor.login', in: ['Wirasm', 'octo'] },
+          ],
+        },
+      },
+    });
+    // The GitHub source plugin accepts the limited binding.
+    expect(() =>
+      githubWebhookSourceConfigSchema.parse({
+        version: 1,
+        host: 'github.com',
+        bindings: [after[ordered]],
+      })
+    ).not.toThrow();
+    expect(logSpy.mock.calls.flat().join('\n')).toContain(
+      'Only Wirasm, octo can start ordered by adding a label'
+    );
+  });
+
+  it('names the limited bindings in --json', async () => {
+    await writePack(LABELLED);
+    let json = '';
+    const write = spyOn(process.stdout, 'write').mockImplementation(((
+      chunk: string | Uint8Array,
+      ...rest: unknown[]
+    ) => {
+      json += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
+      (rest.find(arg => typeof arg === 'function') as (() => void) | undefined)?.();
+      return true;
+    }) as typeof process.stdout.write);
+    try {
+      await packCommand(
+        'bindings',
+        ['fixture'],
+        github({ only: 'opened,ordered', labellers: 'Wirasm', json: true })
+      );
+    } finally {
+      write.mockRestore();
+    }
+    const { written } = JSON.parse(json.slice(json.lastIndexOf('\n{\n') + 1)) as {
+      written: Record<string, unknown>[];
+    };
+    expect(written.map(({ id, labellers }) => ({ id, labellers }))).toEqual([
+      { id: 'opened', labellers: undefined },
+      { id: 'ordered', labellers: ['Wirasm'] },
+    ]);
+    expect(Object.keys(written[0] ?? {})).not.toContain('labellers');
+  });
+
+  it.each([
+    [{ only: 'sweep,opened', labellers: 'Wirasm' }, 'none of the bindings written (sweep, opened)'],
+    [{ labellers: 'Wirasm,,octo' }, '--labellers must name forge logins'],
+    [{ labellers: ' ' }, '--labellers must name forge logins'],
+  ])('refuses %p and writes nothing', async (extra, reason) => {
+    await writePack(LABELLED);
+    await expect(packCommand('bindings', ['fixture'], github(extra))).rejects.toThrow(reason);
+    expect(existsSync(out)).toBe(false);
+  });
+});
+
 describe('archon pack: a pack folder as the workflow source', () => {
   /** The fixture pack as its author keeps it: its own folder, manifest at the root. */
   async function writePackFolder(): Promise<string> {

@@ -153,11 +153,13 @@ export const cliArgOptions: CliArgOptions = {
   ref: { type: 'string' },
   inputs: { type: 'string' },
   owner: { type: 'string' },
-  // `archon pack bindings`: the operator's choices a pack's binding declaration lacks. It
-  // also reads `--out`, `--config` and `--workflow-source`, declared above.
+  // `archon pack bindings`: the operator's choices a pack's binding declaration lacks, and
+  // `--labellers`, who on this install may start its label bindings. It also reads `--out`,
+  // `--config` and `--workflow-source`, declared above.
   repo: { type: 'string' },
   'run-as': { type: 'string' },
   only: { type: 'string' },
+  labellers: { type: 'string' },
   // Private sealed handoff appended by the parent of a detached workflow run.
   'internal-detached-run-config': { type: 'string' },
   // Private handoff: the run row the detached parent created before forking (#2872).

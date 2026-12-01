@@ -332,7 +332,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     plugin,
     `export default () => ({
   receive: async () => ({ kind: 'ignored' }),
-  observedLabels: { reads: [{ bindingId: 'order', repo: { host: 'github.com', path: 'acme/app' }, label: 'factory' }] },
+  observedLabels: { reads: [{ bindingId: 'order', repo: { host: 'github.com', path: 'acme/app' }, label: 'factory', labellers: ['Wirasm'] }] },
   observedOpenedIssues: {
     reads: [{ bindingId: 'triage', repo: { host: 'github.com', path: 'acme/app' } }],
     unserved: [{ bindingId: 'closing', reason: 'only an opened issue is observed' }],
@@ -359,8 +359,14 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     {
       source: 'github',
       everySeconds: 60,
+      // Who can start the binding by adding the label, as its selector admits.
       labels: [
-        { bindingId: 'order', repo: { host: 'github.com', path: 'acme/app' }, label: 'factory' },
+        {
+          bindingId: 'order',
+          repo: { host: 'github.com', path: 'acme/app' },
+          label: 'factory',
+          labellers: ['Wirasm'],
+        },
       ],
       openedIssues: [{ bindingId: 'triage', repo: { host: 'github.com', path: 'acme/app' } }],
       unservedBindings: [

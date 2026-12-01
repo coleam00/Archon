@@ -95,6 +95,8 @@ interface Generated {
   outcome?: string;
   /** The option an asks-settled file starts on; one file per option, when it names any. */
   option?: string;
+  /** The logins `--labellers` limited this label binding to, when it did. */
+  labellers?: string[];
 }
 
 /**
@@ -266,21 +268,39 @@ function generate(
           },
         },
       ];
-    case 'event':
+    case 'event': {
+      const { event } = kinded.binding;
+      const own = event.predicates ?? [];
+      // `--labellers` narrows a label binding to the operator's logins, ANDed with the
+      // pack's own predicates. Predicates that are not a list are left for the loader's
+      // check to refuse.
+      const limited =
+        target.labellers !== undefined && event.kind === 'label.changed' && Array.isArray(own)
+          ? {
+              labellers: target.labellers,
+              predicates: [...own, { field: 'label.actor.login', in: target.labellers }],
+            }
+          : undefined;
       return [
         {
           id,
           kind: kinded.kind,
           path,
+          ...(limited === undefined ? {} : { labellers: limited.labellers }),
           document: {
             ...intent,
-            selector: { ...kinded.binding.event, repository: target.repo },
+            selector: {
+              ...event,
+              repository: target.repo,
+              ...(limited === undefined ? {} : { predicates: limited.predicates }),
+            },
             inputMapping: fields,
             ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
             ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
           },
         },
       ];
+    }
   }
 }
 
@@ -667,6 +687,11 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
     target.discoveryCwd !== undefined
   );
   const generated = await generateChecked(pack, selectIds(pack, options.only), target);
+  const limited = generated.filter(item => item.labellers !== undefined);
+  if (target.labellers !== undefined && limited.length === 0)
+    throw new Error(
+      `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
+    );
   await checkReplacedFiles(generated, options.force === true);
 
   await mkdir(target.outDir, { recursive: true });
@@ -682,12 +707,13 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
       pack: packKey,
       ...pack.copies,
       defaulted,
-      written: generated.map(({ id, kind, path, outcome, option }) => ({
+      written: generated.map(({ id, kind, path, outcome, option, labellers }) => ({
         id,
         kind,
         path,
         ...(outcome === undefined ? {} : { outcome }),
         ...(option === undefined ? {} : { option }),
+        ...(labellers === undefined ? {} : { labellers }),
       })),
     });
     return;
@@ -702,6 +728,11 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
       ),
       ...defaultedLines(defaulted),
       `Wrote ${generated.length} binding file${generated.length === 1 ? '' : 's'} for ${repo.host}/${repo.path} to ${target.outDir}. Nothing is registered or scheduled yet.`,
+      ...(target.labellers === undefined
+        ? []
+        : [
+            `Only ${target.labellers.join(', ')} can start ${limited.map(item => item.id).join(', ')} by adding a label: each selector admits label.actor.login in [${target.labellers.join(', ')}]. A label anyone else adds starts nothing.`,
+          ]),
       ...nextSteps(generated, target),
     ].join('\n')
   );
