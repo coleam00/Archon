@@ -23,7 +23,6 @@ async function main(): Promise<number> {
     stdin: 'inherit',
     stdout: 'inherit',
     stderr: 'inherit',
-    windowsHide: true,
   });
   return child.exited;
 }

@@ -411,7 +411,6 @@ export function collectInChildren(root: string, files: readonly string[]): Colle
       stdin: Buffer.from(JSON.stringify(input)),
       stdout: 'pipe',
       stderr: 'pipe',
-      windowsHide: true,
     });
     const name = toPosix(relative(root, config));
     if (child.exitCode !== 0) {
@@ -470,7 +469,6 @@ function main(): void {
       cwd: REPO_ROOT,
       stdout: 'inherit',
       stderr: 'inherit',
-      windowsHide: true,
     });
     if (format.exitCode !== 0) process.exit(format.exitCode);
   }

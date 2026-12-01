@@ -180,7 +180,6 @@ async function run(command: string[], cwd: string): Promise<number> {
     cwd,
     env: bunTestEnv(cwd === REPO_ROOT ? rootTestEnv() : process.env),
     stdio: ['inherit', 'inherit', 'inherit'],
-    windowsHide: true,
   });
   return await child.exited;
 }

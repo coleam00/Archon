@@ -95,7 +95,6 @@ function trackedFiles(repo: string, ...paths: string[]): string[] {
     cwd: repo,
     stdout: 'pipe',
     stderr: 'pipe',
-    windowsHide: true,
   });
   if (result.exitCode !== 0) {
     throw new Error(`Could not list tracked files: ${result.stderr.toString().trim()}`);
@@ -364,7 +363,6 @@ export function changedFilesBetween(base: string, head: string, repo = process.c
       cwd: repo,
       stdout: 'pipe',
       stderr: 'pipe',
-      windowsHide: true,
     }
   );
   if (result.exitCode !== 0) {

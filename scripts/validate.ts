@@ -159,7 +159,6 @@ export async function runCheckCommands(commands: CheckCommands, cwd: string): Pr
       stdin: 'inherit',
       stdout: 'inherit',
       stderr: 'inherit',
-      windowsHide: true,
     });
     const code = await child.exited;
     if (code !== 0) {

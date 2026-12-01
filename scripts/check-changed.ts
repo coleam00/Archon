@@ -244,7 +244,7 @@ export function lintPlan(
 }
 
 function git(args: string[], repo: string): string {
-  const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
   if (result.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${result.stderr.trim()}`);
   }
@@ -340,11 +340,7 @@ function command(label: string, args: readonly string[], cwd = REPO_ROOT): Step 
     label,
     run: async () => {
       console.log(`\n=== ${label} ===\n$ ${args.join(' ')}`);
-      return await Bun.spawn([...args], {
-        cwd,
-        stdio: ['inherit', 'inherit', 'inherit'],
-        windowsHide: true,
-      }).exited;
+      return await Bun.spawn([...args], { cwd, stdio: ['inherit', 'inherit', 'inherit'] }).exited;
     },
   };
 }

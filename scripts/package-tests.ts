@@ -47,7 +47,6 @@ const run = async (args: string[]): Promise<number> => {
     cwd: packageDir,
     env: bunTestEnv(),
     stdio: ['inherit', 'inherit', 'inherit'],
-    windowsHide: true,
   });
   return await child.exited;
 };
@@ -136,7 +135,6 @@ const runBuffered = async (group: string[]): Promise<number> => {
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
-    windowsHide: true,
   });
   const [code, stdout, stderr] = await Promise.all([
     child.exited,

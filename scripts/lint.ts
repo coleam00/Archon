@@ -84,7 +84,6 @@ if (import.meta.main) {
     const code = await Bun.spawn([...step.args], {
       cwd: REPO_ROOT,
       stdio: ['inherit', 'inherit', 'inherit'],
-      windowsHide: true,
     }).exited;
     if (code !== 0) {
       process.exitCode = code;

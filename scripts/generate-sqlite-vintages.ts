@@ -68,7 +68,7 @@ export function releaseTags(gitTagOutput: string): string[] {
  * means no ref ever reaches a shell.
  */
 function git(...args: string[]): { ok: boolean; stdout: string; stderr: string } {
-  const r = spawnSync('git', args, { encoding: 'utf8', cwd: REPO_ROOT, windowsHide: true });
+  const r = spawnSync('git', args, { encoding: 'utf8', cwd: REPO_ROOT });
   if (r.error) throw new Error(`git could not be executed: ${r.error.message}`);
   return { ok: r.status === 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
