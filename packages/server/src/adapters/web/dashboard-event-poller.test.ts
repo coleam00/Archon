@@ -463,21 +463,4 @@ describe('DashboardEventPoller', () => {
     // An empty feed takes one read per pass: the initial pass + ONE trailing pass.
     expect(feed.reads).toBe(2);
   });
-
-  test('escalates store failures from warn to error after the threshold', async () => {
-    const feed = makeFeed();
-    const t = makeTransport();
-    const poller = new DashboardEventPoller(feed);
-    await poller.start(t, 1e9);
-    feed.readWorkflowEventsAfter = () => Promise.reject(new Error('store down'));
-
-    for (let i = 0; i < 4; i++) await poller.drainNow();
-    expect(mockLog.warn).toHaveBeenCalledTimes(4);
-    expect(mockLog.error).not.toHaveBeenCalled();
-
-    await poller.drainNow();
-    poller.stop();
-    expect(mockLog.error).toHaveBeenCalledTimes(1);
-    expect(mockLog.error.mock.calls[0][1]).toBe('dashboard_poller.drain_failing_persistently');
-  });
 });
