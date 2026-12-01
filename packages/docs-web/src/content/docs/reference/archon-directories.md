@@ -90,7 +90,9 @@ layout below. Existing projects keep their names and storage.
   engine-owned `.archon/` child so concurrent runs never share the deferred read and
   workflow-authored root files remain untouched. That child is the engine's own bookkeeping:
   `archon workflow get` and the console run page list a run's artifacts without it. Archon
-  retains filesystem run artifacts until the operator removes them, except for scratch and tagged caches:
+  retains filesystem run artifacts until [run-file retention](/reference/configuration/#run-file-retention)
+  removes them, `retention.days` (default 14) after the run ends, or the operator does, except
+  for scratch and tagged caches, which go sooner:
   `.archon/scratch/`, where a workflow puts throwaway checkouts and dependency installs, is
   removed once the run is completed, failed or cancelled (including a failed run that is
   resumed later) and its nodes have stopped. Git worktrees of the run's repository that a

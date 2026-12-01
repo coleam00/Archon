@@ -31,19 +31,24 @@ export async function startRetentionLoop(
   control: RetentionControl,
   record: ReturnType<typeof lastPassRecorder>
 ): Promise<{ done: Promise<boolean> }> {
-  const announce = async (result: WakeRetentionResult): Promise<void> => {
-    if (json)
-      await writeStdout(`${JSON.stringify({ ok: true, action: 'retention', ...result })}\n`);
-    else
+  // One report per pass: its status, its errors and, when the pass ran, what it did, so a
+  // pass whose removal failed part way still shows the totals it reached.
+  const announce = async (
+    errors: readonly string[],
+    result: WakeRetentionResult | undefined
+  ): Promise<void> => {
+    if (json) {
+      const line = { ok: errors.length === 0, action: 'retention', errors, ...result };
+      await writeStdout(`${JSON.stringify(line)}\n`);
+      return;
+    }
+    for (const error of errors) console.error(`retention: ${error}`);
+    if (result)
       console.log(
         `retention: freed ${String(result.bytes)} B from ${String(result.runs)} run(s)` +
           result.kept.map(({ runId, reason }) => `; kept ${runId} (${reason})`).join('') +
           result.unlocated.map(({ runId, reason }) => `; left ${runId} (${reason})`).join('')
       );
-  };
-  const report = async (error: string): Promise<void> => {
-    if (json) await writeStdout(`${JSON.stringify({ ok: false, action: 'retention', error })}\n`);
-    else console.error(`retention: ${error}`);
   };
   let intervalHours: number;
   let runConfiguredRetention: typeof import('@archon/core/services/cleanup/run-retention').runConfiguredRetention;
@@ -55,7 +60,7 @@ export async function startRetentionLoop(
     intervalHours = interval.cleanupIntervalHours();
     runConfiguredRetention = retention.runConfiguredRetention;
   } catch (error) {
-    await report(errorMessage(error));
+    await announce([errorMessage(error)], undefined);
     await record('retention', false, [errorMessage(error)]);
     return { done: Promise.resolve(false) };
   }
@@ -79,10 +84,10 @@ export async function startRetentionLoop(
       } catch (error) {
         errors.push(errorMessage(error));
       }
-      for (const error of errors) await report(error);
       // The installed job discards this output and keeps the record; a watch run by hand
       // shows it here.
-      if (result) await announce(result);
+      // Nothing to say when retention is off and nothing failed.
+      if (result || errors.length > 0) await announce(errors, result);
       ok = errors.length === 0 && ok;
       await record('retention', errors.length === 0, errors, result);
       if (control.stopped()) break;

@@ -26,7 +26,12 @@ describe('config validation', () => {
 
     test.each(['0', '-1', '1.5', 'off', 'true'])('refuses %s, naming the key', async value => {
       mockFsReadFile.mockResolvedValue(`retention:\n  days: ${value}\n`);
-      await expect(loadRetentionDays()).rejects.toThrow('retention.days');
+      await expect(loadRetentionDays()).rejects.toThrow('retention');
+    });
+
+    test('refuses an unknown key rather than leave the default window on', async () => {
+      mockFsReadFile.mockResolvedValue('retention:\n  dayz: false\n');
+      await expect(loadRetentionDays()).rejects.toThrow('retention');
     });
   });
 

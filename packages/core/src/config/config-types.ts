@@ -96,9 +96,10 @@ export type ItemTrackerConfig = z.infer<typeof itemTrackerConfigSchema>;
  * The run's row and events stay. `false` turns retention off; 0 is refused, since it would
  * read as "remove at once". Absent means `DEFAULT_RETENTION_DAYS` (`retention-config.ts`).
  */
-export const retentionConfigSchema = z.object({
-  days: z.union([z.number().int().min(1), z.literal(false)]).optional(),
-});
+export const retentionConfigSchema = z
+  .object({ days: z.union([z.number().int().min(1), z.literal(false)]).optional() })
+  // Strict: a misspelled `days: false` must refuse the config, not leave retention on.
+  .strict();
 export type RetentionConfig = z.infer<typeof retentionConfigSchema>;
 
 /**

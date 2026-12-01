@@ -240,8 +240,10 @@ config only, and fresh at every pass, so a change applies to the next one.
 
 - **What it removes.** Only those three paths. The run's row and its events stay, so
   `archon workflow runs`, run reads, `--item` reads, open items and asks keep working, and
-  the run shows the status and results it ended with. The row records when its files went
-  (`files_retired_at`), so a later pass does not scan it again.
+  the run shows the status and results it ended with. The row records when the pass
+  claimed its files for removal (`files_retired_at`), before it removes them, so a later
+  pass does not scan it again; a removal that then fails leaves the files it could not
+  remove and the run stays retired.
 - **Which runs.** A run that ended (completed, failed or cancelled) more than `days` days
   ago, counted from when it ended, so a long run keeps its files for the whole window after
   it finishes. A run an older Archon ended without recording the time is counted from its

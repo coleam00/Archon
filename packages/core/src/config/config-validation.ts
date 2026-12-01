@@ -203,7 +203,7 @@ export function validateRetentionConfig(parsed: unknown, configPath: string): vo
     throw new InvalidConfigError(
       'Invalid retention config',
       configPath,
-      "'retention.days' must be a positive whole number of days, or false to turn retention off."
+      "'retention' takes only 'days': a positive whole number of days, or false to turn retention off."
     );
   }
   parsed.retention = result.data;
