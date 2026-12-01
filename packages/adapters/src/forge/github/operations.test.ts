@@ -696,7 +696,13 @@ describe('checks a pull request’s base requires', () => {
       if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
       expect(response.result.value.required).toBeNull();
       expect(response.result.value.requiredUnknownReason).toBeString();
-      expect(response.result.value.summary.counts.total).toBe(2);
+      // Every caller keeps the checks themselves; only settlement reads `required`.
+      expect(
+        response.result.value.units.map(unit => [unit.unit.kind, unit.unit.name, unit.state])
+      ).toEqual([
+        ['check', 'build', 'green'],
+        ['commit_status', 'Lint', 'green'],
+      ]);
     } finally {
       shortened.mockRestore();
     }
