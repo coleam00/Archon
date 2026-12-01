@@ -13,6 +13,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import { getArchonHome } from '@archon/paths';
+import { archonHomeIdentity } from '@archon/paths/home-identity';
 
 const partSchema = z.object({ at: z.string(), ok: z.boolean(), errors: z.array(z.string()) });
 
@@ -51,8 +52,8 @@ export const wakeLastPassSchema = z.object({
 });
 export type WakeLastPass = z.infer<typeof wakeLastPassSchema>;
 
-/** One wake job per install: its id is keyed on the Archon home. */
-export function wakeJobId(archonHome = getArchonHome()): string {
+/** One wake job per install: its id is keyed on the home's identity (`archonHomeIdentity`). */
+export function wakeJobId(archonHome = archonHomeIdentity()): string {
   return `workflow-wake-${createHash('sha256').update(archonHome).digest('hex')}`;
 }
 

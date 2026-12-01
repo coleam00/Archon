@@ -1,6 +1,16 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import * as fsPromises from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -8,6 +18,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import {
   inspectNativeSchedule,
   installNativeSchedule,
+  scheduleLabel,
   listNativeSchedules,
   NativeScheduleUnsupportedError,
   removeNativeSchedule,
@@ -39,6 +50,7 @@ function config(overrides: Partial<NativeScheduleConfig> = {}): NativeScheduleCo
     schedule: { intervalSeconds: 37, runAtLoad: false },
     output: 'log',
     removeCommand: 'archon trigger schedule remove --config /tmp/a&b.json',
+    installCommand: 'archon trigger schedule install --config /tmp/a&b.json',
     ...overrides,
   };
 }
@@ -589,7 +601,7 @@ describe('reading installed jobs back', () => {
       expect(await listNativeSchedules(archonHome, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL, archonHome, programArguments }),
       ]);
-      // ARCHON_HOME is taken as written; another spelling of the same home finds the job.
+      // A job an older version recorded under another spelling of the home is still listed.
       expect(await listNativeSchedules(`${archonHome}/`, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL }),
       ]);
@@ -793,4 +805,64 @@ describe('isolation cleanup native schedule', () => {
       expect(await inspectNativeSchedule(generated, runtime)).toBeUndefined();
     }
   );
+
+  itOnPosixHost('names one job per home under any spelling of it', async () => {
+    const { isolationCleanupScheduleConfig } = await import('../commands/isolation-schedule');
+    const root = await realpath(await scratchDirectory());
+    const archonHome = join(root, 'home');
+    const alias = join(root, 'home-link');
+    await mkdir(archonHome);
+    await symlink(archonHome, alias);
+    const generatedEvery = (interval: number, ARCHON_HOME: string) =>
+      isolationCleanupScheduleConfig(interval, { ARCHON_HOME, PATH: '/usr/bin' });
+    const generated = (ARCHON_HOME: string) => generatedEvery(3600, ARCHON_HOME);
+    const { id } = generated(archonHome);
+    expect([`${archonHome}/`, alias].map(spelling => generated(spelling).id)).toEqual([id, id]);
+    expect(generated(join(root, 'other')).id).not.toBe(id);
+
+    const units = join(root, 'units');
+    const runtime = {
+      platform: 'linux' as const,
+      systemdUserDirectory: units,
+      runCommand: recorder().runCommand,
+    };
+    const installed = await installNativeSchedule(generated(alias), runtime);
+    // The job records ARCHON_HOME as spelled at install, not the home's real path.
+    expect(await readFile(join(units, `${scheduleLabel(id)}.service`), 'utf8')).toContain(
+      `Environment="ARCHON_HOME=${alias}"`
+    );
+    const files = await readdir(units);
+    // So another spelling is a different job: refused, naming the installed spelling and the
+    // commands that replace it, and never a second job.
+    // Another interval as well: the timer file differs before the service that records the
+    // home, and the refusal still names the installed home, from the bytes it read once.
+    const service = join(units, `${scheduleLabel(id)}.service`);
+    const reads = spyOn(fsPromises, 'readFile');
+    let refusal: string;
+    let serviceReads: number;
+    try {
+      refusal = await installNativeSchedule(generatedEvery(7200, archonHome), runtime).then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      );
+      // Counted before mockRestore, which clears the recorded calls.
+      serviceReads = reads.mock.calls.filter(([file]) => String(file) === service).length;
+    } finally {
+      reads.mockRestore();
+    }
+    expect(serviceReads).toBe(1);
+    expect(refusal).toContain(
+      `It was installed with ARCHON_HOME ${alias}; this install would record ${archonHome}.`
+    );
+    expect([...refusal.matchAll(/\(`([^`]+)`\)/g)].map(match => match[1])).toEqual([
+      'archon isolation cleanup schedule remove',
+      'archon isolation cleanup schedule install --interval 7200',
+    ]);
+    expect(await readdir(units)).toEqual(files);
+    expect(await inspectNativeSchedule(generated(archonHome), runtime)).toMatchObject({
+      path: installed.path,
+    });
+    expect(await removeNativeSchedule(generated(`${archonHome}/`), runtime)).toBe(true);
+    expect(await readdir(units)).toEqual([]);
+  });
 });

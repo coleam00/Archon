@@ -19,6 +19,7 @@ import {
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
 import { getArchonHome } from '@archon/paths';
+import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { cliProgramArguments } from '../utils/cli-program-arguments';
 import { parseIntervalSeconds, validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
@@ -37,10 +38,13 @@ export function defaultWakeIntervalSeconds(platform: NodeJS.Platform = process.p
   return platform === 'win32' ? 60 : 5;
 }
 
-/** One job per install: the id is keyed on the Archon home. */
+/**
+ * One job per install: the id is keyed on the home's identity, so any spelling of
+ * `ARCHON_HOME` names the same job. The job records the home as spelled, as every other
+ * process on the install reads it.
+ */
 export function workflowWakeScheduleTarget(): NativeScheduleTarget {
-  const archonHome = getArchonHome();
-  return { id: wakeJobId(archonHome), archonHome };
+  return { id: wakeJobId(archonHomeIdentity()), archonHome: getArchonHome() };
 }
 
 /**
@@ -88,6 +92,7 @@ export function workflowWakeScheduleConfig(
     // A watcher writes a line every pass, forever; a log of it would only grow.
     output: 'discard',
     removeCommand: 'archon workflow wake schedule remove',
+    installCommand: `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval ${String(intervalSeconds)}`,
   };
 }
 

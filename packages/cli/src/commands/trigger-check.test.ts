@@ -3,10 +3,20 @@
 /**
  * `archon trigger check` reads the bindings this install can start, wherever a timer's
  * config lives, and reports a start that would be refused for its inputs, reading only.
- * `trigger schedule` finds the timer it installed by the same reading of `ARCHON_HOME`.
+ * `trigger schedule` and the wake watcher name one job per home, whatever `ARCHON_HOME`'s spelling.
  */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -21,12 +31,21 @@ import {
   createInMemoryWorkflowHostStore,
   createInMemoryWorkflowStore,
 } from '../test-support/workflow-store';
-import { installNativeSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
+import {
+  installNativeSchedule,
+  removeNativeSchedule,
+  type NativeScheduleOptions,
+} from '../triggers/native-schedule';
 import { triggerCommand } from './trigger';
 import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
-import { workflowWakeScheduleConfig } from './wake-schedule';
+import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
 
 const tempRoots = trackTempRoots();
+
+/** The commands a refusal tells the operator to run, as printed between backticks. */
+function commandsIn(message: string): string[] {
+  return [...message.matchAll(/\(`([^`]+)`\)/g)].map(match => match[1] ?? '');
+}
 const previousHome = process.env.ARCHON_HOME;
 const previousSources = process.env.ARCHON_WEBHOOK_SOURCES;
 
@@ -138,6 +157,7 @@ async function fixture() {
         schedule: { intervalSeconds: 1800, runAtLoad: false },
         output: 'log',
         removeCommand: `archon trigger schedule remove --config ${path}`,
+        installCommand: `archon trigger schedule install --config ${path}`,
       },
       schedules
     );
@@ -413,6 +433,60 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   expect((await check()).observing).toMatchObject({ sources: observed, unwatched: false });
 });
 
+test('sees the wake watcher, and removes it, under another spelling of the home', async () => {
+  const { root, archonHome, check, schedules } = await fixture();
+  const plugin = join(root, 'source.mjs');
+  await writeFile(
+    plugin,
+    'export default () => ({ receive: async () => ({ kind: "ignored" }), observe: async () => ({ events: [] }) });\n'
+  );
+  const sources = join(root, 'sources.json');
+  await writeFile(
+    sources,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        { sourceInstanceId: 'github', module: plugin, config: {}, observe: { everySeconds: 60 } },
+      ],
+    })
+  );
+  process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  const alias = join(root, 'home-link');
+  await symlink(archonHome, alias, 'junction');
+  process.env.ARCHON_HOME = alias;
+  const { path } = await installNativeSchedule(workflowWakeScheduleConfig(120), schedules);
+  const jobs = async (): Promise<string[]> => readdir(dirname(path));
+  // The installed job's watcher records its pass, naming the sources file only it was given.
+  const lastPass = wakeLastPassPath(workflowWakeScheduleTarget());
+  await mkdir(dirname(lastPass), { recursive: true });
+  await writeWakeLastPass(lastPass, {
+    at: '2026-11-23T21:30:00.000Z',
+    pid: 1,
+    ok: true,
+    parts: {},
+    sources,
+  });
+
+  process.env.ARCHON_HOME = `${archonHome}${sep}`;
+  // The job records ARCHON_HOME as spelled: another spelling is refused, never a second job.
+  const installed = await jobs();
+  const refusal = await installNativeSchedule(workflowWakeScheduleConfig(120), schedules).then(
+    () => '',
+    (error: unknown) => (error as Error).message
+  );
+  expect(refusal).toContain(`It was installed with ARCHON_HOME ${alias};`);
+  expect(commandsIn(refusal)).toEqual([
+    'archon workflow wake schedule remove',
+    'archon workflow wake schedule install --interval 120',
+  ]);
+  expect(await jobs()).toEqual(installed);
+  delete process.env.ARCHON_WEBHOOK_SOURCES;
+  expect((await check()).observing).toMatchObject({ unwatched: false });
+  process.env.ARCHON_HOME = archonHome;
+  expect(await removeNativeSchedule(workflowWakeScheduleTarget(), schedules)).toBe(true);
+  expect(await Bun.file(path).exists()).toBe(false);
+});
+
 test('warns of a settled-check wake on a source that does not observe, and only there', async () => {
   const { root, check } = await fixture();
   const sources = join(root, 'sources.json');
@@ -465,12 +539,18 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
     const host = hostForTest();
     const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
     if (!user) throw new Error('No run-as user');
-    const path = join(base.root, 'timer.json');
+    // A directory with a space: the printed commands must keep the path one argument.
+    const path = join(base.root, 'my bindings', 'timer.json');
+    await mkdir(dirname(path));
     const timerConfig = base.config({ a: 1 });
     timerConfig.binding.runAsUserId = user.id;
     await writeFile(path, JSON.stringify(timerConfig));
     const alias = join(base.root, 'home-link');
     await symlink(base.archonHome, alias, 'junction');
+    // Another job's definition that cannot be read, where enumerating installed jobs reads
+    // (the plist, or on Windows the wrapper): no schedule operation may need it.
+    const unrelated = `${base.timerPrefix}unrelated.${process.platform === 'win32' ? 'cmd' : 'plist'}`;
+    await mkdir(unrelated, { recursive: true });
     const schedule = async (operation: string): Promise<Record<string, unknown>> => {
       let printed = '';
       const stdout = spyOn(process.stdout, 'write').mockImplementation(((
@@ -498,20 +578,22 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       return JSON.parse(printed) as Record<string, unknown>;
     };
     const timerFiles = async (): Promise<string[]> =>
-      (await readdir(dirname(base.timerPrefix))).filter(name =>
-        name.startsWith(basename(base.timerPrefix))
+      (await readdir(dirname(base.timerPrefix))).filter(
+        name => name.startsWith(basename(base.timerPrefix)) && name !== basename(unrelated)
       );
     return { ...base, path, alias, schedule, timerFiles };
   }
 
   test('status and remove find a timer installed under another spelling of the home', async () => {
-    const { archonHome, alias, schedule, timerFiles } = await scheduleFixture();
+    const { root, archonHome, alias, schedule, timerFiles } = await scheduleFixture();
     process.env.ARCHON_HOME = `${archonHome}${sep}`;
     await schedule('install');
     expect(await timerFiles()).not.toEqual([]);
 
     process.env.ARCHON_HOME = archonHome;
     expect(await schedule('status')).toMatchObject({ installed: true });
+    process.env.ARCHON_HOME = join(root, 'other-home');
+    expect(await schedule('status')).toMatchObject({ installed: false });
     process.env.ARCHON_HOME = alias;
     expect(await schedule('status')).toMatchObject({ installed: true });
     expect(await schedule('remove')).toMatchObject({ removed: true });
@@ -519,17 +601,87 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
     expect(await schedule('status')).toMatchObject({ installed: false });
   });
 
-  test('install under another spelling keeps the one timer the binding has', async () => {
-    const { archonHome, alias, schedule, timerFiles } = await scheduleFixture();
+  test('install under another spelling refuses rather than add a timer, and keeps the schedule', async () => {
+    const { archonHome, alias, path, schedule, timerFiles, timerPrefix } = await scheduleFixture();
     process.env.ARCHON_HOME = `${archonHome}${sep}`;
     await schedule('install');
+    await schedule('install');
     const installed = await timerFiles();
+    const [definition] = installed.filter(name => /\.(plist|xml)$/.test(name));
+    if (!definition) throw new Error('No timer installed');
+    const bytes = await readFile(join(dirname(timerPrefix), definition));
+    // The binding's schedule: every 1800 seconds, not at load.
+    if (process.platform === 'win32') {
+      const xml = bytes.subarray(2).toString('utf16le');
+      expect(xml).toContain('<Interval>PT30M</Interval>');
+      expect(xml).not.toContain('LogonTrigger');
+    } else {
+      const plist = bytes.toString('utf8');
+      expect(plist).toContain('<key>StartInterval</key>\n    <integer>1800</integer>');
+      expect(plist).toContain('<key>RunAtLoad</key>\n    <false/>');
+    }
 
-    for (const spelling of [`${archonHome}${sep}`, archonHome, alias]) {
+    // The job records ARCHON_HOME as spelled, so another spelling is refused, never added,
+    // naming the spelling it was installed with and the commands that replace it.
+    for (const spelling of [archonHome, alias]) {
       process.env.ARCHON_HOME = spelling;
-      await schedule('install');
+      const refusal = await schedule('install').then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      );
+      expect(refusal).toContain(
+        `It was installed with ARCHON_HOME ${archonHome}${sep}; this install would record ${spelling}.`
+      );
+      // The path, which holds a space, is one argument in the shell the operator runs:
+      // double quotes for Command Prompt and PowerShell, single quotes for a POSIX shell.
+      const config = process.platform === 'win32' ? `"${path}"` : `'${path}'`;
+      expect(commandsIn(refusal)).toEqual([
+        `archon trigger schedule remove --config ${config}`,
+        `archon trigger schedule install --config ${config}`,
+      ]);
       expect(await timerFiles()).toEqual(installed);
     }
+  });
+
+  test('status reports a timer definition it cannot read instead of calling it absent', async () => {
+    const { schedule, timerFiles, timerPrefix } = await scheduleFixture();
+    await schedule('install');
+    const [file] = await timerFiles();
+    if (!file) throw new Error('No timer installed');
+    const definition = join(dirname(timerPrefix), file);
+    expect(await schedule('status')).toMatchObject({ installed: true });
+
+    await rm(definition);
+    await mkdir(definition);
+    await expect(schedule('status')).rejects.toMatchObject({ code: 'EISDIR' });
+    await expect(schedule('remove')).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
+  test("a timer an earlier version installed under a link spelling is not this version's", async () => {
+    const { root, alias, path, schedules, schedule, timerFiles } = await scheduleFixture();
+    // The earlier id hashed ARCHON_HOME as written: here, the link.
+    const legacyId = createHash('sha256')
+      .update(JSON.stringify([alias, 'timer', 'timer']))
+      .digest('hex');
+    await installNativeSchedule(
+      {
+        id: legacyId,
+        programArguments: ['/opt/archon/bin/archon', 'trigger', 'fire', '--config', path],
+        workingDirectory: join(root, 'project'),
+        archonHome: alias,
+        path: '/usr/bin:/bin',
+        schedule: { intervalSeconds: 1800, runAtLoad: false },
+        output: 'log',
+        removeCommand: 'unused',
+        installCommand: 'unused',
+      },
+      schedules
+    );
+    const legacy = await timerFiles();
+    process.env.ARCHON_HOME = alias;
+    expect(await schedule('status')).toMatchObject({ installed: false });
+    expect(await schedule('remove')).toMatchObject({ removed: false });
+    expect(await timerFiles()).toEqual(legacy);
   });
 
   test('remove with no timer installed says nothing was removed', async () => {
