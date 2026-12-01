@@ -7,7 +7,6 @@ import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import type { ForgeOverview, ForgeProject } from '../lib/project-forge';
 import { takeRerun } from '../lib/rerun';
 import type { Project } from '../primitives/project';
-import type { Workflow } from '../primitives/workflow';
 import type { ProjectForge } from '../skills/forge';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
@@ -27,7 +26,6 @@ const WEB = 'https://forge.example/acme/archon';
 
 afterEach(() => {
   invalidate('project');
-  invalidate('workflows');
 });
 
 const item = (kind: 'issue' | 'pr', number: number, facts: object = {}) => ({
@@ -81,23 +79,10 @@ function forge(name: string, value: ForgeOverview = overview()): ForgeProject {
   };
 }
 
-const workflow = (name: string, ...inputs: string[]): Workflow => ({
-  name,
-  description: null,
-  source: 'bundled',
-  parseWarnings: [],
-  inputs: inputs.map(input => ({ name: input, required: false, default: null, description: null })),
-});
-
-function render(
-  data: ProjectForge | undefined,
-  element: ReactElement = <ForgePage />,
-  workflows = [workflow('archon-review', 'scope'), workflow('archon-ship', 'target')]
-): string {
+function render(data: ProjectForge | undefined, element: ReactElement = <ForgePage />): string {
   set(K.project(PROJECT.id), PROJECT);
   if (data === undefined) invalidate(K.projectForge(PROJECT.id));
   else set(K.projectForge(PROJECT.id), data);
-  set(K.workflows(PROJECT.path), { workflows, recommended: [] });
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={[`/console/p/${PROJECT.id}/forge`]}>
       <Routes>
@@ -105,15 +90,6 @@ function render(
       </Routes>
     </MemoryRouter>
   );
-}
-
-/** The value of the first `href` in `html` that contains `marker`, HTML-decoded. */
-function hrefWith(html: string, marker: string): string {
-  const href = [...html.matchAll(/href="([^"]*)"/g)]
-    .map(match => (match[1] ?? '').replaceAll('&amp;', '&'))
-    .find(value => value.includes(marker));
-  if (href === undefined) throw new Error(`no link containing ${marker}`);
-  return href;
 }
 
 /** The markup inside the link to `href`, which holds no other link. */
@@ -285,39 +261,34 @@ describe('the forge tab', () => {
     expect(html).toContain('30 PRs/MRs');
   });
 
-  test('Review and Ship open the start-run flow pre-filled with the item', () => {
+  test('every row starts a run on its item and leaves the workflow to the operator', () => {
     const html = render(forge('GitHub'));
-    expect(html).toContain('Draft');
-    const linked = (workflowName: string) => {
-      const [path = '', query = ''] = hrefWith(html, `workflow=${workflowName}`).split('?');
-      return { path, rerun: takeRerun(new URLSearchParams(query))?.rerun };
-    };
-    // `takeRerun` is what the draft run card reads to expand and fill itself.
-    expect(linked('archon-review')).toEqual({
-      path: '/console/p/p1',
-      rerun: { workflow: 'archon-review', message: null, inputs: { scope: `${WEB}/pull/6438` } },
-    });
-    expect(linked('archon-ship')).toEqual({
-      path: '/console/p/p1',
-      rerun: { workflow: 'archon-ship', message: null, inputs: { target: `${WEB}/issues/6447` } },
-    });
-  });
-
-  test('an action is offered only for a workflow the project has', () => {
-    const html = render(forge('GitHub'), <ForgePage />, [workflow('archon-ship', 'target')]);
-    expect(html).not.toContain('workflow=archon-review');
-    expect(html).toContain('workflow=archon-ship');
-  });
-
-  test('an action is not offered when the workflow no longer takes the item', () => {
-    // The draft card drops an input the workflow does not declare, so the run would
-    // start on something other than the row.
-    const html = render(forge('GitHub'), <ForgePage />, [
-      workflow('archon-review', 'pull_request'),
-      workflow('archon-ship', 'target'),
+    const links = [...html.matchAll(/<a ([^>]*)>(?:(?!<\/a>).)*Start a run<\/a>/g)].map(
+      ([, attrs = '']) => {
+        const attr = (name: string) => new RegExp(`${name}="([^"]*)"`).exec(attrs)?.[1] ?? '';
+        const [path = '', query = ''] = attr('href').replaceAll('&amp;', '&').split('?');
+        // `takeRerun` is what the draft run card reads to expand and fill itself.
+        return {
+          label: attr('aria-label'),
+          path,
+          rerun: takeRerun(new URLSearchParams(query))?.rerun,
+        };
+      }
+    );
+    expect(links).toEqual([
+      {
+        label: 'Start a run on #6438',
+        path: '/console/p/p1',
+        rerun: { workflow: null, message: `${WEB}/pull/6438`, inputs: {} },
+      },
+      {
+        label: 'Start a run on #6447',
+        path: '/console/p/p1',
+        rerun: { workflow: null, message: `${WEB}/issues/6447`, inputs: {} },
+      },
     ]);
-    expect(html).not.toContain('workflow=archon-review');
-    expect(html).toContain('workflow=archon-ship');
+    expect(html).not.toContain('workflow=');
+    expect(html).not.toContain('archon-');
   });
 
   test('the forge page shows its own tab while the forge is still being read', () => {

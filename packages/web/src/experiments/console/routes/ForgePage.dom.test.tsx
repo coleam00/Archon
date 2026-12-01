@@ -1,7 +1,7 @@
 /**
  * The forge tab mounted, for what it reads again: the read on screen stays while a refresh
  * runs, a refresh that fails is never shown as one that worked, and a failed read of the
- * forge or of the project's workflows can be tried again. The static renders in
+ * forge can be tried again. The static renders in
  * `ForgePage.test.tsx` cover what the tab draws.
  */
 import { afterEach, expect, test } from 'bun:test';
@@ -70,8 +70,6 @@ let shown: ForgeProject = BEFORE;
 /** How the server answers `?refresh=true`; each test that refreshes sets it. */
 let answerRefresh: () => Promise<Response>;
 let refreshes = 0;
-/** How the server answers the workflow list, for a test that does not seed it. */
-let answerWorkflows: () => Promise<Response>;
 let workflowReads = 0;
 globalThis.fetch = Object.assign(
   async (input: RequestInfo | URL): Promise<Response> => {
@@ -83,7 +81,7 @@ globalThis.fetch = Object.assign(
     }
     if (url.startsWith('/api/workflows?')) {
       workflowReads++;
-      return answerWorkflows();
+      return json({ workflows: [], recommended: [] });
     }
     throw new Error(`the test fetched ${url}`);
   },
@@ -97,17 +95,16 @@ afterEach(async () => {
   refreshes = 0;
   workflowReads = 0;
   shown = BEFORE;
-  for (const prefix of ['project', 'workflows', 'project-forge']) invalidate(prefix);
+  for (const prefix of ['project', 'project-forge']) invalidate(prefix);
 });
 
-async function mountForge({ seedWorkflows = true } = {}): Promise<{
+async function mountForge(): Promise<{
   page: HTMLElement;
   button: (label?: string) => HTMLButtonElement;
   synced: () => string;
 }> {
   set(K.project(PROJECT.id), PROJECT);
   set(K.projectForge(PROJECT.id), shown);
-  if (seedWorkflows) set(K.workflows(PROJECT.path), { workflows: [], recommended: [] });
   const mounted = await mount(
     <MemoryRouter initialEntries={[`/console/p/${PROJECT.id}/forge`]}>
       <Routes>
@@ -251,19 +248,6 @@ test('the feed segments show only the chosen kind', async () => {
 
   await click(button('All'));
   expect(titles()).toHaveLength(3);
-});
-
-test('a workflow list that failed says Review and Ship are not offered, and can be read again', async () => {
-  answerWorkflows = async () => json({ error: 'Failed to list workflows' }, 500);
-  const { page, button } = await mountForge({ seedWorkflows: false });
-  expect(page.querySelector('[role="alert"]')?.textContent).toContain(
-    'Review and Ship are not offered'
-  );
-  expect(page.textContent).toContain('217');
-
-  answerWorkflows = async () => json({ workflows: [], recommended: [] });
-  await click(button('Try again'));
-  await settle();
-  expect(workflowReads).toBe(2);
-  expect(page.querySelector('[role="alert"]')).toBeNull();
+  // Each row's "Start a run" leaves the workflow to the draft card, so the tab reads none.
+  expect(workflowReads).toBe(0);
 });

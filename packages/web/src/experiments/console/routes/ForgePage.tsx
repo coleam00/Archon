@@ -28,9 +28,8 @@ import {
   type ForgeOverview,
   type ForgeProject,
 } from '../lib/project-forge';
-import { rerunPath } from '../lib/rerun';
+import { startRunPath } from '../lib/rerun';
 import type { Project } from '../primitives/project';
-import type { Workflow } from '../primitives/workflow';
 import * as skill from '../skills';
 import type { ProjectForge } from '../skills/forge';
 import { useEntity } from '../store/cache';
@@ -39,34 +38,6 @@ import { K } from '../store/keys';
 type Stats = ForgeOverview['stats'];
 type Stat = NonNullable<Stats[keyof Stats]>;
 
-/** The project's workflows, which decide the Review and Ship actions, and their read's failure. */
-interface ProjectWorkflows {
-  list: readonly Workflow[];
-  /** Set when the list could not be read, so no action can be offered. */
-  failure: Error | undefined;
-  retry: () => void;
-}
-
-/**
- * The workflow each row's action starts, and the input that takes the item. The draft card
- * falls back to another workflow when the project lacks the one a link names, and drops an
- * input the workflow does not declare, so an action is offered only when the project's
- * workflow of that name declares that input.
- */
-const ITEM_ACTIONS = {
-  pr: { label: 'Review', workflow: 'archon-review', input: 'scope' },
-  issue: { label: 'Ship', workflow: 'archon-ship', input: 'target' },
-} as const;
-type ItemAction = (typeof ITEM_ACTIONS)[keyof typeof ITEM_ACTIONS];
-
-function takesItem(workflows: readonly Workflow[], action: ItemAction): boolean {
-  return workflows.some(
-    workflow =>
-      workflow.name === action.workflow &&
-      workflow.inputs.some(input => input.name === action.input)
-  );
-}
-
 /** `/console/p/:projectId/forge`: the project's repository on its forge. */
 export function ForgePage(): ReactElement {
   const { projectId = '' } = useParams<{ projectId: string }>();
@@ -74,12 +45,6 @@ export function ForgePage(): ReactElement {
     skill.getProject(projectId)
   );
   const forge = useProjectForge(projectId);
-  // Read beside the forge, not after it: a row whose action has not loaded yet looks like
-  // a row that has none.
-  const listed = useEntity(
-    project === undefined ? 'noop:forge-workflows' : K.workflows(project.path),
-    () => (project === undefined ? Promise.resolve(undefined) : skill.listWorkflows(project.path))
-  );
   if (forge.data?.kind === 'none') return <Navigate to={`/console/p/${projectId}`} replace />;
   return (
     <section className="flex h-full flex-col">
@@ -90,16 +55,7 @@ export function ForgePage(): ReactElement {
         <ProjectViewTabs projectId={projectId} active="forge" />
       </header>
       <div className="flex-1 overflow-y-auto px-4 pb-7.5 pt-5.5 md:px-7.5">
-        <ForgeBody
-          projectId={projectId}
-          workflows={{
-            list: listed.data?.workflows ?? [],
-            failure: listed.data === undefined ? listed.error : undefined,
-            retry: listed.refetch,
-          }}
-          forge={forge.data}
-          error={forge.error}
-        />
+        <ForgeBody projectId={projectId} forge={forge.data} error={forge.error} />
       </div>
     </section>
   );
@@ -107,12 +63,10 @@ export function ForgePage(): ReactElement {
 
 function ForgeBody({
   projectId,
-  workflows,
   forge,
   error,
 }: {
   projectId: string;
-  workflows: ProjectWorkflows;
   forge: Exclude<ProjectForge, { kind: 'none' }> | undefined;
   error: Error | undefined;
 }): ReactElement {
@@ -153,7 +107,6 @@ function ForgeBody({
   return (
     <ForgeOverviewView
       projectId={projectId}
-      workflows={workflows}
       forge={forge}
       overview={forge.overview.value}
       syncedAt={forge.overview.syncedAt}
@@ -183,14 +136,12 @@ function TryAgain({ projectId }: { projectId: string }): ReactElement {
 
 function ForgeOverviewView({
   projectId,
-  workflows,
   forge,
   overview,
   syncedAt,
   rereadError,
 }: {
   projectId: string;
-  workflows: ProjectWorkflows;
   forge: ForgeProject;
   overview: ForgeOverview;
   syncedAt: string;
@@ -221,22 +172,7 @@ function ForgeOverviewView({
       <AttentionCards forgeName={forge.forge.name} stats={overview.stats} you={you} />
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="flex min-w-0 flex-1 flex-col gap-3">
-          {workflows.failure === undefined ? null : (
-            <div role="alert" className="flex flex-wrap items-center gap-3">
-              <p className="min-w-0 text-console-12 text-error">
-                The project's workflows could not be listed, so Review and Ship are not offered:{' '}
-                {workflows.failure.message}
-              </p>
-              <button
-                type="button"
-                onClick={workflows.retry}
-                className="rounded border border-border px-2.5 py-1 text-console-12 text-text-primary hover:bg-surface-hover"
-              >
-                Try again
-              </button>
-            </div>
-          )}
-          <ActivityFeed overview={overview} projectId={projectId} workflows={workflows.list} />
+          <ActivityFeed overview={overview} projectId={projectId} />
         </div>
         {hasSide ? <SideColumn stats={overview.stats} days={days} /> : null}
       </div>
@@ -523,11 +459,9 @@ type FeedFilter = 'all' | ForgeItem['kind'];
 function ActivityFeed({
   overview,
   projectId,
-  workflows,
 }: {
   overview: ForgeOverview;
   projectId: string;
-  workflows: readonly Workflow[];
 }): ReactElement | null {
   const [filter, setFilter] = useState<FeedFilter>('all');
   const { pull_requests: prs, issues, stats } = overview;
@@ -578,7 +512,6 @@ function ActivityFeed({
               key={`${item.kind}-${item.ref.number.toString()}`}
               item={item}
               projectId={projectId}
-              workflows={workflows}
             />
           ))}
         </ul>
@@ -600,17 +533,9 @@ const ITEM_KINDS = {
   },
 } as const;
 
-function ItemRow({
-  item,
-  projectId,
-  workflows,
-}: {
-  item: ForgeItem;
-  projectId: string;
-  workflows: readonly Workflow[];
-}): ReactElement {
-  const action = ITEM_ACTIONS[item.kind];
+function ItemRow({ item, projectId }: { item: ForgeItem; projectId: string }): ReactElement {
   const kind = ITEM_KINDS[item.kind];
+  const startOn = `Start a run on #${item.ref.number.toString()}`;
   const meta: ReactElement[] = [
     <span key="number" className="font-mono">
       #{item.ref.number}
@@ -661,21 +586,15 @@ function ItemRow({
           )}
         </div>
       </div>
-      {takesItem(workflows, action) ? (
-        <Link
-          to={rerunPath({
-            projectId,
-            workflow: action.workflow,
-            userMessage: '',
-            suppliedInputs: { [action.input]: item.url },
-          })}
-          title={`Start ${action.workflow} on #${item.ref.number.toString()}`}
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border ${ACCENT_RING} bg-[color:var(--accent-soft)] px-2.5 py-1 text-console-12 font-semibold ${MAGENTA} hover:text-text-primary`}
-        >
-          <Play aria-hidden className="size-3" />
-          {action.label}
-        </Link>
-      ) : null}
+      <Link
+        to={startRunPath(projectId, item.url)}
+        title={startOn}
+        aria-label={startOn}
+        className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border ${ACCENT_RING} bg-[color:var(--accent-soft)] px-2.5 py-1 text-console-12 font-semibold ${MAGENTA} hover:text-text-primary`}
+      >
+        <Play aria-hidden className="size-3" />
+        Start a run
+      </Link>
     </li>
   );
 }
