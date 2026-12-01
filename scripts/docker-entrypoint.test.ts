@@ -1,9 +1,9 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
 
 const trackTempRoot = trackTempRoots();
@@ -18,23 +18,41 @@ const appMode = {
   WEBHOOK_SECRET: 'entrypoint-test-secret',
 };
 
+/**
+ * Stubs for container operations, leaving the complete entrypoint and Git real. They read
+ * only their environment, so every test shares one copy: on macOS each freshly written
+ * executable costs a security check on its first run, about half a second per fixture.
+ */
+let sharedBin: Promise<string> | undefined;
+let sharedBinRoot: string | undefined;
+afterAll(async () => {
+  if (sharedBinRoot) await removeTempTree(sharedBinRoot);
+});
+function stubBin(): Promise<string> {
+  sharedBin ??= (async () => {
+    sharedBinRoot = await mkdtemp(join(tmpdir(), 'docker-entrypoint-bin-'));
+    const bin = join(sharedBinRoot, 'bin');
+    await mkdir(bin);
+    for (const [name, script] of Object.entries({
+      mkdir: 'exit 0',
+      find: 'exit 0',
+      id: 'printf "%s\\n" "$TEST_UID"',
+      bun: 'if [ "$2" = "provision:docker" ] && [ "$FAIL_PROVISION" = "1" ]; then exit 42; fi\nprintf "entrypoint-test: %s\\n" "$*"',
+      gosu: 'printf "%s:%s\\n" "$1" "$2" >> "$RUNNER_LOG"\nshift\nexec "$@"',
+    })) {
+      await writeFile(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    }
+    return bin;
+  })();
+  return sharedBin;
+}
+
 async function fixture(uid = '1001') {
   const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'docker-entrypoint-')));
-  const bin = join(root, 'bin');
+  const bin = await stubBin();
   const configPath = join(root, 'gitconfig');
   const runnerLog = join(root, 'runner-log');
-  await mkdir(bin);
   await writeFile(configPath, '');
-  // Stub container operations, leaving the complete entrypoint and Git real.
-  for (const [name, script] of Object.entries({
-    mkdir: 'exit 0',
-    find: 'exit 0',
-    id: 'printf "%s\\n" "$TEST_UID"',
-    bun: 'if [ "$2" = "provision:docker" ] && [ "$FAIL_PROVISION" = "1" ]; then exit 42; fi\nprintf "entrypoint-test: %s\\n" "$*"',
-    gosu: 'printf "%s:%s\\n" "$1" "$2" >> "$RUNNER_LOG"\nshift\nexec "$@"',
-  })) {
-    await writeFile(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-  }
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH ?? ''}`,

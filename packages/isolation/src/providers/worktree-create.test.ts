@@ -776,7 +776,9 @@ describe('fork PRs', () => {
     });
   });
 
-  test.each(['already exists', 'cannot lock ref: unable to update local ref'])(
+  // The text is never classified, so any wording takes the same path; each retry waits
+  // 250 ms more, so one wording is enough.
+  test.each(['cannot lock ref: unable to update local ref'])(
     'a fork fetch failure containing %s never deletes a branch and has bounded retries',
     async text => {
       const error = new git.GitFailure(
