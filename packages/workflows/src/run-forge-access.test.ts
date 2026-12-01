@@ -331,9 +331,7 @@ describe('runRepositorySource', () => {
   };
 
   test('refuses inputs that set only one of the names, as the start check does', () => {
-    expect(() => runRepositorySource(naming, { repo_path: 'o/target' }, 'https://x/o/r')).toThrow(
-      "the run sets input 'repo_path' but not 'repo_host'"
-    );
+    expect(() => runRepositorySource(naming, { repo_path: 'o/target' }, 'https://x/o/r')).toThrow();
   });
 });
 

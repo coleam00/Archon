@@ -34,7 +34,7 @@ import {
 import type { ChildWorkflowOutcome, RunChildWorkflowArgs } from './dag/child-run';
 import type { IWorkflowPlatform, ReleaseVerificationImages, WorkflowDeps } from './deps';
 import type { RunPhase } from './executor-shared';
-import { runWithAdoptedRunDir } from './workflow-variables';
+import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
@@ -353,11 +353,10 @@ export async function executeWorkflow(
       withArtifactWrites
     );
     await recordRunGraph(deps, workflow, workflowRun);
-    const executingRun = withDeclaredInputDefaults(workflow, workflowRun);
     const runRepository = await runRepositoryValue(
       deps,
       workflow,
-      executingRun,
+      workflowRun,
       dispatch.execution.execContext
     );
     await announceRunStart(
@@ -377,14 +376,15 @@ export async function executeWorkflow(
     // from a node re-enters
     // `executeWorkflow` and scopes its own (absent) adoption.
     const dagResult = await runWithAdoptedRunDir(adoptedRunDir, () =>
-      withArtifactWrites(() =>
-        executeDagWorkflow(
-          dagArgs(deps, platform, conversationId, cwd, workflow, executingRun, opts, {
-            dispatch,
-            paths,
-            workflowSourceRoots,
-            runRepository,
-          })
+      runWithRunRepository(runRepository, () =>
+        withArtifactWrites(() =>
+          executeDagWorkflow(
+            dagArgs(deps, platform, conversationId, cwd, workflow, workflowRun, opts, {
+              dispatch,
+              paths,
+              workflowSourceRoots,
+            })
+          )
         )
       )
     );
@@ -569,10 +569,11 @@ function withDeclaredInputDefaults(
 async function runRepositoryValue(
   deps: WorkflowDeps,
   workflow: ResolvedWorkflow,
-  executingRun: WorkflowRun,
+  workflowRun: WorkflowRun,
   execContext: ExecutionContext
 ): Promise<string> {
   if (execContext.kind !== 'host') return '';
+  const executingRun = withDeclaredInputDefaults(workflow, workflowRun);
   const codebase =
     executingRun.codebase_id === null
       ? null
@@ -595,7 +596,6 @@ function dagArgs(
     dispatch: RunDispatch;
     paths: PreparedRunPaths;
     workflowSourceRoots: ExecuteDagWorkflowOptions['workflowSourceRoots'];
-    runRepository: string;
   }
 ): ExecuteDagWorkflowOptions {
   const { dispatch, paths } = run;
@@ -607,14 +607,13 @@ function dagArgs(
     conversationId,
     cwd,
     workflow,
-    workflowRun,
+    workflowRun: withDeclaredInputDefaults(workflow, workflowRun),
     workflowProvider: scope.provider,
     workflowModel: scope.model,
     artifactsDir: paths.artifactsDir,
     stateDir: paths.stateDir,
     logDir: paths.logDir,
     baseBranch,
-    runRepository: run.runRepository,
     docsDir: dispatch.docsDir,
     config,
     configuredCommandFolder: config.commands.folder,

@@ -117,11 +117,6 @@ export interface RunInputs {
   stateDir: string;
   logDir: string;
   baseBranch: string;
-  /**
-   * The run's `ARCHON_RUN_REPOSITORY` value, computed once by the executor
-   * (`runRepositorySource`); `''` in a container. Forwarded unchanged into nested contexts.
-   */
-  runRepository: string;
   docsDir: string;
   configuredCommandFolder?: string;
   issueContext?: string;

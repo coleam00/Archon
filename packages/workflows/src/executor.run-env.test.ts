@@ -21,6 +21,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'path';
 import type { StoredProviderCredential, WorkflowDeps } from './deps';
 import { StoredCredentialDeliveryError } from './run-preflight';
+import type { WorkflowRun } from './schemas/workflow-run';
+import { currentRunRepository } from './workflow-variables';
 
 /** The environment a run's nodes see: DB env vars, per-user credentials and credential preflight. */
 
@@ -471,13 +473,23 @@ describe('credential preflight lifecycle', () => {
 });
 
 describe("the run's repository for its exec nodes", () => {
-  const registered = (repository_url: string | null) =>
+  /** What the run's exec nodes receive: the value in scope while its DAG executes. */
+  async function delivered(input: Parameters<typeof startWorkflow>[0]): Promise<unknown> {
+    let value: string | undefined;
+    mockExecuteDagWorkflow.mockImplementation(async () => {
+      value = currentRunRepository();
+      return undefined;
+    });
+    await startWorkflow(input);
+    return value;
+  }
+  const registered = (metadata: WorkflowRun['metadata'] = {}) =>
     makeStore({
-      createWorkflowRun: mock(async () => makeRun({ codebase_id: 'cb-1' })),
+      createWorkflowRun: mock(async () => makeRun({ codebase_id: 'cb-1', metadata })),
       getCodebase: mock(async () => ({
         id: 'cb-1',
         name: 'project',
-        repository_url,
+        repository_url: 'https://github.com/o/r.git',
         default_cwd: '/tmp',
         kind: 'repo' as const,
       })),
@@ -491,43 +503,29 @@ describe("the run's repository for its exec nodes", () => {
     },
   });
 
-  it("is the project's registered repository URL, for the forge to resolve", async () => {
-    await startWorkflow({ store: registered('https://github.com/o/r.git') });
-    expect(dagCall()?.runRepository).toBe(JSON.stringify({ remote: 'https://github.com/o/r.git' }));
+  it("is the registered repository when the pack's inputs could name one but the run sets neither", async () => {
+    expect(await delivered({ store: registered(), workflow: naming })).toBe(
+      JSON.stringify({ remote: 'https://github.com/o/r.git' })
+    );
   });
 
   it('is the repository the pack inputs name when the run sets both, over the registered one', async () => {
-    const store = registered('https://github.com/o/r.git');
-    store.createWorkflowRun = mock(async () =>
-      makeRun({
-        codebase_id: 'cb-1',
-        metadata: { inputs_values: { repo_host: 'github.com', repo_path: 'o/target' } },
-      })
-    );
-    await startWorkflow({ store, workflow: naming });
-    expect(dagCall()?.runRepository).toBe(
+    const store = registered({ inputs_values: { repo_host: 'github.com', repo_path: 'o/target' } });
+    expect(await delivered({ store, workflow: naming })).toBe(
       JSON.stringify({ repo: { host: 'github.com', path: 'o/target' } })
     );
   });
 
-  it('is null for a run with no registered repository', async () => {
-    await startWorkflow({ store: registered(null) });
-    expect(dagCall()?.runRepository).toBe('null');
-    resetExecutorMocks();
-    await startWorkflow({ workflow: naming });
-    expect(dagCall()?.runRepository).toBe('null');
-  });
-
   it('is empty in a container, which cannot reach the host forge', async () => {
-    const store = registered('https://github.com/o/r.git');
-    await startWorkflow({
+    const store = registered();
+    const value = await delivered({
       store,
       options: {
         execContext: { kind: 'container', containerId: 'cid' },
         container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
       },
     });
-    expect(dagCall()?.runRepository).toBe('');
+    expect(value).toBe('');
     expect(store.getCodebase).not.toHaveBeenCalled();
   });
 });

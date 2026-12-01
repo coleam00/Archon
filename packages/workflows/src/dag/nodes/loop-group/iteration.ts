@@ -291,7 +291,6 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     stateDir: ctx.stateDir,
     logDir: ctx.logDir,
     baseBranch: ctx.baseBranch,
-    runRepository: ctx.runRepository,
     docsDir: ctx.docsDir,
     configuredCommandFolder: undefined,
     issueContext: ctx.issueContext,

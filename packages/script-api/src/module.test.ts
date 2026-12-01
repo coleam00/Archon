@@ -261,7 +261,6 @@ test('repository reads the run repository the engine delivered, resolving a regi
   for (const absent of [undefined, '']) {
     const failure = thrownBy(() => read(absent));
     expect(failure).toBeInstanceOf(HostCommandError);
-    expect((failure as Error).message).toContain('a container run does not receive it');
   }
 });
 

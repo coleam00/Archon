@@ -117,48 +117,121 @@ nodes:
   ).toHaveLength(1);
 });
 
-test("a script node of a run on no item is told its project's registered repository", async () => {
-  await writeFile(
-    join(cwd, '.archon', 'workflows', 'repo.yaml'),
-    `name: repo
-description: a script that reads the run's repository
-nodes:
-  - id: read
-    runtime: bun
-    script: |
-      console.log(JSON.stringify({ source: JSON.parse(process.env.ARCHON_RUN_REPOSITORY!) }))
-`
-  );
+/** Discover `name` from the scratch project, failing with discovery's errors. */
+async function discovered(name: string) {
   const { workflows, errors } = await discoverWorkflows(cwd, {
     providers: providerRegistry,
     loadDefaults: false,
   });
-  const repo = workflows.find(found => found.workflow.name === 'repo')?.workflow;
-  if (!repo) throw new Error(`repo not discovered: ${JSON.stringify(errors)}`);
+  const found = workflows.find(entry => entry.workflow.name === name)?.workflow;
+  if (!found) throw new Error(`${name} not discovered: ${JSON.stringify(errors)}`);
+  return found;
+}
+
+const readRepository = `  - id: read
+    runtime: bun
+    script: |
+      import { emit, repository } from 'archon:script';
+      emit({ repository: repository() });
+`;
+
+test("a script node is told its project's registered repository, and no node sees its credential", async () => {
+  // The pack could name a repository through its inputs, and this run sets neither.
+  const pack = join(cwd, '.archon', 'workflows', 'factory');
+  await mkdir(join(pack, '.pack'), { recursive: true });
+  await mkdir(join(pack, 'repo'), { recursive: true });
+  await writeFile(
+    join(pack, '.pack', 'pack.yaml'),
+    'forge:\n  operations: [resolve]\n  repository: { host: repo_host, path: repo_path }\n'
+  );
+  await writeFile(
+    join(pack, 'repo', 'repo.yaml'),
+    `name: repo
+description: reads the run's repository
+nodes:
+${readRepository}  - id: dump
+    bash: env
+`
+  );
+  // Stands in for \`archon\`: resolves only the registered URL, whole and without its credential.
+  const host = join(cwd, 'host.ts');
+  await writeFile(
+    host,
+    `import { readFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+const remote = JSON.parse(readFileSync(args.at(-1)!, 'utf8')).remote;
+const known = remote === 'https://forge.example/team/repo.git';
+process.stdout.write(JSON.stringify(known
+  ? { operationId: 'x', ok: true, result: { op: 'resolve', value: { kind: 'resolved', forge: 'fake',
+      repo: { host: 'forge.example', path: 'team/repo' }, plugin: { name: 'fake', version: '1' } } } }
+  : { operationId: 'x', ok: false, error: { kind: 'invalid_request', message: 'unexpected ' + remote } }));
+process.exitCode = known ? 0 : 1;
+`
+  );
   const store = Object.assign(new InMemoryStore(), {
     getCodebase: async (id: string) => ({
       id,
       name: 'project',
-      repository_url: 'https://github.com/team/repo.git',
+      repository_url: 'https://archon:s3cret-token@forge.example/team/repo.git',
       default_cwd: cwd,
       kind: 'repo' as const,
     }),
   });
+  const previousCli = process.env.ARCHON_CLI_COMMAND;
+  process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, '--no-env-file', host]);
+  try {
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discovered('repo'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main', codebaseId: 'cb-1' }
+    );
+    expect(result.success).toBe(true);
+  } finally {
+    if (previousCli === undefined) delete process.env.ARCHON_CLI_COMMAND;
+    else process.env.ARCHON_CLI_COMMAND = previousCli;
+  }
+
+  const output = (step: string): string =>
+    String(
+      store.events.find(e => e.event_type === 'node_completed' && e.step_name === step)?.data
+        ?.node_output
+    );
+  expect(JSON.parse(output('read'))).toEqual({
+    repository: { host: 'forge.example', path: 'team/repo' },
+  });
+  expect(output('dump')).toContain('ARCHON_RUN_REPOSITORY=');
+  expect(JSON.stringify(store.events)).not.toContain('s3cret-token');
+});
+
+test("a script node of an unregistered run is told no repository, whatever its checkout's remotes", async () => {
+  Bun.spawnSync(['git', 'init', '-q', cwd]);
+  Bun.spawnSync(['git', '-C', cwd, 'remote', 'add', 'origin', 'https://github.com/team/repo.git']);
+  await writeFile(
+    join(cwd, '.archon', 'workflows', 'repo.yaml'),
+    `name: repo
+description: reads the run's repository
+nodes:
+${readRepository}`
+  );
+  const store = new InMemoryStore();
 
   const result = await executeWorkflow(
     makeDeps(store),
     makePlatform(),
     'conv-plat',
     cwd,
-    repo,
+    await discovered('repo'),
     'goal',
     { conversationId: 'conv-db' },
-    { baseBranch: 'main', codebaseId: 'cb-1' }
+    { baseBranch: 'main' }
   );
 
   expect(result.success).toBe(true);
   const event = store.events.find(e => e.event_type === 'node_completed' && e.step_name === 'read');
-  expect(JSON.parse(String(event?.data?.node_output))).toEqual({
-    source: { remote: 'https://github.com/team/repo.git' },
-  });
+  expect(JSON.parse(String(event?.data?.node_output))).toEqual({ repository: null });
 });

@@ -204,7 +204,6 @@ function instanceRunContext(
     stateDir: ctx.stateDir,
     logDir: ctx.logDir,
     baseBranch: ctx.baseBranch,
-    runRepository: ctx.runRepository,
     docsDir: ctx.docsDir,
     configuredCommandFolder: ctx.configuredCommandFolder,
     issueContext: ctx.issueContext,

@@ -62,8 +62,6 @@ export async function executeCodeNode(
         typedArtifactsFile: '',
         nodeOutcomesFile: '',
         nodeExecution: execution ?? null,
-        // A dry run belongs to no project, so it names no repository.
-        runRepository: 'null',
         inputEnvKeys: Object.keys(inputEnv),
       }),
     };

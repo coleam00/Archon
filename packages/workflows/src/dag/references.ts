@@ -162,17 +162,15 @@ function composedInputText(
  */
 export function buildNodeShellEnvironment(
   node: DagNode,
-  ctx: ShellInputContext & Pick<RunLayersContext, 'execContext' | 'runRepository'>,
+  ctx: ShellInputContext & Pick<RunLayersContext, 'execContext'>,
   envVars: NodeJS.ProcessEnv | undefined,
-  executionContext: Omit<ExecNodeEnvironmentContext, 'inputEnvKeys' | 'runRepository'>
+  executionContext: Omit<ExecNodeEnvironmentContext, 'inputEnvKeys'>
 ): NodeJS.ProcessEnv {
   const inputs = inputEnvVars(node, ctx);
-  const { runRepository } = ctx;
-  const inputEnvKeys = Object.keys(inputs);
   return {
     ...envVars,
     ...inputs,
-    ...buildExecNodeEnvironment({ ...executionContext, runRepository, inputEnvKeys }),
+    ...buildExecNodeEnvironment({ ...executionContext, inputEnvKeys: Object.keys(inputs) }),
     ...hostCliEnvironment(ctx.execContext, envVars ?? {}),
   };
 }

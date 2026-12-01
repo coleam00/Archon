@@ -2,7 +2,7 @@ import type { ExecutionContext } from '@archon/provider-contract';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
-import { currentNodeScratchDir, currentPackDir } from './workflow-variables';
+import { currentNodeScratchDir, currentPackDir, currentRunRepository } from './workflow-variables';
 import { packDirOrThrow, type PackDirScope } from './pack-dir';
 
 /** The part of a node's execution record its own process may read. */
@@ -39,12 +39,6 @@ export interface ExecNodeEnvironmentContext {
    * caller with no execution record passes `null`, which delivers an empty value.
    */
   nodeExecution: NodeExecutionIdentity | null;
-  /**
-   * The run's `ARCHON_RUN_REPOSITORY`: a `RunRepositorySource` as JSON, computed once per
-   * run by the executor, or `''` for a container run. A registered URL can carry userinfo,
-   * so the value is never logged.
-   */
-  runRepository: string;
   inputEnvKeys: readonly string[];
 }
 
@@ -75,7 +69,8 @@ export function buildExecNodeEnvironment(context: ExecNodeEnvironmentContext): N
     // project env and node bindings spread before this bag, so neither can shadow it.
     TYPED_ARTIFACTS_FILE: context.typedArtifactsFile,
     NODE_OUTCOMES_FILE: context.nodeOutcomesFile,
-    ARCHON_RUN_REPOSITORY: context.runRepository,
+    // From the run's scope too; empty outside it and in a container run.
+    ARCHON_RUN_REPOSITORY: currentRunRepository() ?? '',
     ARCHON_RUN_ENV_KEYS: '',
     ARCHON_NODE_EXECUTION:
       context.nodeExecution === null ? '' : nodeExecutionEnvValue(context.nodeExecution),
@@ -148,7 +143,6 @@ export const EXEC_NODE_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set(
       typedArtifactsFile: '',
       nodeOutcomesFile: '',
       nodeExecution: null,
-      runRepository: '',
       inputEnvKeys: [],
     })
   )
