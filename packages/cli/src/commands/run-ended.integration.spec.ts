@@ -192,9 +192,8 @@ async function makeFixture(label: string): Promise<Fixture> {
         ARCHON_NODE_EXECUTION: '',
         ARCHON_TRIGGER_HOST: '',
         DATABASE_URL: '',
-        // A shell inside an Archon run exports its own provider and webhook sources.
+        // A shell inside an Archon run exports its own provider.
         DEFAULT_AI_ASSISTANT: '',
-        ARCHON_WEBHOOK_SOURCES: '',
         ARCHON_HOME: archonHome,
         GITHUB_TOKEN: '',
         GH_TOKEN: '',
