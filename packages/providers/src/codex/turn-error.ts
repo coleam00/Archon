@@ -6,8 +6,7 @@ import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot';
 
 /**
  * The failure class of a failed Codex turn, read from `turn.error.codexErrorInfo` on
- * `turn/completed`, plus the one message prefix below where the structured channel has
- * already collapsed a dropped stream to `other`. A variant this table does not know,
+ * `turn/completed` and never from the message text. A variant this table does not know,
  * which the generated type allows, is `unknown`.
  */
 
@@ -82,38 +81,11 @@ export interface TurnFailureClass {
 }
 
 /**
- * `CodexErr::Stream`'s display prefix. Codex 0.167 maps `CodexErrorDetails::Stream` to
- * `other` (openai/codex#64403), so a dropped stream reaches Archon with no structured
- * class. This exact prefix, not a keyword, is what is left to classify; a rewording
- * stays `unknown` rather than being guessed at.
- */
-const STREAM_DISCONNECT_PREFIX = 'stream disconnected before completion:';
-
-/**
  * @param info `codexErrorInfo` as received; typed `unknown` because the user's Codex
  *   version decides its shape, not the generated type.
  * @param rateLimits the last `account/rateLimits/updated` snapshot this turn received.
- * @param message `turn.error.message`, read only when `info` yields `unknown`.
  */
 export function classifyTurnError(
-  info: unknown,
-  rateLimits: RateLimitSnapshot | undefined,
-  message?: string
-): TurnFailureClass {
-  const classified = classifyStructuredTurnError(info, rateLimits);
-  // Only where the structured channel said nothing: a variant it did classify always wins.
-  const collapsed = info === 'other' || info === null || info === undefined;
-  if (
-    !collapsed ||
-    classified.failureClass !== 'unknown' ||
-    !message?.startsWith(STREAM_DISCONNECT_PREFIX)
-  ) {
-    return classified;
-  }
-  return { failureClass: 'transient' };
-}
-
-function classifyStructuredTurnError(
   info: unknown,
   rateLimits: RateLimitSnapshot | undefined
 ): TurnFailureClass {
