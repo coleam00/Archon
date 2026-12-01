@@ -238,7 +238,10 @@ at 14 days. `retention.days: false` turns it off; 0, a negative number, a fracti
 other value refuses the config with an error naming the key. It is read from the global
 config only, and fresh at every pass, so a change applies to the next one.
 
-- **What it removes.** Only those three paths. The run's row and its events stay, so
+- **What it removes.** Only those three paths. The frozen source path is a link into the
+  project's shared source store (`workflow-source/store/`), so the store entry it names
+  goes only when no other run links to it; a dry run counts that entry the same way and
+  moves nothing. The run's row and its events stay, so
   `archon workflow runs`, run reads, `--item` reads, open items and asks keep working, and
   the run shows the status and results it ended with. The row records when the pass
   claimed its files for removal (`files_retired_at`), before it removes them, so a later

@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import {
   getArchonConfigPath,
   getArchonWorkspacesPath,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   getRunWorkflowSourceDirForRoot,
+  getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type {
@@ -273,4 +274,36 @@ test('a run the claim refuses, resumed since it was listed, keeps its files', as
   const report = await runRetentionPass(store, { days: 14, apply: true });
   for (const path of paths) expect(existsSync(path)).toBe(true);
   expect(report.projects).toEqual([]);
+});
+
+test('a shared source entry is measured by a dry run without being touched, and freed when no run links it', async () => {
+  // Two runs link one store entry; a third run's link is the only one to another entry.
+  const store = getWorkflowSourceStoreDirForRoot(projectRoot);
+  const shared = join(store, 'a'.repeat(64));
+  const own = join(store, 'b'.repeat(64));
+  for (const entry of [shared, own]) {
+    await mkdir(entry, { recursive: true });
+    await writeFile(join(entry, 'workflow.yaml'), 'x'.repeat(1000));
+  }
+  const runsDir = dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
+  await mkdir(runsDir, { recursive: true });
+  const link = async (n: number, entry: string) =>
+    symlink(relative(runsDir, entry), getRunWorkflowSourceDirForRoot(projectRoot, id(n)));
+  await link(1, own);
+  await link(2, shared);
+  await link(3, shared);
+  // Runs 1 and 2 are past the window; run 3 still links the shared entry.
+  const { store: runs } = storeOf({ eligible: [run(1), run(2)], kept: [] });
+
+  const dry = await runRetentionPass(runs, { days: 14, apply: false });
+  for (const entry of [shared, own]) expect(existsSync(entry)).toBe(true);
+  expect(readdirSync(store).sort()).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+
+  const applied = await runRetentionPass(runs, { days: 14, apply: true });
+  expect(existsSync(own)).toBe(false);
+  expect(existsSync(shared)).toBe(true);
+  // The dry run counted the entry the pass then freed, and not the one run 3 still links.
+  expect(applied.projects).toEqual(dry.projects);
+  expect(applied.projects[0]?.bytes).toBeGreaterThanOrEqual(1000);
+  expect(applied.projects[0]?.bytes).toBeLessThan(2000);
 });
