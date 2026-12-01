@@ -35,6 +35,7 @@
     "./attention-needs": "./src/attention-needs.ts",
     "./item-read": "./src/item-read.ts",
     "./item-of-run": "./src/item-of-run.ts",
+    "./owner-observation": "./src/owner-observation.ts",
     "./item-window": "./src/item-window.ts",
     "./item-standing": "./src/item-standing.ts",
     "./item-end": "./src/item-end.ts",

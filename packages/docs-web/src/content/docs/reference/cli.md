@@ -192,6 +192,8 @@ archon serve --port 4000
 archon serve --download-only
 ```
 
+The server starts [trigger bindings](/guides/workflow-triggers/) for one host: `ARCHON_TRIGGER_HOST` when set, otherwise this machine's host name, the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host and where it came from. Set `ARCHON_TRIGGER_HOST` to pin the host when the host name is not stable, or when several machines share one database.
+
 The server executable is cached at `~/.archon/server/<version>/` and the web UI at `~/.archon/web-dist/<version>/`. Upgrading the CLI downloads matching artifacts on the next `archon serve`. A failed download installs nothing for that asset and exits non-zero with its URL; retry with `archon serve --download-only`. Docker continues to bundle both.
 
 ### `version`
@@ -408,7 +410,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 | `--config <path>` | Load one sparse YAML config layer for this fresh run. Relative paths resolve from the directory named by `--cwd`, even when it is a repository subdirectory. Values in the file override persistent config and user AI preferences; explicit `--model` flags then replace only their named bindings. Works with `--dry-run` and `--detach`; the parent validates and seals the layer before handing it to a detached child, so later file edits cannot change that launch. A continuation restores the sealed layer recorded when the run started instead. A fresh start on an [item](#items) given neither `--config` nor `--config-from-run` runs on the config the item's most recent run was started with. |
 | `--config-from-run <run-id>` | Start this fresh run with the run config layer the named run was started with, as if its `--config` file were passed again. A run started without `--config` contributes nothing, so the new run uses the install's config alone. Use it when one workflow launches another to continue the same work, so the continuation keeps the provider configuration it started on. Exclusive with `--config`. Works with `--detach`. |
 | `--adopt <run-id>` | Start a new run in a terminal run's exact worktree or branch, with `adopted_from_run_id` provenance and `$ADOPTED_RUN_DIR` access. Inherits its recorded AI configuration; conflicting AI config or model overrides are rejected. A unique run-id prefix resolves within the launch project; ambiguous prefixes fail with candidate IDs unless `--chat-project-id` scopes selection. With that flag, use a longer prefix or full ID. Adoption never infers a run from workflow name or prompt text. |
-| `--supersedes <run-id>` | Start in a fresh estate while recording that this run replaces a terminal prior run. Accepts a unique prefix within the launch project; ambiguous prefixes fail with candidate IDs unless `--chat-project-id` scopes selection. With that flag, use a longer prefix or full ID. Full IDs select the exact run, including another project unless `--chat-project-id` restricts selection. Unlike `--adopt`, it inherits no checkout. Given with no workflow name (`archon workflow run --supersedes <run-id>`), it starts that run again from its record: the same workflow, message, inputs and definitions source, on the same item, in the run's project wherever it is invoked from. A run whose definitions were read from a base branch starts on that branch again, as though `--base <branch>` were passed; an explicit `--base` wins. A restart invoked outside the run's project starts from the project's registered checkout. Inputs are passed as the text the run recorded, as `--input` would pass them, so a number or boolean a trigger binding supplied arrives as its text. A run started on another run's checkout adopts that run when it continued the checkout, or cuts a fresh worktree at the hand-off's commit when it worked on a copy. Any other run starts in a fresh worktree, also when the first start used `--no-worktree`; pass `--no-worktree` again to run in place. This form refuses `--input`, `--input-file`, `--workflow-source`, `--adopt`, `--from` and `--from-branch`, which the record supplies, and `--detach`; name the workflow to pass them. |
+| `--supersedes <run-id>` | Start in a fresh estate while recording that this run replaces a terminal prior run. Accepts a unique prefix within the launch project; ambiguous prefixes fail with candidate IDs unless `--chat-project-id` scopes selection. With that flag, use a longer prefix or full ID. Full IDs select the exact run, including another project unless `--chat-project-id` restricts selection. Unlike `--adopt`, it inherits no checkout. When it names the same workflow as the superseded run, it starts from the inputs that run recorded: each `--input` or `--input-file` replaces the input it names and adds one the record lacks, so a restart that changes one input passes only that one. When it names a different workflow, it takes only the inputs typed for it. Given with no workflow name (`archon workflow run --supersedes <run-id>`), it starts that run again from its record: the same workflow, message, inputs and definitions source, on the same item, in the run's project wherever it is invoked from. A run whose definitions were read from a base branch starts on that branch again, as though `--base <branch>` were passed; an explicit `--base` wins. A restart invoked outside the run's project starts from the project's registered checkout. Inputs are passed as the text the run recorded, as `--input` would pass them, so a number or boolean a trigger binding supplied arrives as its text. A run started on another run's checkout adopts that run when it continued the checkout, or cuts a fresh worktree at the hand-off's commit when it worked on a copy. Any other run starts in a fresh worktree, also when the first start used `--no-worktree`; pass `--no-worktree` again to run in place. This form refuses `--input`, `--input-file`, `--workflow-source`, `--adopt`, `--from` and `--from-branch`, which the record supplies, and `--detach`; name the workflow to pass them. |
 | `--item <key>` | Name the [item](#items) this fresh run belongs to. Without it, a run started with `--adopt` or `--supersedes` belongs to the item of the run it continues. A resumed run keeps its own. |
 | `--quiet`, `-q` | Suppress the progress lines on stderr |
 | `--verbose`, `-v` | Also print tool calls (name and duration) in the progress lines, and debug logs |
@@ -684,6 +686,7 @@ Show active runs (running and paused) for the current project, resolved from `cw
 archon workflow status
 archon workflow status --json
 archon workflow status --all       # active runs across all projects
+archon workflow status --all --lost # only active runs reported unreachable, install-wide
 archon workflow status --verbose   # add a per-node summary for each run
 archon workflow status --json --verbose
 ```
@@ -699,6 +702,19 @@ history. In JSON, `active_nodes` is the ordered list of unresolved node starts: 
 an identifier and `node_suspended` keeps it active, while `node_completed`, `node_failed`, `node_skipped`, and
 `node_skipped_prior_success` remove it. Retries re-add the node in their new start position. This
 is node lifecycle state, not evidence that a process owner is alive.
+
+Each `running` run also carries what this process observes about its owner, by the rule
+`workflow wait` and `workflow resume` use: an `Owner:` line in text and `owner` in JSON,
+`reachable`, `unreachable` or `unknown`. An owner on another host or user is `unknown`, never
+`unreachable`; a run that needs no owner carries null. For an `unreachable` run the text names
+the two commands that move it, `archon workflow resume <id>` and `archon workflow abandon <id>`.
+Reading changes nothing. `--lost` keeps only the `unreachable` runs in the selected scope, like
+the rest of `status`; `archon workflow status --all --lost` is the install-wide recovery read
+after a crash or a kill, since it checks every active run rather than the bounded listing. A run
+whose owner reads `unknown` is never listed. JSON carries `ownerFilter: "unreachable"` with
+`--lost` (`null` otherwise). `unreachable` means the recorded owner on this host did not answer
+on two reads; a live process whose endpoint is unresponsive reads the same way, so check before
+`abandon`.
 
 Tool-call advisories appear in nonverbose text and in the JSON `attention` field. The run remains `running`; every overdue tool shows its node, provider, sanitized command/title, and elapsed/no-progress duration. The default is 30 minutes without reported progress; see [workflow attention settings](/reference/configuration/#workflow-attention-and-continuation-settings).
 
@@ -1859,8 +1875,9 @@ no binding matches, such as an answer choosing an option no binding names, says 
 started. The answer is
 recorded either way. A trigger file that cannot be read refuses the close that would settle the
 set, naming the file. An answer recorded through the server (the Web UI, the API or chat) writes
-the start the same way, but the server prepares only starts on the host its
-`ARCHON_TRIGGER_HOST` names; a start on any other host waits for that host's next drain. See
+the start the same way, but the server prepares only starts on its trigger host:
+`ARCHON_TRIGGER_HOST`, or the machine's host name when that is unset, the same host
+`pack bindings` defaults to. A start on any other host waits for that host's next drain. See
 [who prepares the start](/guides/workflow-triggers/#who-prepares-the-start).
 
 `--json` prints `{ ok: true, ref, action, settled?, nothingStarted?, unchanged?, waiting?, notStarted?, startsUnread? }`:
@@ -3184,7 +3201,7 @@ Chat prints text; `--json` is not supported.
 
 ### `trigger`
 
-Start workflows from deployment bindings and inspect durable resource admission; `archon trigger --help` lists the subcommands. A server with `ARCHON_TRIGGER_HOST` set hosts the same bindings without these commands. See [workflow triggers](/guides/workflow-triggers/) for configuration, capacity, overlap policy and recovery.
+Start workflows from deployment bindings and inspect durable resource admission; `archon trigger --help` lists the subcommands. A running server hosts the same bindings without these commands for its trigger host: `ARCHON_TRIGGER_HOST`, or the machine's host name when that is unset. See [workflow triggers](/guides/workflow-triggers/) for configuration, capacity, overlap policy and recovery.
 
 `trigger fire --input <name>=<value>` sets one event input from the command line; repeat it per input. It speaks the grammar `workflow run --input` does: the split is on the first `=`, and the value is text, so a number or an object still goes in the `--inputs <file>` JSON. Like `--inputs`, it sets the event inputs the binding maps onto its workflow, not the workflow's declared inputs. The two flags combine, but a name given by both is refused, naming the input; so is a malformed assignment, such as one without `=`. Both are refused before anything is recorded. `archon trigger fire --config <file> --input key=issue-946 --input source=github` starts the run a file holding `{"key": "issue-946", "source": "github"}` would.
 
@@ -3325,7 +3342,7 @@ Only `--repo` is required. `--host`, `--run-as`, `--cwd` and `--out` each have a
 
 - `<pack>` is the pack's folder name (`sdlc`), or `<owner>.<name>` for an installed pack. It is discovered from `--cwd` as a run there would find it, so a project's copy of a pack wins over the bundled one. With `--workflow-source`, it is discovered from there instead, including [a pack's own folder](#a-pack-folder-as-the-source). The output names the copy it read and any other copy in reach, as `pack graph` does; `--json` carries them as `loaded` and `otherCopies`.
 - `--repo` is the repository the bindings act on, such as `github.com/acme/widgets`.
-- `--host` is the execution host the starts are assigned to: the server's `ARCHON_TRIGGER_HOST`, or the host you pass to `trigger drain`. The default is `ARCHON_TRIGGER_HOST` when this install sets it (in the environment or `~/.archon/.env`), so the server drains the event bindings' starts, and otherwise this machine's host name. A host ID is a label each binding carries: `trigger fire` drains the host its file names, and a run end drains every host the triggers directory names, so either default matches this machine's starts. Only the server needs a setting, for event bindings: start it with `ARCHON_TRIGGER_HOST` set to the printed host.
+- `--host` is the execution host the starts are assigned to: the server's trigger host, or the host you pass to `trigger drain`. The default is the host the server on this machine drains: `ARCHON_TRIGGER_HOST` when this install sets it (in the environment or `~/.archon/.env`), and otherwise this machine's host name. Both read the same default, so a server started with no setting runs the starts these bindings write. A host ID is a label each binding carries: `trigger fire` drains the host its file names, and a run end drains every host the triggers directory names, so the default also matches this machine's other starts. Pass `--host` or set `ARCHON_TRIGGER_HOST` when the host name is not stable, such as a macOS `.local` name that changes with the network.
 - `--run-as` is the Archon user the runs act as. The default is your user, the one `archon trigger whoami` prints, created on first use. The command does not check that an explicit user exists; `trigger schedule install` and a webhook delivery do.
 - `--cwd` is the checkout the runs launch in. It is written as an absolute path. The default is the root of the git checkout around the current directory when one of its remotes is `--repo`; otherwise the command refuses and asks for `--cwd`.
 - `--config` is the default [run config](#per-run-config-files) of the written bindings' starts, written as `launch.configSource`. It is how model aliases reach a start without the pack naming a model. The file is loaded once before anything is written, so a bad path fails here. A start on an item whose most recent run recorded a config carries that run's config instead, so editing this file does not change items already in flight; `workflow run --item <key> --config <file>` changes an item's config (see [Items](#items)).

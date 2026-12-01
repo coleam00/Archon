@@ -103,7 +103,8 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--supersedes <run-id>',
     description:
-      "Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance.\n" +
+      "Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance,\n" +
+      "and when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.\n" +
       'With no name, start that run again from its record: project, workflow, source, base, inputs and\n' +
       'checkout hand-off; an explicit --base wins over the recorded base',
     owners: [{ command: 'workflow', subcommand: 'run' }],
@@ -224,6 +225,12 @@ export const orderedFlags: FlagHelp[] = [
     description:
       "For 'workflow run': refuse instead of waiting, naming the resource when the workflow's\nresource is full, or the holding run when another run of the workflow on the same --item\nis not terminal (with or without a resource:), or who set the install hold while it is set",
     owners: [{ command: 'workflow', subcommand: 'run' }],
+  },
+  {
+    spec: '--lost',
+    description:
+      "For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer",
+    owners: [{ command: 'workflow', subcommand: 'status' }],
   },
   {
     spec: '--all',

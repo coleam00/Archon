@@ -14,7 +14,7 @@ Set these in your shell, `~/.archon/.env` for user-wide settings, or `<cwd>/.arc
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `CLAUDE_BIN_PATH` | No (binary builds autodetect `~/.local/bin/claude`) | Absolute path to the Claude Code binary, SDK `cli.js`, or the npm platform-package directory (e.g. `@anthropic-ai/claude-code-win32-x64`, auto-expanded to `claude`/`claude.exe`). Takes precedence over `assistants.claude.claudeBinaryPath` in both source and compiled installs. Without either pin, compiled builds autodetect the native-installer path; dev mode (`bun run`) lets the SDK resolve via `node_modules`. Invalid explicit pins fail in either mode. |
+| `CLAUDE_BIN_PATH` | No (binary builds autodetect `~/.local/bin/claude`, then `claude` on `PATH`) | Absolute path to the Claude Code binary, SDK `cli.js`, or the npm platform-package directory (e.g. `@anthropic-ai/claude-code-win32-x64`, auto-expanded to `claude`/`claude.exe`). Takes precedence over `assistants.claude.claudeBinaryPath` in both source and compiled installs. Without either pin, compiled builds autodetect the native-installer path, then `PATH`; dev mode (`bun run`) lets the SDK resolve via `node_modules`. Invalid explicit pins fail in either mode. |
 | `CLAUDE_USE_GLOBAL_AUTH` | No | Startup-check marker for a `claude /login` session; Claude Code never reads it. Set automatically when no other Claude token is set. A Docker container has no login session, so set a token or key there. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | No | OAuth token from `claude setup-token` |
 | `CLAUDE_API_KEY` | No | Anthropic API key for pay-per-use |
