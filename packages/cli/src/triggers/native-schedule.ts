@@ -198,8 +198,13 @@ function requireBackend(target: NativeScheduleTarget, options: NativeScheduleOpt
   return backend;
 }
 
-/** A POSIX shell word, for a command the operator is told to run. */
-export function shellQuote(value: string): string {
+/**
+ * One argument of a command the operator is told to run, in the shell of `platform`. Windows
+ * paths cannot contain `"`, and both Command Prompt and PowerShell read a double-quoted path
+ * as one argument; POSIX shells get single quotes.
+ */
+export function shellQuote(value: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return `"${value}"`;
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
@@ -209,7 +214,7 @@ function scheduleByHand(job: ScheduledJob, reason: string): NativeScheduleUnsupp
     `cd ${shellQuote(job.workingDirectory)} &&`,
     `ARCHON_HOME=${shellQuote(job.archonHome)}`,
     `PATH=${shellQuote(job.path)}`,
-    ...job.programArguments.map(shellQuote),
+    ...job.programArguments.map(argument => shellQuote(argument)),
   ].join(' ');
   return new NativeScheduleUnsupportedError(
     `This host has no scheduler Archon can install a timer with (${reason}). ` +

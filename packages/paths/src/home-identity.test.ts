@@ -38,16 +38,17 @@ describe('archonHomeIdentity', () => {
     }
   });
 
-  test('a link followed by `..` is read through the link, as the filesystem reads it', async () => {
+  test('a link followed by `..` is folded as text, as every join under the home is', async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-home-identity-')));
     try {
       await mkdir(join(root, 'actual', 'nested'), { recursive: true });
-      await mkdir(join(root, 'actual', 'home'));
+      await mkdir(join(root, 'home'));
       await symlink(join(root, 'actual', 'nested'), join(root, 'alias'), 'junction');
-      const through = (name: string): string => `${join(root, 'alias')}${sep}..${sep}${name}`;
-      expect(archonHomeIdentity(through('home'))).toBe(join(root, 'actual', 'home'));
-      // A home that does not exist yet goes through the link the same way.
-      expect(archonHomeIdentity(through('fresh'))).toBe(join(root, 'actual', 'fresh'));
+      // The install joins `schedules`, its database and its logs onto the home as text, which
+      // drops `alias/..`; the identity must name the directory those paths reach.
+      expect(archonHomeIdentity(`${join(root, 'alias')}${sep}..${sep}home`)).toBe(
+        join(root, 'home')
+      );
     } finally {
       await removeTempTree(root);
     }

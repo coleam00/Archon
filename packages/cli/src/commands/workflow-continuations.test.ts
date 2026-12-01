@@ -120,6 +120,7 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
 }
 import { workflowContinuationCommand } from './workflow-continuations';
 import { workflowWakeScheduleCommand } from './wake-schedule';
+import { isolationCleanupScheduleCommand } from './isolation-schedule';
 
 beforeEach(() => {
   output.length = 0;
@@ -531,6 +532,29 @@ test('a watch following the wake job records its last pass, and status reports a
     expect(
       (await readdir(join(home, 'schedules'))).filter(name => name.endsWith('.last-pass.json'))
     ).toEqual([]);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+test('cleanup schedule status and remove reach the job installed under another spelling', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-cleanup-schedule-')));
+  const home = join(root, 'home');
+  const link = join(root, 'home-link');
+  try {
+    await mkdir(home);
+    await symlink(home, link, 'junction');
+    await withHome(link, undefined, async () => {
+      expect(await isolationCleanupScheduleCommand(['install'], { json: true })).toBe(0);
+    });
+    const installedId = install.mock.calls[0]?.[0].id;
+    expect(installedId).toContain('isolation-cleanup-');
+    await withHome(`${home}${sep}`, undefined, async () => {
+      expect(await isolationCleanupScheduleCommand(['status'], { json: true })).toBe(0);
+      expect(await isolationCleanupScheduleCommand(['remove'], { json: true })).toBe(0);
+    });
+    expect(inspect.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
+    expect(remove.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
   } finally {
     await removeTempTree(root);
   }

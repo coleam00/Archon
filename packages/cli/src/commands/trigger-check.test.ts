@@ -632,9 +632,12 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       expect(refusal).toContain(
         `It was installed with ARCHON_HOME ${archonHome}${sep}; this install would record ${spelling}.`
       );
+      // The path, which holds a space, is one argument in the shell the operator runs:
+      // double quotes for Command Prompt and PowerShell, single quotes for a POSIX shell.
+      const config = process.platform === 'win32' ? `"${path}"` : `'${path}'`;
       expect(commandsIn(refusal)).toEqual([
-        `archon trigger schedule remove --config '${path}'`,
-        `archon trigger schedule install --config '${path}'`,
+        `archon trigger schedule remove --config ${config}`,
+        `archon trigger schedule install --config ${config}`,
       ]);
       expect(await timerFiles()).toEqual(installed);
     }
@@ -651,6 +654,7 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
     await rm(definition);
     await mkdir(definition);
     await expect(schedule('status')).rejects.toMatchObject({ code: 'EISDIR' });
+    await expect(schedule('remove')).rejects.toMatchObject({ code: 'EISDIR' });
   });
 
   test("a timer an earlier version installed under a link spelling is not this version's", async () => {
