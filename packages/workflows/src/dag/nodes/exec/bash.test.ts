@@ -5,6 +5,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { recordNodeProcessTrees } from '../../../subprocess';
 import { delimiter, join } from 'path';
 import { installArchonCliShim } from '@archon/paths/cli-command';
+import { envPath } from '@archon/paths/env-path';
 import { tmpdir } from 'os';
 import * as git from '@archon/git';
 import {
@@ -593,6 +594,8 @@ describe('executeDagWorkflow -- env var injection', () => {
       else process.env.ARCHON_CLI_COMMAND = savedCliCommand;
     });
 
+    const shimDir = (): string => installArchonCliShim(['/opt/archon/bin/archon']);
+
     const shadowingEnv = {
       MY_VAR: 'keep-me',
       WORKFLOW_ID: 'project-run',
@@ -624,15 +627,15 @@ describe('executeDagWorkflow -- env var injection', () => {
         { id: 'notes', kind: 'agent', source: { kind: 'inline', prompt: 'Keep notes.' } },
         {}
       );
-      expect(Object.keys(env).sort()).toEqual([
-        'ARCHON_CLI_COMMAND',
-        'ARCHON_NODE_EXECUTION',
-        'PATH',
-        'WORKFLOW_ID',
-      ]);
+      // The search path also arrives (under the inherited key's spelling); the CLI
+      // integration test proves where it leads.
+      expect(
+        Object.keys(env)
+          .filter(key => key.toUpperCase() !== 'PATH')
+          .sort()
+      ).toEqual(['ARCHON_CLI_COMMAND', 'ARCHON_NODE_EXECUTION', 'WORKFLOW_ID']);
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
-      expect(env.PATH?.split(delimiter)[0]).toBe(installArchonCliShim(['/opt/archon/bin/archon']));
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
       expect(execution).toHaveProperty('invocation');
       expect(execution).toHaveProperty('attempt');
@@ -664,10 +667,11 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.MY_VAR).toBe('keep-me');
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+      expect(envPath(env)?.split(delimiter)[0]).toBe(shimDir());
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'iterate' });
     });
 
-    it("project env cannot shadow a host shell node's CLI command or its archon shim", async () => {
+    async function shellNodeEnv(envVars: Record<string, string>): Promise<NodeJS.ProcessEnv> {
       const execSpy = spyOnNodeExec().mockResolvedValue({ stdout: 'ok\n', stderr: '' });
       try {
         await executeDagWorkflow(
@@ -680,17 +684,33 @@ describe('executeDagWorkflow -- env var injection', () => {
               nodes: [{ id: 'shell', kind: 'exec', runtime: 'sh', script: 'archon version' }],
             },
             workflowRun: makeWorkflowRun('identity-run'),
-            config: { ...minimalConfig, envVars: { ...shadowingEnv, PATH: '/project/bin' } },
+            config: { ...minimalConfig, envVars },
           })
         );
         const [call] = nodeExecCalls(execSpy.mock.calls);
-        const env = (call?.[2] as { env: NodeJS.ProcessEnv }).env;
-        expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
-        expect(env.PATH).toBe(
-          installArchonCliShim(['/opt/archon/bin/archon']) + delimiter + '/project/bin'
-        );
+        return (call?.[2] as { env: NodeJS.ProcessEnv }).env;
       } finally {
         execSpy.mockRestore();
+      }
+    }
+
+    it("project env cannot shadow a host shell node's CLI command or its archon shim", async () => {
+      const env = await shellNodeEnv({ ...shadowingEnv, PATH: '/project/bin' });
+      expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+      expect(env.PATH).toBe(shimDir() + delimiter + '/project/bin');
+    });
+
+    it('a shell node inheriting a Windows-style Path gets the shim first under that key', async () => {
+      const inherited = process.env.PATH;
+      delete process.env.PATH;
+      process.env.Path = '/inherited/bin';
+      try {
+        const env = await shellNodeEnv({});
+        expect(env.Path).toBe(shimDir() + delimiter + '/inherited/bin');
+        expect(env).not.toHaveProperty('PATH');
+      } finally {
+        delete process.env.Path;
+        process.env.PATH = inherited;
       }
     });
 

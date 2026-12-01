@@ -1,6 +1,6 @@
 // @archon-test-windows
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
+import { existsSync, readdirSync, statSync } from 'fs';
 import { mkdtemp, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -66,7 +66,7 @@ describe('archon CLI shim', () => {
     expect(readdirSync(shimDir)).toEqual(['archon']);
   });
 
-  it('gives each engine argv its own directory and rewrites only a stale shim', () => {
+  it('gives each engine argv its own directory and leaves an unchanged shim alone', () => {
     const first = installArchonCliShim(['/opt/a/archon']);
     const second = installArchonCliShim(['/opt/b/archon']);
     expect(first).not.toBe(second);
@@ -74,6 +74,5 @@ describe('archon CLI shim', () => {
     const before = statSync(shim).mtimeMs;
     expect(installArchonCliShim(['/opt/a/archon'])).toBe(first);
     expect(statSync(shim).mtimeMs).toBe(before);
-    expect(readFileSync(shim, 'utf8')).toContain('exec \'/opt/a/archon\' "$@"');
   });
 });

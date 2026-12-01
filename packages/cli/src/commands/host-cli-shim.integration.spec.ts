@@ -20,6 +20,11 @@ test.skipIf(process.platform === 'win32')(
     await mkdir(wrongBin);
     await writeFile(join(wrongBin, 'archon'), '#!/bin/sh\necho wrong-archon\n');
     await chmod(join(wrongBin, 'archon'), 0o755);
+    // The provider lists Claude plugins before the session starts; an empty inventory
+    // keeps the test off the host's Claude Code binary.
+    const claude = join(root, 'claude');
+    await writeFile(claude, "#!/bin/sh\necho '[]'\n");
+    await chmod(claude, 0o755);
     await writeFile(
       join(project, '.archon', 'workflows', 'which-archon.yaml'),
       `name: which-archon
@@ -45,6 +50,7 @@ nodes:
       ARCHON_CLI_COMMAND: '',
       ARCHON_TELEMETRY_DISABLED: '1',
       ARCHON_TEST_AGENT_SHELL: 'agent-shell-archon-version',
+      CLAUDE_BIN_PATH: claude,
     };
     const output = async (argv: string[]): Promise<{ code: number; out: string }> => {
       const child = Bun.spawn(argv, { cwd: project, env, stdout: 'pipe', stderr: 'pipe' });

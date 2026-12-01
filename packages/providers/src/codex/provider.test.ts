@@ -1495,6 +1495,12 @@ describe('CodexProvider', () => {
       const env = server.processes[0].env;
       expect(env.ARCHON_TEST_ONLY).toBe('yes');
       expect(env.PATH.split(process.platform === 'win32' ? ';' : ':')).toContain('/request/bin');
+      // The agent's shell PATH stays Codex's own (its shell snapshot): the request PATH is
+      // the app-server's environment, never a shell_environment_policy override.
+      expect(server.processes[0].args.join(' ')).not.toContain('shell_environment_policy');
+      expect(JSON.stringify(server.processes[0].requests)).not.toContain(
+        'shell_environment_policy'
+      );
       expect(env.HOME).toBe(process.env.HOME as string);
       expect(env.CODEX_HOME).toBe(process.env.CODEX_HOME as string);
     });
