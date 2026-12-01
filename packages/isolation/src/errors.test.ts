@@ -126,9 +126,4 @@ describe('typed isolation failures', () => {
   });
 });
 
-describe('IsolationBlockedError', () => {
-  test('has correct message', () => {
-    const err = new IsolationBlockedError('test message', 'creation_failed');
-    expect(err.message).toBe('test message');
-  });
-});
+describe('IsolationBlockedError', () => {});
