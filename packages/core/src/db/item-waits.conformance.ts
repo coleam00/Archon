@@ -250,7 +250,18 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     const harness = await makeHarness();
     try {
       const waiting = await completeWithWaits(harness, [checks(HEAD)]);
-      const done = await completeWithWaits(harness, undefined, { item: 'pr-8', workflow: 'other' });
+      // An ended run with a result on its item, which retirement must keep.
+      const doneRun = await harness.store.createWorkflowRun({
+        workflow_name: 'other',
+        user_message: '',
+        codebase_id: CONFORMANCE_CODEBASE_ID,
+        item_key: 'pr-8',
+      });
+      await harness.store.claimPendingWorkflowRun(doneRun.id);
+      await harness.store.completeWorkflowRun(doneRun.id, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'enum', value: 'planned' },
+      });
+      const done = doneRun.id;
       const old = new Date(Date.now() - 10 * 86_400_000);
       for (const id of [waiting, done])
         await harness.backdate(id, {
@@ -270,6 +281,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         expect.objectContaining({
           id: done,
           status: 'completed',
+          completed_outcome: 'planned',
           files_retired_at: expect.any(Date),
         }),
       ]);

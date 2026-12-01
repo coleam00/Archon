@@ -118,21 +118,43 @@ test('a run with a directory linked outside the workspace is kept whole and neve
   await rename(join(projectRoot, 'logs'), join(outside, 'logs'));
   await symlink(join(outside, 'logs'), join(projectRoot, 'logs'));
   const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
+  const info = spyOn(getLog(), 'info');
+  try {
+    const report = await runRetentionPass(store, { days: 14, apply: true });
+    expect(claims).toEqual([]);
+    for (const path of paths) expect(existsSync(path)).toBe(true);
+    expect(report.projects).toEqual([]);
+    expect(report.kept).toEqual([
+      { runId: id(1), reason: 'outside_workspace', detail: expect.stringContaining(outside) },
+    ]);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: id(1), reason: 'outside_workspace' }),
+      'run_files.retention_kept'
+    );
+  } finally {
+    info.mockRestore();
+  }
+});
 
+test('a run whose files another Archon home recorded is kept and never claimed', async () => {
+  const foreign = '/another/machine/.archon/workspaces/owner/repo';
+  const { store, claims } = storeOf({ eligible: [run(1, foreign)], kept: [] });
   const report = await runRetentionPass(store, { days: 14, apply: true });
   expect(claims).toEqual([]);
-  for (const path of paths) expect(existsSync(path)).toBe(true);
   expect(report.projects).toEqual([]);
-  expect(report.kept).toEqual([
-    { runId: id(1), reason: 'outside_workspace', detail: expect.stringContaining(outside) },
-  ]);
+  expect(report.kept).toEqual([{ runId: id(1), reason: 'other_home', detail: foreign }]);
 });
 
 test('a run whose removal fails part way is reported, not counted as freed, and the pass goes on', async () => {
-  const failing = await writeRunFiles(projectRoot, id(1));
-  const freed = await writeRunFiles(projectRoot, id(2));
+  // Known sizes and no directories but the one that fails, so the bytes can be checked.
+  await mkdir(join(projectRoot, 'logs'), { recursive: true });
+  const artifacts = getRunArtifactsDirForRoot(projectRoot, id(1));
+  await mkdir(artifacts, { recursive: true });
+  await writeFile(join(artifacts, 'out.txt'), 'a'.repeat(1000));
+  await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'b'.repeat(123));
+  const freed = [getRunLogPathForRoot(projectRoot, id(2))];
+  await writeFile(freed[0] ?? '', 'c'.repeat(456));
   const { store } = storeOf({ eligible: [run(1), run(2)], kept: [] });
-  const [artifacts] = failing;
   const info = spyOn(getLog(), 'info');
   const error = spyOn(getLog(), 'error');
   try {
@@ -145,12 +167,13 @@ test('a run whose removal fails part way is reported, not counted as freed, and 
       },
     });
     expect(report.failed).toEqual([
-      { runId: id(1), path: artifacts ?? '', error: expect.stringContaining('EACCES') },
+      { runId: id(1), path: artifacts, error: expect.stringContaining('EACCES') },
     ]);
     for (const path of freed) expect(existsSync(path)).toBe(false);
-    expect(existsSync(artifacts ?? '')).toBe(true);
-    // Only the run whose files all went counts; the bytes are everything that went.
-    expect(report.projects).toEqual([{ root: projectRoot, runs: 1, bytes: expect.any(Number) }]);
+    expect(existsSync(artifacts)).toBe(true);
+    // Only the run whose files all went counts; the bytes are everything that went: the
+    // failing run's log and the other run's log, not the artifacts that stayed.
+    expect(report.projects).toEqual([{ root: projectRoot, runs: 1, bytes: 123 + 456 }]);
     const retired = info.mock.calls.filter(([, event]) => event === 'run_files.retired');
     expect(retired.map(([fields]) => (fields as { runId: string }).runId)).toEqual([id(2)]);
     expect(error).toHaveBeenCalledWith(
@@ -176,8 +199,10 @@ test('a project whose run directory cannot be checked fails its run alone; other
 
   const report = await runRetentionPass(store, { days: 14, apply: true });
   expect(claims).toEqual([[id(2)]]);
+  // The damaged path is named, so the operator knows what to fix.
+  const damaged = getRunArtifactsDirForRoot(projectRoot, id(1));
   expect(report.failed).toEqual([
-    { runId: id(1), path: id(1), error: expect.stringContaining('ENOTDIR') },
+    { runId: id(1), path: damaged, error: expect.stringContaining('ENOTDIR') },
   ]);
   for (const path of healthy) expect(existsSync(path)).toBe(false);
   expect(report.projects.map(({ root, runs }) => ({ root, runs }))).toEqual([

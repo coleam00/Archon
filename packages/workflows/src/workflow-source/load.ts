@@ -8,7 +8,7 @@ import {
   type WorkflowSourceConfig,
 } from '../schemas/workflow-run';
 import type { BaseRunDefinitions, RunDefinitions } from '../schemas/run-metadata';
-import { runFilesRetiredMessage, type WorkflowRun } from '../schemas/workflow-run';
+import { assertRunFilesNotRetired, type WorkflowRun } from '../schemas/workflow-run';
 import { sourceReadError, WorkflowSourceIntegrityError } from './integrity';
 import {
   digestEntries,
@@ -144,8 +144,7 @@ export async function assertWorkflowSourceIntegrity(
   return capture.verifiedFiles;
 }
 
-/** A run whose recorded source run-file retention removed; the message says so. */
-export class RunFilesRetiredError extends Error {}
+export { RunFilesRetiredError } from '../schemas/workflow-run';
 
 /**
  * {@link resolveRunSourceCapture} for a run read from the store: a run whose files retention
@@ -158,8 +157,7 @@ export class RunFilesRetiredError extends Error {}
 export async function resolveRecordedRunSource(
   run: Pick<WorkflowRun, 'id' | 'metadata' | 'files_retired_at'>
 ): Promise<WorkflowSourceCapture | undefined> {
-  const retired = runFilesRetiredMessage(run);
-  if (retired) throw new RunFilesRetiredError(retired);
+  assertRunFilesNotRetired(run);
   return resolveRunSourceCapture(run.metadata);
 }
 

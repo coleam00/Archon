@@ -551,13 +551,47 @@ test('a watch runs run-file retention at its start and again after each interval
       process.emit('SIGTERM');
       return report([]);
     });
-    await withHome(home, undefined, () =>
-      withoutSleeps(async () => {
-        expect(
-          await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
-        ).toBe(1);
-      })
-    );
+    // The retention interval is held until the test releases it; every other sleep (the
+    // wake loop's 5 s) ends at once, so a retention loop that did not wait would pass again.
+    const intervalMs = 2 * 3_600_000;
+    const held = Promise.withResolvers<() => void>();
+    const originalTimeout = globalThis.setTimeout;
+    const timers: {
+      setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
+    } = globalThis;
+    const timer = spyOn(timers, 'setTimeout').mockImplementation((callback, delay) => {
+      if (delay === intervalMs) {
+        held.resolve(callback);
+        return originalTimeout(() => undefined, 0);
+      }
+      return originalTimeout(callback, 0);
+    });
+    const savedInterval = process.env.CLEANUP_INTERVAL_HOURS;
+    process.env.CLEANUP_INTERVAL_HOURS = '2';
+    // Stops the watch on its own if the second pass never comes, so the test fails fast.
+    const guard = originalTimeout(() => process.emit('SIGTERM'), 5_000);
+    try {
+      await withHome(home, undefined, async () => {
+        const watching = workflowContinuationCommand(host, 'wake', [], {
+          json: true,
+          watch: true,
+        });
+        // A loop that never waits ends the watch (its second pass stops it) before any hold.
+        const release = await Promise.race([held.promise, watching.then(() => undefined)]);
+        expect(release).toBeDefined();
+        // Many wake passes run while the interval is pending; retention does not.
+        for (let tick = 0; tick < 20; tick++) await new Promise(resolve => setImmediate(resolve));
+        expect(retentionPass).toHaveBeenCalledTimes(1);
+        release?.();
+        expect(await watching).toBe(1);
+      });
+    } finally {
+      clearTimeout(guard);
+      timer.mockRestore();
+      if (savedInterval === undefined) delete process.env.CLEANUP_INTERVAL_HOURS;
+      else process.env.CLEANUP_INTERVAL_HOURS = savedInterval;
+    }
+    expect(retentionPass).toHaveBeenCalledTimes(2);
     expect(stores).toEqual([host.deps.store, host.deps.store]);
     const record = (await readdir(join(home, 'schedules'))).find(name =>
       name.endsWith('.last-pass.json')

@@ -249,7 +249,9 @@ config only, and fresh at every pass, so a change applies to the next one.
   open on its item, has a `workflow:` sub-run that has not ended, or is continued from by a
   run that has not ended: the guards `workflow cleanup` applies. A run with a run
   directory that links outside `$ARCHON_HOME/workspaces` is kept too, and the path is
-  reported.
+  reported. So is a run whose files were recorded under another Archon home, such as
+  another machine sharing the same PostgreSQL database: that home's own pass removes
+  them, and this one does not mark the run.
 - **When it runs.** `archon serve` runs a pass at startup and then every
   `CLEANUP_INTERVAL_HOURS` (default 6), with its other cleanup.
   `archon workflow wake --watch`, the job `archon workflow wake schedule install` installs,
@@ -257,8 +259,8 @@ config only, and fresh at every pass, so a change applies to the next one.
   covered too; a failed pass shows in `archon workflow wake schedule status`.
   `archon workflow cleanup --retention` runs one on demand and lists what it would free
   before `--yes` removes it.
-- **Afterwards.** A run whose files were removed cannot be resumed, adopted or recovered by
-  its parent, and its source cannot be read: the refusal says retention removed them, and
+- **Afterwards.** A run whose files were retired cannot be resumed, adopted or recovered by
+  its parent, and its source cannot be read: the refusal says retention retired them, and
   a resume refusal gives the `archon workflow run --supersedes <run-id>` line that starts
   it again from its record.
   Reading its log or artifacts finds nothing.
@@ -267,8 +269,9 @@ config only, and fresh at every pass, so a change applies to the next one.
   every path it could not check or remove (`run_files.retention_removal_failed`, with the
   run) and a total (`run_files.retention_completed`). A path that fails is reported and the
   pass goes on to other runs and projects. A run whose removal failed part way is not
-  counted as freed; it stays retired, and `archon workflow cleanup <days>` later removes
-  what is left with its row. A run whose directories could not be checked is not retired,
+  counted as cleared, though the bytes that did go are; it stays retired with its row, and
+  what is left stays on disk until `archon workflow cleanup <days>` deletes the row and
+  removes it. A run whose directories could not be checked is not retired,
   and the next pass tries it again.
 
 `archon workflow cleanup <days>` is separate: it deletes whole runs, rows and events

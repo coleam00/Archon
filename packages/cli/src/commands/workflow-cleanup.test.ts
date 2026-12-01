@@ -18,6 +18,7 @@ import {
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
 import {
+  formatBytes,
   workflowCleanupCommand,
   workflowOrphanCleanupCommand,
   workflowRetentionCommand,
@@ -269,19 +270,20 @@ test('--retention lists what it would free per project, and removes the same wit
 });
 
 test('--retention shows a run it keeps because a run directory links outside the workspace', async () => {
-  const outside = roots(await mkdtemp(join(tmpdir(), 'workflow-cleanup-outside-')));
+  // A neutral name, so the reason is checked apart from the path.
+  const elsewhere = roots(await mkdtemp(join(tmpdir(), 'workflow-cleanup-linked-')));
   const paths = await writeRunFiles(id(1));
-  await rename(join(root, 'logs'), join(outside, 'logs'));
-  await symlink(join(outside, 'logs'), join(root, 'logs'));
+  await rename(join(root, 'logs'), join(elsewhere, 'logs'));
+  await symlink(join(elsewhere, 'logs'), join(root, 'logs'));
   const code = await workflowRetentionCommand(
     storeRetaining([{ id: id(1), output_root: root, codebase_id: null }]),
     { yes: true }
   );
   expect(code).toBe(0);
   for (const path of paths) expect(existsSync(path)).toBe(true);
-  const keptLine = out.find(line => line.includes(id(1)));
-  expect(keptLine).toContain('outside');
-  expect(keptLine).toContain(join(outside, 'logs'));
+  const keptLine = out.find(line => line.includes(id(1))) ?? '';
+  expect(keptLine).toContain(join(elsewhere, 'logs'));
+  expect(keptLine.replaceAll(join(elsewhere, 'logs'), '')).toMatch(/outside/);
 });
 
 test.skipIf(!permissionsHold)('--retention exits 1 naming a path it could not remove', async () => {
@@ -296,6 +298,9 @@ test.skipIf(!permissionsHold)('--retention exits 1 naming a path it could not re
     );
     expect(code).toBe(1);
     expect(err.join('\n')).toContain(artifacts ?? '');
+    // The log and source went; the summary shows their bytes, not that nothing was there.
+    expect(out.find(line => line.startsWith(`${root}: `))).toContain('0 run(s)');
+    expect(out.join('\n')).not.toContain('have files to remove');
   } finally {
     await chmod(parent, 0o700);
   }
@@ -311,4 +316,22 @@ test('--retention says retention is off when retention.days is false, and remove
   expect(code).toBe(0);
   for (const path of paths) expect(existsSync(path)).toBe(true);
   expect(out.join('\n')).toContain('retention.days');
+});
+
+test('--retention prints each project with the size of the files that go there', async () => {
+  const other = join(getArchonWorkspacesPath(), 'owner', 'other');
+  for (const [project, runId, size] of [
+    [root, id(1), 2000],
+    [other, id(2), 3000],
+  ] as const) {
+    await mkdir(join(project, 'logs'), { recursive: true });
+    await writeFile(getRunLogPathForRoot(project, runId), 'x'.repeat(size));
+  }
+  const host = storeRetaining([
+    { id: id(1), output_root: root, codebase_id: null },
+    { id: id(2), output_root: other, codebase_id: null },
+  ]);
+  expect(await workflowRetentionCommand(host, { yes: false })).toBe(0);
+  expect(out).toContain(`${root}: 1 run(s), ${formatBytes(2000)}`);
+  expect(out).toContain(`${other}: 1 run(s), ${formatBytes(3000)}`);
 });

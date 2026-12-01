@@ -22,7 +22,7 @@ import {
   CAPACITY_WAIT_METADATA_KEY,
   TOOL_CALL_ATTENTION_METADATA_KEY,
   readCapacityWait,
-  runFilesRetiredMessage,
+  assertRunFilesNotRetired,
   toolCallAttentionArraySchema,
 } from '../schemas/workflow-run';
 import { replaceStreamToolCallAttention } from '../schemas/run-attention';
@@ -233,12 +233,9 @@ export function createTransactionView(
   const resumableRun = (id: string, cursor?: ResumeClaimCursor): WorkflowRun => {
     requireOwnerlessLease(id, cursor);
     const run = row(id);
+    assertRunFilesNotRetired(run);
     const statusAllows = isResumable(run) || cursor?.kind === 'ownerless';
-    if (
-      !statusAllows ||
-      run.files_retired_at !== null ||
-      (cursor !== undefined && !resumeCursorMatches(run, cursor))
-    )
+    if (!statusAllows || (cursor !== undefined && !resumeCursorMatches(run, cursor)))
       throw new WorkflowNotResumableError(id, run.status);
     // An automatic claim never continues a run holding a live unknown outcome.
     const runEvents = events.filter(event => event.workflow_run_id === id);
@@ -665,8 +662,7 @@ export function createTransactionView(
         )
       )
         throw new Error('Not an engine-cancelled fan-out child');
-      const retired = runFilesRetiredMessage(run);
-      if (retired) throw new Error(`Workflow run ${id} cannot be recovered: ${retired}`);
+      assertRunFilesNotRetired(run);
       run.status = 'running';
       run.completed_at = null;
       run.active_phase_started_at = new Date();

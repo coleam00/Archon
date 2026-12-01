@@ -190,6 +190,7 @@ const KEPT_REASONS: Record<RetentionKeptReason, string> = {
   live_sub_run: 'a sub-run of it has not ended',
   live_continuation: 'a run that continues from it has not ended',
   outside_workspace: 'a run directory links outside the project workspace',
+  other_home: 'its files were recorded under another Archon home, whose own pass removes them',
 };
 
 /**
@@ -216,10 +217,12 @@ export async function workflowRetentionCommand(
     console.log(`${root}: ${String(runs)} run(s), ${formatBytes(bytes)}`);
   const runs = report.projects.reduce((sum, project) => sum + project.runs, 0);
   const bytes = report.projects.reduce((sum, project) => sum + project.bytes, 0);
+  // A project is listed for every run removal reached, so a removal that failed part way
+  // still shows the bytes that went; `runs` counts only the runs cleared whole.
   console.log(
-    runs === 0
+    report.projects.length === 0
       ? `No runs that ended more than ${String(days)} days ago have files to remove.`
-      : `${verb} ${formatBytes(bytes)} of ${String(runs)} run(s) that ended more than ${String(days)} days ago. Their rows and events stay.`
+      : `${verb} ${formatBytes(bytes)} from runs that ended more than ${String(days)} days ago; ${String(runs)} run(s) ${options.yes ? 'had' : 'would have'} all their files removed. Their rows and events stay.`
   );
   for (const { runId, reason, detail } of report.kept)
     console.log(`Kept ${runId}: ${KEPT_REASONS[reason]}${detail ? ` (${detail})` : ''}.`);
@@ -228,11 +231,11 @@ export async function workflowRetentionCommand(
       `${String(report.unlocated.length)} run(s) had no storage location to remove files from: ${report.unlocated.join(', ')}`
     );
   if (report.failed.length > 0) {
-    console.error(`Could not remove ${String(report.failed.length)} path(s):`);
+    console.error(`Could not check or remove ${String(report.failed.length)} path(s):`);
     for (const { path, error } of report.failed) console.error(`  ${path}: ${error}`);
     return 1;
   }
-  if (!options.yes && runs > 0)
+  if (!options.yes && report.projects.length > 0)
     console.log('Nothing was removed. Run again with --yes to remove them.');
   return 0;
 }

@@ -606,7 +606,11 @@ the row:
 `archon serve` and `archon workflow wake --watch` run it every `CLEANUP_INTERVAL_HOURS`,
 and `archon workflow cleanup --retention` on demand. It first records the time on the
 run's nullable `files_retired_at` column (a field of the file store's run record), and a
-run with it set is never resumed, recovered or adopted. Any other run keeps its files. A run that a run which has not ended
+run with it set is never resumed, recovered or adopted. If a removal fails part way, the
+row stays retired and the paths left are reported: retention keeps the row whatever
+happens to the files, unlike `cleanup <days>`, whose row stays deleted. A run whose files
+were recorded under another Archon home is left for that home's pass. Any other run keeps
+its files. A run that a run which has not ended
 continues from (`--adopt` or `--supersedes`) is not deleted: an adopter reads the source's
 artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the store
 entry it points to. Once no run's link names an entry, the same removal deletes the entry
@@ -614,8 +618,8 @@ and counts it in `files.removedSourceEntries`. Publishing a run's link and remov
 entry take the store's lock, so a starting run never links an entry cleanup is removing.
 When a project's `workflow-source/runs/` exists but cannot be read (a relocated directory
 whose volume is offline), cleanup removes none of its entries and reports why.
-A path that cannot be removed is reported with its error,
-and the run's row stays deleted. Archon removes a path only where it sits on disk under
+When `cleanup <days>` cannot remove a path it reports it
+with its error, and the run's row stays deleted. Archon removes a path only where it sits on disk under
 `$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the path
 is reported and left in place.
 

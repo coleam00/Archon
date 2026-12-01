@@ -157,9 +157,10 @@ export const workflowRunSchema = z.object({
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 
 /**
- * Why a run whose files retention removed cannot be resumed, adopted or have its source
- * read; undefined for a run whose files were never retired. The one wording every refusal
- * uses, so each names retention rather than a missing file.
+ * Why a run whose files retention retired cannot be resumed, recovered, adopted or have its
+ * source read; undefined for a run whose files were never retired. The one wording every
+ * refusal uses, so each names retention rather than a missing file. It says the files were
+ * retired, not that every one is gone: a removal that failed part way leaves some behind.
  */
 export function runFilesRetiredMessage(
   run: Pick<WorkflowRun, 'id' | 'files_retired_at'>
@@ -167,10 +168,19 @@ export function runFilesRetiredMessage(
   // A record without the key was written before retention existed, so it was never retired.
   if (run.files_retired_at == null) return undefined;
   return (
-    `Run ${run.id}'s workflow source snapshot, artifacts and log were removed by run-file ` +
-    `retention on ${run.files_retired_at.toISOString()} (retention.days in the Archon config), ` +
-    'so it cannot be resumed and its source cannot be read.'
+    `Run-file retention retired run ${run.id}'s workflow source snapshot, artifacts and log ` +
+    `on ${run.files_retired_at.toISOString()} (retention.days in the Archon config), so it ` +
+    'cannot be resumed and its source cannot be read.'
   );
+}
+
+/** A refusal of a run whose files retention retired; the message is `runFilesRetiredMessage`. */
+export class RunFilesRetiredError extends Error {}
+
+/** Throw {@link RunFilesRetiredError} for a run whose files retention retired. */
+export function assertRunFilesNotRetired(run: Pick<WorkflowRun, 'id' | 'files_retired_at'>): void {
+  const retired = runFilesRetiredMessage(run);
+  if (retired) throw new RunFilesRetiredError(retired);
 }
 
 /**

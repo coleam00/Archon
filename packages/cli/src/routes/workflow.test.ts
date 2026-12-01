@@ -1,4 +1,6 @@
 import { expect, mock, spyOn, test } from 'bun:test';
+import { parseArgs } from 'node:util';
+import { cliArgOptions } from '../args';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
   runWorkflowCancel,
@@ -83,10 +85,23 @@ test('pause passes the run id and the declared name, and refuses without a run i
   }
 });
 
+/** A route from a real command line, through the strict parser `archon` uses. */
+function routeFromArgv(argv: string[]) {
+  const { positionals, values } = parseArgs({
+    args: ['workflow', ...argv],
+    options: cliArgOptions,
+    allowPositionals: true,
+    strict: true,
+  });
+  return route(positionals.slice(1), values);
+}
+
 test.each([false, true])(
   'cleanup --retention routes to the retention command (yes: %p)',
   async yes => {
-    const { context, commands } = route(['cleanup'], { retention: true, yes });
+    const { context, commands } = routeFromArgv(
+      yes ? ['cleanup', '--retention', '--yes'] : ['cleanup', '--retention']
+    );
     expect(await runWorkflowCleanup(context)).toBe(0);
     expect(commands.workflowRetentionCommand).toHaveBeenCalledWith(context.host, { yes });
     expect(commands.workflowCleanupCommand).not.toHaveBeenCalled();

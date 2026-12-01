@@ -33,5 +33,5 @@ test.each([
   );
   expect(error).toBeInstanceOf(RunFilesRetiredError);
   expect(error).not.toBeInstanceOf(WorkflowSourceIntegrityError);
-  expect((error as Error).message).toContain('run-file retention');
+  expect((error as Error).message).toMatch(/run-file retention/i);
 });

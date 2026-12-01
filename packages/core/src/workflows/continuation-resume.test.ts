@@ -76,7 +76,7 @@ test('a run whose files retention removed is unavailable, naming retention, befo
   const admission = await resumeRunContinuation(host, retired.id, headlessContext);
   expect(admission).toEqual({
     kind: 'unavailable',
-    reason: expect.stringContaining('removed by run-file retention'),
+    reason: expect.stringMatching(/run-file retention/i),
   });
   expect(resolveRunWorkflow).not.toHaveBeenCalled();
   expect(resume).not.toHaveBeenCalled();

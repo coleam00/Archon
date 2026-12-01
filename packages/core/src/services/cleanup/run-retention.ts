@@ -12,13 +12,18 @@ import type {
   IWorkflowStore,
   RunFilesKeptReason,
 } from '@archon/workflows/store';
+import { isInsideArchonHome } from '@archon/paths/archon-paths';
 import { loadRetentionDays } from '../../config/retention-config';
 import { getLog } from './log';
 import { locateRunFiles, removeRunFiles, runPathsOutsideWorkspace } from './run-files';
 import type { RemovePath } from './run-files';
 
-/** Why a pass left a run's files: a store guard, or a run directory linked elsewhere. */
-export type RetentionKeptReason = RunFilesKeptReason | 'outside_workspace';
+/**
+ * Why a pass left a run's files: a store guard, a run directory linked elsewhere, or files
+ * recorded under another Archon home (a database several machines share), which that home's
+ * own pass removes.
+ */
+export type RetentionKeptReason = RunFilesKeptReason | 'outside_workspace' | 'other_home';
 
 export interface RetentionReport {
   days: number;
@@ -49,31 +54,49 @@ type RetentionStore = Pick<
 const measureOnly: RemovePath = async () => undefined;
 
 /**
- * Where an eligible run's files are, when all of them can be removed. A run whose project
- * lookup or containment check fails, or that cannot be located, goes in the report and is
- * not claimed: the next pass tries it again. A run with a run directory linked outside the
- * workspace keeps all its files and stays resumable, rather than losing some of them.
+ * Where an eligible run's files are, when all of them can be removed by this home. A run
+ * whose project lookup or containment check fails, or that cannot be located, goes in the
+ * report and is not claimed: the next pass tries it again. A run whose files another home
+ * recorded, or with a run directory linked outside the workspace, keeps all its files and
+ * stays resumable, rather than being marked retired here with its files left there.
  */
 async function removableRoot(
   run: DeletedWorkflowRun,
   store: RetentionStore,
   report: RetentionReport
 ): Promise<string | undefined> {
-  let outside: { path: string; linksTo: string }[];
+  // The path readers re-derive a foreign root under this home for display; retention must
+  // not, or it would retire a run whose files it never touches.
+  if (run.output_root !== null && !isInsideArchonHome(run.output_root)) {
+    report.kept.push({ runId: run.id, reason: 'other_home', detail: run.output_root });
+    return undefined;
+  }
   let location;
   try {
     location = await locateRunFiles(run, store);
-    if (location.kind !== 'located') {
-      if (location.kind === 'failed')
-        report.failed.push({ runId: run.id, path: run.id, error: location.error });
-      else report.unlocated.push(run.id);
-      return undefined;
-    }
-    outside = await runPathsOutsideWorkspace(location.paths);
   } catch (error) {
     report.failed.push({ runId: run.id, path: run.id, error: describeError(error) });
     return undefined;
   }
+  if (location.kind === 'failed') {
+    report.failed.push({ runId: run.id, path: run.id, error: location.error });
+    return undefined;
+  }
+  if (location.kind === 'unlocated') {
+    report.unlocated.push(run.id);
+    return undefined;
+  }
+  const outside: { path: string; linksTo: string }[] = [];
+  let checked = true;
+  for (const path of location.paths) {
+    try {
+      outside.push(...(await runPathsOutsideWorkspace([path])));
+    } catch (error) {
+      report.failed.push({ runId: run.id, path, error: describeError(error) });
+      checked = false;
+    }
+  }
+  if (!checked) return undefined;
   if (outside.length === 0) return location.root;
   report.kept.push({
     runId: run.id,

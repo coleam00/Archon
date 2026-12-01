@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { IWorkflowStore } from '../store';
-import type { WorkflowRun } from '../schemas/workflow-run';
+import { RunFilesRetiredError, type WorkflowRun } from '../schemas/workflow-run';
 import { workflowNodeSessionSchema } from '../schemas/workflow-node-session';
 import { workflowRunNodeSessionSchema } from '../schemas/workflow-run-node-session';
 import type { WorkflowStoreHarness } from '../store-conformance';
@@ -450,8 +450,11 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           ...(ended ? { completed_at: daysAgo(10) } : {}),
         });
       const finish = (id: string) => store.completeWorkflowRun(id, { duration_ms: 1 });
+      // Its results must survive retirement.
       const ended = await running(store);
-      await finish(ended.id);
+      await store.completeWorkflowRun(ended.id, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'boolean', value: 'succeeded' },
+      });
       const failed = await running(store);
       await store.failWorkflowRun(failed.id, 'boom');
       const cancelled = await running(store);
@@ -524,16 +527,26 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
 
       // The row and its events stay; only the retirement is new.
       const retired = await store.getWorkflowRun(ended.id);
-      expect(retired?.status).toBe('completed');
+      expect(retired).toMatchObject({
+        status: 'completed',
+        outcome: 'succeeded',
+        completed_outcome: 'succeeded',
+      });
       expect(retired?.files_retired_at).toBeInstanceOf(Date);
       expect(await store.listWorkflowEvents(ended.id)).toEqual(eventsBefore);
-      expect((await store.listWorkflowRuns()).runs.map(run => run.id)).toContain(ended.id);
+      expect((await store.listWorkflowRuns()).runs.find(run => run.id === ended.id)).toMatchObject({
+        status: 'completed',
+        outcome: 'succeeded',
+      });
 
-      // A retired run cannot be resumed or recovered: its frozen source is gone.
-      expect(await rejection(store.resumeWorkflowRun(failed.id))).toBeInstanceOf(Error);
+      // A retired run cannot be resumed or recovered, and the refusal names retention.
+      expect(await rejection(store.resumeWorkflowRun(failed.id))).toBeInstanceOf(
+        RunFilesRetiredError
+      );
       expect(await store.getWorkflowRunStatus(failed.id)).toBe('failed');
-      const recovery = await rejection(store.recoverCancelledFanOutRun(fanOut.id));
-      expect((recovery as Error).message).toContain('retention');
+      expect(await rejection(store.recoverCancelledFanOutRun(fanOut.id))).toBeInstanceOf(
+        RunFilesRetiredError
+      );
       expect(await store.getWorkflowRunStatus(fanOut.id)).toBe('cancelled');
       expect(await rejection(store.listRunFilesRetention(-1))).toBeInstanceOf(Error);
     });
