@@ -1,10 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { getPluginsPath } from '@archon/paths';
-import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import type { ForgeRequest, ForgeResponse, RepoRef } from '@archon/forge';
 import { dispatchForge } from '@archon/forge/dispatch';
-import { readForgeConfig, sourceForgePlugins } from '@archon/forge/host-plugins';
-import { forgePluginConfigSchema } from '@archon/forge/plugin-config';
+import { hostForgeDiscovery } from '@archon/forge/host-plugins';
 import type { SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
 
 /** A forge read that failed, with the forge's error kind. */
@@ -32,18 +29,7 @@ export function hostSourceForgeReader(
 ): SourceForgeReader {
   let options: Promise<DispatchOptions> | undefined;
   const discovery = (): Promise<DispatchOptions> => {
-    options ??= (async () => {
-      const archonHome = getArchonHome(env);
-      return {
-        config: forgePluginConfigSchema.parse(
-          await readForgeConfig(getArchonConfigPath(archonHome))
-        ),
-        env,
-        credentialEnv,
-        pluginsDir: getPluginsPath(archonHome),
-        sourcePlugins: sourceForgePlugins(),
-      };
-    })();
+    options ??= hostForgeDiscovery(env).then(found => ({ ...found, credentialEnv }));
     return options;
   };
   const read = async (request: ForgeRequest): Promise<ForgeResponse & { ok: true }> => {
