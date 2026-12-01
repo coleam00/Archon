@@ -53,7 +53,6 @@ import {
   attentionAnswererSchema,
   attentionAnsweringRunSchema,
   attentionAnswerSchema,
-  displayedRunOutcome,
   workflowItemSchema,
   type WorkflowItem,
   type WorkflowRun,
@@ -82,7 +81,7 @@ import { readCompletedRunResult, resultCommitOf } from './run-result';
 import { getTerminalRecord } from './terminal-record';
 import { changeSizeSchema } from './schemas/change-size';
 import { readChangeSize } from './change-size';
-import { runPack, runPackSchema } from './run-pack';
+import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
 import { readLinked } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
@@ -110,18 +109,7 @@ export const itemHeldBehindSchema = z.object({
 });
 export type ItemHeldBehind = z.infer<typeof itemHeldBehindSchema>;
 
-export const itemRunSchema = z.object({
-  id: z.string(),
-  /** The name the run started under: `owner/plugin:<entrypoint>` for an installed pack's workflow. */
-  workflow: z.string(),
-  /** Match your own pack's runs by `pack.key` and `pack.workflow`; null outside a pack or on older runs. */
-  pack: runPackSchema.nullable(),
-  status: workflowRunStatusSchema,
-  /** The outcome the run completed with, of either form; null until it completes. */
-  outcome: z.string().nullable(),
-  startedAt: z.string().datetime(),
-  /** Null while the run has not ended. */
-  completedAt: z.string().datetime().nullable(),
+export const itemRunSchema = runFieldsSchema.extend({
   /**
    * What started the run, read from the start receipt its start recorded: a run that
    * ended (on this item, or on an item linked to it), a node that fired it, or another
@@ -427,29 +415,6 @@ async function completionEvents(
   return source.store.listEventsForRuns(completedIds, ['workflow_completed']);
 }
 
-/** A run's own fields as every read of a run lists them: an item read and `runResult()`. */
-export const runFieldsSchema = itemRunSchema.pick({
-  id: true,
-  workflow: true,
-  pack: true,
-  status: true,
-  outcome: true,
-  startedAt: true,
-  completedAt: true,
-});
-
-export function itemRunFields(run: WorkflowRun): z.infer<typeof runFieldsSchema> {
-  return {
-    id: run.id,
-    workflow: run.workflow_name,
-    pack: runPack(run),
-    status: run.status,
-    outcome: displayedRunOutcome(run),
-    startedAt: run.started_at.toISOString(),
-    completedAt: run.completed_at?.toISOString() ?? null,
-  };
-}
-
 async function itemRun(
   source: ItemReadSource,
   run: WorkflowRun,
@@ -463,7 +428,7 @@ async function itemRun(
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
   const usage = parseRunUsage(run.metadata);
   return {
-    ...itemRunFields(run),
+    ...runFields(run),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,

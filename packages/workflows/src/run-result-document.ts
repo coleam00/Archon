@@ -5,7 +5,7 @@
  * It sits apart from run-result.ts, which item-read.ts imports.
  */
 import type { z } from 'zod';
-import { itemRunFields, runFieldsSchema } from './item-read';
+import { runFields, runFieldsSchema } from './run-fields';
 import { readCompletedRunResult, runResultReadSchema } from './run-result';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { TerminalRecordEvent } from './terminal-record';
@@ -22,5 +22,5 @@ export type RunResult = z.infer<typeof runResultSchema>;
 
 /** Throws when the run's terminal record does not parse: an unreadable record is not "no result". */
 export function runResultOf(run: WorkflowRun, events: readonly TerminalRecordEvent[]): RunResult {
-  return { ...itemRunFields(run), result: readCompletedRunResult(run, events) };
+  return { ...runFields(run), result: readCompletedRunResult(run, events) };
 }
