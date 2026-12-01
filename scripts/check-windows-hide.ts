@@ -38,8 +38,6 @@ export interface Violation {
 interface Bindings {
   /** Local name to the `node:child_process` function it imports. */
   names: Map<string, string>;
-  /** Names bound to the module object (`import * as cp`, default import, `require`). */
-  namespaces: Set<string>;
   /** Const objects a call can read as its options. */
   objects: Map<string, ts.ObjectLiteralExpression>;
 }
@@ -48,68 +46,31 @@ function nameOf(name: ts.PropertyName): string | null {
   return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : null;
 }
 
-function addBinding(bindings: Bindings, local: string, imported: string): void {
-  if (SPAWNERS.has(imported)) bindings.names.set(local, imported);
-}
-
-function requireChildProcess(node: ts.Node): boolean {
-  return (
-    ts.isCallExpression(node) &&
-    ts.isIdentifier(node.expression) &&
-    node.expression.text === 'require' &&
-    node.arguments.length === 1 &&
-    ts.isStringLiteralLike(node.arguments[0]) &&
-    CHILD_PROCESS.test(node.arguments[0].text)
-  );
-}
-
 /** The file's child-process bindings and the const objects a call may pass as options. */
 function readBindings(source: ts.SourceFile): Bindings {
-  const bindings: Bindings = { names: new Map(), namespaces: new Set(), objects: new Map() };
+  const bindings: Bindings = { names: new Map(), objects: new Map() };
   const walk = (node: ts.Node): void => {
     if (
       ts.isImportDeclaration(node) &&
       ts.isStringLiteralLike(node.moduleSpecifier) &&
       CHILD_PROCESS.test(node.moduleSpecifier.text)
     ) {
-      if (node.importClause?.name) bindings.namespaces.add(node.importClause.name.text);
       const named = node.importClause?.namedBindings;
-      if (named && ts.isNamespaceImport(named)) {
-        bindings.namespaces.add(named.name.text);
-      } else if (named && ts.isNamedImports(named)) {
+      if (named && ts.isNamedImports(named)) {
         for (const element of named.elements) {
-          addBinding(bindings, element.name.text, (element.propertyName ?? element.name).text);
+          const imported = (element.propertyName ?? element.name).text;
+          if (SPAWNERS.has(imported)) bindings.names.set(element.name.text, imported);
         }
       }
     }
-    if (ts.isVariableDeclaration(node)) {
-      const constant = (node.parent.flags & ts.NodeFlags.Const) !== 0;
-      if (ts.isIdentifier(node.name)) {
-        if (constant && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
-          bindings.objects.set(node.name.text, node.initializer);
-        }
-        if (node.initializer && requireChildProcess(node.initializer)) {
-          bindings.namespaces.add(node.name.text);
-        }
-      }
-      if (
-        ts.isObjectBindingPattern(node.name) &&
-        node.initializer &&
-        requireChildProcess(node.initializer)
-      ) {
-        for (const element of node.name.elements) {
-          const local = element.name;
-          if (ts.isIdentifier(local)) {
-            const imported =
-              element.propertyName &&
-              (ts.isIdentifier(element.propertyName) ||
-                ts.isStringLiteralLike(element.propertyName))
-                ? element.propertyName.text
-                : local.text;
-            addBinding(bindings, local.text, imported);
-          }
-        }
-      }
+    if (
+      ts.isVariableDeclaration(node) &&
+      (node.parent.flags & ts.NodeFlags.Const) !== 0 &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      ts.isObjectLiteralExpression(node.initializer)
+    ) {
+      bindings.objects.set(node.name.text, node.initializer);
     }
     ts.forEachChild(node, walk);
   };
@@ -125,9 +86,7 @@ function spawnerOf(expression: ts.Expression, bindings: Bindings): string | null
   if (ts.isIdentifier(expression.expression) && expression.expression.text === 'Bun') {
     return BUN_SPAWNERS.has(name) ? `Bun.${name}` : null;
   }
-  if (!SPAWNERS.has(name)) return null;
-  const owner = expression.expression;
-  return ts.isIdentifier(owner) && bindings.namespaces.has(owner.text) ? name : null;
+  return null;
 }
 
 /** The options object a call passes, reading a const local and skipping arrays and callbacks. */
