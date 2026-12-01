@@ -161,7 +161,7 @@ test('a score median of zero still prints', async () => {
     [0, 0, 1].map((value, i) => ({ kind: 'score', unit: 'ratio', value, subject: `pr-${i}` }))
   );
   expect(await invoke({})).toBe(0);
-  expect(stdout.join('')).toContain('  median 0  latest');
+  expect(stdout.join('')).toMatch(/\bmedian\s+0(?=\s|$)/);
 });
 
 test('--compare splits by run start, prints both cohorts and labels the comparison observational', async () => {

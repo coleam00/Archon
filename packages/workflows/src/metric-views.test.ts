@@ -75,13 +75,21 @@ test('a score card declares a mean or median statistic and its unit', async () =
   await write(declaration(join(roots.globalWorkflows, 'unknown-statistic')), {
     cards: [score('total')],
   });
+  const { statistic: _statistic, ...withoutStatistic } = score('median');
+  await write(declaration(join(roots.globalWorkflows, 'no-statistic')), {
+    cards: [withoutStatistic],
+  });
   const { unit: _unit, ...unitless } = score('median');
   await write(declaration(join(roots.globalWorkflows, 'no-unit')), { cards: [unitless] });
 
   const listing = await discoverMetricViews(roots);
   expect(listing.packs.map(({ pack }) => pack)).toEqual(['scores']);
   expect(listing.packs[0]?.cards).toEqual([score('mean'), score('median')]);
-  expect(listing.errors.map(({ pack }) => pack).sort()).toEqual(['no-unit', 'unknown-statistic']);
+  expect(listing.errors.map(({ pack }) => pack).sort()).toEqual([
+    'no-statistic',
+    'no-unit',
+    'unknown-statistic',
+  ]);
 });
 
 test('the bundled scope follows the roots config', async () => {

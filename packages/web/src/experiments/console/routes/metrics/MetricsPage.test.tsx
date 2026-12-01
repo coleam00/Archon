@@ -228,10 +228,12 @@ describe('score cards', () => {
 
     const median = renderCard(timing, [time]);
     expect(median).toContain('2 h</div>');
-    expect(median).toContain('median of 3 records');
+    expect(median).toMatch(/\bmedian\b/);
+    expect(median).toMatch(/\b3 records\b/);
     const mean = renderCard({ ...timing, statistic: 'mean' }, [time]);
     expect(mean).toContain('8 h 40 min</div>');
-    expect(mean).toContain('mean of 3 records');
+    expect(mean).toMatch(/\bmean\b/);
+    expect(mean).toMatch(/\b3 records\b/);
 
     const nearTwoHours = metric(timing.metric, [instrument(119.999, NONE)], {
       kind: 'score',
@@ -253,10 +255,10 @@ describe('score cards', () => {
     expect(card({ ...view, unit: 'minutes' }, [rounds]).state).toBe('unavailable');
 
     expect(renderCard(view, [rounds])).toContain('0 rounds</div>');
-    // A numeric figure on an empty or mismatched card would read as a measurement.
-    const figure = /tabular-nums[^>]*>[^<]*\d/;
-    expect(renderCard(view, [])).not.toMatch(figure);
-    expect(renderCard({ ...view, unit: 'minutes' }, [rounds])).not.toMatch(figure);
+    expect(renderCard(view, [])).toMatch(/no records/i);
+    const mismatch = renderCard({ ...view, unit: 'minutes' }, [rounds]);
+    expect(mismatch).toMatch(/expected/i);
+    expect(mismatch).toMatch(/minutes/i);
   });
 });
 

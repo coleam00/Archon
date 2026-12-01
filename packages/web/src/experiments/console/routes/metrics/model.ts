@@ -204,7 +204,7 @@ function scoreCard(view: ViewOf<'score'>, report: MetricsReport): ScoreCard {
 }
 
 function formatScore(value: number, unit: string): string {
-  if (unit !== 'minutes' && unit !== 'min') return formatValue(value, unit);
+  if (unit !== 'minutes') return formatValue(value, unit);
   // Round before splitting so a mean of 119.999 minutes reads 2 h, never 1 h 60 min.
   const roundedMinutes = Number(value.toFixed(2));
   const hours = Math.trunc(roundedMinutes / 60);
