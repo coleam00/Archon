@@ -8,17 +8,21 @@
 /**
  * Format a tool call for display
  *
- * @param toolName - Name of the tool being called
+ * @param toolName - Name (kind) of the tool being called, e.g. `Bash` or `command_execution`.
+ *   This is what the header shows and what the per-tool formatting keys on, so pass the
+ *   tool's NAME here, never its display title.
  * @param toolInput - Input parameters for the tool
+ * @param title - Optional provider-supplied title (e.g. the command a Codex `command_execution`
+ *   runs). Shown verbatim as the brief line when no per-tool formatter applies.
  * @returns Formatted tool message with emoji and brief description
  */
-export function formatToolCall(toolName: string, toolInput?: unknown): string {
+export function formatToolCall(toolName: string, toolInput?: unknown, title?: string): string {
   // Start with tool emoji and name
   let message = `🔧 ${toolName.toUpperCase()}`;
 
   // Add brief command/input info if available
-  if (toolInput !== undefined) {
-    const briefInfo = formatToolInputBrief(toolName, toolInput);
+  if (toolInput !== undefined || title) {
+    const briefInfo = formatToolInputBrief(toolName, toolInput, title);
     if (briefInfo) {
       message += `\n${briefInfo}`;
     }
@@ -32,13 +36,20 @@ export function formatToolCall(toolName: string, toolInput?: unknown): string {
  *
  * @param toolName - Name of the tool
  * @param toolInput - Tool input parameters
+ * @param title - Optional provider-supplied title, used (case preserved) when no per-tool
+ *   formatter applies and it says more than the name does
  * @returns Brief description of what the tool is doing
  */
-export function formatToolInputBrief(toolName: string, toolInput: unknown): string | null {
+export function formatToolInputBrief(
+  toolName: string,
+  toolInput: unknown,
+  title?: string
+): string | null {
   const brief = formatKnownToolInput(toolName, toolInput);
   if (brief !== null) return brief;
+  if (title && title !== toolName) return truncate(title, 100);
   if (toolName.startsWith('mcp__')) return `MCP: ${toolName.split('__').slice(1).join(' ')}`;
-  return formatJsonInput(toolInput);
+  return toolInput === undefined ? null : formatJsonInput(toolInput);
 }
 
 function formatKnownToolInput(toolName: string, input: unknown): string | null {
