@@ -192,6 +192,60 @@ describe('checkSource', () => {
     ).toHaveLength(1);
   });
 
+  test('does not read a plain args parameter as options', () => {
+    expect(
+      checkSource(
+        'src/a.test.ts',
+        `${CHILD_PROCESS}function run(args: string[]) {\n  spawn('git', args);\n}\n`
+      )
+    ).toEqual([]);
+  });
+
+  test('reads options one slot earlier when execFile ends with a callback', () => {
+    expect(
+      checkSource('src/a.ts', `${CHILD_PROCESS}execFile('git', { windowsHide: true }, done);\n`)
+    ).toEqual([]);
+    expect(
+      checkSource('src/a.ts', `${CHILD_PROCESS}execFile('git', ['status'], done);\n`)
+    ).toHaveLength(1);
+  });
+
+  test('does not trust a local object another scope redeclares', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}const options = { windowsHide: false };\nspawn('git', [], options);\nfunction other() {\n  const options = { windowsHide: true };\n}\n`
+      )
+    ).toHaveLength(1);
+  });
+
+  test('does not trust a local object whose property changed', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}const options = { windowsHide: true };\noptions.windowsHide = false;\nspawn('git', [], options);\n`
+      )
+    ).toHaveLength(1);
+  });
+
+  test('reads a local object spread more than once', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}const base = { windowsHide: true };\nspawn('git', [], { ...base, ...base });\n`
+      )
+    ).toEqual([]);
+  });
+
+  test('does not accept a computed key that can overwrite windowsHide', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}spawn('git', [], { windowsHide: true, [key]: false });\n`
+      )
+    ).toHaveLength(1);
+  });
+
   test('keeps a template with a nested template or object literal opaque', () => {
     expect(checkSource('src/a.ts', "const example = `outer ${`Bun.spawn('git')`}`;\n")).toEqual([]);
     expect(

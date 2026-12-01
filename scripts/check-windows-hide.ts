@@ -157,24 +157,74 @@ function isPropertyNamed(property: ts.ObjectLiteralElementLike, name: string): b
   return (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === name;
 }
 
-/** Object literals a local name may hold, so options passed by name stay readable. */
-function objectLiterals(file: ts.SourceFile): ReadonlyMap<string, ts.ObjectLiteralExpression> {
-  const objects = new Map<string, ts.ObjectLiteralExpression>();
+/** The local values the checker can read, and the writes that make one unreadable. */
+interface Values {
+  /** A local name to the object literal it holds, while no other declaration or write touches it. */
+  objects: Map<string, ts.ObjectLiteralExpression>;
+  /** Names holding an array literal, which are never options. */
+  arrays: Set<string>;
+}
+
+function writtenName(expression: ts.Expression): string | null {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression))
+    return ts.isIdentifier(expression.expression) ? expression.expression.text : null;
+  return null;
+}
+
+/** The local values a file declares: only an object a call could still read. */
+function localValues(file: ts.SourceFile): Values {
+  const values: Values = { objects: new Map(), arrays: new Set() };
+  const forget = (name: string): void => {
+    values.objects.delete(name);
+    values.arrays.delete(name);
+  };
+  const record = (
+    name: string,
+    initializer: ts.Expression | undefined,
+    constant: boolean
+  ): void => {
+    if (!constant || initializer === undefined) {
+      forget(name);
+      return;
+    }
+    if (ts.isArrayLiteralExpression(initializer)) {
+      values.objects.delete(name);
+      values.arrays.add(name);
+      return;
+    }
+    // A second declaration of the name in another scope makes it ambiguous.
+    if (!ts.isObjectLiteralExpression(initializer) || values.objects.has(name)) {
+      forget(name);
+      return;
+    }
+    values.arrays.delete(name);
+    values.objects.set(name, initializer);
+  };
   const walk = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const constant = (node.parent.flags & ts.NodeFlags.Const) !== 0;
+      record(node.name.text, node.initializer, constant);
+    }
     if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer !== undefined &&
-      ts.isObjectLiteralExpression(node.initializer)
-    )
-      objects.set(node.name.text, node.initializer);
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+      const target = writtenName(node.left);
+      if (target !== null) forget(target);
+    }
+    if (ts.isDeleteExpression(node)) {
+      const target = ts.isPropertyAccessExpression(node.expression)
+        ? writtenName(node.expression.expression)
+        : null;
+      if (target !== null) forget(target);
+    }
     ts.forEachChild(node, walk);
   };
   walk(file);
-  return objects;
+  return values;
 }
-
-type Objects = ReadonlyMap<string, ts.ObjectLiteralExpression>;
 
 /** Where each spawner takes its options, counting the command as argument 0. */
 const OPTIONS_INDEX: Readonly<Record<string, number>> = {
@@ -189,38 +239,59 @@ const OPTIONS_INDEX: Readonly<Record<string, number>> = {
 };
 
 /**
- * The call's options: the object literal or name in its options slot. `execFile` and `spawn`
- * may omit the args array, which moves options one slot earlier.
+ * The call's options: the object literal or readable name in its options slot. `execFile` and
+ * `spawn` may omit the args array, and `execFile`/`exec` may end with a callback, which moves
+ * the options one slot earlier.
  */
-function optionsOf(call: ts.CallExpression, spawner: string): ts.Expression | null {
-  const index = OPTIONS_INDEX[spawner] ?? call.arguments.length - 1;
-  for (const candidate of [call.arguments[index], call.arguments[index - 1]]) {
-    if (candidate === undefined) continue;
-    if (ts.isObjectLiteralExpression(candidate)) return candidate;
-    if (ts.isIdentifier(candidate)) return candidate;
-  }
-  return null;
+function readableObject(slot: ts.Expression | undefined, values: Values): ts.Expression | null {
+  return slot !== undefined && ts.isIdentifier(slot) && values.objects.has(slot.text) ? slot : null;
 }
 
-function objectOf(expression: ts.Expression, objects: Objects): ts.ObjectLiteralExpression | null {
+/** Whether `exec`/`execFile` ends with a callback beside an args array, so options are absent. */
+function isCallbackSlot(spawner: string, earlier: ts.Expression | undefined): boolean {
+  return (
+    (spawner === 'exec' || spawner === 'execFile') &&
+    earlier !== undefined &&
+    ts.isArrayLiteralExpression(earlier)
+  );
+}
+
+function optionsOf(call: ts.CallExpression, spawner: string, values: Values): ts.Expression | null {
+  const index = OPTIONS_INDEX[spawner] ?? call.arguments.length - 1;
+  const direct = call.arguments[index];
+  const earlier = call.arguments[index - 1];
+  const literal = [direct, earlier].find(
+    (slot): slot is ts.ObjectLiteralExpression =>
+      slot !== undefined && ts.isObjectLiteralExpression(slot)
+  );
+  if (literal !== undefined) return literal;
+  const named = readableObject(earlier, values);
+  if (direct === undefined) return named;
+  if (!ts.isIdentifier(direct)) return null;
+  if (values.objects.has(direct.text)) return direct;
+  if (named !== null) return named;
+  return isCallbackSlot(spawner, earlier) ? null : direct;
+}
+
+function objectOf(expression: ts.Expression, values: Values): ts.ObjectLiteralExpression | null {
   if (ts.isObjectLiteralExpression(expression)) return expression;
-  return ts.isIdentifier(expression) ? (objects.get(expression.text) ?? null) : null;
+  return ts.isIdentifier(expression) ? (values.objects.get(expression.text) ?? null) : null;
 }
 
 /** What the options say about `name`: true, false, unknown, or null when they say nothing. */
 function flagValue(
   options: ts.Expression | null,
-  objects: Objects,
+  values: Values,
   name: string
 ): 'true' | 'false' | 'unknown' | null {
   if (options === null) return null;
-  const object = objectOf(options, objects);
-  return object === null ? 'unknown' : flagIn(object, objects, name, new Set());
+  const object = objectOf(options, values);
+  return object === null ? 'unknown' : flagIn(object, values, name, new Set());
 }
 
 function flagIn(
   object: ts.ObjectLiteralExpression,
-  objects: Objects,
+  values: Values,
   name: string,
   seen: Set<ts.ObjectLiteralExpression>
 ): 'true' | 'false' | 'unknown' | null {
@@ -228,24 +299,28 @@ function flagIn(
   seen.add(object);
   let value: 'true' | 'false' | 'unknown' | null = null;
   for (const property of object.properties) {
-    const propertyValue = propertyFlag(property, objects, name, seen);
+    const propertyValue = propertyFlag(property, values, name, seen);
     if (propertyValue !== undefined) value = propertyValue;
   }
+  // Only a cycle on the current path is unknown; a repeated spread is ordinary.
+  seen.delete(object);
   return value;
 }
 
 /** What one property says about `name`, or undefined when it says nothing. */
 function propertyFlag(
   property: ts.ObjectLiteralElementLike,
-  objects: Objects,
+  values: Values,
   name: string,
   seen: Set<ts.ObjectLiteralExpression>
 ): 'true' | 'false' | 'unknown' | undefined {
   if (ts.isSpreadAssignment(property)) {
     // A later spread overrides what came before; one that cannot be read makes it unknown.
-    const spread = objectOf(property.expression, objects);
-    return spread === null ? 'unknown' : (flagIn(spread, objects, name, seen) ?? undefined);
+    const spread = objectOf(property.expression, values);
+    return spread === null ? 'unknown' : (flagIn(spread, values, name, seen) ?? undefined);
   }
+  // A computed key could name the flag, so its value cannot be trusted.
+  if (ts.isComputedPropertyName(property.name)) return 'unknown';
   if (!isPropertyNamed(property, name)) return undefined;
   if (!ts.isPropertyAssignment(property)) return 'unknown';
   const kind = property.initializer.kind;
@@ -284,7 +359,7 @@ function scriptKindOf(file: string): ts.ScriptKind {
 export function checkSource(file: string, text: string): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindOf(file));
   const bindings = childProcessBindings(source);
-  const objects = objectLiterals(source);
+  const values = localValues(source);
   const comments = commentsOf(source);
   const test = isTestPath(file);
   const failures: string[] = [];
@@ -292,12 +367,12 @@ export function checkSource(file: string, text: string): string[] {
     if (ts.isCallExpression(node)) {
       const spawner = spawnerOf(node.expression, bindings);
       if (spawner !== null) {
-        const options = optionsOf(node, spawner);
+        const options = optionsOf(node, spawner, values);
         // A non-detached test child inherits the test runner's console; only a detached one gets
         // a new console window of its own. Options that cannot be read may detach, so they count.
-        const detached = flagValue(options, objects, 'detached');
+        const detached = flagValue(options, values, 'detached');
         const checked = !test || detached === 'true' || detached === 'unknown';
-        if (checked && flagValue(options, objects, 'windowsHide') !== 'true') {
+        if (checked && flagValue(options, values, 'windowsHide') !== 'true') {
           if (!isExempt(comments, node, source)) {
             const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
             failures.push(
