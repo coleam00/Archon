@@ -103,17 +103,19 @@ export function launchdBackend(run: RunCommand, options: NativeScheduleOptions):
       () => false
     );
 
+  const recorded = { path: plistPath, read: readMacosLaunchAgent };
   return {
     scheduler: 'launchd',
     filePaths: label => [plistPath(label)],
     render: job => [{ path: plistPath(job.label), contents: renderMacosLaunchAgent(job) }],
+    recorded,
     isRegistered,
     register: job => run(LAUNCHCTL, ['bootstrap', domain, plistPath(job.label)]),
-    installed: async labels =>
+    installed: async () =>
       readInstalled(
-        labels ?? (await installedLabels(directory, '.plist')),
-        plistPath,
-        readMacosLaunchAgent,
+        await installedLabels(directory, '.plist'),
+        recorded.path,
+        recorded.read,
         label => `${LAUNCHCTL} bootout ${domain}/${label}, then delete ${plistPath(label)}`
       ),
     // bootout fails for a plist launchd has not loaded, which would strand its file.

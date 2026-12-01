@@ -104,9 +104,14 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
   ];
   const systemctl = (...args: string[]): Promise<void> => run(SYSTEMCTL, ['--user', ...args]);
 
+  const recorded = {
+    path: (label: string) => paths(label)[1],
+    read: readSystemdService,
+  };
   return {
     scheduler: 'systemctl --user',
     filePaths: paths,
+    recorded,
     render: job => {
       const [timerPath, servicePath] = paths(job.label);
       const units = renderSystemdUnits(job);
@@ -127,11 +132,11 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
     },
     unregister: label => systemctl('disable', '--now', timer(label)),
     afterRemove: () => systemctl('daemon-reload'),
-    installed: async labels =>
+    installed: async () =>
       readInstalled(
-        labels ?? (await installedLabels(directory, '.service')),
-        label => paths(label)[1],
-        readSystemdService,
+        await installedLabels(directory, '.service'),
+        recorded.path,
+        recorded.read,
         label =>
           `${SYSTEMCTL} --user disable --now ${timer(label)}, then delete ${paths(label).join(' and ')} and run ${SYSTEMCTL} --user daemon-reload`
       ),

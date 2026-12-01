@@ -11,6 +11,7 @@ import {
   inspectNativeSchedule,
   installNativeSchedule,
   removeNativeSchedule,
+  shellQuote,
   type NativeScheduleOptions,
   type NativeScheduleTarget,
 } from '../triggers/native-schedule';
@@ -65,7 +66,7 @@ async function installTimer(request: ScheduleRequest, target: NativeScheduleTarg
   const bindingId = config.binding.bindingId;
   if (!config.schedule)
     throw new Error(
-      `Binding '${bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --config ${configPath}`
+      `Binding '${bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --config ${shellQuote(configPath)}`
     );
   await request.assertKnownRunAsUser();
   const [executable, ...prefix] = cliProgramArguments();
@@ -78,8 +79,8 @@ async function installTimer(request: ScheduleRequest, target: NativeScheduleTarg
       path: process.env.PATH ?? '',
       schedule: config.schedule,
       output: 'log',
-      removeCommand: `archon trigger schedule remove --config ${configPath}`,
-      installCommand: `archon trigger schedule install --config ${configPath}`,
+      removeCommand: `archon trigger schedule remove --config ${shellQuote(configPath)}`,
+      installCommand: `archon trigger schedule install --config ${shellQuote(configPath)}`,
     },
     schedules
   );

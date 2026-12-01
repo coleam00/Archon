@@ -94,6 +94,8 @@ export interface ScheduleBackend {
   scheduler: string;
   /** Every file the job owns; the first is its definition. */
   filePaths(label: string): readonly [string, ...string[]];
+  /** The owned file that records the job's command and ARCHON_HOME, and how to read it back. */
+  recorded: { path(label: string): string; read(contents: string): InstalledJob | undefined };
   /** The same paths as `filePaths`, in order. Throws for a job the scheduler cannot express. */
   render(job: ScheduledJob): OwnedFile[];
   /** Install only: throws when the scheduler cannot be reached on this host. */
@@ -105,10 +107,10 @@ export interface ScheduleBackend {
   /** Remove only, after the files are deleted. */
   afterRemove?(): Promise<void>;
   /**
-   * Every job under the Archon prefix whose files are on disk, or only those of `labels`, read
-   * back from what `render` wrote. Reads files only; it never asks the scheduler.
+   * Every job under the Archon prefix whose files are on disk, read back from what `render`
+   * wrote. Reads files only; it never asks the scheduler.
    */
-  installed(labels?: readonly string[]): Promise<InstalledSchedule[]>;
+  installed(): Promise<InstalledSchedule[]>;
 }
 
 /** No backend can install a timer here; the message says what to schedule by hand when it can. */
@@ -196,7 +198,8 @@ function requireBackend(target: NativeScheduleTarget, options: NativeScheduleOpt
   return backend;
 }
 
-function shellQuote(value: string): string {
+/** A POSIX shell word, for a command the operator is told to run. */
+export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
@@ -261,9 +264,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The installed file at `path` differs from the one rendered now; install explains it. */
+/**
+ * The installed file at `path` differs from the one rendered now; install explains it.
+ * `existing` holds the installed files the comparison read, so the refusal can name what the
+ * installed job recorded without reading it again.
+ */
 class DifferentConfiguration extends Error {
-  constructor(readonly path: string) {
+  constructor(
+    readonly path: string,
+    readonly existing: ReadonlyMap<string, Buffer> = new Map()
+  ) {
     super(`An existing native schedule file differs: ${path}`);
   }
 }
@@ -326,13 +336,16 @@ async function unlinkAll(paths: readonly string[]): Promise<void> {
  */
 async function writeOwnedFiles(files: OwnedFile[]): Promise<string[]> {
   const missing: OwnedFile[] = [];
+  const existing = new Map<string, Buffer>();
   for (const file of files) {
-    const existing = await readExisting(file.path);
-    if (existing === undefined) missing.push(file);
-    else if (!existing.equals(Buffer.from(file.contents))) {
-      throw new DifferentConfiguration(file.path);
-    }
+    const contents = await readExisting(file.path);
+    if (contents === undefined) missing.push(file);
+    else existing.set(file.path, contents);
   }
+  const differs = files.find(
+    file => existing.get(file.path)?.equals(Buffer.from(file.contents)) === false
+  );
+  if (differs) throw new DifferentConfiguration(differs.path, existing);
   const created: string[] = [];
   try {
     for (const file of missing) {
@@ -382,8 +395,8 @@ export async function installNativeSchedule(
     created = await writeOwnedFiles(files);
   } catch (error) {
     if (!(error instanceof DifferentConfiguration)) throw error;
-    const [installed] = await backend.installed([job.label]);
-    const installedHome = installed && 'archonHome' in installed ? installed.archonHome : undefined;
+    const recorded = error.existing.get(backend.recorded.path(job.label));
+    const installedHome = recorded && backend.recorded.read(recorded.toString('utf8'))?.archonHome;
     throw differentConfiguration(error.path, job, installedHome);
   }
   const result = { path: files[0].path, log: job.log };

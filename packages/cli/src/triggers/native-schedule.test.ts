@@ -17,6 +17,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import {
   inspectNativeSchedule,
   installNativeSchedule,
+  scheduleLabel,
   listNativeSchedules,
   NativeScheduleUnsupportedError,
   removeNativeSchedule,
@@ -812,7 +813,7 @@ describe('isolation cleanup native schedule', () => {
     await mkdir(archonHome);
     await symlink(archonHome, alias);
     const generated = (ARCHON_HOME: string) =>
-      isolationCleanupScheduleConfig(undefined, { ARCHON_HOME, PATH: '/usr/bin' });
+      isolationCleanupScheduleConfig(3600, { ARCHON_HOME, PATH: '/usr/bin' });
     const { id } = generated(archonHome);
     expect([`${archonHome}/`, alias].map(spelling => generated(spelling).id)).toEqual([id, id]);
     expect(generated(join(root, 'other')).id).not.toBe(id);
@@ -823,15 +824,26 @@ describe('isolation cleanup native schedule', () => {
       systemdUserDirectory: units,
       runCommand: recorder().runCommand,
     };
-    const installed = await installNativeSchedule(generated(archonHome), runtime);
+    const installed = await installNativeSchedule(generated(alias), runtime);
+    // The job records ARCHON_HOME as spelled at install, not the home's real path.
+    const service = await readFile(join(units, `${scheduleLabel(id)}.service`), 'utf8');
+    expect(service).toContain(`Environment="ARCHON_HOME=${alias}"`);
     const files = await readdir(units);
-    // The job records ARCHON_HOME as spelled, so another spelling is a different job: refused,
-    // never a second one.
-    await expect(installNativeSchedule(generated(alias), runtime)).rejects.toThrow(
-      'Refusing to replace an existing native schedule with different configuration'
+    // So another spelling is a different job: refused, naming the installed spelling and the
+    // commands that replace it, and never a second job.
+    const refusal = await installNativeSchedule(generated(archonHome), runtime).then(
+      () => '',
+      (error: unknown) => (error as Error).message
     );
+    expect(refusal).toContain(
+      `It was installed with ARCHON_HOME ${alias}; this install would record ${archonHome}.`
+    );
+    expect([...refusal.matchAll(/\(`([^`]+)`\)/g)].map(match => match[1])).toEqual([
+      'archon isolation cleanup schedule remove',
+      'archon isolation cleanup schedule install --interval 3600',
+    ]);
     expect(await readdir(units)).toEqual(files);
-    expect(await inspectNativeSchedule(generated(alias), runtime)).toMatchObject({
+    expect(await inspectNativeSchedule(generated(archonHome), runtime)).toMatchObject({
       path: installed.path,
     });
     expect(await removeNativeSchedule(generated(`${archonHome}/`), runtime)).toBe(true);

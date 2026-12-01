@@ -1,8 +1,18 @@
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { mkdir, mkdtemp, readdir, readFile, unlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  symlink,
+  unlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { NativeScheduleConfig } from '../triggers/native-schedule';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
@@ -83,9 +93,10 @@ mock.module('../utils/engine-fingerprint', () => ({
   engineChangedSinceLoad: () => false,
 }));
 const inspect = mock(
-  async (): Promise<
-    Awaited<ReturnType<typeof realNativeSchedule.inspectNativeSchedule>> | undefined
-  > => undefined
+  async (_target?: {
+    id: string;
+  }): Promise<Awaited<ReturnType<typeof realNativeSchedule.inspectNativeSchedule>> | undefined> =>
+    undefined
 );
 /** The wake job's definition file a watch follows; none unless a test installs one. */
 let wakeJobDefinition: string | undefined;
@@ -450,9 +461,20 @@ test('the wake job carries the sources file the installing shell names', () =>
   }));
 
 test('a watch following the wake job records its last pass, and status reports a failure', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
+  // The job, and the watch it starts, run under a link to the home; status and remove are
+  // run under another spelling of it, and must reach the same job and record.
+  const home = join(root, 'home');
+  const link = join(root, 'home-link');
+  const otherSpelling = `${home}${sep}`;
   try {
-    await mkdir(join(home, 'schedules'));
+    await mkdir(join(home, 'schedules'), { recursive: true });
+    await symlink(home, link, 'junction');
+    await withHome(link, undefined, async () => {
+      expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(0);
+    });
+    const installedId = install.mock.calls[0]?.[0].id;
+    expect(installedId).toContain('workflow-wake-');
     const definition = join(home, 'schedules', 'job.xml');
     await writeFile(definition, 'job');
     await utimes(definition, new Date(0), new Date(0));
@@ -462,7 +484,7 @@ test('a watch following the wake job records its last pass, and status reports a
       process.emit('SIGTERM');
       return [];
     });
-    await withHome(home, undefined, () =>
+    await withHome(link, undefined, () =>
       withoutSleeps(async () => {
         expect(
           await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
@@ -486,29 +508,31 @@ test('a watch following the wake job records its last pass, and status reports a
       process.emit('SIGTERM');
       throw new Error('database unavailable');
     });
-    await withHome(home, undefined, () =>
+    await withHome(link, undefined, () =>
       withoutSleeps(async () => {
         await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
       })
     );
     inspect.mockResolvedValue({ path: definition, registered: true, log: 'log', lastRunAt: null });
-    await withHome(home, undefined, async () => {
+    await withHome(otherSpelling, undefined, async () => {
       expect(await workflowWakeScheduleCommand(['schedule', 'status'], { json: true })).toBe(0);
     });
+    expect(inspect.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
     expect(output.at(-1)).toMatchObject({
       installed: true,
       lastPass: { ok: false, parts: { wake: { ok: false, errors: ['database unavailable'] } } },
     });
 
     // remove takes the record with the job.
-    await withHome(home, undefined, async () => {
+    await withHome(otherSpelling, undefined, async () => {
       expect(await workflowWakeScheduleCommand(['schedule', 'remove'], { json: true })).toBe(0);
     });
+    expect(remove.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
     expect(
       (await readdir(join(home, 'schedules'))).filter(name => name.endsWith('.last-pass.json'))
     ).toEqual([]);
   } finally {
-    await removeTempTree(home);
+    await removeTempTree(root);
   }
 });
 

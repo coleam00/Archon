@@ -177,9 +177,14 @@ export function taskSchedulerBackend(
   const deleteTask = (label: string): Promise<void> =>
     run(SCHTASKS, ['/Delete', '/TN', taskName(label), '/F']);
 
+  const recorded = {
+    path: (label: string) => wrapperPath(archonHome, label),
+    read: readTaskWrapper,
+  };
   return {
     scheduler: 'Task Scheduler',
     filePaths: label => [definitionPath(archonHome, label), wrapperPath(archonHome, label)],
+    recorded,
     render: job => [
       {
         path: definitionPath(archonHome, job.label),
@@ -216,11 +221,11 @@ export function taskSchedulerBackend(
     unregister: async label => {
       if (await isRegistered(label)) await deleteTask(label);
     },
-    installed: async labels =>
+    installed: async () =>
       readInstalled(
-        labels ?? (await installedLabels(join(archonHome, 'schedules'), '.cmd')),
-        label => wrapperPath(archonHome, label),
-        readTaskWrapper,
+        await installedLabels(join(archonHome, 'schedules'), '.cmd'),
+        recorded.path,
+        recorded.read,
         label =>
           `${SCHTASKS} /Delete /TN ${taskName(label)} /F, then delete ${definitionPath(archonHome, label)} and ${wrapperPath(archonHome, label)}`
       ),

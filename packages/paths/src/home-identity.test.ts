@@ -38,6 +38,21 @@ describe('archonHomeIdentity', () => {
     }
   });
 
+  test('a link followed by `..` is read through the link, as the filesystem reads it', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-home-identity-')));
+    try {
+      await mkdir(join(root, 'actual', 'nested'), { recursive: true });
+      await mkdir(join(root, 'actual', 'home'));
+      await symlink(join(root, 'actual', 'nested'), join(root, 'alias'), 'junction');
+      const through = (name: string): string => `${join(root, 'alias')}${sep}..${sep}${name}`;
+      expect(archonHomeIdentity(through('home'))).toBe(join(root, 'actual', 'home'));
+      // A home that does not exist yet goes through the link the same way.
+      expect(archonHomeIdentity(through('fresh'))).toBe(join(root, 'actual', 'fresh'));
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
   test('a relative home that does not exist is absolute', () => {
     const name = `archon-home-identity-missing-${String(process.pid)}`;
     expect(archonHomeIdentity(name)).toBe(join(realpathSync.native(process.cwd()), name));
