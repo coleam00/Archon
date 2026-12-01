@@ -1,14 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import ts from 'typescript';
 import { gitOutput } from './check-test-cleanup-drift';
 
 /**
  * Every child process Archon starts is a console program. On Windows, a console program started
  * without `windowsHide` opens a console window even when its parent has none, and a background
- * workflow run then steals focus. This check reads each spawn-family call under
- * each package's `src` and `scripts/` and requires `windowsHide` in its arguments. A call that must
- * show a real window carries `windows-hide-exempt: <reason>` on its line, the line above it, or
- * inside its arguments.
+ * workflow run then steals focus. This check parses each spawn-family call under each package's
+ * `src` and `scripts/` and requires `windowsHide: true` in the call's options object. A call that
+ * must show a real window carries `windows-hide-exempt: <reason>` on its line, the line above it,
+ * or inside its arguments.
  *
  * Test, test-support and fixture files inherit the hidden console of the test runner, so their
  * ordinary spawns are not checked. A `detached: true` spawn creates a console of its own on
@@ -21,13 +22,10 @@ import { gitOutput } from './check-test-cleanup-drift';
  * Limits:
  * - Calls made through a local wrapper are checked at the wrapper's own spawn call, not at its
  *   callers. A wrapper that forwards its caller's options cannot be inspected; exempt its call.
- * - Import bindings are read textually. A call through a binding the file shadows locally is
- *   still matched; a spawn reached some other way (a dynamic `import()`, a re-export) is missed.
- * - Strings, comments and template literals are masked, so `spawn(` in prose never matches and
- *   a call inside a template interpolation is not read.
- * - Regex literals are not masked; a pattern containing a spawn name followed by `(` can match.
+ * - A spawn reached through a dynamic `import()` or a re-export is missed.
+ * - `windowsHide` must be a literal `true` on an option of the call itself: a spread, a variable,
+ *   or a nested object (such as `JSON.stringify({ windowsHide: true })`) does not count.
  */
-
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const CHECKED_FILE = /\.(?:[cm]?ts|tsx)$/;
 const CHILD_PROCESS_MODULE = /^(?:node:)?child_process$/;
@@ -38,276 +36,207 @@ const TEST_PATH =
 
 export type Scope = readonly string[] | undefined;
 
+interface Bindings {
+  /** Local name to the `node:child_process` function it imports. */
+  names: Map<string, string>;
+  /** Names bound to the module object (`import * as cp`, default import, `require`). */
+  namespaces: Set<string>;
+}
+
 interface Comment {
-  start: number;
+  pos: number;
   end: number;
   text: string;
 }
 
-interface Bindings {
-  /** Local name to the `node:child_process` function it imports. */
-  names: Map<string, string>;
-  /** Names bound to the module object (`import * as cp`). */
-  namespaces: Set<string>;
-}
+const BUN_SPAWNERS = new Set(['spawn', 'spawnSync']);
 
-export interface SpawnCall {
-  callee: string;
-  /** Offset of the callee identifier. */
-  start: number;
-  /** Offset of the opening parenthesis. */
-  open: number;
-  /** Offset of the matching closing parenthesis. */
-  close: number;
-}
-
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/**
- * The source with comments, strings and template literals replaced by spaces (newlines kept),
- * and every comment it replaced. Masking first means call matching and parenthesis pairing
- * cannot see punctuation inside prose or literals.
- */
-export function scanSource(text: string): { masked: string; comments: Comment[] } {
-  // Split by UTF-16 unit, not code point: every offset below is a `string` index.
-  const chars = text.split('');
+/** The file's comments, read as trivia of the parsed nodes so a template cannot hide one. */
+function commentsOf(source: ts.SourceFile): Comment[] {
+  const text = source.getFullText();
   const comments: Comment[] = [];
-  const blank = (from: number, to: number): void => {
-    for (let index = from; index < to; index++) {
-      if (chars[index] !== '\n') chars[index] = ' ';
+  const seen = new Set<number>();
+  const add = (ranges: ts.CommentRange[] | undefined): void => {
+    for (const range of ranges ?? []) {
+      if (seen.has(range.pos)) continue;
+      seen.add(range.pos);
+      comments.push({ pos: range.pos, end: range.end, text: text.slice(range.pos, range.end) });
     }
   };
-  let index = 0;
-  while (index < text.length) {
-    const span = spanAt(text, index);
-    if (span === null) {
-      index++;
-      continue;
-    }
-    if (span.comment)
-      comments.push({ start: index, end: span.stop, text: text.slice(index, span.stop) });
-    blank(index, span.stop);
-    index = span.stop;
+  const walk = (node: ts.Node): void => {
+    add(ts.getLeadingCommentRanges(text, node.getFullStart()));
+    add(ts.getTrailingCommentRanges(text, node.getEnd()));
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
+  return comments;
+}
+
+/** Whether `node` is a `require('child_process')` call. */
+function isChildProcessRequire(node: ts.Node): boolean {
+  return (
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === 'require' &&
+    node.arguments.length === 1 &&
+    ts.isStringLiteralLike(node.arguments[0]) &&
+    CHILD_PROCESS_MODULE.test(node.arguments[0].text)
+  );
+}
+
+/** Add `local` as the spawner `imported` names, when it is one. */
+function addNamedBinding(bindings: Bindings, local: ts.Node, imported: ts.Node | undefined): void {
+  if (
+    ts.isIdentifier(local) &&
+    imported !== undefined &&
+    ts.isIdentifier(imported) &&
+    SPAWNERS.includes(imported.text)
+  )
+    bindings.names.set(local.text, imported.text);
+}
+
+function bindImport(node: ts.ImportDeclaration, bindings: Bindings): void {
+  if (
+    !ts.isStringLiteralLike(node.moduleSpecifier) ||
+    !CHILD_PROCESS_MODULE.test(node.moduleSpecifier.text)
+  )
+    return;
+  // A default import is the module object under Bun's CommonJS interop.
+  if (node.importClause?.name) bindings.namespaces.add(node.importClause.name.text);
+  const named = node.importClause?.namedBindings;
+  if (named && ts.isNamespaceImport(named)) {
+    bindings.namespaces.add(named.name.text);
+    return;
   }
-  return { masked: chars.join(''), comments };
+  if (!named || !ts.isNamedImports(named)) return;
+  for (const element of named.elements)
+    addNamedBinding(bindings, element.name, element.propertyName ?? element.name);
 }
 
-interface Span {
-  /** Where the comment or literal ends, exclusive. */
-  stop: number;
-  /** Whether the span is a comment. */
-  comment: boolean;
-}
-
-/** The end of the comment or quoted literal starting at `index`, or null for ordinary code. */
-function spanAt(text: string, index: number): Span | null {
-  const char = text[index];
-  const next = text[index + 1];
-  if (char === '/' && next === '/') return lineComment(text, index);
-  if (char === '/' && next === '*') return blockComment(text, index);
-  // The whole template, interpolation included, is opaque: a call written inside `${}` is
-  // outside this check's reach (see the limits above).
-  if (char === '"' || char === "'") return quoted(text, index);
-  if (char === '`') return template(text, index);
-  return null;
-}
-
-function lineComment(text: string, index: number): Span {
-  const end = text.indexOf('\n', index);
-  return { stop: end === -1 ? text.length : end, comment: true };
-}
-
-function blockComment(text: string, index: number): Span {
-  const end = text.indexOf('*/', index + 2);
-  return { stop: end === -1 ? text.length : end + 2, comment: true };
-}
-
-function quoted(text: string, index: number): Span {
-  const quote = text[index];
-  let stop = index + 1;
-  while (stop < text.length && text[stop] !== '\n') {
-    if (text[stop] === '\\') stop += 2;
-    else if (text[stop] === quote) {
-      stop++;
-      break;
-    } else stop++;
+function bindRequire(node: ts.VariableDeclaration, bindings: Bindings): void {
+  if (!node.initializer || !isChildProcessRequire(node.initializer)) return;
+  if (ts.isIdentifier(node.name)) {
+    bindings.namespaces.add(node.name.text);
+    return;
   }
-  return { stop: Math.min(stop, text.length), comment: false };
+  if (!ts.isObjectBindingPattern(node.name)) return;
+  for (const element of node.name.elements)
+    addNamedBinding(bindings, element.name, element.propertyName ?? element.name);
 }
 
-function template(text: string, index: number): Span {
-  let stop = index + 1;
-  while (stop < text.length) {
-    if (text[stop] === '\\') {
-      stop += 2;
-      continue;
-    }
-    if (text[stop] === '`') {
-      stop++;
-      break;
-    }
-    // An interpolation may hold another template; its closing backtick must not be read as
-    // this template's end, which would expose the inner text as code.
-    if (text[stop] === '$' && text[stop + 1] === '{') {
-      stop = interpolation(text, stop + 2);
-      continue;
-    }
-    stop++;
-  }
-  return { stop: Math.min(stop, text.length), comment: false };
-}
-
-/** Just past the `}` that closes an interpolation whose body starts at `index`. */
-function interpolation(text: string, index: number): number {
-  let depth = 1;
-  let stop = index;
-  while (stop < text.length && depth > 0) {
-    const span = spanAt(text, stop);
-    if (span !== null) {
-      stop = span.stop;
-      continue;
-    }
-    if (text[stop] === '{') depth++;
-    else if (text[stop] === '}') depth--;
-    stop++;
-  }
-  return stop;
-}
-
-function addNamedBinding(bindings: Bindings, clause: string): void {
-  for (const element of clause.split(',')) {
-    const [imported, local] = element
-      .trim()
-      .split(/\s+as\s+/)
-      .map(part => part.trim());
-    if (imported === undefined || !SPAWNERS.includes(imported)) continue;
-    bindings.names.set(local ?? imported, imported);
-  }
-}
-
-/** The local bindings a file imports from `node:child_process`. */
-export function childProcessBindings(text: string): Bindings {
+/** The local names a file binds to `node:child_process` and its spawn-family functions. */
+function childProcessBindings(file: ts.SourceFile): Bindings {
   const bindings: Bindings = { names: new Map(), namespaces: new Set() };
-  // One declaration at a time: the clause may not run past `;` or a quote, so an earlier
-  // `import ... from 'node:fs'` cannot be consumed together with this one.
-  const imports =
-    /(?:^|\n)\s*import\s+(?:type\s+)?([^;'"]*?)\s+from\s+['"]((?:node:)?child_process)['"]/g;
-  for (const match of text.matchAll(imports)) {
-    const clause = match[1];
-    if (!CHILD_PROCESS_MODULE.test(match[2])) continue;
-    const namespace = /^\*\s+as\s+(\w+)$/.exec(clause);
-    if (namespace) {
-      bindings.namespaces.add(namespace[1]);
-      continue;
-    }
-    const named = /^\{([^}]*)\}$/.exec(clause);
-    if (named) {
-      addNamedBinding(bindings, named[1]);
-      continue;
-    }
-    // A default import is the module object under Bun's CommonJS interop.
-    if (/^[A-Za-z_$][\w$]*$/.test(clause)) bindings.namespaces.add(clause);
-  }
-  const requires =
-    /\b(?:const|let|var)\s+\{([^}]*)\}\s*=\s*require\(['"](?:node:)?child_process['"]\)/g;
-  for (const match of text.matchAll(requires)) addNamedBinding(bindings, match[1]);
+  const walk = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) bindImport(node, bindings);
+    else if (ts.isVariableDeclaration(node)) bindRequire(node, bindings);
+    ts.forEachChild(node, walk);
+  };
+  walk(file);
   return bindings;
 }
 
-function matchingClose(masked: string, open: number): number {
-  let depth = 0;
-  for (let index = open; index < masked.length; index++) {
-    if (masked[index] === '(') depth++;
-    else if (masked[index] === ')') {
-      depth--;
-      if (depth === 0) return index;
-    }
-  }
-  return -1;
+/** The spawn-family function a callee names, or null for any other expression. */
+function spawnerOf(expression: ts.Expression, bindings: Bindings): string | null {
+  if (ts.isIdentifier(expression)) return bindings.names.get(expression.text) ?? null;
+  if (!ts.isPropertyAccessExpression(expression)) return null;
+  const name = expression.name.text;
+  if (ts.isIdentifier(expression.expression) && expression.expression.text === 'Bun')
+    return BUN_SPAWNERS.has(name) ? `Bun.${name}` : null;
+  if (!SPAWNERS.includes(name)) return null;
+  const owner = expression.expression;
+  if (ts.isIdentifier(owner) && bindings.namespaces.has(owner.text)) return name;
+  return isChildProcessRequire(owner) ? name : null;
 }
 
-/** Every spawn-family call in `text`, read through the file's `node:child_process` bindings. */
-export function spawnCalls(text: string): SpawnCall[] {
-  const { masked } = scanSource(text);
-  const bindings = childProcessBindings(text);
-  const calls: SpawnCall[] = [];
-  const add = (callee: string, match: RegExpMatchArray): void => {
-    const relativeOpen = match[0].lastIndexOf('(');
-    const open = (match.index ?? 0) + relativeOpen;
-    const close = matchingClose(masked, open);
-    if (close !== -1) calls.push({ callee, start: match.index ?? 0, open, close });
-  };
-  for (const [local, imported] of bindings.names) {
-    const pattern = new RegExp(`(?<![\\w$.])${escapeRegExp(local)}\\s*\\(`, 'g');
-    for (const match of masked.matchAll(pattern)) add(imported, match);
-  }
-  for (const namespace of bindings.namespaces) {
-    const pattern = new RegExp(
-      `(?<![\\w$.])${escapeRegExp(namespace)}\\s*\\.\\s*(${SPAWNERS.join('|')})\\s*\\(`,
-      'g'
-    );
-    for (const match of masked.matchAll(pattern)) add(match[1], match);
-  }
-  const bun = /(?<![\w$.])Bun\s*\.\s*(spawn|spawnSync)\s*\(/g;
-  for (const match of masked.matchAll(bun)) add(`Bun.${match[1]}`, match);
-  return calls.sort((left, right) => left.start - right.start);
+function isPropertyNamed(property: ts.ObjectLiteralElementLike, name: string): boolean {
+  if (ts.isSpreadAssignment(property)) return false;
+  const key = property.name;
+  return (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === name;
 }
 
-function lineNumbers(text: string): (position: number) => number {
-  const starts = [0];
-  for (let index = 0; index < text.length; index++) {
-    if (text[index] === '\n') starts.push(index + 1);
-  }
-  return position => {
-    let low = 0;
-    let high = starts.length - 1;
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (starts[middle] <= position) low = middle;
-      else high = middle - 1;
-    }
-    return low + 1;
-  };
+/** The call's options object: the first object literal among its arguments. */
+function optionsOf(call: ts.CallExpression): ts.ObjectLiteralExpression | null {
+  return (
+    call.arguments.find((argument): argument is ts.ObjectLiteralExpression =>
+      ts.isObjectLiteralExpression(argument)
+    ) ?? null
+  );
+}
+
+function propertyOf(
+  object: ts.ObjectLiteralExpression,
+  name: string
+): ts.ObjectLiteralElementLike | undefined {
+  return object.properties.find(property => isPropertyNamed(property, name));
+}
+
+/** Whether the object sets `name: true` as its own property. */
+function setsTrue(object: ts.ObjectLiteralExpression, name: string): boolean {
+  const property = propertyOf(object, name);
+  return (
+    property !== undefined &&
+    ts.isPropertyAssignment(property) &&
+    property.initializer.kind === ts.SyntaxKind.TrueKeyword
+  );
+}
+
+function isExempt(
+  comments: readonly Comment[],
+  call: ts.CallExpression,
+  file: ts.SourceFile
+): boolean {
+  const callStart = call.getStart(file);
+  const callEnd = call.getEnd();
+  const lineAt = (position: number): number =>
+    file.getLineAndCharacterOfPosition(position).line + 1;
+  const line = lineAt(callStart);
+  return comments.some(comment => {
+    if (!EXEMPT.test(comment.text)) return false;
+    const inside = comment.pos >= callStart && comment.pos <= callEnd;
+    const sameLine = lineAt(comment.pos) === line;
+    const above = lineAt(comment.end - 1) === line - 1;
+    return inside || sameLine || above;
+  });
 }
 
 function isTestPath(path: string): boolean {
   return TEST_PATH.test(path);
 }
 
-function isExempt(
-  comments: readonly Comment[],
-  call: SpawnCall,
-  lineAt: (position: number) => number
-): boolean {
-  const line = lineAt(call.start);
-  return comments.some(comment => {
-    if (!EXEMPT.test(comment.text)) return false;
-    const inside = comment.start >= call.open && comment.start <= call.close;
-    const sameLine = lineAt(comment.start) === line;
-    const above = lineAt(comment.end - 1) === line - 1;
-    return inside || sameLine || above;
-  });
+function scriptKindOf(file: string): ts.ScriptKind {
+  return file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
 }
 
 /** Failure lines for one file's text; `file` is the path shown in them. */
 export function checkSource(file: string, text: string): string[] {
-  const { masked, comments } = scanSource(text);
-  const lineAt = lineNumbers(text);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindOf(file));
+  const bindings = childProcessBindings(source);
+  const comments = commentsOf(source);
   const test = isTestPath(file);
   const failures: string[] = [];
-  for (const call of spawnCalls(text)) {
-    const args = masked.slice(call.open + 1, call.close);
-    // A non-detached test child inherits the test runner's console; only a detached one gets
-    // a new console window of its own.
-    if (test && !/\bdetached\b/.test(args)) continue;
-    // The option itself, not the word: `windowsHide: false` and a shorthand variable need an
-    // explicit exemption instead of reading as hidden.
-    if (/\bwindowsHide\s*:\s*true\b/.test(args)) continue;
-    if (isExempt(comments, call, lineAt)) continue;
-    failures.push(
-      `${file}:${lineAt(call.start)}: ${call.callee}() can open a console window on Windows; pass windowsHide: true, or put // windows-hide-exempt: <reason> on or above the call`
-    );
-  }
+  const walk = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const spawner = spawnerOf(node.expression, bindings);
+      if (spawner !== null) {
+        const options = optionsOf(node);
+        // A non-detached test child inherits the test runner's console; only a detached one gets
+        // a new console window of its own.
+        const checked =
+          !test || (options !== null && propertyOf(options, 'detached') !== undefined);
+        if (checked && !(options !== null && setsTrue(options, 'windowsHide'))) {
+          if (!isExempt(comments, node, source)) {
+            const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+            failures.push(
+              `${file}:${line}: ${node.expression.getText(source)}() can open a console window on Windows; pass windowsHide: true, or put // windows-hide-exempt: <reason> on or above the call`
+            );
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
   return failures;
 }
 

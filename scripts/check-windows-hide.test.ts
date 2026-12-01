@@ -86,6 +86,55 @@ describe('checkSource', () => {
     );
   });
 
+  test('still reads a spawn after a regex literal that holds a backtick', () => {
+    const backtick = String.fromCharCode(96);
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}const pattern = /${backtick}/g;\nspawn('git', ['status']);\n`
+      )
+    ).toHaveLength(1);
+  });
+
+  test('reads a default and named import together', () => {
+    const both = "import cp, { spawn } from 'node:child_process';\n";
+    expect(checkSource('src/a.ts', `${both}spawn('git', ['status']);\n`)).toHaveLength(1);
+    expect(checkSource('src/a.ts', `${both}cp.execFile('git', ['status']);\n`)).toHaveLength(1);
+  });
+
+  test('reads require bindings and a require call used directly', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        "const { spawn: run } = require('node:child_process');\nrun('git', ['status']);\n"
+      )
+    ).toHaveLength(1);
+    expect(
+      checkSource('src/a.ts', "const cp = require('node:child_process');\ncp.exec('git status');\n")
+    ).toHaveLength(1);
+    expect(
+      checkSource('src/a.ts', "require('node:child_process').spawn('git', ['status']);\n")
+    ).toHaveLength(1);
+  });
+
+  test('does not accept windowsHide nested inside another value', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}spawn('git', [JSON.stringify({ windowsHide: true })]);\n`
+      )
+    ).toHaveLength(1);
+  });
+
+  test('accepts windowsHide beside a spread of shared options', () => {
+    expect(
+      checkSource(
+        'src/a.ts',
+        `${CHILD_PROCESS}spawn('git', ['status'], { ...base, windowsHide: true });\n`
+      )
+    ).toEqual([]);
+  });
+
   test('keeps a template with a nested template or object literal opaque', () => {
     expect(checkSource('src/a.ts', "const example = `outer ${`Bun.spawn('git')`}`;\n")).toEqual([]);
     expect(

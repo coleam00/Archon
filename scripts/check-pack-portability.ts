@@ -49,7 +49,11 @@ export function findLeaks(file: string, content: string): Leak[] {
 
 /** The tracked pack files still on disk: a file moved or deleted but not yet staged is still listed. */
 function packFiles(): string[] {
-  return execFileSync('git', ['ls-files', '--', PACK_ROOT], { cwd: REPO_ROOT, encoding: 'utf8' })
+  return execFileSync('git', ['ls-files', '--', PACK_ROOT], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    windowsHide: true,
+  })
     .split('\n')
     .filter(file => file !== '' && existsSync(resolve(REPO_ROOT, file)));
 }
