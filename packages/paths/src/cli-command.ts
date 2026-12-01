@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { BUNDLED_IS_BINARY } from './bundled-build';
-import { envPathKey } from './env-path';
+import { envPath, envPathKey } from './env-path';
 import { getArchonHome } from './home-paths';
 import { installManagedScript } from './managed-script';
 
@@ -27,12 +27,26 @@ export function archonCliInvocation(): [string, ...string[]] {
  * Publish the host command bundled workflow scripts use to call the CLI.
  *
  * The CLI and source server publish this at startup; the standalone server
- * entry restores the command inherited from its launching CLI. The value is a
- * JSON string array. A container execution does not inherit it: the host's
- * executable path is not assumed to exist there.
+ * entry restores the command inherited from its launching CLI. An SDK host
+ * publishes its own `command` here. The value is a JSON string array whose
+ * executable is an absolute path: a bare name is resolved once, here, on `env`'s
+ * own PATH, so every reader (script nodes, the forge check, the `archon` shim)
+ * runs the same file whatever PATH a node later lays over it. Throws when a bare
+ * name is not on that PATH. A container execution does not inherit the value:
+ * the host's executable path is not assumed to exist there.
  */
-export function publishArchonCliCommand(env: NodeJS.ProcessEnv = process.env): void {
-  env.ARCHON_CLI_COMMAND = JSON.stringify(archonCliInvocation());
+export function publishArchonCliCommand(
+  env: NodeJS.ProcessEnv = process.env,
+  command: readonly string[] = archonCliInvocation()
+): void {
+  const [executable = '', ...args] = command;
+  const resolved = isAbsolute(executable)
+    ? executable
+    : Bun.which(executable, { PATH: envPath(env) ?? '' });
+  if (resolved === null) {
+    throw new Error(`Cannot publish ARCHON_CLI_COMMAND: '${executable}' is not on PATH`);
+  }
+  env.ARCHON_CLI_COMMAND = JSON.stringify([resolved, ...args]);
 }
 
 /**
@@ -72,48 +86,35 @@ export function archonCliShimPath(
   if (command === undefined) return {};
   const key = envPathKey(env);
   const base = env[key];
-  const shimDir = installArchonCliShim(command, base);
+  const shimDir = installArchonCliShim(command);
   if (!base) return { [key]: shimDir };
   return { [key]: base.split(delimiter)[0] === shimDir ? base : shimDir + delimiter + base };
 }
 
 /**
- * Install an `archon` shim that execs `command`, and return its directory. Throws when it
- * cannot be written, or when a bare executable name is not on `searchPath`.
+ * Install an `archon` shim that execs `command` as published, and return its directory.
+ * Throws when it cannot be written, or when the executable is not an absolute path: the
+ * shim goes first on PATH, so a bare `archon` would have its `exec` find the shim itself.
+ * {@link publishArchonCliCommand} resolves a bare name before publishing.
  *
- * A bare executable name (an SDK host may publish `["archon"]`) is resolved against
- * `searchPath`, the PATH the shim will be put in front of, and the resolved file is baked
- * in. Baking the bare name would have the shim's `exec` find the shim itself.
- *
- * The directory is keyed by the baked argv's digest: two engines sharing one ARCHON_HOME
- * (a release binary and a source checkout) must never rewrite each other's shim. One
- * fixed path would make the last writer win for both, sending one engine's runs to the
- * other.
+ * The directory is keyed by the argv's digest: two engines sharing one ARCHON_HOME (a
+ * release binary and a source checkout) must never rewrite each other's shim. One fixed
+ * path would make the last writer win for both, sending one engine's runs to the other.
  *
  * The argv is baked into the script rather than parsed from ARCHON_CLI_COMMAND at call
  * time: sh has no JSON parser, and a binary install may have neither bun nor jq.
  */
-export function installArchonCliShim(
-  command: readonly string[],
-  searchPath: string | undefined
-): string {
-  const [executable, ...args] = command;
-  const baked = [resolveExecutable(executable ?? '', searchPath), ...args];
-  const digest = createHash('sha256').update(JSON.stringify(baked)).digest('hex').slice(0, 16);
-  const shimDir = join(getArchonHome(), 'bin', 'archon-shim', digest);
-  installManagedScript(join(shimDir, 'archon'), archonCliShimScript(baked));
-  return shimDir;
-}
-
-function resolveExecutable(executable: string, searchPath: string | undefined): string {
-  if (/[\\/]/.test(executable)) return executable;
-  const resolved = Bun.which(executable, { PATH: searchPath ?? '' });
-  if (resolved === null) {
+export function installArchonCliShim(command: readonly string[]): string {
+  const [executable = ''] = command;
+  if (!isAbsolute(executable)) {
     throw new Error(
-      `ARCHON_CLI_COMMAND names '${executable}', which is not on PATH, so no archon shim can run it`
+      `ARCHON_CLI_COMMAND names '${executable}', not an absolute path; publish it with publishArchonCliCommand`
     );
   }
-  return resolved;
+  const digest = createHash('sha256').update(JSON.stringify(command)).digest('hex').slice(0, 16);
+  const shimDir = join(getArchonHome(), 'bin', 'archon-shim', digest);
+  installManagedScript(join(shimDir, 'archon'), archonCliShimScript(command));
+  return shimDir;
 }
 
 function archonCliShimScript([executable, ...args]: readonly string[]): string {

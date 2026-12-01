@@ -55,7 +55,7 @@ describe.skipIf(process.platform === 'win32')('the embedded OpenCode server laun
     const runtime = await acquireEmbeddedRuntime();
     try {
       expect(await readFile(join(root, 'path.txt'), 'utf8')).toBe(
-        installArchonCliShim(command, undefined) + delimiter + enginePath
+        installArchonCliShim(command) + delimiter + enginePath
       );
       expect(process.env.PATH).toBe(enginePath);
     } finally {

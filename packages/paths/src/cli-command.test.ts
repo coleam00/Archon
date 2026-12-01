@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, readdirSync, statSync } from 'fs';
 import { mkdtemp, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
-import { delimiter, join } from 'path';
+import { join } from 'path';
 import {
   archonCliInvocation,
   installArchonCliShim,
@@ -26,6 +26,27 @@ describe('archon CLI host command', () => {
     const env: NodeJS.ProcessEnv = {};
     publishArchonCliCommand(env);
     expect(JSON.parse(env.ARCHON_CLI_COMMAND ?? 'null')).toEqual(archonCliInvocation());
+  });
+
+  describe('a host publishing its own command', () => {
+    const track = trackTempRoots();
+
+    it.skipIf(process.platform === 'win32')(
+      "publishes a bare executable as the file it names on the host's PATH",
+      async () => {
+        const hostBin = track(await mkdtemp(join(tmpdir(), 'host-bin-')));
+        await writeFile(join(hostBin, 'archon'), '#!/bin/sh\n', { mode: 0o755 });
+        const env: NodeJS.ProcessEnv = { PATH: hostBin };
+        publishArchonCliCommand(env, ['archon', '--flag']);
+        expect(JSON.parse(env.ARCHON_CLI_COMMAND ?? 'null')).toEqual([
+          join(hostBin, 'archon'),
+          '--flag',
+        ]);
+        expect(() =>
+          publishArchonCliCommand({ PATH: join(hostBin, 'missing') }, ['archon'])
+        ).toThrow("Cannot publish ARCHON_CLI_COMMAND: 'archon' is not on PATH");
+      }
+    );
   });
 });
 
@@ -71,7 +92,7 @@ describe('archon CLI shim', () => {
   }
 
   it('execs the baked argv with the caller arguments verbatim', async () => {
-    const shimDir = installArchonCliShim([process.execPath, await argsFixture()], undefined);
+    const shimDir = installArchonCliShim([process.execPath, await argsFixture()]);
     const args = ['a b', "it's", '$x', '"q"'];
     expect(runShim(shimDir, args)).toEqual(args);
     expect(readdirSync(shimDir)).toEqual(['archon']);
@@ -84,42 +105,26 @@ describe('archon CLI shim', () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
     let shimDir: string;
     try {
-      shimDir = installArchonCliShim(
-        [process.execPath, await argsFixture(), 'literal\\argument'],
-        undefined
-      );
+      shimDir = installArchonCliShim([process.execPath, await argsFixture(), 'literal\\argument']);
     } finally {
       if (platform) Object.defineProperty(process, 'platform', platform);
     }
     expect(runShim(shimDir, ['x'])).toEqual(['literal\\argument', 'x']);
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'bakes a bare executable name as the file it names on the PATH it is put in front of',
-    async () => {
-      const sdkBin = track(await mkdtemp(join(tmpdir(), 'sdk-bin-')));
-      await writeFile(join(sdkBin, 'archon'), '#!/bin/sh\nprintf \'["sdk-archon","%s"]\' "$1"\n', {
-        mode: 0o755,
-      });
-      const shimDir = installArchonCliShim(['archon'], sdkBin);
-      // With the shim first on PATH, the bare name would find the shim itself.
-      expect(runShim(shimDir, ['x'], { PATH: shimDir + delimiter + sdkBin })).toEqual([
-        'sdk-archon',
-        'x',
-      ]);
-      expect(() => installArchonCliShim(['archon'], join(sdkBin, 'missing'))).toThrow(
-        "ARCHON_CLI_COMMAND names 'archon', which is not on PATH"
-      );
-    }
-  );
+  it('refuses to bake a bare executable, which would find the shim itself', () => {
+    expect(() => installArchonCliShim(['archon'])).toThrow(
+      "ARCHON_CLI_COMMAND names 'archon', not an absolute path"
+    );
+  });
 
   it('gives each engine argv its own directory and leaves an unchanged shim alone', () => {
-    const first = installArchonCliShim(['/opt/a/archon'], undefined);
-    const second = installArchonCliShim(['/opt/b/archon'], undefined);
+    const first = installArchonCliShim(['/opt/a/archon']);
+    const second = installArchonCliShim(['/opt/b/archon']);
     expect(first).not.toBe(second);
     const shim = join(first, 'archon');
     const before = statSync(shim).mtimeMs;
-    expect(installArchonCliShim(['/opt/a/archon'], undefined)).toBe(first);
+    expect(installArchonCliShim(['/opt/a/archon'])).toBe(first);
     expect(statSync(shim).mtimeMs).toBe(before);
   });
 });

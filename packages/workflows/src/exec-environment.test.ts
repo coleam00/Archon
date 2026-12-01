@@ -26,7 +26,7 @@ describe('hostCliEnvironment', () => {
 
   it("puts the engine's archon shim before the node's PATH, which wins over the process's", () => {
     process.env.PATH = '/process/bin';
-    const shim = installArchonCliShim(command, undefined);
+    const shim = installArchonCliShim(command);
     expect(hostCliEnvironment(host, { PATH: '/project/bin' })).toEqual({
       ARCHON_CLI_COMMAND: JSON.stringify(command),
       PATH: shim + delimiter + '/project/bin',
@@ -37,12 +37,12 @@ describe('hostCliEnvironment', () => {
   it('writes PATH back under the key the env spells it with', () => {
     delete process.env.PATH;
     const env = hostCliEnvironment(host, { Path: 'C:\\bin' });
-    expect(env.Path).toBe(installArchonCliShim(command, undefined) + delimiter + 'C:\\bin');
+    expect(env.Path).toBe(installArchonCliShim(command) + delimiter + 'C:\\bin');
     expect(env).not.toHaveProperty('PATH');
   });
 
   it('does not stack the shim on a PATH that already starts with it', () => {
-    const shim = installArchonCliShim(command, undefined);
+    const shim = installArchonCliShim(command);
     const base = shim + delimiter + '/project/bin';
     expect(hostCliEnvironment(host, { PATH: base }).PATH).toBe(base);
   });

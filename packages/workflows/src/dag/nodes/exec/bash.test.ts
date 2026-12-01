@@ -4,7 +4,7 @@ import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { recordNodeProcessTrees } from '../../../subprocess';
 import { delimiter, join } from 'path';
-import { installArchonCliShim } from '@archon/paths/cli-command';
+import { installArchonCliShim, publishArchonCliCommand } from '@archon/paths/cli-command';
 import { envPath } from '@archon/paths/env-path';
 import { tmpdir } from 'os';
 import * as git from '@archon/git';
@@ -594,7 +594,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       else process.env.ARCHON_CLI_COMMAND = savedCliCommand;
     });
 
-    const shimDir = (): string => installArchonCliShim(['/opt/archon/bin/archon'], undefined);
+    const shimDir = (): string => installArchonCliShim(['/opt/archon/bin/archon']);
 
     const shadowingEnv = {
       MY_VAR: 'keep-me',
@@ -699,6 +699,32 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(env.PATH).toBe(shimDir() + delimiter + '/project/bin');
     });
+
+    it.skipIf(process.platform === 'win32')(
+      "a bare published command reaches the host's install, not one the project PATH puts first",
+      async () => {
+        const hostBin = join(testDir, 'host-bin');
+        const projectBin = join(testDir, 'project-bin');
+        for (const [dir, name] of [
+          [hostBin, 'host'],
+          [projectBin, 'project'],
+        ] as const) {
+          await mkdir(dir);
+          await writeFile(join(dir, 'archon'), `#!/bin/sh\necho ${name}\n`, { mode: 0o755 });
+        }
+        const host: NodeJS.ProcessEnv = { PATH: hostBin + delimiter + (process.env.PATH ?? '') };
+        publishArchonCliCommand(host, ['archon']);
+        process.env.ARCHON_CLI_COMMAND = host.ARCHON_CLI_COMMAND;
+        const env = await shellNodeEnv({
+          PATH: projectBin + delimiter + (process.env.PATH ?? ''),
+        });
+        const run = (argv: string[]): string =>
+          Bun.spawnSync(argv, { env, stdout: 'pipe' }).stdout.toString();
+        // What a script node spawns, and what `archon` in a bash or agent shell runs.
+        expect(run(JSON.parse(env.ARCHON_CLI_COMMAND ?? 'null'))).toBe('host\n');
+        expect(run(['/bin/sh', '-c', 'archon'])).toBe('host\n');
+      }
+    );
 
     it('a shell node inheriting a Windows-style Path gets the shim first under that key', async () => {
       const inherited = process.env.PATH;
