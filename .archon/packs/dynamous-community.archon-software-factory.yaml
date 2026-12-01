@@ -7,6 +7,9 @@ settings:
   review_policy: .archon/factory/policy/review.md
   test_policy: .archon/factory/policy/tests.md
   product_policy: .archon/factory/policy/product.md
+  # Which ready changes may land without an ask. The land gate judges every change against it;
+  # land_gate is not set, so it stays a shadow: it asks every time and records what it would have done.
+  land_policy: .archon/factory/policy/land.md
   # What proves a change before a reviewer spends time on it. Not the full validation:
   # CI is that. These are the checks a builder skipped on real runs.
   validate_command: bun run type-check && bun run lint && bun run validate --only generated-files && bun run check:ratchet
