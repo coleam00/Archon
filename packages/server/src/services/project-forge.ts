@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { createLogger, getPluginsPath } from '@archon/paths';
-import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
+import { createLogger } from '@archon/paths';
 import type { Codebase } from '@archon/core';
 import type { ForgeError, ForgeRequest } from '@archon/forge/operations';
 import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
 import { dispatchForge, readRefusalRemedy, type ForgeDispatchResult } from '@archon/forge/dispatch';
-import { readForgeConfig, sourceForgePlugins } from '@archon/forge/host-plugins';
-import { forgePluginConfigSchema } from '@archon/forge/plugin-config';
+import { hostForgeDiscovery } from '@archon/forge/host-plugins';
 import type { ProjectForge } from '../routes/schemas/forge.schemas';
 
 export type ProjectCodebase = Pick<Codebase, 'id' | 'kind' | 'repository_url'>;
@@ -38,24 +36,14 @@ const SINCE_MS = 7 * 24 * 60 * 60 * 1000;
 const CACHE_MS = 60_000;
 
 /**
- * The forge as `archon forge` reaches it: the `forge:` block of the Archon config, the
- * installed plugins and, from a source checkout, the bundled plugin.
+ * The forge as every host reaches it, through `hostForgeDiscovery`. The project's
+ * credential is its own: the reader passes `credentialEnv` to each dispatch.
  */
 export function hostForgeAccess(
   env: NodeJS.ProcessEnv = process.env
 ): Pick<ProjectForgeDeps, 'discover' | 'dispatch'> {
   return {
-    discover: async () => {
-      const archonHome = getArchonHome(env);
-      return discoverPlugins({
-        config: forgePluginConfigSchema.parse(
-          await readForgeConfig(getArchonConfigPath(archonHome))
-        ),
-        env,
-        pluginsDir: getPluginsPath(archonHome),
-        sourcePlugins: sourceForgePlugins(),
-      });
-    },
+    discover: async () => discoverPlugins(await hostForgeDiscovery(env)),
     dispatch: (request, options) => dispatchForge(request, { ...options, env }),
   };
 }
