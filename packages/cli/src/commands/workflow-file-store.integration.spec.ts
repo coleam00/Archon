@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 import { multiAttentionWorkflows } from '../test-support/multi-attention-fixture';
 import { attentionQueueItemSchema, isHeldByRun } from '@archon/workflows/attention-queue';
 import {
