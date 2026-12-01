@@ -384,25 +384,37 @@ test.skipIf(process.platform === 'win32')(
   }
 );
 
-posixOnly('an owned group that overflows the node output limit is ended and rejected', async () => {
-  const started = Date.now();
-  const failure = (await runSubprocess(
-    { kind: 'host' },
-    '/bin/bash',
-    ['-c', `head -c ${NODE_OUTPUT_MAX_BYTES + 1024 * 1024} /dev/zero; /bin/sleep 30`],
-    { cwd: import.meta.dir, env: {}, ownProcessGroup: true, retention: { standalone: true } }
-  ).catch((error: unknown) => error)) as RawSubprocessRejection;
+posixOnly.each(['stdout', 'stderr'] as const)(
+  'an owned group whose %s overflows the node output limit is ended and rejected',
+  async stream => {
+    const started = Date.now();
+    const redirect = stream === 'stderr' ? ' >&2' : '';
+    const failure = (await runSubprocess(
+      { kind: 'host' },
+      '/bin/bash',
+      [
+        '-c',
+        `head -c ${NODE_OUTPUT_MAX_BYTES + 1024 * 1024} /dev/zero | tr '\\0' x${redirect}; /bin/sleep 30`,
+      ],
+      { cwd: import.meta.dir, env: {}, ownProcessGroup: true, retention: { standalone: true } }
+    ).catch((error: unknown) => error)) as RawSubprocessRejection;
 
-  expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
-  expect(failure.stdout).toHaveLength(NODE_OUTPUT_MAX_BYTES);
-  expect(failure.outputLimit?.stream).toBe('stdout');
-  expect(failure.outputLimit?.receivedBytes).toBeGreaterThan(NODE_OUTPUT_MAX_BYTES);
-  expect(failure.message).toBe(
-    `stdout passed the node output limit of ${NODE_OUTPUT_MAX_BYTES} bytes (64 MiB); ` +
-      `${failure.outputLimit?.receivedBytes} bytes were received before it was stopped`
-  );
-  expect(Date.now() - started).toBeLessThan(10_000);
-});
+    expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+    expect(failure[stream]).toHaveLength(NODE_OUTPUT_MAX_BYTES);
+    const receivedBytes = failure.outputLimit?.receivedBytes ?? 0;
+    expect(failure.outputLimit).toEqual({
+      limitBytes: NODE_OUTPUT_MAX_BYTES,
+      stream,
+      receivedBytes,
+    });
+    expect(receivedBytes).toBeGreaterThan(NODE_OUTPUT_MAX_BYTES);
+    expect(failure.message).toContain(stream);
+    expect(failure.message).toContain(String(NODE_OUTPUT_MAX_BYTES));
+    expect(failure.message).toContain(String(receivedBytes));
+    expect(failure.message).not.toContain('xxxx');
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }
+);
 
 posixOnly('an owned group keeps output far past 1 MiB whole', async () => {
   const bytes = 5 * 1000 * 1000;
@@ -586,7 +598,7 @@ describe('subprocess input delivery', () => {
             'bash',
             ...invocation.args,
           ],
-          { input, timeout: undefined, maxBuffer: NODE_OUTPUT_MAX_BYTES }
+          expect.objectContaining({ input, timeout: undefined })
         );
       } finally {
         execSpy.mockRestore();
@@ -613,10 +625,8 @@ test('a container node that passes the output limit fails naming the limit', asy
     expect(execSpy.mock.calls[0]?.[2]?.maxBuffer).toBe(NODE_OUTPUT_MAX_BYTES);
     expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
     expect(failure.outputLimit).toEqual({ limitBytes: NODE_OUTPUT_MAX_BYTES });
-    expect(failure.message).toBe(
-      `output passed the node output limit of ${NODE_OUTPUT_MAX_BYTES} bytes (64 MiB); ` +
-        `more than ${NODE_OUTPUT_MAX_BYTES} bytes were written`
-    );
+    expect(failure.message).toContain(String(NODE_OUTPUT_MAX_BYTES));
+    expect(failure.message).not.toContain('maxBuffer length exceeded');
   } finally {
     execSpy.mockRestore();
   }

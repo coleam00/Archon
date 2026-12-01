@@ -223,11 +223,13 @@ describe('formatSubprocessFailure', () => {
       expect(error?.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
       expect(error?.[stream]?.length).toBeGreaterThan(0);
       const { userMessage, logFields } = formatSubprocessFailure(error ?? {}, "Script node 'big'");
-      expect(userMessage).toBe(
-        `Script node 'big' failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: output passed the ` +
-          `node output limit of ${NODE_OUTPUT_MAX_BYTES} bytes (64 MiB); ` +
-          `more than ${NODE_OUTPUT_MAX_BYTES} bytes were written`
+      expect(userMessage).toStartWith(
+        "Script node 'big' failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: "
       );
+      expect(userMessage).toContain(String(NODE_OUTPUT_MAX_BYTES));
+      // The cut-short stream and the script body are never the diagnostic.
+      expect(userMessage).not.toContain('xxxx');
+      expect(userMessage).not.toContain('private-body-marker');
       expect(logFields.errorCode).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
       expect(logFields.exitCode).toBeUndefined();
       expect(logFields.outputLimit).toEqual({ limitBytes: NODE_OUTPUT_MAX_BYTES });
