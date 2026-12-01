@@ -344,6 +344,7 @@ async function addSourcePack(
     name: pack.name,
     path: pack.dir,
     source: 'project',
+    ...(pack.owner !== undefined ? { published: { owner: pack.owner, name: pack.name } } : {}),
   });
   mergeScopeResults(into, packaged);
 }

@@ -14,6 +14,10 @@ import {
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import { buildPackGraph, declaredStops, nearestPackBindings } from '@archon/workflows/pack-graph';
+import {
+  misnamedPackSettingsFiles,
+  misnamedPackSettingsMessage,
+} from '@archon/workflows/pack-settings';
 import { writeStdout } from '../utils/stdout';
 import {
   validateWorkflowResources,
@@ -261,6 +265,13 @@ async function collectWorkflowResults(
 
     for (const message of await validateProjectPackSettings(cwd, workflow)) {
       issues.push({ level: 'error', field: 'pack_settings', message });
+    }
+    if (workflow.pack !== undefined) {
+      const misnamed = await misnamedPackSettingsFiles(cwd, workflow.pack);
+      if (misnamed !== undefined) {
+        const message = misnamedPackSettingsMessage(cwd, workflow.pack, misnamed);
+        issues.push({ level: 'warning', field: 'pack_settings', message });
+      }
     }
 
     if (workflow.pack?.forge !== undefined) {

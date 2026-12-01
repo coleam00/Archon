@@ -261,6 +261,7 @@ nodes:
     const expected: WorkflowPack = {
       key: 'acme.review-kit',
       source: 'installed',
+      published: { owner: 'acme', name: 'review-kit' },
       settings: { depth: { type: 'string', default: 'shallow' } },
     };
     // The `review` entrypoint publishes `name: code-review`; within the pack it stays that.
@@ -657,6 +658,17 @@ describe('a pack folder given as the source', () => {
   const discoverFrom = (source: string): ReturnType<typeof discoverWorkflowsWithConfig> =>
     discoverWorkflowsWithConfig(source, loadConfig, providerRegistry);
 
+  test('declares its published identity with an owner, keeping its key', async () => {
+    const folder = await packFolder('local', { owner: 'acme' });
+    const live = await discoverFrom(folder);
+    const local = live.workflows.find(entry => entry.workflow.name === 'code-review');
+    expect(local?.workflow.pack).toMatchObject({
+      key: 'review-kit',
+      source: 'project',
+      published: { owner: 'acme', name: 'review-kit' },
+    });
+  });
+
   test('is the project pack that runs, live and from its capture, beside the installed copy', async () => {
     await install(reviewKit(COMMIT_A, 'installed'));
     const folder = await packFolder('local');
@@ -665,6 +677,8 @@ describe('a pack folder given as the source', () => {
     const local = live.workflows.find(entry => entry.workflow.name === 'code-review');
     expect(local?.source).toBe('project');
     expect(local?.workflow.pack?.key).toBe('review-kit');
+    // Its manifest declares no owner, so its settings are keyed by `key`.
+    expect(local?.workflow.pack).not.toHaveProperty('published');
     expect(local?.workflow.description).toBe('Review a change (local)');
     // The installed copy is still in reach under its own name and bytes.
     const installed = live.workflows.find(entry => entry.workflow.name === REVIEW);

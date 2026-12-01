@@ -14,6 +14,7 @@ Place `archon-plugin.json` in your plugin root, either the repository root or a 
   "schemaVersion": 1,
   "kind": "workflow-pack",
   "name": "review-kit",
+  "owner": "acme",
   "description": "Review workflows",
   "compatibility": { "archon": ">=0.11.0" },
   "entrypoints": { "review": "review/review.yaml" },
@@ -22,6 +23,8 @@ Place `archon-plugin.json` in your plugin root, either the repository root or a 
 ```
 
 Use lowercase words joined by hyphens for `name` and entrypoint names. Each entrypoint path is `<workflow folder>/<file>.yaml` (or `.yml`), relative to the plugin root. Other workflows are support workflows and cannot be dispatched directly. See the [pack layout and runtime identity](/guides/global-workflows/#installed-workflow-packs).
+
+`owner` is optional. It is the GitHub owner the pack is published under, so `<owner>/<name>` is the identity it installs as. It matters only when the pack runs from its own folder: a project keeps one settings file for the installed pack, `.archon/packs/<owner>.<name>.yaml`, and a folder run of a pack that declares `owner` reads that same file, so a maintainer trying the pack from its checkout gets the policies the installed pack gets. Without it, a folder run reads `.archon/packs/<name>.yaml`. An installed pack is keyed by the owner it was installed from, whatever the field says. A release from 0.15.0 that predates `owner` ignores the field; a release before 0.15.0 refuses the pack.
 
 `skill` is optional. It names a folder in the pack, holding a `SKILL.md` and any reference files, that teaches an operator's agent how to use the pack. Installing the pack refuses it when that folder has no `SKILL.md`, and tells the operator the pack ships a skill; `archon skill add --pack <id>` then copies the folder into a project as `.claude/skills/<name>/` and `.agents/skills/<name>/`. The names `archon-cli`, `archon` and `manage-run` are refused. A release from 0.15.0 that predates `skill` installs the pack and ignores the field; a release before 0.15.0 refuses the pack. See [`skill add --pack`](/reference/cli/#skill-add---pack-id-path).
 

@@ -6,7 +6,7 @@ import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../s
 import { isIncludeDirective } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
 import { PACK_DIR_REFERENCE } from '../workflow-variables';
-import type { WorkflowPack } from '../schemas/pack-settings';
+import type { PublishedPackIdentity, WorkflowPack } from '../schemas/pack-settings';
 import { loadPackDeclaration, PackSettingsError } from '../pack-settings';
 import { MAX_DISCOVERY_DEPTH } from '../command-validation';
 import { parseWorkflow } from '../loader';
@@ -70,6 +70,8 @@ export interface PackLoad extends WorkflowParseContext {
   pack: string;
   source: WorkflowSource;
   label: string;
+  /** The pack's `<owner>/<name>` when it is known (`WorkflowPack.published`). */
+  published?: PublishedPackIdentity;
 }
 
 export function mergeScopeResults(base: DirLoadResult, packaged: DirLoadResult): DirLoadResult {
@@ -237,7 +239,12 @@ export async function loadPackWorkflows(
   try {
     const { warnings, ...declared } = await loadPackDeclaration(packPath, pack.label);
     declarationWarnings = warnings ?? [];
-    workflowPack = { key: pack.pack, source: pack.source, ...declared };
+    workflowPack = {
+      key: pack.pack,
+      source: pack.source,
+      ...(pack.published ? { published: pack.published } : {}),
+      ...declared,
+    };
   } catch (error) {
     if (!(error instanceof PackSettingsError)) throw error;
     getLog().warn({ err: error, packPath }, 'pack_declaration_invalid');
@@ -326,10 +333,16 @@ export async function addPackToScope(
   context: WorkflowParseContext,
   result: DirLoadResult,
   collided: Set<string>,
-  pack: { name: string; path: string; source: WorkflowSource }
+  pack: { name: string; path: string; source: WorkflowSource; published?: PublishedPackIdentity }
 ): Promise<void> {
   const loaded = await loadPackWorkflows(
-    { ...context, pack: pack.name, source: pack.source, label: pack.name },
+    {
+      ...context,
+      pack: pack.name,
+      source: pack.source,
+      label: pack.name,
+      ...(pack.published ? { published: pack.published } : {}),
+    },
     pack.path
   );
   result.errors.push(...loaded.errors);

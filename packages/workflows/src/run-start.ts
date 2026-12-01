@@ -1,4 +1,5 @@
 /** What a run records and tells the user as it starts, once its paths and source are ready. */
+import { relative } from 'path';
 import * as archonPaths from '@archon/paths';
 import { captureWorkflowInvoked, createLogger } from '@archon/paths';
 import { formatDeprecationNotice } from './deprecation';
@@ -6,6 +7,7 @@ import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { getWorkflowEventEmitter } from './event-emitter';
 import type { ExecuteWorkflowOptions } from './executor';
 import { logWorkflowResume, logWorkflowStart } from './logger';
+import { misnamedPackSettingsMessage } from './pack-settings';
 import { sendCriticalMessage, type SendMessageContext } from './platform-messages';
 import type { RunDispatch } from './run-dispatch';
 import {
@@ -18,6 +20,7 @@ import {
   type WorkflowRun,
 } from './schemas';
 import { workflowTelemetryShape } from './telemetry-shape';
+import { workflowNoticeDataSchema } from './workflow-notice';
 
 /** Lazy-initialized logger, under the executor name these events have always carried. */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -74,7 +77,7 @@ export async function announceRunStart(
   });
 
   captureRunTelemetry(deps, platform, workflow, workflowRun, opts, dispatch);
-  recordStartEvents(deps, platform, workflow, workflowRun, opts, dispatch, transcriptPath);
+  recordStartEvents(deps, platform, cwd, workflow, workflowRun, opts, dispatch, transcriptPath);
   await sendStartupMessage(platform, conversationId, cwd, workflow, workflowRun, opts);
 }
 
@@ -124,6 +127,7 @@ function captureRunTelemetry(
 function recordStartEvents(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
+  cwd: string,
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
   opts: ExecuteWorkflowOptions,
@@ -210,6 +214,46 @@ function recordStartEvents(
         );
       });
   }
+
+  recordPackSettingsMismatch(deps, cwd, workflow, workflowRun, dispatch);
+}
+
+/**
+ * A notice for a fresh run whose pack settings file is missing while one under another key
+ * for the same pack exists (`misnamedPackSettingsFiles`): the run starts on defaults, and
+ * whoever watches its attention stream learns which file it did not read.
+ */
+function recordPackSettingsMismatch(
+  deps: WorkflowDeps,
+  cwd: string,
+  workflow: ResolvedWorkflow,
+  workflowRun: WorkflowRun,
+  dispatch: RunDispatch
+): void {
+  const mismatch = dispatch.packSettingsMismatch;
+  if (mismatch === undefined || workflow.pack === undefined) return;
+  const read = relative(cwd, mismatch.read);
+  const found = mismatch.found.map(path => relative(cwd, path));
+  getLog().warn({ workflowRunId: workflowRun.id, read, found }, 'pack_settings_file_misnamed');
+  const data = workflowNoticeDataSchema.safeParse({
+    text: misnamedPackSettingsMessage(cwd, workflow.pack, mismatch),
+    node: null,
+    labels: { kind: 'pack_settings_misnamed', read, found: found[0] ?? '' },
+  });
+  // A path too long for a notice leaves the warning above as the only record.
+  if (!data.success) return;
+  deps.store
+    .createWorkflowEvent({
+      workflow_run_id: workflowRun.id,
+      event_type: 'workflow_notice',
+      data: data.data,
+    })
+    .catch((err: Error) => {
+      getLog().error(
+        { err, workflowRunId: workflowRun.id, eventType: 'workflow_notice' },
+        'workflow_event_persist_failed'
+      );
+    });
 }
 
 async function sendStartupMessage(
