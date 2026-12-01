@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { NativeScheduleConfig } from '../triggers/native-schedule';
+import type { WakeLastPass } from '@archon/core/workflows/wake-last-pass';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   return {
     origin: { conversationId: 'conv' },
@@ -129,6 +130,7 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
   }
 }
 import { workflowContinuationCommand } from './workflow-continuations';
+import { followedWakeJob, lastPassRecorder } from './wake-job';
 import { workflowWakeScheduleCommand } from './wake-schedule';
 import { isolationCleanupScheduleCommand } from './isolation-schedule';
 
@@ -590,6 +592,48 @@ test('the wake and cleanup jobs start in the resolved home, whatever its spellin
     expect(install.mock.calls.map(([config]) => config.archonHome)).toEqual([spelling, spelling]);
   } finally {
     await removeTempTree(root);
+  }
+});
+
+test('the last-pass recorder writes one record at a time, each with the parts it saw', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-queue-'));
+  try {
+    const definition = join(home, 'job.xml');
+    await writeFile(definition, 'job');
+    await utimes(definition, new Date(0), new Date(0));
+    wakeJobDefinition = definition;
+    const job = await withHome(home, undefined, async () => followedWakeJob(true));
+    expect(job).toBeDefined();
+    const started: WakeLastPass[] = [];
+    let releaseFirst = (): void => undefined;
+    const firstHeld = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    const record = lastPassRecorder(job, async (_path, pass) => {
+      started.push(pass);
+      if (started.length === 1) await firstHeld;
+    });
+
+    const first = record('wake', false, ['database unavailable']);
+    const second = record('retention', true, []);
+    const third = record('wake', true, []);
+    // The first write is held; the others wait their turn rather than start beside it.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(started).toHaveLength(1);
+    releaseFirst();
+    await Promise.all([first, second, third]);
+
+    expect(started.map(pass => [pass.ok, Object.keys(pass.parts).sort()])).toEqual([
+      [false, ['wake']],
+      [false, ['retention', 'wake']],
+      [true, ['retention', 'wake']],
+    ]);
+    // Each queued record keeps the entries its `ok` was computed from, not a later pass's.
+    expect(started[0]?.parts.wake?.ok).toBe(false);
+    expect(started[1]?.parts.wake?.ok).toBe(false);
+    expect(started[2]?.parts.wake?.ok).toBe(true);
+  } finally {
+    await removeTempTree(home);
   }
 });
 

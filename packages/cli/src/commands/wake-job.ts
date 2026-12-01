@@ -74,8 +74,12 @@ export function wakeJobChange(
  * Records each loop's latest pass for the installed job. Nothing is recorded by a watch that
  * follows no job, nor once the job was removed or replaced, so a pass that ends after
  * `remove` leaves no record behind. A record that cannot be written never fails the pass.
+ * `write` stores one record; it is a parameter so a test can hold a write and see the queue.
  */
-export function lastPassRecorder(job: FollowedWakeJob | undefined): (
+export function lastPassRecorder(
+  job: FollowedWakeJob | undefined,
+  write: (path: string, pass: WakeLastPass) => Promise<void> = writeWakeLastPass
+): (
   part: keyof WakeLastPass['parts'],
   ok: boolean,
   errors: readonly string[],
@@ -96,13 +100,14 @@ export function lastPassRecorder(job: FollowedWakeJob | undefined): (
       at,
       pid: process.pid,
       ok: Object.values(parts).every(entry => entry?.ok !== false),
-      // A snapshot: a record still queued behind an earlier write must keep the parts its
-      // own `ok` was computed from, not a later loop's.
-      parts: structuredClone(parts),
+      // A snapshot of which entries this record saw, so a record still queued behind an
+      // earlier write keeps the parts its own `ok` was computed from. A record replaces its
+      // part's whole entry and never edits one, so a shallow copy is enough.
+      parts: { ...parts },
       ...(lastFailure ? { lastFailure } : {}),
       ...(job.sources ? { sources: job.sources.path } : {}),
     };
-    writing = writing.then(() => writeWakeLastPass(job.lastPass, pass).catch(() => undefined));
+    writing = writing.then(() => write(job.lastPass, pass).catch(() => undefined));
     await writing;
   };
 }

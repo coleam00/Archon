@@ -78,7 +78,9 @@ function storeOf(retention: RunFilesRetention, refuse: readonly string[] = []) {
     retireRunFiles: async ids => {
       claims.push([...ids]);
       return {
-        runs: retention.eligible.filter(r => ids.includes(r.id) && !refuse.includes(r.id)),
+        runIds: retention.eligible
+          .map(r => r.id)
+          .filter(runId => ids.includes(runId) && !refuse.includes(runId)),
       };
     },
     getCodebase: async () => null,
