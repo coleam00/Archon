@@ -10,6 +10,7 @@ import { projectRefForRun } from '@archon/workflows/attention-queue';
 import { runResultOf } from '@archon/workflows/run-result-document';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
+import { assertInheritedWorkflowCodebase } from './workflow-shared';
 
 export const WORKFLOW_RESULT_USAGE =
   'Usage: archon workflow result <run-id> --project-of <run-id> [--json]';
@@ -53,6 +54,9 @@ export async function workflowResultCommand(
   if (project === null) return refuse(json, runId, 'no_project', projectOf);
   const run = await store.getWorkflowRun(runId);
   if (!run) return refuse(json, runId, 'not_found');
+  // A selected chat project (`--chat-project-id`) holds both runs, as it holds `workflow get`.
+  await assertInheritedWorkflowCodebase(host, caller.codebase_id);
+  await assertInheritedWorkflowCodebase(host, run.codebase_id);
   // Nothing about a run of another project is printed, not even its status.
   if ((await projectKeyOf(host, run)) !== project) return refuse(json, runId, 'other_project');
   // A tolerant read turns a malformed record into an empty one, which would read as no result.

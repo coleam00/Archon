@@ -368,6 +368,8 @@ export function refusal(error: unknown): string | undefined {
 }
 const read = runResult('run-1');
 export const ended: string | null = read.outcome;
+// @ts-expect-error a run that has not completed has no outcome
+export const always: string = read.outcome;
 export const returned: unknown = read.result.kind === 'result' ? read.result.value : read.result.reason;
 // @ts-expect-error a run with no result carries no value
 export const nothing = runResult('run-1').result.value;

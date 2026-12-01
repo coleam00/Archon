@@ -390,7 +390,11 @@ test("a script reads another run's result and outcome by id, only in its own pro
 
   const ofGiven = await reads(given?.id);
   // The host reads the script's own run while it is active: running, with no result.
-  expect(ofGiven.self).toMatchObject({ status: 'running', result: { kind: 'none' } });
+  expect(ofGiven.self).toMatchObject({
+    status: 'running',
+    outcome: null,
+    result: { kind: 'none' },
+  });
   expect(ofGiven.read).toMatchObject({
     id: given?.id,
     workflow: 'give',
@@ -420,6 +424,28 @@ test("a script reads another run's result and outcome by id, only in its own pro
     runId: otherRun?.id,
     error: 'other_project',
   });
+
+  // A selected chat project holds the read, as it holds `workflow get`: another project's
+  // run is refused even when `--project-of` names a run of that same project.
+  const database = new Database(join(fixture.home, 'archon.db'), { readonly: true });
+  const ownProject = database
+    .query<{ codebase_id: string }, [string]>(
+      'SELECT codebase_id FROM remote_agent_workflow_runs WHERE id = ?'
+    )
+    .get(String(given?.id))?.codebase_id;
+  database.close();
+  const selected = await fixture.attempt([
+    'workflow',
+    'result',
+    String(otherRun?.id),
+    '--project-of',
+    String(otherRun?.id),
+    '--chat-project-id',
+    String(ownProject),
+    '--json',
+  ]);
+  expect(selected.exitCode).toBe(1);
+  expect(selected.stdout).not.toContain('"kind"');
 
   // A terminal record that does not read fails the read instead of reading as no result.
   fixture.corruptTerminalEvent(String(given?.id), '{not json');
