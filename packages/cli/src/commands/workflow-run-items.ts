@@ -15,6 +15,15 @@ export interface RunItemRef {
   key: string;
 }
 
+/**
+ * `archon workflow inspect`'s item line, or nothing for a run on none. It prints here rather
+ * than in `printStatusRun` so the branch that decides whether there is a line stays with the
+ * item key, not with the status output's own complexity budget.
+ */
+export function printItemLine(itemKey: string | null | undefined): void {
+  if (itemKey != null) console.log(`  Item:   ${itemKey}`);
+}
+
 /** One listing's items, read once: the JSON names them and the table prints them. */
 export interface RunItems {
   /**
