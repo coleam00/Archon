@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { readdir, readFile, writeFile } from 'fs/promises';
+import { readdir, readFile, stat, writeFile } from 'fs/promises';
 import { join, sep } from 'path';
 import { z } from 'zod';
 import { workflowSourceConfigSchema } from '../schemas/workflow-run';
@@ -28,9 +28,8 @@ const MANIFEST_FILE = 'manifest.json';
  * tell "this resumed under a different Archon" apart from "this changed" — including for
  * the bundled scope a binary embeds rather than copies.
  *
- * `workflow_name` is stamped after selection (see {@link recordSelectedWorkflow}), because
- * the capture is taken BEFORE discovery. That ordering is what stops a run executing one
- * moment's YAML against another moment's scripts.
+ * A capture is never written after it is taken: runs that captured the same bytes share
+ * one stored copy (see {@link entryKey}), so a write into one would change them all.
  */
 const manifestFields = {
   engine_version: z.string(),
@@ -43,7 +42,10 @@ const manifestFields = {
     z.enum([PROJECT_SCOPE_DIR, GLOBAL_SCOPE_DIR, BUNDLED_SCOPE_DIR, INSTALLED_SCOPE_DIR])
   ),
   source_config: workflowSourceConfigSchema,
-  /** Absent until the caller has selected which workflow this run executes. */
+  /**
+   * Written only by older builds, which stamped the selected workflow onto the capture after
+   * discovery. Kept so their manifests still parse; the run row owns the workflow name.
+   */
   workflow_name: z.string().optional(),
   /**
    * Entrypoint names of installed packs that could not be read at capture. The packs are
@@ -76,6 +78,51 @@ export interface WorkflowSourceCapture {
   manifest: WorkflowSourceManifest;
   /** Pinned identity retained for every later filesystem-backed read. */
   anchor: WorkflowSourceAnchor;
+}
+
+/**
+ * The content key of the capture at `root`: the name of its entry in the shared source store,
+ * recorded on the run and rechecked whenever a keyed capture is loaded.
+ *
+ * Two captures share an entry only when a run reading either would execute the same thing:
+ * the same file bytes (the manifest's digest), the same resolution settings and installed
+ * pack records (which load compares and child runs read, and which the digest does not
+ * cover), and the same tree shape: every directory, empty ones included, and every file's
+ * permission bits, which the copy preserves and the digest does not cover either.
+ *
+ * Fields that describe one capture rather than what it executes are left out: when it was
+ * taken, the authoring directory it came from, the Archon that took it, and the workflow an
+ * older build stamped on it. The run row records its own origin and capture time. Fields
+ * are removed by name, so a field added to the manifest later separates entries until
+ * someone decides it may be shared.
+ */
+export async function entryKey(root: string): Promise<string> {
+  const {
+    captured_at: _capturedAt,
+    origin: _origin,
+    engine_version: _engineVersion,
+    workflow_name: _workflowName,
+    ...shared
+  } = await readManifest(root);
+  const hash = createHash('sha256').update(JSON.stringify(shared));
+  for (const line of (await treeShape(root, '')).sort()) hash.update('\n').update(line);
+  return hash.digest('hex');
+}
+
+/** One line per directory and file under `dir`: its path and its permission bits. */
+async function treeShape(dir: string, rel: string): Promise<string[]> {
+  const lines: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = rel === '' ? entry.name : `${rel}/${entry.name}`;
+    const { mode } = await stat(join(dir, entry.name));
+    const bits = (mode & 0o777).toString(8);
+    if (entry.isDirectory()) {
+      lines.push(`d ${path} ${bits}`, ...(await treeShape(join(dir, entry.name), path)));
+    } else if (entry.isFile()) {
+      lines.push(`f ${path} ${bits}`);
+    }
+  }
+  return lines;
 }
 
 /** One captured file's contribution to the capture digest. */

@@ -444,6 +444,8 @@ function requiresGitRepo({ command, subcommand, values }: CliRouteContext): bool
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   if (command !== 'workflow') return true;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
+  // Run-file retention covers the whole install and never reads the working project.
+  if (subcommand === 'cleanup' && values.retention === true) return false;
   return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));
 }
 

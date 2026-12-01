@@ -1,5 +1,6 @@
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import * as runSource from '@archon/workflows/run-source';
+import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
   CONTINUATION_RETRY_MS,
   WorkflowNotResumableError,
@@ -76,6 +77,25 @@ export type ResolveProject = (
   resumer: { platform: IWorkflowPlatform; userId: string | undefined }
 ) => Promise<ResolvedProject>;
 
+/** Why the workflow source a run recorded cannot be read, if it cannot. */
+async function recordedSourceUnavailable(
+  run: WorkflowRun
+): Promise<Extract<ContinuationAdmission, { kind: 'unavailable' }> | undefined> {
+  try {
+    await resolveRecordedRunSource(run);
+    return undefined;
+  } catch (error) {
+    if (error instanceof RunFilesRetiredError)
+      return { kind: 'unavailable', reason: error.message };
+    if (!(error instanceof runSource.WorkflowSourceIntegrityError)) throw error;
+    return {
+      kind: 'unavailable',
+      reason: `its recorded workflow source is unavailable: ${error.message}`,
+      sourceError: error,
+    };
+  }
+}
+
 /**
  * Resume without host records. Registered codebases require `resolveProject` or stay unavailable.
  * Codebase-less runs resolve source from the Archon workspaces directory.
@@ -93,16 +113,8 @@ export async function resumeRunContinuation(
   const run = await host.deps.store.getWorkflowRun(runId);
   if (!run) return { kind: 'unavailable', reason: 'run no longer exists' };
   if (!continuable(run, cursor)) return { kind: 'not-accepted' };
-  try {
-    await runSource.resolveRunSourceCapture(run.metadata);
-  } catch (error) {
-    if (!(error instanceof runSource.WorkflowSourceIntegrityError)) throw error;
-    return {
-      kind: 'unavailable',
-      reason: `its recorded workflow source is unavailable: ${error.message}`,
-      sourceError: error,
-    };
-  }
+  const sourceMissing = await recordedSourceUnavailable(run);
+  if (sourceMissing) return sourceMissing;
   if (!run.working_path) return { kind: 'unavailable', reason: 'run has no recorded working path' };
   if (isContainerRun(run)) {
     return { kind: 'unavailable', reason: 'container isolation requires manual workflow resume' };

@@ -91,6 +91,18 @@ export const itemTrackerConfigSchema = z.object({
 export type ItemTrackerConfig = z.infer<typeof itemTrackerConfigSchema>;
 
 /**
+ * Run-file retention: how many days an ended run keeps its frozen workflow source,
+ * artifacts and log before `archon serve` and `archon workflow wake --watch` remove them.
+ * The run's row and events stay. `false` turns retention off; 0 is refused, since it would
+ * read as "remove at once". Absent means `DEFAULT_RETENTION_DAYS` (`retention-config.ts`).
+ */
+export const retentionConfigSchema = z
+  .object({ days: z.union([z.number().int().min(1), z.literal(false)]).optional() })
+  // Strict: a misspelled `days: false` must refuse the config, not leave retention on.
+  .strict();
+export type RetentionConfig = z.infer<typeof retentionConfigSchema>;
+
+/**
  * Global configuration (non-secret user preferences)
  * Located at ~/.archon/config.yaml
  */
@@ -243,6 +255,12 @@ export interface GlobalConfig {
    * off.
    */
   itemTracker?: ItemTrackerConfig;
+
+  /**
+   * Run-file retention (`retentionConfigSchema`). Global only: the pass covers every
+   * project of the install.
+   */
+  retention?: RetentionConfig;
 
   /**
    * Install-wide worktree defaults. Only `linkFiles` is honoured here; it applies to

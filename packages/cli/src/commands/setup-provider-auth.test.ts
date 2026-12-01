@@ -305,6 +305,7 @@ describe('collectPiConfig', () => {
     expect(await collectPiConfig()).toEqual({
       model: 'openai/gpt-4o',
       apiKeyEnvVar: 'OPENAI_API_KEY',
+      apiKeyEnvVars: ['OPENAI_API_KEY'],
       piLogin: true,
     });
     const modelQuestion = select.mock.calls[1]?.[0] as {
@@ -325,6 +326,7 @@ describe('collectPiConfig', () => {
     expect(await collectPiConfig()).toEqual({
       model: 'xai/grok-4.7',
       apiKeyEnvVar: 'XAI_API_KEY',
+      apiKeyEnvVars: ['XAI_API_KEY'],
       piLogin: true,
     });
   });
@@ -368,6 +370,7 @@ describe('collectPiConfig', () => {
     expect(await collectPiConfig()).toEqual({
       model: 'openai/gpt-4o',
       apiKeyEnvVar: 'OPENAI_API_KEY',
+      apiKeyEnvVars: ['OPENAI_API_KEY'],
       piLogin: true,
     });
     expect(select.mock.calls[1]?.[0]).toMatchObject({
@@ -387,6 +390,8 @@ describe('collectPiConfig', () => {
     expect(await collectPiConfig()).toEqual({
       model: 'amazon-bedrock/anthropic.claude-sonnet-4',
       piLogin: false,
+      // No key variable, so there is no name for the credential check to look for.
+      apiKeyEnvVars: [],
     });
     expect(password).not.toHaveBeenCalled();
     expect(info).toHaveBeenCalledWith(
@@ -419,6 +424,7 @@ describe('collectPiConfig', () => {
     expect(await collectPiConfig()).toEqual({
       model: 'xai/grok-4.7',
       apiKeyEnvVar: 'XAI_API_KEY',
+      apiKeyEnvVars: ['XAI_API_KEY'],
       piLogin: true,
     });
     expect(password).not.toHaveBeenCalled();
@@ -456,6 +462,7 @@ describe('collectPiConfig', () => {
       expect(config).toEqual({
         model: 'openrouter/qwen/qwen3-coder',
         apiKeyEnvVar: 'OPENROUTER_API_KEY',
+        apiKeyEnvVars: ['OPENROUTER_API_KEY'],
         piLogin: true,
       });
       expect(password).not.toHaveBeenCalled();
@@ -483,6 +490,7 @@ describe('collectPiConfig', () => {
       model: 'xai/grok-4.7',
       apiKey: 'xai-key',
       apiKeyEnvVar: 'XAI_API_KEY',
+      apiKeyEnvVars: ['XAI_API_KEY'],
       piLogin: false,
     });
   });
@@ -497,6 +505,7 @@ describe('collectPiConfig', () => {
     expect(await collectPiConfig()).toEqual({
       model: 'anthropic/claude-haiku-4-5',
       apiKeyEnvVar: 'ANTHROPIC_API_KEY',
+      apiKeyEnvVars: ['ANTHROPIC_API_KEY'],
       piLogin: true,
     });
     const authQuestion = select.mock.calls[1]?.[0] as {
@@ -514,6 +523,7 @@ describe('collectPiConfig', () => {
     expect(await collectPiConfig()).toEqual({
       model: 'xai/grok-4.7',
       apiKeyEnvVar: 'XAI_API_KEY',
+      apiKeyEnvVars: ['XAI_API_KEY'],
       piLogin: false,
     });
   });

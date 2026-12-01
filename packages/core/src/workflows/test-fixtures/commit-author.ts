@@ -3,11 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
-import {
-  prepareWorkflowSource,
-  recordSelectedWorkflow,
-  preparedWorkflowSourceRecord,
-} from '@archon/workflows/run-source';
+import { prepareWorkflowSource, preparedWorkflowSourceRecord } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { createWorkflowDeps } from '../store-adapter';
 import { startAdmittedResourceStart } from '../resource-start-host';
@@ -149,7 +145,6 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
     );
     const workflow = discovery.workflows.find(entry => entry.workflow.name === 'author')?.workflow;
     if (!workflow) throw new Error(JSON.stringify(discovery.errors));
-    await recordSelectedWorkflow(source.anchor.root, workflow.name);
     if (mode === 'resource') {
       const admitted = await admitResourceStart({
         resource: 'author',

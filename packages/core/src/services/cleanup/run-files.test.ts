@@ -1,13 +1,23 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, symlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  lutimes,
+  mkdir,
+  mkdtemp,
+  rename,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import {
   getArchonWorkspacesPath,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   getRunWorkflowSourceDirForRoot,
+  getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -227,4 +237,116 @@ test("deleting a run through operations removes the run's files", async () => {
   expect(await store.getWorkflowRun(run.id)).toBeNull();
   for (const path of paths) expect(existsSync(path)).toBe(false);
   expect(report.failed).toEqual([]);
+});
+
+/** A shared store entry named `key`, holding `bytes` bytes of content. */
+async function writeStoreEntry(root: string, key: string, bytes = 10): Promise<string> {
+  const entry = join(getWorkflowSourceStoreDirForRoot(root), key);
+  await mkdir(entry, { recursive: true });
+  await writeFile(join(entry, 'workflow.yaml'), 'b'.repeat(bytes));
+  return entry;
+}
+
+/** A run whose frozen source is a link to `entry`, as a current build publishes it. */
+async function linkRunSource(root: string, runId: string, entry: string): Promise<string> {
+  const link = getRunWorkflowSourceDirForRoot(root, runId);
+  await mkdir(dirname(link), { recursive: true });
+  await symlink(
+    relative(dirname(link), entry),
+    link,
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+  return link;
+}
+
+const KEY_A = 'a'.repeat(64);
+const KEY_B = 'b'.repeat(64);
+const DAY = 24 * 60 * 60 * 1000;
+
+test('a shared source entry is removed with the last run that links to it, and counted', async () => {
+  const entry = await writeStoreEntry(projectRoot, KEY_A, 100);
+  const first = await linkRunSource(projectRoot, id(1), entry);
+  const second = await linkRunSource(projectRoot, id(2), entry);
+
+  const one = await removeRunFiles(
+    [{ id: id(1), output_root: projectRoot, codebase_id: null }],
+    noCodebase
+  );
+  expect(existsSync(first)).toBe(false);
+  expect(existsSync(entry)).toBe(true);
+  expect((await lstat(second)).isSymbolicLink()).toBe(true);
+  expect(one.removedSourceEntries).toBe(0);
+  expect(one.failed).toEqual([]);
+
+  const both = await removeRunFiles(
+    [{ id: id(2), output_root: projectRoot, codebase_id: null }],
+    noCodebase
+  );
+  expect(existsSync(entry)).toBe(false);
+  expect(both.removedSourceEntries).toBe(1);
+  expect(both.removedBytes).toBeGreaterThanOrEqual(100);
+  expect(both.failed).toEqual([]);
+});
+
+test('the orphan sweep lists rowless source links and unused entries, and frees what they held', async () => {
+  // Entries are not aged: an entry no run links to is removed however recent it is.
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  const live = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  const held = await writeStoreEntry(projectRoot, KEY_A, 50);
+  const unused = await writeStoreEntry(projectRoot, KEY_B, 50);
+  const orphanLink = await linkRunSource(projectRoot, id(1), held);
+  const keptEntry = await writeStoreEntry(projectRoot, 'c'.repeat(64));
+  const liveLink = await linkRunSource(projectRoot, live.id, keptEntry);
+  const old = new Date(Date.now() - DAY);
+  for (const link of [orphanLink, liveLink]) await lutimes(link, old, old);
+
+  const { orphans } = await findOrphanRunFiles(host.deps.store);
+  expect(orphans.map(orphan => [orphan.path, orphan.kind]).sort()).toEqual(
+    [
+      [orphanLink, 'run'],
+      [held, 'source-entry'],
+      [unused, 'source-entry'],
+    ].sort()
+  );
+
+  // A run that starts after the listing links an entry the listing named.
+  const started = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  const startedLink = await linkRunSource(projectRoot, started.id, unused);
+
+  const report = await removeOrphanRunFiles(orphans);
+  expect(report.failed).toEqual([]);
+  expect(report.removedSourceEntries).toBe(1);
+  expect(existsSync(held)).toBe(false);
+  expect(existsSync(unused)).toBe(true);
+  expect(existsSync(keptEntry)).toBe(true);
+  for (const link of [liveLink, startedLink])
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+});
+
+test('cleanup removes no shared entry while the run links cannot be read', async () => {
+  // The project's runs directory is relocated to a volume that is offline during cleanup.
+  const entry = await writeStoreEntry(projectRoot, KEY_A);
+  const runsDir = dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
+  const volume = join(process.env.ARCHON_HOME ?? '', 'volume');
+  await mkdir(join(volume, 'runs'), { recursive: true });
+  await symlink(join(volume, 'runs'), runsDir, process.platform === 'win32' ? 'junction' : 'dir');
+  const link = getRunWorkflowSourceDirForRoot(projectRoot, id(1));
+  await symlink(entry, link, process.platform === 'win32' ? 'junction' : 'dir');
+  await rename(volume, `${volume}-offline`);
+
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  await expect(findOrphanRunFiles(host.deps.store)).rejects.toThrow(runsDir);
+  const report = await removeRunFiles(
+    [{ id: id(2), output_root: projectRoot, codebase_id: null }],
+    noCodebase
+  );
+  expect(report.removedSourceEntries).toBe(0);
+  expect(report.failed).toContainEqual({
+    path: getWorkflowSourceStoreDirForRoot(projectRoot),
+    error: expect.stringContaining('not swept'),
+  });
+  expect(existsSync(entry)).toBe(true);
+
+  await rename(`${volume}-offline`, volume);
+  expect(existsSync(join(link, 'workflow.yaml'))).toBe(true);
 });

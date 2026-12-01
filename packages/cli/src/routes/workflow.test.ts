@@ -1,7 +1,10 @@
 import { expect, mock, spyOn, test } from 'bun:test';
+import { parseArgs } from 'node:util';
+import { cliArgOptions } from '../args';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
   runWorkflowCancel,
+  runWorkflowCleanup,
   runWorkflowPause,
   runWorkflowWait,
   type WorkflowRoute,
@@ -13,6 +16,9 @@ function route(positionals: string[], values: Record<string, unknown>) {
     workflowCancelItemCommand: mock(async () => 0),
     workflowWaitCommand: mock(async () => 0),
     workflowPauseCommand: mock(async () => 0),
+    workflowRetentionCommand: mock(async () => 0),
+    workflowCleanupCommand: mock(async () => 0),
+    workflowOrphanCleanupCommand: mock(async () => 0),
   };
   const context = {
     positionals: ['workflow', positionals[0] ?? '', ...positionals.slice(1)],
@@ -74,6 +80,43 @@ test('pause passes the run id and the declared name, and refuses without a run i
     const missing = route(['pause'], {});
     expect(await runWorkflowPause(missing.context)).toBe(1);
     expect(missing.commands.workflowPauseCommand).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+/** A route from a real command line, through the strict parser `archon` uses. */
+function routeFromArgv(argv: string[]) {
+  const { positionals, values } = parseArgs({
+    args: ['workflow', ...argv],
+    options: cliArgOptions,
+    allowPositionals: true,
+    strict: true,
+  });
+  return route(positionals.slice(1), values);
+}
+
+test.each([false, true])(
+  'cleanup --retention routes to the retention command (yes: %p)',
+  async yes => {
+    const { context, commands } = routeFromArgv(
+      yes ? ['cleanup', '--retention', '--yes'] : ['cleanup', '--retention']
+    );
+    expect(await runWorkflowCleanup(context)).toBe(0);
+    expect(commands.workflowRetentionCommand).toHaveBeenCalledWith(context.host, { yes });
+    expect(commands.workflowCleanupCommand).not.toHaveBeenCalled();
+  }
+);
+
+test.each([
+  [['cleanup', '7'], { retention: true }],
+  [['cleanup'], { retention: true, orphans: true }],
+])('cleanup --retention refuses %p %p without acting', async (argv, values) => {
+  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const { context, commands } = route(argv, values);
+    expect(await runWorkflowCleanup(context)).toBe(1);
+    for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled();
   } finally {
     errorSpy.mockRestore();
   }

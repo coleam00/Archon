@@ -1132,7 +1132,7 @@ Plain `archon workflow run` never resumes implicitly.
 
 > Not to be confused with `archon workflow cleanup [days]`, which **deletes** old terminal runs (`completed`/`failed`/`cancelled`) from the database for disk hygiene. It does not transition `running` rows.
 
-**Session context on resume**: Handles required by an explicit `context: { resume: node-id }` selector are restored for completed nodes. The ambient sequential cursor is not reconstructed; a downstream node that relies on implicit inherited context should use an explicit selector or re-read durable artifacts.
+**Session context on resume**: Handles required by an explicit `context: { resume: node-id }` selector are restored for completed nodes. The ambient sequential cursor is not reconstructed; a downstream node that relies on implicit inherited context should use an explicit selector or re-read durable artifacts. A failed AI node starts a new provider session when resume runs it again, so the reading and tool calls it had already made before the failure are repeated; resume does not replay its in-progress conversation. A node that must not repeat that work has to leave what it learned in durable artifacts and re-read them.
 
 **Fresh start**: If zero nodes completed in the prior run, Archon starts fresh (no nodes to skip).
 
@@ -2109,18 +2109,21 @@ Commit state in a host-side step. `$STATE_DIR` remains available for free-form f
 the host, but it also is not mounted into container runs.
 
 Bash/script nodes already receive `WORKFLOW_ID` and `ARCHON_NODE_EXECUTION`; writes
-record their run ID and node path. Invoke the JSON argv in `ARCHON_CLI_COMMAND` instead
-of assuming `archon` is on PATH. If the nested CLI opens a store that does not know the
+record their run ID and node path. On the host, `archon` on their PATH is an engine-written
+shim that runs the JSON argv in `ARCHON_CLI_COMMAND`, so `archon state …` reaches the engine
+running the run (see [workflow host integration](/reference/forge/#workflow-host-integration-and-audit)). If the nested CLI opens a store that does not know the
 run, it refuses the write (exit `5`) instead of writing to another project. Operators can inspect
 `archon state log review/ledger` and correct a value using `put --if-revision` or `patch --if-revision`.
 
 An AI node's agent can also write state itself, by running `archon state` from its shell.
 On Claude, Codex, Pi and Copilot the agent's shell receives the same `WORKFLOW_ID` and
 `ARCHON_NODE_EXECUTION`, and `ARCHON_CLI_COMMAND` on the host (empty in a container run),
-so the write records the run and the AI node's path. Configured project env cannot override
-these keys. OpenCode runs every node in one shared server that receives no per-node
-environment: an OpenCode agent's shell carries whatever identity the process hosting that
-server had. Its write is recorded as a CLI write from outside any run when Archon was started
+so the write records the run and the AI node's path. On the host the shell's PATH also starts
+with the `archon` shim for that command; a Codex shell keeps Codex's own PATH, so invoke the
+argv there. Configured project env cannot override these keys. OpenCode runs every node in one
+shared server that receives no per-node environment: an OpenCode agent's shell finds the
+engine's `archon` shim first on the server's PATH, but carries whatever identity the process
+hosting that server had. Its write is recorded as a CLI write from outside any run when Archon was started
 outside a run, and as the launching node when the run was started from another run's node. Commit
 through a script node when the run must be recorded. Any process that sets a run's `WORKFLOW_ID` and matching
 `ARCHON_NODE_EXECUTION` is recorded as that run: the writer is provenance, not access control.

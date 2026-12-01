@@ -37,7 +37,6 @@ import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import {
   finalizeWorkflowSource,
   preparedWorkflowSourceRecord,
-  recordSelectedWorkflow,
   resolveContinuationWorkflow,
   withCapturedSource,
 } from '@archon/workflows/run-source';
@@ -259,7 +258,6 @@ async function prepareBinding(
         await selectBindingWorkflow(host, intent.launch, cwd, source.roots)
       );
     }
-    await recordSelectedWorkflow(source.anchor.root, workflow.name);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
     // Before it takes a slot, so the refusal lands on the item's stop. A start on another

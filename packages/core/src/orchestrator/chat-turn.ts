@@ -9,7 +9,6 @@ import {
   addResultUsage,
   sessionPreview,
   type MessageChunk,
-  toolCallDisplayName,
   type ResultUsageTotal,
 } from '@archon/provider-contract';
 import * as sessionDb from '../db/sessions';
@@ -349,7 +348,7 @@ async function streamReply(input: ChatTurnInput) {
         await platform.sendMessage(conversationId, msg.text);
         break;
       case 'tool_call': {
-        const toolMessage = formatToolCall(toolCallDisplayName(msg), msg.rawInput);
+        const toolMessage = formatToolCall(msg.name, msg.rawInput, msg.title);
         await platform.sendMessage(conversationId, toolMessage, {
           category: 'tool_call_formatted',
         });
@@ -442,7 +441,7 @@ async function collectBatchChunks(input: ChatTurnInput) {
         break;
       case 'tool_call':
         {
-          const toolMessage = formatToolCall(toolCallDisplayName(msg), msg.rawInput);
+          const toolMessage = formatToolCall(msg.name, msg.rawInput, msg.title);
           allChunks.push({ type: 'tool', content: toolMessage });
           getLog().debug({ toolName: msg.name }, 'tool_call');
         }

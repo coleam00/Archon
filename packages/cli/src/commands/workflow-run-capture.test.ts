@@ -10,11 +10,15 @@ import {
 
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { existsSync } from 'node:fs';
-
-import { join } from 'node:path';
+import { mkdir, mkdtemp, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 
 import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { workflowRunCommand } from './workflow-run-owned';
+
+const trackTempRoot = trackTempRoots();
 
 describe('workflowRunCommand — continuation and capture ownership (#2646)', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -247,10 +251,31 @@ describe('workflowRunCommand — continuation and capture ownership (#2646)', ()
       ]);
     }));
 
-  it('binds the run artifacts directory into the container, created on the host first', () =>
+  it('binds the run artifacts directory and its shared source link into the container', () =>
     recordCapturedSourceCalls(async () => {
       const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+      const { finalizeWorkflowSource, prepareWorkflowSource } = await import(
+        '@archon/workflows/run-source'
+      );
       const codebaseDb = await import('@archon/core/db/codebases');
+      // Finalizing publishes the capture into the shared store and leaves the run's source
+      // path as a directory link to it; that link is what the container must mount.
+      const home = trackTempRoot(await mkdtemp(join(tmpdir(), 'run-capture-link-')));
+      const entry = join(home, 'workflow-source', 'store', 'a'.repeat(64));
+      const sourceLink = join(home, 'workflow-source', 'runs', 'test-run-id');
+      await mkdir(entry, { recursive: true });
+      await mkdir(dirname(sourceLink), { recursive: true });
+      await symlink(
+        relative(dirname(sourceLink), entry),
+        sourceLink,
+        process.platform === 'win32' ? 'junction' : 'dir'
+      );
+      (finalizeWorkflowSource as ReturnType<typeof mock>).mockImplementationOnce(
+        async (_deps: unknown, prepared: Awaited<ReturnType<typeof prepareWorkflowSource>>) => ({
+          ...prepared,
+          anchor: { ...prepared.anchor, root: sourceLink },
+        })
+      );
 
       (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
         workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
@@ -284,7 +309,7 @@ describe('workflowRunCommand — continuation and capture ownership (#2646)', ()
 
       expect(mockFolderBackendPrepare).toHaveBeenCalledWith(
         expect.objectContaining({
-          sourceMount: '/test/capture',
+          sourceMount: sourceLink,
           artifactsMount: expectedArtifacts,
         })
       );
