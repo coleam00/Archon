@@ -20,7 +20,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots, testTimeout } from '@archon/paths/test-utils';
-import { TEST_ISOLATION_DIRECTIVE, WINDOWS_TEST_DIRECTIVE } from './package-test-groups';
+import {
+  GROUP_TIMING_LINE,
+  TEST_ISOLATION_DIRECTIVE,
+  WINDOWS_TEST_DIRECTIVE,
+} from './package-test-groups';
 import {
   junitDestination,
   parseTestArguments,
@@ -78,6 +82,22 @@ function requestedFiles(root: string, manifest: object, args: string[]): string[
   return resolveRequestedTestGroups(root, manifest, args).groups.map(group =>
     parseTestArguments(group).positionals.map(token => token.value)
   );
+}
+
+for (const concurrency of [1, 2]) {
+  test(`each group ends with the line update-test-weights reads, plus its CPU and memory: concurrency=${concurrency}`, async () => {
+    const root = fixture({ name: '@archon/fixture', testConcurrency: concurrency });
+    testFile(root, 'a', `test('a', () => {});`, true);
+    testFile(root, 'b', `test('b', () => {});`, true);
+    const { status, stdout } = await runResult(root);
+    expect(status).toBe(0);
+    const lines = stdout.split('\n').filter(line => line.startsWith('◀'));
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      expect(line).toMatch(GROUP_TIMING_LINE);
+      expect(line).toMatch(/ \d+\.\ds cpu \d+\.\ds rss [1-9]\d*MB$/);
+    }
+  });
 }
 
 test(
