@@ -48,6 +48,7 @@ function config(overrides: Partial<NativeScheduleConfig> = {}): NativeScheduleCo
     schedule: { intervalSeconds: 37, runAtLoad: false },
     output: 'log',
     removeCommand: 'archon trigger schedule remove --config /tmp/a&b.json',
+    installCommand: 'archon trigger schedule install --config /tmp/a&b.json',
     ...overrides,
   };
 }

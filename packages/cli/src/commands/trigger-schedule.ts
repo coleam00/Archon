@@ -79,6 +79,7 @@ async function installTimer(request: ScheduleRequest, target: NativeScheduleTarg
       schedule: config.schedule,
       output: 'log',
       removeCommand: `archon trigger schedule remove --config ${configPath}`,
+      installCommand: `archon trigger schedule install --config ${configPath}`,
     },
     schedules
   );

@@ -39,6 +39,7 @@ export function isolationCleanupScheduleConfig(
     schedule: { intervalSeconds, runAtLoad: true },
     output: 'log',
     removeCommand: 'archon isolation cleanup schedule remove',
+    installCommand: `archon isolation cleanup schedule install --interval ${String(intervalSeconds)}`,
   };
 }
 

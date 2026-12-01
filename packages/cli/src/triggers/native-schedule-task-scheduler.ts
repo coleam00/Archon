@@ -216,9 +216,9 @@ export function taskSchedulerBackend(
     unregister: async label => {
       if (await isRegistered(label)) await deleteTask(label);
     },
-    installed: async () =>
+    installed: async labels =>
       readInstalled(
-        await installedLabels(join(archonHome, 'schedules'), '.cmd'),
+        labels ?? (await installedLabels(join(archonHome, 'schedules'), '.cmd')),
         label => wrapperPath(archonHome, label),
         readTaskWrapper,
         label =>

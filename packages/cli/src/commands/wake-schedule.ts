@@ -92,6 +92,7 @@ export function workflowWakeScheduleConfig(
     // A watcher writes a line every pass, forever; a log of it would only grow.
     output: 'discard',
     removeCommand: 'archon workflow wake schedule remove',
+    installCommand: `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval ${String(intervalSeconds)}`,
   };
 }
 

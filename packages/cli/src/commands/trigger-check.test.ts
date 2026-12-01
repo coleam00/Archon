@@ -151,6 +151,7 @@ async function fixture() {
         schedule: { intervalSeconds: 1800, runAtLoad: false },
         output: 'log',
         removeCommand: `archon trigger schedule remove --config ${path}`,
+        installCommand: `archon trigger schedule install --config ${path}`,
       },
       schedules
     );
@@ -581,7 +582,7 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
   });
 
   test('install under another spelling refuses rather than add a timer, and keeps the schedule', async () => {
-    const { archonHome, alias, schedule, timerFiles, timerPrefix } = await scheduleFixture();
+    const { archonHome, alias, path, schedule, timerFiles, timerPrefix } = await scheduleFixture();
     process.env.ARCHON_HOME = `${archonHome}${sep}`;
     await schedule('install');
     await schedule('install');
@@ -600,12 +601,19 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       expect(plist).toContain('<key>RunAtLoad</key>\n    <false/>');
     }
 
-    // The job records ARCHON_HOME as spelled, so another spelling is refused, never added.
+    // The job records ARCHON_HOME as spelled, so another spelling is refused, never added,
+    // naming the spelling it was installed with and the commands that replace it.
     for (const spelling of [archonHome, alias]) {
       process.env.ARCHON_HOME = spelling;
-      await expect(schedule('install')).rejects.toThrow(
-        'Refusing to replace an existing native schedule with different configuration'
+      const refusal = await schedule('install').then(
+        () => '',
+        (error: unknown) => (error as Error).message
       );
+      expect(refusal).toContain(
+        `It was installed with ARCHON_HOME ${archonHome}${sep}; this install would record ${spelling}.`
+      );
+      expect(refusal).toContain(`(\`archon trigger schedule remove --config ${path}\`)`);
+      expect(refusal).toContain(`(\`archon trigger schedule install --config ${path}\`)`);
       expect(await timerFiles()).toEqual(installed);
     }
   });

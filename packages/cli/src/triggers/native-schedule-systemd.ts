@@ -127,9 +127,9 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
     },
     unregister: label => systemctl('disable', '--now', timer(label)),
     afterRemove: () => systemctl('daemon-reload'),
-    installed: async () =>
+    installed: async labels =>
       readInstalled(
-        await installedLabels(directory, '.service'),
+        labels ?? (await installedLabels(directory, '.service')),
         label => paths(label)[1],
         readSystemdService,
         label =>
