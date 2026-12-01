@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `archon trigger schedule`, `archon workflow wake schedule` and `archon isolation cleanup schedule` name one job per install whatever the spelling of `ARCHON_HOME` (a trailing slash, a symlink), so `status` and `remove` find it and a second `install` adds no job, and `archon trigger check` sees the wake watcher under any spelling. A job installed by an earlier version under another spelling of the home is found only under that spelling: remove it once with `ARCHON_HOME` spelled as it was installed, then install again. (#6264)
+
 ## [0.17.2] - 2026-11-30
 
 A release install can be set up by a coding agent end to end: the installer needs no `sudo`, `pack bindings` needs only the repository, and label intake needs no source checkout.

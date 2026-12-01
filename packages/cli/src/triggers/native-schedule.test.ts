@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
@@ -589,7 +598,7 @@ describe('reading installed jobs back', () => {
       expect(await listNativeSchedules(archonHome, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL, archonHome, programArguments }),
       ]);
-      // ARCHON_HOME is taken as written; another spelling of the same home finds the job.
+      // A job an older version recorded under another spelling of the home is still listed.
       expect(await listNativeSchedules(`${archonHome}/`, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL }),
       ]);
@@ -793,4 +802,21 @@ describe('isolation cleanup native schedule', () => {
       expect(await inspectNativeSchedule(generated, runtime)).toBeUndefined();
     }
   );
+
+  it('names one job, recording one home, under any spelling of the home', async () => {
+    const { isolationCleanupScheduleConfig } = await import('../commands/isolation-schedule');
+    const root = await realpath(await scratchDirectory());
+    const archonHome = join(root, 'home');
+    const alias = join(root, 'home-link');
+    await mkdir(archonHome);
+    await symlink(archonHome, alias, 'junction');
+    const spellings = [archonHome, `${archonHome}${sep}`, alias].map(ARCHON_HOME => {
+      const { id, archonHome: recorded } = isolationCleanupScheduleConfig(undefined, {
+        ARCHON_HOME,
+      });
+      return { id, recorded };
+    });
+    expect(new Set(spellings.map(spelling => JSON.stringify(spelling))).size).toBe(1);
+    expect(spellings[0]?.recorded).toBe(archonHome);
+  });
 });

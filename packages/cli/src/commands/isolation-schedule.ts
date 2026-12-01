@@ -4,6 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
+import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { envPath } from '@archon/paths/env-path';
 import { cliProgramArguments } from '../utils/cli-program-arguments';
 import { parseIntervalSeconds, validateFlags } from '../utils/command-flags';
@@ -19,14 +20,15 @@ import {
 export const ISOLATION_CLEANUP_INTERVAL_SECONDS = 21600;
 
 /**
- * One job per install: the id is keyed on the Archon home, and the job runs from it because
+ * One job per install: the id is keyed on the home's identity, so any spelling of
+ * `ARCHON_HOME` names the same job, and the job runs from that home because
  * one pass covers every project registered in that install.
  */
 export function isolationCleanupScheduleConfig(
   intervalSeconds = ISOLATION_CLEANUP_INTERVAL_SECONDS,
   env: NodeJS.ProcessEnv = process.env
 ): NativeScheduleConfig {
-  const archonHome = getArchonHome(env);
+  const archonHome = archonHomeIdentity(getArchonHome(env));
   return {
     id: `isolation-cleanup-${createHash('sha256').update(archonHome).digest('hex')}`,
     programArguments: [...cliProgramArguments(), 'isolation', 'cleanup', '--merged'],

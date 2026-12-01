@@ -29,6 +29,7 @@
     "./regexp": "./src/regexp.ts",
     "./github-token-env": "./src/github-token-env.ts",
     "./env-path": "./src/env-path.ts",
+    "./home-identity": "./src/home-identity.ts",
     "./source-commit": "./src/source-commit.ts"
   },
   "scripts": {
