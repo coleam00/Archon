@@ -92,7 +92,6 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 const mockLoadRepoConfig = mock<typeof Core.loadRepoConfig>(() => Promise.resolve({}));
 
 mock.module('@archon/core', () => ({
-  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   loadRepoConfig: mockLoadRepoConfig,
 }));
 

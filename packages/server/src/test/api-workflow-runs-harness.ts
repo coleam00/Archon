@@ -175,7 +175,6 @@ const mockCreateCodebaseChildResolver = mock(
 );
 
 mock.module('@archon/core', () => ({
-  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   providers: providerRegistry,
   handleMessage: mockHandleMessage,
   getDatabaseType: () => 'sqlite',

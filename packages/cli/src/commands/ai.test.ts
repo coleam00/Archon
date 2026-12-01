@@ -96,7 +96,6 @@ const mockSetUserDefault = mock(
 mock.module('@archon/core', () => ({
   isPerUserProviderKeysEnabled: () => enabled,
   persistProviderApiKey: mockPersist,
-  persistAnthropicSetupToken: mockPersistSetupToken,
   listUserProviderKeys: mockList,
   deleteUserProviderKey: mockDelete,
   listConnectableVendors: () => [...KNOWN].sort(),
@@ -113,10 +112,20 @@ mock.module('@archon/core', () => ({
   setUserAliases: mockSetUserAliases,
   setUserDefault: mockSetUserDefault,
 }));
+mock.module('@archon/core/credentials/setup-token', () => ({
+  persistAnthropicSetupToken: mockPersistSetupToken,
+}));
 mock.module('@archon/core/db/users', () => ({
   findOrCreateUserByPlatformIdentity: mock(async () => ({ id: 'u1' })),
 }));
 mock.module('./auth', () => ({ resolveCliUserId: () => 'cli-alice' }));
+// The public `ai` route loads its command module directly; route setup (platform policies,
+// providers, store selection) is not under test here.
+const routeLoader = await import('../routes/route-loader');
+mock.module('../routes/route-loader', () => ({
+  ...routeLoader,
+  loadRoute: async <T>(loader: () => Promise<T>) => loader(),
+}));
 mock.module('@archon/paths', () => ({ createLogger: noopLogger }));
 
 // @archon/providers is NOT mocked — register the providers exercised by the
@@ -138,6 +147,10 @@ import {
   aiAliasUnsetCommand,
   aiDefaultCommand,
 } from './ai';
+import { parseArgs } from 'util';
+import { cliArgOptions } from '../args';
+import { runAi } from '../routes/commands';
+import type { CliRouteContext } from '../routes/context';
 
 let logSpy: ReturnType<typeof spyOn<Console, 'log'>>;
 let errSpy: ReturnType<typeof spyOn<Console, 'error'>>;
@@ -350,6 +363,26 @@ describe('aiLoginCommand --token (setup token from stdin, never argv)', () => {
   it('stores a piped token for the CLI user under anthropic, with no browser login', async () => {
     stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('  setup-token-1\n');
     expect(await aiLoginCommand('claude', { token: true })).toBe(0);
+    expect(mockPersistSetupToken).toHaveBeenCalledWith('u1', 'setup-token-1');
+    expect(mockStartOAuth).not.toHaveBeenCalled();
+  });
+
+  it('`archon ai login anthropic --token` parses and routes to the setup-token store', async () => {
+    stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('setup-token-1');
+    const { values, positionals } = parseArgs({
+      args: ['ai', 'login', 'anthropic', '--token'],
+      options: cliArgOptions,
+      allowPositionals: true,
+      strict: true,
+    });
+    const context = {
+      values,
+      positionals,
+      command: positionals[0],
+      subcommand: positionals[1],
+      json: undefined,
+    } as unknown as CliRouteContext;
+    expect(await runAi(context)).toBe(0);
     expect(mockPersistSetupToken).toHaveBeenCalledWith('u1', 'setup-token-1');
     expect(mockStartOAuth).not.toHaveBeenCalled();
   });

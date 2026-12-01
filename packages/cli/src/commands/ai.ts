@@ -1,4 +1,5 @@
 import { buildTierRows, printTierList } from './ai-tier-output';
+import { readSecret } from './ai-secret';
 import { missingProviderMessage } from '@archon/provider-contract';
 /**
  * `archon ai` — per-user AI-provider credentials AND install-wide model config.
@@ -30,7 +31,7 @@ import { missingProviderMessage } from '@archon/provider-contract';
  * identity so a connected key attaches to the same user across invocations.
  */
 import { providerRegistry } from '@archon/providers';
-import { password, text, isCancel, cancel } from '@clack/prompts';
+import { text, isCancel, cancel } from '@clack/prompts';
 import { writeJsonLine } from '../utils/stdout';
 import { createLogger } from '@archon/paths';
 import {
@@ -41,7 +42,6 @@ import {
   listConnectableVendors,
   isConnectableVendor,
   normalizeCredentialVendor,
-  persistAnthropicSetupToken,
   LEGACY_VENDOR_ALIASES,
   SUBSCRIPTION_PROVIDERS,
   startOAuth,
@@ -66,6 +66,7 @@ import {
 } from '@archon/workflows/model-validation';
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
 import * as userDb from '@archon/core/db/users';
+import { persistAnthropicSetupToken } from '@archon/core/credentials/setup-token';
 import {
   listProviderAttemptHolders,
   releaseProviderAttemptHolder,
@@ -122,32 +123,6 @@ async function resolveUser(): Promise<{ id: string } | null> {
     console.error(`✗ Could not resolve your Archon user: ${(err as Error).message}`);
     return null;
   }
-}
-
-/**
- * Read a secret from piped stdin (non-TTY) or a masked prompt — never argv.
- * `what` names the secret in messages ("API key", "setup token"). Returns `null`
- * when there is no usable secret (prompt cancelled, or empty stdin — the message
- * is printed here); a non-null result is always non-blank.
- */
-async function readSecret(what: string, provider: string): Promise<string | null> {
-  if (!process.stdin.isTTY) {
-    const piped = (await Bun.stdin.text()).trim();
-    if (!piped) {
-      console.error(`No ${what} provided on stdin.`);
-      return null;
-    }
-    return piped;
-  }
-  const entered = await password({
-    message: `Paste your ${what} for '${provider}':`,
-    validate: v => (v?.trim() ? undefined : `${what} must not be empty.`),
-  });
-  if (isCancel(entered)) {
-    cancel('Cancelled.');
-    return null;
-  }
-  return entered.trim();
 }
 
 export async function aiKeySetCommand(provider: string | undefined): Promise<number> {

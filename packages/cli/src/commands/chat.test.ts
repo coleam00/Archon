@@ -26,7 +26,6 @@ mock.module('@archon/paths', () => ({
 const mockHandleMessage = mock<typeof handleMessage>(() => Promise.resolve());
 
 mock.module('@archon/core', () => ({
-  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mockHandleMessage,
 }));
 

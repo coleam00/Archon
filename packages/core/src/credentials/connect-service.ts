@@ -9,14 +9,12 @@
  * external identity to fetch and no identity to link / conflict-guard. The row
  * is keyed `(user_id, provider)` and the upsert is idempotent, so re-connecting
  * a provider just replaces the stored key. `persistProviderOAuth` (below) stores
- * the subscription credential blob the oauth-bridge mints, and
- * `persistAnthropicSetupToken` stores a Claude Code setup token as one.
+ * the subscription credential blob the oauth-bridge mints.
  */
 import { createLogger } from '@archon/paths';
 import { normalizeCredentialVendor, type OAuthCredentials } from './delivery';
 import { isConnectableVendor, listConnectableVendors } from './catalog';
 import { SUBSCRIPTION_PROVIDERS } from './oauth-providers';
-import { longLivedAccessToken } from './subscription-oauth';
 import { saveUserProviderKey } from '../db/user-provider-key-store';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -117,28 +115,4 @@ export async function persistProviderOAuth(
   });
   getLog().info({ userId, provider: vendor }, 'provider_oauth.persisted');
   return { provider: vendor, kind: 'oauth' };
-}
-
-/**
- * Store a Claude Code setup token (`claude setup-token`) as the user's Anthropic
- * subscription, replacing any stored Anthropic credential. The caller says what the
- * secret is; its text is never inspected to guess its kind. Throws
- * {@link InvalidProviderKeyError} before any write when the token is blank. The token is
- * encrypted inside the store and never logged.
- */
-export async function persistAnthropicSetupToken(
-  userId: string,
-  token: string
-): Promise<PersistProviderOAuthResult> {
-  const access = token.trim();
-  if (!access) throw new InvalidProviderKeyError('Setup token must not be empty.');
-  await saveUserProviderKey({
-    userId,
-    provider: 'anthropic',
-    kind: 'oauth',
-    oauthCreds: longLivedAccessToken(access),
-    label: 'setup token',
-  });
-  getLog().info({ userId, provider: 'anthropic' }, 'provider_setup_token.persisted');
-  return { provider: 'anthropic', kind: 'oauth' };
 }

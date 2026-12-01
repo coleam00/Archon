@@ -11,7 +11,6 @@ import {
   assertRunCredentials,
   credentialRefusal,
   effectiveDbCredentialValues,
-  runCredentialSources,
   StoredCredentialDeliveryError,
   type InconclusiveCredentialCheck,
   type RunCredentialRequirement,
@@ -346,7 +345,7 @@ export async function layerRunCredentials(
     // Unlike the inconclusive check, this write is not best-effort: a failure propagates
     // through the run's failure boundary, so no node runs without a record of which
     // account it uses. The account itself is the run row's user_id.
-    const credentials = runCredentialSources(prepared);
+    const credentials = prepared.credentialSources;
     if (credentials.length > 0) {
       await deps.store.persistWorkflowEvent({
         workflow_run_id: run.runId,

@@ -266,7 +266,6 @@ export {
   buildAgentCredentialMatrix,
   persistProviderApiKey,
   persistProviderOAuth,
-  persistAnthropicSetupToken,
   InvalidProviderKeyError,
   SUBSCRIPTION_PROVIDERS,
   startOAuth,

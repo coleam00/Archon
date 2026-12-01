@@ -32,7 +32,6 @@ export {
 export {
   persistProviderApiKey,
   persistProviderOAuth,
-  persistAnthropicSetupToken,
   InvalidProviderKeyError,
   type PersistProviderApiKeyResult,
   type PersistProviderOAuthResult,

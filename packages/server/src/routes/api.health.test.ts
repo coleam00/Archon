@@ -37,7 +37,6 @@ const mockGetWSLDistroName = mock((): string | undefined => undefined);
 const mockGetStats = mock(() => ({ ...makeIdleLockStats(), active: 1, queuedTotal: 2 }));
 
 mock.module('@archon/core', () => ({
-  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mock(async () => {}),
   getDatabaseType: mockGetDatabaseType,
   getSchemaVersion: mockGetSchemaVersion,

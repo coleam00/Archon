@@ -13,7 +13,7 @@ mock.module('../db/connection', () => ({
   getDialect: () => sqliteDialect,
 }));
 
-const { persistAnthropicSetupToken } = await import('./connect-service');
+const { persistAnthropicSetupToken } = await import('./setup-token');
 const { getDecryptedProviderCredential, getUserProviderKeyRecord } = await import(
   '../db/user-provider-key-store'
 );

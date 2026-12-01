@@ -122,23 +122,79 @@ describe('user provider env injection', () => {
   it.each([
     ['archon', 'the run user has a connected credential', true],
     ['native', 'per-user credentials are off', false],
-  ] as const)('records the source as %s when %s', async (source, _label, enabled) => {
+  ] as const)(
+    'records the source as %s when %s, beside a host token',
+    async (source, _label, enabled) => {
+      // A distinct install-wide token: the user's vault credential must win over it (decision 3).
+      const hostToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = 'host-token';
+      const store = makeStore();
+      try {
+        await startWorkflow({
+          deps: {
+            ...withProviderEnv(
+              providerEnv({ CLAUDE_CODE_OAUTH_TOKEN: 'user-token' }),
+              makeDeps(store)
+            ),
+            isPerUserProviderKeysEnabled: () => enabled,
+            loadConfig: configWith({ envVars: { CLAUDE_CODE_OAUTH_TOKEN: 'host-token' } }),
+          },
+          origin: asUser,
+        });
+      } finally {
+        if (hostToken === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+        else process.env.CLAUDE_CODE_OAUTH_TOKEN = hostToken;
+      }
+      expect(credentialSourceEvents(store)).toEqual([
+        {
+          workflow_run_id: 'run-123',
+          event_type: 'run_credential_sources',
+          data: { credentials: [{ provider: 'claude', vendor: 'anthropic', source }] },
+        },
+      ]);
+      expect(dagCall()?.config.envVars?.CLAUDE_CODE_OAUTH_TOKEN).toBe(
+        enabled ? 'user-token' : 'host-token'
+      );
+    }
+  );
+
+  it('records each provider on a shared vendor by whether it consumes the stored credential', async () => {
     const store = makeStore();
     await startWorkflow({
       deps: {
-        ...withProviderEnv(providerEnv({ CLAUDE_CODE_OAUTH_TOKEN: 'tok' }), makeDeps(store)),
-        isPerUserProviderKeysEnabled: () => enabled,
+        ...withProviderEnv(providerEnv({ CLAUDE_CODE_OAUTH_TOKEN: 'user-token' }), makeDeps(store)),
+        // A stored Anthropic subscription: Claude consumes it, Pi does not and logs in natively.
+        getUserProviderCredential: mock(
+          async (): Promise<StoredProviderCredential> => ({
+            kind: 'oauth',
+            getStatus: async () => ({ state: 'usable', source: 'archon' }),
+          })
+        ),
+        getAgentProvider: mock(() => ({
+          run: mock(async () => {}),
+          checkCredential: mock(async () => ({ state: 'usable', source: 'native' })),
+        })) as unknown as WorkflowDeps['getAgentProvider'],
       },
+      workflow: makeWorkflow({
+        nodes: [
+          { id: 'claude', kind: 'agent', source: { kind: 'inline', prompt: 'a' } },
+          {
+            id: 'pi',
+            kind: 'agent',
+            provider: 'pi',
+            model: 'anthropic/claude-sonnet-4-5',
+            source: { kind: 'inline', prompt: 'b' },
+          },
+        ],
+      }),
       origin: asUser,
     });
-    expect(credentialSourceEvents(store)).toEqual([
-      {
-        workflow_run_id: 'run-123',
-        event_type: 'run_credential_sources',
-        data: { credentials: [{ provider: 'claude', vendor: 'anthropic', source }] },
-      },
-    ]);
-    expect(dagCall()?.config.envVars?.CLAUDE_CODE_OAUTH_TOKEN).toBe(enabled ? 'tok' : undefined);
+    expect(credentialSourceEvents(store)[0]?.data).toEqual({
+      credentials: [
+        { provider: 'claude', vendor: 'anthropic', source: 'archon' },
+        { provider: 'pi', vendor: 'anthropic', source: 'native' },
+      ],
+    });
   });
 
   it('a run whose credential sources cannot be recorded fails before any node starts', async () => {

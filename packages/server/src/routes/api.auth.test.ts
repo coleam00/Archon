@@ -72,7 +72,6 @@ const mockListConversations = mock(
 );
 
 mock.module('@archon/core', () => ({
-  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mock(async () => {}),
   getDatabaseType: () => 'postgresql',
   getSchemaVersion: mock(async () => null),

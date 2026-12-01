@@ -18,11 +18,7 @@ mock.module('../db/connection', () => ({
   getDialect: () => mockPostgresDialect,
 }));
 
-import {
-  persistAnthropicSetupToken,
-  persistProviderApiKey,
-  persistProviderOAuth,
-} from './connect-service';
+import { persistProviderApiKey, persistProviderOAuth } from './connect-service';
 
 describe('persistProviderApiKey', () => {
   beforeEach(() => {
@@ -100,27 +96,5 @@ describe('persistProviderOAuth', () => {
     expect(params[3]).toBeNull(); // no api key
     expect(typeof params[4]).toBe('string'); // encrypted oauth blob
     expect(params[4]).not.toContain('access'); // ciphertext, not plaintext JSON
-  });
-});
-
-describe('persistAnthropicSetupToken', () => {
-  beforeEach(() => {
-    mockQuery.mockClear();
-  });
-
-  test('rejects a blank token before any DB write', async () => {
-    await expect(persistAnthropicSetupToken('user-1', '  \n')).rejects.toThrow(
-      /Setup token must not be empty/
-    );
-    expect(mockQuery).not.toHaveBeenCalled();
-  });
-
-  test('stores any token text as an encrypted anthropic subscription labelled setup token', async () => {
-    const result = await persistAnthropicSetupToken('user-1', '  not-a-known-prefix  ');
-    expect(result).toEqual({ provider: 'anthropic', kind: 'oauth' });
-    const params = mockQuery.mock.calls[0]?.[1] as unknown[];
-    expect(params.slice(1, 4)).toEqual(['anthropic', 'oauth', null]);
-    expect(params[4]).not.toContain('not-a-known-prefix');
-    expect(params[5]).toBe('setup token');
   });
 });

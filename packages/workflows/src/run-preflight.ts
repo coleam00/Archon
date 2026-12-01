@@ -200,6 +200,7 @@ async function prepareAiConfiguration(
       scope,
     }),
     connectedVendors: new Set(),
+    credentialSources: [],
   };
 }
 
@@ -367,6 +368,12 @@ export interface PreparedRunAiConfiguration {
   aiConfigurationSnapshot: RunAiConfigurationSnapshot;
   requirements: readonly RunCredentialRequirement[];
   connectedVendors: Set<string>;
+  /**
+   * Where each provider takes its credential from, as the last credential check decided:
+   * `archon` only when this provider consumes the user's connected credential. Two providers
+   * on one vendor can differ, because a provider may not consume the stored kind.
+   */
+  credentialSources: RunCredentialSource[];
   config: WorkflowConfig;
   dbEnvVars: Record<string, string>;
   baseAiProfile: ResolvedAiProfile;
@@ -390,27 +397,6 @@ export interface RunCredentialSource {
   provider: string;
   vendor?: string;
   source: CredentialSource;
-}
-
-/**
- * The credential source of each provider and vendor the run needs: `archon` when
- * preflight connected the vendor from the run user's vault, `native` otherwise.
- * `connectedVendors` owns that fact; this only reads it.
- */
-export function runCredentialSources(
-  prepared: Pick<PreparedRunAiConfiguration, 'requirements' | 'connectedVendors'>
-): RunCredentialSource[] {
-  const sources = new Map<string, RunCredentialSource>();
-  for (const { provider, vendor } of prepared.requirements) {
-    const source: CredentialSource =
-      vendor !== undefined && prepared.connectedVendors.has(vendor) ? 'archon' : 'native';
-    sources.set(JSON.stringify([provider, vendor]), {
-      provider,
-      ...(vendor !== undefined ? { vendor } : {}),
-      source,
-    });
-  }
-  return [...sources.values()];
 }
 
 export function collectRunCredentialRequirements(
@@ -617,8 +603,15 @@ export async function assertRunCredentials(
 ): Promise<InconclusiveCredentialCheck[]> {
   const reads: StoredCredentialReads = { credentials: new Map(), statuses: new Map() };
   const inconclusive = new Map<string, InconclusiveCredentialCheck>();
+  const sources = new Map<string, RunCredentialSource>();
   for (const requirement of prepared.requirements) {
     const stored = await checkStoredCredential(deps, prepared, requirement, reads);
+    const { provider, vendor } = requirement;
+    sources.set(JSON.stringify([provider, vendor]), {
+      provider,
+      ...(vendor !== undefined ? { vendor } : {}),
+      source: stored.connected ? 'archon' : 'native',
+    });
     let check = stored.connected ? stored.inconclusive : undefined;
     if (!stored.connected && context !== 'pending-container') {
       check = await assertNativeCredential(
@@ -635,6 +628,7 @@ export async function assertRunCredentials(
   for (const check of inconclusive.values()) {
     log.warn(check, 'workflow.credential_check_inconclusive');
   }
+  prepared.credentialSources = [...sources.values()];
   return [...inconclusive.values()];
 }
 
