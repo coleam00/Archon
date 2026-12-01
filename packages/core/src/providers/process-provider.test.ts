@@ -14,8 +14,9 @@ import {
   PROVIDER_PLUGIN_PROTOCOL,
   PluginProtocolMismatchError,
   PluginRemoteError,
+  providerPluginDescriptorSchema,
 } from '@archon/provider-contract/plugin';
-import { ProviderPluginExitedError } from './process-provider';
+import { ProcessAgentProvider, ProviderPluginExitedError } from './process-provider';
 import { processProviderRegistration } from './process-registration';
 import { descriptor, chunks, invalidMessages } from './fixtures/process-provider-data';
 
@@ -38,6 +39,17 @@ const provider = (mode = 'normal', path?: string) =>
     mode,
     ...(path ? [path] : []),
   ]).factory();
+/**
+ * A provider whose exit grace is 100 ms instead of 10 s, for tests that need the grace to run
+ * out: what they prove is that the process is killed when it does, not how long it lasts.
+ */
+const shortGraceProvider = (mode: string, path: string) =>
+  new ProcessAgentProvider(
+    providerPluginDescriptorSchema.parse(descriptor),
+    [process.execPath, fixture, mode, path],
+    'installed',
+    100
+  );
 async function collect(stream: AsyncIterable<ProviderChunk>): Promise<ProviderChunk[]> {
   const output: ProviderChunk[] = [];
   for await (const chunk of stream) output.push(chunk);
@@ -127,31 +139,27 @@ test.each(['host', 'container'] as const)(
   }
 );
 
-test(
-  'cancel kills the child tree even while the consumer is suspended',
-  async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'archon-provider-tree-'));
-    const pidFile = join(directory, 'pids');
-    const abort = new AbortController();
-    const turn = provider('tree', pidFile).sendQuery('turn', tmpdir(), undefined, {
-      abortSignal: abort.signal,
-    });
-    try {
-      expect((await turn.next()).value).toEqual({ type: 'state_update', state: 'running' });
-      const pids = JSON.parse(readFileSync(pidFile, 'utf8')) as number[];
-      expect(pids.every(alive)).toBe(true);
-      abort.abort();
-      for (let i = 0; i < 540 && pids.some(alive); i++) await Bun.sleep(25);
-      expect(pids.some(alive)).toBe(false);
-      expect(existsSync(`${pidFile}.cancelled`)).toBe(true);
-      expect(await collect(turn)).toEqual([]);
-    } finally {
-      await turn.return(undefined);
-      await removeTempTree(directory);
-    }
-  },
-  testTimeout(18_000)
-);
+test('cancel kills the child tree even while the consumer is suspended', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'archon-provider-tree-'));
+  const pidFile = join(directory, 'pids');
+  const abort = new AbortController();
+  const turn = shortGraceProvider('tree', pidFile).sendQuery('turn', tmpdir(), undefined, {
+    abortSignal: abort.signal,
+  });
+  try {
+    expect((await turn.next()).value).toEqual({ type: 'state_update', state: 'running' });
+    const pids = JSON.parse(readFileSync(pidFile, 'utf8')) as number[];
+    expect(pids.every(alive)).toBe(true);
+    abort.abort();
+    for (let i = 0; i < 200 && pids.some(alive); i++) await Bun.sleep(25);
+    expect(pids.some(alive)).toBe(false);
+    expect(existsSync(`${pidFile}.cancelled`)).toBe(true);
+    expect(await collect(turn)).toEqual([]);
+  } finally {
+    await turn.return(undefined);
+    await removeTempTree(directory);
+  }
+});
 
 test('early consumer return kills the tree', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'archon-provider-return-'));
@@ -305,36 +313,32 @@ test('abort while a settled child is closing does not deliver settled', async ()
   }
 });
 
-// Every operation reaches the same `failure()` branch for a closed transport, and each one
-// waits out the full exit grace, so the credential check stands for all of them.
-test(
-  'live transport EOF terminates the provider process',
-  async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'archon-provider-eof-'));
-    const file = join(directory, 'pid');
-    const runtime = provider('live-eof', file);
-    let watchdogFired = false;
-    const watchdog = setTimeout(() => {
-      watchdogFired = true;
-      if (existsSync(file)) process.kill(Number(readFileSync(file, 'utf8')), 'SIGKILL');
-    }, 13_000);
-    try {
-      await expect(
-        runtime.checkCredential({ env: {}, signal: new AbortController().signal })
-      ).rejects.toBeInstanceOf(ProviderPluginExitedError);
-      expect(watchdogFired).toBe(false);
-      expect(alive(Number(readFileSync(file, 'utf8')))).toBe(false);
-    } finally {
-      clearTimeout(watchdog);
-      if (existsSync(file)) {
-        const pid = Number(readFileSync(file, 'utf8'));
-        if (alive(pid)) process.kill(pid, 'SIGKILL');
-      }
-      await removeTempTree(directory);
+// Every operation reaches the same `failure()` branch for a closed transport, so the
+// credential check stands for all of them.
+test('live transport EOF terminates the provider process', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'archon-provider-eof-'));
+  const file = join(directory, 'pid');
+  const runtime = shortGraceProvider('live-eof', file);
+  let watchdogFired = false;
+  const watchdog = setTimeout(() => {
+    watchdogFired = true;
+    if (existsSync(file)) process.kill(Number(readFileSync(file, 'utf8')), 'SIGKILL');
+  }, 5_000);
+  try {
+    await expect(
+      runtime.checkCredential({ env: {}, signal: new AbortController().signal })
+    ).rejects.toBeInstanceOf(ProviderPluginExitedError);
+    expect(watchdogFired).toBe(false);
+    expect(alive(Number(readFileSync(file, 'utf8')))).toBe(false);
+  } finally {
+    clearTimeout(watchdog);
+    if (existsSync(file)) {
+      const pid = Number(readFileSync(file, 'utf8'));
+      if (alive(pid)) process.kill(pid, 'SIGKILL');
     }
-  },
-  testTimeout(18_000)
-);
+    await removeTempTree(directory);
+  }
+});
 
 test('a resume ID reaches the provider across the real process boundary', async () => {
   expect(await collect(provider('resume').sendQuery('turn', tmpdir(), 'previous-session'))).toEqual(

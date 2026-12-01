@@ -1206,17 +1206,15 @@ test.each(['both', 'head-only', 'branch-only'] as const)(
 );
 
 // Ancestry and patch evidence share one Git judgment of both tips, and dirty and paused
-// checkouts are refused whatever the evidence, so only ancestry runs every mode.
+// checkouts are refused whatever the evidence, so only ancestry runs every mode. A closed
+// PR's tips are judged like a commit-associated PR's, which the squash table below covers.
 test.each([
   ...(['covered', 'head-ahead', 'branch-ahead', 'dirty', 'paused'] as const).map(mode => ({
     signal: 'ancestry' as const,
     mode,
   })),
   { signal: 'patch' as const, mode: 'covered' as const },
-  ...(['covered', 'head-ahead', 'branch-ahead'] as const).map(mode => ({
-    signal: 'closed' as const,
-    mode,
-  })),
+  { signal: 'closed' as const, mode: 'covered' as const },
 ])(
   'legacy $signal cleanup evidence with $mode work: every tip stays protected',
   async ({ signal, mode }) => {
@@ -1276,203 +1274,188 @@ test.each([
   }
 );
 
-test.each([
-  'covered',
-  'head-base',
-  'branch-base',
-  'head-ahead',
-  'branch-ahead',
-  'dirty',
-  'paused',
-] as const)('commit-associated squash merge with a different published name: %s', async mode => {
-  await git(repo, 'remote', 'rename', 'upstream', 'origin');
-  await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
-  for (const value of ['first', 'second', 'third']) {
-    await writeFile(join(env.working_path, 'feature'), value);
-    await git(env.working_path, 'add', 'feature');
-    await git(env.working_path, 'commit', '-qm', value);
-  }
-  const prHead = await git(env.working_path, 'rev-parse', 'HEAD');
-  await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/published-feature');
-  await git(repo, 'merge', '--squash', env.branch_name);
-  await git(repo, 'commit', '-qm', 'squashed feature');
-  await git(repo, 'push', '-q', 'origin', 'main');
-  await git(env.working_path, 'reset', '--hard', 'HEAD~1');
-  if (mode === 'head-ahead' || mode === 'branch-ahead') {
-    await git(env.working_path, 'reset', '--hard', prHead);
-    if (mode === 'head-ahead') await git(env.working_path, 'checkout', '--detach', prHead);
-    await git(env.working_path, 'commit', '--allow-empty', '-qm', 'unpublished work');
-    if (mode === 'branch-ahead') await git(env.working_path, 'checkout', '--detach', prHead);
-  }
-  if (mode === 'head-base') await git(env.working_path, 'checkout', '--detach', `${prHead}~3`);
-  if (mode === 'branch-base') {
-    await git(env.working_path, 'checkout', '--detach', 'HEAD');
-    await git(repo, 'branch', '-f', env.branch_name, `${prHead}~3`);
-  }
-  const baseCommit = await git(repo, 'rev-parse', `${prHead}~3`);
-  const reclaimed = ['covered', 'head-base', 'branch-base'].includes(mode);
-  if (mode === 'dirty') await writeFile(join(env.working_path, 'feature'), 'operator edits');
-  if (mode === 'paused') await seedRunAt(env.working_path, 'paused');
-  expect(
-    await gitModule.isBranchMerged(
-      toRepoPath(repo),
-      toBranchName(env.branch_name),
-      toBranchName('origin/main')
-    )
-  ).toBe(mode === 'branch-base');
-  expect(
-    await gitModule.isPatchEquivalent(
-      toRepoPath(repo),
-      toBranchName(env.branch_name),
-      toBranchName('origin/main')
-    )
-  ).toBe(mode === 'branch-base');
-
-  const originalExec = gitModule.execFileAsync;
-  const exec = spyOn(gitModule, 'execFileAsync').mockImplementation(async (file, args, options) => {
-    if (file === 'git' && args.includes('get-url'))
-      return { stdout: 'https://github.com/test/repo.git', stderr: '' };
-    if (file === 'gh') {
-      if (args.includes('graphql'))
-        return {
-          stdout: ghCommitObject(args.at(-1)?.slice(4) ?? ''),
-          stderr: '',
-        };
-      const payload =
-        args[0] === 'pr'
-          ? []
-          : args[0] === 'repo'
-            ? { nameWithOwner: 'test/repo' }
-            : args.some(arg => arg.includes(`/commits/${baseCommit}/`))
-              ? [[]]
-              : [
-                  [
-                    {
-                      state: 'closed',
-                      merged_at: '2026-01-01T00:00:00Z',
-                      head: { sha: prHead },
-                      base: { repo: { full_name: 'test/repo' } },
-                    },
-                  ],
-                ];
-      return {
-        stdout: ghJsonOutput(args[0], payload),
-        stderr: '',
-      };
+// Dirty and paused checkouts are refused after the verdict; the legacy table covers them.
+test.each(['covered', 'head-base', 'branch-base', 'head-ahead', 'branch-ahead'] as const)(
+  'commit-associated squash merge with a different published name: %s',
+  async mode => {
+    await git(repo, 'remote', 'rename', 'upstream', 'origin');
+    await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    for (const value of ['first', 'second', 'third']) {
+      await writeFile(join(env.working_path, 'feature'), value);
+      await git(env.working_path, 'add', 'feature');
+      await git(env.working_path, 'commit', '-qm', value);
     }
-    return originalExec(file, args, options);
-  });
-  try {
-    const result = await sweepMerged(codebaseId, repo);
-    expect(result.errors).toEqual([]);
-    expect(result.removed).toEqual(reclaimed ? [env.branch_name] : []);
-    expect(existsSync(env.working_path)).toBe(!reclaimed);
-    expect(await status()).toBe(reclaimed ? 'destroyed' : 'active');
-    if (!reclaimed) expect(result.skipped).toHaveLength(1);
-  } finally {
-    exec.mockRestore();
-  }
-});
-
-test.each([
-  'remote',
-  'branch-response',
-  'missing-gh',
-  'commit-repository',
-  'commit-pulls',
-  'commit-pulls-null-object',
-  'malformed-pulls-null-object',
-  'commit-object',
-  'unknown-commit',
-] as const)('cleanup retains and reports PR inspection: %s', async failure => {
-  await git(repo, 'remote', 'rename', 'upstream', 'origin');
-  await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
-  await writeFile(join(env.working_path, 'feature'), 'unmerged work');
-  await git(env.working_path, 'add', 'feature');
-  await git(env.working_path, 'commit', '-qm', 'feature');
-  const tip = await git(env.working_path, 'rev-parse', 'HEAD');
-  await db.query(
-    "UPDATE remote_agent_isolation_environments SET created_at = '2020-01-01' WHERE id = $1",
-    [env.id]
-  );
-  const failedGhCommand = {
-    remote: undefined,
-    'branch-response': undefined,
-    'missing-gh': 'pr',
-    'commit-repository': 'repo',
-    'commit-pulls': 'pulls',
-    'commit-pulls-null-object': 'pulls',
-    'malformed-pulls-null-object': undefined,
-    'commit-object': 'graphql',
-    'unknown-commit': 'pulls',
-  }[failure];
-  const ghOutput: Record<string, string> = {
-    pr: failure === 'branch-response' ? '{}' : '[]',
-    repo: '{"nameWithOwner":"test/repo"}',
-    api: failure === 'malformed-pulls-null-object' ? '[{}]' : '[]',
-  };
-  const commitObjectOutput = ghCommitObject(
-    failure === 'unknown-commit' ||
-      failure === 'commit-pulls-null-object' ||
-      failure === 'malformed-pulls-null-object'
-      ? null
-      : tip
-  );
-  const ghFailure =
-    failure === 'unknown-commit'
-      ? Object.assign(new Error('association rejected'), {
-          code: 1,
-          stdout: JSON.stringify({ status: '422' }),
-        })
-      : Object.assign(new Error('missing gh'), { code: 'ENOENT' });
-  const originalExec = gitModule.execFileAsync;
-  const exec = spyOn(gitModule, 'execFileAsync').mockImplementation(async (file, args, options) => {
-    if (file === 'git' && args.includes('get-url')) {
-      if (failure === 'remote') throw new Error('remote inspection failed');
-      return { stdout: 'https://github.com/test/repo.git', stderr: '' };
+    const prHead = await git(env.working_path, 'rev-parse', 'HEAD');
+    await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/published-feature');
+    await git(repo, 'merge', '--squash', env.branch_name);
+    await git(repo, 'commit', '-qm', 'squashed feature');
+    await git(repo, 'push', '-q', 'origin', 'main');
+    await git(env.working_path, 'reset', '--hard', 'HEAD~1');
+    if (mode === 'head-ahead' || mode === 'branch-ahead') {
+      await git(env.working_path, 'reset', '--hard', prHead);
+      if (mode === 'head-ahead') await git(env.working_path, 'checkout', '--detach', prHead);
+      await git(env.working_path, 'commit', '--allow-empty', '-qm', 'unpublished work');
+      if (mode === 'branch-ahead') await git(env.working_path, 'checkout', '--detach', prHead);
     }
-    if (file === 'gh') {
-      if (
-        (args.includes('graphql') ? 'graphql' : args[0] === 'api' ? 'pulls' : args[0]) ===
-        failedGhCommand
+    if (mode === 'head-base') await git(env.working_path, 'checkout', '--detach', `${prHead}~3`);
+    if (mode === 'branch-base') {
+      await git(env.working_path, 'checkout', '--detach', 'HEAD');
+      await git(repo, 'branch', '-f', env.branch_name, `${prHead}~3`);
+    }
+    const baseCommit = await git(repo, 'rev-parse', `${prHead}~3`);
+    const reclaimed = ['covered', 'head-base', 'branch-base'].includes(mode);
+    expect(
+      await gitModule.isBranchMerged(
+        toRepoPath(repo),
+        toBranchName(env.branch_name),
+        toBranchName('origin/main')
       )
-        throw ghFailure;
-      return {
-        stdout: args.includes('graphql') ? commitObjectOutput : ghOutput[args[0]],
-        stderr: '',
-      };
+    ).toBe(mode === 'branch-base');
+    expect(
+      await gitModule.isPatchEquivalent(
+        toRepoPath(repo),
+        toBranchName(env.branch_name),
+        toBranchName('origin/main')
+      )
+    ).toBe(mode === 'branch-base');
+
+    const originalExec = gitModule.execFileAsync;
+    const exec = spyOn(gitModule, 'execFileAsync').mockImplementation(
+      async (file, args, options) => {
+        if (file === 'git' && args.includes('get-url'))
+          return { stdout: 'https://github.com/test/repo.git', stderr: '' };
+        if (file === 'gh') {
+          if (args.includes('graphql'))
+            return {
+              stdout: ghCommitObject(args.at(-1)?.slice(4) ?? ''),
+              stderr: '',
+            };
+          const payload =
+            args[0] === 'pr'
+              ? []
+              : args[0] === 'repo'
+                ? { nameWithOwner: 'test/repo' }
+                : args.some(arg => arg.includes(`/commits/${baseCommit}/`))
+                  ? [[]]
+                  : [
+                      [
+                        {
+                          state: 'closed',
+                          merged_at: '2026-01-01T00:00:00Z',
+                          head: { sha: prHead },
+                          base: { repo: { full_name: 'test/repo' } },
+                        },
+                      ],
+                    ];
+          return {
+            stdout: ghJsonOutput(args[0], payload),
+            stderr: '',
+          };
+        }
+        return originalExec(file, args, options);
+      }
+    );
+    try {
+      const result = await sweepMerged(codebaseId, repo);
+      expect(result.errors).toEqual([]);
+      expect(result.removed).toEqual(reclaimed ? [env.branch_name] : []);
+      expect(existsSync(env.working_path)).toBe(!reclaimed);
+      expect(await status()).toBe(reclaimed ? 'destroyed' : 'active');
+      if (!reclaimed) expect(result.skipped).toHaveLength(1);
+    } finally {
+      exec.mockRestore();
     }
-    return originalExec(file, args, options);
-  });
-  const selected = (await isolationDb.listAllActiveWithCodebase()).filter(row => row.id === env.id);
-  const selection = spyOn(isolationDb, 'listAllActiveWithCodebase').mockResolvedValue(selected);
-  const lastCommit = spyOn(gitModule, 'getLastCommitDate');
-  const reason =
-    failure === 'unknown-commit'
-      ? 'no pull request covers all local work — a local commit was not found in the configured repository'
-      : 'PR state lookup failed — merge state unverifiable';
-  try {
-    const manual = await sweepMerged(codebaseId, repo);
-    expect(manual.errors).toEqual([]);
-    expect(manual.removed).toEqual([]);
-    expect(manual.skipped).toEqual([{ branchName: env.branch_name, reason }]);
-    const scheduled = await runScheduledCleanup();
-    expect(scheduled.errors).toEqual([]);
-    expect(scheduled.removed).toEqual([]);
-    expect(lastCommit).not.toHaveBeenCalled();
-    expect(scheduled.skipped).toContainEqual({
-      id: env.id,
-      reason,
-    });
-    expect(existsSync(env.working_path)).toBe(true);
-    expect(await status()).toBe('active');
-    expect(await git(repo, 'rev-parse', env.branch_name)).toBe(tip);
-  } finally {
-    exec.mockRestore();
-    selection.mockRestore();
-    lastCommit.mockRestore();
   }
-});
+);
+
+// How each gh response is read belongs to the isolation package's pr-state tests. Here one
+// failure per lookup (remote, branch PR, commit PRs) and the unknown-commit outcome show
+// that both sweeps retain the checkout and report why.
+test.each(['remote', 'missing-gh', 'commit-pulls', 'unknown-commit'] as const)(
+  'cleanup retains and reports PR inspection: %s',
+  async failure => {
+    await git(repo, 'remote', 'rename', 'upstream', 'origin');
+    await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    await writeFile(join(env.working_path, 'feature'), 'unmerged work');
+    await git(env.working_path, 'add', 'feature');
+    await git(env.working_path, 'commit', '-qm', 'feature');
+    const tip = await git(env.working_path, 'rev-parse', 'HEAD');
+    await db.query(
+      "UPDATE remote_agent_isolation_environments SET created_at = '2020-01-01' WHERE id = $1",
+      [env.id]
+    );
+    const failedGhCommand = {
+      remote: undefined,
+      'missing-gh': 'pr',
+      'commit-pulls': 'pulls',
+      'unknown-commit': 'pulls',
+    }[failure];
+    const ghOutput: Record<string, string> = {
+      pr: '[]',
+      repo: '{"nameWithOwner":"test/repo"}',
+      api: '[]',
+    };
+    const commitObjectOutput = ghCommitObject(failure === 'unknown-commit' ? null : tip);
+    const ghFailure =
+      failure === 'unknown-commit'
+        ? Object.assign(new Error('association rejected'), {
+            code: 1,
+            stdout: JSON.stringify({ status: '422' }),
+          })
+        : Object.assign(new Error('missing gh'), { code: 'ENOENT' });
+    const originalExec = gitModule.execFileAsync;
+    const exec = spyOn(gitModule, 'execFileAsync').mockImplementation(
+      async (file, args, options) => {
+        if (file === 'git' && args.includes('get-url')) {
+          if (failure === 'remote') throw new Error('remote inspection failed');
+          return { stdout: 'https://github.com/test/repo.git', stderr: '' };
+        }
+        if (file === 'gh') {
+          if (
+            (args.includes('graphql') ? 'graphql' : args[0] === 'api' ? 'pulls' : args[0]) ===
+            failedGhCommand
+          )
+            throw ghFailure;
+          return {
+            stdout: args.includes('graphql') ? commitObjectOutput : ghOutput[args[0]],
+            stderr: '',
+          };
+        }
+        return originalExec(file, args, options);
+      }
+    );
+    const selected = (await isolationDb.listAllActiveWithCodebase()).filter(
+      row => row.id === env.id
+    );
+    const selection = spyOn(isolationDb, 'listAllActiveWithCodebase').mockResolvedValue(selected);
+    const lastCommit = spyOn(gitModule, 'getLastCommitDate');
+    const reason =
+      failure === 'unknown-commit'
+        ? 'no pull request covers all local work — a local commit was not found in the configured repository'
+        : 'PR state lookup failed — merge state unverifiable';
+    try {
+      const manual = await sweepMerged(codebaseId, repo);
+      expect(manual.errors).toEqual([]);
+      expect(manual.removed).toEqual([]);
+      expect(manual.skipped).toEqual([{ branchName: env.branch_name, reason }]);
+      const scheduled = await runScheduledCleanup();
+      expect(scheduled.errors).toEqual([]);
+      expect(scheduled.removed).toEqual([]);
+      expect(lastCommit).not.toHaveBeenCalled();
+      expect(scheduled.skipped).toContainEqual({
+        id: env.id,
+        reason,
+      });
+      expect(existsSync(env.working_path)).toBe(true);
+      expect(await status()).toBe('active');
+      expect(await git(repo, 'rev-parse', env.branch_name)).toBe(tip);
+    } finally {
+      exec.mockRestore();
+      selection.mockRestore();
+      lastCommit.mockRestore();
+    }
+  }
+);
 
 test.each([false, true])(
   'merged cleanup uses the configured repository despite GH_REPO (configured PR merged=%s)',

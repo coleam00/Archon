@@ -455,7 +455,11 @@ test('a worktree whose record cannot be written is removed and the insert error 
 });
 
 for (const persistence of ['sql', 'file'] as const) {
-  for (const owner of ['same-codebase', 'other-codebase'] as const) {
+  // The rollback's judgment is shared; the file store needs one case to show its records
+  // feed it.
+  for (const owner of persistence === 'sql'
+    ? (['same-codebase', 'other-codebase'] as const)
+    : (['same-codebase'] as const)) {
     test(`${persistence}: unlink rollback preserves a ${owner} adoption and its work`, async () => {
       const store =
         persistence === 'sql'
@@ -617,12 +621,9 @@ for (const persistence of ['sql', 'file'] as const) {
     expect(await store.getById(stale.id)).toEqual(stale);
   });
 
-  for (const adopter of [
-    'same-workflow',
-    'other-workflow',
-    'other-codebase',
-    'replaced-stale',
-  ] as const) {
+  for (const adopter of persistence === 'sql'
+    ? (['same-workflow', 'other-workflow', 'other-codebase', 'replaced-stale'] as const)
+    : (['other-codebase'] as const)) {
     test(`${persistence}: rollback preserves a concurrent ${adopter} adoption before the final lookup`, async () => {
       const store =
         persistence === 'sql'
