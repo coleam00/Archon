@@ -7,6 +7,7 @@ import { SDK_TYPE_EXCEPTIONS } from './sdk-type-exceptions';
 const ROOT = resolve(import.meta.dir, '..');
 const PROOF = join(ROOT, 'packages/providers/src/sdk-boundary-comparisons.ts');
 const HELPERS = join(ROOT, 'packages/providers/src/sdk-type-conformance.type-test.ts');
+const parsedSources = new Map<string, ts.SourceFile>();
 
 function proofDiagnostics(
   extra = '',
@@ -71,6 +72,17 @@ ${extra}
     ])
   );
   host.readFile = file => virtualSources.get(file.replaceAll('\\', '/')) ?? readFile(file);
+  // Every case reads the same SDK declarations and sources, so parse each once for the file.
+  const getSourceFile = host.getSourceFile;
+  host.getSourceFile = (file, language, onError, shouldCreate) => {
+    if (virtualSources.has(file.replaceAll('\\', '/')))
+      return getSourceFile(file, language, onError, shouldCreate);
+    const cached = parsedSources.get(file);
+    if (cached) return cached;
+    const parsed = getSourceFile(file, language, onError, shouldCreate);
+    if (parsed) parsedSources.set(file, parsed);
+    return parsed;
+  };
   const program = ts.createProgram([proofFile, HELPERS], options, host);
   return ts
     .getPreEmitDiagnostics(program)
@@ -81,19 +93,10 @@ test('SDK-free boundary types conform to the installed Claude and Pi declaration
   expect(proofDiagnostics()).toEqual([]);
 });
 
-test('conformance proof rejects a changed nested sandbox field', () => {
-  const diagnostics = proofDiagnostics(`
-import type { SandboxSettings as ClaudeSandboxSettings } from '@anthropic-ai/claude-agent-sdk';
-export type BrokenSandbox = AssertNever<FieldDrift<{
-  network?: { allowedDomains?: number[] };
-}, ClaudeSandboxSettings>>;
-`);
-  expect(diagnostics).toEqual([expect.stringContaining('does not satisfy the constraint')]);
-});
-
-test('sandbox proof rejects dictionary value drift and null on every object field', () => {
+test('sandbox proof rejects a changed nested field, dictionary value drift and null on every object field', () => {
   const fields = ['network', 'filesystem', 'ripgrep', 'ignoreViolations'];
   const probes = [
+    'AssertNever<FieldDrift<{ network?: { allowedDomains?: number[] } }, ClaudeSandboxSettings>>',
     ...fields.map(
       field =>
         `AssertNever<FieldDrift<{ ${field}?: SandboxSettings['${field}'] | null }, ClaudeSandboxSettings>>`
@@ -148,12 +151,7 @@ for (const probe of [
     original: 'export type OAuthCredentials = Record<string, unknown>;',
     changed: 'export type OAuthCredentials = Record<string, string>;',
   },
-  {
-    name: 'EffortLevel',
-    file: 'packages/workflows/src/schemas/effort.ts',
-    original: 'export type EffortLevel = z.infer<typeof effortLevelSchema>;',
-    changed: "export type EffortLevel = Extract<z.infer<typeof effortLevelSchema>, 'low'>;",
-  },
+  // EffortLevel is probed by the Windows-separator replacement test above.
   {
     name: 'OAuthLoginCallbacks',
     file: 'packages/core/src/credentials/subscription-oauth.ts',

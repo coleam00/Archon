@@ -61,6 +61,12 @@ import {
 // and a child logger takes the level set before it is created.
 setLogLevel('silent');
 
+// Each successful create waits for the clock to leave the current second before it
+// refreshes the index (`refreshWorktreeIndex`), which cost about half a second per test.
+// Nothing here observes racy-clean entries: git's refresh-worktree-index.test.ts proves the
+// refresh against real git, and worktree-create.test.ts proves create calls it.
+spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
+
 /** The rejection must be a typed failure that the resolver reports as blocked. */
 async function typedFailure(attempt: Promise<unknown>): Promise<IsolationFailure> {
   const failure = await attempt.then(

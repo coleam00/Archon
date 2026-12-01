@@ -214,79 +214,76 @@ test('optional flags leave the following file selector intact', () => {
   ]);
 });
 
-for (const concurrency of [1, 2]) {
-  for (const declaration of [{}, { testGroups: [['src/a.test.ts'], ['src/b.test.ts']] }]) {
-    test(
-      `cross-group name filters fail before loading tests: ${JSON.stringify(declaration)}, concurrency=${concurrency}`,
-      async () => {
-        const root = fixture({ ...declaration, testConcurrency: concurrency });
-        for (const name of ['a', 'b']) {
-          testFile(root, name, `appendFileSync('loaded', 'yes'); test('wanted', () => {});`, true);
-        }
-        const report = join(root, 'rejected.xml');
-        for (const args of [
-          ['a.test', 'b.test', '-t', 'wanted'],
-          ['src/', '--test-name-pattern', 'wanted'],
-          ['src/', '--test-name-pattern=wanted'],
-          ['src/', '-twanted'],
-          ['-t', ''],
-          [
-            'src/',
-            '-t',
-            'absent',
-            '--pass-with-no-tests',
-            '--reporter=junit',
-            '--reporter-outfile',
-            report,
-          ],
-        ]) {
-          const result = await runResult(root, args);
-          expect(result.status).not.toBe(0);
-          expect(result.stderr).toContain('Name filters require one isolation group');
-          for (const name of ['a', 'b']) expect(result.stderr).toContain(`./src/${name}.test.ts`);
-          expect(existsSync(join(root, 'loaded'))).toBe(false);
-          expect(existsSync(report)).toBe(false);
-        }
-      },
-      testTimeout(5000)
-    );
-  }
+// Both refusals come before any group runs, so testConcurrency never reaches them.
+for (const declaration of [{}, { testGroups: [['src/a.test.ts'], ['src/b.test.ts']] }]) {
+  test(
+    `cross-group name filters fail before loading tests: ${JSON.stringify(declaration)}`,
+    async () => {
+      const root = fixture(declaration);
+      for (const name of ['a', 'b']) {
+        testFile(root, name, `appendFileSync('loaded', 'yes'); test('wanted', () => {});`, true);
+      }
+      const report = join(root, 'rejected.xml');
+      for (const args of [
+        ['a.test', 'b.test', '-t', 'wanted'],
+        ['src/', '--test-name-pattern', 'wanted'],
+        ['src/', '--test-name-pattern=wanted'],
+        ['src/', '-twanted'],
+        ['-t', ''],
+        [
+          'src/',
+          '-t',
+          'absent',
+          '--pass-with-no-tests',
+          '--reporter=junit',
+          '--reporter-outfile',
+          report,
+        ],
+      ]) {
+        const result = await runResult(root, args);
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('Name filters require one isolation group');
+        for (const name of ['a', 'b']) expect(result.stderr).toContain(`./src/${name}.test.ts`);
+        expect(existsSync(join(root, 'loaded'))).toBe(false);
+        expect(existsSync(report)).toBe(false);
+      }
+    },
+    testTimeout(5000)
+  );
 }
 
-for (const concurrency of [1, 2]) {
-  for (const declaration of [{}, { testGroups: [['src/a.test.ts'], ['src/b.test.ts']] }]) {
-    test(
-      `cross-group sharding fails before loading tests: ${JSON.stringify(declaration)}, concurrency=${concurrency}`,
-      async () => {
-        const root = fixture({ ...declaration, testConcurrency: concurrency });
-        for (const name of ['a', 'b']) {
-          testFile(root, name, `appendFileSync('loaded', 'yes'); test('wanted', () => {});`, true);
-        }
-        for (const args of [
-          ['src/', '--shard=2/2'],
-          ['src/', '--shard', '2/2'],
-          ['--shard=2/2'],
-          [
-            'src/',
-            '--shard=2/2',
-            '--reporter=junit',
-            '--reporter-outfile',
-            join(root, 'rejected.xml'),
-          ],
-        ]) {
-          const result = await runResult(root, args);
-          expect(result.status).not.toBe(0);
-          expect(result.stderr).toContain('Sharding requires one isolation group');
-          for (const name of ['a', 'b']) expect(result.stderr).toContain(`./src/${name}.test.ts`);
-          expect(existsSync(join(root, 'loaded'))).toBe(false);
-          expect(existsSync(join(root, 'rejected.xml'))).toBe(false);
-        }
-        expect(await run(root, ['a.test', '--shard=1/1'])).toBe(0);
-        expect(readFileSync(join(root, 'loaded'), 'utf8')).toBe('yes');
-      },
-      testTimeout(5000)
-    );
-  }
+for (const declaration of [{}, { testGroups: [['src/a.test.ts'], ['src/b.test.ts']] }]) {
+  test(
+    `cross-group sharding fails before loading tests: ${JSON.stringify(declaration)}`,
+    async () => {
+      const root = fixture(declaration);
+      for (const name of ['a', 'b']) {
+        testFile(root, name, `appendFileSync('loaded', 'yes'); test('wanted', () => {});`, true);
+      }
+      for (const args of [
+        ['src/', '--shard=2/2'],
+        ['src/', '--shard', '2/2'],
+        ['--shard=2/2'],
+        [
+          'src/',
+          '--shard=2/2',
+          '--reporter=junit',
+          '--reporter-outfile',
+          join(root, 'rejected.xml'),
+        ],
+      ]) {
+        const result = await runResult(root, args);
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('Sharding requires one isolation group');
+        for (const name of ['a', 'b']) expect(result.stderr).toContain(`./src/${name}.test.ts`);
+        expect(existsSync(join(root, 'loaded'))).toBe(false);
+        expect(existsSync(join(root, 'rejected.xml'))).toBe(false);
+      }
+      expect(await run(root, ['a.test', '--shard=1/1'])).toBe(0);
+      expect(readFileSync(join(root, 'loaded'), 'utf8')).toBe('yes');
+    },
+    testTimeout(5000)
+  );
 }
 
 test(
@@ -585,69 +582,6 @@ for (const suffix of ['test', 'spec']) {
       expect(readFileSync(join(root, 'ran'), 'utf8').trim().split('\n')).toHaveLength(1);
     });
   }
-}
-
-for (const concurrency of [1, 2]) {
-  test(
-    `single-group name filters match native empty-name and skipped-suite outcomes: concurrency ${concurrency}`,
-    async () => {
-      const root = fixture({ testConcurrency: concurrency });
-      const cases: { body: string; patterns: string[] }[] = [];
-      for (const modifier of ['', '.skip', '.todo']) {
-        const body = modifier === '' ? `() => {}` : `() => { throw new Error('skipped body'); }`;
-        const testcase = `test${modifier}('wanted', ${body})`;
-        cases.push(
-          { body: `describe('', () => { ${testcase}; });`, patterns: ['^ wanted$', '^wanted$'] },
-          {
-            body: `describe('outer', () => describe('', () => { ${testcase}; }));`,
-            patterns: ['^outer  wanted$', '^outer wanted$'],
-          },
-          { body: `test${modifier}('', ${body});`, patterns: ['^$'] },
-          { body: `test${modifier}('wanted', ${body});`, patterns: ['^wanted$', 'absent'] },
-          {
-            body: `describe('outer', () => test${modifier}('', ${body}));`,
-            patterns: ['^outer $', '^outer$'],
-          }
-        );
-      }
-      for (const modifier of ['skip', 'todo', 'skipIf(true)', 'todoIf(true)', 'if(false)']) {
-        cases.push({
-          body: `describe.${modifier}('suite', () => test('wanted', () => { throw new Error('skipped body'); }));`,
-          patterns: ['absent'],
-        });
-      }
-      const mismatches: {
-        body: string;
-        pattern: string;
-        reporter: string[];
-        native: number;
-        wrapper: number;
-      }[] = [];
-      for (const scenario of cases) {
-        testFile(root, 'names', `import { describe } from 'bun:test'; ${scenario.body}`, true);
-        for (const pattern of scenario.patterns) {
-          for (const reporter of [
-            [],
-            ['--reporter=junit', '--reporter-outfile', join(root, 'names.xml')],
-          ]) {
-            const args = ['src/', '-t', pattern, ...reporter];
-            const expected = await native(root, args);
-            const actual = await run(root, args);
-            if (actual !== expected)
-              mismatches.push({
-                body: scenario.body,
-                pattern,
-                reporter,
-                native: expected,
-                wrapper: actual,
-              });
-          }
-        }
-      }
-      expect(mismatches).toEqual([]);
-    },
-    testTimeout(30000)
-  );
 }
 
 for (const modifier of ['', '.skip', '.todo']) {

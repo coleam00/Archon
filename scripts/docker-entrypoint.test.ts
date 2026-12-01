@@ -111,10 +111,10 @@ describe.skipIf(process.platform === 'win32')('Docker entrypoint Git credentials
     }
   });
 
+  // The UID decides only who runs each step and GH_TOKEN only what the old helper would
+  // answer, so each value appears once.
   test.each([
     ['1001', 'cleared'],
-    ['1001', 'retained'],
-    ['0', 'cleared'],
     ['0', 'retained'],
   ] as const)('PAT to App migration: UID %s, GH_TOKEN %s', async (uid, retained) => {
     const f = await fixture(uid);
