@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   inspectNativeSchedule,
@@ -700,7 +701,7 @@ describe('workflow wake native schedule', () => {
       ]);
       expect(generated.programArguments[0]).toBe(process.execPath);
       expect(generated.programArguments[1]).toBe(resolve(process.argv[1]));
-      expect(generated.workingDirectory).toBe(generated.archonHome);
+      expect(generated.workingDirectory).toBe(archonHomeIdentity(generated.archonHome));
       expect(generated.path).toBe(process.env.PATH ?? '');
       expect(generated.output).toBe('discard');
       const directory = await scratchDirectory();
@@ -783,7 +784,7 @@ describe('isolation cleanup native schedule', () => {
       });
       expect(isolationCleanupScheduleConfig(60, { ARCHON_HOME: archonHome }).id).toBe(generated.id);
       expect(generated.programArguments.slice(-3)).toEqual(['isolation', 'cleanup', '--merged']);
-      expect(generated.workingDirectory).toBe(generated.archonHome);
+      expect(generated.workingDirectory).toBe(archonHomeIdentity(generated.archonHome));
       expect(generated.schedule).toEqual({ intervalSeconds: 21600, runAtLoad: true });
       expect(generated.output).toBe('log');
 

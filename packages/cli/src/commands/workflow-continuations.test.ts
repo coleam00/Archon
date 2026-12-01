@@ -561,12 +561,33 @@ test('cleanup schedule status and remove reach the job installed under another s
     });
     const installedId = install.mock.calls[0]?.[0].id;
     expect(installedId).toContain('isolation-cleanup-');
+    inspect.mockResolvedValue({ path: 'installed', registered: true, log: 'log', lastRunAt: null });
     await withHome(`${home}${sep}`, undefined, async () => {
       expect(await isolationCleanupScheduleCommand(['status'], { json: true })).toBe(0);
       expect(await isolationCleanupScheduleCommand(['remove'], { json: true })).toBe(0);
     });
     expect(inspect.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
     expect(remove.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
+    expect(output.slice(-2)).toMatchObject([{ installed: true }, { removed: true }]);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+test('the wake and cleanup jobs start in the resolved home, whatever its spelling', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-schedule-cwd-')));
+  const home = join(root, 'home');
+  try {
+    await mkdir(home);
+    // A spelling no scheduler can enter as written: `missing` does not exist.
+    const spelling = `${root}${sep}missing${sep}..${sep}home`;
+    await withHome(spelling, undefined, async () => {
+      expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(0);
+      expect(await isolationCleanupScheduleCommand(['install'], { json: true })).toBe(0);
+    });
+    expect(install.mock.calls.map(([config]) => config.workingDirectory)).toEqual([home, home]);
+    // The job still records ARCHON_HOME as spelled.
+    expect(install.mock.calls.map(([config]) => config.archonHome)).toEqual([spelling, spelling]);
   } finally {
     await removeTempTree(root);
   }
