@@ -4,14 +4,8 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import {
-  closeDatabase,
-  getDatabase,
-  getSqliteDbPath,
-  openDatabaseReadOnly,
-  pool,
-  resetDatabase,
-} from './connection';
+import { closeDatabase, getDatabase, getSqliteDbPath, pool, resetDatabase } from './connection';
+import { DatabaseAbsentError } from './adapters/read-only';
 import { measureDatabaseStorage } from './database-storage';
 
 const roots = trackTempRoots();
@@ -35,8 +29,8 @@ afterEach(async () => {
   }
 });
 
-test('a read-only open of a home with no database creates nothing', async () => {
-  expect(await openDatabaseReadOnly()).toBe('absent');
+test('a read-only open of a home with no database creates nothing', () => {
+  expect(() => getDatabase({ readOnly: true })).toThrow(DatabaseAbsentError);
   expect(readdirSync(home)).toEqual([]);
 });
 

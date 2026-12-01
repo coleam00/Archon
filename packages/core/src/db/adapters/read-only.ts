@@ -1,3 +1,11 @@
+/** A read-only open found no SQLite database: it creates none. */
+export class DatabaseAbsentError extends Error {
+  constructor(readonly path: string) {
+    super(`No database at ${path}`);
+    this.name = 'DatabaseAbsentError';
+  }
+}
+
 /**
  * A database opened read-only is not at this build's schema. A normal open converges it;
  * a read-only open cannot, so it refuses rather than read tables that may have changed.

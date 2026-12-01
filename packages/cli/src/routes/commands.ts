@@ -166,7 +166,7 @@ export async function runHome({ subcommand, positionals, json }: CliRouteContext
   // Not createCliWorkflowHost: opening the store as hosts do creates, migrates or recovers it.
   const [{ openStoreForInspection }, { DatabaseSchemaNotCurrentError }] = await Promise.all([
     import('@archon/core/services/cleanup/store-inspection'),
-    import('@archon/core/db/adapters/schema-not-current'),
+    import('@archon/core/db/adapters/read-only'),
   ]);
   // Closes the read-only connection when the command ends.
   markDatabaseRouteLoaded();

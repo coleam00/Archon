@@ -34,9 +34,17 @@ const refuseRetire: IWorkflowStore['retireRunFiles'] = async () => {
 export async function openStoreForInspection(): Promise<StoreInspection | { absent: string }> {
   const kind = await loadOpenedStoreKind();
   if (kind === 'files') return inspectFileStore();
-  const connection = await import('../../db/connection');
-  if ((await connection.openDatabaseReadOnly()) === 'absent')
-    return { absent: connection.getSqliteDbPath() };
+  const [{ getDatabase }, { DatabaseAbsentError }] = await Promise.all([
+    import('../../db/connection'),
+    import('../../db/adapters/read-only'),
+  ]);
+  try {
+    // PostgreSQL checks its schema on the first query: run one, so a refusal comes from here.
+    await getDatabase({ readOnly: true }).query('SELECT 1');
+  } catch (error) {
+    if (error instanceof DatabaseAbsentError) return { absent: error.path };
+    throw error;
+  }
   const [
     { listRunFilesRetention },
     { getWorkflowRun },

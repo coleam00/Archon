@@ -16,6 +16,7 @@ import { runningBuildInsideWorkspaces } from '@archon/paths/source-tree-paths';
 import type { DbNotificationListener, IDatabase, SqlDialect, QueryResult } from './adapters/types';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
+import { DatabaseAbsentError } from './adapters/read-only';
 import { readSchemaVersion, type SchemaVersionInfo } from './schema-version';
 import { createLogger } from '@archon/paths';
 
@@ -71,9 +72,16 @@ function refuseCodeUnderWork(): void {
 /**
  * Get or create the database connection
  * Auto-detects PostgreSQL vs SQLite based on DATABASE_URL
+ *
+ * With `readOnly`, for a command that only inspects: the first open is read-only, so
+ * nothing is created, migrated or written, and every later read in the process goes
+ * through it. A SQLite file that does not exist is `DatabaseAbsentError`; a database not
+ * at this build's schema is `DatabaseSchemaNotCurrentError`, from SQLite here and from
+ * PostgreSQL on its first query.
  */
-export function getDatabase(): IDatabase {
+export function getDatabase({ readOnly = false }: { readOnly?: boolean } = {}): IDatabase {
   if (database) {
+    if (readOnly) throw new Error('The database is already open, so it cannot be opened read-only');
     return database;
   }
 
@@ -81,12 +89,13 @@ export function getDatabase(): IDatabase {
 
   if (process.env.DATABASE_URL) {
     getLog().info('db.connection_postgresql_selected');
-    database = new PostgresAdapter(process.env.DATABASE_URL);
+    database = new PostgresAdapter(process.env.DATABASE_URL, { readOnly });
     dialect = postgresDialect;
   } else {
     const dbPath = getSqliteDbPath();
     getLog().info({ dbPath }, 'db.connection_sqlite_selected');
-    database = new SqliteAdapter(dbPath);
+    if (readOnly && !existsSync(dbPath)) throw new DatabaseAbsentError(dbPath);
+    database = new SqliteAdapter(dbPath, { readOnly });
     dialect = sqliteDialect;
 
     // Warn if running in Docker without DATABASE_URL — the postgres container
@@ -103,35 +112,6 @@ export function getDatabase(): IDatabase {
   }
 
   return database;
-}
-
-/**
- * Open the database read-only, for a command that inspects it: nothing is created,
- * migrated or written, and a database not at this build's schema is refused
- * (`DatabaseSchemaNotCurrentError`). 'absent' when there is no SQLite database yet; a
- * PostgreSQL database is always opened. Every later read in this process goes through it.
- */
-export async function openDatabaseReadOnly(): Promise<'absent' | 'opened'> {
-  if (database) throw new Error('The database is already open, so it cannot be opened read-only');
-  refuseCodeUnderWork();
-  if (process.env.DATABASE_URL) {
-    const postgres = new PostgresAdapter(process.env.DATABASE_URL, { readOnly: true });
-    try {
-      // Its schema is checked before the first query: run one, so a refusal comes from here.
-      await postgres.query('SELECT 1');
-    } catch (error) {
-      await postgres.close();
-      throw error;
-    }
-    database = postgres;
-    dialect = postgresDialect;
-    return 'opened';
-  }
-  const dbPath = getSqliteDbPath();
-  if (!existsSync(dbPath)) return 'absent';
-  database = new SqliteAdapter(dbPath, { readOnly: true });
-  dialect = sqliteDialect;
-  return 'opened';
 }
 
 /**

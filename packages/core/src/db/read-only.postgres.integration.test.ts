@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';
-import { DatabaseSchemaNotCurrentError } from './adapters/schema-not-current';
+import { DatabaseSchemaNotCurrentError } from './adapters/read-only';
 import { endPgPool } from '../test/end-pg-pool';
 
 const baseUrl = process.env.ARCHON_TEST_PG_URL;

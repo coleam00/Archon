@@ -8,7 +8,7 @@ import { dirname } from 'path';
 import type { IDatabase, QueryResult, SqlDialect } from './types';
 import { createLogger } from '@archon/paths';
 import { APP_VERSION } from '../schema-version';
-import { DatabaseSchemaNotCurrentError } from './schema-not-current';
+import { DatabaseSchemaNotCurrentError } from './read-only';
 import {
   isSqliteSchemaCurrent,
   recordSqliteSchemaFingerprint,

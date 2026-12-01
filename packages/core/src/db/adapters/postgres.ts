@@ -2,7 +2,7 @@
  * PostgreSQL adapter using pg Pool
  */
 import { createHash } from 'node:crypto';
-import { DatabaseSchemaNotCurrentError } from './schema-not-current';
+import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import type { DbNotificationListener, IDatabase, QueryResult, SqlDialect } from './types';
