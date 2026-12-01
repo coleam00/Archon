@@ -192,11 +192,7 @@ const OPTIONS_INDEX: Readonly<Record<string, number>> = {
  * The call's options: the object literal or name in its options slot. `execFile` and `spawn`
  * may omit the args array, which moves options one slot earlier.
  */
-function optionsOf(
-  call: ts.CallExpression,
-  spawner: string,
-  objects: Objects
-): ts.Expression | null {
+function optionsOf(call: ts.CallExpression, spawner: string): ts.Expression | null {
   const index = OPTIONS_INDEX[spawner] ?? call.arguments.length - 1;
   for (const candidate of [call.arguments[index], call.arguments[index - 1]]) {
     if (candidate === undefined) continue;
@@ -296,7 +292,7 @@ export function checkSource(file: string, text: string): string[] {
     if (ts.isCallExpression(node)) {
       const spawner = spawnerOf(node.expression, bindings);
       if (spawner !== null) {
-        const options = optionsOf(node, spawner, objects);
+        const options = optionsOf(node, spawner);
         // A non-detached test child inherits the test runner's console; only a detached one gets
         // a new console window of its own. Options that cannot be read may detach, so they count.
         const detached = flagValue(options, objects, 'detached');
