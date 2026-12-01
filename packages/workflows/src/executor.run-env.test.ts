@@ -8,6 +8,7 @@ import {
   makeRun,
   makeStore,
   makeWorkflow,
+  mocked,
   mockExecuteDagWorkflow,
   recordedEvents,
   resetExecutorMocks,
@@ -111,6 +112,46 @@ describe('user provider env injection', () => {
       'user_wins',
       'u_val',
     ]);
+  });
+
+  const credentialSourceEvents = (store: ReturnType<typeof makeStore>) =>
+    mocked(store.persistWorkflowEvent)
+      .mock.calls.map(([event]) => event)
+      .filter(event => event.event_type === 'run_credential_sources');
+
+  it.each([
+    ['archon', 'the run user has a connected credential', true],
+    ['native', 'per-user credentials are off', false],
+  ] as const)('records the source as %s when %s', async (source, _label, enabled) => {
+    const store = makeStore();
+    await startWorkflow({
+      deps: {
+        ...withProviderEnv(providerEnv({ CLAUDE_CODE_OAUTH_TOKEN: 'tok' }), makeDeps(store)),
+        isPerUserProviderKeysEnabled: () => enabled,
+      },
+      origin: asUser,
+    });
+    expect(credentialSourceEvents(store)).toEqual([
+      {
+        workflow_run_id: 'run-123',
+        event_type: 'run_credential_sources',
+        data: { credentials: [{ provider: 'claude', vendor: 'anthropic', source }] },
+      },
+    ]);
+    expect(dagCall()?.config.envVars?.CLAUDE_CODE_OAUTH_TOKEN).toBe(enabled ? 'tok' : undefined);
+  });
+
+  it('a run whose credential sources cannot be recorded fails before any node starts', async () => {
+    const store = makeStore();
+    mocked(store.persistWorkflowEvent).mockImplementation(async event => {
+      if (event.event_type === 'run_credential_sources') throw new Error('db down');
+    });
+    const result = await startWorkflow({
+      deps: withProviderEnv(providerEnv({ CLAUDE_CODE_OAUTH_TOKEN: 'tok' }), makeDeps(store)),
+      origin: asUser,
+    });
+    expect(result.success).toBe(false);
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
   it('uses the persisted user identity to rebuild credential provenance on resume', async () => {

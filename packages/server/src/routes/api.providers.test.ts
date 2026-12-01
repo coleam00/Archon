@@ -26,6 +26,7 @@ const mockGetDatabaseType = mock(() => 'sqlite' as const);
 const mockUpdateGlobalConfig = mock(async (_updates: unknown) => {});
 
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mock(async () => {}),
   getDatabaseType: mockGetDatabaseType,
   loadConfig: mockLoadConfig,

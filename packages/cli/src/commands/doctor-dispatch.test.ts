@@ -7,6 +7,7 @@ import { clearRegistry, registerProvider } from '@archon/providers';
 import { descriptor } from '@archon/providers/claude/descriptor';
 
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   loadConfig: async () => ({ assistant: 'fixture', assistants: { fixture: {} } }),
   pool: { query: async () => [] },
   getDatabaseType: () => 'sqlite',

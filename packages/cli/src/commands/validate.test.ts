@@ -31,6 +31,7 @@ const mockLoadConfig = mock(() =>
 );
 
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   loadConfig: mockLoadConfig,
   loadRepoConfig: mockLoadRepoConfig,
 }));

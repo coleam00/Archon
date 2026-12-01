@@ -7,6 +7,7 @@ import { missingProviderMessage } from '@archon/provider-contract';
  *   archon ai list                 List connected providers (metadata only, no secrets)
  *   archon ai logout <provider>    Disconnect a provider
  *   archon ai login <provider>     Connect a subscription (claude/codex/copilot) via OAuth
+ *   archon ai login anthropic --token  Store a Claude Code setup token (masked prompt or stdin)
  *   archon ai tier set|list|unset  Edit small/medium/large tier presets (config, not a credential)
  *   archon ai alias set|list|unset Edit @custom model aliases (config, not a credential)
  *   archon ai default <provider> [<model>]  Set the default assistant + chat model (config, not a credential)
@@ -20,7 +21,7 @@ import { missingProviderMessage } from '@archon/provider-contract';
  * resolved via the CLI identity — needs no encryption key (prefs aren't secrets)
  * but does need a resolvable ARCHON_USER_ID/$USER.
  *
- * The API key is NEVER taken from argv (it would leak into shell history and the
+ * An API key or setup token is NEVER taken from argv (it would leak into shell history and the
  * process list). It is read from a masked `@clack/prompts` password input on a
  * TTY, or from piped stdin (`echo $KEY | archon ai key set openrouter`).
  *
@@ -40,6 +41,7 @@ import {
   listConnectableVendors,
   isConnectableVendor,
   normalizeCredentialVendor,
+  persistAnthropicSetupToken,
   LEGACY_VENDOR_ALIASES,
   SUBSCRIPTION_PROVIDERS,
   startOAuth,
@@ -123,22 +125,23 @@ async function resolveUser(): Promise<{ id: string } | null> {
 }
 
 /**
- * Read the secret from piped stdin (non-TTY) or a masked prompt — never argv.
- * Returns `null` when there is no usable key (prompt cancelled, or empty stdin —
- * the message is printed here); a non-null result is always a non-blank key.
+ * Read a secret from piped stdin (non-TTY) or a masked prompt — never argv.
+ * `what` names the secret in messages ("API key", "setup token"). Returns `null`
+ * when there is no usable secret (prompt cancelled, or empty stdin — the message
+ * is printed here); a non-null result is always non-blank.
  */
-async function readApiKey(provider: string): Promise<string | null> {
+async function readSecret(what: string, provider: string): Promise<string | null> {
   if (!process.stdin.isTTY) {
     const piped = (await Bun.stdin.text()).trim();
     if (!piped) {
-      console.error('No API key provided on stdin.');
+      console.error(`No ${what} provided on stdin.`);
       return null;
     }
     return piped;
   }
   const entered = await password({
-    message: `Paste your API key for '${provider}':`,
-    validate: v => (v?.trim() ? undefined : 'API key must not be empty.'),
+    message: `Paste your ${what} for '${provider}':`,
+    validate: v => (v?.trim() ? undefined : `${what} must not be empty.`),
   });
   if (isCancel(entered)) {
     cancel('Cancelled.');
@@ -162,7 +165,7 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
   const user = await resolveUser();
   if (!user) return 1;
 
-  const apiKey = await readApiKey(vendor);
+  const apiKey = await readSecret('API key', vendor);
   if (apiKey === null) return 1; // cancelled or empty (message already printed)
 
   try {
@@ -245,14 +248,18 @@ function sleep(ms: number): Promise<void> {
  * Manual-code providers (claude/codex) print a URL and prompt for the pasted
  * code or redirect URL; device-code (copilot) prints a user-code and polls.
  */
-export async function aiLoginCommand(providerArg: string | undefined): Promise<number> {
+export async function aiLoginCommand(
+  providerArg: string | undefined,
+  options: { token?: boolean } = {}
+): Promise<number> {
   if (!ensureEnabled()) return 1;
   if (!providerArg) {
-    console.error('Usage: archon ai login <provider>');
+    console.error('Usage: archon ai login <provider> [--token]');
     console.error(`Subscription providers: ${subscriptionProvidersList()}`);
     return 1;
   }
   const provider = resolveVendorArg(providerArg);
+  if (options.token) return await storeSetupToken(provider);
   if (!SUBSCRIPTION_PROVIDERS.has(provider)) {
     console.error(
       `Provider '${providerArg}' does not support subscription login. ` +
@@ -288,6 +295,35 @@ export async function aiLoginCommand(providerArg: string | undefined): Promise<n
     return await pollLoginLoop(start.sessionId, user.id, provider, code.trim());
   } catch (err) {
     getLog().error({ err: err as Error, provider }, 'cli.ai_login_failed');
+    console.error(`✗ ${(err as Error).message}`);
+    return 1;
+  }
+}
+
+/**
+ * `archon ai login anthropic --token` — store a Claude Code setup token
+ * (`claude setup-token`) as the CLI user's Claude subscription. The flag, not the
+ * token's text, says what the secret is.
+ */
+async function storeSetupToken(provider: string): Promise<number> {
+  if (provider !== 'anthropic') {
+    console.error(
+      '`--token` stores a Claude Code setup token (`claude setup-token`); only `anthropic` accepts one.'
+    );
+    return 1;
+  }
+  const user = await resolveUser();
+  if (!user) return 1;
+  const token = await readSecret('setup token', provider);
+  if (token === null) return 1;
+  try {
+    await persistAnthropicSetupToken(user.id, token);
+    console.log(
+      "✓ Stored a Claude Code setup token for 'anthropic' (encrypted). Runs and chats for this Archon user use it."
+    );
+    return 0;
+  } catch (err) {
+    getLog().error({ err: err as Error, provider }, 'cli.ai_login_token_failed');
     console.error(`✗ ${(err as Error).message}`);
     return 1;
   }

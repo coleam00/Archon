@@ -17,6 +17,7 @@ import { ChatPluginPlatform } from './platform';
 
 const handleMessage = mock(async (..._args: unknown[]) => {});
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage,
   classifyAndFormatError: () => 'Message processing failed',
 }));

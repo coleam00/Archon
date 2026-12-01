@@ -444,6 +444,9 @@ const EVENT_MAPPERS = new Map<string, EventMapper>([
   // A credential check at run start could not decide and the run started anyway (#5185).
   // Rendered as `text`, NOT `system`: it explains a first-node `auth` failure.
   ['credential_check_inconclusive', toCredentialWarning],
+  // Which credential each provider of the run uses (#6520): with the run's user, which
+  // account the run spends.
+  ['run_credential_sources', toCredentialSources],
 ]);
 
 function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
@@ -458,6 +461,21 @@ function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
     base,
     `Answered${via ? ` via ${via}` : ''}${chosen.length > 0 ? `: ${chosen.join(', ')}` : ''}${text ? `\n${text}` : ''}`
   );
+}
+
+const CREDENTIAL_SOURCE_LABELS: Record<string, string> = {
+  archon: 'your Archon vault',
+  native: "this host's login",
+};
+
+function toCredentialSources(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const entries = Array.isArray(raw.data.credentials) ? raw.data.credentials.filter(isRecord) : [];
+  const parts = entries.map(entry => {
+    const vendor = readString(entry, 'vendor');
+    const source = readString(entry, 'source');
+    return `${readString(entry, 'provider')}${vendor ? ` (${vendor})` : ''} from ${CREDENTIAL_SOURCE_LABELS[source] ?? source}`;
+  });
+  return textEvent(base, `Credentials: ${parts.join('; ')}`);
 }
 
 function toCredentialWarning(raw: RawWorkflowEvent, base: EventBase): RunEvent {

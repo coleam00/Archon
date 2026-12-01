@@ -547,7 +547,7 @@ export async function runAi(ctx: CliRouteContext): Promise<number> {
     case 'logout':
       return await ai.aiLogoutCommand(positionals[2]);
     case 'login':
-      return await ai.aiLoginCommand(positionals[2]);
+      return await ai.aiLoginCommand(positionals[2], { token: Boolean(values.token) });
     case 'tier':
       return await runAiTier(ctx, ai);
     case 'alias':

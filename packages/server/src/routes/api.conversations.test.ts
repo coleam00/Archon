@@ -27,6 +27,7 @@ const mockResolveTitleRequest = mock(async () => ({
   options: {} as Record<string, unknown>,
 }));
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mock(async () => {}),
   getDatabaseType: () => 'sqlite',
   loadConfig: mock(async () => ({})),

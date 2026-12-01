@@ -113,7 +113,10 @@ mock.module('@archon/core/operations/isolation-operations', () => ({
   listEnvironments: mock(),
   cleanupMergedWorktrees: mock(),
 }));
-mock.module('@archon/core', () => ({ loadRepoConfig: async () => ({}) }));
+mock.module('@archon/core', () => ({
+  loadRepoConfig: async () => ({}),
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
+}));
 mock.module('@archon/core/config/config-loader', () => ({ loadRepoConfig: async () => ({}) }));
 mock.module('@archon/paths', () => ({ createLogger: () => createMockLogger() }));
 

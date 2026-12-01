@@ -385,6 +385,34 @@ export interface RunCredentialRequirement {
   vendor?: string;
 }
 
+/** Where one provider of a run took its credential from, as recorded at run start. */
+export interface RunCredentialSource {
+  provider: string;
+  vendor?: string;
+  source: CredentialSource;
+}
+
+/**
+ * The credential source of each provider and vendor the run needs: `archon` when
+ * preflight connected the vendor from the run user's vault, `native` otherwise.
+ * `connectedVendors` owns that fact; this only reads it.
+ */
+export function runCredentialSources(
+  prepared: Pick<PreparedRunAiConfiguration, 'requirements' | 'connectedVendors'>
+): RunCredentialSource[] {
+  const sources = new Map<string, RunCredentialSource>();
+  for (const { provider, vendor } of prepared.requirements) {
+    const source: CredentialSource =
+      vendor !== undefined && prepared.connectedVendors.has(vendor) ? 'archon' : 'native';
+    sources.set(JSON.stringify([provider, vendor]), {
+      provider,
+      ...(vendor !== undefined ? { vendor } : {}),
+      source,
+    });
+  }
+  return [...sources.values()];
+}
+
 export function collectRunCredentialRequirements(
   providers: ProviderRegistry,
   workflow: ResolvedWorkflow,

@@ -44,8 +44,9 @@ export const installHelp: HelpGroup = {
     {
       command: 'ai',
       subcommand: 'login',
-      spec: 'ai login <provider>',
-      description: 'Connect a Claude, ChatGPT/Codex, or Copilot subscription',
+      spec: 'ai login <p> [--token]',
+      description:
+        'Connect a Claude, ChatGPT/Codex, or Copilot subscription (--token: a Claude setup token from prompt/stdin)',
     },
     {
       command: 'ai',

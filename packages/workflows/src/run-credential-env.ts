@@ -11,6 +11,7 @@ import {
   assertRunCredentials,
   credentialRefusal,
   effectiveDbCredentialValues,
+  runCredentialSources,
   StoredCredentialDeliveryError,
   type InconclusiveCredentialCheck,
   type RunCredentialRequirement,
@@ -309,6 +310,9 @@ export async function resolveUserProviderEnvForWorkflow(
  *
  * A credential check that could not decide does not stop the run; it is recorded as a
  * `credential_check_inconclusive` event carrying the check's evidence.
+ *
+ * Each invocation records which credential source every provider uses as a
+ * `run_credential_sources` event, once delivery succeeds.
  */
 export async function layerRunCredentials(
   deps: WorkflowDeps,
@@ -339,6 +343,17 @@ export async function layerRunCredentials(
     );
     // Recorded only once delivery succeeds: the event tells the operator the run started.
     for (const check of inconclusive) await recordInconclusiveCheck(deps, run.runId, check);
+    // Unlike the inconclusive check, this write is not best-effort: a failure propagates
+    // through the run's failure boundary, so no node runs without a record of which
+    // account it uses. The account itself is the run row's user_id.
+    const credentials = runCredentialSources(prepared);
+    if (credentials.length > 0) {
+      await deps.store.persistWorkflowEvent({
+        workflow_run_id: run.runId,
+        event_type: 'run_credential_sources',
+        data: { credentials },
+      });
+    }
     return delivered;
   });
   config.envVars = { ...config.envVars, ...userProviderEnv };

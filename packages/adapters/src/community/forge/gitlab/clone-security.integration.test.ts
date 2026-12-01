@@ -28,6 +28,7 @@ mock.module('@archon/paths', () => ({
 }));
 
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mock(async () => undefined),
   classifyAndFormatError: (error: Error) => error.message,
   toError: (error: unknown) => (error instanceof Error ? error : new Error(String(error))),

@@ -352,6 +352,27 @@ describe('toRunEvent — inconclusive credential check (#5185)', () => {
   });
 });
 
+describe('toRunEvent — run_credential_sources', () => {
+  test('names each provider with its credential source', () => {
+    const e = toRunEvent(
+      raw({
+        event_type: 'run_credential_sources',
+        data: {
+          credentials: [
+            { provider: 'claude', vendor: 'anthropic', source: 'archon' },
+            { provider: 'codex', source: 'native' },
+          ],
+        },
+      })
+    );
+    expect(e.kind).toBe('text');
+    if (e.kind !== 'text') throw new Error('unreachable');
+    expect(e.content).toBe(
+      "Credentials: claude (anthropic) from your Archon vault; codex from this host's login"
+    );
+  });
+});
+
 describe('toRunEvent — error & workflow lifecycle', () => {
   test('error prefers the `error` key over `message`', () => {
     const e = toRunEvent(

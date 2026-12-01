@@ -48,6 +48,7 @@ const mockListMessages = mock<typeof import('@archon/core/db/messages')['listMes
 const mockHandleMessage = mock(async () => {});
 
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mockHandleMessage,
   getDatabaseType: () => 'sqlite',
   loadConfig: mock(async () => ({})),

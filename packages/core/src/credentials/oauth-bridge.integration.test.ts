@@ -7,7 +7,10 @@ const paths = await import('@archon/paths');
 const logger = createMockLogger();
 mock.module('@archon/paths', () => ({ ...paths, createLogger: () => logger }));
 const persist = mock(async () => ({ provider: 'github-copilot', kind: 'oauth' as const }));
-mock.module('./connect-service', () => ({ persistProviderOAuth: persist }));
+mock.module('./connect-service', () => ({
+  persistProviderOAuth: persist,
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
+}));
 const { startOAuth, pollOAuth, cancelOAuth, resetOAuthSessionsForTest } = await import(
   './oauth-bridge'
 );

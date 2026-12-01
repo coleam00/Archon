@@ -443,7 +443,7 @@ Commands:
   doctor                     Verify installed provider diagnostics, DB, and adapters
   auth github                Connect your GitHub identity via device flow (multi-user installs)
   ai key set <provider>      Connect an AI provider API key (multi-user installs; key read from prompt/stdin)
-  ai login <provider>        Connect a Claude, ChatGPT/Codex, or Copilot subscription
+  ai login <p> [--token]     Connect a Claude, ChatGPT/Codex, or Copilot subscription (--token: a Claude setup token from prompt/stdin)
   ai list                    List your connected AI provider keys
   ai logout <provider>       Disconnect an AI provider key
   ai tier set <t> <p> <m>    Set a model tier (small/medium/large) → provider/model [--effort <e>] [--scope user|install]

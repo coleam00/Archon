@@ -63,6 +63,7 @@ const mockCreateCodebase = mock(async () => ({
 const mockGetLinkedIssueNumbers = mock(async () => []);
 
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mockHandleMessage,
   classifyAndFormatError: () => 'Error occurred',
   ConversationNotFoundError: class extends Error {},

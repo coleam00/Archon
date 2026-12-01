@@ -25,6 +25,33 @@ export interface SubscriptionOAuthCredentials extends OAuthCredentials {
   refresh: string;
   expires: number;
 }
+/**
+ * A Claude Code setup token (`claude setup-token`) stored as an Anthropic subscription.
+ * Archon cannot refresh it and does not know when it expires: it carries no refresh grant
+ * and no expiry, so the vendor rejects it at the model request once it lapses or is revoked.
+ * The `longLived` marker, set only by {@link longLivedAccessToken}, is what tells it apart
+ * from a refreshable login; nothing reads the token's text to decide.
+ */
+export interface LongLivedAccessToken extends OAuthCredentials {
+  type: 'oauth';
+  access: string;
+  longLived: true;
+}
+
+export function longLivedAccessToken(access: string): LongLivedAccessToken {
+  return { type: 'oauth', access, longLived: true };
+}
+
+export function isLongLivedAccessToken(
+  credentials: OAuthCredentials
+): credentials is LongLivedAccessToken {
+  return (
+    credentials.longLived === true &&
+    typeof credentials.access === 'string' &&
+    credentials.access !== ''
+  );
+}
+
 export interface OAuthProviderInterface {
   readonly usesCallbackServer?: boolean;
   login(callbacks: OAuthLoginCallbacks): Promise<SubscriptionOAuthCredentials>;
@@ -124,6 +151,9 @@ export async function mintOAuthApiKey(
   credentials: OAuthCredentials,
   signal?: AbortSignal
 ): Promise<{ newCredentials: OAuthCredentials; apiKey: string } | null> {
+  if (isLongLivedAccessToken(credentials)) {
+    return { newCredentials: credentials, apiKey: credentials.access };
+  }
   if (typeof credentials.expires !== 'number' || !Number.isFinite(credentials.expires)) {
     throw new SubscriptionOAuthError('Stored subscription credential has no valid expiry.');
   }

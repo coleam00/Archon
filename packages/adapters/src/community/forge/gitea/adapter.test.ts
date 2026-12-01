@@ -113,6 +113,7 @@ mock.module('@archon/git', () => ({
 const mockHandleMessage = mock(async () => undefined);
 const mockOnConversationClosed = mock(async () => undefined);
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mockHandleMessage,
   classifyAndFormatError: mock((err: Error) => err.message),
   toError: mock((e: unknown) => (e instanceof Error ? e : new Error(String(e)))),

@@ -45,6 +45,10 @@ const mockList = mock(
     [] as { provider: string; kind: 'api_key' | 'oauth'; label: string | null }[]
 );
 const mockDelete = mock(async (_userId: string, _provider: string) => {});
+const mockPersistSetupToken = mock(async (_userId: string, _token: string) => ({
+  provider: 'anthropic',
+  kind: 'oauth' as const,
+}));
 
 const SUBSCRIPTION = new Set<string>(['anthropic', 'openai', 'github-copilot']);
 const mockStartOAuth = mock(
@@ -92,6 +96,7 @@ const mockSetUserDefault = mock(
 mock.module('@archon/core', () => ({
   isPerUserProviderKeysEnabled: () => enabled,
   persistProviderApiKey: mockPersist,
+  persistAnthropicSetupToken: mockPersistSetupToken,
   listUserProviderKeys: mockList,
   deleteUserProviderKey: mockDelete,
   listConnectableVendors: () => [...KNOWN].sort(),
@@ -323,6 +328,45 @@ describe('aiLoginCommand', () => {
     mockPollOAuth.mockReturnValueOnce({ status: 'error', detail: 'denied' });
     expect(await aiLoginCommand('copilot')).toBe(1);
     expect(out()).toContain('denied');
+  });
+});
+
+describe('aiLoginCommand --token (setup token from stdin, never argv)', () => {
+  let savedTTY: boolean | undefined;
+  let stdinSpy: ReturnType<typeof spyOn> | undefined;
+
+  beforeEach(() => {
+    mockPersistSetupToken.mockClear();
+    mockStartOAuth.mockClear();
+    const s = process.stdin as unknown as { isTTY?: boolean };
+    savedTTY = s.isTTY;
+    s.isTTY = false;
+  });
+  afterEach(() => {
+    (process.stdin as unknown as { isTTY?: boolean }).isTTY = savedTTY;
+    stdinSpy?.mockRestore();
+  });
+
+  it('stores a piped token for the CLI user under anthropic, with no browser login', async () => {
+    stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('  setup-token-1\n');
+    expect(await aiLoginCommand('claude', { token: true })).toBe(0);
+    expect(mockPersistSetupToken).toHaveBeenCalledWith('u1', 'setup-token-1');
+    expect(mockStartOAuth).not.toHaveBeenCalled();
+  });
+
+  it('a provider other than anthropic → 1 before reading stdin', async () => {
+    stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('setup-token-1');
+    expect(await aiLoginCommand('openai', { token: true })).toBe(1);
+    expect(out()).toContain('only `anthropic` accepts one');
+    expect(stdinSpy).not.toHaveBeenCalled();
+    expect(mockPersistSetupToken).not.toHaveBeenCalled();
+  });
+
+  it('empty piped stdin → 1, no store write', async () => {
+    stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('  ');
+    expect(await aiLoginCommand('anthropic', { token: true })).toBe(1);
+    expect(out()).toContain('No setup token provided on stdin');
+    expect(mockPersistSetupToken).not.toHaveBeenCalled();
   });
 });
 

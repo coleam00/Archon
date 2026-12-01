@@ -69,6 +69,7 @@ export const mockPersistWorkflowEvent = mock(() => Promise.resolve());
 
 // Mock the @archon/core modules
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   registerRepository: mock(() =>
     Promise.resolve({
       codebaseId: 'cb-auto',

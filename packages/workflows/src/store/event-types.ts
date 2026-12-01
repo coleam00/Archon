@@ -161,6 +161,13 @@ export const WORKFLOW_EVENT_TYPES = [
   // anyway. `data` carries `provider`, optional `vendor`, `source` and the check's
   // `evidence`. Absence means every check decided OR the run predates this event type.
   'credential_check_inconclusive',
+  // #6520 — where each provider of the run takes its credential from. `data.credentials`
+  // is a list of `{ provider, vendor?, source }` with `source` `archon` (the run user's
+  // vault) or `native` (the provider's own login on this host), written once per
+  // invocation (start and each resume) after delivery succeeds. The account is the run
+  // row's `user_id`, not copied here. Absence means the run has no AI node OR predates
+  // this event type.
+  'run_credential_sources',
   'workflow_cleanup_warning',
   // #2781 — the run's workflow declares `deprecated:`. Written by the executor at
   // run start for every deprecated workflow, whatever surface started it (the

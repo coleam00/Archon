@@ -65,6 +65,8 @@ export const cliArgOptions: CliArgOptions = {
   after: { type: 'string' },
   port: { type: 'string' },
   'download-only': { type: 'boolean' },
+  // `ai login anthropic --token`: store a Claude Code setup token read from stdin.
+  token: { type: 'boolean' },
   scope: { type: 'string' },
   node: { type: 'string' },
   yes: { type: 'boolean' },

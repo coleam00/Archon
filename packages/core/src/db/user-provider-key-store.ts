@@ -15,7 +15,11 @@
  */
 import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
-import { mintOAuthApiKey, SubscriptionTokenError } from '../credentials/subscription-oauth';
+import {
+  isLongLivedAccessToken,
+  mintOAuthApiKey,
+  SubscriptionTokenError,
+} from '../credentials/subscription-oauth';
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
 import type { UserProviderKeyRow } from '../schemas/user-provider-key-row';
 import type { StoredCredentialKind } from '@archon/provider-contract';
@@ -324,7 +328,8 @@ function readOAuthCredentials(
   // non-numeric value from a legacy/corrupt row would make that comparison
   // silently false and serve a stale token as success, so enforce the shape
   // here where the raw blob enters and treat a mismatch like decrypt failure.
-  if (!creds || !Number.isFinite(creds.expires)) {
+  // A setup token has no expiry by construction and is never refreshed.
+  if (!creds || (!isLongLivedAccessToken(creds) && !Number.isFinite(creds.expires))) {
     getLog().error(
       { userId, provider, expiresType: typeof creds?.expires },
       'user_provider_key.oauth_malformed_expires'

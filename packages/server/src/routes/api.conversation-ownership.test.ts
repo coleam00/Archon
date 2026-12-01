@@ -172,6 +172,7 @@ mock.module('@archon/core/operations/workflow-start-admission', () => ({
   workflowStartRefusal: mock(async () => undefined),
 }));
 mock.module('@archon/core', () => ({
+  persistAnthropicSetupToken: mock(async () => ({ provider: 'anthropic', kind: 'oauth' })),
   handleMessage: mockHandleMessage,
   getDatabaseType: () => 'postgresql',
   getSchemaVersion: mock(async () => null),

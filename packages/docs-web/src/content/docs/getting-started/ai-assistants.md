@@ -364,8 +364,22 @@ From the CLI ([`archon ai`](/reference/cli/#ai)):
 ```bash
 echo "$MY_KEY" | archon ai key set openrouter   # API key for any vendor
 archon ai login anthropic                        # subscription: anthropic, openai or github-copilot
+archon ai login anthropic --token < token-file   # a Claude Code setup token, no browser login
 archon ai list
 ```
+
+### Several Claude accounts on one machine
+
+With `store: database`, a run uses the credentials of its Archon user. To keep work on separate Claude subscriptions (personal, company, a client's), make one Archon user per account and store that account's setup token (`claude setup-token`) for it:
+
+```bash
+ARCHON_USER_ID=client archon ai login anthropic --token < client-token
+ARCHON_USER_ID=client archon trigger whoami      # the user id to run a project's binding as
+```
+
+Point a project's binding at that user with [`archon pack bindings --run-as`](/reference/cli/#pack-bindings), or start a single run as the user with `ARCHON_USER_ID=client archon workflow run …`. Archon never picks an account by itself. The user's stored credential replaces any Claude login on the host, including a `CLAUDE_CODE_OAUTH_TOKEN` in `~/.archon/.env`. A stored credential that cannot be read blocks the run before its first node; a user with no stored Claude credential uses the host login.
+
+Each run records a `run_credential_sources` event naming, per provider, whether it used the run user's Archon vault (`archon`) or the host login (`native`). The run's account is its `user_id` in `archon workflow get <run-id> --json`; the event is in `archon workflow get <run-id> --json --verbose --events` and in the run's feed in the console.
 
 ### When credentials are checked
 
