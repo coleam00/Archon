@@ -257,7 +257,7 @@ describe('WorktreeProvider against real git', () => {
     expect(fresh.metadata.provenance).toBe('created');
     if (fresh.metadata.provenance !== 'created') throw new Error('expected fresh creation');
     expect((await git(fresh.workingPath, 'rev-parse', 'HEAD')).trim()).toBe(
-      fresh.metadata.cutFromCommit
+      fresh.metadata.cutFromCommit ?? 'no cut-from commit'
     );
     const admin = (await git(fresh.workingPath, 'rev-parse', '--absolute-git-dir')).trim();
     expect(await readFile(join(admin, 'archon-creation-id'), 'utf8')).toBe(
@@ -282,6 +282,7 @@ describe('WorktreeProvider against real git', () => {
     await git(repoPath, 'push', '-q', 'origin', 'main');
     const attempt: IsolationRequest = {
       ...request,
+      workflowType: 'task',
       baseBranch: toBranchName('main'),
       taskBranch: { kind: 'new', branch: toBranchName('new-task') },
     };
@@ -344,6 +345,7 @@ describe('WorktreeProvider against real git', () => {
     const error = await provider
       .create({
         ...request,
+        workflowType: 'task',
         baseBranch: toBranchName('main'),
         taskBranch: { kind: 'new', branch: toBranchName(TASK_BRANCH) },
       })
