@@ -22,6 +22,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
 import { WorkflowSourceIntegrityError } from './integrity';
 import { loadWorkflowSource } from './load';
+import * as manifestModule from './manifest';
 import { digestEntries, foldDigest, writeManifest, type WorkflowSourceManifest } from './manifest';
 import { readManifest as readManifestBeforeStore } from './__fixtures__/manifest-before-store';
 import {
@@ -229,10 +230,71 @@ describe('publishCapture', () => {
     await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
   });
 
+  // The key a build before #6555 recorded for this capture. A recorded key names an entry on
+  // disk, so a change to how keys are computed must not move it.
+  const RECORDED_KEY = 'a1446783124350e82af57178aa50e4eac90edbb77426ef21a03ba1e660248ab0';
+  test.skipIf(posixOnly)('a capture keeps the key an earlier build recorded', async () => {
+    const at = await projectSource();
+    const flow = 'project/.archon/workflows/flow.yaml';
+    const dirs = ['project', 'project/.archon', 'project/.archon/workflows'];
+    const { staging, manifest } = await stage(at, 'run-a', {
+      modes: { [flow]: 0o644 },
+      dirModes: Object.fromEntries(dirs.map(dir => [dir, 0o755])),
+    });
+    await chmod(join(staging, 'manifest.json'), 0o644);
+    const runRoot = join(at.runsDir, 'run-a');
+    expect(await publishCapture({ staging, runRoot })).toBe(RECORDED_KEY);
+    await loadWorkflowSource(runRoot, manifest.digest, CONFIG, RECORDED_KEY);
+  });
+
   test('an older Archon reads a published capture through the run link', async () => {
     const at = await projectSource();
     const { runRoot, manifest } = await publish(at, 'run-a');
     expect((await readManifestBeforeStore(runRoot)).digest).toBe(manifest.digest);
+  });
+});
+
+describe('one manifest read keys and verifies a capture', () => {
+  /**
+   * Rewrite a key-bearing manifest field on disk right after the operation's first read of
+   * it. A key taken from a second read would then disagree with the manifest whose digest
+   * and settings the operation checked.
+   */
+  const rewriteAfterFirstRead = () => {
+    const read = manifestModule.readManifest;
+    return spyOn(manifestModule, 'readManifest').mockImplementationOnce(async root => {
+      const manifest = await read(root);
+      await writeManifest(root, {
+        ...manifest,
+        source_config: { ...CONFIG, env_var_names: ['TOKEN'] },
+      });
+      return manifest;
+    });
+  };
+
+  test('publication keys the manifest it read', async () => {
+    const at = await projectSource();
+    const first = await publish(at, 'run-a');
+    const rewrite = rewriteAfterFirstRead();
+    let second: Awaited<ReturnType<typeof publish>>;
+    try {
+      second = await publish(at, 'run-b');
+    } finally {
+      rewrite.mockRestore();
+    }
+    expect(second.key).toBe(first.key);
+    expect(await entries(at)).toHaveLength(1);
+  });
+
+  test('a keyed load keys the manifest it read', async () => {
+    const at = await projectSource();
+    const run = await publish(at, 'run-a');
+    const rewrite = rewriteAfterFirstRead();
+    try {
+      await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
+    } finally {
+      rewrite.mockRestore();
+    }
   });
 });
 
