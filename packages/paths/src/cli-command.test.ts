@@ -1,7 +1,16 @@
-import { describe, expect, it } from 'bun:test';
-import { existsSync } from 'fs';
+// @archon-test-windows
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { existsSync, readdirSync, statSync } from 'fs';
+import { mkdtemp, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
 import { join } from 'path';
-import { archonCliInvocation, publishArchonCliCommand } from './cli-command';
+import {
+  archonCliInvocation,
+  installArchonCliShim,
+  publishArchonCliCommand,
+  readArchonCliCommand,
+} from './cli-command';
+import { trackTempRoots } from './test-utils';
 
 describe('archon CLI host command', () => {
   it('re-enters the source checkout CLI entry through the running Bun', () => {
@@ -17,5 +26,105 @@ describe('archon CLI host command', () => {
     const env: NodeJS.ProcessEnv = {};
     publishArchonCliCommand(env);
     expect(JSON.parse(env.ARCHON_CLI_COMMAND ?? 'null')).toEqual(archonCliInvocation());
+  });
+
+  describe('a host publishing its own command', () => {
+    const track = trackTempRoots();
+
+    it.skipIf(process.platform === 'win32')(
+      "publishes a bare executable as the file it names on the host's PATH",
+      async () => {
+        const hostBin = track(await mkdtemp(join(tmpdir(), 'host-bin-')));
+        await writeFile(join(hostBin, 'archon'), '#!/bin/sh\n', { mode: 0o755 });
+        const env: NodeJS.ProcessEnv = { PATH: hostBin };
+        publishArchonCliCommand(env, ['archon', '--flag']);
+        expect(JSON.parse(env.ARCHON_CLI_COMMAND ?? 'null')).toEqual([
+          join(hostBin, 'archon'),
+          '--flag',
+        ]);
+        expect(() =>
+          publishArchonCliCommand({ PATH: join(hostBin, 'missing') }, ['archon'])
+        ).toThrow("Cannot publish ARCHON_CLI_COMMAND: 'archon' is not on PATH");
+      }
+    );
+  });
+});
+
+describe('ARCHON_CLI_COMMAND', () => {
+  it('reads a non-empty JSON string array and nothing else', () => {
+    expect(readArchonCliCommand({ ARCHON_CLI_COMMAND: '["bun","cli.ts"]' })).toEqual([
+      'bun',
+      'cli.ts',
+    ]);
+    for (const value of [undefined, '', 'not json', '[]', '[1]', '"archon"']) {
+      expect(readArchonCliCommand({ ARCHON_CLI_COMMAND: value })).toBeUndefined();
+    }
+  });
+});
+
+describe('archon CLI shim', () => {
+  const track = trackTempRoots();
+  let savedHome: string | undefined;
+  beforeEach(async () => {
+    savedHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = track(await mkdtemp(join(tmpdir(), 'archon-shim-')));
+  });
+  afterEach(() => {
+    if (savedHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = savedHome;
+  });
+
+  /** Run the shim through `sh`, as bash nodes and agent shells reach it (Git Bash on Windows). */
+  function runShim(shimDir: string, args: string[], env?: NodeJS.ProcessEnv): unknown {
+    const child = Bun.spawnSync([Bun.which('sh') ?? 'sh', join(shimDir, 'archon'), ...args], {
+      stdout: 'pipe',
+      env,
+      timeout: 10_000,
+    });
+    expect(child.exitCode).toBe(0);
+    return JSON.parse(child.stdout.toString());
+  }
+
+  async function argsFixture(): Promise<string> {
+    const fixture = join(process.env.ARCHON_HOME ?? '', "print args's.ts");
+    await writeFile(fixture, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+    return fixture;
+  }
+
+  it('execs the baked argv with the caller arguments verbatim', async () => {
+    const shimDir = installArchonCliShim([process.execPath, await argsFixture()]);
+    const args = ['a b', "it's", '$x', '"q"'];
+    expect(runShim(shimDir, args)).toEqual(args);
+    expect(readdirSync(shimDir)).toEqual(['archon']);
+  });
+
+  // The Windows branch rewrites the executable's separators for Git Bash; a fixed argument
+  // after it reaches the engine exactly as a script node's direct spawn passes it.
+  it('keeps a baked argument verbatim on Windows, backslashes included', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    let shimDir: string;
+    try {
+      shimDir = installArchonCliShim([process.execPath, await argsFixture(), 'literal\\argument']);
+    } finally {
+      if (platform) Object.defineProperty(process, 'platform', platform);
+    }
+    expect(runShim(shimDir, ['x'])).toEqual(['literal\\argument', 'x']);
+  });
+
+  it('refuses to bake a bare executable, which would find the shim itself', () => {
+    expect(() => installArchonCliShim(['archon'])).toThrow(
+      "ARCHON_CLI_COMMAND names 'archon', not an absolute path"
+    );
+  });
+
+  it('gives each engine argv its own directory and leaves an unchanged shim alone', () => {
+    const first = installArchonCliShim(['/opt/a/archon']);
+    const second = installArchonCliShim(['/opt/b/archon']);
+    expect(first).not.toBe(second);
+    const shim = join(first, 'archon');
+    const before = statSync(shim).mtimeMs;
+    expect(installArchonCliShim(['/opt/a/archon'])).toBe(first);
+    expect(statSync(shim).mtimeMs).toBe(before);
   });
 });
