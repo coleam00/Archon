@@ -351,6 +351,16 @@ describe('queryMetrics', () => {
     });
   });
 
+  test('equal scores on different records each count toward the median, as for the mean', async () => {
+    const rows = [60, 60, 120, 1380].map(value =>
+      completion([
+        { name: 'delivery.duration', kind: 'score', unit: 'minutes', value, subject: null },
+      ])
+    );
+    const report = await queryMetrics(store(rows), window);
+    expect(report.metrics[0]?.instruments[0]).toMatchObject({ value: 405, median: 90, n: 4 });
+  });
+
   test('an invalid stored record is refused, not thrown, and only on an unfiltered query', async () => {
     const rows = [completion([count(-1)]), completion([count(4)])];
     const report = await queryMetrics(store(rows), window);

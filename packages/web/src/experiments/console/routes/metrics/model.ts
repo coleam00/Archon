@@ -191,7 +191,7 @@ function scoreCard(view: ViewOf<'score'>, report: MetricsReport): ScoreCard {
     return { ...base, state: 'unavailable', reason: `expected a score in ${view.unit}` };
   }
   const main = headlineOf(metric);
-  if (main === undefined || main.n === 0) return { ...base, state: 'not_recorded' };
+  if (main === undefined) return { ...base, state: 'not_recorded' };
   const value = view.statistic === 'mean' ? main.value : main.median;
   if (value === undefined) return { ...base, state: 'unavailable', reason: 'median unavailable' };
   return {

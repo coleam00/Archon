@@ -512,6 +512,12 @@ declared without knowing any pack's metric names.
 }
 ```
 
+Score cards need an Archon release after 0.17.2. Archon 0.17.2 and earlier reject the whole
+`metric-views.json` when it holds a score card, so the pack's count cards and display names
+disappear from those operators' dashboards too. A published pack that declares a score card
+should set `"compatibility": { "archon": ">0.17.2" }` in its manifest; see
+[publishing plugins](/guides/publishing-plugins/).
+
 `names` gives the Details screen plain names for metric ids. `cards` holds one to six cards,
 each with one of the following shapes:
 

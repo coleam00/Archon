@@ -156,19 +156,12 @@ test('--subject reports only that subject', async () => {
   expect([instrument?.n, instrument?.latest.subject]).toEqual([1, 'pr-1']);
 });
 
-test('shows the score median beside the mean for an uneven window', async () => {
+test('a score median of zero still prints', async () => {
   const { invoke, stdout } = await fixture(
-    [60, 120, 1380].map(value => ({
-      kind: 'score',
-      unit: 'minutes',
-      value,
-      subject: String(value),
-    }))
+    [0, 0, 1].map((value, i) => ({ kind: 'score', unit: 'ratio', value, subject: `pr-${i}` }))
   );
   expect(await invoke({})).toBe(0);
-  const text = stdout.join('');
-  expect(text).toContain('mean 520  n 3');
-  expect(text).toContain('median 120');
+  expect(stdout.join('')).toContain('  median 0  latest');
 });
 
 test('--compare splits by run start, prints both cohorts and labels the comparison observational', async () => {
@@ -191,6 +184,7 @@ test('--compare splits by run start, prints both cohorts and labels the comparis
   expect(await invoke({ compare: '2026-01-01', json: true })).toBe(0);
   const [instrument] =
     metricsReportSchema.parse(JSON.parse(stdout.join(''))).metrics[0]?.instruments ?? [];
+  expect(instrument?.median).toBe(0.5);
   expect(instrument?.compare).toMatchObject({ before: { n: 0 }, after: { n: 2, value: 0.5 } });
 });
 

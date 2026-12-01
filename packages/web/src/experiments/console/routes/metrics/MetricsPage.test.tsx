@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { MetricsPage } from './MetricsPage';
 import {
+  buildCard,
   calibrationSentence,
   costPerCard,
   countCard,
@@ -245,11 +246,17 @@ describe('score cards', () => {
       kind: 'score',
       unit: 'rounds',
     });
-    expect(renderCard(view, [])).toContain('no records in this window');
-    expect(renderCard(view, [rounds])).toContain('0 rounds');
-    expect(renderCard({ ...view, unit: 'minutes' }, [rounds])).toContain(
-      'expected a score in minutes'
-    );
+    const card = (v: ScoreView, metrics: Metric[]) =>
+      buildCard(v, report({ metrics }), loaded(report()));
+    expect(card(view, []).state).toBe('not_recorded');
+    expect(card(view, [rounds])).toMatchObject({ state: 'value', statistic: 'median', n: 1 });
+    expect(card({ ...view, unit: 'minutes' }, [rounds]).state).toBe('unavailable');
+
+    expect(renderCard(view, [rounds])).toContain('0 rounds</div>');
+    // A numeric figure on an empty or mismatched card would read as a measurement.
+    const figure = /tabular-nums[^>]*>[^<]*\d/;
+    expect(renderCard(view, [])).not.toMatch(figure);
+    expect(renderCard({ ...view, unit: 'minutes' }, [rounds])).not.toMatch(figure);
   });
 });
 
@@ -453,11 +460,27 @@ describe('details', () => {
   });
 
   test('a metric a card reads with no records in the window is a row saying so', () => {
-    const html = details({ report: report({ metrics: [shipped] }) });
+    const [pack] = VIEWS.packs;
+    if (pack === undefined) throw new Error('fixture');
+    const costOf = {
+      shape: 'cost_per',
+      title: 'Cost per started item',
+      metric: 'demo.items_shipped',
+      cost_of: 'demo.items_started',
+    } as const;
+    const views = { ...VIEWS, packs: [{ ...pack, cards: [...pack.cards, costOf] }] };
+    const html = details({ report: report({ metrics: [shipped] }), views });
     const rows = [...html.matchAll(/data-metric="([^"]*)"/g)].map(match => match[1]);
-    expect(rows).toEqual(['demo.items_checked', 'demo.items_flagged', 'demo.items_shipped']);
-    const empty = html.slice(html.indexOf('data-metric="demo.items_checked"'));
-    expect(empty.slice(0, empty.indexOf('</tr>'))).toContain('no records in this window');
+    expect(rows).toEqual([
+      'demo.items_checked',
+      'demo.items_flagged',
+      'demo.items_shipped',
+      'demo.items_started',
+    ]);
+    for (const name of ['demo.items_checked', 'demo.items_started']) {
+      const empty = html.slice(html.indexOf(`data-metric="${name}"`));
+      expect(empty.slice(0, empty.indexOf('</tr>'))).toContain('no records in this window');
+    }
     // The calibration a ratio declares is explained in its box, never a row.
     expect(html).not.toContain('data-metric="demo.items_flagged_catch_rate"');
   });
