@@ -3,7 +3,8 @@ import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:te
 import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { recordNodeProcessTrees } from '../../../subprocess';
-import { join } from 'path';
+import { delimiter, join } from 'path';
+import { installArchonCliShim } from '@archon/paths/cli-command';
 import { tmpdir } from 'os';
 import * as git from '@archon/git';
 import {
@@ -626,10 +627,12 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(Object.keys(env).sort()).toEqual([
         'ARCHON_CLI_COMMAND',
         'ARCHON_NODE_EXECUTION',
+        'PATH',
         'WORKFLOW_ID',
       ]);
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+      expect(env.PATH?.split(delimiter)[0]).toBe(installArchonCliShim(['/opt/archon/bin/archon']));
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
       expect(execution).toHaveProperty('invocation');
       expect(execution).toHaveProperty('attempt');
@@ -662,6 +665,33 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'iterate' });
+    });
+
+    it("project env cannot shadow a host shell node's CLI command or its archon shim", async () => {
+      const execSpy = spyOnNodeExec().mockResolvedValue({ stdout: 'ok\n', stderr: '' });
+      try {
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(createMockStore()),
+            platform: createMockPlatform(),
+            cwd: testDir,
+            workflow: {
+              name: 'dag-identity',
+              nodes: [{ id: 'shell', kind: 'exec', runtime: 'sh', script: 'archon version' }],
+            },
+            workflowRun: makeWorkflowRun('identity-run'),
+            config: { ...minimalConfig, envVars: { ...shadowingEnv, PATH: '/project/bin' } },
+          })
+        );
+        const [call] = nodeExecCalls(execSpy.mock.calls);
+        const env = (call?.[2] as { env: NodeJS.ProcessEnv }).env;
+        expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+        expect(env.PATH).toBe(
+          installArchonCliShim(['/opt/archon/bin/archon']) + delimiter + '/project/bin'
+        );
+      } finally {
+        execSpy.mockRestore();
+      }
     });
 
     it('a container run owns ARCHON_CLI_COMMAND as empty, so project env cannot supply one', async () => {

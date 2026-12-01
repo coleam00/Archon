@@ -1,3 +1,7 @@
+import { delimiter } from 'node:path';
+import type { ExecutionContext } from '@archon/provider-contract';
+import { installArchonCliShim, readArchonCliCommand } from '@archon/paths/cli-command';
+import { envPathKey } from '@archon/paths/env-path';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
 import { currentNodeScratchDir, currentPackDir } from './workflow-variables';
@@ -87,19 +91,52 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
 /**
  * The run identity an AI node's provider subprocess carries, so an `archon state`
  * write from the agent's shell records this run and node (#4059). Spread after the
- * configured project env so none of these keys can be shadowed by it. `ARCHON_CLI_COMMAND`
- * is always owned here, empty when the host has none to give (a container does not have the
- * host executable), so a project-env value never stands in for it.
+ * configured project env so none of these keys can be shadowed by it. `cliEnv` is
+ * {@link hostCliEnvironment}'s bag: which engine `archon` reaches from the agent's shell.
  */
 export function buildAiNodeEnvironment(
   execution: NodeExecutionIdentity,
-  cliCommand: string | undefined
+  cliEnv: Record<string, string>
 ): Record<string, string> {
   return {
     WORKFLOW_ID: execution.runId,
     ARCHON_NODE_EXECUTION: nodeExecutionEnvValue(execution),
-    ARCHON_CLI_COMMAND: cliCommand ?? '',
+    ...cliEnv,
   };
+}
+
+/**
+ * The engine-owned keys through which a node's process reaches the engine that runs the
+ * run: `ARCHON_CLI_COMMAND`, and on the host a PATH whose first entry is an `archon` shim
+ * running that same argv, so `archon` typed in an agent or bash shell cannot resolve to
+ * another install later on PATH (#6525). Spread after the configured project env, so a
+ * project value shadows neither.
+ *
+ * A container gets an empty command and no PATH: the host executable is not assumed to
+ * exist there. A host with no usable command (an SDK host that published none) gets no
+ * shim either, since there is no engine argv to point it at. `baseEnv` is the env the node
+ * already layers over the process env; its PATH, under whatever key it is spelled (`Path`
+ * on Windows), follows the shim, and the same key is written back so the merge leaves one.
+ */
+export function hostCliEnvironment(
+  execContext: ExecutionContext,
+  baseEnv: Readonly<Record<string, string | undefined>>
+): Record<string, string> {
+  if (execContext.kind !== 'host') return { ARCHON_CLI_COMMAND: '' };
+  const raw = process.env.ARCHON_CLI_COMMAND ?? '';
+  const command = readArchonCliCommand();
+  if (command === undefined) return { ARCHON_CLI_COMMAND: raw };
+  const shimDir = installArchonCliShim(command);
+  const merged = { ...process.env, ...baseEnv };
+  const key = envPathKey(merged);
+  const base = merged[key];
+  // A nested run in the same process layers over an env that already carries the shim.
+  const path = !base
+    ? shimDir
+    : base.split(delimiter)[0] === shimDir
+      ? base
+      : shimDir + delimiter + base;
+  return { ARCHON_CLI_COMMAND: raw, [key]: path };
 }
 
 export const EXEC_NODE_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set(

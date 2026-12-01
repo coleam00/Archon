@@ -104,6 +104,10 @@ mock.module('@archon/paths/server-discovery', () => ({
 }));
 mock.module('@archon/paths/cli-command', () => ({
   publishArchonCliCommand: (): void => undefined,
+  readArchonCliCommand: (): undefined => undefined,
+  installArchonCliShim: (): string => {
+    throw new Error('the boot test installs no archon shim');
+  },
 }));
 const mockRegisterHostProviders = mock(async (): Promise<void> => undefined);
 mock.module('@archon/core/providers/register-host-providers', () => ({
