@@ -2,7 +2,12 @@
 import { providerFailureClassSchema } from '@archon/provider-contract';
 import { describe, it, expect } from 'bun:test';
 
-import { redactSubprocessError, runSubprocess, type RawSubprocessRejection } from './subprocess';
+import {
+  NODE_OUTPUT_MAX_BYTES,
+  redactSubprocessError,
+  runSubprocess,
+  type RawSubprocessRejection,
+} from './subprocess';
 import type { NodeOutput } from './schemas';
 import { nodeFailureKindSchema } from './schemas/node-execution';
 import {
@@ -200,7 +205,7 @@ describe('formatSubprocessFailure', () => {
   });
 
   it.each(['stdout', 'stderr'] as const)(
-    'preserves the cause of a real %s overflow with nonempty output',
+    'names the output limit, not a slice of the output, for a real %s overflow',
     async stream => {
       const error = await runSubprocess(
         { kind: 'host' },
@@ -208,7 +213,7 @@ describe('formatSubprocessFailure', () => {
         [
           '--no-env-file',
           '-e',
-          `// private-body-marker\nprocess.${stream}.write('x'.repeat(2 * 1024 * 1024));`,
+          `// private-body-marker\nprocess.${stream}.write(Buffer.alloc(${NODE_OUTPUT_MAX_BYTES + 1}, 'x'));`,
         ],
         { cwd: import.meta.dir, env: {}, timeout: 5000, retention: { standalone: true } }
       ).then(
@@ -217,14 +222,15 @@ describe('formatSubprocessFailure', () => {
       );
       expect(error?.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
       expect(error?.[stream]?.length).toBeGreaterThan(0);
-      const { userMessage, logFields } = formatSubprocessFailure(error ?? {}, 'Script');
-      expect(userMessage).toContain('[error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]');
+      const { userMessage, logFields } = formatSubprocessFailure(error ?? {}, "Script node 'big'");
+      expect(userMessage).toBe(
+        `Script node 'big' failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: output passed the ` +
+          `node output limit of ${NODE_OUTPUT_MAX_BYTES} bytes (64 MiB); ` +
+          `more than ${NODE_OUTPUT_MAX_BYTES} bytes were written`
+      );
       expect(logFields.errorCode).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
       expect(logFields.exitCode).toBeUndefined();
-      expect(userMessage).toContain('xxx');
-      expect(userMessage).not.toContain('private-body-marker');
-      expect(userMessage).not.toContain('Command failed:');
-      expect(userMessage.length).toBeLessThan(2100);
+      expect(logFields.outputLimit).toEqual({ limitBytes: NODE_OUTPUT_MAX_BYTES });
     }
   );
 

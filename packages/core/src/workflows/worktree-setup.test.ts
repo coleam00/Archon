@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
 import { resolveBashPath } from '@archon/git';
-import { runSubprocess } from '@archon/workflows/subprocess';
+import { NODE_OUTPUT_MAX_BYTES, runSubprocess } from '@archon/workflows/subprocess';
 import { WorktreePostCreateError, classifyIsolationError } from '@archon/isolation';
 import type { WorkflowEventInput } from '@archon/workflows/store';
 import type { WorktreeSetupInput } from '@archon/isolation';
@@ -273,7 +273,11 @@ test('a failed command and failed audit both remain visible without leaking cred
 
 test('output overflow has its own failure kind and retains bounded evidence', async () => {
   await expect(
-    createRunWorktreeSetupExecutor(deps, run, {})(input(["printf '%1100000s' x | tr ' ' x"]))
+    createRunWorktreeSetupExecutor(
+      deps,
+      run,
+      {}
+    )(input([`head -c ${NODE_OUTPUT_MAX_BYTES + 1} /dev/zero | tr '\\0' x`]))
   ).rejects.toThrow('output_limit');
   expect(rows[1].data?.failureKind).toBe('output_limit');
   expect(rows[1].data?.stdoutTail).toBe(`…[truncated to last 2000 chars]\n${'x'.repeat(2000)}`);
