@@ -170,9 +170,23 @@ export function getRunLogPathForRoot(root: string, workflowRunId: string): strin
  * Get a run's frozen workflow source directory from an already-resolved project root:
  * `<workflowSourceRoot>/runs/<id>`. The same `runs/<id>` shape as artifacts, keyed by
  * the same run id, so one run's source and output are siblings under one project.
+ *
+ * A run captured by a current build holds a directory link here into the project's shared
+ * store ({@link getWorkflowSourceStoreDirForRoot}); a run captured before the store existed
+ * holds its own copy. Readers go through this path either way. The link is also the run's
+ * reference to its store entry: removing it is what releases the entry.
  */
 export function getRunWorkflowSourceDirForRoot(root: string, workflowRunId: string): string {
   return join(getStoragePathsForRoot(root).workflowSourceRoot, 'runs', workflowRunId);
+}
+
+/**
+ * The project's shared store of frozen workflow sources: `<workflowSourceRoot>/store`. Each
+ * entry is one capture, named by its content key, and every run that captured the same
+ * bytes links to it from {@link getRunWorkflowSourceDirForRoot}.
+ */
+export function getWorkflowSourceStoreDirForRoot(root: string): string {
+  return join(getStoragePathsForRoot(root).workflowSourceRoot, 'store');
 }
 
 /**

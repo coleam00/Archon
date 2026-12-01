@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -24,32 +24,43 @@ import {
   writeManifest,
   type WorkflowSourceManifest,
 } from './workflow-source/manifest';
+import { publishCapture } from './workflow-source/store';
 
 const trackTempRoot = trackTempRoots();
 beforeEach(resetExecutorMocks);
 
-async function sourceRun(withFile = false) {
-  const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'executor-source-')));
+/**
+ * A running run with a recorded capture. `shared` publishes it the way a current build
+ * does, as a link into the project's source store; otherwise it is a run's own directory,
+ * the shape a build before the store wrote.
+ */
+async function sourceRun(withFile = false, shared = false) {
+  const temp = trackTempRoot(await mkdtemp(join(tmpdir(), 'executor-source-')));
+  const staging = shared ? join(temp, 'staged') : temp;
+  await mkdir(staging, { recursive: true });
   const content = 'original';
-  if (withFile) await writeFile(join(root, 'source.txt'), content);
+  if (withFile) await writeFile(join(staging, 'source.txt'), content);
   const manifest: WorkflowSourceManifest = {
     version: 1,
     engine_version: 'test',
-    origin: root,
+    origin: temp,
     captured_at: new Date().toISOString(),
-    digest: foldDigest(await digestEntries(root)),
+    digest: foldDigest(await digestEntries(staging)),
     file_count: withFile ? 1 : 0,
     byte_count: withFile ? Buffer.byteLength(content) : 0,
     scopes: [],
     source_config: DEFAULT_WORKFLOW_SOURCE_CONFIG,
   };
-  await writeManifest(root, manifest);
+  await writeManifest(staging, manifest);
+  const storeDir = join(temp, 'workflow-source', 'store');
+  const root = shared ? join(temp, 'workflow-source', 'runs', 'run') : temp;
+  if (shared) await publishCapture({ staging, runRoot: root, storeDir });
   const run = makeRun({
     metadata: {
       [WORKFLOW_SOURCE_METADATA_KEY]: {
         version: 1,
         root,
-        origin: root,
+        origin: temp,
         captured_at: manifest.captured_at,
         digest: manifest.digest,
         file_count: manifest.file_count,
@@ -66,7 +77,7 @@ async function sourceRun(withFile = false) {
       return { failed: true };
     }),
   });
-  return { root, run, store };
+  return { root, storeDir, run, store };
 }
 
 type Rejection = 'release' | 'follow-up read' | 'source_config pin';
@@ -241,4 +252,33 @@ describe('stopped source establishment', () => {
       });
     }
   );
+});
+
+describe('a resumed run reads the capture it recorded', () => {
+  it.each([true, false])('resumes from its capture, shared=%s', async shared => {
+    const { run, store } = await sourceRun(true, shared);
+    await startWorkflow({ store, options: resumeOf(run) });
+    // The mocked DAG returns without finalizing, which the executor records as its own
+    // failure; what matters here is that the source was established and the DAG ran.
+    expect(store.failWorkflowRun).not.toHaveBeenCalledWith(run.id, expect.anything(), {
+      exitReason: 'source_unavailable',
+    });
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when the shared store entry it links to was altered', async () => {
+    const { run, store, storeDir } = await sourceRun(true, true);
+    const [entry] = await readdir(storeDir);
+    await writeFile(join(storeDir, entry ?? '', 'source.txt'), 'altered');
+    expect(await startWorkflow({ store, options: resumeOf(run) })).toMatchObject({
+      success: false,
+      error: expect.stringContaining('missing or altered'),
+    });
+    expect(store.failWorkflowRun).toHaveBeenCalledWith(
+      run.id,
+      expect.stringContaining('missing or altered'),
+      { exitReason: 'source_unavailable' }
+    );
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
 });

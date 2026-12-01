@@ -41,7 +41,6 @@ import {
   WorkflowSourceUnavailableError,
   isSourceReadFailure,
   isSystemError,
-  recordSelectedWorkflow,
   resolveChildBaseDefinitions,
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,
@@ -369,9 +368,6 @@ async function resolveChildWorkflow(
     );
     childWorkflow = workflows.find(w => w.workflow === resolved);
     if (!childWorkflow) loadError = findWorkflowLoadError(errors, childWorkflowName);
-    if (childWorkflow) {
-      await recordSelectedWorkflow(childSource.anchor.root, childWorkflow.workflow.name);
-    }
   } catch (err) {
     if (isSourceReadFailure(err)) throw parentSourceUnreadable(childSource.anchor.root, err);
     return refuse(`Failed to resolve sub-run '${childWorkflowName}': ${(err as Error).message}`);

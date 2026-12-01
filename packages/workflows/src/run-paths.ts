@@ -1,5 +1,6 @@
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
+import { getWorkflowSourceStoreDirForRoot } from '@archon/paths/archon-paths';
 import { mkdir } from 'fs/promises';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
@@ -55,6 +56,8 @@ export interface ResolvedProjectPaths {
   artifactsDir: string;
   /** Where this run's frozen workflow source lives — beside `artifactsDir`, never inside it. */
   workflowSourceDir: string;
+  /** The project's shared store `workflowSourceDir` links into. */
+  workflowSourceStoreDir: string;
   logDir: string;
   artifactsRoot: string;
   /** `$STATE_DIR` — per-PROJECT cross-run state, shared by every workflow. */
@@ -189,6 +192,7 @@ function composeRunPaths(
   return {
     artifactsDir: archonPaths.getRunArtifactsDirForRoot(storage.root, workflowRunId),
     workflowSourceDir: archonPaths.getRunWorkflowSourceDirForRoot(storage.root, workflowRunId),
+    workflowSourceStoreDir: getWorkflowSourceStoreDirForRoot(storage.root),
     logDir: storage.logsDir,
     artifactsRoot: storage.artifactsRoot,
     stateDir: storage.stateRoot,
@@ -221,6 +225,7 @@ export function resolveScopeArtifactsDir(
 export interface PreparedRunPaths {
   artifactsDir: string;
   workflowSourceDir: string;
+  workflowSourceStoreDir: string;
   logDir: string;
   stateDir: string;
   outputRoot: string;
@@ -245,6 +250,7 @@ export async function prepareRunPaths(
   const {
     artifactsDir,
     workflowSourceDir,
+    workflowSourceStoreDir,
     logDir,
     artifactsRoot,
     stateDir,
@@ -304,7 +310,15 @@ export async function prepareRunPaths(
 
   return {
     stopped: false,
-    value: { artifactsDir, workflowSourceDir, logDir, stateDir, outputRoot, scopeArtifactsDir },
+    value: {
+      artifactsDir,
+      workflowSourceDir,
+      workflowSourceStoreDir,
+      logDir,
+      stateDir,
+      outputRoot,
+      scopeArtifactsDir,
+    },
   };
 }
 

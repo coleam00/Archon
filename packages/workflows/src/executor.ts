@@ -333,7 +333,7 @@ export async function executeWorkflow(
       platform,
       conversationId,
       workflowRun,
-      paths.workflowSourceDir,
+      paths,
       opts,
       dispatch.isContinuation,
       dispatch.execution

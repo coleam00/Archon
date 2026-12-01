@@ -346,7 +346,6 @@ describe('public CLI adopted workflow source', () => {
           state.record.digest,
           state.record.source_config
         );
-        expect(capture.manifest.workflow_name).toBe('adopt-source');
         expect(
           await loadCommandPrompt(
             {
@@ -396,7 +395,7 @@ describe('public CLI adopted workflow source', () => {
         state.record.digest,
         state.record.source_config
       );
-      expect(capture.manifest.workflow_name).toBe('adopt-source');
+      expect(capture.manifest.digest).toBe(state.record.digest);
     }, 120_000);
   }
 });

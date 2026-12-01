@@ -28,9 +28,8 @@ const MANIFEST_FILE = 'manifest.json';
  * tell "this resumed under a different Archon" apart from "this changed" — including for
  * the bundled scope a binary embeds rather than copies.
  *
- * `workflow_name` is stamped after selection (see {@link recordSelectedWorkflow}), because
- * the capture is taken BEFORE discovery. That ordering is what stops a run executing one
- * moment's YAML against another moment's scripts.
+ * A capture is never written after it is taken: runs that captured the same bytes share
+ * one stored copy (see {@link entryKey}), so a write into one would change them all.
  */
 const manifestFields = {
   engine_version: z.string(),
@@ -43,7 +42,10 @@ const manifestFields = {
     z.enum([PROJECT_SCOPE_DIR, GLOBAL_SCOPE_DIR, BUNDLED_SCOPE_DIR, INSTALLED_SCOPE_DIR])
   ),
   source_config: workflowSourceConfigSchema,
-  /** Absent until the caller has selected which workflow this run executes. */
+  /**
+   * Written only by older builds, which stamped the selected workflow onto the capture after
+   * discovery. Kept so their manifests still parse; the run row owns the workflow name.
+   */
   workflow_name: z.string().optional(),
   /**
    * Entrypoint names of installed packs that could not be read at capture. The packs are
@@ -76,6 +78,24 @@ export interface WorkflowSourceCapture {
   manifest: WorkflowSourceManifest;
   /** Pinned identity retained for every later filesystem-backed read. */
   anchor: WorkflowSourceAnchor;
+}
+
+/**
+ * The name of a capture's entry in the shared source store.
+ *
+ * Not the digest alone. The digest covers the captured files, but load also compares the
+ * manifest's `source_config` against the run's, and a child run reads its parent's
+ * `installed_plugins`; two captures of the same bytes under different settings must not
+ * share one manifest. So the key hashes the whole parsed manifest except the fields that
+ * describe one run rather than the capture: when it was taken, and the workflow an older
+ * build stamped on it. Fields are removed by name rather than picked, so a field added to
+ * the manifest later separates entries until someone decides it may be shared.
+ *
+ * The parsed manifest's keys follow the schema's order, so the text hashed is stable.
+ */
+export function entryKey(manifest: WorkflowSourceManifest): string {
+  const { captured_at: _capturedAt, workflow_name: _workflowName, ...shared } = manifest;
+  return createHash('sha256').update(JSON.stringify(shared)).digest('hex');
 }
 
 /** One captured file's contribution to the capture digest. */

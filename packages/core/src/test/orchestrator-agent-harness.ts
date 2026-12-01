@@ -337,7 +337,6 @@ mock.module('@archon/workflows/run-source', () => ({
   }),
   // Bun merges module mocks: stub each capture export to avoid real I/O.
   prepareWorkflowSource: mockPrepareWorkflowSource,
-  recordSelectedWorkflow: mock(() => Promise.resolve()),
   disposeWorkflowSource: mock(() => Promise.resolve()),
   resolveContinuationWorkflow: mockResolveContinuationWorkflow,
   withCapturedSource: mock((body: Parameters<typeof withObservableCapturedSource>[1]) =>
