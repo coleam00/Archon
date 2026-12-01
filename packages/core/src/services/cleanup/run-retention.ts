@@ -25,7 +25,8 @@ import {
 import type { RemovePath, RunFileKind, RunPath } from './run-files';
 
 /**
- * Why a pass left a run's files: a store guard, a run directory linked elsewhere, or a
+ * Why a pass left a run's files: a store guard, a path of it that is a link the pass does
+ * not follow (`containment`), or a
  * database other Archon homes may share (`runRetentionPass` decides that once per pass).
  */
 export type RetentionKeptReason = RunFilesKeptReason | 'outside_workspace' | 'shared_database';
@@ -82,8 +83,10 @@ type RetentionStore = Pick<
  * Where an eligible run's files are, when all of them can be removed. Whether the run is
  * this install's at all is decided once per pass, by the database kind (`runRetentionPass`).
  * A run whose project lookup or containment check fails goes in the report and is not
- * claimed, so the next pass tries it again. A run with a run directory linked outside the
- * workspace keeps all its files and stays resumable, rather than losing some of them.
+ * claimed, so the next pass tries it again. A run with a path that is not where its name
+ * says (a run directory linked elsewhere, or a link of the run's that is not the engine's
+ * own, such as a frozen-source link out of the workspace) keeps all its files, the link
+ * included, and stays resumable, rather than losing some of them.
  */
 async function removableRoot(
   run: DeletedWorkflowRun,

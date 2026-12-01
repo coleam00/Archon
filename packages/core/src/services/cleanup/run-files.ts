@@ -16,7 +16,7 @@
 import type { Dirent } from 'node:fs';
 import { constants } from 'node:fs';
 import { access, lstat, readdir, readlink, realpath, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   RUN_ID_PATTERN,
   getArchonWorkspacesPath,
@@ -92,26 +92,54 @@ function describe(error: unknown): string {
 }
 
 /**
- * Where a run directory (`logs/`, `artifacts/runs/`, `workflow-source/runs/`) really is.
- * It is `contained` only when it sits on disk where its name says, under the real
- * workspaces root: an operator may link a storage directory elsewhere, and a link between
- * the workspaces root and the directory would take removal outside the workspace.
- * `resolveRunStorageRoot` checks names only, so this is the check that reads the disk.
+ * Where a path in the workspaces root really is: the one answer discovery, the orphan scan,
+ * removal, retention and the home report all read.
+ *
+ * It is `contained` when it sits on disk where its name says, under the real workspaces
+ * root. A link at any level puts it elsewhere (`linksTo`): an operator may move a project,
+ * an owner directory or a storage directory away and link it back, and following that link
+ * would take a scan or a removal out of the workspace. The one link that is contained is
+ * the engine's own: a run's frozen-source link in a project's `workflow-source/runs/` that
+ * leads into that project's source store. `resolveRunStorageRoot` checks names only, so
+ * this is the check that reads the disk.
  */
 export async function containment(
-  dir: string
+  path: string
 ): Promise<'contained' | 'missing' | { linksTo: string }> {
   const workspaces = getArchonWorkspacesPath();
-  const rel = relative(workspaces, dir);
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return { linksTo: dir };
-  let real: string;
+  const rel = relative(workspaces, path);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return { linksTo: path };
+  let realWorkspaces: string;
   try {
-    real = await realpath(dir);
+    realWorkspaces = await realpath(workspaces);
   } catch (error) {
     if (isNotFound(error)) return 'missing';
     throw error;
   }
-  return real === join(await realpath(workspaces), rel) ? 'contained' : { linksTo: real };
+  const expected = join(realWorkspaces, rel);
+  // Every directory above it must be where its name says, up to the workspaces root.
+  const parent = dirname(rel) === '.' ? 'contained' : await containment(dirname(path));
+  if (parent !== 'contained') {
+    if (parent === 'missing') return 'missing';
+    return { linksTo: join(parent.linksTo, basename(path)) };
+  }
+  let info;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    if (isNotFound(error)) return 'missing';
+    throw error;
+  }
+  if (!info.isSymbolicLink()) return 'contained';
+  const target = await linkTarget(path);
+  if (target === expected) return 'contained';
+  const project = join(workspaces, ...rel.split(sep).slice(0, 2));
+  const store = join(
+    realWorkspaces,
+    relative(workspaces, getWorkflowSourceStoreDirForRoot(project))
+  );
+  const engineLink = dirname(path) === sourceRunsDir(project) && isPathInside(store, target);
+  return engineLink ? 'contained' : { linksTo: target };
 }
 
 function emptyReport(): RunFilesReport {
@@ -124,15 +152,15 @@ function emptyReport(): RunFilesReport {
 }
 
 /**
- * The run's paths whose directory links outside the workspace: removal refuses each of
- * them, so a caller that must remove all three or none checks first.
+ * The run's paths that are not where their names say (`containment`): removal refuses each
+ * of them, so a caller that must remove all three or none checks first.
  */
 export async function runPathsOutsideWorkspace(
   paths: readonly string[]
 ): Promise<{ path: string; linksTo: string }[]> {
   const outside: { path: string; linksTo: string }[] = [];
   for (const path of paths) {
-    const where = await containment(dirname(path));
+    const where = await containment(path);
     if (typeof where === 'object') outside.push({ path, linksTo: where.linksTo });
   }
   return outside;
@@ -146,12 +174,12 @@ async function removePaths(
 ): Promise<void> {
   for (const path of paths) {
     try {
-      const where = await containment(dirname(path));
+      const where = await containment(path);
       if (where === 'missing') continue;
       if (where !== 'contained') {
         report.failed.push({
           path,
-          error: `not removed: its directory is ${where.linksTo}, outside the project workspace`,
+          error: `not removed: it is ${where.linksTo}, outside the project workspace`,
         });
         continue;
       }
@@ -273,8 +301,9 @@ export type DeferredRunFile = Omit<OrphanRunFile, 'kind'>;
 export interface OrphanRunFiles {
   orphans: OrphanRunFile[];
   /**
-   * Paths that link elsewhere, never followed or removed: project roots and run
-   * directories left unscanned, and run-id entries with no row that are links themselves.
+   * Paths that are not where their names say (`containment`), never followed or removed:
+   * owner directories, project roots and run directories left unscanned, and run-id
+   * entries that are links other than the engine's own.
    */
   linked: { path: string; linksTo: string }[];
   /**
@@ -291,15 +320,6 @@ export interface OrphanRunFiles {
  * written. The same margin the engine gives an unadopted source capture.
  */
 export const ORPHAN_MIN_AGE_MS = STAGED_SOURCE_TTL_MS;
-
-async function directories(path: string): Promise<Dirent[]> {
-  try {
-    return (await readdir(path, { withFileTypes: true })).filter(entry => entry.isDirectory());
-  } catch (error) {
-    if (isNotFound(error)) return [];
-    throw error;
-  }
-}
 
 async function children(path: string): Promise<Dirent[]> {
   try {
@@ -361,8 +381,9 @@ export async function findOrphanRunFiles(
 type RunIdOf = (name: string) => string | null;
 
 /**
- * Every project root, two levels under the workspaces root, and the project roots there
- * that are links: they are not followed, so their files are not Archon's to scan.
+ * Every project root, two levels under the workspaces root, and the owner directories and
+ * project roots there that are not where their names say (`containment`): they are not
+ * followed, so their files are not Archon's to scan.
  */
 export async function workspaceProjects(): Promise<{
   roots: string[];
@@ -370,12 +391,19 @@ export async function workspaceProjects(): Promise<{
 }> {
   const workspaces = getArchonWorkspacesPath();
   const found = { roots: [] as string[], linked: [] as { path: string; linksTo: string }[] };
-  for (const owner of await directories(workspaces)) {
-    for (const project of await children(join(workspaces, owner.name))) {
-      const path = join(workspaces, owner.name, project.name);
-      if (project.isDirectory()) found.roots.push(path);
-      else if (project.isSymbolicLink())
-        found.linked.push({ path, linksTo: await linkTarget(path) });
+  /** The entry's directory when it is one in place; a link is recorded in `linked`. */
+  const place = async (path: string, entry: Dirent): Promise<boolean> => {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) return false;
+    const where = await containment(path);
+    if (typeof where === 'object') found.linked.push({ path, linksTo: where.linksTo });
+    return where === 'contained';
+  };
+  for (const owner of await children(workspaces)) {
+    const ownerPath = join(workspaces, owner.name);
+    if (!(await place(ownerPath, owner))) continue;
+    for (const project of await children(ownerPath)) {
+      const path = join(ownerPath, project.name);
+      if (await place(path, project)) found.roots.push(path);
     }
   }
   return found;
@@ -396,21 +424,17 @@ interface RunDirectory {
   parent: string;
   kind: RunFileKind;
   idOf: RunIdOf;
-  links: boolean;
 }
 
-/**
- * A project's three run directories. Only `workflow-source/runs` holds links of the
- * engine's own: a run's link into the source store.
- */
+/** A project's three run directories. */
 function runDirectories(project: string): RunDirectory[] {
   const storage = getStoragePathsForRoot(project);
   const named: RunIdOf = name => name;
   const log: RunIdOf = name => (name.endsWith('.jsonl') ? name.slice(0, -6) : null);
   return [
-    { parent: join(storage.artifactsRoot, 'runs'), kind: 'artifacts', idOf: named, links: false },
-    { parent: sourceRunsDir(project), kind: 'source', idOf: named, links: true },
-    { parent: storage.logsDir, kind: 'logs', idOf: log, links: false },
+    { parent: join(storage.artifactsRoot, 'runs'), kind: 'artifacts', idOf: named },
+    { parent: sourceRunsDir(project), kind: 'source', idOf: named },
+    { parent: storage.logsDir, kind: 'logs', idOf: log },
   ];
 }
 
@@ -421,7 +445,7 @@ function sourceRunsDir(project: string): string {
 /** Add one run directory's entries with no row to `result`, as orphans or deferred. */
 async function scanRunDirectory(
   project: string,
-  { parent, kind, idOf, links }: RunDirectory,
+  { parent, kind, idOf }: RunDirectory,
   hasRow: (id: string) => Promise<boolean>,
   now: number,
   result: OrphanRunFiles
@@ -430,14 +454,12 @@ async function scanRunDirectory(
     const id = idOf(entry.name);
     if (id === null || !RUN_ID_PATTERN.test(id)) continue;
     const path = join(parent, entry.name);
-    // A link is shown and never removed when it is not the engine's: one out of the
-    // workspaces root, whatever run it is named for, or one with no row in a directory
-    // where the engine writes no links (only the source runs directory holds its links).
+    // A link that is not the engine's own is shown and never removed, whatever run it is
+    // named for: retention refuses it too (`runPathsOutsideWorkspace`).
     if (entry.isSymbolicLink()) {
-      const linksTo = await linkTarget(path);
-      const workspaces = await realpath(getArchonWorkspacesPath());
-      if (!isPathInside(workspaces, linksTo) || (!links && !(await hasRow(id)))) {
-        result.linked.push({ path, linksTo });
+      const where = await containment(path);
+      if (typeof where === 'object') {
+        result.linked.push({ path, linksTo: where.linksTo });
         continue;
       }
     }

@@ -82,11 +82,14 @@ archon home status --json
 
 It opens the store for inspection only: SQLite read-only, PostgreSQL in read-only
 transactions, and the file store from its committed logs without taking its lock. It
-creates, migrates, recovers and removes nothing, and it does not wait on a live run's
+creates, migrates, recovers and removes no data, and it does not wait on a live run's
 writes. A home with no store yet, or a database another Archon version last opened, is
 refused with a message saying so, and the command exits 1 without changing it. A stopped
 SQLite database whose write-ahead log was checkpointed away is read as it is, without
-creating one. It also writes nothing of the CLI's own: unlike other commands, it sends no
+creating one. Reading a SQLite database that has a write-ahead log uses its
+shared-memory index, `archon.db-shm`, as any SQLite reader does: the command may update
+that index, or create it beside a log that has none. The index holds no data; the
+command changes no data. It also writes nothing of the CLI's own: unlike other commands, it sends no
 [usage telemetry](/reference/configuration/#telemetry), so it writes no telemetry marker,
 and a compiled binary does not refresh its install manifest.
 
@@ -145,12 +148,13 @@ Each row's `total` is split into four parts that add up to it:
   reason printed below the table), worktrees, and directory entries.
 
 Sizes are bytes on disk as `lstat` reports them: a symlink counts as the link itself,
-never what it names. A path that links elsewhere is printed as not measured, with where
-it points, and nothing behind it is counted: a project root that is a link (even one
-whose runs have recorded events), a project's category directory that is one, a run-id
-log or artifact with no recorded run that is one, and a run-id link that leads out of
-the workspaces root. The report never follows such a path, and `--orphans` never lists
-it to remove. `Other files in the home` is the home's size less its projects, its legacy
+never what it names. A path that is not where its name says is printed as not measured,
+with where it points, and nothing behind it is counted: an owner directory or project
+root that is a link (even one whose runs have recorded events), a project's category
+directory that is one, and any run-id link other than a run's frozen-source link into
+its project's source store, whether or not the run has a row. Such a link is never
+eligible: the retention pass keeps that run's files, link included. The report never
+follows such a path, and `--orphans` never lists it to remove. `Other files in the home` is the home's size less its projects, its legacy
 worktrees and, for SQLite or the file store, its store: configuration, caches, plugins
 and the like. A PostgreSQL database is not in the home, so its size is not part of the
 home's. The home's sizes come from one walk of it, but the retention dry run and the
@@ -2496,7 +2500,9 @@ stay deleted, and once the cause is fixed a later `--orphans --yes` removes thos
 A removal that failed part way has just changed its path, and `--orphans` waits until a
 path is 6 hours past its last change, so the message gives the time after which the retry
 lists them.
-A path whose directory links outside `$ARCHON_HOME/workspaces` is reported and never removed.
+A path that is not where its name says under `$ARCHON_HOME/workspaces` (its directory, or the
+path itself, is a link other than a run's frozen-source link into its project's source
+store) is reported and never removed.
 
 ```bash
 archon workflow cleanup              # Default: 7 days
@@ -2517,7 +2523,7 @@ removal failed part way. The runs keep their rows and
 events, and a later `--retention` does not list them again. Each run past the window that
 keeps its files is printed with why: it has not ended, it left asks or waits open on its
 item, a sub-run of it has not ended, a run that continues from it has not ended, or one
-of its run directories links outside the project workspace, or this install uses a
+of its files or run directories is a link Archon does not follow, or this install uses a
 PostgreSQL database other Archon homes may share (then every run is kept). A run whose
 files it could not find is printed because no storage location can be built for it. A path
 it could not check
@@ -2535,10 +2541,11 @@ row in the selected store, and shared workflow source entries that no remaining 
 to, with each size and the total. It leaves a run path that changed in the last 6 hours,
 because a container run's frozen source can exist before its row does.
 It says how many paths it left this way and when to run it again to list them.
-A project root or run directory that is a link, a run-id log or artifact with no row that
-is a link, and a run-id link that leads out of the workspaces root are printed as skipped,
-with where they lead, and are never followed or removed. A frozen-source link into the
-project's source store is the engine's own: with no row it is listed like any other path. Only
+An owner directory, project root or run directory that is a link, and any run-id link
+other than a frozen-source link into the project's source store, are printed as skipped,
+with where they lead, and are never followed or removed, whether or not a run has a row.
+A frozen-source link into the project's source store is the engine's own: with no row it
+is listed like any other path. Only
 `--yes` removes the listed paths. It removes a listed source entry only if no run linked
 to it in the meantime, and also removes the entries the removed links were the last to use.
 `--yes` is refused while this `ARCHON_HOME` also holds the other store's history, because

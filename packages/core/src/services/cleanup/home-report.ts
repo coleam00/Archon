@@ -7,9 +7,9 @@
  * so the report cannot disagree with them:
  * - what the next pass frees is `runRetentionPass`'s dry run, never applied;
  * - files no recorded run owns are `findOrphanRunFiles`'s;
- * - every size is `pathBytes`, the walk removal measures with, and each path is walked once;
- * - a path that links elsewhere is `containment`'s or the orphan scan's answer, listed and
- *   never measured;
+ * - every size is `pathBytes`, the walk removal measures with;
+ * - whether a path is where its name says is `containment`'s answer, the one discovery, the
+ *   orphan scan and retention read; a path that is not is listed and never measured;
  * - which project a run's event rows belong to is `runStorageRoot`, the rule its files use.
  */
 import { lstat, readdir } from 'node:fs/promises';
@@ -252,7 +252,7 @@ export async function readHomeReport(
       sum.complete &&= part.complete;
     }
 
-  // Each path is walked once: the home's own walk skips what was measured on its own.
+  // The home's own walk skips what was measured on its own, so nothing is counted twice.
   const home = getArchonHome();
   const globalWorktreesPath = getArchonWorktreesPath();
   const storeInHome = storage.paths.filter(path => isPathInside(home, path));
@@ -288,7 +288,7 @@ export async function readHomeReport(
 }
 
 /**
- * A project's categories, each top-level entry walked once: a category's directory is its
+ * A project's categories, from its top-level entries: a category's directory is its
  * total, and every other entry, with the root's own, is `other`, so the categories add up
  * to the project. A category directory that links elsewhere is listed, and counts as
  * the link itself.

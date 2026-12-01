@@ -1905,6 +1905,9 @@ describe('pre-dispatch gates --json error envelope', () => {
               ARCHON_TELEMETRY_DISABLED: '',
               DO_NOT_TRACK: '',
               CI: '',
+              // An inherited opt-out (such as POSTHOG_API_KEY=off) would turn telemetry off
+              // and let this pass whatever the command does.
+              POSTHOG_API_KEY: 'phc_home_status_test',
               POSTHOG_HOST: telemetry.url.origin,
             }
           );
@@ -1917,6 +1920,54 @@ describe('pre-dispatch gates --json error envelope', () => {
       }
     } finally {
       await telemetry.stop(true);
+    }
+  });
+
+  it('a compiled home status leaves the home untouched, including when an option is rejected', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-home-status-binary-'));
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const preload = join(root, 'preload.ts');
+    writeFileSync(
+      preload,
+      `
+import { mock } from 'bun:test';
+const bundledPath = ${JSON.stringify(join(repoRoot, 'packages/paths/src/bundled-build.ts'))};
+const bundled = await import(bundledPath);
+mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
+`
+    );
+    try {
+      for (const args of [
+        ['home', 'status', '--json'],
+        ['home', 'status', '--no-such-option', '--json'],
+        // The manifest writer is live: another command records the install.
+        ['version'],
+      ]) {
+        const result = spawnSync(
+          process.execPath,
+          ['--no-env-file', '--preload', preload, CLI_ENTRY, ...args],
+          {
+            cwd: tmpdir(),
+            encoding: 'utf8',
+            timeout: testTimeout(10_000),
+            env: {
+              ...process.env,
+              ARCHON_HOME: home,
+              ARCHON_TELEMETRY_DISABLED: '1',
+              DATABASE_URL: '',
+            },
+          }
+        );
+        const wrote = readdirSync(home);
+        if (args[0] === 'version') expect(wrote).toContain('install.json');
+        else {
+          expect(result.status).toBe(1);
+          expect(wrote).toEqual([]);
+        }
+      }
+    } finally {
+      await removeTempTree(root);
     }
   });
 

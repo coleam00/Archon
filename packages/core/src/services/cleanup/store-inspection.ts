@@ -1,8 +1,9 @@
 /**
- * The selected store opened for inspection only. Nothing is created, migrated, recovered
- * or written: SQLite is opened read-only, PostgreSQL in read-only transactions, and the
- * file store is read from its committed logs without its lock. A store that does not
- * exist yet is reported absent, not created.
+ * The selected store opened for inspection only. No data is created, migrated, recovered or
+ * written: SQLite is opened read-only, PostgreSQL in read-only transactions, and the file
+ * store is read from its committed logs without its lock. A store that does not exist yet
+ * is reported absent, not created. Reading a SQLite WAL database uses its `-shm` index, as
+ * any SQLite reader does; that index holds no data.
  */
 import { pathBytes } from '@archon/paths/path-bytes';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';

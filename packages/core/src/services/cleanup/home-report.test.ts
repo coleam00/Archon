@@ -180,9 +180,10 @@ test('each category of each project splits into eligible, orphan, recent and hel
   await file(join(repo, 'state', 'doc.json'), 20);
   // A log with no row that is itself a link, which removal never follows.
   const linkedLog = await link(getRunLogPathForRoot(repo, id(37)), join(elsewhere, 'big.bin'));
-  // A frozen-source link with no row that leads out of the workspace, not into the store.
+  // An ended, recorded run whose frozen-source link leads out of the workspace, not into
+  // the store: the pass keeps it, and nothing counts or removes what it names.
   const outsideSource = await link(
-    getRunWorkflowSourceDirForRoot(repo, id(36)),
+    getRunWorkflowSourceDirForRoot(repo, id(6)),
     join(elsewhere, 'big.bin')
   );
   // Another project with a run that ended 20 days ago, and a third whose logs were moved
@@ -197,6 +198,11 @@ test('each category of each project splits into eligible, orphan, recent and hel
   const moved = join(getArchonWorkspacesPath(), 'owner', 'moved');
   await file(join(elsewhere, 'worktrees', 'w', 'file.bin'), 65_536);
   await link(moved, elsewhere);
+  // An owner directory moved elsewhere and linked back, with a project and a worktree there.
+  const relocatedTree = roots(await mkdtemp(join(tmpdir(), 'home-report-owner-')));
+  await file(join(relocatedTree, 'proj', 'worktrees', 'w', 'file.bin'), 65_536);
+  const relocated = join(getArchonWorkspacesPath(), 'relocated');
+  await link(relocated, relocatedTree);
   await file(join(home, 'worktrees', 'legacy', 'file.ts'), 25);
   await file(join(home, 'archon.db'), 1234);
 
@@ -206,6 +212,7 @@ test('each category of each project splits into eligible, orphan, recent and hel
       { n: 2, root: repo, ended: 10 },
       { n: 4, root: repo, ended: 20, keptBy: 'open_asks_or_waits' },
       { n: 5, root: repo, ended: 30 },
+      { n: 6, root: repo, ended: 30 },
       { n: 3, root: other, ended: 20 },
     ],
     new Map([
@@ -224,7 +231,10 @@ test('each category of each project splits into eligible, orphan, recent and hel
   expect(report.failed).toEqual([]);
   expect(report.complete).toBe(true);
   expect(report.days).toBe(14);
-  expect(report.kept).toEqual([{ runId: id(4), reason: 'open_asks_or_waits' }]);
+  expect(report.kept).toEqual([
+    { runId: id(4), reason: 'open_asks_or_waits' },
+    { runId: id(6), reason: 'outside_workspace', detail: expect.stringContaining(outsideSource) },
+  ]);
   expect(report.store).toMatchObject({
     bytes: 1234,
     events: 50,
@@ -232,7 +242,10 @@ test('each category of each project splits into eligible, orphan, recent and hel
     // The run with no row, and the moved project's, which is not measured.
     unattributedEvents: 8,
   });
-  expect(report.outside).toEqual([{ path: moved, linksTo: await realpath(elsewhere) }]);
+  expect(report.outside).toEqual([
+    { path: moved, linksTo: await realpath(elsewhere) },
+    { path: relocated, linksTo: await realpath(relocatedTree) },
+  ]);
   const byKey = Object.fromEntries(report.projects.map(project => [project.key, project]));
   expect(Object.keys(byKey).sort()).toEqual(['owner/linked', 'owner/other', 'owner/repo']);
   expect(byKey['owner/linked']?.outside).toEqual([
@@ -271,7 +284,7 @@ test('each category of each project splits into eligible, orphan, recent and hel
     held: worktrees,
     complete: true,
   });
-  // Listed with where it leads, and not an orphan --orphans would remove.
+  // Listed with where it leads, and neither eligible (above) nor an orphan.
   expect(r?.outside).toContainEqual({
     path: outsideSource,
     linksTo: await realpath(join(elsewhere, 'big.bin')),
@@ -293,11 +306,12 @@ test('each category of each project splits into eligible, orphan, recent and hel
       expect(report.totals[category][part]).toBe(
         report.projects.reduce((sum, project) => sum + project.categories[category][part], 0)
       );
-  // The home walked once adds up to the home on disk.
+  // The parts add up to the home on disk, with nothing behind a link counted.
   expect(report.globalWorktrees).toBe(await lstatSum(join(home, 'worktrees')));
   expect(report.total).toBe(await lstatSum(home));
 
-  // The pass, applied right after, frees what the report called eligible, kind by kind.
+  // The pass, applied right after, frees what the report called eligible, kind by kind,
+  // and leaves the link that leads outside.
   const applied = await runRetentionPass(inspection.store, { days: 14, apply: true });
   expect(applied.failed).toEqual([]);
   const freed = Object.fromEntries(applied.projects.map(project => [project.root, project]));
@@ -307,6 +321,7 @@ test('each category of each project splits into eligible, orphan, recent and hel
       artifacts: project?.categories.artifacts.eligible,
       logs: project?.categories.logs.eligible,
     });
+  expect((await lstat(outsideSource)).isSymbolicLink()).toBe(true);
 });
 
 test('with retention off nothing is eligible, and orphans are still shown', async () => {

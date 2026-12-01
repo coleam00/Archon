@@ -67,9 +67,11 @@ export class SqliteAdapter implements IDatabase {
   ]);
 
   /**
-   * With `readOnly`, the file must exist and be at this build's schema: nothing is created,
+   * With `readOnly`, the file must exist and be at this build's schema: no data is created,
    * migrated or written, and SQLite itself refuses a write on the connection. In WAL mode
-   * the reader takes no lock a writer waits on.
+   * the reader takes no lock a writer waits on. Like any reader of a WAL database it uses
+   * the `-shm` shared-memory index, which it may update, or create beside a `-wal` that has
+   * none; the index holds no data.
    */
   constructor(dbPath: string, { readOnly = false }: { readOnly?: boolean } = {}) {
     if (readOnly) {

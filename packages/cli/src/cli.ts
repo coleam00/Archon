@@ -165,7 +165,7 @@ async function main(): Promise<number> {
 
   const parsed = await parseCliArgs(args);
   if (typeof parsed === 'number') return parsed;
-  return await runParsedCommand(parsed);
+  return await runParsedCommand(parsed, args);
 }
 
 /** Bare `archon`: show the help index and exit successfully. */
@@ -189,6 +189,12 @@ async function runVersionRequest(): Promise<number> {
 }
 
 /** Parses global options, or reports the rejection and returns its exit code. */
+/** A compiled binary records its install, except for a command that leaves the home untouched. */
+function refreshInstallManifest(args: readonly string[]): void {
+  if (!leavesHomeUntouched(args))
+    refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
+}
+
 async function parseCliArgs(args: string[]): Promise<ParsedCliArgs | 1> {
   try {
     return parseArgs({
@@ -205,7 +211,7 @@ async function parseCliArgs(args: string[]): Promise<ParsedCliArgs | 1> {
     // from raw argv to honor the --json stdout contract.
     const json = args.includes('--json');
     if (json) setLogLevel('silent');
-    refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
+    refreshInstallManifest(args);
     await fail(json, `Error parsing arguments: ${err.message}`);
     if (!json) await printUsageFor();
     await shutdownTelemetry();
@@ -242,7 +248,10 @@ function applyOutputPolicy(
  * Runs one parsed invocation. This is the single owner of command error
  * mapping and of the cleanup every command path runs on its way out.
  */
-async function runParsedCommand({ values, positionals }: ParsedCliArgs): Promise<number> {
+async function runParsedCommand(
+  { values, positionals }: ParsedCliArgs,
+  args: readonly string[]
+): Promise<number> {
   const command = positionals[0];
   const subcommand = positionals[1];
   const json = values.json as boolean | undefined;
@@ -260,8 +269,7 @@ async function runParsedCommand({ values, positionals }: ParsedCliArgs): Promise
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
   applyOutputPolicy(values, command, subcommand);
-  if (!leavesHomeUntouched(command, subcommand))
-    refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
+  refreshInstallManifest(args);
 
   // Handle help flag — route through the scoped renderer using the already-
   // parsed positionals so `archon <command> [--subcommand] --help` shows only

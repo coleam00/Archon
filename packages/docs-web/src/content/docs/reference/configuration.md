@@ -252,9 +252,10 @@ config only, and fresh at every pass, so a change applies to the next one.
   it finishes. A run an older Archon ended without recording the time is counted from its
   latest start. A run is kept, with all its files, when it has not ended, left asks or waits
   open on its item, has a `workflow:` sub-run that has not ended, or is continued from by a
-  run that has not ended: the guards `workflow cleanup` applies. A run with a run
-  directory that links outside `$ARCHON_HOME/workspaces` is kept too, and the path is
-  reported. With a PostgreSQL database (`DATABASE_URL`), retention keeps every run's files
+  run that has not ended: the guards `workflow cleanup` applies. A run with a path that
+  is a link Archon does not follow (a run directory linked out of `$ARCHON_HOME/workspaces`,
+  or a link of its own other than its frozen-source link into the project's source store)
+  is kept too, link included, and the path is reported. With a PostgreSQL database (`DATABASE_URL`), retention keeps every run's files
   and reports each one as kept (`shared_database`): other Archon homes may share the
   database, and nothing records which home ran a run. A SQLite database and the file store
   live in this home, so their runs are swept.

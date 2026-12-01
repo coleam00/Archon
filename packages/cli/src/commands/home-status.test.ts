@@ -121,7 +121,10 @@ test('prints each category with its parts, the paths it does not follow, and wha
   expect(row('owner/repo', 'source')[0]).toBe('source');
   const text = out.join('\n');
   expect(text).toContain(join(root, 'artifacts', 'runs', id(8)));
-  expect(text).toContain(formatBytes(2048));
+  // The store line: its shared size and its 12 event rows; the project owns all 12.
+  const storeLine = out.find(line => line.includes(formatBytes(2048))) ?? '';
+  expect(storeLine).toMatch(/\b12\b/);
+  expect(out.find(line => line.startsWith('owner/repo:'))).toMatch(/\b12\b/);
 });
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(

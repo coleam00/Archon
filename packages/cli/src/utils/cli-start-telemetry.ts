@@ -24,7 +24,7 @@ export function shouldReportCliStart(args: readonly string[], env: NodeJS.Proces
     strict: false,
   });
   const bootsServer = positionals[0] === 'serve' && !values.help && !values['download-only'];
-  return !bootsServer && !leavesHomeUntouched(positionals[0], positionals[1]);
+  return !bootsServer && !leavesHomeUntouched(args);
 }
 
 /**

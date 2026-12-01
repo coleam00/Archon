@@ -181,7 +181,8 @@ export const KEPT_REASONS: Record<RetentionKeptReason, string> = {
   open_asks_or_waits: 'it left asks or waits open on its item',
   live_sub_run: 'a sub-run of it has not ended',
   live_continuation: 'a run that continues from it has not ended',
-  outside_workspace: 'a run directory links outside the project workspace',
+  outside_workspace:
+    'one of its files or run directories is a link outside its place in the project workspace, which Archon never follows or removes',
   shared_database:
     "this install uses a PostgreSQL database that other Archon homes may share, so retention removes no run's files on it",
 };
