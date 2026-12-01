@@ -1010,7 +1010,7 @@ describe('fork PRs', () => {
       if (args.includes('add')) throw new Error('post-checkout hook failed');
       return { stdout: '', stderr: '' };
     });
-    mockGitScan({ stdout: '?? hook-work\n' });
+    mockGitScan({ stdout: '?? hook-work\0' });
 
     const error = await rejection(provider.create(request));
 

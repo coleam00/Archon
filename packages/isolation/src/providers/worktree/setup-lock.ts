@@ -5,11 +5,14 @@
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import {
   execFileAsync,
   addSafeDirectory,
+  getGitCheckoutIdentity,
   readWorktreeLock,
   readWorktreeRegistration,
   toRepoPath,
@@ -334,10 +337,22 @@ async function removeLockedCheckout(
 
 /** Why the checkout may hold work that a forced removal would discard, or null. */
 export async function findUnsafeContent(worktreePath: string): Promise<string | null> {
+  // `git worktree add` writes the checkout before it writes the index. A checkout killed
+  // during that first population has no index, so Git reports every written file as
+  // untracked and cannot tell it from a user's work. This attempt's lock still proves the
+  // directory is its own, and no hook has run, so nothing in it is anyone's to keep.
+  if (!(await hasCheckoutIndex(worktreePath))) return null;
   const changes = await scanGitOutput(
     worktreePath,
-    ['status', '--porcelain', '--untracked-files=all', '--ignored', '--ignore-submodules=none'],
-    chunk => (chunk.length > 0 ? CHANGES_REASON : null)
+    [
+      'status',
+      '--porcelain',
+      '-z',
+      '--untracked-files=all',
+      '--ignored',
+      '--ignore-submodules=none',
+    ],
+    statusScanner()
   );
   if (changes) return changes;
   // Parent status omits ignored/uninitialized submodule contents and index-hidden edits.
@@ -349,6 +364,42 @@ const CHANGES_REASON =
   'the checkout contains changes; inspect and preserve them before removing it';
 const INDEX_HIDDEN_CHANGES_REASON =
   'the checkout has submodules or index flags that can hide changes; inspect and preserve them before removing it';
+
+/** Whether the checkout's first population finished and wrote its index. */
+async function hasCheckoutIndex(worktreePath: string): Promise<boolean> {
+  let gitDir: string;
+  try {
+    ({ gitDir } = await getGitCheckoutIdentity(toWorktreePath(worktreePath)));
+  } catch {
+    // Unreadable identity: hold the checkout rather than guess that it is this attempt's.
+    return true;
+  }
+  try {
+    await stat(join(gitDir, 'index'));
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+}
+
+/**
+ * Whether a `git status --porcelain -z` record holds work a forced removal would discard.
+ * A missing tracked path (` D`) holds none: its content is still in HEAD.
+ */
+export function isUnsafeStatusEntry(entry: string): boolean {
+  return entry.length > 0 && !entry.startsWith(' D ');
+}
+
+/** Incremental reader for `git status --porcelain -z`: the reason to keep the checkout, or null. */
+export function statusScanner(): (chunk: Buffer) => string | null {
+  const decoder = new StringDecoder('utf8');
+  let pending = '';
+  return chunk => {
+    const entries = (pending + decoder.write(chunk)).split('\0');
+    pending = entries.pop() ?? '';
+    return entries.some(isUnsafeStatusEntry) ? CHANGES_REASON : null;
+  };
+}
 
 /**
  * Whether one `ls-files -v --stage -z` record can hide changes from a plain

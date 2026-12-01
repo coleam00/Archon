@@ -5,14 +5,20 @@
  * scan, which a mocked subprocess cannot reproduce.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { execFileAsync } from '@archon/git';
 import { testTimeout, trackTempRoots } from '@archon/paths/test-utils';
 
-import { findUnsafeContent, indexEntryScanner, isUnsafeIndexEntry } from './worktree/setup-lock';
+import {
+  findUnsafeContent,
+  indexEntryScanner,
+  isUnsafeIndexEntry,
+  isUnsafeStatusEntry,
+  statusScanner,
+} from './worktree/setup-lock';
 
 const trackTempRoot = trackTempRoots();
 let previousGlobalConfig: string | undefined;
@@ -77,6 +83,30 @@ describe('indexEntryScanner', () => {
   });
 });
 
+describe('statusScanner', () => {
+  test('keeps a checkout with a modification, an addition or an ignored file', () => {
+    expect(isUnsafeStatusEntry(' M README.md')).toBe(true);
+    expect(isUnsafeStatusEntry('?? notes.txt')).toBe(true);
+    expect(isUnsafeStatusEntry('!! build/')).toBe(true);
+    expect(isUnsafeStatusEntry('D  README.md')).toBe(true);
+  });
+
+  test('accepts a tracked file missing from the working tree', () => {
+    expect(isUnsafeStatusEntry(' D README.md')).toBe(false);
+  });
+
+  test('judges a record split across chunks once it is complete', () => {
+    const scan = statusScanner();
+    expect(scan(Buffer.from(' D README.md\0 M pack'))).toBeNull();
+    expect(scan(Buffer.from('age.json\0'))).toContain('contains changes');
+  });
+
+  test('cleans to null for a checkout that only lost tracked files', () => {
+    const scan = statusScanner();
+    expect(scan(Buffer.from(' D README.md\0 D src/a.ts\0'))).toBeNull();
+  });
+});
+
 describe('findUnsafeContent', () => {
   test('returns null for a clean checkout', async () => {
     expect(await findUnsafeContent(await repository())).toBeNull();
@@ -86,6 +116,33 @@ describe('findUnsafeContent', () => {
     const root = await repository();
     await writeFile(join(root, 'notes.txt'), 'draft\n');
     expect(await findUnsafeContent(root)).toContain('contains changes');
+  });
+
+  test('returns the changes reason for a modified tracked file', async () => {
+    const root = await repository();
+    await writeFile(join(root, 'README.md'), 'edited\n');
+    expect(await findUnsafeContent(root)).toContain('contains changes');
+  });
+
+  test('accepts a checkout whose only difference is a missing tracked file', async () => {
+    const root = await repository();
+    await rm(join(root, 'README.md'));
+    expect(await findUnsafeContent(root)).toBeNull();
+  });
+
+  test('accepts a first checkout that has not written its index yet', async () => {
+    const root = await repository();
+    const worktree = join(trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-half-'))), 'wt');
+    await git(root, 'worktree', 'add', '--detach', '-q', worktree);
+    const { stdout: gitDir } = await git(
+      worktree,
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-dir'
+    );
+    await rm(join(gitDir.trim(), 'index'));
+    // A killed add leaves written files beside unwritten ones, and no index to read them by.
+    expect(await findUnsafeContent(worktree)).toBeNull();
   });
 
   test.each(['--skip-worktree', '--assume-unchanged'])(
