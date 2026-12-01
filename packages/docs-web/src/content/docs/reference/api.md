@@ -172,6 +172,8 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 | POST | `/api/codebases` | Register a codebase (clone or local path) |
 | PATCH | `/api/codebases/{id}` | Rename a codebase |
 | DELETE | `/api/codebases/{id}` | Delete a codebase after container cleanup |
+| GET | `/api/codebases/{id}/route-suggestion` | Read one routing suggestion supported by workflow runs visible to this caller |
+| POST | `/api/codebases/{id}/route-suggestion/dismiss` | Dismiss the displayed cases for this viewer until another qualifying case appears |
 | GET | `/api/codebases/{id}/environments` | List isolation environments for a codebase |
 | POST | `/api/codebases/base-branch` | Inspect the remote default branch without registering a project |
 | GET | `/api/codebases/{id}/config` | Get a codebase's merged config (defaults, global and its `.archon/config.yaml`) with secrets removed; `envKeys` lists its `env:` key names only |
