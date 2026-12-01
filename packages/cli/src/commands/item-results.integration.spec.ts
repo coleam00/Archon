@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 /**
  * A run on an item reads what an earlier run on that item returned, through a declared
  * `result_of` input: real SQLite, every run in its own CLI process.

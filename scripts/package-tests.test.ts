@@ -20,7 +20,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots, testTimeout } from '@archon/paths/test-utils';
-import { TEST_ISOLATION_DIRECTIVE, WINDOWS_TEST_DIRECTIVE } from './package-test-groups';
+import {
+  SCHEDULED_TEST_DIRECTIVE,
+  TEST_ISOLATION_DIRECTIVE,
+  WINDOWS_TEST_DIRECTIVE,
+} from './package-test-groups';
 import {
   junitDestination,
   parseTestArguments,
@@ -354,6 +358,32 @@ test(
         .split('\n')
         .map(path => path.replaceAll('\\', '/'))
     ).toEqual([realpathSync(join(root, 'src/db/probe.test.ts')).replaceAll('\\', '/')]);
+  },
+  testTimeout(20_000)
+);
+
+test(
+  'a normal run skips scheduled-only files and says so; --scheduled and a named file run them',
+  async () => {
+    const root = fixture();
+    const probe = (name: string) =>
+      `import { test } from 'bun:test';\nimport { appendFileSync } from 'node:fs';\ntest('ran', () => appendFileSync('ran', '${name}\\n'));\n`;
+    writeFileSync(join(root, 'src/fast.test.ts'), probe('fast'));
+    writeFileSync(join(root, 'src/slow.test.ts'), `${SCHEDULED_TEST_DIRECTIVE}\n${probe('slow')}`);
+    const ran = (): string[] => {
+      const lines = readFileSync(join(root, 'ran'), 'utf8').trim().split('\n');
+      unlinkSync(join(root, 'ran'));
+      return lines;
+    };
+
+    const normal = await runResult(root);
+    expect(normal.status).toBe(0);
+    expect(normal.stdout).toContain('skipped 1 scheduled-only test file (');
+    expect(ran()).toEqual(['fast']);
+    expect(await run(root, ['--scheduled'])).toBe(0);
+    expect(ran()).toEqual(['slow']);
+    expect(await run(root, ['src/slow.test.ts'])).toBe(0);
+    expect(ran()).toEqual(['slow']);
   },
   testTimeout(20_000)
 );

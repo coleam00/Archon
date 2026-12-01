@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 /**
  * `archon workflow wait <run-id>` against a REAL detached run, in a second process.
  *
