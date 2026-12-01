@@ -599,6 +599,12 @@ async function readProjectValues(
 export interface RunStartInputs {
   /** The run's `$INPUTS`; undefined when it has none. */
   inputs: Record<string, JsonValue> | undefined;
+  /**
+   * The pack's settings file is missing while one under another key for the same pack
+   * exists ({@link misnamedPackSettingsFiles}): the run starts without project values, and
+   * its start says which file it did not read.
+   */
+  settingsMismatch?: MisnamedPackSettings;
 }
 
 /**
@@ -614,13 +620,13 @@ export async function resolveRunStartInputs(
   workflow: Pick<ResolvedWorkflow, 'pack' | 'inputs'>,
   supplied: Readonly<Record<string, JsonValue>> | undefined
 ): Promise<RunStartInputs> {
-  const { inputs, layers } = await resolveStartValues(cwd, workflow, supplied);
+  const { layers, ...start } = await resolveStartValues(cwd, workflow, supplied);
   const pack = workflow.pack;
   if (pack !== undefined) {
     const [first, ...rest] = await fileSettingFindings(cwd, pack, layers);
     if (first !== undefined) throw new FileSettingError(cwd, pack, first, rest);
   }
-  return { inputs };
+  return start;
 }
 
 /**
@@ -633,7 +639,8 @@ export async function resolveRunStartValues(
   workflow: Pick<ResolvedWorkflow, 'pack' | 'inputs'>,
   supplied: Readonly<Record<string, JsonValue>> | undefined
 ): Promise<RunStartInputs> {
-  return { inputs: (await resolveStartValues(cwd, workflow, supplied)).inputs };
+  const { layers: _layers, ...start } = await resolveStartValues(cwd, workflow, supplied);
+  return start;
 }
 
 async function resolveStartValues(
@@ -643,23 +650,31 @@ async function resolveStartValues(
 ): Promise<RunStartInputs & { layers: StartValueLayers }> {
   const pack = workflow.pack;
   const projectValues = pack === undefined ? {} : await readProjectPackSettings(cwd, pack);
+  const settingsMismatch = pack && (await misnamedPackSettingsFiles(cwd, pack));
   const layers = startValueLayers(workflow, projectValues, supplied);
   const merged = layers.reduceRight<Record<string, JsonValue>>(
     (values, [, layer]) => ({ ...values, ...layer }),
     {}
   );
-  if (pack !== undefined) assertRequiredSettings(cwd, pack, merged);
-  return { inputs: Object.keys(merged).length > 0 ? merged : undefined, layers };
+  if (pack !== undefined) assertRequiredSettings(cwd, pack, merged, settingsMismatch);
+  return {
+    inputs: Object.keys(merged).length > 0 ? merged : undefined,
+    ...(settingsMismatch ? { settingsMismatch } : {}),
+    layers,
+  };
 }
 
 /**
  * A `required` setting has no default of its own: the project file, a same-named workflow
- * input default, or a value supplied to the run must set it.
+ * input default, or a value supplied to the run must set it. When the project's values sit
+ * in a file under another key, the refusal names that file too, so the fix is a rename
+ * rather than a second file.
  */
 function assertRequiredSettings(
   cwd: string,
   pack: WorkflowPack,
-  values: Readonly<Record<string, unknown>>
+  values: Readonly<Record<string, unknown>>,
+  mismatch: MisnamedPackSettings | undefined
 ): void {
   const missing = Object.entries(pack.settings ?? {})
     .filter(([name, spec]) => spec.required === true && !Object.hasOwn(values, name))
@@ -667,6 +682,6 @@ function assertRequiredSettings(
   if (missing.length === 0) return;
   const plural = missing.length === 1 ? '' : 's';
   throw new PackSettingsError(
-    `${projectPackSettingsPath(cwd, pack)}: pack '${pack.key}' requires setting${plural} ${missing.join(', ')}; set ${missing.length === 1 ? 'it' : 'them'} under 'settings:' or pass --input.`
+    `${projectPackSettingsPath(cwd, pack)}: pack '${pack.key}' requires setting${plural} ${missing.join(', ')}; set ${missing.length === 1 ? 'it' : 'them'} under 'settings:' or pass --input.${mismatch ? ` ${misnamedPackSettingsMessage(cwd, pack, mismatch)}` : ''}`
   );
 }

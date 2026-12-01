@@ -31,11 +31,7 @@ import {
   type RunDispatchMetadata,
 } from './schemas';
 import type { JsonValue } from './output-ref';
-import {
-  misnamedPackSettingsFiles,
-  resolveRunStartInputs,
-  type MisnamedPackSettings,
-} from './pack-settings';
+import { resolveRunStartInputs, type MisnamedPackSettings } from './pack-settings';
 import { isContainerRun, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { executionClaim } from './store';
@@ -211,8 +207,7 @@ async function resolveRunPacks(
   const supplied =
     (opts.preCreatedRun ? readSubrunMetadata(opts.preCreatedRun.metadata).inputs : undefined) ??
     opts.inputs;
-  const { inputs } = await resolveRunStartInputs(cwd, workflow, supplied);
-  const settingsMismatch = workflow.pack && (await misnamedPackSettingsFiles(cwd, workflow.pack));
+  const { inputs, settingsMismatch } = await resolveRunStartInputs(cwd, workflow, supplied);
   return {
     metadata: {
       ...(workflow.pack !== undefined

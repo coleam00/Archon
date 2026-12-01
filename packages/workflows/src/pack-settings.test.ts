@@ -713,7 +713,14 @@ describe('the settings file a pack reads', () => {
     await writeSettings('acme.kit');
     expect(await start(folderPack)).toEqual({ inputs: { tone: 'loud' } });
     expect(await start(installedPack)).toEqual({ inputs: { tone: 'loud' } });
-    expect(await start(plainPack)).toEqual({ inputs: { tone: 'plain' } });
+    // The plain pack keeps its default, and its start learns which file it did not read.
+    expect(await start(plainPack)).toEqual({
+      inputs: { tone: 'plain' },
+      settingsMismatch: {
+        read: join(packsDir(), 'kit.yaml'),
+        found: [join(packsDir(), 'acme.kit.yaml')],
+      },
+    });
   });
 
   it('finds the file under the other key, in either direction, and names both', async () => {
@@ -746,6 +753,18 @@ describe('the settings file a pack reads', () => {
     ).toMatchObject({
       found: [join(packsDir(), 'acme.kit.yaml'), join(packsDir(), 'bob.kit.yaml')],
     });
+  });
+
+  it('names the file under the other key when a required setting is left unset', async () => {
+    await writeSettings('kit');
+    const required = { ...folderPack, settings: { tone: { type: 'string', required: true } } };
+    const refusal = start(required);
+    await expect(refusal).rejects.toThrow(
+      `${join(packsDir(), 'acme.kit.yaml')}: pack 'kit' requires setting 'tone'`
+    );
+    await expect(start(required)).rejects.toThrow(
+      `${join('.archon', 'packs', 'kit.yaml')} is not read`
+    );
   });
 
   it('reports nothing without settings, without the folder, or when only unrelated files exist', async () => {

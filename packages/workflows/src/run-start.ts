@@ -77,8 +77,18 @@ export async function announceRunStart(
   });
 
   captureRunTelemetry(deps, platform, workflow, workflowRun, opts, dispatch);
-  recordStartEvents(deps, platform, cwd, workflow, workflowRun, opts, dispatch, transcriptPath);
-  await sendStartupMessage(platform, conversationId, cwd, workflow, workflowRun, opts);
+  recordStartEvents(deps, platform, workflow, workflowRun, opts, dispatch, transcriptPath);
+  const settingsNotice = packSettingsNotice(cwd, workflow, dispatch);
+  if (settingsNotice) recordPackSettingsNotice(deps, workflowRun, settingsNotice);
+  await sendStartupMessage(
+    platform,
+    conversationId,
+    cwd,
+    workflow,
+    workflowRun,
+    opts,
+    settingsNotice?.text
+  );
 }
 
 /**
@@ -127,7 +137,6 @@ function captureRunTelemetry(
 function recordStartEvents(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
-  cwd: string,
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
   opts: ExecuteWorkflowOptions,
@@ -214,33 +223,51 @@ function recordStartEvents(
         );
       });
   }
+}
 
-  recordPackSettingsMismatch(deps, cwd, workflow, workflowRun, dispatch);
+/** What a fresh run says when its pack settings file is misnamed, with both paths relative. */
+interface PackSettingsNotice {
+  readonly text: string;
+  readonly read: string;
+  readonly found: readonly string[];
 }
 
 /**
- * A notice for a fresh run whose pack settings file is missing while one under another key
- * for the same pack exists (`misnamedPackSettingsFiles`): the run starts on defaults, and
- * whoever watches its attention stream learns which file it did not read.
+ * The notice for a fresh run whose pack settings file is missing while one under another
+ * key for the same pack exists (`RunDispatch.packSettingsMismatch`): the run starts without
+ * the project's values, and the operator must learn which file it did not read.
  */
-function recordPackSettingsMismatch(
-  deps: WorkflowDeps,
+function packSettingsNotice(
   cwd: string,
   workflow: ResolvedWorkflow,
-  workflowRun: WorkflowRun,
   dispatch: RunDispatch
-): void {
+): PackSettingsNotice | undefined {
   const mismatch = dispatch.packSettingsMismatch;
-  if (mismatch === undefined || workflow.pack === undefined) return;
-  const read = relative(cwd, mismatch.read);
-  const found = mismatch.found.map(path => relative(cwd, path));
+  if (mismatch === undefined || workflow.pack === undefined) return undefined;
+  return {
+    text: misnamedPackSettingsMessage(cwd, workflow.pack, mismatch),
+    read: relative(cwd, mismatch.read),
+    found: mismatch.found.map(path => relative(cwd, path)),
+  };
+}
+
+/**
+ * The notice's durable record: a `workflow_notice` on the run's attention stream, and a
+ * warning in the log. The startup message carries the same text to whoever started the run.
+ */
+function recordPackSettingsNotice(
+  deps: WorkflowDeps,
+  workflowRun: WorkflowRun,
+  notice: PackSettingsNotice
+): void {
+  const { text, read, found } = notice;
   getLog().warn({ workflowRunId: workflowRun.id, read, found }, 'pack_settings_file_misnamed');
   const data = workflowNoticeDataSchema.safeParse({
-    text: misnamedPackSettingsMessage(cwd, workflow.pack, mismatch),
+    text,
     node: null,
     labels: { kind: 'pack_settings_misnamed', read, found: found[0] ?? '' },
   });
-  // A path too long for a notice leaves the warning above as the only record.
+  // A path too long for a notice leaves the warning above and the startup message.
   if (!data.success) return;
   deps.store
     .createWorkflowEvent({
@@ -262,7 +289,8 @@ async function sendStartupMessage(
   cwd: string,
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
-  opts: ExecuteWorkflowOptions
+  opts: ExecuteWorkflowOptions,
+  settingsNotice: string | undefined
 ): Promise<void> {
   // Context for error logging
   const workflowContext: SendMessageContext = {
@@ -316,6 +344,7 @@ async function sendStartupMessage(
     .trim();
   const descriptionText = cleanDescription || workflow.name;
   startupMessage += `🚀 **Starting workflow**: \`${workflow.name}\`\n\n> ${descriptionText}`;
+  if (settingsNotice) startupMessage += `\n\n⚠️ ${settingsNotice}`;
 
   // Send consolidated message - use critical send with limited retries (1 retry max)
   // to avoid blocking workflow execution while still catching transient failures
