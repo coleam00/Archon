@@ -15,32 +15,42 @@ import { metricOutputSchema } from './schemas/metric';
 const ajv = new Ajv({ allErrors: true, strict: false, verbose: true });
 
 /**
- * Compiled-validator cache keyed by the schema object identity. Compilation is
- * the cost (validation is cheap), and the dag-executor passes the same
- * `node.output_format` object across a node's lifetime (including every reask
- * attempt), so a WeakMap keyed by reference is a free hit without holding the
- * schema alive past its node.
+ * Compiled-validator cache keyed by the schema's JSON text. Compilation is the
+ * cost (validation is cheap), and equal schemas reach here as distinct objects:
+ * include expansion clones a node's `output_format`, and every discovery re-parses
+ * each file. Keying on content compiles each distinct schema once per process, and
+ * the validator the loader compiled is the one the executor validates with.
+ *
+ * The map lives for the process. Its size is bounded by the distinct schema texts
+ * the process has seen, which for a long-lived `archon serve` grows only as authors
+ * edit schemas. Sharing one validator between callers is safe because each caller
+ * reads `validate.errors` synchronously, right after its own call.
+ *
+ * A failed compile is not cached, so a broken schema reports the same message on
+ * every attempt.
  */
-const validatorCache = new WeakMap<object, ValidateFunction>();
+const validatorCache = new Map<string, ValidateFunction>();
 
 /**
- * Compile `schema` once and keep the validator in {@link validatorCache}.
- * Throws ajv's compile error unchanged; both public entry points translate it.
+ * The validator for `schema`, compiled on the first sight of its content and kept
+ * in {@link validatorCache}. Throws ajv's compile error unchanged; both public
+ * entry points translate it.
  *
  * The `removeSchema` call drops ajv's OWN registry entry while keeping the
  * compiled function. Without it, a schema that declares `$id` registers that id
- * process-wide, and the next compile of an equivalent-but-distinct schema object
- * — the same workflow re-parsed for `/workflow list`, an include-expanded clone,
- * or a second run of the same file — throws `schema with key or id "…" already
- * exists`. That used to degrade to a warning; a compile failure is now fatal at
- * load and at the node boundary, so the duplicate registration would turn a
- * perfectly valid workflow into a spurious failure. Nothing here resolves a
- * `$ref` against another node's schema, so the registry has no other job.
+ * process-wide, and the next compile of a different schema with the same `$id`
+ * — an author's corrected file, or two workflows that share an id — throws
+ * `schema with key or id "…" already exists`, turning a valid workflow into a
+ * spurious load failure. Nothing here resolves a `$ref` against another node's
+ * schema, so the registry has no other job.
  */
-function compileAndCache(schema: Record<string, unknown>): ValidateFunction {
+function compiledValidator(schema: Record<string, unknown>): ValidateFunction {
+  const key = JSON.stringify(schema);
+  const cached = validatorCache.get(key);
+  if (cached) return cached;
   try {
     const validate = ajv.compile(schema);
-    validatorCache.set(schema, validate);
+    validatorCache.set(key, validate);
     return validate;
   } finally {
     // ajv registers a `$id` BEFORE it resolves references, so a compile that throws on
@@ -63,9 +73,8 @@ function compileAndCache(schema: Record<string, unknown>): ValidateFunction {
  * check costs nothing at runtime.
  */
 export function compileOutputSchema(schema: Record<string, unknown>): string | null {
-  if (validatorCache.has(schema)) return null;
   try {
-    compileAndCache(schema);
+    compiledValidator(schema);
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -112,16 +121,14 @@ export function validateJsonSchema(
   schema: Record<string, unknown>,
   onCompileError?: (message: string) => void
 ): StructuredValidationResult {
-  let validate = validatorCache.get(schema);
-  if (!validate) {
-    try {
-      validate = compileAndCache(schema);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      onCompileError?.(message);
-      // Can't validate → don't block. The net only covers compilable schemas.
-      return { valid: true };
-    }
+  let validate: ValidateFunction;
+  try {
+    validate = compiledValidator(schema);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    onCompileError?.(message);
+    // Can't validate → don't block. The net only covers compilable schemas.
+    return { valid: true };
   }
 
   if (!validate(value)) return { valid: false, errors: formatSchemaErrors(validate.errors) };

@@ -18,9 +18,10 @@ packages/cli/
 ├── src/
 │   ├── cli.ts              # Entry point, argument parsing, routing
 │   ├── commands/
-│   │   ├── workflow.ts     # workflow route module: re-exports every subcommand; reset-sessions/cleanup/event
+│   │   ├── workflow.ts     # workflow route module: loads each subcommand's module on first call; reset-sessions/event
 │   │   ├── workflow-control.ts # workflow resume/abandon/cancel/answer/approve/reject/respond (delegate to @archon/core/operations)
-│   │   ├── workflow-query.ts # workflow list/test/status/get/runs/logs/wait
+│   │   ├── workflow-list.ts # workflow list/test: the commands that discover workflow definitions
+│   │   ├── workflow-query.ts # workflow status/get/runs/logs/wait: run reads, no definition discovery
 │   │   ├── workflow-run-*.ts # workflow run: select, admit, launch, execute
 │   │   ├── isolation.ts    # isolation list/cleanup (list/merged-cleanup delegate to @archon/core/operations)
 │   │   ├── isolation-schedule.ts # isolation cleanup schedule: the merged-cleanup OS timer, installed through triggers/native-schedule
@@ -106,7 +107,7 @@ Repository env normally overrides home env. The CLI preserves the user-scope `GH
                                │
                                ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│ workflow-query.ts  workflowListCommand(cwd, { name, full, json })│
+│ workflow-list.ts  workflowListCommand(cwd, { name, full, json }) │
 └──────────────────────────────┬───────────────────────────────────┘
                                │
                                ▼
@@ -135,7 +136,7 @@ Repository env normally overrides home env. The CLI preserves the user-scope `GH
 └──────────────────────────┘   └───────────────────────────────────┘
 ```
 
-**Code:** `packages/cli/src/commands/workflow-query.ts`
+**Code:** `packages/cli/src/commands/workflow-list.ts`
 
 ---
 
