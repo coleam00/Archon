@@ -1,3 +1,4 @@
+// @archon-test-scheduled
 /**
  * Tests for CLI argument parsing and main flow
  *
