@@ -446,14 +446,36 @@ export class WorkflowCredentialPreflightError extends Error {
   }
 }
 
-function requiredStoredRefusal(vendor: string, userId: string | undefined): string {
-  const connect =
-    vendor === 'anthropic'
-      ? '`archon ai login anthropic --token` (a Claude setup token), `archon ai login anthropic` or `archon ai key set anthropic`'
-      : `\`archon ai login ${vendor}\` or \`archon ai key set ${vendor}\``;
-  return userId
-    ? `credentials.requireStored lists '${vendor}', and Archon user '${userId}' has no stored credential this provider uses. Connect one as that user (ARCHON_USER_ID set to its CLI identity): ${connect}.`
-    : `credentials.requireStored lists '${vendor}', and this run has no Archon user whose stored credential it could use. Start it as a user (a binding's --run-as, or ARCHON_USER_ID) that has one.`;
+/**
+ * The refusal for a run's stored credential: missing (no `status`) or not usable. A vendor
+ * the install requires from the vault (`credentials.requireStored`) names the run's Archon
+ * user and the command that connects one, beside the credential's own reason.
+ */
+export function storedCredentialRefusal(
+  prepared: Pick<PreparedRunAiConfiguration, 'config' | 'executionUserId'>,
+  requirement: RunCredentialRequirement,
+  status?: CredentialStatus
+): WorkflowCredentialPreflightError {
+  const { vendor } = requirement;
+  if (vendor === undefined || !prepared.config.credentials?.requireStored?.includes(vendor)) {
+    return credentialRefusal(requirement, status ?? { state: 'not_connected', source: 'archon' });
+  }
+  const userId = prepared.executionUserId;
+  if (!userId) {
+    return new WorkflowCredentialPreflightError(
+      requirement,
+      `credentials.requireStored lists '${vendor}', and this run has no Archon user whose stored credential it could use. Start it as a user (a binding's --run-as, or ARCHON_USER_ID) that has one.`
+    );
+  }
+  const connect = `\`archon ai login ${vendor}${vendor === 'anthropic' ? ' --token' : ''}\` or \`archon ai key set ${vendor}\``;
+  const [problem, action] =
+    status && 'evidence' in status
+      ? [`has a stored credential that cannot be used (${status.evidence})`, 'Reconnect']
+      : ['has no stored credential this provider uses', 'Connect one'];
+  return new WorkflowCredentialPreflightError(
+    requirement,
+    `credentials.requireStored lists '${vendor}', and Archon user '${userId}' ${problem}. ${action} as that user (ARCHON_USER_ID set to its CLI identity): ${connect}.`
+  );
 }
 
 /**
@@ -499,14 +521,16 @@ export function credentialRefusal(
 /** Refuses a definite bad credential; returns a check that could not decide. */
 export function assertCredentialStatus(
   requirement: RunCredentialRequirement,
-  status: CredentialStatus
+  status: CredentialStatus,
+  refuse: (status: CredentialStatus) => WorkflowCredentialPreflightError = refused =>
+    credentialRefusal(requirement, refused)
 ): InconclusiveCredentialCheck | undefined {
   switch (status.state) {
     case 'usable':
       return undefined;
     case 'not_checked':
       if (status.source === 'native') return undefined;
-      throw credentialRefusal(requirement, status);
+      throw refuse(status);
     case 'check_failed':
       return {
         provider: requirement.provider,
@@ -516,7 +540,7 @@ export function assertCredentialStatus(
       };
     case 'not_connected':
     case 'unusable':
-      throw credentialRefusal(requirement, status);
+      throw refuse(status);
   }
 }
 
@@ -646,10 +670,7 @@ async function checkRequirement(
   // The install requires this vendor from the vault: a host-login fallback would spend
   // an account the operator did not choose.
   if (vendor !== undefined && prepared.config.credentials?.requireStored?.includes(vendor)) {
-    throw new WorkflowCredentialPreflightError(
-      requirement,
-      requiredStoredRefusal(vendor, prepared.executionUserId)
-    );
+    throw storedCredentialRefusal(prepared, requirement);
   }
   if (context === 'pending-container') return { source };
   const check = await assertNativeCredential(
@@ -692,11 +713,13 @@ async function checkStoredCredential(
     return { connected: false, unconsumedKind: stored.kind };
   }
   const status = await storedStatusFor(stored, requirement, vendor, reads);
+  const refuse = (refused: CredentialStatus) =>
+    storedCredentialRefusal(prepared, requirement, refused);
   if (status.state === 'not_connected') {
-    if (prepared.connectedVendors.has(vendor)) assertCredentialStatus(requirement, status);
+    if (prepared.connectedVendors.has(vendor)) assertCredentialStatus(requirement, status, refuse);
     return { connected: false };
   }
-  const inconclusive = assertCredentialStatus(requirement, status);
+  const inconclusive = assertCredentialStatus(requirement, status, refuse);
   prepared.connectedVendors.add(vendor);
   return inconclusive ? { connected: true, inconclusive } : { connected: true };
 }

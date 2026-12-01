@@ -382,7 +382,7 @@ The run's account is chosen in two places, and nowhere else:
 - **A project's account** is its bindings' run-as user. Everything a binding starts, including every item it works on, runs as that user. Set it with [`archon pack bindings --run-as`](/reference/cli/#pack-bindings).
 - **A direct run's account** is the CLI identity that starts it: `ARCHON_USER_ID=client archon workflow run …`.
 
-Archon never picks an account by itself. `archon ai login anthropic --token` makes one small Claude request with the token before storing it and refuses a token Anthropic rejects. A token revoked later fails the run's first Claude node as `auth`. The user's stored credential replaces any Claude login on the host, including a `CLAUDE_CODE_OAUTH_TOKEN` in `~/.archon/.env`. A stored credential that cannot be read blocks the run before its first node.
+Archon never picks an account by itself. `archon ai login anthropic --token` makes one small Claude request with the token before storing it, straight to Anthropic even when `ANTHROPIC_BASE_URL` points Claude at a gateway, and refuses a token Anthropic rejects. A token revoked later fails the run's first Claude node as `auth`. The user's stored credential replaces any Claude login on the host, including a `CLAUDE_CODE_OAUTH_TOKEN` in `~/.archon/.env`. A stored credential that cannot be read blocks the run before its first node.
 
 A user with no stored Claude credential uses the host login, unless the install requires a stored one. On a machine where every run should spend a chosen account, add this to `~/.archon/config.yaml`:
 
@@ -391,7 +391,7 @@ credentials:
   requireStored: [anthropic]
 ```
 
-A run whose user has no stored credential that Claude uses then refuses before isolation and before its first node. The refusal names the Archon user, the vendor and the command that connects one. Repository config cannot set or loosen this.
+A run whose user has no stored credential that Claude uses, or one that cannot be used, then refuses before isolation and before its first node. The refusal names the Archon user, the vendor, the reason and the command that connects one. Repository config cannot set or loosen this.
 
 Each run records a `run_credential_sources` event naming, per provider, whether it used the run user's Archon vault (`archon`) or the host login (`native`). The run's account is its `user_id` in `archon workflow get <run-id> --json`; the event is in `archon workflow get <run-id> --json --verbose --events` and in the run's feed in the console.
 

@@ -9,11 +9,11 @@ import {
 import type { RunDispatch } from './run-dispatch';
 import {
   assertRunCredentials,
-  credentialRefusal,
   effectiveDbCredentialValues,
   StoredCredentialDeliveryError,
+  storedCredentialRefusal,
+  type PreparedRunAiConfiguration,
   type InconclusiveCredentialCheck,
-  type RunCredentialRequirement,
 } from './run-preflight';
 import { GITHUB_TOKEN_KEYS, resolveGithubTokenOverrides } from './utils/github-token-policy';
 
@@ -248,24 +248,26 @@ export async function resolveUserProviderEnvForWorkflow(
   deps: Pick<WorkflowDeps, 'isPerUserProviderKeysEnabled' | 'getUserProviderEnv'>,
   userId: string | undefined,
   artifactsDir: string,
-  requirements: readonly RunCredentialRequirement[],
-  connectedVendors: ReadonlySet<string>
+  prepared: Pick<
+    PreparedRunAiConfiguration,
+    'requirements' | 'connectedVendors' | 'config' | 'executionUserId'
+  >
 ): Promise<{ env: Record<string, string>; protectedValues: string[] }> {
   const perUserEnabled = deps.isPerUserProviderKeysEnabled?.() ?? false;
   if (!perUserEnabled || !userId || !deps.getUserProviderEnv) {
     return { env: {}, protectedValues: [] };
   }
   // Preflight selects only consumed credentials; delivery must not resolve other vendors.
-  const vendors = [...connectedVendors];
+  const vendors = [...prepared.connectedVendors];
   if (vendors.length === 0) return { env: {}, protectedValues: [] };
   let resolved: Awaited<ReturnType<NonNullable<WorkflowDeps['getUserProviderEnv']>>>;
   try {
     resolved = await deps.getUserProviderEnv(userId, artifactsDir, vendors, vendors);
   } catch (error) {
     if (error instanceof StoredCredentialDeliveryError) {
-      const requirement = requirements.find(r => r.vendor === error.vendor);
+      const requirement = prepared.requirements.find(r => r.vendor === error.vendor);
       // Delivery refreshes again at execution start; anything short of usable refuses.
-      if (requirement) throw credentialRefusal(requirement, error.status);
+      if (requirement) throw storedCredentialRefusal(prepared, requirement, error.status);
     }
     throw new Error('Could not safely deliver required provider credentials');
   }
@@ -337,8 +339,7 @@ export async function layerRunCredentials(
       deps,
       executionUserId,
       run.artifactsDir,
-      prepared.requirements,
-      prepared.connectedVendors
+      prepared
     );
     // Recorded only once delivery succeeds: the event tells the operator the run started.
     for (const check of inconclusive) await recordInconclusiveCheck(deps, run.runId, check);

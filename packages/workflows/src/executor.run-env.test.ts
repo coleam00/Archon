@@ -137,7 +137,11 @@ describe('user provider env injection', () => {
               makeDeps(store)
             ),
             isPerUserProviderKeysEnabled: () => enabled,
-            loadConfig: configWith({ envVars: { CLAUDE_CODE_OAUTH_TOKEN: 'host-token' } }),
+            loadConfig: configWith({
+              envVars: { CLAUDE_CODE_OAUTH_TOKEN: 'host-token' },
+              // The install policy passes a user whose vault credential Claude uses.
+              ...(enabled && { credentials: { requireStored: ['anthropic'] } }),
+            }),
           },
           origin: asUser,
         });
@@ -465,6 +469,32 @@ describe('credential preflight lifecycle', () => {
     );
     expect(result.error).toContain('archon ai login anthropic --token');
     expect(checkCredential).not.toHaveBeenCalled();
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('with credentials.requireStored, an unusable stored credential names the user and keeps its reason', async () => {
+    const result = await startWorkflow({
+      deps: {
+        ...makeDeps(),
+        isPerUserProviderKeysEnabled: () => true,
+        getUserProviderCredential: mock(
+          async (): Promise<StoredProviderCredential> => ({
+            kind: 'oauth',
+            getStatus: async () => ({
+              state: 'unusable',
+              source: 'archon',
+              evidence: 'The stored credential cannot be read.',
+            }),
+          })
+        ),
+        loadConfig: configWith({ credentials: { requireStored: ['anthropic'] } }),
+      },
+      origin: { conversationId: 'db', userId: 'client' },
+    });
+    if (result.success) throw new Error('Expected credential refusal');
+    expect(result.error).toBe(
+      "Credential preflight failed for provider 'claude' (vendor 'anthropic'): credentials.requireStored lists 'anthropic', and Archon user 'client' has a stored credential that cannot be used (The stored credential cannot be read.). Reconnect as that user (ARCHON_USER_ID set to its CLI identity): `archon ai login anthropic --token` or `archon ai key set anthropic`."
+    );
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 

@@ -18,6 +18,13 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/**
+ * Anthropic's own API. The probe pins it, overriding any host or settings endpoint, so a
+ * newly imported token goes to the vendor and the vendor decides; an operator gateway
+ * configured for other Claude work never sees it.
+ */
+const ANTHROPIC_FIRST_PARTY_URL = 'https://api.anthropic.com';
+
 /** The token reached the account: the turn ran, or the account's usage limit stopped it. */
 const ACCEPTED_FAILURES: ReadonlySet<ProviderFailureClass> = new Set([
   'quota_exhausted',
@@ -28,7 +35,8 @@ const ACCEPTED_FAILURES: ReadonlySet<ProviderFailureClass> = new Set([
  * Store the token as the user's Anthropic subscription, replacing any stored Anthropic
  * credential. The caller says what the secret is; its text is never inspected to guess its
  * kind. Before storing, one minimal Claude turn runs on the token, delivered as a run
- * delivers it, so Claude Code's own login decides whether Anthropic accepts it. Throws
+ * delivers it but pinned to Anthropic's own endpoint, so Claude Code's login and Anthropic
+ * decide whether it is accepted. Throws
  * {@link InvalidProviderKeyError}, writing nothing, when the token is blank or Anthropic
  * rejects it; throws a plain error, writing nothing, when the check cannot decide. Later
  * revocation is not checked again: it fails the first Claude node as `auth`. The token is
@@ -57,10 +65,11 @@ async function assertAnthropicAcceptsToken(access: string): Promise<void> {
   let settled = false;
   try {
     const turn = getAgentProvider('claude').sendQuery('Reply with OK.', tmpdir(), undefined, {
-      env: { CLAUDE_CODE_OAUTH_TOKEN: access },
+      env: { CLAUDE_CODE_OAUTH_TOKEN: access, ANTHROPIC_BASE_URL: ANTHROPIC_FIRST_PARTY_URL },
       userCredentialEnvKeys: ['CLAUDE_CODE_OAUTH_TOKEN'],
       model: 'haiku',
-      nodeConfig: { allowed_tools: [] },
+      // No settings files: a settings `env` block could otherwise point the probe elsewhere.
+      nodeConfig: { allowed_tools: [], settingSources: [] },
     });
     for await (const chunk of turn) {
       if (chunk.type !== 'result') continue;

@@ -76,8 +76,12 @@ function deliverCredential(...paths: string[]) {
     },
     'user',
     root,
-    [],
-    new Set(['openai'])
+    {
+      requirements: [],
+      connectedVendors: new Set(['openai']),
+      config: { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+      executionUserId: 'user',
+    }
   );
 }
 

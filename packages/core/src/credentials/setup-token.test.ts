@@ -24,12 +24,14 @@ const sendQuery = mock(async function* (
 ): AsyncGenerator<MessageChunk> {
   yield probeResult;
 });
+const getAgentProvider = mock((_provider: string) => ({ sendQuery }));
 const providerAdmission = await import('../services/provider-admission');
 mock.module('../services/provider-admission', () => ({
   ...providerAdmission,
-  getAgentProvider: () => ({ sendQuery }),
+  getAgentProvider,
 }));
 
+import { buildRequestSubprocessEnv } from '@archon/providers/claude/provider';
 import { persistAnthropicSetupToken } from './setup-token';
 import { InvalidProviderKeyError } from './connect-service';
 
@@ -37,6 +39,7 @@ describe('persistAnthropicSetupToken', () => {
   beforeEach(() => {
     mockQuery.mockClear();
     sendQuery.mockClear();
+    getAgentProvider.mockClear();
     probeResult = { type: 'result' };
   });
 
@@ -48,16 +51,35 @@ describe('persistAnthropicSetupToken', () => {
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
-  test('probes the token as Claude Code delivers it, then stores any token text encrypted', async () => {
+  test('probes the token with one Claude turn, then stores any token text encrypted', async () => {
     const result = await persistAnthropicSetupToken('user-1', '  not-a-known-prefix  ');
     expect(result).toEqual({ provider: 'anthropic', kind: 'oauth' });
-    const options = sendQuery.mock.calls[0]?.[3];
-    expect(options?.env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: 'not-a-known-prefix' });
-    expect(options?.userCredentialEnvKeys).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
+    expect(getAgentProvider.mock.calls).toEqual([['claude']]);
+    expect(sendQuery).toHaveBeenCalledTimes(1);
     const params = mockQuery.mock.calls[0]?.[1] as unknown[];
     expect(params.slice(1, 4)).toEqual(['anthropic', 'oauth', null]);
     expect(params[4]).not.toContain('not-a-known-prefix');
     expect(params[5]).toBe('setup token');
+  });
+
+  test('the probe reaches Anthropic with the token, past a gateway configured on the host', async () => {
+    const hostBaseUrl = process.env.ANTHROPIC_BASE_URL;
+    process.env.ANTHROPIC_BASE_URL = 'http://gateway.invalid';
+    try {
+      await persistAnthropicSetupToken('user-1', 'tok');
+      const options = sendQuery.mock.calls[0]?.[3];
+      // The env the Claude provider hands its subprocess for these request options.
+      const env = buildRequestSubprocessEnv(options);
+      expect(env.ANTHROPIC_BASE_URL).toBe('https://api.anthropic.com');
+      expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok');
+      // Delivered as a run delivers a user credential: it replaces every host Claude login.
+      expect(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST).toBe('1');
+      // No settings files, whose `env` block could point Claude elsewhere.
+      expect(options?.nodeConfig?.settingSources).toEqual([]);
+    } finally {
+      if (hostBaseUrl === undefined) delete process.env.ANTHROPIC_BASE_URL;
+      else process.env.ANTHROPIC_BASE_URL = hostBaseUrl;
+    }
   });
 
   test('an account at its usage limit still accepted the token, so it is stored', async () => {

@@ -387,6 +387,16 @@ describe('aiLoginCommand --token (setup token from stdin, never argv)', () => {
     expect(mockStartOAuth).not.toHaveBeenCalled();
   });
 
+  it('a token the import refuses → 1 with the reason and no success message', async () => {
+    stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('revoked-token');
+    mockPersistSetupToken.mockRejectedValueOnce(
+      new Error('Anthropic rejected the setup token (HTTP 401). Nothing was stored.')
+    );
+    expect(await aiLoginCommand('anthropic', { token: true })).toBe(1);
+    expect(out()).toContain('Anthropic rejected the setup token');
+    expect(out()).not.toContain('✓');
+  });
+
   it('a provider other than anthropic → 1 before reading stdin', async () => {
     stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('setup-token-1');
     expect(await aiLoginCommand('openai', { token: true })).toBe(1);

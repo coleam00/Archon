@@ -227,6 +227,42 @@ for (const selection of ['flag', 'workflow', 'config'] as const) {
   });
 }
 
+it('a container run under credentials.requireStored with no stored credential refuses before the container', async () => {
+  const codebases = await import('@archon/core/db/codebases');
+  (codebases.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+    id: 'folder-cb',
+    name: 'folder',
+    default_cwd: '/test/path',
+    kind: 'folder',
+    default_branch: null,
+  });
+  mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
+    workflows: [
+      makeTestWorkflowWithSource({
+        name: 'container-required',
+        provider: 'claude',
+        nodes: [{ id: 'ai', prompt: 'hello' }],
+      }),
+    ],
+    errors: [],
+  });
+  const host = createTestWorkflowHost();
+  host.deps.isPerUserProviderKeysEnabled = () => true;
+  host.deps.getUserProviderCredential = async () => undefined;
+  const loadConfig = host.deps.loadConfig;
+  host.deps.loadConfig = async cwd => ({
+    ...(await loadConfig(cwd)),
+    credentials: { requireStored: ['anthropic'] },
+  });
+  mockFolderBackendPrepare.mockClear();
+  await expect(
+    workflowRunCommand(host, '/test/path', 'container-required', 'go', { container: true })
+  ).rejects.toThrow(
+    "credentials.requireStored lists 'anthropic', and Archon user 'user-cli-1' has no stored credential this provider uses"
+  );
+  expect(mockFolderBackendPrepare).not.toHaveBeenCalled();
+});
+
 const trackTempRoot = trackTempRoots();
 
 /**
