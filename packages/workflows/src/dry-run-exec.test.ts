@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { makeTestWorkflow } from './test-utils';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { inputEnvKey } from './schemas/node-bindings';
-import { NODE_OUTPUT_MAX_BYTES } from './subprocess';
+import * as subprocess from './subprocess';
 
 const { temporaryDirectory } = useDryRunFiles();
 
@@ -66,26 +66,34 @@ describe('dry-run code execution', () => {
     });
   });
 
-  test('shares the live output limit: 5 MB completes, past the limit fails naming it', async () => {
+  test('shares the live output limit: the limit completes, past it fails naming it', async () => {
+    // A small limit, so the overflow does not take a 64 MiB write.
+    const limitBytes = 64 * 1024;
+    const original = subprocess.runSubprocess;
+    const spy = spyOn(subprocess, 'runSubprocess').mockImplementation(
+      (context, cmd, args, options) =>
+        original(context, cmd, args, { ...options, outputLimitBytes: limitBytes })
+    );
     const produce = (bytes: number) =>
       makeTestWorkflow({
         name: 'bash-large',
         nodes: [{ id: 'producer', bash: `head -c ${bytes} /dev/zero | tr '\\0' x` }],
       });
-    expect((await dryRunWorkflow({ workflow: produce(5_000_000), execCode: true })).outcome).toBe(
-      'completed'
-    );
+    try {
+      expect(
+        (await dryRunWorkflow({ workflow: produce(limitBytes), execCode: true })).outcome
+      ).toBe('completed');
 
-    const overflow = await dryRunWorkflow({
-      workflow: produce(NODE_OUTPUT_MAX_BYTES + 1),
-      execCode: true,
-    });
-    expect(overflow.outcome).toBe('failed');
-    const reason = overflow.trace[0]?.reason ?? '';
-    expect(reason).toContain("Bash node 'producer'");
-    expect(reason).toContain('[error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]');
-    expect(reason).toContain(String(NODE_OUTPUT_MAX_BYTES));
-    expect(reason).not.toContain('xxxx');
+      const overflow = await dryRunWorkflow({ workflow: produce(limitBytes + 1), execCode: true });
+      expect(overflow.outcome).toBe('failed');
+      const reason = overflow.trace[0]?.reason ?? '';
+      expect(reason).toContain("Bash node 'producer'");
+      expect(reason).toContain('[error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]');
+      expect(reason).toContain(String(limitBytes));
+      expect(reason).not.toContain('xxxx');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test.each([

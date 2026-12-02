@@ -2,7 +2,8 @@
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { NODE_OUTPUT_MAX_BYTES, recordNodeProcessTrees } from '../../../subprocess';
+import * as subprocess from '../../../subprocess';
+import { recordNodeProcessTrees } from '../../../subprocess';
 import { delimiter, join } from 'path';
 import { installArchonCliShim, publishArchonCliCommand } from '@archon/paths/cli-command';
 import { envPath } from '@archon/paths/env-path';
@@ -227,6 +228,8 @@ describe('executeDagWorkflow -- bash nodes', () => {
     expect(errorMsg).toContain('[stdout]');
   });
 
+  // A small limit, so the overflow does not take a 64 MiB write.
+  const outputLimitBytes = 64 * 1024;
   it.each([
     {
       label: "Bash node 'big-bash'",
@@ -234,7 +237,7 @@ describe('executeDagWorkflow -- bash nodes', () => {
         id: 'big-bash',
         kind: 'exec',
         runtime: 'sh',
-        script: `head -c ${NODE_OUTPUT_MAX_BYTES + 1} /dev/zero | tr '\\0' q`,
+        script: `head -c ${outputLimitBytes + 1} /dev/zero | tr '\\0' q`,
       },
     },
     {
@@ -243,26 +246,35 @@ describe('executeDagWorkflow -- bash nodes', () => {
         id: 'big-script',
         kind: 'exec',
         runtime: 'bun',
-        script: `process.stdout.write(Buffer.alloc(${NODE_OUTPUT_MAX_BYTES + 1}, 'q'));`,
+        script: `process.stdout.write(Buffer.alloc(${outputLimitBytes + 1}, 'q'));`,
       },
     },
   ] satisfies { label: string; node: ExecNode }[])(
     '$label past the output limit fails naming the node and the limit',
     async ({ label, node }) => {
       const mockDeps = createMockDeps();
-      await executeDagWorkflow(
-        dagOptions({
-          deps: mockDeps,
-          cwd: testDir,
-          workflow: { name: 'output-limit', nodes: [node] },
-          workflowRun: makeWorkflowRun('output-limit-run'),
-        })
+      const original = subprocess.runSubprocess;
+      const spy = spyOn(subprocess, 'runSubprocess').mockImplementation(
+        (context, cmd, args, options) =>
+          original(context, cmd, args, { ...options, outputLimitBytes })
       );
+      try {
+        await executeDagWorkflow(
+          dagOptions({
+            deps: mockDeps,
+            cwd: testDir,
+            workflow: { name: 'output-limit', nodes: [node] },
+            workflowRun: makeWorkflowRun('output-limit-run'),
+          })
+        );
+      } finally {
+        spy.mockRestore();
+      }
       const error = persistedEvents(mockDeps.store).find(
         event => event.event_type === 'node_failed' && event.step_name === node.id
       )?.data?.error;
       expect(error).toStartWith(`${label} failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: `);
-      expect(error).toContain(String(NODE_OUTPUT_MAX_BYTES));
+      expect(error).toContain(String(outputLimitBytes));
       expect(error).not.toContain('qqqq');
     }
   );
