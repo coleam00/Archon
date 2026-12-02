@@ -88,6 +88,10 @@ export const operatorHelp: HelpGroup = {
           description: "Where the pack's workflows are found when it is not in the checkout",
         },
         { spec: '--only <id,...>', description: 'Write only these bindings' },
+        {
+          spec: '--labellers <login,...>',
+          description: 'Only these forge logins start the label bindings written',
+        },
         { spec: '--force', description: 'Replace binding files that already exist' },
       ],
     },

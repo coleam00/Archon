@@ -802,6 +802,12 @@ ALTER TABLE remote_agent_items ADD COLUMN IF NOT EXISTS moved_on_tie UUID;
 -- column keeps its constraint and meaning; it cannot hold an enum value.
 ALTER TABLE remote_agent_workflow_runs ADD COLUMN IF NOT EXISTS completed_outcome TEXT;
 
+-- When run-file retention removed an ended run's frozen workflow source, artifacts and
+-- log (#6527). Written once, when the retention pass claims the run; NULL means the files
+-- were never retired. The row and its events stay. Declared as TEXT on SQLite.
+ALTER TABLE remote_agent_workflow_runs
+  ADD COLUMN IF NOT EXISTS files_retired_at TIMESTAMP WITH TIME ZONE;
+
 -- Rulings on an item: decisions an operator recorded about it, with no question asked.
 -- Append-only facts, like the item itself: a row is a ruling (text set) or the withdrawal
 -- of one (withdraws set), never updated, and no column records where the item stands.

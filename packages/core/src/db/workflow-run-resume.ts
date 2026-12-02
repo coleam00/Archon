@@ -5,7 +5,13 @@
  */
 import { CANCELLED_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { resumeTransition } from '@archon/workflows/resume-transition';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { toHydratedTimestamp } from './timestamps';
+import {
+  RunFilesRetiredError,
+  assertRunFilesNotRetired,
+  runFilesRetiredMessage,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
 import {
   CAPACITY_WAIT_METADATA_KEY,
   TOOL_CALL_ATTENTION_METADATA_KEY,
@@ -82,7 +88,7 @@ export async function listResumableRunsByParentConversation(
   }
 }
 
-type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata'> & {
+type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_at'> & {
   resource_key?: string | null;
   item_id?: string | null;
 };
@@ -96,7 +102,7 @@ async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorR
     await query('UPDATE remote_agent_workflow_runs SET id = id WHERE id = $1', [id]);
   }
   const priorRows = await query<PriorRunRow>(
-    `SELECT w.status, w.metadata, q.resource_key, w.item_id
+    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
        FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q
          ON q.id = w.id AND q.status = 'admitted'
@@ -272,11 +278,21 @@ export async function resumeWorkflowRun(
   let updateResult:
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
+    | { retired: string }
     | { admitted: WorkflowRun };
   try {
     updateResult = await getDatabase().withTransaction(async query => {
       const prior = await lockPriorRun(query, id);
-      if (!prior || !priorMatchesCursor(prior, cursor)) return { rowCount: 0 };
+      if (!prior) return { rowCount: 0 };
+      // Refused before any admission write: its frozen source is gone. The row lock holds
+      // the marker still against a retention claim racing this resume.
+      const retired = runFilesRetiredMessage({
+        id,
+        files_retired_at:
+          prior.files_retired_at == null ? null : toHydratedTimestamp(prior.files_retired_at),
+      });
+      if (retired) return { retired };
+      if (!priorMatchesCursor(prior, cursor)) return { rowCount: 0 };
       // An automatic claim never continues a run holding a live unknown outcome.
       if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
         return { rowCount: 0 };
@@ -301,6 +317,7 @@ export async function resumeWorkflowRun(
     throw new Error(`Failed to resume workflow run: ${err.message}`);
   }
   if ('busy' in updateResult) throw updateResult.busy;
+  if ('retired' in updateResult) throw new RunFilesRetiredError(updateResult.retired);
 
   if ('rowCount' in updateResult) {
     // CAS miss: the row is no longer resumable — deleted, terminal, or already
@@ -357,6 +374,7 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
              metadata = ${dialect.jsonMerge(metadataWithoutCancelledReason, 2)}
          WHERE id = $1
            AND status = 'cancelled'
+           AND files_retired_at IS NULL
            AND ${cancelledReason} IN (${reasonPlaceholders(3)})`,
         [
           id,
@@ -368,6 +386,12 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
         ]
       );
       if ((result.rowCount ?? 0) === 0) {
+        const current = await query<WorkflowRunRow>(
+          'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
+          [id]
+        );
+        const row = current.rows[0];
+        if (row) assertRunFilesNotRetired(normalizeWorkflowRun(row));
         throw new Error(`Workflow run is not an engine-cancelled fan-out child (id: ${id})`);
       }
       await query(
@@ -388,7 +412,7 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
     });
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Workflow run ')) throw error;
-    if (error instanceof RunLimitError) throw error;
+    if (error instanceof RunLimitError || error instanceof RunFilesRetiredError) throw error;
     const err = error as Error;
     getLog().error({ err, workflowRunId: id }, 'db.workflow_run_fan_out_recover_failed');
     throw new Error(`Failed to recover cancelled fan-out run: ${err.message}`);

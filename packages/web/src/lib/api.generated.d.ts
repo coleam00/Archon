@@ -7067,6 +7067,8 @@ export interface components {
           }
         | unknown;
       item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
       codebase_name: string | null;
       platform_type: string | null;
       worker_platform_id: string | null;
@@ -8414,6 +8416,40 @@ export interface components {
             hostId: string;
             behind: number;
           };
+        }
+      | {
+          /** @enum {string} */
+          kind: 'no_waker';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          continuations: {
+            runId: string;
+            workflow: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+          }[];
+          lastPass: string | null;
+          wakeWith: string[];
         };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
@@ -8933,6 +8969,40 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'no_waker';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            continuations: {
+              runId: string;
+              workflow: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+            }[];
+            lastPass: string | null;
+            wakeWith: string[];
           }
         | unknown;
     };
@@ -9601,6 +9671,40 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'no_waker';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            continuations: {
+              runId: string;
+              workflow: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+            }[];
+            lastPass: string | null;
+            wakeWith: string[];
           }
       )[];
       answers: (
@@ -10622,6 +10726,40 @@ export interface components {
                 behind: number;
               };
             }
+          | {
+              /** @enum {string} */
+              kind: 'no_waker';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string | null;
+              continuations: {
+                runId: string;
+                workflow: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+              }[];
+              lastPass: string | null;
+              wakeWith: string[];
+            }
         )[];
         answers: (
           | {
@@ -11562,6 +11700,40 @@ export interface components {
                   hostId: string;
                   behind: number;
                 };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'no_waker';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                continuations: {
+                  runId: string;
+                  workflow: string;
+                  project: {
+                    key: string;
+                    codebaseId: string | null;
+                    name: string;
+                  } | null;
+                }[];
+                lastPass: string | null;
+                wakeWith: string[];
               };
         }
       | (
@@ -11860,6 +12032,7 @@ export interface components {
       message: string;
       files: {
         removedBytes: number;
+        removedSourceEntries: number;
         failed: {
           path: string;
           error: string;
@@ -11950,6 +12123,8 @@ export interface components {
           }
         | unknown;
       item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
       /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
@@ -12822,6 +12997,7 @@ export interface components {
           instrument: string | null;
           measured_by: string[];
           value: number;
+          median?: number;
           n: number;
           interval: {
             low: number;
@@ -13151,6 +13327,15 @@ export interface components {
               metric: string;
               cost_of?: string;
             }
+          | {
+              /** @enum {string} */
+              shape: 'score';
+              title: string;
+              metric: string;
+              /** @enum {string} */
+              statistic: 'mean' | 'median';
+              unit: string;
+            }
         )[];
       }[];
       errors: {
@@ -13180,6 +13365,7 @@ export interface components {
       lastPass: {
         at: string;
         pid: number;
+        host?: string;
         ok: boolean;
         parts: {
           wake?: {
@@ -13191,6 +13377,22 @@ export interface components {
             at: string;
             ok: boolean;
             errors: string[];
+          };
+          retention?: {
+            at: string;
+            ok: boolean;
+            errors: string[];
+            runs?: number;
+            bytes?: number;
+            kept?: {
+              runId: string;
+              reason: string;
+              detail?: string;
+            }[];
+            unlocated?: {
+              runId: string;
+              reason: string;
+            }[];
           };
         };
         lastFailure?: {
@@ -13384,6 +13586,15 @@ export interface components {
               title: string;
               metric: string;
               cost_of?: string;
+            }
+          | {
+              /** @enum {string} */
+              shape: 'score';
+              title: string;
+              metric: string;
+              /** @enum {string} */
+              statistic: 'mean' | 'median';
+              unit: string;
             }
         )[];
         problem: string | null;

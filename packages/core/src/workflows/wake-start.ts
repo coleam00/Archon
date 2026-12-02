@@ -14,7 +14,6 @@
  */
 import type { WakeMapping, WakeStart } from '../db/item-waits';
 import { capturedSourceRoots, resolveRunSourceCapture } from '@archon/workflows/workflow-source';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import type { BindingDefinitionsDeps } from './definition-source';
 import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { recordedCheckout } from './asks-settled';
@@ -67,6 +66,7 @@ export function createWakeMapping(
       // A run that recorded no source (an older Archon ran it) has no declaration to check
       // against; preparation checks the inputs the start then gets.
       if (capture === undefined) return [];
+      const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
       const discovered = await discoverWorkflowsWithConfig(
         launch.cwd,
         deps.loadConfig,

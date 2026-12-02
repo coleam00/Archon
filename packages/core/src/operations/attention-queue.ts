@@ -11,6 +11,7 @@ import {
   type ProjectRef,
 } from '@archon/workflows/attention-queue';
 import {
+  noWakerItems,
   overdueWaitItems,
   type WaitItemStore,
   openAskItems,
@@ -35,6 +36,8 @@ import {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
+import { wakerAbsence } from '../workflows/wake-last-pass';
+import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
 // Lazy logger: never at module scope.
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -124,6 +127,33 @@ export function attentionQueueSource<
         return null;
       }
     },
+  };
+}
+
+/**
+ * `source` with the install's `no_waker` item among the items no run holds: the due
+ * continuations a wake pass would take, while the wakers' records prove none can pass
+ * (`wakerAbsence`). Only the surfaces the item is scoped to add it, the CLI's attention list
+ * and the chat attention tool; a server's routes and the attention stream do not.
+ */
+export function withNoWakerItem<
+  Source extends AttentionQueueSource & {
+    store: Pick<IWorkflowStore, 'listDueWorkflowContinuations' | 'getCodebase'>;
+  },
+>(source: Source): Source {
+  const { store, itemsWithoutRun } = source;
+  return {
+    ...source,
+    itemsWithoutRun: async () => [
+      ...((await itemsWithoutRun?.()) ?? []),
+      ...(await noWakerItems(store, {
+        absence: now => wakerAbsence(now),
+        // Every due run, not one pass's batch, so each reader can find their own among them.
+        due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+        // Loaded only once no waker passes, so an ordinary read pays nothing for it.
+        storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
+      })),
+    ],
   };
 }
 

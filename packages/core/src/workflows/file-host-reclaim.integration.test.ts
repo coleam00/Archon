@@ -1,5 +1,6 @@
 // @archon-test-isolated
-import { afterEach, expect, mock, test } from 'bun:test';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import * as gitModule from '@archon/git';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,6 +10,9 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { toBranchName, toRepoPath } from '@archon/git';
 import { configureIsolation, WorktreeProvider } from '@archon/isolation';
 import { setPlatformPolicies } from '../platforms/registry';
+// Worktree creation waits up to a second for the clock to pass before refreshing the index,
+// a speedup for later `git status` calls that changes nothing these tests observe.
+spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
 
 setLogLevel('silent');
 const sqlOpen = mock(() => {

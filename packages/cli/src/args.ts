@@ -70,6 +70,9 @@ export const cliArgOptions: CliArgOptions = {
   yes: { type: 'boolean' },
   // `workflow cleanup --orphans`: list, or with --yes remove, files of runs with no row.
   orphans: { type: 'boolean' },
+  // `workflow cleanup --retention`: list, or with --yes remove, files of ended runs past
+  // retention.days, keeping their rows.
+  retention: { type: 'boolean' },
   force: { type: 'boolean' },
   merged: { type: 'boolean' },
   move: { type: 'boolean' },
@@ -82,6 +85,8 @@ export const cliArgOptions: CliArgOptions = {
   priority: { type: 'boolean' },
   clear: { type: 'boolean' },
   all: { type: 'boolean' },
+  // `workflow status --lost`: only the runs whose recorded owner does not answer.
+  lost: { type: 'boolean' },
   status: { type: 'string' },
   limit: { type: 'string' },
   'if-revision': { type: 'string' },
@@ -134,6 +139,8 @@ export const cliArgOptions: CliArgOptions = {
   // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
   // `merged` and `landing` write on it.
   'item-of': { type: 'string' },
+  // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
+  'project-of': { type: 'string' },
   // `workflow rule --withdraw <ruling-id>` and `workflow answer --withdraw <ref>`.
   withdraw: { type: 'string' },
   // `workflow merged --change <ref> --at <ISO> --commit <sha>`: the merge the forge reported.
@@ -148,11 +155,13 @@ export const cliArgOptions: CliArgOptions = {
   ref: { type: 'string' },
   inputs: { type: 'string' },
   owner: { type: 'string' },
-  // `archon pack bindings`: the operator's choices a pack's binding declaration lacks. It
-  // also reads `--out`, `--config` and `--workflow-source`, declared above.
+  // `archon pack bindings`: the operator's choices a pack's binding declaration lacks, and
+  // `--labellers`, who on this install may start its label bindings. It also reads `--out`,
+  // `--config` and `--workflow-source`, declared above.
   repo: { type: 'string' },
   'run-as': { type: 'string' },
   only: { type: 'string' },
+  labellers: { type: 'string' },
   // Private sealed handoff appended by the parent of a detached workflow run.
   'internal-detached-run-config': { type: 'string' },
   // Private handoff: the run row the detached parent created before forking (#2872).

@@ -230,4 +230,19 @@ describe('readSuppliedInputs (#5678)', () => {
     const path = import.meta.path; // this test file: it exists
     expect(await readSuppliedInputs({ inputs: [`big=${path}`] })).toEqual({ big: path });
   });
+
+  it('starts from the recorded inputs, and --input or --input-file replaces the one it names', async () => {
+    const { readSuppliedInputs } = await import('./workflow-run-admission');
+    const path = import.meta.path;
+    const supplied = await readSuppliedInputs({
+      recordedInputs: { a: 'recorded a', b: 'recorded b', c: 'recorded c' },
+      inputs: ['a=typed'],
+      inputFiles: { b: path },
+    });
+    expect(supplied).toEqual({
+      a: 'typed',
+      b: await Bun.file(path).text(),
+      c: 'recorded c',
+    });
+  });
 });

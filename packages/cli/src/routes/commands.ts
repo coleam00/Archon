@@ -119,6 +119,7 @@ export async function runPack({
     config: text('config'),
     workflowSource: text('workflow-source'),
     only: text('only'),
+    labellers: text('labellers'),
     force: values.force === true,
     json,
   });
