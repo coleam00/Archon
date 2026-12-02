@@ -2538,11 +2538,13 @@ describe('compiled CLI update notices', () => {
     expect(shouldShowUpdateNotice(true, {}, 'version', undefined)).toBe(false);
   });
 
-  // The process cases: the notice reaches stderr after a failed run, --json keeps stdout
-  // one document, and an unanswered release check does not hold the process open. A stale
-  // cache shows nothing: update-check.test.ts proves takeCachedUpdateNotice ignores it.
+  // The process cases: the notice reaches stderr after a failed run or resume, --json
+  // keeps stdout one document, and an unanswered release check does not hold the process
+  // open. A stale cache shows nothing: update-check.test.ts proves takeCachedUpdateNotice
+  // ignores it.
   const cases = [
     { args: ['workflow', 'run'], notice: true, status: 1 },
+    { args: ['workflow', 'resume'], notice: true, status: 1 },
     { args: ['workflow', 'run', '--json'], notice: false, status: 1 },
     { args: ['workflow', 'run'], notice: false, status: 1, stale: true, pending: true },
   ];
@@ -2963,6 +2965,55 @@ describe('setup provider selection dispatch', () => {
       }
     });
   }
+
+  // A process: the boot captures inheritedEnv before loadCliEnv applies the home .env,
+  // and setup receives both. The cases above hand runCli the two envs themselves.
+  it('hands setup the shell environment beside the one the home env file loaded', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-setup-env-'));
+    const cwd = join(root, 'repo');
+    mkdirSync(cwd);
+    const preload = join(root, 'preload.ts');
+    writeFileSync(join(root, '.env'), 'GITHUB_TOKEN=file-token\n');
+    writeFileSync(
+      preload,
+      `import { mock } from 'bun:test';
+mock.module(${JSON.stringify(join(repoRoot, 'packages/cli/src/commands/setup.ts'))}, () => ({
+  setupCommand: async options => {
+    console.log(JSON.stringify({ inheritedToken: options.inheritedEnv?.GITHUB_TOKEN, effectiveToken: process.env.GITHUB_TOKEN }));
+    return 0;
+  },
+}));
+`
+    );
+    try {
+      const result = spawnSync(
+        process.execPath,
+        ['--no-env-file', '--preload', preload, CLI_ENTRY, 'setup', '--providers=', '--cwd', cwd],
+        {
+          cwd,
+          encoding: 'utf8',
+          timeout: testTimeout(10_000),
+          env: {
+            ...process.env,
+            HOME: root,
+            USERPROFILE: root,
+            ARCHON_HOME: root,
+            ARCHON_TELEMETRY_DISABLED: '1',
+            GITHUB_TOKEN: 'shell-token',
+            WORKFLOW_ID: '',
+          },
+        }
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const line = result.stdout.split('\n').find(entry => entry.startsWith('{'));
+      expect(JSON.parse(line ?? '')).toEqual({
+        inheritedToken: 'shell-token',
+        effectiveToken: 'file-token',
+      });
+    } finally {
+      await removeTempTree(root);
+    }
+  });
 });
 
 // An operator validates a staged pack before installing it. The source's own workflows are

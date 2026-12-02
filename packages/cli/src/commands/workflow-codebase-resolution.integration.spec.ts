@@ -619,11 +619,17 @@ test('explicit project binds a separate clone while preserving launch source and
     ]);
     // A detached launch starts a child from the CLI's own entry, so it runs as a process;
     // the rest run in process.
-    const run = async (flags: string[]): Promise<{ status: number | null; output: string }> => {
+    const run = async (
+      flags: string[]
+    ): Promise<{ status: number | null; stdout: string; output: string }> => {
       const args = ['workflow', 'run', 'binding', '--cwd', join(clone, 'subdir'), ...flags];
       if (!flags.includes('--detach')) return await captureCli(args, { ARCHON_HOME: home });
       const result = spawnCli(args, root, home);
-      return { status: result.status, output: result.stdout + result.stderr };
+      return {
+        status: result.status,
+        stdout: result.stdout,
+        output: result.stdout + result.stderr,
+      };
     };
     const runs = db.query<RunRow & { id: string; metadata: string; output_root: string }, []>(
       'SELECT id, codebase_id, working_path, status, metadata, output_root FROM remote_agent_workflow_runs ORDER BY rowid'
@@ -654,7 +660,7 @@ test('explicit project binds a separate clone while preserving launch source and
       const launched = await run(['--project', selector, ...flags]);
       expect(launched.status, launched.output).toBe(0);
       if (flags.includes('--detach')) {
-        const receipt = z.object({ runId: z.string() }).parse(JSON.parse(launched.output));
+        const receipt = z.object({ runId: z.string() }).parse(JSON.parse(launched.stdout));
         await waitForTerminalRun(db, receipt.runId);
         expect(runs.all().at(-1)?.id).toBe(receipt.runId);
       }

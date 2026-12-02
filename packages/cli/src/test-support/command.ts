@@ -2,6 +2,7 @@ import { spyOn } from 'bun:test';
 import { format } from 'node:util';
 import { closeDatabase } from '@archon/core/db/connection';
 import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
+import { applyEnvLogLevel, resetLogLevelOverride } from '@archon/paths/logger';
 import type { CliEnv } from '../run-cli';
 
 type Captured = { status: number; stdout: string; stderr: string; output: string };
@@ -17,8 +18,8 @@ export async function captureCommand(
  * Runs `command` with `env` applied, capturing console output and log lines; a number
  * it returns is its exit status, a throw is status 1. With `streams`, writes straight
  * to process.stdout and process.stderr are captured too, in order with console output.
- * `level` is the log level the command starts at; `process` is the one a fresh process
- * reads from LOG_LEVEL.
+ * `level` is the log level the command starts at; `process` is the one the CLI boot
+ * applies from LOG_LEVEL, including its fallback for an invalid value.
  */
 async function capture(
   env: NodeJS.ProcessEnv,
@@ -29,38 +30,44 @@ async function capture(
   const level = getLogLevel();
   let stdout = '';
   let stderr = '';
-  const log = spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
-    stdout += `${format(...args)}\n`;
-  });
-  const error = spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-    stderr += `${format(...args)}\n`;
-  });
-  const spies = [log, error];
-  if (streams) {
-    spies.push(
-      spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
-        stderr += `${format(...args)}\n`;
-      }),
-      // utils/stdout.ts waits on the write callback, so the spy must call it.
-      spyOn(process.stdout, 'write').mockImplementation(
-        streamWrite(text => {
-          stdout += text;
-        })
-      ),
-      spyOn(process.stderr, 'write').mockImplementation(
-        streamWrite(text => {
-          stderr += text;
-        })
-      )
-    );
-  }
-  setLogSink(line => {
-    stderr += line;
-  });
-  Object.assign(process.env, { DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' }, env);
-  setLogLevel(start === 'debug' ? 'debug' : process.env.LOG_LEVEL || 'info');
+  const spies: ReturnType<typeof spyOn>[] = [];
   let status = 0;
   try {
+    spies.push(
+      spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+        stdout += `${format(...args)}\n`;
+      }),
+      spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+        stderr += `${format(...args)}\n`;
+      })
+    );
+    if (streams) {
+      spies.push(
+        spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+          stderr += `${format(...args)}\n`;
+        }),
+        // utils/stdout.ts waits on the write callback, so the spy must call it.
+        spyOn(process.stdout, 'write').mockImplementation(
+          streamWrite(text => {
+            stdout += text;
+          })
+        ),
+        spyOn(process.stderr, 'write').mockImplementation(
+          streamWrite(text => {
+            stderr += text;
+          })
+        )
+      );
+    }
+    setLogSink(line => {
+      stderr += line;
+    });
+    Object.assign(process.env, { DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' }, env);
+    if (start === 'debug') setLogLevel('debug');
+    else {
+      resetLogLevelOverride();
+      applyEnvLogLevel();
+    }
     status = (await command()) ?? 0;
   } catch (error) {
     status = 1;
