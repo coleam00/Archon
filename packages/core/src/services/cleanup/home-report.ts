@@ -10,6 +10,8 @@
  * - every size is `pathBytes`, the walk removal measures with;
  * - whether a path is where its name says is `containment`'s answer, the one discovery, the
  *   orphan scan and retention read; a path that is not is listed and never measured;
+ * - whether a path may be removed is `removalCandidate`'s answer, which every removal, the
+ *   pass and the orphan scan read: a tree holding a link out of the workspace never goes;
  * - which project a run's event rows belong to is `runStorageRoot`, the rule its files use.
  */
 import { lstat, readdir } from 'node:fs/promises';

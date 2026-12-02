@@ -621,9 +621,10 @@ When a project's `workflow-source/runs/` exists but cannot be read (a relocated 
 whose volume is offline), cleanup removes none of its entries and reports why.
 When `cleanup <days>` cannot remove a path it reports it
 with its error, and the run's row stays deleted. Archon removes a path only where it sits on disk under
-`$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, or the
+`$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the
 path is itself a link other than a run's frozen-source link into its project's source
-store, the path is reported and left in place.
+store, or it holds a link leading out of `$ARCHON_HOME/workspaces`, the path is reported
+and left in place.
 
 `archon workflow cleanup --orphans` finds what earlier deletions left: run-id paths whose
 run has no row in the selected store. It lists them with their sizes and removes them only

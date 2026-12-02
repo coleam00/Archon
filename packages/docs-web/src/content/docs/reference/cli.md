@@ -157,8 +157,11 @@ that is a link, such as a capture moved out of the home and linked back. Such a 
 never eligible and never removed: the retention pass keeps that run's files, link
 included, and the store sweep leaves the entry. Any other link under a project that leads
 out of `$ARCHON_HOME/workspaces`, such as one inside a worktree, or a local project's
-`source` link to its checkout, is listed the same way. The report never follows such a
-path, and `--orphans` never lists it to remove. `Other files in the home` is the home's size less its projects, its legacy
+`source` link to its checkout, is listed the same way. When such a link sits inside a
+run's files (say, under its artifacts), the tree that holds it is never removed either:
+the retention pass keeps that run whole and counts none of it as eligible. Every removal
+Archon makes goes through this one check. The report never follows such a path, and
+`--orphans` never lists it to remove. `Other files in the home` is the home's size less its projects, its legacy
 worktrees and, for SQLite or the file store, its store: configuration, caches, plugins
 and the like. A PostgreSQL database is not in the home, so its size is not part of the
 home's. The home's sizes come from one walk of it, but the retention dry run and the
@@ -2506,7 +2509,8 @@ path is 6 hours past its last change, so the message gives the time after which 
 lists them.
 A path that is not where its name says under `$ARCHON_HOME/workspaces` (its directory, or the
 path itself, is a link other than a run's frozen-source link into its project's source
-store) is reported and never removed.
+store), or that holds a link leading out of `$ARCHON_HOME/workspaces`, is reported and never
+removed.
 
 ```bash
 archon workflow cleanup              # Default: 7 days
@@ -2527,7 +2531,7 @@ removal failed part way. The runs keep their rows and
 events, and a later `--retention` does not list them again. Each run past the window that
 keeps its files is printed with why: it has not ended, it left asks or waits open on its
 item, a sub-run of it has not ended, a run that continues from it has not ended, or one
-of its files or run directories is a link Archon does not follow, or this install uses a
+of its files or run directories is, or holds, a link Archon does not follow, or this install uses a
 PostgreSQL database other Archon homes may share (then every run is kept). A run whose
 files it could not find is printed because no storage location can be built for it. A path
 it could not check

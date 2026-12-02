@@ -23,7 +23,7 @@ import {
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { DeletedWorkflowRun } from '@archon/workflows/store';
 import { readHomeReport } from './home-report';
-import { ORPHAN_MIN_AGE_MS } from './run-files';
+import { ORPHAN_MIN_AGE_MS, findOrphanRunFiles } from './run-files';
 import { runRetentionPass } from './run-retention';
 import type { StoreInspection } from './store-inspection';
 
@@ -185,6 +185,13 @@ test('each category of each project splits into eligible, orphan, recent and hel
   const capture = join(elsewhere, 'capture');
   await file(join(capture, 'workflow.yaml'), 3000);
   const relocatedEntry = await link(join(storeDir, 'd'.repeat(64)), capture);
+  // An expired, recorded run whose artifacts hold a link to a file outside: removing its
+  // artifacts would unlink it, so the pass keeps the run and the report lists the link.
+  await file(join(getRunArtifactsDirForRoot(repo, id(7)), 'report.md'), 64);
+  const nestedLink = await link(
+    join(getRunArtifactsDirForRoot(repo, id(7)), 'external.bin'),
+    join(elsewhere, 'big.bin')
+  );
   await file(join(repo, 'state', 'doc.json'), 20);
   // A log with no row that is itself a link, which removal never follows.
   const linkedLog = await link(getRunLogPathForRoot(repo, id(37)), join(elsewhere, 'big.bin'));
@@ -221,6 +228,7 @@ test('each category of each project splits into eligible, orphan, recent and hel
       { n: 4, root: repo, ended: 20, keptBy: 'open_asks_or_waits' },
       { n: 5, root: repo, ended: 30 },
       { n: 6, root: repo, ended: 30 },
+      { n: 7, root: repo, ended: 30 },
       { n: 3, root: other, ended: 20 },
     ],
     new Map([
@@ -242,6 +250,7 @@ test('each category of each project splits into eligible, orphan, recent and hel
   expect(report.kept).toEqual([
     { runId: id(4), reason: 'open_asks_or_waits' },
     { runId: id(6), reason: 'outside_workspace', detail: expect.stringContaining(outsideSource) },
+    { runId: id(7), reason: 'outside_workspace', detail: expect.stringContaining(nestedLink) },
   ]);
   expect(report.store).toMatchObject({
     bytes: 1234,
@@ -302,6 +311,15 @@ test('each category of each project splits into eligible, orphan, recent and hel
   // capture's link is in neither the eligible nor the orphan figures above.
   expect(r?.outside).toContainEqual({ path: relocatedEntry, linksTo: await realpath(capture) });
   expect(r?.outside).toContainEqual({
+    path: nestedLink,
+    linksTo: await realpath(join(elsewhere, 'big.bin')),
+  });
+  // The orphan scan itself names the relocated capture, not only the report's walk.
+  expect((await findOrphanRunFiles(inspection.store)).linked).toContainEqual({
+    path: relocatedEntry,
+    linksTo: await realpath(capture),
+  });
+  expect(r?.outside).toContainEqual({
     path: worktreeLink,
     linksTo: await realpath(join(elsewhere, 'big.bin')),
   });
@@ -338,6 +356,7 @@ test('each category of each project splits into eligible, orphan, recent and hel
     });
   expect((await lstat(outsideSource)).isSymbolicLink()).toBe(true);
   expect((await lstat(relocatedEntry)).isSymbolicLink()).toBe(true);
+  expect((await lstat(nestedLink)).isSymbolicLink()).toBe(true);
 });
 
 test('with retention off nothing is eligible, and orphans are still shown', async () => {

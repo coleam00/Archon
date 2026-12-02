@@ -54,15 +54,19 @@ const removeTree: RemovePath = path => rm(path, { recursive: true, force: true }
 /**
  * A dry run's stand-in for removal: removes nothing, and throws where removing `path` would
  * be refused, so a dry run counts only what a pass can free. Unlinking an entry needs write
- * and search on its directory, and emptying a directory needs to read, write and search it.
+ * and search on its directory. Emptying a directory means listing it and unlinking its
+ * entries, so a directory with entries needs read, write and search; an empty one goes on
+ * its parent's permissions alone.
  */
 export const checkRemovable: RemovePath = async path => {
-  const { R_OK, W_OK, X_OK } = constants;
+  const { W_OK, X_OK } = constants;
   await access(dirname(path), W_OK | X_OK);
   const check = async (dir: string): Promise<void> => {
-    await access(dir, R_OK | W_OK | X_OK);
-    for (const entry of await readdir(dir, { withFileTypes: true }))
-      if (entry.isDirectory()) await check(join(dir, entry.name));
+    // Listing it, as removal does, needs read; refused here where removal would be.
+    const entries = await readdir(dir, { withFileTypes: true });
+    if (entries.length === 0) return;
+    await access(dir, W_OK | X_OK);
+    for (const entry of entries) if (entry.isDirectory()) await check(join(dir, entry.name));
   };
   if ((await lstat(path)).isDirectory()) await check(path);
 };
@@ -158,16 +162,16 @@ function emptyReport(): RunFilesReport {
 }
 
 /**
- * The run's paths that are not where their names say (`containment`): removal refuses each
- * of them, so a caller that must remove all three or none checks first.
+ * The links that stop the run's paths from being removed (`removalCandidate`): removal
+ * refuses each such path, so a caller that must remove all three or none checks first.
  */
 export async function runPathsOutsideWorkspace(
   paths: readonly string[]
 ): Promise<{ path: string; linksTo: string }[]> {
   const outside: { path: string; linksTo: string }[] = [];
   for (const path of paths) {
-    const where = await containment(path);
-    if (typeof where === 'object') outside.push({ path, linksTo: where.linksTo });
+    const candidate = await removalCandidate(path);
+    if (typeof candidate === 'object' && 'outside' in candidate) outside.push(...candidate.outside);
   }
   return outside;
 }
@@ -178,23 +182,33 @@ async function removePaths(
   report: RunFilesReport,
   remove: RemovePath
 ): Promise<void> {
-  for (const path of paths) {
-    try {
-      const where = await containment(path);
-      if (where === 'missing') continue;
-      if (where !== 'contained') {
-        report.failed.push({
-          path,
-          error: `not removed: it is ${where.linksTo}, outside the project workspace`,
-        });
-        continue;
-      }
-      const bytes = await pathBytes(path);
-      await remove(path);
-      report.removedBytes += bytes;
-    } catch (error) {
-      if (!isNotFound(error)) report.failed.push({ path, error: describe(error) });
+  for (const path of paths) await removePath(path, report, remove);
+}
+
+/**
+ * Remove one path when `removalCandidate` allows it, adding its bytes to `report`; true when
+ * it went. Every removal goes through here, so nothing that links out of the workspace is
+ * removed by any route.
+ */
+async function removePath(
+  path: string,
+  report: RunFilesReport,
+  remove: RemovePath
+): Promise<boolean> {
+  try {
+    const candidate = await removalCandidate(path);
+    if (candidate === 'missing') return false;
+    if ('outside' in candidate) {
+      const links = candidate.outside.map(link => `${link.path} is ${link.linksTo}`).join('; ');
+      report.failed.push({ path, error: `not removed: ${links}, outside the project workspace` });
+      return false;
     }
+    await remove(path);
+    report.removedBytes += candidate.bytes;
+    return true;
+  } catch (error) {
+    if (!isNotFound(error)) report.failed.push({ path, error: describe(error) });
+    return false;
   }
 }
 
@@ -431,6 +445,26 @@ export async function linksOutOfWorkspace(paths: readonly string[]): Promise<Lin
   return outside;
 }
 
+/**
+ * Whether `path` may be removed, and how many bytes it holds: the one check every removal
+ * reads, and with it the retention pass (dry run and applied), the orphan scan, the store
+ * sweep and the report. A path may go only when it is where its name says (`containment`)
+ * and nothing under it is a link that leads out of the workspaces root: removing such a tree
+ * would unlink a reference the operator made, so its links are returned instead, to be
+ * listed and kept.
+ */
+export async function removalCandidate(
+  path: string
+): Promise<'missing' | { bytes: number } | { outside: LinkedPath[] }> {
+  const where = await containment(path);
+  if (where === 'missing') return 'missing';
+  if (where !== 'contained') return { outside: [{ path, linksTo: where.linksTo }] };
+  const links: string[] = [];
+  const bytes = await pathBytes(path, { links });
+  const outside = await linksOutOfWorkspace(links);
+  return outside.length > 0 ? { outside } : { bytes };
+}
+
 /** Where a link leads: its resolved path, or the path it names when that does not exist. */
 async function linkTarget(path: string): Promise<string> {
   try {
@@ -486,8 +520,15 @@ async function scanRunDirectory(
       }
     }
     if (await hasRow(id)) continue;
+    // An orphan is listed only when its removal could go ahead; what stops it is shown.
+    const candidate = await removalCandidate(path);
+    if (candidate === 'missing') continue;
+    if ('outside' in candidate) {
+      result.linked.push(...candidate.outside);
+      continue;
+    }
     const changed = (await lstat(path)).mtimeMs;
-    const found = { path, project, file: kind, bytes: await pathBytes(path) };
+    const found = { path, project, file: kind, bytes: candidate.bytes };
     if (now - changed >= ORPHAN_MIN_AGE_MS) {
       result.orphans.push({ ...found, kind: 'run' });
       continue;
@@ -536,12 +577,12 @@ export async function sourceEntriesFreedBy(
   const where = await containment(storeDir);
   if (where === 'missing') return 'missing';
   if (where !== 'contained') return { linksTo: where.linksTo };
-  const linked = await linkedStoreEntries(storeDir);
+  const { keeping, linked } = await keptStoreEntries(storeDir);
   const paths = await unreferencedEntries({
     storeDir,
     runsDir: sourceRunsDir(project),
     ignoring: leaving,
-    keeping: new Set(linked.map(entry => entry.path)),
+    keeping,
   });
   const entries: { path: string; bytes: number }[] = [];
   for (const path of paths) entries.push({ path, bytes: await pathBytes(path) });
@@ -549,17 +590,23 @@ export async function sourceEntriesFreedBy(
 }
 
 /**
- * The store's entries that are not where their names say (`containment`), such as a
- * capture moved elsewhere and linked back: listed, never withdrawn or removed.
+ * The store's entries that may not be removed (`removalCandidate`), such as a capture moved
+ * elsewhere and linked back: kept out of every listing, withdrawal and removal, with the
+ * links that stop them.
  */
-async function linkedStoreEntries(storeDir: string): Promise<LinkedPath[]> {
-  const linked: LinkedPath[] = [];
+async function keptStoreEntries(
+  storeDir: string
+): Promise<{ keeping: Set<string>; linked: LinkedPath[] }> {
+  const kept = { keeping: new Set<string>(), linked: [] as LinkedPath[] };
   for (const entry of await children(storeDir)) {
     const path = join(storeDir, entry.name);
-    const where = await containment(path);
-    if (typeof where === 'object') linked.push({ path, linksTo: where.linksTo });
+    const candidate = await removalCandidate(path);
+    if (typeof candidate === 'object' && 'outside' in candidate) {
+      kept.keeping.add(path);
+      kept.linked.push(...candidate.outside);
+    }
   }
-  return linked;
+  return kept;
 }
 
 /**
@@ -583,26 +630,18 @@ async function sweepSourceStore(
       });
       return;
     }
-    const linked = await linkedStoreEntries(storeDir);
+    const { keeping } = await keptStoreEntries(storeDir);
     withdrawn = await withdrawUnreferencedEntries({
       storeDir,
       runsDir: sourceRunsDir(project),
-      keeping: new Set(linked.map(entry => entry.path)),
+      keeping,
     });
   } catch (error) {
     report.failed.push({ path: storeDir, error: `not swept: ${describe(error)}` });
     return;
   }
-  for (const path of withdrawn) {
-    try {
-      const bytes = await pathBytes(path);
-      await remove(path);
-      report.removedBytes += bytes;
-      report.removedSourceEntries++;
-    } catch (error) {
-      if (!isNotFound(error)) report.failed.push({ path, error: describe(error) });
-    }
-  }
+  for (const path of withdrawn)
+    if (await removePath(path, report, remove)) report.removedSourceEntries++;
 }
 
 /**

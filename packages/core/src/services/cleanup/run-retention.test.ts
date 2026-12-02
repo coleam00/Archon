@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -396,6 +396,33 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       expect(applied.projects).toMatchObject([{ byKind: { source: 0 } }]);
     } finally {
       await chmod(runsDir, 0o755);
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'an empty read-only directory under a writable parent is freed by the dry run as by the pass',
+  async () => {
+    // Removing an empty directory needs only its parent's permission.
+    const artifacts = getRunArtifactsDirForRoot(projectRoot, id(1));
+    await mkdir(artifacts, { recursive: true });
+    await mkdir(join(projectRoot, 'logs'), { recursive: true });
+    await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'y'.repeat(500));
+    await chmod(artifacts, 0o555);
+    const directoryBytes = (await lstat(artifacts)).size;
+    try {
+      const { store } = storeOf({ eligible: [run(1)], kept: [] });
+      const dry = await runRetentionPass(store, { days: 14, apply: false });
+      expect(dry.failed).toEqual([]);
+      expect(dry.projects).toMatchObject([
+        { runs: 1, byKind: { artifacts: directoryBytes, logs: 500, source: 0 } },
+      ]);
+      const applied = await runRetentionPass(store, { days: 14, apply: true });
+      expect(applied.failed).toEqual([]);
+      expect(applied.projects).toEqual(dry.projects);
+      expect(existsSync(artifacts)).toBe(false);
+    } finally {
+      if (existsSync(artifacts)) await chmod(artifacts, 0o755);
     }
   }
 );
