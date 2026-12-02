@@ -26,8 +26,8 @@ import {
   operator,
 } from '../test/orchestrator-agent-harness';
 import { handleMessage } from './orchestrator-agent';
-import { resolveChatModelRequest, resolveTitleRequest } from './chat-request';
-import { buildAiProfile } from '@archon/workflows/model-validation';
+import { resolveChatModelRequest, resolveTitleRequest, titleRequestOptions } from './chat-request';
+import { buildAiProfile, TierResolutionError } from '@archon/workflows/model-validation';
 
 // ─── resolveUserProviderEnvForChat — per-user credential injection ────────────
 
@@ -691,6 +691,63 @@ describe('resolveChatModelRequest', () => {
       { assistants: { claude: {}, codex: {} }, tiers }
     );
     expect(req.model).toBe('sonnet');
+  });
+
+  describe('provider without built-in tier defaults (e.g. pi)', () => {
+    const piConfig = (model?: string) => ({
+      assistants: { claude: {}, codex: {}, pi: model === undefined ? {} : { model } },
+      tiers: undefined,
+    });
+
+    test('no configured tier + install assistants.pi.model → the install model answers', () => {
+      const profile = buildAiProfile('pi');
+      const req = resolveChatModelRequest(profile, 'pi', {}, piConfig('litellm/qwen3.6-chat'));
+      expect(req.provider).toBe('pi');
+      expect(req.model).toBe('litellm/qwen3.6-chat');
+      expect(req.matchedTier).toBeUndefined(); // no tier matched — no fallback nudge
+    });
+
+    test('no configured tier and no install model → still the actionable tier error', () => {
+      const profile = buildAiProfile('pi');
+      expect(() => resolveChatModelRequest(profile, 'pi', {}, piConfig())).toThrow(
+        TierResolutionError
+      );
+    });
+
+    test("install model 'inherit' does not count as a model → tier error", () => {
+      const profile = buildAiProfile('pi');
+      expect(() => resolveChatModelRequest(profile, 'pi', {}, piConfig('inherit'))).toThrow(
+        TierResolutionError
+      );
+    });
+
+    test('a configured tier still outranks the install model', () => {
+      const tiers = { large: { provider: 'pi', model: 'ollama/qwen3-coder:480b' } };
+      const profile = buildAiProfile('pi', { repoTiers: tiers });
+      const req = resolveChatModelRequest(
+        profile,
+        'pi',
+        {},
+        {
+          ...piConfig('litellm/qwen3.6-chat'),
+          tiers,
+        }
+      );
+      expect(req.model).toBe('ollama/qwen3-coder:480b');
+      expect(req.matchedTier).toBe('large');
+    });
+
+    test('title request (small tier) also falls back to the install model', () => {
+      const profile = buildAiProfile('pi');
+      const title = titleRequestOptions(profile, 'pi', piConfig('litellm/qwen3.6-chat'));
+      expect(title.provider).toBe('pi');
+      expect(title.options.model).toBe('litellm/qwen3.6-chat');
+    });
+
+    test('title request with no install model still raises the tier error', () => {
+      const profile = buildAiProfile('pi');
+      expect(() => titleRequestOptions(profile, 'pi', piConfig())).toThrow(TierResolutionError);
+    });
   });
 });
 

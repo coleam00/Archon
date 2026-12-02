@@ -13,6 +13,7 @@ import {
   resolveModelSpec,
   resolveTierWithFallback,
   resolvePresetEffort,
+  TierResolutionError,
   type ModelAliasPreset,
   type TierName,
 } from '@archon/workflows/model-validation';
@@ -100,6 +101,11 @@ export function resolveModelRequest(
  *      only, never a configured tier ('inherit' means "SDK default", skip).
  *   4. built-in tier default.
  *
+ * A provider with no built-in tier defaults (anything but claude/codex) and no
+ * configured tier makes the `large` lookup throw. Step 3 still applies there:
+ * `assistants.<p>.model` answers the turn instead of the tier error, so an
+ * install that only sets the provider's model keeps working.
+ *
  * Title generation is NOT routed through this — it keeps the `small` tier.
  * With no user prefs and no `assistants.<p>.model`, this reduces byte-for-byte
  * to the previous `resolveModelRequest(aiProfile, 'large', provider)` call.
@@ -123,7 +129,14 @@ export function resolveChatModelRequest(
       );
     }
   }
-  const request = resolveModelRequest(aiProfile, 'large', configuredProviderKey);
+  let request: ResolvedModelRequest;
+  try {
+    request = resolveModelRequest(aiProfile, 'large', configuredProviderKey);
+  } catch (err) {
+    const fallback = installModelOf(config, configuredProviderKey);
+    if (!(err instanceof TierResolutionError) || fallback === undefined) throw err;
+    return { provider: configuredProviderKey, model: fallback };
+  }
   if (request.matchedTier === undefined) return request;
 
   const tierConfigured =
@@ -131,11 +144,20 @@ export function resolveChatModelRequest(
     userAiPrefs.tiers?.[request.matchedTier] !== undefined;
   if (tierConfigured) return request;
 
-  const installModel = config.assistants[request.provider]?.model;
-  if (typeof installModel === 'string' && installModel !== '' && installModel !== 'inherit') {
+  const installModel = installModelOf(config, request.provider);
+  if (installModel !== undefined) {
     return { ...request, model: installModel };
   }
   return request;
+}
+
+/** The install `assistants.<p>.model`, when set to a concrete model ('inherit' = SDK default). */
+function installModelOf(
+  config: Pick<MergedConfig, 'assistants'>,
+  provider: string
+): string | undefined {
+  const model = config.assistants[provider]?.model;
+  return typeof model === 'string' && model !== '' && model !== 'inherit' ? model : undefined;
 }
 
 /** A resolved title-generation request: which provider to call, with fully resolved options. */
@@ -146,7 +168,9 @@ export interface TitleRequest {
 
 /**
  * The title-generation request on the `small` tier. `env` is set on the options only when
- * the caller passes one.
+ * the caller passes one. Like the main chat turn, a provider with no built-in tier
+ * defaults and no configured tier titles with `assistants.<p>.model` instead of failing
+ * the turn on the tier error.
  */
 export function titleRequestOptions(
   aiProfile: ReturnType<typeof buildAiProfile>,
@@ -154,7 +178,14 @@ export function titleRequestOptions(
   config: Pick<MergedConfig, 'assistants'>,
   env?: Record<string, string>
 ): TitleRequest {
-  const titleRequest = resolveModelRequest(aiProfile, 'small', providerKey);
+  let titleRequest: ResolvedModelRequest;
+  try {
+    titleRequest = resolveModelRequest(aiProfile, 'small', providerKey);
+  } catch (err) {
+    const fallback = installModelOf(config, providerKey);
+    if (!(err instanceof TierResolutionError) || fallback === undefined) throw err;
+    titleRequest = { provider: providerKey, model: fallback };
+  }
   const options: SendQueryOptions = {
     model: titleRequest.model,
     assistantConfig: { ...(config.assistants[titleRequest.provider] ?? {}) },
