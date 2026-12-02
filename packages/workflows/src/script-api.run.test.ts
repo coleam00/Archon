@@ -136,16 +136,9 @@ const readRepository = `  - id: read
 `;
 
 test("a script node is told its project's registered repository, and no node sees its credential", async () => {
-  // The pack could name a repository through its inputs, and this run sets neither.
-  const pack = join(cwd, '.archon', 'workflows', 'factory');
-  await mkdir(join(pack, '.pack'), { recursive: true });
-  await mkdir(join(pack, 'repo'), { recursive: true });
+  // A standalone workflow: no pack, so nothing but the registration names the repository.
   await writeFile(
-    join(pack, '.pack', 'pack.yaml'),
-    'forge:\n  operations: [resolve]\n  repository: { host: repo_host, path: repo_path }\n'
-  );
-  await writeFile(
-    join(pack, 'repo', 'repo.yaml'),
+    join(cwd, '.archon', 'workflows', 'repo.yaml'),
     `name: repo
 description: reads the run's repository
 nodes:
