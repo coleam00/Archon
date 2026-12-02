@@ -1,14 +1,16 @@
-import { afterEach, describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { hostname } from 'node:os';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   readWakeLastPass,
   recordWakePass,
+  wakeJobId,
+  wakeLastPassPath,
   wakerAbsence,
-  wakerRecords,
+  wakerPassPath,
   writeWakeLastPass,
 } from './wake-last-pass';
 
@@ -52,13 +54,10 @@ describe('a waker that does not follow the job', () => {
   });
 });
 
-describe('whether no waker passes', () => {
+describe('whether no waker can pass', () => {
   const GONE_PID = 424_242;
   const kill = process.kill.bind(process);
-  afterEach(() => {
-    mock.restore();
-    setSystemTime();
-  });
+  afterEach(() => mock.restore());
   const gone = (...pids: number[]): void => {
     spyOn(process, 'kill').mockImplementation(((pid: number, signal?: number) => {
       if (!pids.includes(pid)) return kill(pid, signal);
@@ -66,95 +65,79 @@ describe('whether no waker passes', () => {
     }) as typeof process.kill);
   };
   const now = new Date('2026-12-02T12:00:00.000Z');
-  const scanned = (at: string, ok = true, pid = GONE_PID, host: string | null = hostname()) => ({
+  const pass = (at: string, pid = GONE_PID, host: string | null = hostname(), ok = true) => ({
     at,
     pid,
     ...(host === null ? {} : { host }),
     ok,
     parts: { wake: { at, ok, errors: [] } },
   });
-  // Literal windows, so a change to either cadence fails here.
-  const records = async () => {
-    const directory = track(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
+  // A real home with its schedules directory: the rule reads each record at its own path.
+  const home = async () => {
+    const archonHome = await realpath(track(await mkdtemp(join(tmpdir(), 'archon-wakers-'))));
+    await mkdir(join(archonHome, 'schedules'));
     return {
-      recurring: { path: join(directory, 'watch.json'), staleAfterMs: 15_000 },
-      once: { path: join(directory, 'once.json'), staleAfterMs: 15 * 60_000 },
+      archonHome,
+      job: wakeLastPassPath({ id: wakeJobId(archonHome), archonHome }),
+      once: wakerPassPath('once', archonHome),
+      watch: wakerPassPath('watch', archonHome),
     };
   };
 
-  test('a recurring waker counts for three 5-second passes, a one-shot for 15 minutes', async () => {
-    const home = track(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
-    expect(wakerRecords(home).map(record => record.staleAfterMs)).toEqual([
-      15_000,
-      15_000,
-      15 * 60_000,
-    ]);
+  test('no record at all proves no waker: no job, no pass and no server', async () => {
+    const { archonHome } = await home();
+    expect(await wakerAbsence(now, archonHome)).toEqual({ lastPass: null });
+  });
+
+  test("an installed job's record or a one-shot's of any age keeps it unknown", async () => {
     gone(GONE_PID);
-    const { recurring, once } = await records();
-    expect(await wakerAbsence(now, [recurring, once])).toEqual({ lastPass: null });
-    // Exactly at its window a scan still counts; a millisecond older, it does not.
-    await writeWakeLastPass(recurring.path, scanned('2026-12-02T11:59:45.000Z'));
-    expect(await wakerAbsence(now, [recurring])).toBeUndefined();
-    await writeWakeLastPass(recurring.path, scanned('2026-12-02T11:59:44.999Z'));
-    expect(await wakerAbsence(now, [recurring])).toEqual({
-      lastPass: '2026-12-02T11:59:44.999Z',
-    });
-    await writeWakeLastPass(once.path, scanned('2026-12-02T11:45:00.000Z'));
-    expect(await wakerAbsence(now, [once])).toBeUndefined();
-    await writeWakeLastPass(once.path, scanned('2026-12-02T11:44:59.999Z'));
-    // Both expired: the later of the two scans is the last pass.
-    expect(await wakerAbsence(now, [recurring, once])).toEqual({
-      lastPass: '2026-12-02T11:59:44.999Z',
+    const job = await home();
+    await writeWakeLastPass(job.job, pass('2026-11-01T00:00:00.000Z'));
+    expect(await wakerAbsence(now, job.archonHome)).toBeUndefined();
+    const once = await home();
+    await writeWakeLastPass(once.once, pass('2026-12-02T08:00:00.000Z'));
+    expect(await wakerAbsence(now, once.archonHome)).toBeUndefined();
+  });
+
+  test('a gone watch or server on this host counts once two passes have gone by', async () => {
+    gone(GONE_PID);
+    const { archonHome, watch } = await home();
+    // Exactly 10 seconds old: a live co-writer may still rewrite it.
+    await writeWakeLastPass(watch, pass('2026-12-02T11:59:50.000Z'));
+    expect(await wakerAbsence(now, archonHome)).toBeUndefined();
+    await writeWakeLastPass(watch, pass('2026-12-02T11:59:49.999Z'));
+    expect(await wakerAbsence(now, archonHome)).toEqual({
+      lastPass: '2026-12-02T11:59:49.999Z',
     });
   });
 
-  test('a one-shot that exited four minutes ago keeps it fresh, after expired records', async () => {
-    gone(GONE_PID, process.pid);
-    const { recurring, once } = await records();
-    await writeWakeLastPass(recurring.path, scanned('2026-12-02T10:00:00.000Z'));
-    await writeWakeLastPass(once.path, scanned('2026-12-02T10:00:00.000Z'));
-    expect(await wakerAbsence(now, [recurring, once])).toEqual({
-      lastPass: '2026-12-02T10:00:00.000Z',
-    });
-    // The pass is written at `now` by this process, read as gone: only its age keeps it fresh.
-    setSystemTime(now);
-    await recordWakePass('once', true, [], once.path);
-    const later = new Date('2026-12-02T12:04:00.000Z');
-    expect(await wakerAbsence(later, [recurring, once])).toBeUndefined();
+  test('whether a pass succeeded is not evidence either way', async () => {
+    gone(GONE_PID);
+    const { archonHome, watch } = await home();
+    const stale = '2026-12-02T11:00:00.000Z';
+    await writeWakeLastPass(watch, pass(stale, GONE_PID, hostname(), false));
+    expect(await wakerAbsence(now, archonHome)).toEqual({ lastPass: stale });
+    await writeWakeLastPass(watch, pass(stale, process.pid, hostname(), true));
+    expect(await wakerAbsence(now, archonHome)).toBeUndefined();
   });
 
-  test('a failed scan and a record with no scan are no coverage', async () => {
+  test('a live pid, another or unrecorded host, an unreadable record and a shared database stay unknown', async () => {
     gone(GONE_PID);
-    const { recurring, once } = await records();
-    await writeWakeLastPass(once.path, scanned('2026-12-02T11:59:00.000Z', false));
-    await writeWakeLastPass(recurring.path, {
-      at: '2026-12-02T11:59:00.000Z',
-      pid: GONE_PID,
-      host: hostname(),
-      ok: false,
-      parts: { observe: { at: '2026-12-02T11:59:00.000Z', ok: false, errors: ['bad sources'] } },
-    });
-    expect(await wakerAbsence(now, [recurring, once])).toEqual({ lastPass: null });
-  });
-
-  test('a live recorder, another or unrecorded host, an unreadable record and a shared database may still pass', async () => {
-    gone(GONE_PID);
-    const { recurring, once } = await records();
-    const stale = '2026-12-02T10:00:00.000Z';
-    await writeWakeLastPass(recurring.path, scanned(stale, true, process.pid));
-    expect(await wakerAbsence(now, [recurring])).toBeUndefined();
-    await writeWakeLastPass(recurring.path, scanned(stale, true, GONE_PID, 'another-host'));
-    expect(await wakerAbsence(now, [recurring])).toBeUndefined();
-    await writeWakeLastPass(recurring.path, scanned(stale, true, GONE_PID, null));
-    expect(await wakerAbsence(now, [recurring])).toBeUndefined();
-    await writeFile(recurring.path, '{ not json');
-    expect(await wakerAbsence(now, [recurring])).toBeUndefined();
-    // With no record at all: absent on this home's database, unknown on a shared one.
-    expect(await wakerAbsence(now, [once])).toEqual({ lastPass: null });
+    const { archonHome, watch } = await home();
+    const stale = '2026-12-02T11:00:00.000Z';
+    await writeWakeLastPass(watch, pass(stale, process.pid));
+    expect(await wakerAbsence(now, archonHome)).toBeUndefined();
+    await writeWakeLastPass(watch, pass(stale, GONE_PID, 'another-host'));
+    expect(await wakerAbsence(now, archonHome)).toBeUndefined();
+    await writeWakeLastPass(watch, pass(stale, GONE_PID, null));
+    expect(await wakerAbsence(now, archonHome)).toBeUndefined();
+    await writeFile(watch, '{ not json');
+    expect(await wakerAbsence(now, archonHome)).toBeUndefined();
+    const empty = await home();
     const previous = process.env.DATABASE_URL;
     process.env.DATABASE_URL = 'postgresql://unused.invalid/archon';
     try {
-      expect(await wakerAbsence(now, [once])).toBeUndefined();
+      expect(await wakerAbsence(now, empty.archonHome)).toBeUndefined();
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;

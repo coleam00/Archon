@@ -294,7 +294,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
         z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
       )
       .min(1),
-    /** When a waker last ran a continuation scan on this install; null when none is recorded. */
+    /** When the gone watch or server last recorded a pass; null when none is recorded. */
     lastPass: z.string().nullable(),
     /** The commands that start a waker on this install's store. */
     wakeWith: z.array(z.string()).min(1),

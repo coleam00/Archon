@@ -528,9 +528,9 @@ function wakerCommands(kind: WorkflowStoreKind): string[] {
 }
 
 /**
- * That no waker passes on this install, as a host judges it from the last passes wakers
- * recorded: `lastPass` is when the latest continuation scan ran, or null when none is
- * recorded.
+ * That this install provably has no waker that can pass, as a host judges it from the
+ * records wakers write: `lastPass` is when the gone watch or server last recorded a pass, or
+ * null when no watch or server record exists.
  */
 export interface WakerAbsence {
   lastPass: string | null;

@@ -122,9 +122,10 @@ export type WakerKind = 'watch' | 'once';
 
 /**
  * Where a waker of `kind` that does not follow the installed job records its latest pass, in
- * the job record's shape with only a `wake` part. Each kind has its own record, so a reader
- * judges it by its own cadence; both are kept apart from the job's record, so `wake schedule
- * status` and `trigger check` report the job's watcher alone and `remove` leaves them.
+ * the job record's shape with only a `wake` part. Each kind has its own record, since
+ * `wakerAbsence` reads them by different rules; both are kept apart from the job's record,
+ * so `wake schedule status` and `trigger check` report the job's watcher alone and `remove`
+ * leaves them.
  */
 export function wakerPassPath(kind: WakerKind, archonHome = getArchonHome()): string {
   return join(archonHome, 'schedules', `waker-${kind}.last-pass.json`);
@@ -149,55 +150,44 @@ export async function recordWakePass(
 }
 
 /**
- * How long ago a one-shot waker's last successful scan may be before nothing is read as
- * passing: three runs of a five-minute schedule, so a cron of one-shot wakes at that cadence
- * keeps it fresh. A recurring waker gets three of its own passes (`WAKE_PASS_INTERVAL_MS`).
+ * How old the watch/serve record must be before its gone writer counts: a hand watch and
+ * serve's scheduler can both write it, and a live co-writer rewrites it within one pass, so
+ * the last writer being gone proves nothing until two passes have gone by.
  */
-export const ONCE_STALE_AFTER_MS = 15 * 60_000;
-
-/** A record `wakerAbsence` reads and how old its last scan may be. */
-export interface WakerRecord {
-  path: string;
-  staleAfterMs: number;
-}
-
-/** The job's watch and a hand-started watch or server pass recurringly; a one-shot does not. */
-export function wakerRecords(archonHome = getArchonHome()): WakerRecord[] {
-  const recurring = 3 * WAKE_PASS_INTERVAL_MS;
-  return [
-    { path: wakeLastPassPath({ id: wakeJobId(), archonHome }), staleAfterMs: recurring },
-    { path: wakerPassPath('watch', archonHome), staleAfterMs: recurring },
-    { path: wakerPassPath('once', archonHome), staleAfterMs: ONCE_STALE_AFTER_MS },
-  ];
-}
+export const CO_WRITER_GRACE_MS = 2 * WAKE_PASS_INTERVAL_MS;
 
 /**
- * Whether no waker passes on this install, from every waker's record (`wakerRecords`). Only
- * a successful `wake` part is a continuation scan: an `observe`-only record (a watch that
- * failed at start) and a pass whose scan failed are no coverage. Undefined, a waker that may
- * still pass, when a record does not read; when its recorder is not provably gone, which
- * needs the record's host to be this one (a watch or a server settling a long run between
- * passes, or a waker on another host sharing this home); when a successful scan is no older
- * than its record allows; or on PostgreSQL, where another home may wake the shared database
- * and nothing here can tell. Unknown is never absent.
+ * Whether this install provably has no waker that can pass, from the records wakers write.
+ * Absence is proven only when all of these hold; anything else is unknown, and unknown is
+ * never absent:
+ * - the store is not PostgreSQL, where another home may wake the shared database;
+ * - no installed job's record exists: its scheduler restarts it, and `wake schedule remove`
+ *   deletes the record;
+ * - no one-shot record exists: a cron or a person may run it again, and nothing here can know
+ *   when;
+ * - the watch/serve record is missing, or names this host, is older than
+ *   `CO_WRITER_GRACE_MS`, and its pid is provably gone.
+ * A record that does not read, or one an older Archon wrote with no host, is unknown. Whether
+ * a pass succeeded is the record's diagnostic, not evidence either way.
  */
 export async function wakerAbsence(
   now: Date,
-  records: readonly WakerRecord[] = wakerRecords()
+  archonHome = getArchonHome()
 ): Promise<WakerAbsence | undefined> {
   // Loaded here so a file-store read does not load the database adapters.
   if ((await import('../db/connection')).getDatabaseType() === 'postgresql') return undefined;
-  let lastPass: string | null = null;
-  for (const { path, staleAfterMs } of records) {
-    const recorded = await readWakeLastPass(path);
-    if (recorded.kind === 'unreadable') return undefined;
-    if (recorded.kind === 'none') continue;
-    const { host, pid, parts } = recorded.pass;
-    if (host !== currentProcessOwner.host || !isPidProvablyGone(pid)) return undefined;
-    const scan = parts.wake;
-    if (scan?.ok !== true) continue;
-    if (!(now.getTime() - Date.parse(scan.at) > staleAfterMs)) return undefined;
-    if (lastPass === null || Date.parse(scan.at) > Date.parse(lastPass)) lastPass = scan.at;
-  }
-  return { lastPass };
+  const job = await readWakeLastPass(
+    wakeLastPassPath({ id: wakeJobId(archonHomeIdentity(archonHome)), archonHome })
+  );
+  if (job.kind !== 'none') return undefined;
+  if ((await readWakeLastPass(wakerPassPath('once', archonHome))).kind !== 'none') return undefined;
+  const watch = await readWakeLastPass(wakerPassPath('watch', archonHome));
+  if (watch.kind === 'none') return { lastPass: null };
+  if (watch.kind === 'unreadable') return undefined;
+  const { at, host, pid } = watch.pass;
+  return host === currentProcessOwner.host &&
+    now.getTime() - Date.parse(at) > CO_WRITER_GRACE_MS &&
+    isPidProvablyGone(pid)
+    ? { lastPass: at }
+    : undefined;
 }

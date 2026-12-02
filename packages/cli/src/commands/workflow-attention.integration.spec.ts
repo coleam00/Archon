@@ -22,6 +22,7 @@ import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { eligibleDueContinuations } from '@archon/core/workflows/continuation-resume';
+import { recordWakePass } from '@archon/core/workflows/wake-last-pass';
 import {
   createInMemoryWorkflowHostStore,
   createInMemoryWorkflowStore,
@@ -1545,5 +1546,25 @@ test('due continuations no waker passes are one item in every scope, with the co
   await store.resumeWorkflowRun(waiting.id);
   expect(await listed()).toContain(`  ${quota.id}  review`);
   await store.resumeWorkflowRun(quota.id);
+  expect(await listed()).not.toContain('no waker');
+
+  // A newly due run is listed again, until a one-shot wake records a pass: a cron may run it
+  // again, so its record keeps the item away whatever its age.
+  const later = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
+  await store.claimPendingWorkflowRun(later.id);
+  await store.pauseWorkflowRunForWait(
+    later.id,
+    {
+      owner: 'node',
+      nodeId: 'later',
+      kind: 'time',
+      pauseId: `time-${later.id}`,
+      waitingSince: minutesAgo(10),
+      resumeAt: minutesAgo(5),
+    },
+    { kind: 'started', stepName: 'later' }
+  );
+  expect(await listed()).toContain(`  ${later.id}  deliver`);
+  await recordWakePass('once', true, []);
   expect(await listed()).not.toContain('no waker');
 });

@@ -6,7 +6,6 @@
  * nothing.
  */
 import { statSync } from 'node:fs';
-import { currentProcessOwner } from '@archon/paths/process-owner';
 import { nativeScheduleDefinition } from '../triggers/native-schedule';
 import {
   wakeLastPassPath,
@@ -100,7 +99,6 @@ export function lastPassRecorder(
     const pass: WakeLastPass = {
       at,
       pid: process.pid,
-      host: currentProcessOwner.host,
       ok: Object.values(parts).every(entry => entry?.ok !== false),
       // A snapshot of which entries this record saw, so a record still queued behind an
       // earlier write keeps the parts its own `ok` was computed from. A record replaces its
