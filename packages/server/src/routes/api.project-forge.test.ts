@@ -427,6 +427,38 @@ describe('GET /api/codebases/{id}/forge', () => {
     expect(world.overviews()).toHaveLength(2);
   });
 
+  test('a refresh still in flight past the minute is joined, not read again', async () => {
+    const world = answering();
+    const release = world.hold();
+    const first = world.refresh('archon', 'ada');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    world.advance(61_000);
+    const second = world.refresh('archon', 'ada');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    release();
+    const [one, other] = await Promise.all([first, second]);
+    expect(world.overviews()).toHaveLength(1);
+    expect(world.discoveries()).toBe(1);
+    expect(one.body).toEqual(other.body);
+  });
+
+  test("a read's minute starts when its answer arrives, not when it was asked for", async () => {
+    const world = answering();
+    const release = world.hold();
+    const slow = world.get('archon', 'ada');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    world.advance(50_000);
+    release();
+    await slow;
+    // 80 s after the read began, 30 s after its answer: still the same read.
+    world.advance(30_000);
+    await world.get('archon', 'ada');
+    expect(world.overviews()).toHaveLength(1);
+    world.advance(31_000);
+    await world.get('archon', 'ada');
+    expect(world.overviews()).toHaveLength(2);
+  });
+
   test('a refresh that fails is answered as failed, and the read it replaced is not kept', async () => {
     let failure: ForgeError | undefined;
     const world = forgeWorld(request => {

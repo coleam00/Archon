@@ -212,21 +212,24 @@ function cacheable(forge: ProjectForge): boolean {
  * fails leaves no entry, so the answer it replaced is not served as current afterwards.
  */
 export function createProjectForgeReader(deps: ProjectForgeDeps): ProjectForgeReader {
+  // `expires` is unset while the read is in flight: a pending read is never swept, and its
+  // minute starts when its answer arrives, so a read slower than the minute still answers.
   const cache = new Map<
     string,
-    { expires: number; read: Promise<ProjectForge>; refreshing: boolean }
+    { expires?: number; read: Promise<ProjectForge>; refreshing: boolean }
   >();
   return (codebase, userId, { refresh = false } = {}) => {
     const remote = codebase.repository_url;
     if (codebase.kind === 'folder' || !remote) return Promise.resolve({ kind: 'none' });
     const key = JSON.stringify([codebase.id, remote, userId ?? null]);
     const at = deps.now().getTime();
-    for (const [stale, entry] of cache) if (entry.expires <= at) cache.delete(stale);
+    for (const [stale, entry] of cache) {
+      if (entry.expires !== undefined && entry.expires <= at) cache.delete(stale);
+    }
     const cached = cache.get(key);
     if (cached && (!refresh || cached.refreshing)) return cached.read;
 
-    const entry = {
-      expires: at + CACHE_MS,
+    const entry: { expires?: number; read: Promise<ProjectForge>; refreshing: boolean } = {
       read: readProjectForge(deps, codebase, remote, userId),
       refreshing: refresh,
     };
@@ -236,7 +239,8 @@ export function createProjectForgeReader(deps: ProjectForgeDeps): ProjectForgeRe
     };
     void entry.read.then(forge => {
       entry.refreshing = false;
-      if (!cacheable(forge)) drop();
+      if (cacheable(forge)) entry.expires = deps.now().getTime() + CACHE_MS;
+      else drop();
     }, drop);
     return entry.read;
   };
