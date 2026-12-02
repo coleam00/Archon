@@ -273,9 +273,11 @@ config only, and fresh at every pass, so a change applies to the next one.
   it finishes. A run an older Archon ended without recording the time is counted from its
   latest start. A run is kept, with all its files, when it has not ended, left asks or waits
   open on its item, has a `workflow:` sub-run that has not ended, or is continued from by a
-  run that has not ended: the guards `workflow cleanup` applies. A run with a run
-  directory that links outside `$ARCHON_HOME/workspaces` is kept too, and the path is
-  reported. With a PostgreSQL database (`DATABASE_URL`), retention keeps every run's files
+  run that has not ended: the guards `workflow cleanup` applies. A run with a path that
+  is a link Archon does not follow (a run directory linked out of `$ARCHON_HOME/workspaces`,
+  or a link of its own other than its frozen-source link into the project's source store),
+  or that holds a link leading out of `$ARCHON_HOME/workspaces`, is kept too, link
+  included, and the path is reported. With a PostgreSQL database (`DATABASE_URL`), retention keeps every run's files
   and reports each one as kept (`shared_database`): other Archon homes may share the
   database, and nothing records which home ran a run. A SQLite database and the file store
   live in this home, so their runs are swept.
@@ -289,6 +291,8 @@ config only, and fresh at every pass, so a change applies to the next one.
   `archon workflow wake schedule status --json` shows it.
   `archon workflow cleanup --retention` runs one on demand and lists what it would free,
   and how many event rows it would remove, before `--yes` removes them.
+  [`archon home status`](/reference/cli/#home-status) shows what the next pass would free
+  beside what each project holds, without removing anything.
 - **Afterwards.** A run whose files were retired cannot be resumed, adopted or recovered by
   its parent, and its source cannot be read: the refusal says retention retired them, and
   a resume refusal gives the `archon workflow run --supersedes <run-id>` line that starts

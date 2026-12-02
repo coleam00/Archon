@@ -14,11 +14,13 @@
  * store's lock (see `withdrawUnreferencedEntries`) and removed.
  */
 import type { Dirent } from 'node:fs';
-import { lstat, readdir, realpath, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { constants } from 'node:fs';
+import { access, lstat, readdir, readlink, realpath, rm } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   RUN_ID_PATTERN,
   getArchonWorkspacesPath,
+  isPathInside,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   getRunWorkflowSourceDirForRoot,
@@ -26,6 +28,7 @@ import {
   getWorkflowSourceStoreDirForRoot,
   resolveRunStorageRoot,
 } from '@archon/paths/archon-paths';
+import { pathBytes } from '@archon/paths/path-bytes';
 import { STAGED_SOURCE_TTL_MS } from '@archon/workflows/staged-source-ttl';
 import {
   unreferencedEntries,
@@ -37,17 +40,52 @@ import type { RunFilesReport } from '../../schemas/run-files';
 
 export type { RunFilesReport };
 
+/** A path that is not where its name says: listed, never followed, measured or removed. */
+export interface LinkedPath {
+  path: string;
+  linksTo: string;
+}
+
 /** Removes one path and everything under it; injected by tests to fail a removal. */
 export type RemovePath = (path: string) => Promise<void>;
 
 const removeTree: RemovePath = path => rm(path, { recursive: true, force: true });
 
+/**
+ * A dry run's stand-in for removal: removes nothing, and throws where removing `path` would
+ * be refused, so a dry run counts only what a pass can free. Unlinking an entry needs write
+ * and search on its directory. Emptying a directory means listing it and unlinking its
+ * entries, so a directory with entries needs read, write and search; an empty one goes on
+ * its parent's permissions alone.
+ */
+export const checkRemovable: RemovePath = async path => {
+  const { W_OK, X_OK } = constants;
+  await access(dirname(path), W_OK | X_OK);
+  const check = async (dir: string): Promise<void> => {
+    // Listing it, as removal does, needs read; refused here where removal would be.
+    const entries = await readdir(dir, { withFileTypes: true });
+    if (entries.length === 0) return;
+    await access(dir, W_OK | X_OK);
+    for (const entry of entries) if (entry.isDirectory()) await check(join(dir, entry.name));
+  };
+  if ((await lstat(path)).isDirectory()) await check(path);
+};
+
+/** Which of a run's paths a path is: its artifacts, its log, or its frozen workflow source. */
+export type RunFileKind = 'artifacts' | 'logs' | 'source';
+
+/** One of a run's paths, with which of them it is. */
+export interface RunPath {
+  kind: RunFileKind;
+  path: string;
+}
+
 /** The paths the engine writes for a run under its project root. */
-function runPaths(root: string, runId: string): string[] {
+function runPaths(root: string, runId: string): RunPath[] {
   return [
-    getRunArtifactsDirForRoot(root, runId),
-    getRunLogPathForRoot(root, runId),
-    getRunWorkflowSourceDirForRoot(root, runId),
+    { kind: 'artifacts', path: getRunArtifactsDirForRoot(root, runId) },
+    { kind: 'logs', path: getRunLogPathForRoot(root, runId) },
+    { kind: 'source', path: getRunWorkflowSourceDirForRoot(root, runId) },
   ];
 }
 
@@ -63,40 +101,55 @@ function describe(error: unknown): string {
   return String(error);
 }
 
-/** Bytes under `path`, without following symlinks. A missing path is 0. */
-async function pathBytes(path: string): Promise<number> {
-  let info;
-  try {
-    info = await lstat(path);
-  } catch (error) {
-    if (isNotFound(error)) return 0;
-    throw error;
-  }
-  if (!info.isDirectory()) return info.size;
-  let total = info.size;
-  for (const entry of await readdir(path)) total += await pathBytes(join(path, entry));
-  return total;
-}
-
 /**
- * Where a run directory (`logs/`, `artifacts/runs/`, `workflow-source/runs/`) really is.
- * It is `contained` only when it sits on disk where its name says, under the real
- * workspaces root: an operator may link a storage directory elsewhere, and a link between
- * the workspaces root and the directory would take removal outside the workspace.
- * `resolveRunStorageRoot` checks names only, so this is the check that reads the disk.
+ * Where a path in the workspaces root really is: the one answer discovery, the orphan scan,
+ * removal, retention and the home report all read.
+ *
+ * It is `contained` when it sits on disk where its name says, under the real workspaces
+ * root. A link at any level puts it elsewhere (`linksTo`): an operator may move a project,
+ * an owner directory or a storage directory away and link it back, and following that link
+ * would take a scan or a removal out of the workspace. The one link that is contained is
+ * the engine's own: a run's frozen-source link in a project's `workflow-source/runs/` that
+ * leads into that project's source store. `resolveRunStorageRoot` checks names only, so
+ * this is the check that reads the disk.
  */
-async function containment(dir: string): Promise<'contained' | 'missing' | { linksTo: string }> {
+export async function containment(
+  path: string
+): Promise<'contained' | 'missing' | { linksTo: string }> {
   const workspaces = getArchonWorkspacesPath();
-  const rel = relative(workspaces, dir);
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return { linksTo: dir };
-  let real: string;
+  const rel = relative(workspaces, path);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return { linksTo: path };
+  let realWorkspaces: string;
   try {
-    real = await realpath(dir);
+    realWorkspaces = await realpath(workspaces);
   } catch (error) {
     if (isNotFound(error)) return 'missing';
     throw error;
   }
-  return real === join(await realpath(workspaces), rel) ? 'contained' : { linksTo: real };
+  const expected = join(realWorkspaces, rel);
+  // Every directory above it must be where its name says, up to the workspaces root.
+  const parent = dirname(rel) === '.' ? 'contained' : await containment(dirname(path));
+  if (parent !== 'contained') {
+    if (parent === 'missing') return 'missing';
+    return { linksTo: join(parent.linksTo, basename(path)) };
+  }
+  let info;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    if (isNotFound(error)) return 'missing';
+    throw error;
+  }
+  if (!info.isSymbolicLink()) return 'contained';
+  const target = await linkTarget(path);
+  if (target === expected) return 'contained';
+  const project = join(workspaces, ...rel.split(sep).slice(0, 2));
+  const store = join(
+    realWorkspaces,
+    relative(workspaces, getWorkflowSourceStoreDirForRoot(project))
+  );
+  const engineLink = dirname(path) === sourceRunsDir(project) && isPathInside(store, target);
+  return engineLink ? 'contained' : { linksTo: target };
 }
 
 function emptyReport(): RunFilesReport {
@@ -109,16 +162,16 @@ function emptyReport(): RunFilesReport {
 }
 
 /**
- * The run's paths whose directory links outside the workspace: removal refuses each of
- * them, so a caller that must remove all three or none checks first.
+ * The links that stop the run's paths from being removed (`removalCandidate`): removal
+ * refuses each such path, so a caller that must remove all three or none checks first.
  */
 export async function runPathsOutsideWorkspace(
   paths: readonly string[]
 ): Promise<{ path: string; linksTo: string }[]> {
   const outside: { path: string; linksTo: string }[] = [];
   for (const path of paths) {
-    const where = await containment(dirname(path));
-    if (typeof where === 'object') outside.push({ path, linksTo: where.linksTo });
+    const candidate = await removalCandidate(path);
+    if (typeof candidate === 'object' && 'outside' in candidate) outside.push(...candidate.outside);
   }
   return outside;
 }
@@ -129,29 +182,39 @@ async function removePaths(
   report: RunFilesReport,
   remove: RemovePath
 ): Promise<void> {
-  for (const path of paths) {
-    try {
-      const where = await containment(dirname(path));
-      if (where === 'missing') continue;
-      if (where !== 'contained') {
-        report.failed.push({
-          path,
-          error: `not removed: its directory is ${where.linksTo}, outside the project workspace`,
-        });
-        continue;
-      }
-      const bytes = await pathBytes(path);
-      await remove(path);
-      report.removedBytes += bytes;
-    } catch (error) {
-      if (!isNotFound(error)) report.failed.push({ path, error: describe(error) });
+  for (const path of paths) await removePath(path, report, remove);
+}
+
+/**
+ * Remove one path when `removalCandidate` allows it, adding its bytes to `report`; true when
+ * it went. Every removal goes through here, so nothing that links out of the workspace is
+ * removed by any route.
+ */
+async function removePath(
+  path: string,
+  report: RunFilesReport,
+  remove: RemovePath
+): Promise<boolean> {
+  try {
+    const candidate = await removalCandidate(path);
+    if (candidate === 'missing') return false;
+    if ('outside' in candidate) {
+      const links = candidate.outside.map(link => `${link.path} is ${link.linksTo}`).join('; ');
+      report.failed.push({ path, error: `not removed: ${links}, outside the project workspace` });
+      return false;
     }
+    await remove(path);
+    report.removedBytes += candidate.bytes;
+    return true;
+  } catch (error) {
+    if (!isNotFound(error)) report.failed.push({ path, error: describe(error) });
+    return false;
   }
 }
 
 /** Where a run's files are: its project root and its three paths. */
 export type RunFilesLocation =
-  | { kind: 'located'; root: string; paths: string[] }
+  | { kind: 'located'; root: string; paths: RunPath[] }
   /** No trusted root, or an id that is not a run id. */
   | { kind: 'unlocated' }
   /** The project lookup failed, so no path can be built. */
@@ -163,15 +226,26 @@ export async function locateRunFiles(
 ): Promise<RunFilesLocation> {
   // The id becomes a path segment, so only a run id's shape may build one.
   if (!RUN_ID_PATTERN.test(run.id)) return { kind: 'unlocated' };
-  let root = resolveRunStorageRoot(run, null);
-  if (!root && run.codebase_id) {
-    try {
-      root = resolveRunStorageRoot(run, await store.getCodebase(run.codebase_id));
-    } catch (error) {
-      return { kind: 'failed', error: `project lookup failed: ${describe(error)}` };
-    }
-  }
+  const root = await runStorageRoot(run, store);
+  if (root !== null && typeof root === 'object') return root;
   return root ? { kind: 'located', root, paths: runPaths(root, run.id) } : { kind: 'unlocated' };
+}
+
+/**
+ * The project storage root a run's files are under: its trusted recorded root, or its
+ * project's. Null when there is neither.
+ */
+export async function runStorageRoot(
+  run: Pick<DeletedWorkflowRun, 'output_root' | 'codebase_id'>,
+  store: Pick<IWorkflowStore, 'getCodebase'>
+): Promise<string | null | { kind: 'failed'; error: string }> {
+  const root = resolveRunStorageRoot(run, null);
+  if (root || !run.codebase_id) return root;
+  try {
+    return resolveRunStorageRoot(run, await store.getCodebase(run.codebase_id));
+  } catch (error) {
+    return { kind: 'failed', error: `project lookup failed: ${describe(error)}` };
+  }
 }
 
 /**
@@ -218,7 +292,11 @@ export async function removeRunFiles(
     if (location.kind === 'failed') report.failed.push({ path: run.id, error: location.error });
     else if (location.kind === 'unlocated') report.unlocated.push(run.id);
     else {
-      await removePaths(location.paths, report, remove);
+      await removePaths(
+        location.paths.map(({ path }) => path),
+        report,
+        remove
+      );
       roots.add(location.root);
     }
   }
@@ -233,18 +311,27 @@ export interface OrphanRunFile {
   project: string;
   /** A run's own path, or a shared source store entry no kept run links to. */
   kind: 'run' | 'source-entry';
+  /** Which kind of run file it is; a source store entry is `source`. */
+  file: RunFileKind;
 }
+
+/** A path with no row too recent to list as an orphan ({@link ORPHAN_MIN_AGE_MS}). */
+export type DeferredRunFile = Omit<OrphanRunFile, 'kind'>;
 
 export interface OrphanRunFiles {
   orphans: OrphanRunFile[];
-  /** Run directories left unscanned because they link outside the workspace. */
+  /**
+   * Paths that are not where their names say (`containment`), never followed or removed:
+   * owner directories, project roots and run directories left unscanned, and run-id
+   * entries that are links other than the engine's own.
+   */
   linked: { path: string; linksTo: string }[];
   /**
    * Paths with no row that changed within {@link ORPHAN_MIN_AGE_MS}, left for now, and when
    * the last of them is old enough to list. A removal that failed part way changes its path,
    * so its leftovers land here first.
    */
-  deferred: { count: number; readyAt: Date | null };
+  deferred: { paths: DeferredRunFile[]; readyAt: Date | null };
 }
 
 /**
@@ -253,15 +340,6 @@ export interface OrphanRunFiles {
  * written. The same margin the engine gives an unadopted source capture.
  */
 export const ORPHAN_MIN_AGE_MS = STAGED_SOURCE_TTL_MS;
-
-async function directories(path: string): Promise<Dirent[]> {
-  try {
-    return (await readdir(path, { withFileTypes: true })).filter(entry => entry.isDirectory());
-  } catch (error) {
-    if (isNotFound(error)) return [];
-    throw error;
-  }
-}
 
 async function children(path: string): Promise<Dirent[]> {
   try {
@@ -277,15 +355,30 @@ async function children(path: string): Promise<Dirent[]> {
  * source store entries that no run's link would name once those paths are removed.
  * Projects sit two levels under the workspaces root (`owner/repo`, `_folder/<slug>`,
  * `@cwd/<name>`); symlinked entries are never followed (a run's source link is listed, and
- * removing it unlinks it), and a run directory that links outside the workspace is
+ * removing it unlinks it), and a project root or run directory that links elsewhere is
  * reported in `linked`, not scanned. A run path that changed within
- * {@link ORPHAN_MIN_AGE_MS} is counted in `deferred`, not listed.
+ * {@link ORPHAN_MIN_AGE_MS} is counted in `deferred`, not listed. `projects` scans only
+ * those roots, so a caller can keep the projects whose scan succeeded.
  */
 export async function findOrphanRunFiles(
   store: Pick<IWorkflowStore, 'getWorkflowRun'>,
-  now: number = Date.now()
+  now: number = Date.now(),
+  projects?: readonly string[]
 ): Promise<OrphanRunFiles> {
-  const result: OrphanRunFiles = { orphans: [], linked: [], deferred: { count: 0, readyAt: null } };
+  const result: OrphanRunFiles = {
+    orphans: [],
+    linked: [],
+    deferred: { paths: [], readyAt: null },
+  };
+  let roots = projects;
+  if (roots === undefined) {
+    const workspace = await workspaceProjects();
+    // A listing that removes must not skip what it could not read.
+    const [unread] = workspace.unread;
+    if (unread) throw unread.error;
+    result.linked.push(...workspace.linked);
+    roots = workspace.roots;
+  }
   const known = new Map<string, boolean>();
   const hasRow = async (id: string): Promise<boolean> => {
     let value = known.get(id);
@@ -295,13 +388,12 @@ export async function findOrphanRunFiles(
     }
     return value;
   };
-  for (const project of await projectRoots()) {
-    for (const { parent, idOf, links } of runDirectories(project)) {
-      const where = await containment(parent);
+  for (const project of roots) {
+    for (const directory of runDirectories(project)) {
+      const where = await containment(directory.parent);
       if (where === 'missing') continue;
-      if (where === 'contained')
-        await scanRunDirectory(project, parent, idOf, links, hasRow, now, result);
-      else result.linked.push({ path: parent, linksTo: where.linksTo });
+      if (where === 'contained') await scanRunDirectory(project, directory, hasRow, now, result);
+      else result.linked.push({ path: directory.parent, linksTo: where.linksTo });
     }
     await scanSourceStore(project, result);
   }
@@ -311,29 +403,111 @@ export async function findOrphanRunFiles(
 /** The run id a run directory's entry is named for, or null when it is not a run's. */
 type RunIdOf = (name: string) => string | null;
 
-/** Every project root, two levels under the workspaces root. */
-async function projectRoots(): Promise<string[]> {
+/**
+ * Every project root, two levels under the workspaces root, and the owner directories and
+ * project roots there that are not where their names say (`containment`): they are not
+ * followed, so their files are not Archon's to scan. A directory that cannot be listed is
+ * in `unread` with its error, and discovery goes on with the rest.
+ */
+export async function workspaceProjects(): Promise<{
+  roots: string[];
+  linked: { path: string; linksTo: string }[];
+  unread: { path: string; error: unknown }[];
+}> {
   const workspaces = getArchonWorkspacesPath();
-  const found: string[] = [];
-  for (const owner of await directories(workspaces)) {
-    for (const project of await directories(join(workspaces, owner.name)))
-      found.push(join(workspaces, owner.name, project.name));
+  const found = {
+    roots: [] as string[],
+    linked: [] as { path: string; linksTo: string }[],
+    unread: [] as { path: string; error: unknown }[],
+  };
+  const list = async (dir: string): Promise<Dirent[]> => {
+    try {
+      return await children(dir);
+    } catch (error) {
+      found.unread.push({ path: dir, error });
+      return [];
+    }
+  };
+  /** The entry's directory when it is one in place; a link is recorded in `linked`. */
+  const place = async (path: string, entry: Dirent): Promise<boolean> => {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) return false;
+    const where = await containment(path);
+    if (typeof where === 'object') found.linked.push({ path, linksTo: where.linksTo });
+    return where === 'contained';
+  };
+  for (const owner of await list(workspaces)) {
+    const ownerPath = join(workspaces, owner.name);
+    if (!(await place(ownerPath, owner))) continue;
+    for (const project of await list(ownerPath)) {
+      const path = join(ownerPath, project.name);
+      if (await place(path, project)) found.roots.push(path);
+    }
   }
   return found;
 }
 
 /**
- * A project's three run directories. Only `workflow-source/runs` holds links of the
- * engine's own: a run's link into the source store.
+ * The links among `paths` that lead out of the workspaces root, with where they lead, as
+ * `containment` resolves a link. Links that stay inside it are left out: a worktree's
+ * dependency links are its own business.
  */
-function runDirectories(project: string): { parent: string; idOf: RunIdOf; links: boolean }[] {
+export async function linksOutOfWorkspace(paths: readonly string[]): Promise<LinkedPath[]> {
+  if (paths.length === 0) return [];
+  const workspaces = await realpath(getArchonWorkspacesPath());
+  const outside: LinkedPath[] = [];
+  for (const path of paths) {
+    const linksTo = await linkTarget(path);
+    if (!isPathInside(workspaces, linksTo)) outside.push({ path, linksTo });
+  }
+  return outside;
+}
+
+/**
+ * Whether `path` may be removed, and how many bytes it holds: the one check every removal
+ * reads, and with it the retention pass (dry run and applied), the orphan scan, the store
+ * sweep and the report. A path may go only when it is where its name says (`containment`)
+ * and nothing under it is a link that leads out of the workspaces root: removing such a tree
+ * would unlink a reference the operator made, so its links are returned instead, to be
+ * listed and kept.
+ */
+export async function removalCandidate(
+  path: string
+): Promise<'missing' | { bytes: number } | { outside: LinkedPath[] }> {
+  const where = await containment(path);
+  if (where === 'missing') return 'missing';
+  if (where !== 'contained') return { outside: [{ path, linksTo: where.linksTo }] };
+  const links: string[] = [];
+  const bytes = await pathBytes(path, { links });
+  const outside = await linksOutOfWorkspace(links);
+  return outside.length > 0 ? { outside } : { bytes };
+}
+
+/** Where a link leads: its resolved path, or the path it names when that does not exist. */
+async function linkTarget(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (isNotFound(error)) return resolve(dirname(path), await readlink(path));
+    throw error;
+  }
+}
+
+/** One of a project's run directories, holding one kind of run file. */
+interface RunDirectory {
+  parent: string;
+  kind: RunFileKind;
+  idOf: RunIdOf;
+}
+
+/** A project's three run directories. */
+function runDirectories(project: string): RunDirectory[] {
   const storage = getStoragePathsForRoot(project);
   const named: RunIdOf = name => name;
   const log: RunIdOf = name => (name.endsWith('.jsonl') ? name.slice(0, -6) : null);
   return [
-    { parent: join(storage.artifactsRoot, 'runs'), idOf: named, links: false },
-    { parent: sourceRunsDir(project), idOf: named, links: true },
-    { parent: storage.logsDir, idOf: log, links: false },
+    { parent: join(storage.artifactsRoot, 'runs'), kind: 'artifacts', idOf: named },
+    { parent: sourceRunsDir(project), kind: 'source', idOf: named },
+    { parent: storage.logsDir, kind: 'logs', idOf: log },
   ];
 }
 
@@ -344,24 +518,40 @@ function sourceRunsDir(project: string): string {
 /** Add one run directory's entries with no row to `result`, as orphans or deferred. */
 async function scanRunDirectory(
   project: string,
-  parent: string,
-  idOf: RunIdOf,
-  links: boolean,
+  { parent, kind, idOf }: RunDirectory,
   hasRow: (id: string) => Promise<boolean>,
   now: number,
   result: OrphanRunFiles
 ): Promise<void> {
   for (const entry of await children(parent)) {
-    const id = entry.isSymbolicLink() && !links ? null : idOf(entry.name);
-    if (id === null || !RUN_ID_PATTERN.test(id) || (await hasRow(id))) continue;
+    const id = idOf(entry.name);
+    if (id === null || !RUN_ID_PATTERN.test(id)) continue;
     const path = join(parent, entry.name);
+    // A link that is not the engine's own is shown and never removed, whatever run it is
+    // named for: retention refuses it too (`runPathsOutsideWorkspace`).
+    if (entry.isSymbolicLink()) {
+      const where = await containment(path);
+      if (typeof where === 'object') {
+        result.linked.push({ path, linksTo: where.linksTo });
+        continue;
+      }
+    }
+    if (await hasRow(id)) continue;
+    // An orphan is listed only when its removal could go ahead; what stops it is shown.
+    const candidate = await removalCandidate(path);
+    if (candidate === 'missing') continue;
+    if ('outside' in candidate) {
+      result.linked.push(...candidate.outside);
+      continue;
+    }
     const changed = (await lstat(path)).mtimeMs;
+    const found = { path, project, file: kind, bytes: candidate.bytes };
     if (now - changed >= ORPHAN_MIN_AGE_MS) {
-      result.orphans.push({ path, project, kind: 'run', bytes: await pathBytes(path) });
+      result.orphans.push({ ...found, kind: 'run' });
       continue;
     }
     const ready = changed + ORPHAN_MIN_AGE_MS;
-    result.deferred.count++;
+    result.deferred.paths.push(found);
     if (result.deferred.readyAt === null || ready > result.deferred.readyAt.getTime())
       result.deferred.readyAt = new Date(ready);
   }
@@ -382,8 +572,9 @@ async function scanSourceStore(project: string, result: OrphanRunFiles): Promise
     result.linked.push({ path: getWorkflowSourceStoreDirForRoot(project), linksTo: freed.linksTo });
     return;
   }
+  result.linked.push(...freed.linked);
   for (const entry of freed.entries)
-    result.orphans.push({ ...entry, project, kind: 'source-entry' });
+    result.orphans.push({ ...entry, project, kind: 'source-entry', file: 'source' });
 }
 
 /**
@@ -394,19 +585,45 @@ async function scanSourceStore(project: string, result: OrphanRunFiles): Promise
 export async function sourceEntriesFreedBy(
   project: string,
   leaving: ReadonlySet<string>
-): Promise<'missing' | { linksTo: string } | { entries: { path: string; bytes: number }[] }> {
+): Promise<
+  | 'missing'
+  | { linksTo: string }
+  | { entries: { path: string; bytes: number }[]; linked: LinkedPath[] }
+> {
   const storeDir = getWorkflowSourceStoreDirForRoot(project);
   const where = await containment(storeDir);
   if (where === 'missing') return 'missing';
   if (where !== 'contained') return { linksTo: where.linksTo };
+  const { keeping, linked } = await keptStoreEntries(storeDir);
   const paths = await unreferencedEntries({
     storeDir,
     runsDir: sourceRunsDir(project),
     ignoring: leaving,
+    keeping,
   });
   const entries: { path: string; bytes: number }[] = [];
   for (const path of paths) entries.push({ path, bytes: await pathBytes(path) });
-  return { entries };
+  return { entries, linked };
+}
+
+/**
+ * The store's entries that may not be removed (`removalCandidate`), such as a capture moved
+ * elsewhere and linked back: kept out of every listing, withdrawal and removal, with the
+ * links that stop them.
+ */
+async function keptStoreEntries(
+  storeDir: string
+): Promise<{ keeping: Set<string>; linked: LinkedPath[] }> {
+  const kept = { keeping: new Set<string>(), linked: [] as LinkedPath[] };
+  for (const entry of await children(storeDir)) {
+    const path = join(storeDir, entry.name);
+    const candidate = await removalCandidate(path);
+    if (typeof candidate === 'object' && 'outside' in candidate) {
+      kept.keeping.add(path);
+      kept.linked.push(...candidate.outside);
+    }
+  }
+  return kept;
 }
 
 /**
@@ -430,21 +647,18 @@ async function sweepSourceStore(
       });
       return;
     }
-    withdrawn = await withdrawUnreferencedEntries({ storeDir, runsDir: sourceRunsDir(project) });
+    const { keeping } = await keptStoreEntries(storeDir);
+    withdrawn = await withdrawUnreferencedEntries({
+      storeDir,
+      runsDir: sourceRunsDir(project),
+      keeping,
+    });
   } catch (error) {
     report.failed.push({ path: storeDir, error: `not swept: ${describe(error)}` });
     return;
   }
-  for (const path of withdrawn) {
-    try {
-      const bytes = await pathBytes(path);
-      await remove(path);
-      report.removedBytes += bytes;
-      report.removedSourceEntries++;
-    } catch (error) {
-      if (!isNotFound(error)) report.failed.push({ path, error: describe(error) });
-    }
-  }
+  for (const path of withdrawn)
+    if (await removePath(path, report, remove)) report.removedSourceEntries++;
 }
 
 /**

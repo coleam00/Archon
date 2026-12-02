@@ -614,20 +614,24 @@ reports every run past the window as kept. Any other run keeps its files. A run 
 continues from (`--adopt` or `--supersedes`) is not deleted: an adopter reads the source's
 artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the store
 entry it points to. Once no run's link names an entry, the same removal deletes the entry
-and counts it in `files.removedSourceEntries`. Publishing a run's link and removing an
+and counts it in `files.removedSourceEntries`, unless the entry is itself a link (a
+capture moved elsewhere and linked back): that entry is left in place. Publishing a run's link and removing an
 entry take the store's lock, so a starting run never links an entry cleanup is removing.
 When a project's `workflow-source/runs/` exists but cannot be read (a relocated directory
 whose volume is offline), cleanup removes none of its entries and reports why.
 When `cleanup <days>` cannot remove a path it reports it
 with its error, and the run's row stays deleted. Archon removes a path only where it sits on disk under
-`$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the path
-is reported and left in place.
+`$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the
+path is itself a link other than a run's frozen-source link into its project's source
+store, or it holds a link leading out of `$ARCHON_HOME/workspaces`, the path is reported
+and left in place.
 
 `archon workflow cleanup --orphans` finds what earlier deletions left: run-id paths whose
 run has no row in the selected store. It lists them with their sizes and removes them only
 with `--yes`. A path that changed in the last 6 hours is left and counted, with the time
-after which a rerun lists it; a removal that failed part way has just changed its path. A run directory that links outside the workspace is
-named as skipped and not scanned. Switching stores keeps the other store's history, and
+after which a rerun lists it; a removal that failed part way has just changed its path. An owner directory, project root or run directory that is a link is
+named as skipped and not scanned, and so is a run-id link other than a frozen-source link
+into the project's source store. Switching stores keeps the other store's history, and
 its runs would look like orphans here. So `--yes` is refused while this `ARCHON_HOME` holds
 that history: `archon.db` when files are selected, `store/` when a database is selected.
 A PostgreSQL database that is not currently selected cannot be detected. Do not run

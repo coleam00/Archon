@@ -30,7 +30,9 @@ import {
   mkdirSync,
   renameSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -1722,11 +1724,151 @@ describe('pre-dispatch gates --json error envelope', () => {
     expect(envelope().error).toContain('Not in a git repository');
   });
 
-  it('lets workflow cleanup --retention past the git gate: the pass covers the whole install', () => {
-    const { status } = spawnJsonError(['workflow', 'cleanup', '--retention', '--cwd', tmpdir()], {
-      DATABASE_URL: '',
-    });
-    expect(status).toBe(0);
+  it('lets workflow cleanup --retention and --orphans past the git gate: both cover the whole install', () => {
+    for (const flag of ['--retention', '--orphans']) {
+      const { status } = spawnJsonError(['workflow', 'cleanup', flag, '--cwd', tmpdir()], {
+        DATABASE_URL: '',
+      });
+      expect(status).toBe(0);
+    }
+  });
+
+  it('home status creates nothing in a home with no store, of either kind, with telemetry on', async () => {
+    // Telemetry goes to this test's own server, so an event would leave the machine for no one.
+    const telemetry = Bun.serve({ port: 0, fetch: () => new Response('{}') });
+    try {
+      for (const config of ['', 'store: files\n']) {
+        const home = mkdtempSync(join(tmpdir(), 'archon-home-status-empty-'));
+        try {
+          if (config) writeFileSync(join(home, 'config.yaml'), config);
+          const before = readdirSync(home).sort();
+          const { status, envelope } = spawnJsonError(
+            ['home', 'status', '--json', '--cwd', tmpdir()],
+            {
+              ARCHON_HOME: home,
+              DATABASE_URL: '',
+              ARCHON_TELEMETRY_DISABLED: '',
+              DO_NOT_TRACK: '',
+              CI: '',
+              // An inherited opt-out (such as POSTHOG_API_KEY=off) would turn telemetry off
+              // and let this pass whatever the command does.
+              POSTHOG_API_KEY: 'phc_home_status_test',
+              POSTHOG_HOST: telemetry.url.origin,
+            }
+          );
+          expect(status).toBe(1);
+          expect(envelope()).toMatchObject({ ok: false });
+          expect(readdirSync(home).sort()).toEqual(before);
+        } finally {
+          await removeTempTree(home);
+        }
+      }
+    } finally {
+      await telemetry.stop(true);
+    }
+  });
+
+  it('a compiled home status leaves the home untouched, including when an option is rejected', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-home-status-binary-'));
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const preload = join(root, 'preload.ts');
+    writeFileSync(
+      preload,
+      `
+import { mock } from 'bun:test';
+const bundledPath = ${JSON.stringify(join(repoRoot, 'packages/paths/src/bundled-build.ts'))};
+const bundled = await import(bundledPath);
+mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
+`
+    );
+    try {
+      for (const args of [
+        ['home', 'status', '--json'],
+        ['home', 'status', '--no-such-option', '--json'],
+        // The manifest writer is live: another command records the install.
+        ['version'],
+      ]) {
+        const result = spawnSync(
+          process.execPath,
+          ['--no-env-file', '--preload', preload, CLI_ENTRY, ...args],
+          {
+            cwd: tmpdir(),
+            encoding: 'utf8',
+            timeout: testTimeout(10_000),
+            env: {
+              ...process.env,
+              ARCHON_HOME: home,
+              ARCHON_TELEMETRY_DISABLED: '1',
+              DATABASE_URL: '',
+            },
+          }
+        );
+        const wrote = readdirSync(home);
+        if (args[0] === 'version') expect(wrote).toContain('install.json');
+        else {
+          expect(result.status).toBe(1);
+          expect(wrote).toEqual([]);
+        }
+      }
+    } finally {
+      await removeTempTree(root);
+    }
+  });
+
+  it('home status reads a SQLite home while another connection holds a write transaction', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-home-status-busy-'));
+    try {
+      await new SqliteAdapter(join(home, 'archon.db')).close();
+      const writer = new Database(join(home, 'archon.db'));
+      writer.run('BEGIN IMMEDIATE');
+      try {
+        const { status, envelope } = spawnJsonError(
+          ['home', 'status', '--json', '--cwd', tmpdir()],
+          {
+            ARCHON_HOME: home,
+            DATABASE_URL: '',
+          }
+        );
+        expect(status).toBe(0);
+        expect(envelope()).toMatchObject({ store: { kind: 'sqlite', events: 0 }, failed: [] });
+      } finally {
+        writer.run('ROLLBACK');
+        writer.close();
+      }
+    } finally {
+      await removeTempTree(home);
+    }
+  });
+
+  it('home status reads a checkpointed SQLite home with no write-ahead log, creating none', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-home-status-quiet-'));
+    try {
+      const path = join(home, 'archon.db');
+      await new SqliteAdapter(path).close();
+      const checkpoint = new Database(path);
+      checkpoint.run('PRAGMA wal_checkpoint(TRUNCATE)');
+      checkpoint.close();
+      for (const sidecar of [`${path}-wal`, `${path}-shm`]) rmSync(sidecar, { force: true });
+      const before = readdirSync(home).sort();
+      const { status, envelope } = spawnJsonError(['home', 'status', '--json', '--cwd', tmpdir()], {
+        ARCHON_HOME: home,
+        DATABASE_URL: '',
+      });
+      expect(status).toBe(0);
+      expect(envelope()).toMatchObject({ store: { kind: 'sqlite' }, failed: [] });
+      expect(readdirSync(home).sort()).toEqual(before);
+    } finally {
+      await removeTempTree(home);
+    }
+  });
+
+  it('home takes only the status subcommand', () => {
+    for (const argv of [['home'], ['home', 'clean'], ['home', 'status', 'extra']]) {
+      const refused = spawnJsonError([...argv, '--json', '--cwd', tmpdir()], { DATABASE_URL: '' });
+      expect(refused.status).toBe(1);
+      expect(refused.envelope()).toMatchObject({ ok: false });
+    }
   });
 
   it('lets workflow attention past the git gate in every scope', async () => {

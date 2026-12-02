@@ -69,6 +69,7 @@ installPipeSafeConsole();
 import { parseArgs } from 'util';
 import { cliArgOptions } from './args';
 import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry';
+import { leavesHomeUntouched } from './utils/home-untouched';
 import { resolve } from 'path';
 import { existsSync } from 'fs';
 import { type CliRouteContext, fail, getLog, printUsageFor } from './routes/context';
@@ -164,7 +165,7 @@ async function main(): Promise<number> {
 
   const parsed = await parseCliArgs(args);
   if (typeof parsed === 'number') return parsed;
-  return await runParsedCommand(parsed);
+  return await runParsedCommand(parsed, args);
 }
 
 /** Bare `archon`: show the help index and exit successfully. */
@@ -188,6 +189,12 @@ async function runVersionRequest(): Promise<number> {
 }
 
 /** Parses global options, or reports the rejection and returns its exit code. */
+/** A compiled binary records its install, except for a command that leaves the home untouched. */
+function refreshInstallManifest(args: readonly string[]): void {
+  if (!leavesHomeUntouched(args))
+    refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
+}
+
 async function parseCliArgs(args: string[]): Promise<ParsedCliArgs | 1> {
   try {
     return parseArgs({
@@ -204,7 +211,7 @@ async function parseCliArgs(args: string[]): Promise<ParsedCliArgs | 1> {
     // from raw argv to honor the --json stdout contract.
     const json = args.includes('--json');
     if (json) setLogLevel('silent');
-    refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
+    refreshInstallManifest(args);
     await fail(json, `Error parsing arguments: ${err.message}`);
     if (!json) await printUsageFor();
     await shutdownTelemetry();
@@ -241,7 +248,10 @@ function applyOutputPolicy(
  * Runs one parsed invocation. This is the single owner of command error
  * mapping and of the cleanup every command path runs on its way out.
  */
-async function runParsedCommand({ values, positionals }: ParsedCliArgs): Promise<number> {
+async function runParsedCommand(
+  { values, positionals }: ParsedCliArgs,
+  args: readonly string[]
+): Promise<number> {
   const command = positionals[0];
   const subcommand = positionals[1];
   const json = values.json as boolean | undefined;
@@ -259,7 +269,7 @@ async function runParsedCommand({ values, positionals }: ParsedCliArgs): Promise
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
   applyOutputPolicy(values, command, subcommand);
-  refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
+  refreshInstallManifest(args);
 
   // Handle help flag — route through the scoped renderer using the already-
   // parsed positionals so `archon <command> [--subcommand] --help` shows only
@@ -400,6 +410,8 @@ async function dispatchCommand(base: CliRouteContext): Promise<number> {
 const NO_GIT_COMMANDS = [
   'state',
   'metrics',
+  // The home report covers the whole install and never reads the working project.
+  'home',
   'tracker',
   'trigger',
   'hold',
@@ -445,8 +457,10 @@ function requiresGitRepo({ command, subcommand, values }: CliRouteContext): bool
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   if (command !== 'workflow') return true;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
-  // Run-file retention covers the whole install and never reads the working project.
-  if (subcommand === 'cleanup' && values.retention === true) return false;
+  // Run-file retention and the orphan listing cover the whole install and never read the
+  // working project.
+  if (subcommand === 'cleanup' && (values.retention === true || values.orphans === true))
+    return false;
   if (subcommand === 'result' && values['project-of'] !== undefined) return false;
   return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));
 }
@@ -530,6 +544,8 @@ async function dispatchGatedCommand(ctx: CliRouteContext): Promise<number> {
       return await routes.runState(ctx);
     case 'metrics':
       return await routes.runMetrics(ctx);
+    case 'home':
+      return await routes.runHome(ctx);
     case 'tracker':
       return await routes.runTracker(ctx);
     case 'trigger':

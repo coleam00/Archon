@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -199,7 +199,15 @@ test('on SQLite a run whose files are already gone is claimed and counted at 0 b
   const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
   const report = await runRetentionPass(store, { days: 14, apply: true });
   expect(claims).toEqual([[id(1)]]);
-  expect(report.projects).toEqual([{ root: projectRoot, runs: 1, bytes: 0 }]);
+  expect(report.projects).toEqual([
+    {
+      root: projectRoot,
+      runs: 1,
+      bytes: 0,
+      byKind: { artifacts: 0, logs: 0, source: 0 },
+      sourceEntries: [],
+    },
+  ]);
   expect(report.unlocated).toEqual([]);
 });
 
@@ -231,7 +239,15 @@ test('a run whose removal fails part way is reported, not counted as freed, and 
     expect(existsSync(artifacts)).toBe(true);
     // Only the run whose files all went counts; the bytes are everything that went: the
     // failing run's log and the other run's log, not the artifacts that stayed.
-    expect(report.projects).toEqual([{ root: projectRoot, runs: 1, bytes: 123 + 456 }]);
+    expect(report.projects).toEqual([
+      {
+        root: projectRoot,
+        runs: 1,
+        bytes: 123 + 456,
+        byKind: { artifacts: 0, logs: 123 + 456, source: 0 },
+        sourceEntries: [],
+      },
+    ]);
     const retired = info.mock.calls.filter(([, event]) => event === 'run_files.retired');
     expect(retired.map(([fields]) => (fields as { runId: string }).runId)).toEqual([id(2)]);
     expect(error).toHaveBeenCalledWith(
@@ -273,13 +289,25 @@ test.skipIf(process.platform === 'win32')(
   }
 );
 
-test('the bytes reported are the sizes of the files that go, dry run and applied alike', async () => {
-  // Runs with only a log: the files' own sizes, with no directory entries to count.
+test('the bytes reported are the sizes of the files that go, by kind, dry run and applied alike', async () => {
+  // Plain files only: their own sizes, with no directory entries to count.
   await mkdir(join(projectRoot, 'logs'), { recursive: true });
   await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'x'.repeat(123));
   await writeFile(getRunLogPathForRoot(projectRoot, id(2)), 'y'.repeat(456));
+  await mkdir(dirname(getRunArtifactsDirForRoot(projectRoot, id(1))), { recursive: true });
+  await writeFile(getRunArtifactsDirForRoot(projectRoot, id(1)), 'z'.repeat(77));
+  await mkdir(dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(2))), { recursive: true });
+  await writeFile(getRunWorkflowSourceDirForRoot(projectRoot, id(2)), 'w'.repeat(11));
   const { store } = storeOf({ eligible: [run(1), run(2)], kept: [] });
-  const expected = [{ root: projectRoot, runs: 2, bytes: 579 }];
+  const expected = [
+    {
+      root: projectRoot,
+      runs: 2,
+      bytes: 579 + 77 + 11,
+      byKind: { artifacts: 77, logs: 579, source: 11 },
+      sourceEntries: [],
+    },
+  ];
   expect((await runRetentionPass(store, { days: 14, apply: false })).projects).toEqual(expected);
   expect((await runRetentionPass(store, { days: 14, apply: true })).projects).toEqual(expected);
 });
@@ -341,10 +369,101 @@ test('a shared source entry is measured by a dry run without being touched, and 
   expect(existsSync(own)).toBe(false);
   expect(existsSync(shared)).toBe(true);
   // The dry run counted the entry the pass then freed, and not the one run 3 still links.
-  expect(applied.projects).toEqual(dry.projects);
+  expect(dry.projects.map(project => project.sourceEntries)).toEqual([[own]]);
+  expect(applied.projects).toEqual(
+    dry.projects.map(project => ({ ...project, sourceEntries: [] }))
+  );
   // Directory sizes differ by filesystem, so only that something was freed is fixed here.
   expect(applied.projects[0]?.bytes).toBeGreaterThan(0);
+  // Links and the store entries they free are all frozen source.
+  expect(applied.projects[0]?.byKind).toEqual({
+    artifacts: 0,
+    logs: 0,
+    source: applied.projects[0]?.bytes ?? -1,
+  });
 });
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a dry run counts no bytes a removal would be refused, and reports the path as the pass would',
+  async () => {
+    const artifacts = getRunArtifactsDirForRoot(projectRoot, id(1));
+    await mkdir(artifacts, { recursive: true });
+    await writeFile(join(artifacts, 'out.bin'), 'x'.repeat(65_536));
+    await mkdir(join(projectRoot, 'logs'), { recursive: true });
+    await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'y'.repeat(123));
+    // Its files can be read but not unlinked.
+    await chmod(artifacts, 0o555);
+    try {
+      const { store } = storeOf({ eligible: [run(1)], kept: [] });
+      const dry = await runRetentionPass(store, { days: 14, apply: false });
+      expect(dry.failed).toEqual([
+        { runId: id(1), path: artifacts, error: expect.stringContaining('EACCES') },
+      ]);
+      expect(dry.projects).toMatchObject([
+        { runs: 0, byKind: { artifacts: 0, logs: 123, source: 0 } },
+      ]);
+      const applied = await runRetentionPass(store, { days: 14, apply: true });
+      expect(applied.failed.map(({ runId, path }) => ({ runId, path }))).toEqual([
+        { runId: id(1), path: artifacts },
+      ]);
+      expect(applied.projects).toMatchObject([{ runs: 0, byKind: { artifacts: 0, logs: 123 } }]);
+    } finally {
+      await chmod(artifacts, 0o755);
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a source link the dry run cannot remove still holds its store entry, as it does in the pass',
+  async () => {
+    const store = getWorkflowSourceStoreDirForRoot(projectRoot);
+    const entry = join(store, 'a'.repeat(64));
+    await mkdir(entry, { recursive: true });
+    await writeFile(join(entry, 'workflow.yaml'), 'x'.repeat(65_536));
+    const runsDir = dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
+    await mkdir(runsDir, { recursive: true });
+    await symlink(relative(runsDir, entry), getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
+    // The run's only link sits in a directory nothing can be unlinked from.
+    await chmod(runsDir, 0o555);
+    try {
+      const { store: runs } = storeOf({ eligible: [run(1)], kept: [] });
+      const dry = await runRetentionPass(runs, { days: 14, apply: false });
+      const applied = await runRetentionPass(runs, { days: 14, apply: true });
+      expect(existsSync(entry)).toBe(true);
+      expect(dry.projects).toMatchObject([{ byKind: { source: 0 }, sourceEntries: [] }]);
+      expect(applied.projects).toMatchObject([{ byKind: { source: 0 } }]);
+    } finally {
+      await chmod(runsDir, 0o755);
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'an empty read-only directory under a writable parent is freed by the dry run as by the pass',
+  async () => {
+    // Removing an empty directory needs only its parent's permission.
+    const artifacts = getRunArtifactsDirForRoot(projectRoot, id(1));
+    await mkdir(artifacts, { recursive: true });
+    await mkdir(join(projectRoot, 'logs'), { recursive: true });
+    await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'y'.repeat(500));
+    await chmod(artifacts, 0o555);
+    const directoryBytes = (await lstat(artifacts)).size;
+    try {
+      const { store } = storeOf({ eligible: [run(1)], kept: [] });
+      const dry = await runRetentionPass(store, { days: 14, apply: false });
+      expect(dry.failed).toEqual([]);
+      expect(dry.projects).toMatchObject([
+        { runs: 1, byKind: { artifacts: directoryBytes, logs: 500, source: 0 } },
+      ]);
+      const applied = await runRetentionPass(store, { days: 14, apply: true });
+      expect(applied.failed).toEqual([]);
+      expect(applied.projects).toEqual(dry.projects);
+      expect(existsSync(artifacts)).toBe(false);
+    } finally {
+      if (existsSync(artifacts)) await chmod(artifacts, 0o755);
+    }
+  }
+);
 
 test('a dry run counts the event rows the pass would remove; the pass removes them in batches', async () => {
   const { store, batches, eventWindows } = storeOf({ eligible: [], kept: [] }, [], 4500);
