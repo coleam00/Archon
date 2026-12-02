@@ -1,4 +1,4 @@
-import { expect } from 'bun:test';
+import { expect, setDefaultTimeout } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,6 +6,12 @@ import { join, resolve } from 'node:path';
 import { type CommandOutput, captureCommand } from './command';
 import { type CliRoute, route, routeContext, runRoute } from './cli-route';
 import { settle } from './in-process-executor';
+
+// Every spec that imports this fixture runs its CLI commands in process, several runs per
+// test. That takes a few seconds on macOS and four to six times longer on Windows, past the
+// 20 s default. A test that times out leaves its run going in the test process and fails the
+// next test too, so the specs built on this fixture get a 60 s budget.
+setDefaultTimeout(60_000);
 
 /**
  * The project, home and bindings the run-ended specs share. Every command runs in this

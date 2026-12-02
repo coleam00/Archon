@@ -49,8 +49,6 @@ nodes:
     output_format: { type: object, properties: { sizes: { type: array } }, required: [sizes] }
 `;
 
-// Four runs that each cut a worktree, in a row: about 5 s on macOS, past the 20 s default on
-// Windows, where git worktree work costs several times more.
 test('each run that ended at a commit shows the size of its change from where the work was cut', async () => {
   const fixture = await makeFixture(track, 'change-size', {
     build: BUILD,
@@ -119,4 +117,4 @@ test('each run that ended at a commit shows the size of its change from where th
       .find(line => line.trim().startsWith('change:')) ?? '';
   expect(sizeLine(runs[0]?.id)).toContain('2 files, +40 -1');
   expect(sizeLine(runs[1]?.id)).toContain('+7 -0');
-}, 60_000);
+});
