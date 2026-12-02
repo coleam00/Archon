@@ -408,6 +408,8 @@ posixOnly.each(['timeout', 'abort', 'maxBuffer'] as const)(
         endTreeOnTimeout: true,
         timeout: mode === 'timeout' ? 200 : undefined,
         abortSignal: controller.signal,
+        // A small limit, so the maxBuffer mode does not take a 64 MiB write.
+        outputLimitBytes: 64 * 1024,
         retention: { standalone: true },
       })
     );
