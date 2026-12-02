@@ -486,6 +486,11 @@ export async function createFileWorkflowStore(
     listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) =>
       write('all', view => view.retireRunFiles(ids, days), { events: false }),
+    // The store's event log (`runs/<id>/log.jsonl`) never rewrites a committed line, so
+    // retracting events would grow it, not shrink it: retention keeps every event here. It is
+    // not the project transcript under `logs/` that the file pass removes.
+    countRunEventsPastRetention: async () => ({ kind: 'append_only' }),
+    deleteRunEventsPastRetention: async () => ({ kind: 'append_only' }),
     deleteWorkflowRun: id =>
       commit(root, 'all', async runs => {
         const run = runs.get(id);

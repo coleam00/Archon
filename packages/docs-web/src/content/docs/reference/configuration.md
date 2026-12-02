@@ -149,8 +149,9 @@ concurrency:
   # See "Run limit" below.
   # runs: 6
 
-# Days an ended run keeps its workflow source snapshot, artifacts and log (global config
-# only). Its row and events stay. See "Run-file retention" below.
+# Days an ended run keeps its workflow source snapshot, artifacts, log and streamed
+# provider text (global config only). Its row and every other event stay.
+# See "Run-file retention" below.
 # retention:
 #   days: 14  # the default; false turns retention off
 
@@ -241,12 +242,32 @@ config only, and fresh at every pass, so a change applies to the next one.
 - **What it removes.** Only those three paths. The frozen source path is a link into the
   project's shared source store (`workflow-source/store/`), so the store entry it names
   goes only when no other run links to it; a dry run counts that entry the same way and
-  moves nothing. The run's row and its events stay, so
+  moves nothing. The run's row stays, so
   `archon workflow runs`, run reads, `--item` reads, open items and asks keep working, and
   the run shows the status and results it ended with. The row records when the pass
   claimed its files for removal (`files_retired_at`), before it removes them, so a later
   pass does not scan it again; a removal that then fails leaves the files it could not
   remove and the run stays retired.
+- **Its events.** The same pass deletes the run's streamed provider events for good: the
+  `provider_event` rows that hold a block of the agent's reply or reasoning text, or a
+  heartbeat. They are the high-volume part of a run's events, and the node's result is
+  recorded apart from them. Each provider attempt keeps its first event, so a saved
+  provider-history cursor still finds its place and continues to the attempts after it. The
+  pass removes the rest from the events table and from the archive, including rows an
+  earlier deletion moved there while the run's row stayed. Every other event stays: the
+  provider's tool calls, hooks and warnings, rows older Archon versions wrote, node state,
+  the run's result, waits, asks and their answers, attention notices, cleanup warnings and
+  other audit records, so the reads above, resume and the item tracker see what they saw
+  before. An event type Archon adds later stays too, unless it is added to the deleted set.
+  Events go on PostgreSQL too, whose runs keep their files. The file store keeps every
+  event: its event log (`runs/<id>/log.jsonl` under the store) never rewrites a line, and
+  retention does not expire it. That log is not the project transcript (`logs/<run-id>.jsonl`)
+  that retention removes with the run's files. Deletion runs in batches that each examine a
+  few thousand rows in a short transaction, starting where the last one stopped, so a pass
+  over millions of rows does not hold the database against live runs. The freed space
+  becomes reusable by new rows; the database still grows with the events retention keeps
+  and with the archive rows of runs deleted earlier. To shrink an existing file once, see
+  [Reclaiming space](/reference/database/#reclaiming-space).
 - **Which runs.** A run that ended (completed, failed or cancelled) more than `days` days
   ago, counted from when it ended, so a long run keeps its files for the whole window after
   it finishes. A run an older Archon ended without recording the time is counted from its
@@ -263,11 +284,11 @@ config only, and fresh at every pass, so a change applies to the next one.
   `archon workflow wake --watch`, the job `archon workflow wake schedule install` installs,
   runs one at its start and at the same interval, so an install without a server is
   covered too. The job discards the watch's output, so its last-pass record holds what
-  the latest pass freed, each run it kept with why, each run it could not locate and any
-  error, and
+  the latest pass freed, the event rows it removed, each run it kept with why, each run it
+  could not locate and any error, and
   `archon workflow wake schedule status --json` shows it.
-  `archon workflow cleanup --retention` runs one on demand and lists what it would free
-  before `--yes` removes it.
+  `archon workflow cleanup --retention` runs one on demand and lists what it would free,
+  and how many event rows it would remove, before `--yes` removes them.
 - **Afterwards.** A run whose files were retired cannot be resumed, adopted or recovered by
   its parent, and its source cannot be read: the refusal says retention retired them, and
   a resume refusal gives the `archon workflow run --supersedes <run-id>` line that starts
@@ -277,7 +298,10 @@ config only, and fresh at every pass, so a change applies to the next one.
   (`run_files.retired`), every run it kept with the reason (`run_files.retention_kept`),
   every path it could not check or remove (`run_files.retention_removal_failed`, with the
   run), every run whose files it could not find, with why (`run_files.retention_unlocated`),
-  and a total (`run_files.retention_completed`). A path that fails is reported and the
+  the event rows it removed (`run_events.retention_removed`), and a total with the event
+  count (`run_files.retention_completed`). An event batch that fails is reported under the
+  path `events`, with the rows removed before it, and the file part still runs. A path
+  that fails is reported and the
   pass goes on to other runs and projects. A run whose removal failed part way is not
   counted as cleared, though the bytes that did go are; it stays retired with its row, and
   what is left stays on disk until `archon workflow cleanup <days>` deletes the row and

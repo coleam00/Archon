@@ -558,11 +558,11 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--retention',
           description:
-            'Instead, list the files of runs that ended more than retention.days ago, which run-file retention removes while keeping their rows',
+            'Instead, list the files and streamed provider event rows of runs that ended more than retention.days ago, which retention removes while keeping their rows and every other event',
         },
         {
           spec: '--yes',
-          description: 'With --orphans or --retention, remove the listed files',
+          description: 'With --orphans or --retention, remove what is listed',
         },
       ],
     },

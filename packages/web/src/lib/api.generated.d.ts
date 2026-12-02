@@ -13393,6 +13393,7 @@ export interface components {
               runId: string;
               reason: string;
             }[];
+            events?: number;
           };
         };
         lastFailure?: {
