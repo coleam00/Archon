@@ -5,25 +5,30 @@
  * scan, which a mocked subprocess cannot reproduce.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { execFileAsync } from '@archon/git';
 import { testTimeout, trackTempRoots } from '@archon/paths/test-utils';
 
-import { findUnsafeContent, isUnsafeIndexEntry, isUnsafeStatusEntry } from './worktree/setup-lock';
+import { findUnsafeContent, isUnsafeStatusEntry } from './worktree/setup-lock';
 
 const trackTempRoot = trackTempRoots();
 let previousGlobalConfig: string | undefined;
+let previousSystemConfig: string | undefined;
 beforeEach(async () => {
   previousGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
+  previousSystemConfig = process.env.GIT_CONFIG_SYSTEM;
   const home = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-scan-config-')));
   process.env.GIT_CONFIG_GLOBAL = join(home, '.gitconfig');
+  process.env.GIT_CONFIG_SYSTEM = join(home, 'gitconfig-system');
 });
 afterEach(() => {
   if (previousGlobalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
   else process.env.GIT_CONFIG_GLOBAL = previousGlobalConfig;
+  if (previousSystemConfig === undefined) delete process.env.GIT_CONFIG_SYSTEM;
+  else process.env.GIT_CONFIG_SYSTEM = previousSystemConfig;
 });
 
 const git = (cwd: string, ...args: string[]): Promise<{ stdout: string; stderr: string }> =>
@@ -40,54 +45,16 @@ async function repository(): Promise<string> {
   return root;
 }
 
-/** One `ls-files -v --stage -z` record. */
-const entry = (flag: string, mode: string, path: string): string =>
-  `${flag} ${mode} ${'0'.repeat(40)} 0\t${path}`;
-
-describe('isUnsafeIndexEntry', () => {
-  test('flags a submodule record behind an ordinary flag', () => {
-    expect(isUnsafeIndexEntry(entry('H', '160000', 'sub'))).toBe(true);
-  });
-
-  test('flags skip-worktree', () => {
-    expect(isUnsafeIndexEntry(entry('S', '100644', 'README.md'))).toBe(true);
-  });
-
-  test('flags an assume-unchanged lowercase flag', () => {
-    expect(isUnsafeIndexEntry(entry('h', '100644', 'README.md'))).toBe(true);
-  });
-
-  test('accepts an ordinary tracked record', () => {
-    expect(isUnsafeIndexEntry(entry('H', '100644', 'README.md'))).toBe(false);
-  });
-});
-
 describe('isUnsafeStatusEntry', () => {
-  test('keeps a checkout with a modification, an addition or an ignored file', () => {
-    expect(isUnsafeStatusEntry(' M README.md')).toBe(true);
-    expect(isUnsafeStatusEntry('?? notes.txt')).toBe(true);
-    expect(isUnsafeStatusEntry('!! build/')).toBe(true);
+  test('flags a staged deletion', () => {
     expect(isUnsafeStatusEntry('D  README.md')).toBe(true);
-  });
-
-  test('accepts a tracked file missing from the working tree', () => {
-    expect(isUnsafeStatusEntry(' D README.md')).toBe(false);
   });
 });
 
 describe('findUnsafeContent', () => {
-  test('returns null for a clean checkout', async () => {
-    expect(await findUnsafeContent(await repository())).toBeNull();
-  });
-
-  test('returns the changes reason for an untracked file', async () => {
+  test('returns the changes reason for mixed untracked and modified work', async () => {
     const root = await repository();
     await writeFile(join(root, 'notes.txt'), 'draft\n');
-    expect(await findUnsafeContent(root)).toContain('contains changes');
-  });
-
-  test('returns the changes reason for a modified tracked file', async () => {
-    const root = await repository();
     await writeFile(join(root, 'README.md'), 'edited\n');
     expect(await findUnsafeContent(root)).toContain('contains changes');
   });
@@ -98,29 +65,14 @@ describe('findUnsafeContent', () => {
     expect(await findUnsafeContent(root)).toBeNull();
   });
 
-  test('accepts a first checkout that has not written its index yet', async () => {
+  test('does not treat an unreadable index as an absent one', async () => {
     const root = await repository();
-    const worktree = join(trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-half-'))), 'wt');
-    await git(root, 'worktree', 'add', '--detach', '-q', worktree);
-    const { stdout: gitDir } = await git(
-      worktree,
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-dir'
-    );
-    await rm(join(gitDir.trim(), 'index'));
-    // A killed add leaves written files beside unwritten ones, and no index to read them by.
-    expect(await findUnsafeContent(worktree)).toBeNull();
+    const { stdout: gitDir } = await git(root, 'rev-parse', '--path-format=absolute', '--git-dir');
+    const index = join(gitDir.trim(), 'index');
+    await rm(index);
+    await symlink(index, index);
+    await expect(findUnsafeContent(root, true)).rejects.toThrow(/ELOOP|too many/i);
   });
-
-  test.each(['--skip-worktree', '--assume-unchanged'])(
-    'returns the index reason for %s',
-    async flag => {
-      const root = await repository();
-      await git(root, 'update-index', flag, 'README.md');
-      expect(await findUnsafeContent(root)).toContain('submodules or index flags');
-    }
-  );
 
   test(
     "scans clean index output larger than execFile's 1 MiB cap",
@@ -145,6 +97,36 @@ describe('findUnsafeContent', () => {
         { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }
       );
       expect(Buffer.byteLength(listing)).toBeGreaterThan(1024 * 1024);
+      expect(await findUnsafeContent(root)).toBeNull();
+    },
+    testTimeout(60_000)
+  );
+
+  test(
+    'scans tracked-deletion status output larger than the old 1 MiB cap',
+    async () => {
+      const root = await repository();
+      const names = Array.from(
+        { length: 16000 },
+        (_, index) => `${String(index).padStart(5, '0')}-${'x'.repeat(70)}`
+      );
+      for (let index = 0; index < names.length; index += 500) {
+        await Promise.all(
+          names.slice(index, index + 500).map(name => writeFile(join(root, name), ''))
+        );
+      }
+      await git(root, 'add', '-A');
+      await git(root, 'commit', '-qm', 'bulk');
+      for (let index = 0; index < names.length; index += 500) {
+        await Promise.all(names.slice(index, index + 500).map(name => rm(join(root, name))));
+      }
+
+      const { stdout: status } = await execFileAsync(
+        'git',
+        ['-C', root, 'status', '--porcelain', '-z', '--untracked-files=all', '--ignored'],
+        { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }
+      );
+      expect(Buffer.byteLength(status)).toBeGreaterThan(1024 * 1024);
       expect(await findUnsafeContent(root)).toBeNull();
     },
     testTimeout(60_000)

@@ -96,14 +96,19 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 
 const trackConfigRoot = trackTempRoots();
 let previousGlobalConfig: string | undefined;
+let previousSystemConfig: string | undefined;
 beforeEach(async () => {
   previousGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
+  previousSystemConfig = process.env.GIT_CONFIG_SYSTEM;
   const home = trackConfigRoot(await mkdtemp(join(tmpdir(), 'archon-worktree-config-')));
   process.env.GIT_CONFIG_GLOBAL = join(home, '.gitconfig');
+  process.env.GIT_CONFIG_SYSTEM = join(home, 'gitconfig-system');
 });
 afterEach(() => {
   if (previousGlobalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
   else process.env.GIT_CONFIG_GLOBAL = previousGlobalConfig;
+  if (previousSystemConfig === undefined) delete process.env.GIT_CONFIG_SYSTEM;
+  else process.env.GIT_CONFIG_SYSTEM = previousSystemConfig;
 });
 
 describe('missing registered project directory', () => {
@@ -1002,6 +1007,59 @@ describe('WorktreeProvider against real git', () => {
     expect((await git(repoPath, 'rev-parse', TASK_BRANCH)).trim()).toBe(
       (await git(repoPath, 'rev-parse', 'main')).trim()
     );
+  });
+
+  test('preserves hook output when the hook removes the index', async () => {
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      '#!/bin/sh\ngd=$(git rev-parse --absolute-git-dir)\nrm "$gd/index"\nprintf hook-work > notes.txt\necho missing-index-hook-failure >&2\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected hook failure');
+    expect(error.message).toContain('missing-index-hook-failure');
+    expect(classifyIsolationError(error)).toContain('contains changes');
+    expect(await readFile(join(worktreePath, 'notes.txt'), 'utf8')).toBe('hook-work');
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+  });
+
+  test.each(['staged', 'renamed'])('preserves %s work left by a failing hook', async kind => {
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      kind === 'staged'
+        ? '#!/bin/sh\nprintf staged-work > README.md\ngit add README.md\necho staged-hook-failure >&2\nexit 42\n'
+        : '#!/bin/sh\ngit mv README.md renamed.md\necho rename-hook-failure >&2\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected hook failure');
+    expect(classifyIsolationError(error)).toContain('contains changes');
+    expect(existsSync(worktreePath)).toBe(true);
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+    if (kind === 'staged') {
+      expect(await readFile(join(worktreePath, 'README.md'), 'utf8')).toBe('staged-work');
+    } else {
+      expect(existsSync(join(worktreePath, 'renamed.md'))).toBe(true);
+    }
+  });
+
+  test('does not let a safe tracked deletion hide a later modification', async () => {
+    await writeFile(join(repoPath, 'delete-me'), 'tracked\n');
+    await git(repoPath, 'add', 'delete-me');
+    await git(repoPath, 'commit', '-qm', 'add deletion fixture');
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      '#!/bin/sh\nrm delete-me\nprintf modified > README.md\necho mixed-status-hook-failure >&2\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected hook failure');
+    expect(classifyIsolationError(error)).toContain('contains changes');
+    expect(await readFile(join(worktreePath, 'README.md'), 'utf8')).toBe('modified');
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
   });
 
   test.each(['assume-unchanged', 'skip-worktree'])(

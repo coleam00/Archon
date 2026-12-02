@@ -3,7 +3,6 @@
  * unfinished, and how an attempt that fails removes only the checkout it holds.
  */
 
-import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -24,6 +23,7 @@ import {
   SETUP_LOCK_PREFIX,
   directoryExists,
   getLog,
+  pathExists,
   setupAttemptOf,
 } from './shared';
 
@@ -59,30 +59,46 @@ export async function addLockedWorktree(
       `Worktree at ${worktreePath} is already registered. Inspect its registration before retrying.`
     );
   }
-  await rollBackOnFailure(toRepoPath(repoPath), worktreePath, setupLockReason, async () => {
-    await addSafeDirectory(toRepoPath(worktreePath));
-    try {
-      await execFileAsync(
-        'git',
-        ['-C', repoPath, 'worktree', 'add', '--lock', '--reason', setupLockReason, ...args],
-        { timeout: GIT_OPERATION_TIMEOUT_MS }
-      );
-    } catch (error) {
-      const cause = error instanceof Error ? error : new Error(String(error));
-      let canAdoptConcurrentCheckout = false;
+  await addSafeDirectory(toRepoPath(worktreePath));
+  const hookExists = await postCheckoutHookExists(repoPath);
+  await rollBackOnFailure(
+    toRepoPath(repoPath),
+    worktreePath,
+    setupLockReason,
+    async () => {
       try {
-        const registration = await readWorktreeRegistration(toRepoPath(repoPath), worktreePath);
-        canAdoptConcurrentCheckout =
-          registration === null && !(await directoryExists(worktreePath));
-      } catch (ownershipError) {
-        getLog().warn(
-          { repoPath, worktreePath, err: ownershipError },
-          'worktree.failed_add_ownership_unknown'
+        await execFileAsync(
+          'git',
+          ['-C', repoPath, 'worktree', 'add', '--lock', '--reason', setupLockReason, ...args],
+          { timeout: GIT_OPERATION_TIMEOUT_MS }
         );
+      } catch (error) {
+        const cause = error instanceof Error ? error : new Error(String(error));
+        let canAdoptConcurrentCheckout = false;
+        try {
+          const registration = await readWorktreeRegistration(toRepoPath(repoPath), worktreePath);
+          canAdoptConcurrentCheckout =
+            registration === null && !(await directoryExists(worktreePath));
+        } catch (ownershipError) {
+          getLog().warn(
+            { repoPath, worktreePath, err: ownershipError },
+            'worktree.failed_add_ownership_unknown'
+          );
+        }
+        throw new WorktreeAddError(cause, canAdoptConcurrentCheckout);
       }
-      throw new WorktreeAddError(cause, canAdoptConcurrentCheckout);
-    }
-  });
+    },
+    { allowMissingIndex: !hookExists }
+  );
+}
+
+async function postCheckoutHookExists(repoPath: string): Promise<boolean> {
+  const { stdout } = await execFileAsync(
+    'git',
+    ['-C', repoPath, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/post-checkout'],
+    { timeout: GIT_OPERATION_TIMEOUT_MS }
+  );
+  return pathExists(stdout.trim());
 }
 
 /**
@@ -155,13 +171,20 @@ export async function rollBackOnFailure<T>(
   repoPath: RepoPath,
   worktreePath: string,
   setupLockReason: string,
-  step: () => Promise<T>
+  step: () => Promise<T>,
+  options: { allowMissingIndex?: boolean } = {}
 ): Promise<T> {
   try {
     return await step();
   } catch (error) {
     const setupError = error instanceof Error ? error : new Error(String(error));
-    await rollBackIncompleteWorktree(repoPath, worktreePath, setupLockReason, setupError);
+    await rollBackIncompleteWorktree(
+      repoPath,
+      worktreePath,
+      setupLockReason,
+      setupError,
+      options.allowMissingIndex === true
+    );
     throw setupError;
   }
 }
@@ -177,14 +200,20 @@ async function rollBackIncompleteWorktree(
   repoPath: RepoPath,
   worktreePath: string,
   setupLockReason: string,
-  setupError: Error
+  setupError: Error,
+  allowMissingIndex: boolean
 ): Promise<void> {
   getLog().warn(
     { repoPath, worktreePath, err: setupError },
     'isolation.incomplete_worktree_rollback_started'
   );
 
-  const kept = await removeIncompleteWorktree(repoPath, worktreePath, setupLockReason);
+  const kept = await removeIncompleteWorktree(
+    repoPath,
+    worktreePath,
+    setupLockReason,
+    allowMissingIndex
+  );
   if (!kept) {
     getLog().info({ repoPath, worktreePath }, 'isolation.incomplete_worktree_rolled_back');
     return;
@@ -251,13 +280,14 @@ function lockedByAnother(lockReason: string | null | undefined, otherwise: strin
 async function removeIncompleteWorktree(
   repoPath: RepoPath,
   worktreePath: string,
-  setupLockReason: string
+  setupLockReason: string,
+  allowMissingIndex: boolean
 ): Promise<KeptCheckout | null> {
   try {
     if (!(await directoryExists(worktreePath))) {
       return await removeMissingCheckout(repoPath, worktreePath, setupLockReason);
     }
-    return await removeLockedCheckout(repoPath, worktreePath, setupLockReason);
+    return await removeLockedCheckout(repoPath, worktreePath, setupLockReason, allowMissingIndex);
   } catch (error) {
     // Ownership could not be read, so nothing here proves whose checkout remains.
     return { owner: 'unproven', reason: error instanceof Error ? error.message : String(error) };
@@ -300,7 +330,8 @@ async function ownRemains(step: () => Promise<string | null>): Promise<KeptCheck
 async function removeLockedCheckout(
   repoPath: RepoPath,
   worktreePath: string,
-  setupLockReason: string
+  setupLockReason: string,
+  allowMissingIndex: boolean
 ): Promise<KeptCheckout | null> {
   const lock = await readWorktreeLock(toWorktreePath(worktreePath));
   if (lock?.reason !== setupLockReason) {
@@ -310,7 +341,7 @@ async function removeLockedCheckout(
   }
   let changes: string | null;
   try {
-    changes = await findUnsafeContent(worktreePath);
+    changes = await findUnsafeContent(worktreePath, allowMissingIndex);
   } catch (error) {
     changes = error instanceof Error ? error.message : String(error);
   }
@@ -336,12 +367,13 @@ async function removeLockedCheckout(
 const SCAN_MAX_BUFFER = 64 * 1024 * 1024;
 
 /** Why the checkout may hold work that a forced removal would discard, or null. */
-export async function findUnsafeContent(worktreePath: string): Promise<string | null> {
-  // `git worktree add` writes the checkout before it writes the index. A checkout killed
-  // during that first population has no index, so Git reports every written file as
-  // untracked and cannot tell it from a user's work. This attempt's lock still proves the
-  // directory is its own, and no hook has run, so nothing in it is anyone's to keep.
-  if (!(await hasCheckoutIndex(worktreePath))) return null;
+export async function findUnsafeContent(
+  worktreePath: string,
+  allowMissingIndex = false
+): Promise<string | null> {
+  // Only an interrupted `git worktree add` with no post-checkout hook may skip the
+  // content scan. A hook or later setup command can remove the index after writing work.
+  if (allowMissingIndex && !(await hasCheckoutIndex(worktreePath))) return null;
   const { stdout } = await execFileAsync(
     'git',
     [
@@ -374,19 +406,8 @@ const INDEX_HIDDEN_CHANGES_REASON =
 
 /** Whether the checkout's first population finished and wrote its index. */
 async function hasCheckoutIndex(worktreePath: string): Promise<boolean> {
-  let gitDir: string;
-  try {
-    ({ gitDir } = await getGitCheckoutIdentity(toWorktreePath(worktreePath)));
-  } catch {
-    // Unreadable identity: hold the checkout rather than guess that it is this attempt's.
-    return true;
-  }
-  try {
-    await stat(join(gitDir, 'index'));
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
-  }
+  const { gitDir } = await getGitCheckoutIdentity(toWorktreePath(worktreePath));
+  return pathExists(join(gitDir, 'index'));
 }
 
 /**
