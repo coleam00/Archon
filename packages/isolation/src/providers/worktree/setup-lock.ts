@@ -92,13 +92,17 @@ export async function addLockedWorktree(
   );
 }
 
-async function postCheckoutHookExists(repoPath: string): Promise<boolean> {
+export async function postCheckoutHookExists(
+  repoPath: string,
+  platform = process.platform
+): Promise<boolean> {
   const { stdout } = await execFileAsync(
     'git',
     ['-C', repoPath, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/post-checkout'],
     { timeout: GIT_OPERATION_TIMEOUT_MS }
   );
-  return pathExists(stdout.trim());
+  const hook = stdout.trim();
+  return (await pathExists(hook)) || (platform === 'win32' && pathExists(`${hook}.exe`));
 }
 
 /**

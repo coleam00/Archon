@@ -12,7 +12,11 @@ import { join } from 'node:path';
 import { execFileAsync } from '@archon/git';
 import { testTimeout, trackTempRoots } from '@archon/paths/test-utils';
 
-import { findUnsafeContent, isUnsafeStatusEntry } from './worktree/setup-lock';
+import {
+  findUnsafeContent,
+  isUnsafeStatusEntry,
+  postCheckoutHookExists,
+} from './worktree/setup-lock';
 
 const trackTempRoot = trackTempRoots();
 let previousGlobalConfig: string | undefined;
@@ -49,6 +53,13 @@ describe('isUnsafeStatusEntry', () => {
   test('flags a staged deletion', () => {
     expect(isUnsafeStatusEntry('D  README.md')).toBe(true);
   });
+});
+
+test('detects Git’s Windows executable hook suffix', async () => {
+  const root = await repository();
+  await writeFile(join(root, '.git', 'hooks', 'post-checkout.exe'), '');
+  expect(await postCheckoutHookExists(root, 'win32')).toBe(true);
+  expect(await postCheckoutHookExists(root, 'darwin')).toBe(false);
 });
 
 describe('findUnsafeContent', () => {
