@@ -239,6 +239,9 @@ function populationLimitations(
 ): UsageLimitation[] {
   const limitations: UsageLimitation[] = [];
   for (const observation of fold.observations) {
+    // Cache and replay rows record a decision, not an execution. Only starts and
+    // execution terminals can add a node to the measured population.
+    if (observation.eventType !== 'node_started' && !executedObservation(observation)) continue;
     if (
       observation.nodeKind === undefined ||
       (observation.nodeKind === 'loop' && !aiObservation(observation, loopPaths))

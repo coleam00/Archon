@@ -1082,6 +1082,47 @@ describe('workflowRunCommand — progress rendering', () => {
     }
   );
 
+  it('sends the result card before reading usage', async () => {
+    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
+      '../test-support/workflow-store'
+    );
+    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const run = await store.createWorkflowRun({
+      workflow_name: 'usage',
+      user_message: '',
+      metadata: { total_cost_usd: 0.25, total_tokens_in: 8, total_tokens_out: 4 },
+    });
+    await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+    for (const event of usageEvents(run.id, true)) await store.persistWorkflowEvent(event);
+    await store.completeWorkflowRun(run.id, { duration_ms: 1 });
+
+    const order: string[] = [];
+    const listEvents = store.listEventsForRuns.bind(store);
+    spyOn(store, 'listEventsForRuns').mockImplementation(async (...args) => {
+      order.push('usage');
+      return listEvents(...args);
+    });
+    const { CLIAdapter } = await import('../adapters/cli-adapter');
+    const adapter = new CLIAdapter();
+    spyOn(adapter, 'sendMessage').mockImplementation(async () => {
+      order.push('card');
+    });
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+
+    await presentRunResult({
+      host,
+      workflow: resolveWorkflow({ name: 'usage', description: '', nodes: [] }),
+      result: { success: true, workflowRunId: run.id, summary: 'Authored summary' },
+      adapter,
+      conversationId: 'conversation',
+      destination: { kind: 'headless', correlationId: 'fixture' },
+      detachedProcessOwner: false,
+    });
+
+    expect(order).toEqual(['card', 'usage']);
+  });
+
   it('renders rows committed before the executor throws', async () => {
     setupWorkflowMocks();
     const { executeWorkflow } = require('@archon/workflows/executor');

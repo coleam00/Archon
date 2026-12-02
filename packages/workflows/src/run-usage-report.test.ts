@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { countedUsage, foldDagUsage } from './dag-usage-fold';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
+import { recordNodeState } from './node-event-write';
 import { serializeNodeStateRecord, serializeDeferredNodeUsage } from './node-record-serialization';
 import { buildRunUsageReport, collectRunUsageEvidence } from './run-usage-report';
 import { formatUsageReport } from './run-usage-format';
@@ -226,6 +231,42 @@ describe('recorded usage coverage', () => {
       expectedNodes: 1,
       gaps: [],
     });
+  });
+
+  it('keeps a replay written by the event writer out of the executed population', async () => {
+    const events: DagResumeEvent[] = [];
+    const store = {
+      persistWorkflowEvent: async (event: (typeof events)[number]) => {
+        events.push(event);
+      },
+    };
+    const logDir = await mkdtemp(join(tmpdir(), 'usage-replay-'));
+    try {
+      const paid = agent('build', { ...measured, output: { text: 'cached output' } });
+      const emitter = { emit: () => {} };
+      await recordNodeState({ store, logDir, emitter }, paid);
+      await recordNodeState(
+        { store, logDir, emitter },
+        {
+          runId: 'run',
+          path: 'build',
+          node: paid.node,
+          cache: { action: 'replayed', output: paid.output! },
+        }
+      );
+      expect(events[1]).toMatchObject({
+        event_type: 'node_skipped_prior_success',
+        data: { node: { kind: 'agent' } },
+      });
+      expect(report(events).coverage.usd).toEqual({
+        state: 'complete',
+        recordedNodes: 1,
+        expectedNodes: 1,
+        gaps: [],
+      });
+    } finally {
+      await removeTempTree(logDir);
+    }
   });
 
   it('proves zero-AI runs without claiming an unrecorded bill', () => {
