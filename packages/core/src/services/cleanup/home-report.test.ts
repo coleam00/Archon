@@ -122,8 +122,8 @@ function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) 
       },
       retireRunFiles: async ids => {
         claims.push([...ids]);
-        const past = runs.filter(run => run.ended > 14 && !run.keptBy).map(owner);
-        return { runs: past.filter(run => ids.includes(run.id)) };
+        const past = runs.filter(run => run.ended > 14 && !run.keptBy).map(run => id(run.n));
+        return { runIds: past.filter(runId => ids.includes(runId)) };
       },
       getCodebase: async () => null,
       getWorkflowRun: async runId =>

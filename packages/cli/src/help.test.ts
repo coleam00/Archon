@@ -395,6 +395,9 @@ Commands:
                              duplicate_of, read from --item to --to. Recording it again leaves one link; prints the link's id
   workflow items             This project's items with a run started in a window (default the last 30 days),
                              each with all its runs, questions, answers and merge, ordered by item id
+  workflow result <run-id> --project-of <run-id>
+                             A run's returned result and outcome, read only in the project of the run
+                             --project-of names (archon:script runResult())
   workflow merged --item <key> --change <ref> --at <ISO>
                              Record that an item's change merged, as the forge reported it. Recorded once:
                              a second report keeps the first

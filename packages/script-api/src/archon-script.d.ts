@@ -2879,6 +2879,35 @@ declare module 'archon:script' {
         readonly hostId: string;
         readonly behind: number;
       };
+    } | {
+      readonly kind: 'no_waker';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly continuations: ReadonlyArray<{
+        readonly runId: string;
+        readonly workflow: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+      }>;
+      readonly lastPass: string | null;
+      readonly wakeWith: ReadonlyArray<string>;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -3687,6 +3716,35 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly behind: number;
         };
+      } | {
+        readonly kind: 'no_waker';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly continuations: ReadonlyArray<{
+          readonly runId: string;
+          readonly workflow: string;
+          readonly project: {
+            readonly key: string;
+            readonly codebaseId: string | null;
+            readonly name: string;
+          } | null;
+        }>;
+        readonly lastPass: string | null;
+        readonly wakeWith: ReadonlyArray<string>;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';
@@ -3962,6 +4020,27 @@ declare module 'archon:script' {
       readonly done: number;
       readonly resting: number;
     } | null;
+  };
+
+  /** A run of this project as `runResult()` reads it: its status, outcome, and returned value or why it has none. */
+  export type RunResult = {
+    readonly id: string;
+    readonly workflow: string;
+    readonly pack: {
+      readonly key: string;
+      readonly workflow: string;
+    } | null;
+    readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+    readonly outcome: string | null;
+    readonly startedAt: string;
+    readonly completedAt: string | null;
+    readonly result: {
+      readonly kind: 'result';
+      readonly value: unknown;
+    } | {
+      readonly kind: 'none';
+      readonly reason: string;
+    };
   };
 
   /** A link between two items, as the engine records it; `ended` is null while it is active. */
@@ -4255,6 +4334,16 @@ declare module 'archon:script' {
       limit?: number;
       after?: string;
   }): ItemWindow;
+  /**
+   * Another run of this project by its full id (`archon workflow result`), such as one an
+   * `items()` read lists with `hasResult`: its status, the outcome it ended with, and
+   * `result`, the value a `result_of` input naming it reads. `result.kind` is `'none'`, with
+   * the reason, for a run still active, one that did not complete, one with no `returns:`,
+   * and one whose result is text past the output cap. Throws `HostCommandError` when the
+   * host refuses (`not_found`, or `other_project` for a run of another project) or gives no
+   * answer. A container run cannot call it, as it cannot call `item()`.
+   */
+  export function runResult(id: string): RunResult;
   /**
    * Tell whoever watches the attention stream what this run did (`archon workflow notice`):
    * one short line, with labels a reader filters and counts by. It asks nothing of anyone:

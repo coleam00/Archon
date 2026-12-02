@@ -78,7 +78,9 @@ function storeOf(retention: RunFilesRetention, refuse: readonly string[] = []) {
     retireRunFiles: async ids => {
       claims.push([...ids]);
       return {
-        runs: retention.eligible.filter(r => ids.includes(r.id) && !refuse.includes(r.id)),
+        runIds: retention.eligible
+          .map(r => r.id)
+          .filter(runId => ids.includes(runId) && !refuse.includes(runId)),
       };
     },
     getCodebase: async () => null,
@@ -232,25 +234,30 @@ test('a run whose removal fails part way is reported, not counted as freed, and 
   }
 });
 
-test('a project whose run directory cannot be checked fails its run alone; other projects are freed', async () => {
-  const healthy = await writeRunFiles(otherRoot, id(2));
-  // A file where the project's artifacts directory should be.
-  await mkdir(projectRoot, { recursive: true });
-  await writeFile(join(projectRoot, 'artifacts'), 'not a directory');
-  const { store, claims } = storeOf({ eligible: [run(1), run(2, otherRoot)], kept: [] });
+// A path through a file fails with ENOTDIR on POSIX only; Windows reports ENOENT, the same as a
+// run with nothing to remove, so the damage this test needs cannot be built there.
+test.skipIf(process.platform === 'win32')(
+  'a project whose run directory cannot be checked fails its run alone; other projects are freed',
+  async () => {
+    const healthy = await writeRunFiles(otherRoot, id(2));
+    // A file where the project's artifacts directory should be.
+    await mkdir(projectRoot, { recursive: true });
+    await writeFile(join(projectRoot, 'artifacts'), 'not a directory');
+    const { store, claims } = storeOf({ eligible: [run(1), run(2, otherRoot)], kept: [] });
 
-  const report = await runRetentionPass(store, { days: 14, apply: true });
-  expect(claims).toEqual([[id(2)]]);
-  // The damaged path is named, so the operator knows what to fix.
-  const damaged = getRunArtifactsDirForRoot(projectRoot, id(1));
-  expect(report.failed).toEqual([
-    { runId: id(1), path: damaged, error: expect.stringContaining('ENOTDIR') },
-  ]);
-  for (const path of healthy) expect(existsSync(path)).toBe(false);
-  expect(report.projects.map(({ root, runs }) => ({ root, runs }))).toEqual([
-    { root: otherRoot, runs: 1 },
-  ]);
-});
+    const report = await runRetentionPass(store, { days: 14, apply: true });
+    expect(claims).toEqual([[id(2)]]);
+    // The damaged path is named, so the operator knows what to fix.
+    const damaged = getRunArtifactsDirForRoot(projectRoot, id(1));
+    expect(report.failed).toEqual([
+      { runId: id(1), path: damaged, error: expect.stringContaining('ENOTDIR') },
+    ]);
+    for (const path of healthy) expect(existsSync(path)).toBe(false);
+    expect(report.projects.map(({ root, runs }) => ({ root, runs }))).toEqual([
+      { root: otherRoot, runs: 1 },
+    ]);
+  }
+);
 
 test('the bytes reported are the sizes of the files that go, by kind, dry run and applied alike', async () => {
   // Plain files only: their own sizes, with no directory entries to count.

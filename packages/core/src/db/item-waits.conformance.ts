@@ -273,9 +273,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         eligible: [expect.objectContaining({ id: done })],
         kept: [{ run: expect.objectContaining({ id: waiting }), reason: 'open_asks_or_waits' }],
       });
-      expect((await harness.store.retireRunFiles([waiting, done], 1)).runs).toEqual([
-        expect.objectContaining({ id: done }),
-      ]);
+      expect((await harness.store.retireRunFiles([waiting, done], 1)).runIds).toEqual([done]);
       const item = await harness.store.getItemRuns(await projectKey(harness), 'pr-8');
       expect(item?.runs).toEqual([
         expect.objectContaining({

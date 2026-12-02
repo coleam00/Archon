@@ -16,6 +16,9 @@ import {
   dagOptions,
   deliveredMessages,
 } from '../../test-utils';
+import { skipFsyncInThisFile } from '../../../file-store/test-utils';
+
+skipFsyncInThisFile();
 
 type FileStore = Awaited<ReturnType<typeof createFileWorkflowStore>>;
 

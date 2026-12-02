@@ -231,9 +231,11 @@ function storeRetaining(eligible: DeletedWorkflowRun[], kept: RunFilesRetention[
           kept,
         }),
         retireRunFiles: async (ids: readonly string[]) => {
-          const runs = eligible.filter(run => ids.includes(run.id) && !retired.has(run.id));
-          for (const run of runs) retired.add(run.id);
-          return { runs };
+          const runIds = eligible
+            .map(run => run.id)
+            .filter(runId => ids.includes(runId) && !retired.has(runId));
+          for (const runId of runIds) retired.add(runId);
+          return { runIds };
         },
         getCodebase: async () => null,
       },

@@ -552,6 +552,15 @@ describe('dispatchBackgroundWorkflow', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
   }
 
+  /** The engine loads the executor on submit, so execution starts after dispatch returns. */
+  async function executionStarted(): Promise<void> {
+    const deadline = Date.now() + 2_000;
+    while (mockExecuteWorkflow.mock.calls.length === 0 && Date.now() < deadline) {
+      await Bun.sleep(1);
+    }
+    expect(mockExecuteWorkflow).toHaveBeenCalled();
+  }
+
   beforeEach(() => {
     platform = new MockPlatformAdapter();
     deferExecuteWorkflowAdoption = false;
@@ -842,6 +851,7 @@ describe('dispatchBackgroundWorkflow', () => {
     const workflow = makeWorkflow({ worktree: { enabled: false } });
 
     await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
+    await executionStarted();
 
     // Policy opt-out: no isolation resolution attempted at all.
     expect(mockResolve).not.toHaveBeenCalled();
@@ -866,6 +876,7 @@ describe('dispatchBackgroundWorkflow', () => {
 
     try {
       await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
+      await executionStarted();
 
       expect(capturedSourceOwnerCalls).toEqual(['hold:/capture', 'hold:/capture', 'adopt']);
       expect(runLiveOwnerCalls).toEqual(['start:prepared-run-id', 'create']);
@@ -1097,6 +1108,7 @@ describe('dispatchBackgroundWorkflow', () => {
     );
 
     await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
+    await executionStarted();
 
     // Without an explicit opt-out, the worker gets its own per-run task checkout.
     expect(mockResolve).toHaveBeenCalledTimes(1);
@@ -1158,6 +1170,7 @@ describe('dispatchBackgroundWorkflow', () => {
       }),
       makeWorkflow()
     );
+    await executionStarted();
     expect(mockAdoptionMetadata.mock.calls).toEqual([
       [
         env.id,
@@ -1360,6 +1373,7 @@ describe('dispatchBackgroundWorkflow', () => {
       }),
       workflow
     );
+    await executionStarted();
 
     const resolveRequest = mockResolve.mock.calls[0]?.[0];
     expect(resolveRequest?.hints).toMatchObject({

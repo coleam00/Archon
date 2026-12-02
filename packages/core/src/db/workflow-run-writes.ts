@@ -352,11 +352,31 @@ function endedBefore(): string {
   return `COALESCE(completed_at, active_phase_started_at, started_at) < ${getDialect().nowMinusDays(1)}`;
 }
 
-/** Every guard that keeps an old run, its row and its files. */
-const ENDED_AND_UNREFERENCED = `status IN (${terminalList})
-           AND ${NO_OPEN_ASKS}
-           AND ${NO_LIVE_DESCENDANTS}
-           AND ${NO_LIVE_ADOPTERS}`;
+/**
+ * Every guard that keeps an old run, its row and its files: each predicate holds for a run it
+ * does not keep, keyed by the reason run-file retention reports when it fails, in the order
+ * the listing tests them (string keys keep insertion order). The claims require every
+ * predicate and the listing names the first that fails, so both read this one table; the
+ * `Record` makes a guard without a reason, or a reason without a guard, a type error.
+ */
+const RETENTION_GUARDS: Record<RunFilesKeptReason, string> = {
+  not_ended: `status IN (${terminalList})`,
+  open_asks_or_waits: NO_OPEN_ASKS,
+  live_sub_run: NO_LIVE_DESCENDANTS,
+  live_continuation: NO_LIVE_ADOPTERS,
+};
+const retentionGuards = Object.entries(RETENTION_GUARDS) as [RunFilesKeptReason, string][];
+
+/** Every guard holds: what `deleteOldWorkflowRuns` and `retireRunFiles` claim under their lock. */
+const ENDED_AND_UNREFERENCED = retentionGuards
+  .map(([, keeps]) => `(${keeps})`)
+  .join('\n           AND ');
+
+/** The reason of the first guard that fails, or NULL when the run is eligible. */
+const FIRST_KEPT_REASON = `CASE ${retentionGuards
+  .map(([reason, keeps]) => `WHEN NOT (${keeps}) THEN '${reason}'`)
+  .join('\n                   ')}
+              END`;
 
 function assertWindowDays(olderThanDays: number): void {
   if (!Number.isInteger(olderThanDays) || olderThanDays < 0) {
@@ -413,19 +433,15 @@ export async function deleteOldWorkflowRuns(
 
 /**
  * The runs that ended more than `olderThanDays` days ago (`endedBefore`) whose files were
- * never retired, eligible or kept with the first guard that keeps them. The guards are those
- * `deleteOldWorkflowRuns` applies; reads only.
+ * never retired, eligible or kept with the first of `RETENTION_GUARDS` that keeps them, the
+ * guards `retireRunFiles` and `deleteOldWorkflowRuns` claim by; reads only.
  */
 export async function listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention> {
   assertWindowDays(olderThanDays);
   try {
     const result = await pool.query<DeletedWorkflowRun & { kept: RunFilesKeptReason | null }>(
       `SELECT id, output_root, codebase_id,
-              CASE WHEN status NOT IN (${terminalList}) THEN 'not_ended'
-                   WHEN NOT (${NO_OPEN_ASKS}) THEN 'open_asks_or_waits'
-                   WHEN NOT (${NO_LIVE_DESCENDANTS}) THEN 'live_sub_run'
-                   WHEN NOT (${NO_LIVE_ADOPTERS}) THEN 'live_continuation'
-              END AS kept
+              ${FIRST_KEPT_REASON} AS kept
          FROM remote_agent_workflow_runs
         WHERE files_retired_at IS NULL AND ${endedBefore()}
         ORDER BY COALESCE(completed_at, active_phase_started_at, started_at), id`,
@@ -447,25 +463,24 @@ export async function listRunFilesRetention(olderThanDays: number): Promise<RunF
 
 /**
  * Record `files_retired_at` on each listed run still past the window (`endedBefore`) and
- * eligible, and
- * return exactly those. The select locks what it returns, as `deleteOldWorkflowRuns` does:
- * a resume waits for this transaction and then misses its claim, and of two passes the
- * second finds the run retired. The SQLite adapter refuses `UPDATE ... RETURNING`, so this
+ * eligible, and return exactly the ids it stamped. The select locks what it returns, as
+ * `deleteOldWorkflowRuns` does: a resume waits for this transaction and then misses its
+ * claim, and of two passes the second finds the run retired. The SQLite adapter refuses `UPDATE ... RETURNING`, so this
  * selects the rows and then updates exactly those ids.
  */
 export async function retireRunFiles(
   runIds: readonly string[],
   olderThanDays: number
-): Promise<{ runs: DeletedWorkflowRun[] }> {
+): Promise<{ runIds: string[] }> {
   assertWindowDays(olderThanDays);
   try {
     return await getDatabase().withTransaction(async query => {
-      const runs: DeletedWorkflowRun[] = [];
+      const claimed: string[] = [];
       for (let start = 0; start < runIds.length; start += DELETE_CHUNK) {
         const chunk = runIds.slice(start, start + DELETE_CHUNK);
         const list = chunk.map((_, index) => `$${String(index + 2)}`).join(', ');
-        const selected = await query<DeletedWorkflowRun>(
-          `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
+        const selected = await query<{ id: unknown }>(
+          `SELECT id FROM remote_agent_workflow_runs
            WHERE id IN (${list})
              AND files_retired_at IS NULL
              AND ${endedBefore()}
@@ -480,9 +495,9 @@ export async function retireRunFiles(
             WHERE id IN (${claim})`,
           ids
         );
-        runs.push(...selected.rows);
+        claimed.push(...ids);
       }
-      return { runs };
+      return { runIds: claimed };
     });
   } catch (error) {
     const err = error as Error;

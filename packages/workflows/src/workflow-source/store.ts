@@ -23,9 +23,11 @@ const ENTRY_NAME = /^[0-9a-f]{64}$/;
 const WITHDRAWN_PREFIX = '.removing-';
 
 /**
- * Publish a staged capture as a run's source: store it once under `storeDir`, named by its
- * {@link entryKey}, and make `runRoot` a directory link to that entry. Returns the key, which
- * the run records beside its digest.
+ * Publish a staged capture as a run's source: store it once in the project store beside
+ * `runRoot`'s runs directory, named by its {@link entryKey}, and make `runRoot` a directory
+ * link to that entry. Returns the key, which the run records beside its digest. The store is
+ * derived from the logical `runRoot`, as {@link assertRecordedEntry} derives it on resume, so
+ * publication and resume address the same store even when the runs directory is a link.
  *
  * An existing entry is verified against the staged capture's digest and key before the run
  * links to it, so a damaged entry refuses a new run rather than serving it. `runRoot` stays
@@ -33,14 +35,11 @@ const WITHDRAWN_PREFIX = '.removing-';
  * released queued launch, an owner's reclaim) removes only the link. `staging` is consumed:
  * it becomes the entry, or is removed once the run links to an existing one.
  */
-export async function publishCapture(opts: {
-  staging: string;
-  runRoot: string;
-  storeDir: string;
-}): Promise<string> {
-  const { staging, runRoot, storeDir } = opts;
+export async function publishCapture(opts: { staging: string; runRoot: string }): Promise<string> {
+  const { staging, runRoot } = opts;
+  const storeDir = getWorkflowSourceStoreDirForRunDir(runRoot);
   const manifest = await readManifest(staging);
-  const key = await entryKey(staging);
+  const key = await entryKey(staging, manifest);
   const entry = join(storeDir, key);
   await mkdir(storeDir, { recursive: true });
   // A stale per-run directory or link from an earlier attempt is replaced, as the move

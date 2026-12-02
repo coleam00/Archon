@@ -65,7 +65,7 @@ import {
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import type { WorkflowSourceRoots } from '@archon/workflows/workflow-source';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import {
   itemRunConfig,
@@ -146,8 +146,9 @@ async function selectBindingWorkflow(
   host: WorkflowHost,
   launch: ResourceStartBindingIntent['launch'],
   cwd: string,
-  roots: Parameters<typeof discoverWorkflowsWithConfig>[3]
+  roots: WorkflowSourceRoots | undefined
 ): Promise<ResolvedWorkflow> {
+  const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
   const discovered = await discoverWorkflowsWithConfig(
     cwd,
     host.deps.loadConfig,

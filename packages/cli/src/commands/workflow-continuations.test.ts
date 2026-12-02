@@ -1,10 +1,21 @@
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { mkdir, mkdtemp, readdir, readFile, unlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  symlink,
+  unlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { NativeScheduleConfig } from '../triggers/native-schedule';
+import type { WakeLastPass } from '@archon/core/workflows/wake-last-pass';
 function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   return {
     origin: { conversationId: 'conv' },
@@ -51,7 +62,9 @@ const remove = mock(async (_target: { id: string }) => true);
 mock.module('@archon/core/workflows/continuation-host', () => ({
   resumeWorkflowContinuation: resume,
 }));
-mock.module('@archon/core/workflows/continuation-resume', () => ({
+// Only the pass is replaced; the selection attention reads stays real on purpose.
+mock.module('@archon/core/workflows/continuation-resume', async () => ({
+  ...(await import('@archon/core/workflows/continuation-resume')),
   wakeDueWorkflowContinuations: scan,
 }));
 const drain = mock<
@@ -84,9 +97,10 @@ mock.module('../utils/engine-fingerprint', () => ({
   engineChangedSinceLoad: () => false,
 }));
 const inspect = mock(
-  async (): Promise<
-    Awaited<ReturnType<typeof realNativeSchedule.inspectNativeSchedule>> | undefined
-  > => undefined
+  async (_target?: {
+    id: string;
+  }): Promise<Awaited<ReturnType<typeof realNativeSchedule.inspectNativeSchedule>> | undefined> =>
+    undefined
 );
 /** The wake job's definition file a watch follows; none unless a test installs one. */
 let wakeJobDefinition: string | undefined;
@@ -118,7 +132,9 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
   }
 }
 import { workflowContinuationCommand } from './workflow-continuations';
+import { followedWakeJob, lastPassRecorder } from './wake-job';
 import { workflowWakeScheduleCommand } from './wake-schedule';
+import { isolationCleanupScheduleCommand } from './isolation-schedule';
 
 beforeEach(() => {
   output.length = 0;
@@ -462,9 +478,20 @@ test('the wake job carries the sources file the installing shell names', () =>
   }));
 
 test('a watch following the wake job records its last pass, and status reports a failure', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
+  // The job, and the watch it starts, run under a link to the home; status and remove are
+  // run under another spelling of it, and must reach the same job and record.
+  const home = join(root, 'home');
+  const link = join(root, 'home-link');
+  const otherSpelling = `${home}${sep}`;
   try {
-    await mkdir(join(home, 'schedules'));
+    await mkdir(join(home, 'schedules'), { recursive: true });
+    await symlink(home, link, 'junction');
+    await withHome(link, undefined, async () => {
+      expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(0);
+    });
+    const installedId = install.mock.calls[0]?.[0].id;
+    expect(installedId).toContain('workflow-wake-');
     const definition = join(home, 'schedules', 'job.xml');
     await writeFile(definition, 'job');
     await utimes(definition, new Date(0), new Date(0));
@@ -474,7 +501,7 @@ test('a watch following the wake job records its last pass, and status reports a
       process.emit('SIGTERM');
       return [];
     });
-    await withHome(home, undefined, () =>
+    await withHome(link, undefined, () =>
       withoutSleeps(async () => {
         expect(
           await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
@@ -498,27 +525,115 @@ test('a watch following the wake job records its last pass, and status reports a
       process.emit('SIGTERM');
       throw new Error('database unavailable');
     });
-    await withHome(home, undefined, () =>
+    await withHome(link, undefined, () =>
       withoutSleeps(async () => {
         await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
       })
     );
     inspect.mockResolvedValue({ path: definition, registered: true, log: 'log', lastRunAt: null });
-    await withHome(home, undefined, async () => {
+    await withHome(otherSpelling, undefined, async () => {
       expect(await workflowWakeScheduleCommand(['schedule', 'status'], { json: true })).toBe(0);
     });
+    expect(inspect.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
     expect(output.at(-1)).toMatchObject({
       installed: true,
       lastPass: { ok: false, parts: { wake: { ok: false, errors: ['database unavailable'] } } },
     });
 
     // remove takes the record with the job.
-    await withHome(home, undefined, async () => {
+    await withHome(otherSpelling, undefined, async () => {
       expect(await workflowWakeScheduleCommand(['schedule', 'remove'], { json: true })).toBe(0);
     });
+    expect(remove.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
     expect(
       (await readdir(join(home, 'schedules'))).filter(name => name.endsWith('.last-pass.json'))
     ).toEqual([]);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+test('cleanup schedule status and remove reach the job installed under another spelling', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-cleanup-schedule-')));
+  const home = join(root, 'home');
+  const link = join(root, 'home-link');
+  try {
+    await mkdir(home);
+    await symlink(home, link, 'junction');
+    await withHome(link, undefined, async () => {
+      expect(await isolationCleanupScheduleCommand(['install'], { json: true })).toBe(0);
+    });
+    const installedId = install.mock.calls[0]?.[0].id;
+    expect(installedId).toContain('isolation-cleanup-');
+    inspect.mockResolvedValue({ path: 'installed', registered: true, log: 'log', lastRunAt: null });
+    await withHome(`${home}${sep}`, undefined, async () => {
+      expect(await isolationCleanupScheduleCommand(['status'], { json: true })).toBe(0);
+      expect(await isolationCleanupScheduleCommand(['remove'], { json: true })).toBe(0);
+    });
+    expect(inspect.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
+    expect(remove.mock.calls.at(-1)?.[0]).toMatchObject({ id: installedId });
+    expect(output.slice(-2)).toMatchObject([{ installed: true }, { removed: true }]);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+test('the wake and cleanup jobs start in the resolved home, whatever its spelling', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-schedule-cwd-')));
+  const home = join(root, 'home');
+  try {
+    await mkdir(home);
+    // A spelling no scheduler can enter as written: `missing` does not exist.
+    const spelling = `${root}${sep}missing${sep}..${sep}home`;
+    await withHome(spelling, undefined, async () => {
+      expect(await workflowWakeScheduleCommand(['schedule', 'install'], { json: true })).toBe(0);
+      expect(await isolationCleanupScheduleCommand(['install'], { json: true })).toBe(0);
+    });
+    expect(install.mock.calls.map(([config]) => config.workingDirectory)).toEqual([home, home]);
+    // The job still records ARCHON_HOME as spelled.
+    expect(install.mock.calls.map(([config]) => config.archonHome)).toEqual([spelling, spelling]);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+test('the last-pass recorder writes one record at a time, each with the parts it saw', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-queue-'));
+  try {
+    const definition = join(home, 'job.xml');
+    await writeFile(definition, 'job');
+    await utimes(definition, new Date(0), new Date(0));
+    wakeJobDefinition = definition;
+    const job = await withHome(home, undefined, async () => followedWakeJob(true));
+    expect(job).toBeDefined();
+    const started: WakeLastPass[] = [];
+    let releaseFirst = (): void => undefined;
+    const firstHeld = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    const record = lastPassRecorder(job, async (_path, pass) => {
+      started.push(pass);
+      if (started.length === 1) await firstHeld;
+    });
+
+    const first = record('wake', false, ['database unavailable']);
+    const second = record('retention', true, []);
+    const third = record('wake', true, []);
+    // The first write is held; the others wait their turn rather than start beside it.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(started).toHaveLength(1);
+    releaseFirst();
+    await Promise.all([first, second, third]);
+
+    expect(started.map(pass => [pass.ok, Object.keys(pass.parts).sort()])).toEqual([
+      [false, ['wake']],
+      [false, ['retention', 'wake']],
+      [true, ['retention', 'wake']],
+    ]);
+    // Each queued record keeps the entries its `ok` was computed from, not a later pass's.
+    expect(started[0]?.parts.wake?.ok).toBe(false);
+    expect(started[1]?.parts.wake?.ok).toBe(false);
+    expect(started[2]?.parts.wake?.ok).toBe(true);
   } finally {
     await removeTempTree(home);
   }
@@ -655,18 +770,36 @@ test('a watch the job started that fails before its first pass records the failu
   }
 });
 
-test('a watch with no wake job records nothing', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'archon-wake-no-job-'));
-  try {
-    await mkdir(join(home, 'schedules'));
-    await withHome(home, undefined, async () => {
-      expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
-    });
-    expect(await readdir(join(home, 'schedules'))).toEqual([]);
-  } finally {
-    await removeTempTree(home);
+test.each([
+  { watch: false, record: 'waker-once.last-pass.json' },
+  { watch: true, record: 'waker-watch.last-pass.json' },
+])(
+  'a wake no job started records its wake part in its own kind of record (watch: $watch)',
+  async ({ watch, record }) => {
+    const home = await mkdtemp(join(tmpdir(), 'archon-wake-no-job-'));
+    try {
+      // A watch ends after its first pass.
+      if (watch)
+        scan.mockImplementationOnce(async () => {
+          process.emit('SIGTERM');
+          return [];
+        });
+      await withHome(home, undefined, () =>
+        withoutSleeps(async () => {
+          expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch })).toBe(
+            0
+          );
+        })
+      );
+      expect(await readdir(join(home, 'schedules'))).toEqual([record]);
+      const recorded = JSON.parse(await readFile(join(home, 'schedules', record), 'utf8'));
+      expect(recorded).toMatchObject({ pid: process.pid, ok: true });
+      expect(Object.keys(recorded.parts)).toEqual(['wake']);
+    } finally {
+      await removeTempTree(home);
+    }
   }
-});
+);
 
 test('a watch following the wake job stops when its sources file changes', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-sources-change-'));

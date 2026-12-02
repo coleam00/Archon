@@ -9,10 +9,13 @@
  * to record fails one pass and then the passes after it report nothing.
  */
 import { createHash } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import { getArchonHome } from '@archon/paths';
+import { archonHomeIdentity } from '@archon/paths/home-identity';
+import { currentProcessOwner, isPidProvablyGone } from '@archon/paths/process-owner';
+import type { WakerAbsence } from '@archon/workflows/queue-items-without-run';
 
 const partSchema = z.object({ at: z.string(), ok: z.boolean(), errors: z.array(z.string()) });
 
@@ -38,6 +41,11 @@ export type WakeRetentionResult = Required<
 export const wakeLastPassSchema = z.object({
   at: z.string(),
   pid: z.number(),
+  /**
+   * The host `pid` ran on (`currentProcessOwner.host`): a pid is provably gone only on its
+   * own host. Absent from a record an older binary wrote.
+   */
+  host: z.string().optional(),
   ok: z.boolean(),
   parts: z.object({
     wake: partSchema.optional(),
@@ -51,8 +59,8 @@ export const wakeLastPassSchema = z.object({
 });
 export type WakeLastPass = z.infer<typeof wakeLastPassSchema>;
 
-/** One wake job per install: its id is keyed on the Archon home. */
-export function wakeJobId(archonHome = getArchonHome()): string {
+/** One wake job per install: its id is keyed on the home's identity (`archonHomeIdentity`). */
+export function wakeJobId(archonHome = archonHomeIdentity()): string {
   return `workflow-wake-${createHash('sha256').update(archonHome).digest('hex')}`;
 }
 
@@ -100,4 +108,86 @@ export async function writeWakeLastPass(path: string, pass: WakeLastPass): Promi
   const temporary = `${path}.${String(process.pid)}.tmp`;
   await writeFile(temporary, `${JSON.stringify(pass)}\n`);
   await rename(temporary, path);
+}
+
+/** How often a recurring waker passes: a watch's wake loop and serve's scheduler. */
+export const WAKE_PASS_INTERVAL_MS = 5_000;
+
+/**
+ * A waker that does not follow the installed job: `watch` passes every
+ * `WAKE_PASS_INTERVAL_MS` (a watch started by hand, `archon serve`'s scheduler), `once` is a
+ * one-shot `archon workflow wake`, whose schedule, if any, nothing here knows.
+ */
+export type WakerKind = 'watch' | 'once';
+
+/**
+ * Where a waker of `kind` that does not follow the installed job records its latest pass, in
+ * the job record's shape with only a `wake` part. Each kind has its own record, since
+ * `wakerAbsence` reads them by different rules; both are kept apart from the job's record,
+ * so `wake schedule status` and `trigger check` report the job's watcher alone and `remove`
+ * leaves them.
+ */
+export function wakerPassPath(kind: WakerKind, archonHome = getArchonHome()): string {
+  return join(archonHome, 'schedules', `waker-${kind}.last-pass.json`);
+}
+
+/** Record a wake pass of a waker of `kind` that does not follow the installed job. */
+export async function recordWakePass(
+  kind: WakerKind,
+  ok: boolean,
+  errors: readonly string[],
+  path = wakerPassPath(kind)
+): Promise<void> {
+  const at = new Date().toISOString();
+  await mkdir(dirname(path), { recursive: true });
+  await writeWakeLastPass(path, {
+    at,
+    pid: process.pid,
+    host: currentProcessOwner.host,
+    ok,
+    parts: { wake: { at, ok, errors: [...errors] } },
+  });
+}
+
+/**
+ * How old the watch/serve record must be before its gone writer counts: a hand watch and
+ * serve's scheduler can both write it, and a live co-writer rewrites it within one pass, so
+ * the last writer being gone proves nothing until two passes have gone by.
+ */
+export const CO_WRITER_GRACE_MS = 2 * WAKE_PASS_INTERVAL_MS;
+
+/**
+ * Whether this install provably has no waker that can pass, from the records wakers write.
+ * Absence is proven only when all of these hold; anything else is unknown, and unknown is
+ * never absent:
+ * - the store is not PostgreSQL, where another home may wake the shared database;
+ * - no installed job's record exists: its scheduler restarts it, and `wake schedule remove`
+ *   deletes the record;
+ * - no one-shot record exists: a cron or a person may run it again, and nothing here can know
+ *   when;
+ * - the watch/serve record is missing, or names this host, is older than
+ *   `CO_WRITER_GRACE_MS`, and its pid is provably gone.
+ * A record that does not read, or one an older Archon wrote with no host, is unknown. Whether
+ * a pass succeeded is the record's diagnostic, not evidence either way.
+ */
+export async function wakerAbsence(
+  now: Date,
+  archonHome = getArchonHome()
+): Promise<WakerAbsence | undefined> {
+  // Loaded here so a file-store read does not load the database adapters.
+  if ((await import('../db/connection')).getDatabaseType() === 'postgresql') return undefined;
+  const job = await readWakeLastPass(
+    wakeLastPassPath({ id: wakeJobId(archonHomeIdentity(archonHome)), archonHome })
+  );
+  if (job.kind !== 'none') return undefined;
+  if ((await readWakeLastPass(wakerPassPath('once', archonHome))).kind !== 'none') return undefined;
+  const watch = await readWakeLastPass(wakerPassPath('watch', archonHome));
+  if (watch.kind === 'none') return { lastPass: null };
+  if (watch.kind === 'unreadable') return undefined;
+  const { at, host, pid } = watch.pass;
+  return host === currentProcessOwner.host &&
+    now.getTime() - Date.parse(at) > CO_WRITER_GRACE_MS &&
+    isPidProvablyGone(pid)
+    ? { lastPass: at }
+    : undefined;
 }

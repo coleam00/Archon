@@ -5,7 +5,7 @@
  */
 import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdir, symlink, writeFile } from 'fs/promises';
+import { chmod, mkdir, rm, symlink, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join, sep } from 'path';
 import { tmpdir } from 'os';
@@ -18,7 +18,10 @@ import {
   FileSettingError,
   assertReadFileSettings,
   resolveRunStartInputs,
+  misnamedPackSettingsFiles,
+  misnamedPackSettingsMessage,
 } from './pack-settings';
+import { packSettingsKey } from './pack-key';
 import type { PackSettingOrigin, PackSettingSpec } from './schemas/pack-settings';
 import type { ResolvedWorkflow } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
@@ -682,6 +685,112 @@ describe('readPackSettingEntries', () => {
       { name: 'loose', spec: { type: 'string', default: 'x' }, value: '' },
       { name: 'tone', spec: { type: 'string', default: 'calm' } },
     ]);
+  });
+});
+
+describe('the settings file a pack reads', () => {
+  const settings = { tone: { type: 'string', default: 'plain' } } as const;
+  const published = { owner: 'acme', name: 'kit' };
+  const folderPack = { key: 'kit', source: 'project', published, settings } as const;
+  const installedPack = { key: 'acme.kit', source: 'installed', published, settings } as const;
+  const plainPack = { key: 'kit', source: 'project', settings } as const;
+  const packsDir = (): string => join(cwd, '.archon', 'packs');
+
+  async function writeSettings(key: string, yaml = 'settings:\n  tone: loud\n'): Promise<void> {
+    await mkdir(packsDir(), { recursive: true });
+    await writeFile(join(packsDir(), `${key}.yaml`), yaml);
+  }
+  const start = (pack: object) =>
+    resolveRunStartInputs(cwd, { pack: { ...pack, workflow: 'w' } as never }, undefined);
+
+  it('is <owner>.<name> for a published pack and the key otherwise', () => {
+    expect(packSettingsKey(folderPack)).toBe('acme.kit');
+    expect(packSettingsKey(installedPack)).toBe('acme.kit');
+    expect(packSettingsKey(plainPack)).toBe('kit');
+  });
+
+  it("gives a published folder pack the installed pack's values, and a plain one its own", async () => {
+    await writeSettings('acme.kit');
+    expect(await start(folderPack)).toEqual({ inputs: { tone: 'loud' } });
+    expect(await start(installedPack)).toEqual({ inputs: { tone: 'loud' } });
+    // The plain pack keeps its default, and its start learns which file it did not read.
+    expect(await start(plainPack)).toEqual({
+      inputs: { tone: 'plain' },
+      settingsMismatch: {
+        read: join(packsDir(), 'kit.yaml'),
+        found: [join(packsDir(), 'acme.kit.yaml')],
+      },
+    });
+  });
+
+  it('finds the file under the other key, in either direction, and names both', async () => {
+    await writeSettings('kit');
+    await writeSettings('other');
+    const forFolder = await misnamedPackSettingsFiles(cwd, folderPack);
+    expect(forFolder).toEqual({
+      read: join(packsDir(), 'acme.kit.yaml'),
+      found: [join(packsDir(), 'kit.yaml')],
+    });
+    expect(misnamedPackSettingsMessage(cwd, folderPack, forFolder!)).toBe(
+      `${join('.archon', 'packs', 'acme.kit.yaml')} does not exist, so pack 'kit' takes no project settings; ${join('.archon', 'packs', 'kit.yaml')} is not read. Rename the file, or set "owner" in the pack's archon-plugin.json to match.`
+    );
+    // The plain pack reads `kit.yaml`, which exists.
+    expect(await misnamedPackSettingsFiles(cwd, plainPack)).toBeUndefined();
+
+    await rm(join(packsDir(), 'kit.yaml'));
+    await writeSettings('acme.kit');
+    await writeSettings('bob.kit');
+    expect(await misnamedPackSettingsFiles(cwd, plainPack)).toEqual({
+      read: join(packsDir(), 'kit.yaml'),
+      found: [join(packsDir(), 'acme.kit.yaml'), join(packsDir(), 'bob.kit.yaml')],
+    });
+    // Another owner's installed pack of the same name reads neither of those.
+    expect(
+      await misnamedPackSettingsFiles(cwd, {
+        ...installedPack,
+        key: 'carol.kit',
+        published: { owner: 'carol', name: 'kit' },
+      })
+    ).toEqual({
+      read: join(packsDir(), 'carol.kit.yaml'),
+      found: [join(packsDir(), 'acme.kit.yaml'), join(packsDir(), 'bob.kit.yaml')],
+    });
+  });
+
+  it('names the file under the other key when a required setting is left unset', async () => {
+    await writeSettings('kit');
+    const required = { ...folderPack, settings: { tone: { type: 'string', required: true } } };
+    const refusal = start(required);
+    await expect(refusal).rejects.toThrow(
+      `${join(packsDir(), 'acme.kit.yaml')}: pack 'kit' requires setting 'tone'`
+    );
+    await expect(start(required)).rejects.toThrow(
+      `${join('.archon', 'packs', 'kit.yaml')} is not read`
+    );
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'starts on defaults when .archon/packs/ cannot be listed, as it did before the scan',
+    async () => {
+      await mkdir(packsDir(), { recursive: true });
+      await chmod(packsDir(), 0o111);
+      try {
+        expect(await start(plainPack)).toEqual({ inputs: { tone: 'plain' } });
+        expect(await misnamedPackSettingsFiles(cwd, folderPack)).toBeUndefined();
+      } finally {
+        await chmod(packsDir(), 0o755);
+      }
+    }
+  );
+
+  it('reports nothing without settings, without the folder, or when only unrelated files exist', async () => {
+    expect(await misnamedPackSettingsFiles(cwd, folderPack)).toBeUndefined();
+    await writeSettings('kit');
+    expect(await misnamedPackSettingsFiles(cwd, { key: 'kit', published })).toBeUndefined();
+    await rm(join(packsDir(), 'kit.yaml'));
+    await writeSettings('kitten');
+    await writeSettings('acme.kit-two');
+    expect(await misnamedPackSettingsFiles(cwd, folderPack)).toBeUndefined();
   });
 });
 
