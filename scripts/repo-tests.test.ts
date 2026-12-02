@@ -18,10 +18,10 @@ import {
   ROOT_TEST_PLAN,
   type RootTestStep,
   PACKAGE_TEST_RUNNER,
-  windowsSetRuns,
-  windowsTestFiles,
+  testSetRuns,
+  testSetFiles,
 } from './repo-tests';
-import { WINDOWS_TEST_DIRECTIVE } from './package-test-groups';
+import { SCHEDULED_TEST_DIRECTIVE, WINDOWS_TEST_DIRECTIVE } from './package-test-groups';
 
 const REPO_ROOT = join(import.meta.dir, '..');
 const fromRoot = (path: string): string => join(REPO_ROOT, path);
@@ -160,7 +160,7 @@ describe('planRequestedRuns', () => {
   });
 });
 
-describe('windowsTestFiles', () => {
+describe('testSetFiles', () => {
   const track = trackTempRoots();
 
   test('selects the marked test files of every package and root test directory, and no others', () => {
@@ -172,17 +172,19 @@ describe('windowsTestFiles', () => {
     write('packages/a/package.json', '{}');
     write('packages/a/src/marked.test.ts', `${WINDOWS_TEST_DIRECTIVE}\n`);
     write('packages/a/src/unmarked.test.ts', '');
+    write('packages/a/src/scheduled.test.ts', `${SCHEDULED_TEST_DIRECTIVE}\n`);
     write('scripts/marked.test.ts', `${WINDOWS_TEST_DIRECTIVE}\n`);
     write('.archon/scripts/__tests__/unmarked.test.ts', '');
 
-    expect(windowsTestFiles(root)).toEqual([
+    expect(testSetFiles('windows', root)).toEqual([
       'packages/a/src/marked.test.ts',
       'scripts/marked.test.ts',
     ]);
+    expect(testSetFiles('scheduled', root)).toEqual(['packages/a/src/scheduled.test.ts']);
   });
 });
 
-describe('windowsSetRuns', () => {
+describe('testSetRuns', () => {
   const track = trackTempRoots();
 
   test('runs each package through its runner, and each root directory in its own process', () => {
@@ -192,30 +194,31 @@ describe('windowsSetRuns', () => {
       join(root, 'packages/a/package.json'),
       JSON.stringify({ scripts: { test: PACKAGE_TEST_RUNNER } })
     );
-    const runs = windowsSetRuns(
+    const runs = testSetRuns(
       [
         'packages/a/src/x.test.ts',
         'packages/a/src/y.test.ts',
         'scripts/s.test.ts',
         '.archon/scripts/__tests__/p.test.ts',
       ],
+      'scheduled',
       root
     );
     expect(runs.map(({ owner, args }) => ({ label: owner.label, args }))).toEqual([
-      { label: 'packages/a', args: ['--windows'] },
+      { label: 'packages/a', args: ['--scheduled'] },
       { label: 'scripts', args: ['./scripts/s.test.ts'] },
       { label: '.archon/scripts', args: ['./.archon/scripts/__tests__/p.test.ts'] },
     ]);
   });
 
-  test('refuses a package whose test script cannot select the Windows set', () => {
+  test('refuses a package whose test script cannot select the set', () => {
     const root = track(mkdtempSync(join(tmpdir(), 'windows-runs-')));
     mkdirSync(join(root, 'packages/a'), { recursive: true });
     writeFileSync(
       join(root, 'packages/a/package.json'),
       JSON.stringify({ scripts: { test: 'bun test src/a.test.ts && bun test src/b.test.ts' } })
     );
-    expect(() => windowsSetRuns(['packages/a/src/a.test.ts'], root)).toThrow(
+    expect(() => testSetRuns(['packages/a/src/a.test.ts'], 'windows', root)).toThrow(
       'the only runner that selects them'
     );
   });
@@ -270,6 +273,19 @@ describe('planStepCommand', () => {
         ]);
       }
     }
+  });
+
+  const track = trackTempRoots();
+
+  test('a root step names its other files when one of its files is scheduled-only', () => {
+    const root = track(mkdtempSync(join(tmpdir(), 'root-step-')));
+    mkdirSync(join(root, 'scripts'));
+    writeFileSync(join(root, 'scripts/a.test.ts'), '');
+    const step = { kind: 'root', shard: 'scripts', selectors: ['./scripts/'] } as const;
+    expect(planStepCommand(step, root).slice(-1)).toEqual(['./scripts/']);
+
+    writeFileSync(join(root, 'scripts/slow.test.ts'), `${SCHEDULED_TEST_DIRECTIVE}\n`);
+    expect(planStepCommand(step, root).slice(-1)).toEqual(['./scripts/a.test.ts']);
   });
 });
 

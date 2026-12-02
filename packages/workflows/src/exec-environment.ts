@@ -119,9 +119,10 @@ export function hostCliEnvironment(
   baseEnv: Readonly<Record<string, string | undefined>>
 ): Record<string, string> {
   if (execContext.kind !== 'host') return { ARCHON_CLI_COMMAND: '' };
+  const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
   return {
     ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',
-    ...archonCliShimPath({ ...process.env, ...baseEnv }),
+    ...(shimPath ? { [shimPath[0]]: shimPath[1] } : {}),
   };
 }
 

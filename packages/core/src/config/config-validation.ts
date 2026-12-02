@@ -18,6 +18,7 @@ import {
   credentialsConfigSchema,
   itemTrackerConfigSchema,
   platformStreamingSchema,
+  retentionConfigSchema,
   workflowContinuationConfigSchema,
 } from './config-types';
 import {
@@ -218,6 +219,20 @@ export function validateCredentialsConfig(parsed: unknown, configPath: string): 
   };
 }
 
+/** `retention.days`: a positive whole number of days, or `false` for off. */
+export function validateRetentionConfig(parsed: unknown, configPath: string): void {
+  if (!isConfigRecord(parsed) || parsed.retention == null) return;
+  const result = retentionConfigSchema.safeParse(parsed.retention);
+  if (!result.success) {
+    throw new InvalidConfigError(
+      'Invalid retention config',
+      configPath,
+      "'retention' takes only 'days': a positive whole number of days, or false to turn retention off."
+    );
+  }
+  parsed.retention = result.data;
+}
+
 export function validateConversationConcurrencyConfig(parsed: unknown, configPath: string): void {
   if (!isConfigRecord(parsed) || parsed.concurrency == null) return;
   if (!isConfigRecord(parsed.concurrency)) {
@@ -272,6 +287,7 @@ export function validateGlobalConfigBlocks(parsed: unknown, configPath: string):
   validateAttentionNoticesConfig(parsed, configPath);
   validateItemTrackerConfig(parsed, configPath);
   validateCredentialsConfig(parsed, configPath);
+  validateRetentionConfig(parsed, configPath);
   validateConversationConcurrencyConfig(parsed, configPath);
   validateGlobalWorktreeConfig(parsed, configPath);
 }

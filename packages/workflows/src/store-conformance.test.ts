@@ -62,6 +62,7 @@ function makeRaceStore(): RaceStore {
         working_path: null,
         output_root: null,
         checkout_baseline: null,
+        files_retired_at: null,
         item_id: null,
       };
       return structuredClone(run);

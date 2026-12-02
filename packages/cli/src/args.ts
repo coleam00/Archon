@@ -72,6 +72,9 @@ export const cliArgOptions: CliArgOptions = {
   yes: { type: 'boolean' },
   // `workflow cleanup --orphans`: list, or with --yes remove, files of runs with no row.
   orphans: { type: 'boolean' },
+  // `workflow cleanup --retention`: list, or with --yes remove, files of ended runs past
+  // retention.days, keeping their rows.
+  retention: { type: 'boolean' },
   force: { type: 'boolean' },
   merged: { type: 'boolean' },
   move: { type: 'boolean' },

@@ -8,6 +8,7 @@ import {
   type WorkflowSourceConfig,
 } from '../schemas/workflow-run';
 import type { BaseRunDefinitions, RunDefinitions } from '../schemas/run-metadata';
+import { assertRunFilesNotRetired, type WorkflowRun } from '../schemas/workflow-run';
 import { sourceReadError, WorkflowSourceIntegrityError } from './integrity';
 import {
   digestEntries,
@@ -91,7 +92,7 @@ export async function loadWorkflowSource(
   if (expectedKey !== undefined) {
     let key: string;
     try {
-      key = await entryKey(captureRoot);
+      key = await entryKey(captureRoot, manifest);
     } catch (error) {
       throw sourceReadError(captureRoot, error);
     }
@@ -141,6 +142,23 @@ export async function assertWorkflowSourceIntegrity(
     roots.anchor.key
   );
   return capture.verifiedFiles;
+}
+
+export { RunFilesRetiredError } from '../schemas/workflow-run';
+
+/**
+ * {@link resolveRunSourceCapture} for a run read from the store: a run whose files retention
+ * removed is refused first, naming retention, so neither a missing capture nor a run with no
+ * source record (which would resolve live) is reached. Resume and continuation read through
+ * this. The engine's resume and the binding readers keep `resolveRunSourceCapture`: they only
+ * see a run that a resume claim admitted, that is just ending, or whose open asks or waits
+ * keep its files, none of which retention can have retired.
+ */
+export async function resolveRecordedRunSource(
+  run: Pick<WorkflowRun, 'id' | 'metadata' | 'files_retired_at'>
+): Promise<WorkflowSourceCapture | undefined> {
+  assertRunFilesNotRetired(run);
+  return resolveRunSourceCapture(run.metadata);
 }
 
 /**

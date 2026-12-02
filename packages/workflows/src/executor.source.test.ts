@@ -52,9 +52,10 @@ async function sourceRun(withFile = false, shared = false) {
     source_config: DEFAULT_WORKFLOW_SOURCE_CONFIG,
   };
   await writeManifest(staging, manifest);
-  const storeDir = join(temp, 'workflow-source', 'store');
   const root = shared ? join(temp, 'workflow-source', 'runs', 'run') : temp;
-  const storeKey = shared ? await publishCapture({ staging, runRoot: root, storeDir }) : undefined;
+  // The store publication derives from `root`: beside its runs directory.
+  const storeDir = join(temp, 'workflow-source', 'store');
+  const storeKey = shared ? await publishCapture({ staging, runRoot: root }) : undefined;
   const run = makeRun({
     metadata: {
       [WORKFLOW_SOURCE_METADATA_KEY]: {

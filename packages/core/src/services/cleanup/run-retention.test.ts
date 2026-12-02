@@ -1,0 +1,316 @@
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import {
+  getArchonConfigPath,
+  getArchonWorkspacesPath,
+  getRunArtifactsDirForRoot,
+  getRunLogPathForRoot,
+  getRunWorkflowSourceDirForRoot,
+  getWorkflowSourceStoreDirForRoot,
+} from '@archon/paths/archon-paths';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import type {
+  DeletedWorkflowRun,
+  IWorkflowStore,
+  RunFilesRetention,
+} from '@archon/workflows/store';
+import { getLog } from './log';
+import { runConfiguredRetention, runRetentionPass } from './run-retention';
+
+const roots = trackTempRoots();
+const prior = Object.fromEntries(
+  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH', 'DATABASE_URL'].map(key => [
+    key,
+    process.env[key],
+  ])
+);
+let projectRoot: string;
+let otherRoot: string;
+
+beforeEach(async () => {
+  process.env.ARCHON_HOME = roots(await mkdtemp(join(tmpdir(), 'run-retention-')));
+  process.env.ARCHON_DOCKER = '';
+  process.env.WORKSPACE_PATH = '';
+  // SQLite, whatever the shell has: the pass decides ownership by the database kind.
+  process.env.DATABASE_URL = '';
+  projectRoot = join(getArchonWorkspacesPath(), 'owner', 'repo');
+  otherRoot = join(getArchonWorkspacesPath(), 'owner', 'other');
+});
+afterEach(() => {
+  for (const [key, value] of Object.entries(prior)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
+const run = (n: number, root = projectRoot): DeletedWorkflowRun => ({
+  id: id(n),
+  output_root: root,
+  codebase_id: null,
+});
+
+async function writeRunFiles(root: string, runId: string): Promise<string[]> {
+  const artifacts = getRunArtifactsDirForRoot(root, runId);
+  const source = getRunWorkflowSourceDirForRoot(root, runId);
+  const log = getRunLogPathForRoot(root, runId);
+  await mkdir(artifacts, { recursive: true });
+  await writeFile(join(artifacts, 'out.txt'), 'a'.repeat(100));
+  await mkdir(source, { recursive: true });
+  await writeFile(join(source, 'workflow.yaml'), 'b'.repeat(100));
+  await mkdir(join(root, 'logs'), { recursive: true });
+  await writeFile(log, 'c'.repeat(100));
+  return [artifacts, log, source];
+}
+
+/** A store whose guards already ran: it lists `retention` and claims all but `refuse`. */
+function storeOf(retention: RunFilesRetention, refuse: readonly string[] = []) {
+  const claims: string[][] = [];
+  const windows: number[] = [];
+  const store: Pick<IWorkflowStore, 'listRunFilesRetention' | 'retireRunFiles' | 'getCodebase'> = {
+    listRunFilesRetention: async days => {
+      windows.push(days);
+      return structuredClone(retention);
+    },
+    retireRunFiles: async ids => {
+      claims.push([...ids]);
+      return {
+        runIds: retention.eligible
+          .map(r => r.id)
+          .filter(runId => ids.includes(runId) && !refuse.includes(runId)),
+      };
+    },
+    getCodebase: async () => null,
+  };
+  return { store, claims, windows };
+}
+
+test('a dry run reports per project what the pass frees, and the pass then frees it', async () => {
+  const paths = [
+    ...(await writeRunFiles(projectRoot, id(1))),
+    ...(await writeRunFiles(projectRoot, id(2))),
+    ...(await writeRunFiles(otherRoot, id(3))),
+  ];
+  const kept = await writeRunFiles(projectRoot, id(4));
+  const { store, claims } = storeOf({
+    eligible: [run(1), run(2), run(3, otherRoot)],
+    kept: [{ run: run(4), reason: 'live_sub_run' }],
+  });
+
+  const dry = await runRetentionPass(store, { days: 14, apply: false });
+  for (const path of [...paths, ...kept]) expect(existsSync(path)).toBe(true);
+  expect(claims).toEqual([]);
+  expect(dry.applied).toBe(false);
+  expect(dry.kept).toEqual([{ runId: id(4), reason: 'live_sub_run' }]);
+  expect(dry.projects.map(({ root, runs }) => ({ root, runs }))).toEqual([
+    { root: projectRoot, runs: 2 },
+    { root: otherRoot, runs: 1 },
+  ]);
+  expect(dry.projects.every(project => project.bytes >= project.runs * 300)).toBe(true);
+
+  const applied = await runRetentionPass(store, { days: 14, apply: true });
+  expect(claims).toEqual([[id(1), id(2), id(3)]]);
+  for (const path of paths) expect(existsSync(path)).toBe(false);
+  for (const path of kept) expect(existsSync(path)).toBe(true);
+  expect(applied.projects).toEqual(dry.projects);
+  expect(applied.failed).toEqual([]);
+});
+
+test('a run with a directory linked outside the workspace is kept whole and never claimed', async () => {
+  const outside = roots(await mkdtemp(join(tmpdir(), 'run-retention-outside-')));
+  const paths = await writeRunFiles(projectRoot, id(1));
+  // The operator moved the project's logs elsewhere and linked them back.
+  await rename(join(projectRoot, 'logs'), join(outside, 'logs'));
+  await symlink(join(outside, 'logs'), join(projectRoot, 'logs'));
+  const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
+  const info = spyOn(getLog(), 'info');
+  try {
+    const report = await runRetentionPass(store, { days: 14, apply: true });
+    expect(claims).toEqual([]);
+    for (const path of paths) expect(existsSync(path)).toBe(true);
+    expect(report.projects).toEqual([]);
+    expect(report.kept).toEqual([
+      { runId: id(1), reason: 'outside_workspace', detail: expect.stringContaining(outside) },
+    ]);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: id(1), reason: 'outside_workspace' }),
+      'run_files.retention_kept'
+    );
+  } finally {
+    info.mockRestore();
+  }
+});
+
+test('on PostgreSQL every eligible run keeps its files and is reported as a shared database', async () => {
+  // Only the env is read; no connection is made.
+  process.env.DATABASE_URL = 'postgres://archon@localhost/archon';
+  const paths = await writeRunFiles(projectRoot, id(1));
+  const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
+  const info = spyOn(getLog(), 'info');
+  try {
+    const report = await runRetentionPass(store, { days: 14, apply: true });
+    expect(claims).toEqual([]);
+    for (const path of paths) expect(existsSync(path)).toBe(true);
+    expect(report.projects).toEqual([]);
+    expect(report.kept).toEqual([{ runId: id(1), reason: 'shared_database' }]);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: id(1), reason: 'shared_database' }),
+      'run_files.retention_kept'
+    );
+  } finally {
+    info.mockRestore();
+  }
+});
+
+test('on SQLite a run whose files are already gone is claimed and counted at 0 bytes', async () => {
+  const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
+  const report = await runRetentionPass(store, { days: 14, apply: true });
+  expect(claims).toEqual([[id(1)]]);
+  expect(report.projects).toEqual([{ root: projectRoot, runs: 1, bytes: 0 }]);
+  expect(report.unlocated).toEqual([]);
+});
+
+test('a run whose removal fails part way is reported, not counted as freed, and the pass goes on', async () => {
+  // Known sizes and no directories but the one that fails, so the bytes can be checked.
+  await mkdir(join(projectRoot, 'logs'), { recursive: true });
+  const artifacts = getRunArtifactsDirForRoot(projectRoot, id(1));
+  await mkdir(artifacts, { recursive: true });
+  await writeFile(join(artifacts, 'out.txt'), 'a'.repeat(1000));
+  await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'b'.repeat(123));
+  const freed = [getRunLogPathForRoot(projectRoot, id(2))];
+  await writeFile(freed[0] ?? '', 'c'.repeat(456));
+  const { store } = storeOf({ eligible: [run(1), run(2)], kept: [] });
+  const info = spyOn(getLog(), 'info');
+  const error = spyOn(getLog(), 'error');
+  try {
+    const report = await runRetentionPass(store, {
+      days: 14,
+      apply: true,
+      remove: async path => {
+        if (path === artifacts) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        await rm(path, { recursive: true, force: true });
+      },
+    });
+    expect(report.failed).toEqual([
+      { runId: id(1), path: artifacts, error: expect.stringContaining('EACCES') },
+    ]);
+    for (const path of freed) expect(existsSync(path)).toBe(false);
+    expect(existsSync(artifacts)).toBe(true);
+    // Only the run whose files all went counts; the bytes are everything that went: the
+    // failing run's log and the other run's log, not the artifacts that stayed.
+    expect(report.projects).toEqual([{ root: projectRoot, runs: 1, bytes: 123 + 456 }]);
+    const retired = info.mock.calls.filter(([, event]) => event === 'run_files.retired');
+    expect(retired.map(([fields]) => (fields as { runId: string }).runId)).toEqual([id(2)]);
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: id(1), path: artifacts }),
+      'run_files.retention_removal_failed'
+    );
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ runs: 1, failed: 1 }),
+      'run_files.retention_completed'
+    );
+  } finally {
+    info.mockRestore();
+    error.mockRestore();
+  }
+});
+
+// A path through a file fails with ENOTDIR on POSIX only; Windows reports ENOENT, the same as a
+// run with nothing to remove, so the damage this test needs cannot be built there.
+test.skipIf(process.platform === 'win32')(
+  'a project whose run directory cannot be checked fails its run alone; other projects are freed',
+  async () => {
+    const healthy = await writeRunFiles(otherRoot, id(2));
+    // A file where the project's artifacts directory should be.
+    await mkdir(projectRoot, { recursive: true });
+    await writeFile(join(projectRoot, 'artifacts'), 'not a directory');
+    const { store, claims } = storeOf({ eligible: [run(1), run(2, otherRoot)], kept: [] });
+
+    const report = await runRetentionPass(store, { days: 14, apply: true });
+    expect(claims).toEqual([[id(2)]]);
+    // The damaged path is named, so the operator knows what to fix.
+    const damaged = getRunArtifactsDirForRoot(projectRoot, id(1));
+    expect(report.failed).toEqual([
+      { runId: id(1), path: damaged, error: expect.stringContaining('ENOTDIR') },
+    ]);
+    for (const path of healthy) expect(existsSync(path)).toBe(false);
+    expect(report.projects.map(({ root, runs }) => ({ root, runs }))).toEqual([
+      { root: otherRoot, runs: 1 },
+    ]);
+  }
+);
+
+test('the bytes reported are the sizes of the files that go, dry run and applied alike', async () => {
+  // Runs with only a log: the files' own sizes, with no directory entries to count.
+  await mkdir(join(projectRoot, 'logs'), { recursive: true });
+  await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'x'.repeat(123));
+  await writeFile(getRunLogPathForRoot(projectRoot, id(2)), 'y'.repeat(456));
+  const { store } = storeOf({ eligible: [run(1), run(2)], kept: [] });
+  const expected = [{ root: projectRoot, runs: 2, bytes: 579 }];
+  expect((await runRetentionPass(store, { days: 14, apply: false })).projects).toEqual(expected);
+  expect((await runRetentionPass(store, { days: 14, apply: true })).projects).toEqual(expected);
+});
+
+test('the unattended pass uses retention.days from the config, and builds no store when it is false', async () => {
+  const paths = await writeRunFiles(projectRoot, id(1));
+  const { store, windows } = storeOf({ eligible: [run(1)], kept: [] });
+  let built = 0;
+  const factory = async () => {
+    built++;
+    return store;
+  };
+  await mkdir(process.env.ARCHON_HOME ?? '', { recursive: true });
+  await writeFile(getArchonConfigPath(), 'retention:\n  days: false\n');
+  expect(await runConfiguredRetention(factory)).toBeUndefined();
+  expect(built).toBe(0);
+  for (const path of paths) expect(existsSync(path)).toBe(true);
+
+  await writeFile(getArchonConfigPath(), 'retention:\n  days: 30\n');
+  const report = await runConfiguredRetention(factory);
+  expect(windows).toEqual([30]);
+  expect(report?.applied).toBe(true);
+  for (const path of paths) expect(existsSync(path)).toBe(false);
+});
+
+test('a run the claim refuses, resumed since it was listed, keeps its files', async () => {
+  const paths = await writeRunFiles(projectRoot, id(1));
+  const { store } = storeOf({ eligible: [run(1)], kept: [] }, [id(1)]);
+  const report = await runRetentionPass(store, { days: 14, apply: true });
+  for (const path of paths) expect(existsSync(path)).toBe(true);
+  expect(report.projects).toEqual([]);
+});
+
+test('a shared source entry is measured by a dry run without being touched, and freed when no run links it', async () => {
+  // Two runs link one store entry; a third run's link is the only one to another entry.
+  const store = getWorkflowSourceStoreDirForRoot(projectRoot);
+  const shared = join(store, 'a'.repeat(64));
+  const own = join(store, 'b'.repeat(64));
+  for (const entry of [shared, own]) {
+    await mkdir(entry, { recursive: true });
+    await writeFile(join(entry, 'workflow.yaml'), 'x'.repeat(1000));
+  }
+  const runsDir = dirname(getRunWorkflowSourceDirForRoot(projectRoot, id(1)));
+  await mkdir(runsDir, { recursive: true });
+  const link = async (n: number, entry: string) =>
+    symlink(relative(runsDir, entry), getRunWorkflowSourceDirForRoot(projectRoot, id(n)));
+  await link(1, own);
+  await link(2, shared);
+  await link(3, shared);
+  // Runs 1 and 2 are past the window; run 3 still links the shared entry.
+  const { store: runs } = storeOf({ eligible: [run(1), run(2)], kept: [] });
+
+  const dry = await runRetentionPass(runs, { days: 14, apply: false });
+  for (const entry of [shared, own]) expect(existsSync(entry)).toBe(true);
+  expect(readdirSync(store).sort()).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+
+  const applied = await runRetentionPass(runs, { days: 14, apply: true });
+  expect(existsSync(own)).toBe(false);
+  expect(existsSync(shared)).toBe(true);
+  // The dry run counted the entry the pass then freed, and not the one run 3 still links.
+  expect(applied.projects).toEqual(dry.projects);
+  // Directory sizes differ by filesystem, so only that something was freed is fixed here.
+  expect(applied.projects[0]?.bytes).toBeGreaterThan(0);
+});

@@ -8,12 +8,12 @@ import { makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
 import { providerRegistry } from '@archon/providers';
 import { afterEach, beforeEach, expect, it } from 'bun:test';
-import { mkdir, realpath, writeFile } from 'fs/promises';
+import { lstat, mkdir, realpath, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
-import { basename, join } from 'path';
+import { basename, dirname, join } from 'path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { executeWorkflow } from './executor';
-import { prepareWorkflowSource } from './run-source';
+import { finalizeWorkflowSource, prepareWorkflowSource } from './run-source';
 import { readWorkflowSourceState } from './schemas';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
 
@@ -74,4 +74,17 @@ it('two runs of unchanged source record their own paths to one stored entry', as
   const entry = await realpath(first.root);
   expect(await realpath(second.root)).toBe(entry);
   expect(basename(entry)).toBe(first.key ?? '');
+});
+
+it("finalizing a container run's source returns its run link and the recorded key", async () => {
+  const deps = makeDeps(new InMemoryStore());
+  const prepared = await prepareWorkflowSource(deps, { sourceRoot: cwd });
+  const finalized = await finalizeWorkflowSource(deps, prepared, { cwd });
+  const { root, key } = finalized.anchor;
+  expect(basename(root)).toBe(prepared.runId);
+  expect(basename(dirname(root))).toBe('runs');
+  expect((await lstat(root)).isSymbolicLink()).toBe(true);
+  expect(await realpath(root)).toBe(
+    await realpath(join(dirname(dirname(root)), 'store', key ?? ''))
+  );
 });

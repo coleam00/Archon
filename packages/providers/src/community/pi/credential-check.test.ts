@@ -588,27 +588,40 @@ describe('Pi native credentials', () => {
       expect(new Set(authorizations)).toEqual(new Set([`Bearer ${secret}`]));
     });
     test('the check and a turn resolve a models.json ${VAR} alike from every env source', async () => {
-      // Every request, assistant config and host assignment of each variable: absent,
+      // One variable takes every request, assistant config and host assignment: absent,
       // empty, or a value naming its source, so the key a turn sends shows which one won.
+      // Each variable resolves on its own, so two variables only need to show the key joins
+      // them: each comes from one source, or none.
       const sources = ['request', 'config', 'host'] as const;
+      type Envs = Record<(typeof sources)[number], Record<string, string>>;
+      const singleVariable = Array.from({ length: 3 ** sources.length }, (_, combo) => {
+        const env: Envs = { request: {}, config: {}, host: {} };
+        sources.forEach((source, slot) => {
+          const choice = Math.floor(combo / 3 ** slot) % 3;
+          if (choice === 1) env[source].PI_A = '';
+          if (choice === 2) env[source].PI_A = `PI_A-${source}`;
+        });
+        return env;
+      });
+      const twoVariables = [undefined, ...sources].flatMap(a =>
+        [undefined, ...sources].map(b => {
+          const env: Envs = { request: {}, config: {}, host: {} };
+          if (a) env[a].PI_A = `PI_A-${a}`;
+          if (b) env[b].PI_B = `PI_B-${b}`;
+          return env;
+        })
+      );
       // The check reports only a state; the key it resolved is the last getAuth result.
       const getAuth = spyOn(ModelRuntime.prototype, 'getAuth');
       const mismatches: string[] = [];
       let cases = 0;
       try {
-        for (const vars of [['PI_A'], ['PI_A', 'PI_B']]) {
+        for (const [vars, envs] of [
+          [['PI_A'], singleVariable],
+          [['PI_A', 'PI_B'], twoVariables],
+        ] as const) {
           localProvider(vars.map(name => `\${${name}}`).join('-'));
-          const slots = vars.flatMap(name => sources.map(source => ({ name, source })));
-          for (let combo = 0; combo < 3 ** slots.length; combo++) {
-            const env = { request: {}, config: {}, host: {} } as Record<
-              (typeof sources)[number],
-              Record<string, string>
-            >;
-            slots.forEach(({ name, source }, slot) => {
-              const choice = Math.floor(combo / 3 ** slot) % 3;
-              if (choice === 1) env[source][name] = '';
-              if (choice === 2) env[source][name] = `${name}-${source}`;
-            });
+          for (const env of envs) {
             const setHost = (): void => {
               for (const name of vars) delete process.env[name];
               Object.assign(process.env, env.host);
@@ -646,9 +659,9 @@ describe('Pi native credentials', () => {
       } finally {
         getAuth.mockRestore();
       }
-      expect(cases).toBe(27 + 729);
+      expect(cases).toBe(27 + 16);
       expect(mismatches).toEqual([]);
-    }, 300_000);
+    });
     test('a stored auth.json key is not pinned when another provider check throws', async () => {
       localProvider(`!printf '${secret}-from-command'`);
       writeFileSync(

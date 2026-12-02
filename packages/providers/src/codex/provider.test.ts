@@ -267,11 +267,13 @@ describe('CodexProvider', () => {
   test('a tool received after cancellation must not begin a new side effect', async () => {
     const controller = new AbortController();
     const handler = mock(async () => 'registered');
-    const { provider, server } = providerWith({
+    const server = createFakeAppServer(() => ({
       notifications: [itemStarted(command('ready', 'true'))],
       completion: null,
       ignoreInterrupt: true,
-    });
+    }));
+    // The ignored interrupt would otherwise hold the cancel for the 3 s shutdown grace.
+    const provider = new CodexProvider(server, 20);
     const consume = async () => {
       for await (const chunk of provider.sendQuery('p', '/workspace', undefined, {
         abortSignal: controller.signal,

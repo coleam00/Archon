@@ -10,7 +10,7 @@ import { sourceReleaseNotice } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import { type RunPhase } from './executor-shared';
-import { resolveAdoptedRunDir, resolveProjectPaths, type PreparedRunPaths } from './run-paths';
+import { resolveAdoptedRunDir, resolveProjectPaths } from './run-paths';
 import {
   WORKFLOW_SOURCE_METADATA_KEY,
   readWorkflowSourceState,
@@ -33,6 +33,7 @@ import {
   capturedSourceRoots,
   isSourceReadFailure,
   publishCapture,
+  resolveRecordedRunSource,
   resolveRunSourceCapture,
   workflowSourceConfigFrom,
   type InstalledPacksRoot,
@@ -217,14 +218,15 @@ export async function withCapturedSource<T>(
  */
 export async function resolveContinuationWorkflow(
   deps: WorkflowDeps,
-  run: Pick<WorkflowRun, 'workflow_name' | 'metadata'>,
+  run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'metadata' | 'files_retired_at'>,
   /** Target workspace — owns config; never the source. */
   cwd: string
 ): Promise<ResolvedContinuation | undefined> {
   // Verifies the digest against the value the RUN recorded, and yields the manifest whose
   // `source_config` decides how those bytes resolve. Reading the root without the config
   // is what made a repo with a custom `commands.folder` re-discover a different DAG.
-  const capture = await resolveRunSourceCapture(run.metadata);
+  // A run whose files retention removed throws `RunFilesRetiredError` here.
+  const capture = await resolveRecordedRunSource(run);
   if (!capture) return undefined; // predates capture — the caller keeps live behavior
   const roots = capturedSourceRoots(capture.anchor);
 
@@ -298,7 +300,7 @@ export async function finalizeWorkflowSource(
   prepared: PreparedWorkflowSource,
   opts: { cwd: string; codebaseId?: string }
 ): Promise<PreparedWorkflowSource> {
-  const { workflowSourceDir: finalRoot, workflowSourceStoreDir } = await resolveProjectPaths(
+  const { workflowSourceDir: finalRoot } = await resolveProjectPaths(
     deps,
     opts.cwd,
     prepared.runId,
@@ -308,7 +310,6 @@ export async function finalizeWorkflowSource(
   const key = await publishCapture({
     staging: prepared.anchor.root,
     runRoot: finalRoot,
-    storeDir: workflowSourceStoreDir,
   });
   const anchor = { ...prepared.anchor, root: finalRoot, key };
   return {
@@ -427,7 +428,7 @@ export async function establishAdoptedRunSource(
   platform: IWorkflowPlatform,
   conversationId: string,
   workflowRun: WorkflowRun,
-  sourcePaths: RunSourcePaths,
+  workflowSourceDir: string,
   opts: Pick<
     ExecuteWorkflowOptions,
     | 'adoptedFromRunId'
@@ -462,7 +463,7 @@ export async function establishAdoptedRunSource(
     platform,
     conversationId,
     workflowRun,
-    sourcePaths,
+    workflowSourceDir,
     opts,
     execution
   );
@@ -495,7 +496,7 @@ export async function establishRunSource(
   platform: IWorkflowPlatform,
   conversationId: string,
   workflowRun: WorkflowRun,
-  sourcePaths: RunSourcePaths,
+  workflowSourceDir: string,
   opts: Pick<
     ExecuteWorkflowOptions,
     'priorCompletedNodes' | 'preparedSource' | 'capturedSourceOwner'
@@ -525,7 +526,7 @@ export async function establishRunSource(
     return await adoptPreparedSource(
       run,
       opts.preparedSource,
-      sourcePaths,
+      workflowSourceDir,
       opts.capturedSourceOwner
     );
   }
@@ -536,9 +537,6 @@ export async function establishRunSource(
   getLog().debug({ workflowRunId: workflowRun.id }, 'workflow.source_unprepared_live');
   return { stopped: false, value: undefined };
 }
-
-/** Where a run's source is published: its own path, and the project store it links into. */
-type RunSourcePaths = Pick<PreparedRunPaths, 'workflowSourceDir' | 'workflowSourceStoreDir'>;
 
 /** The run whose source is being established, and where to report on it. */
 interface SourceRun {
@@ -710,18 +708,16 @@ async function resumeLegacyRunLive(run: SourceRun): Promise<void> {
 async function adoptPreparedSource(
   run: SourceRun,
   preparedSource: PreparedWorkflowSource,
-  sourcePaths: RunSourcePaths,
+  finalCaptureRoot: string,
   capturedSourceOwner: CapturedSourceOwner | undefined
 ): Promise<RunPhase<WorkflowSourceRoots>> {
   const { deps, workflowRun } = run;
-  const finalCaptureRoot = sourcePaths.workflowSourceDir;
   let sourceAnchor = preparedSource.anchor;
   try {
     if (preparedSource.anchor.root !== finalCaptureRoot) {
       const key = await publishCapture({
         staging: preparedSource.anchor.root,
         runRoot: finalCaptureRoot,
-        storeDir: sourcePaths.workflowSourceStoreDir,
       });
       sourceAnchor = { ...preparedSource.anchor, root: finalCaptureRoot, key };
     }

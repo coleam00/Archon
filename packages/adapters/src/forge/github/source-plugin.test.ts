@@ -672,6 +672,21 @@ describe('GitHub source plugin observing open waits', () => {
     );
   });
 
+  test('each check at the commit is its own delivery, in the order read, a running one with no result', async () => {
+    const anyCheck = binding({
+      bindingId: 'any-check',
+      selector: { kind: 'check.changed', actions: ['changed'] },
+      wake: { workflow: 'host', wait: 'checks', about: { field: 'check.revision' } },
+    });
+    const { observe } = await observer([anyCheck]);
+    const { forge } = reader([unit('78', 'in_progress'), unit('77', 'completed')]);
+    const observed = await observe({ labels: [], waits: [wait], forge });
+    expect(observed.acceptances.map(acceptance => acceptance.receipt.deliveryId)).toEqual([
+      `observe:check:github.com/owner/repo@${revision}:check:78:running::any-check:pr-7`,
+      `observe:check:github.com/owner/repo@${revision}:check:77:completed:success:any-check:pr-7`,
+    ]);
+  });
+
   test('the same state again is the same delivery; another item or binding is a new one', async () => {
     const otherWake = binding({
       bindingId: 'checks-done-too',

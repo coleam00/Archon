@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -478,7 +479,9 @@ describe('cold CLI continuation host', () => {
       const end = pending.indexOf('\n');
       const line = pending.slice(0, end);
       pending = pending.slice(end + 1);
-      return JSON.parse(line) as { accepted: number };
+      const parsed = JSON.parse(line) as { accepted: number; action?: string };
+      // The watch's run-file retention loop reports beside the wake passes; skip it.
+      return parsed.action === 'retention' ? readPass() : parsed;
     };
     expect(await readPass()).toMatchObject({ accepted: 0 });
     const db = new Database(join(f.home, 'archon.db'));

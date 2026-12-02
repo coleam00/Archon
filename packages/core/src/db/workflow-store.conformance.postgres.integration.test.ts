@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
-import { executionClaim } from '@archon/workflows/store';
+import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import { workflowPathPriorityTime } from '@archon/workflows/workflow-path-lock';
 import {
   describeWorkflowStoreConformance,
@@ -423,7 +423,20 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlStartLimitConformance(makeHarness);
   describeSqlLaunchRecordConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
-  test('age cleanup does not delete a run that resumes while cleanup selects it', async () => {
+  // Each claim locks the rows it selects, so a resume committed while it waits leaves the
+  // row failing the claim's guards and nothing is claimed.
+  test.each([
+    {
+      claim: 'age cleanup',
+      start: (store: IWorkflowStore) =>
+        store.deleteOldWorkflowRuns(7).then(({ runs }) => runs.map(run => run.id)),
+    },
+    {
+      claim: 'run-file retirement',
+      start: (store: IWorkflowStore, id: string) =>
+        store.retireRunFiles([id], 7).then(({ runIds }) => runIds),
+    },
+  ])('$claim does not claim a run that resumes while it selects it', async ({ start }) => {
     const harness = await makeHarness();
     const gate = new Pool({ connectionString: harness.url, max: 1 });
     let gateOpen = false;
@@ -433,7 +446,11 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       await store.claimPendingWorkflowRun(run.id);
       await store.failWorkflowRun(run.id, 'failed');
       const old = new Date(Date.now() - 10 * 86_400_000);
-      await harness.backdate(run.id, { started_at: old, active_phase_started_at: old });
+      await harness.backdate(run.id, {
+        started_at: old,
+        active_phase_started_at: old,
+        completed_at: old,
+      });
       const events = await store.listWorkflowEvents(run.id);
       expect(events.length).toBeGreaterThan(0);
 
@@ -443,21 +460,23 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       await gate.query("UPDATE remote_agent_workflow_runs SET status = 'running' WHERE id = $1", [
         run.id,
       ]);
-      const cleanup = store.deleteOldWorkflowRuns(7);
+      const claimed = start(store, run.id);
       for (let tries = 0; ; tries++) {
         const waiting = await db.query<{ n: number }>(
           `SELECT count(*)::int AS n FROM pg_stat_activity
            WHERE datname = current_database() AND wait_event_type = 'Lock'`
         );
         if ((waiting.rows[0]?.n ?? 0) >= 1) break;
-        if (tries > 200) throw new Error('Expected cleanup to wait on the resumed row');
+        if (tries > 200) throw new Error('Expected the claim to wait on the resumed row');
         await new Promise(resolve => setTimeout(resolve, 25));
       }
       await gate.query('COMMIT');
       gateOpen = false;
 
-      expect(await cleanup).toEqual({ runs: [] });
-      expect(await store.getWorkflowRunStatus(run.id)).toBe('running');
+      expect(await claimed).toEqual([]);
+      const after = await store.getWorkflowRun(run.id);
+      expect(after?.status).toBe('running');
+      expect(after?.files_retired_at).toBeNull();
       expect(await store.listWorkflowEvents(run.id)).toEqual(events);
     } finally {
       if (gateOpen) await gate.query('ROLLBACK');

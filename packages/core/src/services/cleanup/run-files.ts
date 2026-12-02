@@ -1,10 +1,12 @@
 /**
- * The files a run leaves on disk, and their removal once its row is gone.
+ * The files a run leaves on disk, and their removal once its row is gone or its files are
+ * retired.
  *
  * A run writes three paths under its project's storage root, all keyed by its id: its
  * artifacts directory, its JSONL log and its frozen workflow source. The store deletes
- * rows; this removes those paths for the rows it deleted (`removeRunFiles`), and finds the
- * ones whose row was deleted before anything removed them (`findOrphanRunFiles`).
+ * rows and records retired files; this removes those paths for the runs it returned
+ * (`removeRunFiles`), and finds the ones whose row was deleted before anything removed them
+ * (`findOrphanRunFiles`).
  *
  * A current run's frozen source path is a link into the project's shared source store, and
  * that link is the run's only reference to its store entry. Removing run paths therefore
@@ -106,6 +108,21 @@ function emptyReport(): RunFilesReport {
   };
 }
 
+/**
+ * The run's paths whose directory links outside the workspace: removal refuses each of
+ * them, so a caller that must remove all three or none checks first.
+ */
+export async function runPathsOutsideWorkspace(
+  paths: readonly string[]
+): Promise<{ path: string; linksTo: string }[]> {
+  const outside: { path: string; linksTo: string }[] = [];
+  for (const path of paths) {
+    const where = await containment(dirname(path));
+    if (typeof where === 'object') outside.push({ path, linksTo: where.linksTo });
+  }
+  return outside;
+}
+
 /** Remove each path, adding to `report`; a failure is recorded and the rest continue. */
 async function removePaths(
   paths: readonly string[],
@@ -132,6 +149,58 @@ async function removePaths(
   }
 }
 
+/** Where a run's files are: its project root and its three paths. */
+export type RunFilesLocation =
+  | { kind: 'located'; root: string; paths: string[] }
+  /** No trusted root, or an id that is not a run id. */
+  | { kind: 'unlocated' }
+  /** The project lookup failed, so no path can be built. */
+  | { kind: 'failed'; error: string };
+
+export async function locateRunFiles(
+  run: DeletedWorkflowRun,
+  store: Pick<IWorkflowStore, 'getCodebase'>
+): Promise<RunFilesLocation> {
+  // The id becomes a path segment, so only a run id's shape may build one.
+  if (!RUN_ID_PATTERN.test(run.id)) return { kind: 'unlocated' };
+  let root = resolveRunStorageRoot(run, null);
+  if (!root && run.codebase_id) {
+    try {
+      root = resolveRunStorageRoot(run, await store.getCodebase(run.codebase_id));
+    } catch (error) {
+      return { kind: 'failed', error: `project lookup failed: ${describe(error)}` };
+    }
+  }
+  return root ? { kind: 'located', root, paths: runPaths(root, run.id) } : { kind: 'unlocated' };
+}
+
+/**
+ * Remove one located run's paths, without sweeping its project's source store: a caller
+ * removing many runs sweeps each project once afterwards ({@link sweepSourceStores}).
+ */
+export async function removeRunPaths(
+  paths: readonly string[],
+  remove: RemovePath = removeTree
+): Promise<RunFilesReport> {
+  const report = emptyReport();
+  await removePaths(paths, report, remove);
+  return report;
+}
+
+/**
+ * Sweep each project's shared source store after run paths were removed: an entry no run
+ * links to any more is withdrawn and removed. Never call this to measure: withdrawal moves
+ * entries even when `remove` does nothing ({@link sourceEntriesFreedBy} measures).
+ */
+export async function sweepSourceStores(
+  roots: Iterable<string>,
+  remove: RemovePath = removeTree
+): Promise<RunFilesReport> {
+  const report = emptyReport();
+  for (const root of new Set(roots)) await sweepSourceStore(root, report, remove);
+  return report;
+}
+
 /**
  * Remove the files of runs whose rows are already deleted. Never throws for a file: a
  * failed removal is in the report with its path, and the row deletion stands.
@@ -144,27 +213,14 @@ export async function removeRunFiles(
   const report = emptyReport();
   const roots = new Set<string>();
   for (const run of runs) {
-    // The id becomes a path segment, so only a run id's shape may build one.
-    if (!RUN_ID_PATTERN.test(run.id)) {
-      report.unlocated.push(run.id);
-      continue;
+    const location = await locateRunFiles(run, store);
+    // No path can be built without the project, so the run id stands in for one.
+    if (location.kind === 'failed') report.failed.push({ path: run.id, error: location.error });
+    else if (location.kind === 'unlocated') report.unlocated.push(run.id);
+    else {
+      await removePaths(location.paths, report, remove);
+      roots.add(location.root);
     }
-    let root = resolveRunStorageRoot(run, null);
-    if (!root && run.codebase_id) {
-      try {
-        root = resolveRunStorageRoot(run, await store.getCodebase(run.codebase_id));
-      } catch (error) {
-        // No path can be built without the project, so the run id stands in for one.
-        report.failed.push({ path: run.id, error: `project lookup failed: ${describe(error)}` });
-        continue;
-      }
-    }
-    if (!root) {
-      report.unlocated.push(run.id);
-      continue;
-    }
-    await removePaths(runPaths(root, run.id), report, remove);
-    roots.add(root);
   }
   for (const root of roots) await sweepSourceStore(root, report, remove);
   return report;
@@ -317,23 +373,40 @@ async function scanRunDirectory(
  * between the listing and the removal.
  */
 async function scanSourceStore(project: string, result: OrphanRunFiles): Promise<void> {
-  const storeDir = getWorkflowSourceStoreDirForRoot(project);
-  const where = await containment(storeDir);
-  if (where === 'missing') return;
-  if (where !== 'contained') {
-    result.linked.push({ path: storeDir, linksTo: where.linksTo });
-    return;
-  }
   const leaving = new Set(
     result.orphans.filter(orphan => orphan.project === project).map(orphan => orphan.path)
   );
-  const entries = await unreferencedEntries({
+  const freed = await sourceEntriesFreedBy(project, leaving);
+  if (freed === 'missing') return;
+  if ('linksTo' in freed) {
+    result.linked.push({ path: getWorkflowSourceStoreDirForRoot(project), linksTo: freed.linksTo });
+    return;
+  }
+  for (const entry of freed.entries)
+    result.orphans.push({ ...entry, project, kind: 'source-entry' });
+}
+
+/**
+ * The project's store entries no run would link to once the run paths in `leaving` are
+ * gone, with their sizes: what a sweep after removing them would free. Reads only. A store
+ * that is missing frees nothing; one linked outside the workspace is never swept.
+ */
+export async function sourceEntriesFreedBy(
+  project: string,
+  leaving: ReadonlySet<string>
+): Promise<'missing' | { linksTo: string } | { entries: { path: string; bytes: number }[] }> {
+  const storeDir = getWorkflowSourceStoreDirForRoot(project);
+  const where = await containment(storeDir);
+  if (where === 'missing') return 'missing';
+  if (where !== 'contained') return { linksTo: where.linksTo };
+  const paths = await unreferencedEntries({
     storeDir,
     runsDir: sourceRunsDir(project),
     ignoring: leaving,
   });
-  for (const path of entries)
-    result.orphans.push({ path, project, kind: 'source-entry', bytes: await pathBytes(path) });
+  const entries: { path: string; bytes: number }[] = [];
+  for (const path of paths) entries.push({ path, bytes: await pathBytes(path) });
+  return { entries };
 }
 
 /**

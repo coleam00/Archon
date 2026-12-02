@@ -71,24 +71,25 @@ export function readArchonCliCommand(
 
 /**
  * The search path that makes `archon` the engine named by this process's
- * `ARCHON_CLI_COMMAND`: `env`'s PATH with an `archon` shim directory first, under the key
- * `env` spells it with (`Path` from cmd or Task Scheduler), so a child given this entry
- * over `env` holds one search path. Empty when the host published no usable command (an
- * SDK host that supplied none): there is no engine argv to point a shim at.
+ * `ARCHON_CLI_COMMAND`, as its one key and value: `env`'s PATH with an `archon` shim
+ * directory first, under the key `env` spells it with (`Path` from cmd or Task Scheduler),
+ * so a child given this key over `env` holds one search path. Undefined when the host
+ * published no usable command (an SDK host that supplied none): there is no engine argv to
+ * point a shim at.
  *
  * The shim directory holds only `archon`, so putting it first shadows nothing else. An
  * entry already first is not added again, so a nested run does not stack it.
  */
 export function archonCliShimPath(
   env: Readonly<Record<string, string | undefined>>
-): Record<string, string> {
+): readonly [key: string, value: string] | undefined {
   const command = readArchonCliCommand();
-  if (command === undefined) return {};
+  if (command === undefined) return undefined;
   const key = envPathKey(env);
   const base = env[key];
   const shimDir = installArchonCliShim(command);
-  if (!base) return { [key]: shimDir };
-  return { [key]: base.split(delimiter)[0] === shimDir ? base : shimDir + delimiter + base };
+  if (!base) return [key, shimDir];
+  return [key, base.split(delimiter)[0] === shimDir ? base : shimDir + delimiter + base];
 }
 
 /**
@@ -105,7 +106,7 @@ export function archonCliShimPath(
  * time: sh has no JSON parser, and a binary install may have neither bun nor jq.
  */
 export function installArchonCliShim(command: readonly string[]): string {
-  const [executable = ''] = command;
+  const [executable = '', ...args] = command;
   if (!isAbsolute(executable)) {
     throw new Error(
       `ARCHON_CLI_COMMAND names '${executable}', not an absolute path; publish it with publishArchonCliCommand`
@@ -113,17 +114,16 @@ export function installArchonCliShim(command: readonly string[]): string {
   }
   const digest = createHash('sha256').update(JSON.stringify(command)).digest('hex').slice(0, 16);
   const shimDir = join(getArchonHome(), 'bin', 'archon-shim', digest);
-  installManagedScript(join(shimDir, 'archon'), archonCliShimScript(command));
+  installManagedScript(join(shimDir, 'archon'), archonCliShimScript(executable, args));
   return shimDir;
 }
 
-function archonCliShimScript([executable, ...args]: readonly string[]): string {
+function archonCliShimScript(executable: string, args: readonly string[]): string {
   // Git Bash (MSYS), which runs bash nodes and Claude Code's shell on Windows, executes a
   // `C:/...` path, and Windows accepts forward slashes, so the executable is written that
   // way. Its arguments go to the engine verbatim, as a script node passes them.
-  const program =
-    process.platform === 'win32' ? (executable ?? '').replaceAll('\\', '/') : executable;
-  const argv = [program ?? '', ...args].map(part => `'${part.replaceAll("'", "'\\''")}'`).join(' ');
+  const program = process.platform === 'win32' ? executable.replaceAll('\\', '/') : executable;
+  const argv = [program, ...args].map(part => `'${part.replaceAll("'", "'\\''")}'`).join(' ');
   return [
     '#!/bin/sh',
     '# `archon` shim for Archon workflow runs: runs the engine that started the run',

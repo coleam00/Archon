@@ -549,8 +549,13 @@ export const workflowHelp: HelpGroup = {
             'Instead, list files of runs that have no row (deleted earlier), older than 6 hours',
         },
         {
+          spec: '--retention',
+          description:
+            'Instead, list the files of runs that ended more than retention.days ago, which run-file retention removes while keeping their rows',
+        },
+        {
           spec: '--yes',
-          description: 'With --orphans, remove the listed files',
+          description: 'With --orphans or --retention, remove the listed files',
         },
       ],
     },

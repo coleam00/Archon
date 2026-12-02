@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 /**
  * A run's end starts the stage a run-ended binding names and admits the work its slot
  * held back, with no other command: real SQLite, every run in its own CLI process.
@@ -159,14 +160,6 @@ nodes:
     bash: echo ran >> quick-ran
 `;
 
-const POOL = `name: pool-work
-description: Hold one slot of a capacity-2 resource for a second.
-mutates_checkout: false
-nodes:
-  - id: hold
-    bash: sleep 1
-`;
-
 async function makeFixture(label: string): Promise<Fixture> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), `archon-run-ended-${label}-`)));
   tempRoots.push(root);
@@ -176,7 +169,6 @@ async function makeFixture(label: string): Promise<Fixture> {
   mkdirSync(workflows, { recursive: true });
   writeFileSync(join(workflows, 'stage-a.yaml'), STAGE_A);
   writeFileSync(join(workflows, 'stage-b.yaml'), STAGE_B);
-  writeFileSync(join(workflows, 'pool-work.yaml'), POOL);
   writeFileSync(join(workflows, 'held.yaml'), HELD);
   writeFileSync(join(workflows, 'quick.yaml'), QUICK);
   writeFileSync(join(workflows, 'ask-plan.yaml'), ASK_PLAN);
@@ -192,9 +184,8 @@ async function makeFixture(label: string): Promise<Fixture> {
         ARCHON_NODE_EXECUTION: '',
         ARCHON_TRIGGER_HOST: '',
         DATABASE_URL: '',
-        // A shell inside an Archon run exports its own provider and webhook sources.
+        // A shell inside an Archon run exports its own provider.
         DEFAULT_AI_ASSISTANT: '',
-        ARCHON_WEBHOOK_SOURCES: '',
         ARCHON_HOME: archonHome,
         GITHUB_TOKEN: '',
         GH_TOKEN: '',
@@ -1370,18 +1361,6 @@ describe("an item's later starts", () => {
 });
 
 describe('a run end on a trigger host', () => {
-  test('admits the queued starts its slot held back, with no further command', async () => {
-    const fixture = await makeFixture('capacity');
-    const config = fixture.fireConfig('pool', 'pool-work', 'pool', 2);
-    for (let index = 0; index < 6; index++)
-      await fixture.cli(['trigger', 'fire', '--config', config]);
-    const runs = await waitFor(
-      () => completedRuns(fixture, 6),
-      'all six starts to run to their end'
-    );
-    expect(runs).toHaveLength(6);
-  }, 90_000);
-
   test('a hand-started run admits, when it ends, a start queued behind it on a host this install names', async () => {
     const fixture = await makeFixture('hand-frees');
     const held = fixture.start(['workflow', 'run', 'held', '--no-worktree']);

@@ -1,6 +1,5 @@
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
-import { getWorkflowSourceStoreDirForRoot } from '@archon/paths/archon-paths';
 import { mkdir } from 'fs/promises';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
@@ -21,6 +20,7 @@ import {
 } from './schemas';
 import { maybeWarnLegacyCwdStoragePath } from './state-migration';
 import { requireTerminalStatusWrite } from './terminal-status-write';
+import { runFilesRetiredMessage } from './schemas/workflow-run';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -56,8 +56,6 @@ export interface ResolvedProjectPaths {
   artifactsDir: string;
   /** Where this run's frozen workflow source lives — beside `artifactsDir`, never inside it. */
   workflowSourceDir: string;
-  /** The project's shared store `workflowSourceDir` links into. */
-  workflowSourceStoreDir: string;
   logDir: string;
   artifactsRoot: string;
   /** `$STATE_DIR` — per-PROJECT cross-run state, shared by every workflow. */
@@ -192,7 +190,6 @@ function composeRunPaths(
   return {
     artifactsDir: archonPaths.getRunArtifactsDirForRoot(storage.root, workflowRunId),
     workflowSourceDir: archonPaths.getRunWorkflowSourceDirForRoot(storage.root, workflowRunId),
-    workflowSourceStoreDir: getWorkflowSourceStoreDirForRoot(storage.root),
     logDir: storage.logsDir,
     artifactsRoot: storage.artifactsRoot,
     stateDir: storage.stateRoot,
@@ -225,7 +222,6 @@ export function resolveScopeArtifactsDir(
 export interface PreparedRunPaths {
   artifactsDir: string;
   workflowSourceDir: string;
-  workflowSourceStoreDir: string;
   logDir: string;
   stateDir: string;
   outputRoot: string;
@@ -250,7 +246,6 @@ export async function prepareRunPaths(
   const {
     artifactsDir,
     workflowSourceDir,
-    workflowSourceStoreDir,
     logDir,
     artifactsRoot,
     stateDir,
@@ -313,7 +308,6 @@ export async function prepareRunPaths(
     value: {
       artifactsDir,
       workflowSourceDir,
-      workflowSourceStoreDir,
       logDir,
       stateDir,
       outputRoot,
@@ -423,6 +417,32 @@ async function persistRunOutputRoot(
  * Only the announcement event stays creation-only — it was written once when
  * the continuation was made.
  */
+/** The storage root of the run a continuation adopts; throws why it cannot be adopted. */
+async function adoptedRunRoot(deps: WorkflowDeps, id: string): Promise<string> {
+  const refuse = (why: string): Error => new Error(`Cannot adopt run '${id}': ${why}`);
+  const adopted = await deps.store.getWorkflowRun(id);
+  // Its artifacts are what `$ADOPTED_RUN_DIR` would point at; retention removed them.
+  const retired = adopted ? runFilesRetiredMessage(adopted) : undefined;
+  if (retired) throw refuse(retired);
+  // Deliberately precedes the resolver below: a missing persisted root is
+  // corruption, not relocation, so adoption refuses rather than re-deriving
+  // from a codebase row the way the display-only CLI/server readers would.
+  if (!adopted?.output_root)
+    throw refuse('it has no persisted output root, so its artifact directory cannot be addressed.');
+  // #3097 — route the adopted run's persisted output_root through the
+  // shared resolver so the same ARCHON_HOME containment check every other
+  // persisted-root reader (CLI leave-behind, server artifact route) already
+  // applies here. An out-of-tree value is refused unless the adopted run's
+  // codebase row can re-derive a root under the current ARCHON_HOME.
+  const codebase = adopted.codebase_id ? await deps.store.getCodebase(adopted.codebase_id) : null;
+  const root = archonPaths.resolveRunStorageRoot(adopted, codebase);
+  if (!root)
+    throw refuse(
+      'its persisted output root is outside ARCHON_HOME and cannot be re-derived, so its artifact directory cannot be addressed.'
+    );
+  return root;
+}
+
 export async function resolveAdoptedRunDir(
   deps: WorkflowDeps,
   workflowRun: WorkflowRun,
@@ -445,30 +465,7 @@ export async function resolveAdoptedRunDir(
   // Supersession is metadata-only (#3064): no estate, so skip the output_root
   // gate and the $ADOPTED_RUN_DIR resolution that only adoption needs.
   if (continuationInheritsEstate(effectiveContinuationMode)) {
-    const adopted = await deps.store.getWorkflowRun(effectiveAdoptedFromRunId);
-    // Deliberately precedes the resolver below: a missing persisted root is
-    // corruption, not relocation, so adoption refuses rather than re-deriving
-    // from a codebase row the way the display-only CLI/server readers would.
-    if (!adopted?.output_root) {
-      throw new Error(
-        `Cannot adopt run '${effectiveAdoptedFromRunId}': it has no persisted output root, so its ` +
-          'artifact directory cannot be addressed.'
-      );
-    }
-    // #3097 — route the adopted run's persisted output_root through the
-    // shared resolver so the same ARCHON_HOME containment check every other
-    // persisted-root reader (CLI leave-behind, server artifact route) already
-    // applies here. An out-of-tree value is refused unless the adopted run's
-    // codebase row can re-derive a root under the current ARCHON_HOME.
-    const adoptedCodebase = adopted.codebase_id
-      ? await deps.store.getCodebase(adopted.codebase_id)
-      : null;
-    const adoptedRoot = archonPaths.resolveRunStorageRoot(adopted, adoptedCodebase);
-    if (!adoptedRoot) {
-      throw new Error(
-        `Cannot adopt run '${effectiveAdoptedFromRunId}': its persisted output root is outside ARCHON_HOME and cannot be re-derived, so its artifact directory cannot be addressed.`
-      );
-    }
+    const adoptedRoot = await adoptedRunRoot(deps, effectiveAdoptedFromRunId);
     adoptedRunDir = archonPaths.getRunArtifactsDirForRoot(adoptedRoot, effectiveAdoptedFromRunId);
   }
   if (!isContinuation) {
