@@ -16,6 +16,7 @@ import {
 import { migrateColumns } from './sqlite-migrations';
 import { prepareAll, prepareGet } from './sqlite-statements';
 import { isSqliteBusy, retryWhileBusy, retryWhileBusySync } from './sqlite-busy';
+import { configureConnection } from './sqlite-connection';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -71,16 +72,7 @@ export class SqliteAdapter implements IDatabase {
     }
 
     this.db = new Database(dbPath);
-
-    // Set this before WAL initialization: opening two CLI processes can make
-    // `journal_mode = WAL` itself contend on the database header.
-    this.db.run('PRAGMA busy_timeout = 5000');
-
-    // Enable WAL mode for better concurrent performance
-    retryWhileBusySync(() => this.db.run('PRAGMA journal_mode = WAL'));
-
-    // Enable foreign keys
-    this.db.run('PRAGMA foreign_keys = ON');
+    configureConnection(this.db);
 
     // Initialize schema if needed
     try {
@@ -555,7 +547,8 @@ export class SqliteAdapter implements IDatabase {
         output_root TEXT,
         checkout_baseline TEXT,
         item_id TEXT REFERENCES remote_agent_items(id),
-        completed_outcome TEXT
+        completed_outcome TEXT,
+        files_retired_at TEXT
       );
 
       -- The durable thing runs are about; see migrations/000_combined.sql.

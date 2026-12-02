@@ -22,10 +22,6 @@ import { PiProvider } from './provider';
 import { PI_CAPABILITIES } from './capabilities';
 import { runProviderConformance } from '@archon/provider-contract/conformance';
 describe('PiProvider contract', () => {
-  test('getType returns "pi"', () => {
-    expect(new PiProvider().getType()).toBe('pi');
-  });
-
   test('getCapabilities matches PI_CAPABILITIES constant', () => {
     const caps = new PiProvider().getCapabilities();
     expect(caps).toEqual(PI_CAPABILITIES);

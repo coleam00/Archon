@@ -7,6 +7,7 @@ import type { Conversation } from '../types';
 import {
   runScheduledCleanup,
   startCleanupScheduler,
+  stopCleanupScheduler,
   getWorktreeStatusBreakdown,
   cleanupStaleWorktrees,
   onConversationClosed,
@@ -57,6 +58,7 @@ import {
   mockDeactivateSession,
   mockDeleteOldSessions,
   mockLoadRepoConfig,
+  mockRunConfiguredRetention,
   storeHolds,
   scheduledSweepFinds,
   selectedEnvironment,
@@ -153,6 +155,29 @@ describe('runScheduledCleanup', () => {
       sessionsDeleted: 0,
       releasedFailedRuns: [],
     });
+  });
+
+  test('runs the run-file retention pass with the configured window and reports it', async () => {
+    const retention = {
+      days: 14,
+      applied: true,
+      projects: [{ root: '/home/.archon/workspaces/o/r', runs: 2, bytes: 6_000_000 }],
+      kept: [],
+      failed: [],
+      unlocated: [],
+    };
+    mockRunConfiguredRetention.mockResolvedValue(retention);
+    const report = await runScheduledCleanup();
+    expect(mockRunConfiguredRetention).toHaveBeenCalledTimes(1);
+    expect(report.retention).toEqual(retention);
+    expect(report.errors).toEqual([]);
+  });
+
+  test('a retention pass that fails is reported under its id', async () => {
+    mockRunConfiguredRetention.mockRejectedValue(new Error('store down'));
+    const report = await runScheduledCleanup();
+    expect(report.errors).toEqual([{ id: 'retention', error: 'store down' }]);
+    expect(report.retention).toBeUndefined();
   });
 
   test.each(['github', RETAINING_PLATFORM])(
@@ -803,6 +828,30 @@ describe('cleanup environment configuration', () => {
 });
 
 describe('startCleanupScheduler', () => {
+  test('runs a retention pass at startup and again on each tick, without operator action', async () => {
+    const interval = spyOn(globalThis, 'setInterval');
+    try {
+      // The cycle is fired and forgotten; wait for its pass to be asked for.
+      const passes = async (count: number): Promise<number> => {
+        for (
+          let turn = 0;
+          turn < 100 && mockRunConfiguredRetention.mock.calls.length < count;
+          turn++
+        )
+          await new Promise(resolve => setImmediate(resolve));
+        return mockRunConfiguredRetention.mock.calls.length;
+      };
+      startCleanupScheduler();
+      const tick = interval.mock.calls.at(-1)?.[0] as () => void;
+      expect(await passes(1)).toBe(1);
+      tick();
+      expect(await passes(2)).toBe(2);
+    } finally {
+      stopCleanupScheduler();
+      interval.mockRestore();
+    }
+  });
+
   test('refuses to start without configured platform policies', () => {
     clearPlatformPolicies();
     expect(() => startCleanupScheduler()).toThrow('Platform policies are not configured');

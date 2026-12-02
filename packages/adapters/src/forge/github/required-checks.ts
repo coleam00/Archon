@@ -36,54 +36,71 @@ const branchSchema = z.object({
 const POLICY_READ_TIMEOUT_MS = 10_000;
 
 /**
- * The contexts the branch `branch` requires, or null when they are unknown: either policy
- * read failed for any reason or took longer than `timeoutMs`. The required set comes from
- * the branch's rulesets and its classic protection; with either unread it is not known, and
+ * The contexts the branch `branch` requires, or why they are unknown: either policy read
+ * failed for any reason or took longer than `timeoutMs`. The required set comes from the
+ * branch's rulesets and its classic protection; with either unread it is not known, and
  * reading it as empty would settle a commit before a required check has reported. Only
  * settlement reads `required`, so unknown never costs a caller of `checks.state` its checks.
  */
+export type RequiredContextsRead =
+  | { contexts: string[]; reason: null }
+  | { contexts: null; reason: string };
+
 export async function readRequiredContexts(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
   branch: string,
   timeoutMs = POLICY_READ_TIMEOUT_MS
-): Promise<string[] | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const expired = new Promise<never>((_, reject) =>
-    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {
-      once: true,
-    })
-  );
-  // The requests are aborted too, so a stalled read does not outlive the operation.
-  const bounded: Fetch = (input, init) => fetchImpl(input, { ...init, signal: controller.signal });
+): Promise<RequiredContextsRead> {
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const sibling = new AbortController();
+  // Every request is cancelled at the deadline or when its sibling fails, so neither
+  // outlives the answer: the plugin process exits only once its event loop drains.
+  const signal = AbortSignal.any([deadline, sibling.signal]);
+  const bounded: Fetch = (input, init) => fetchImpl(input, { ...init, signal });
   try {
-    return await Promise.race([requiredContexts(bounded, token, repo, branch), expired]);
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+    return {
+      contexts: await requiredContexts(bounded, token, repo, branch, sibling),
+      reason: null,
+    };
+  } catch (error) {
+    // githubSend reports an aborted request as a failed one; name the deadline instead.
+    if (deadline.aborted)
+      return {
+        contexts: null,
+        reason: `the branch policy read did not answer within ${String(timeoutMs)} ms`,
+      };
+    return { contexts: null, reason: error instanceof Error ? error.message : String(error) };
   }
 }
 
-/** The contexts `branch` requires: its rulesets and its classic protection. */
+/**
+ * The contexts `branch` requires: its rulesets and its classic protection. The first of the
+ * two reads to fail aborts the other, so the plugin process is not kept alive by a request
+ * whose answer can no longer matter.
+ */
 async function requiredContexts(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
-  branch: string
+  branch: string,
+  controller: AbortController
 ): Promise<string[]> {
   const { root, path } = location(repo);
   const ref = encodeURIComponent(branch);
+  const abortSibling = (error: unknown): never => {
+    controller.abort(error);
+    throw error;
+  };
   const [rules, classic] = await Promise.all([
     // Active rules on the branch, inherited ones included.
     githubPages(fetchImpl, token, `${root}/repos/${path}/rules/branches/${ref}`, value =>
       z.array(ruleSchema).parse(value)
-    ),
-    githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`).then(value =>
-      branchSchema.parse(value)
-    ),
+    ).catch(abortSibling),
+    githubRequest(fetchImpl, token, `${root}/repos/${path}/branches/${ref}`)
+      .then(value => branchSchema.parse(value))
+      .catch(abortSibling),
   ]);
   const contexts = rules
     .filter(rule => rule.type === 'required_status_checks')

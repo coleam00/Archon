@@ -23,6 +23,7 @@ import {
 import { execFileAsync, GitFailure } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import { readArchonCliCommand } from '@archon/paths/cli-command';
 import type { WorkflowEnvironment } from './deps';
 import type { JsonValue } from './output-ref';
 import { resolveRunStartValues } from './pack-settings';
@@ -163,7 +164,7 @@ export async function assertRunForgeAccess<
   }
   const target = await forgeTarget(workflow, needs.repository, site);
   if ('reason' in target) refuse([target]);
-  const cliCommand = hostCliCommand();
+  const cliCommand = readArchonCliCommand();
   if (cliCommand === undefined) {
     refuse([
       {
@@ -307,20 +308,6 @@ async function checkoutRemotes(cwd: string): Promise<{ name: string; url: string
       return { name, url: url.trim() };
     })
   );
-}
-
-function hostCliCommand(): readonly string[] | undefined {
-  let argv: unknown;
-  try {
-    argv = JSON.parse(process.env.ARCHON_CLI_COMMAND ?? '');
-  } catch {
-    return undefined;
-  }
-  return Array.isArray(argv) &&
-    argv.length > 0 &&
-    argv.every((part): part is string => typeof part === 'string')
-    ? argv
-    : undefined;
 }
 
 /**
