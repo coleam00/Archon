@@ -979,7 +979,8 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
               prompt: 'review',
               max_iterations: 2,
               on_exhausted: 'complete',
-              until_bash: `test "$PWD" != shadow || exit 7; printf "%s %s" "$INPUTS_LABEL" "$WORKFLOW_ID" > environment; printf "public-marker %s" "$ACCOUNT" >&2; printf "%${subprocess.NODE_OUTPUT_MAX_BYTES + 1}s" overflow`,
+              until_bash:
+                'test "$PWD" != shadow || exit 7; printf "%s %s" "$INPUTS_LABEL" "$WORKFLOW_ID" > environment; printf "public-marker %s" "$ACCOUNT" >&2; kill -TERM $$',
             },
           },
         ],

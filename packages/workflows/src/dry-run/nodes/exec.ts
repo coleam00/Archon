@@ -28,13 +28,13 @@ export async function prepareCodeExecution(
   ctx: DryRunContext,
   inputEnv: NodeJS.ProcessEnv,
   execution?: NodeExecutionMetadata,
-  probe?: InvocationListings & { loopPrevOutput: string }
+  probe?: InvocationListings & { loopPrevOutput: string | undefined }
 ): Promise<{ env: NodeJS.ProcessEnv; credentialValues: string[] }> {
   await mkdir(ctx.artifactsDir, { recursive: true });
   await mkdir(ctx.stateDir, { recursive: true });
   const nodeScratchDir = currentNodeScratchDir();
   if (nodeScratchDir !== undefined) await mkdir(nodeScratchDir, { recursive: true });
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...ctx.envVars,
     PYTHONDONTWRITEBYTECODE: '1',
@@ -58,6 +58,11 @@ export async function prepareCodeExecution(
       inputEnvKeys: Object.keys(inputEnv),
     }),
   };
+  if (probe && probe.loopPrevOutput === undefined) {
+    delete env.LOOP_PREV_OUTPUT;
+    const keys = JSON.parse(env.ARCHON_RUN_ENV_KEYS ?? '[]') as string[];
+    env.ARCHON_RUN_ENV_KEYS = JSON.stringify(keys.filter(key => key !== 'LOOP_PREV_OUTPUT'));
+  }
   return {
     env,
     credentialValues: subprocessCredentialValues(
