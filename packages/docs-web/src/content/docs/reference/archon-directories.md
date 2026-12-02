@@ -54,7 +54,9 @@ layout below. Existing projects keep their names and storage.
 │       │   └── uploads/<conv-id>/  #   Web UI file uploads (ephemeral)
 │       ├── logs/<run-id>.jsonl     # Workflow execution logs
 │       ├── state/                  # $STATE_DIR — cross-run state, shared per project
-│       └── workflow-source/runs/<run-id>/  # The frozen workflow source one run executes
+│       └── workflow-source/
+│           ├── store/<key>/        # One frozen workflow source, shared by every run that captured the same bytes
+│           └── runs/<run-id>/      # The source one run executes: a link into store/ (a copy for runs from before the store)
 ├── workflows/  commands/  scripts/ # Home-scoped ("global") definitions
 ├── temp/                           # Ephemeral scratch (per-simulation dry-run dirs; removed when the run ends)
 ├── worktrees/                      # Legacy global worktrees (repos not in workspaces/)
@@ -88,7 +90,9 @@ layout below. Existing projects keep their names and storage.
   engine-owned `.archon/` child so concurrent runs never share the deferred read and
   workflow-authored root files remain untouched. That child is the engine's own bookkeeping:
   `archon workflow get` and the console run page list a run's artifacts without it. Archon
-  retains filesystem run artifacts until the operator removes them, except for scratch and tagged caches:
+  retains filesystem run artifacts until [run-file retention](/reference/configuration/#run-file-retention)
+  removes them, `retention.days` (default 14) after the run ends, or the operator does, except
+  for scratch and tagged caches, which go sooner:
   `.archon/scratch/`, where a workflow puts throwaway checkouts and dependency installs, is
   removed once the run is completed, failed or cancelled (including a failed run that is
   resumed later) and its nodes have stopped. Git worktrees of the run's repository that a
@@ -117,7 +121,9 @@ layout below. Existing projects keep their names and storage.
   A failed measurement is logged and reports a null estimate if removal succeeds; failed
   removals are logged without changing the run's outcome.
   `archon workflow cleanup` deletes old runs together with these directories, their logs and
-  their frozen workflow sources (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)).
+  their frozen workflow sources, and [run-file retention](/reference/configuration/#run-file-retention)
+  removes the three `retention.days` (default 14) after a run ends while keeping their
+  rows (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)).
 - `workspaces/<project>/logs/` - One JSONL execution log per run.
 - `workspaces/<project>/state/` - `$STATE_DIR`. Cross-run workflow state, shared by every
   workflow in the project. Survives worktree teardown; never visible to git.

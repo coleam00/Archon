@@ -1,3 +1,5 @@
+import type { ExecutionContext } from '@archon/provider-contract';
+import { archonCliShimPath } from '@archon/paths/cli-command';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
 import { currentNodeScratchDir, currentPackDir } from './workflow-variables';
@@ -87,18 +89,40 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
 /**
  * The run identity an AI node's provider subprocess carries, so an `archon state`
  * write from the agent's shell records this run and node (#4059). Spread after the
- * configured project env so none of these keys can be shadowed by it. `ARCHON_CLI_COMMAND`
- * is always owned here, empty when the host has none to give (a container does not have the
- * host executable), so a project-env value never stands in for it.
+ * configured project env so none of these keys can be shadowed by it. `cliEnv` is
+ * {@link hostCliEnvironment}'s bag: which engine `archon` reaches from the agent's shell.
  */
 export function buildAiNodeEnvironment(
   execution: NodeExecutionIdentity,
-  cliCommand: string | undefined
+  cliEnv: Record<string, string>
 ): Record<string, string> {
   return {
     WORKFLOW_ID: execution.runId,
     ARCHON_NODE_EXECUTION: nodeExecutionEnvValue(execution),
-    ARCHON_CLI_COMMAND: cliCommand ?? '',
+    ...cliEnv,
+  };
+}
+
+/**
+ * The engine-owned keys through which a node's process reaches the engine that runs the
+ * run: `ARCHON_CLI_COMMAND`, and on the host a search path whose first entry is an
+ * `archon` shim running that same argv (see `archonCliShimPath`), so `archon` typed in an
+ * agent or bash shell cannot resolve to another install later on PATH (#6525). Spread
+ * after the configured project env, so a project value shadows neither. `baseEnv` is the
+ * env the node already lays over the process env; its search path follows the shim.
+ *
+ * A container gets an empty command and no search path: the host executable is not
+ * assumed to exist there.
+ */
+export function hostCliEnvironment(
+  execContext: ExecutionContext,
+  baseEnv: Readonly<Record<string, string | undefined>>
+): Record<string, string> {
+  if (execContext.kind !== 'host') return { ARCHON_CLI_COMMAND: '' };
+  const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
+  return {
+    ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',
+    ...(shimPath ? { [shimPath[0]]: shimPath[1] } : {}),
   };
 }
 

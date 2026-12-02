@@ -55,6 +55,7 @@ export interface InterruptedIteration {
  *  - a body terminal wait this group owns.
  *  - a group that failed or was interrupted outside any pause (`interruptedRound`):
  *    earlier rounds stay done and the rounds already used count against max_iterations.
+ *    max_iterations is raised to the round the run reached, which an answer authorized.
  *    A round whose body did not finish runs again in full, with `$LOOP_PREV` read from
  *    the round before. A round whose body finished re-runs only its completion check and
  *    the group goes on to the next round, unless the group is interactive: its gate

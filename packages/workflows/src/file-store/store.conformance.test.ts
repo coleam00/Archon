@@ -7,6 +7,9 @@ import { CONFORMANCE_CODEBASE_ID, describeWorkflowStoreConformance } from '../st
 import * as telemetry from '../run-terminal-telemetry';
 import { createFileWorkflowStore } from './store';
 import { commit } from './commit';
+import { skipFsyncInThisFile } from './test-utils';
+
+skipFsyncInThisFile();
 const roots = trackTempRoots();
 let restore: (() => void) | undefined;
 afterEach(() => {

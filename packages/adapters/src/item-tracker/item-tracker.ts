@@ -13,8 +13,7 @@
  * more instead.
  */
 import { randomUUID } from 'node:crypto';
-import { createLogger, getPluginsPath } from '@archon/paths';
-import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
+import { createLogger } from '@archon/paths';
 import { currentProcessOwner, type ProcessOwner } from '@archon/paths/process-owner';
 import {
   forgeOperationAuditSchema,
@@ -25,8 +24,7 @@ import {
   type RepoRef,
 } from '@archon/forge';
 import { checkForgeAccess, dispatchForge, type ForgeAccessCheck } from '@archon/forge/dispatch';
-import { readForgeConfig, sourceForgePlugins } from '@archon/forge/host-plugins';
-import { forgePluginConfigSchema } from '@archon/forge/plugin-config';
+import { hostForgeDiscovery } from '@archon/forge/host-plugins';
 import type { ItemTrackerConfig, TrackedProject } from '@archon/core/config/config-types';
 import { listItemAsks } from '@archon/core/db/item-asks';
 import { listItemRulings } from '@archon/core/db/item-rulings';
@@ -87,18 +85,7 @@ export interface ItemTrackerForge {
 export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): ItemTrackerForge {
   let options: Promise<Parameters<typeof dispatchForge>[1]> | undefined;
   const discovery = (): Promise<Parameters<typeof dispatchForge>[1]> => {
-    options ??= (async () => {
-      const archonHome = getArchonHome(env);
-      return {
-        config: forgePluginConfigSchema.parse(
-          await readForgeConfig(getArchonConfigPath(archonHome))
-        ),
-        env,
-        credentialEnv: env,
-        pluginsDir: getPluginsPath(archonHome),
-        sourcePlugins: sourceForgePlugins(),
-      };
-    })();
+    options ??= hostForgeDiscovery(env).then(found => ({ ...found, credentialEnv: env }));
     return options;
   };
   return {

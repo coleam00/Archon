@@ -24,6 +24,7 @@ import type {
   ItemRead,
   ItemWindow,
   NodeOutcomesListing,
+  RunResult,
   StartDisposition,
   StateClaimResult,
   StateConflict,
@@ -456,6 +457,21 @@ export function items(
   const answer = archon('workflow items', args);
   if (answer.code !== 0 || !isRecord(answer.value)) throw failed('workflow items', answer);
   return answer.value as ItemWindow;
+}
+
+/**
+ * Another run of this project by its full id (`archon workflow result`), such as one an
+ * `items()` read lists with `hasResult`: its status, the outcome it ended with, and
+ * `result`, the value a `result_of` input naming it reads. `result.kind` is `'none'`, with
+ * the reason, for a run still active, one that did not complete, one with no `returns:`,
+ * and one whose result is text past the output cap. Throws `HostCommandError` when the
+ * host refuses (`not_found`, or `other_project` for a run of another project) or gives no
+ * answer. A container run cannot call it, as it cannot call `item()`.
+ */
+export function runResult(id: string): RunResult {
+  const answer = archon('workflow result', [id, '--project-of', runId(), '--json']);
+  if (answer.code === 0 && isRecord(answer.value)) return answer.value as RunResult;
+  throw failed('workflow result', answer);
 }
 
 /**

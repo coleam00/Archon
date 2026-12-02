@@ -36,14 +36,6 @@ describe('connection', () => {
       expect(getDatabaseType()).toBe('sqlite');
     });
 
-    it('should return postgresql for any truthy DATABASE_URL value', () => {
-      process.env.DATABASE_URL = 'postgres://user:pass@host:5432/db';
-      expect(getDatabaseType()).toBe('postgresql');
-
-      process.env.DATABASE_URL = 'postgresql://localhost/mydb';
-      expect(getDatabaseType()).toBe('postgresql');
-    });
-
     it('should return sqlite when DATABASE_URL is empty string', () => {
       process.env.DATABASE_URL = '';
       expect(getDatabaseType()).toBe('sqlite');

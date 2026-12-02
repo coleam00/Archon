@@ -92,6 +92,40 @@ describe('tool-formatter', () => {
       }
     );
 
+    describe('provider title (#3575 regression)', () => {
+      test('keys on the tool name, so a Bash title never becomes the header', () => {
+        // Claude reports Bash calls with the command as the title; the header must stay the
+        // tool name and the command must keep its case.
+        const command = 'U=~/.archon/upgrade; cat "$U"/status.json';
+        expect(formatToolCall('Bash', { command }, command)).toBe(`🔧 BASH\n${command}`);
+      });
+
+      test('shows the title verbatim when no per-tool formatter applies', () => {
+        expect(formatToolCall('command_execution', { cmd: ['bun', 'test'] }, 'bun test')).toBe(
+          '🔧 COMMAND_EXECUTION\nbun test'
+        );
+      });
+
+      test('shows the title even without an input', () => {
+        expect(formatToolCall('command_execution', undefined, 'bun test')).toBe(
+          '🔧 COMMAND_EXECUTION\nbun test'
+        );
+      });
+
+      test('ignores a title that only repeats the name', () => {
+        expect(formatToolCall('mcp__zulip__send', { to: 'x' }, 'mcp__zulip__send')).toBe(
+          '🔧 MCP__ZULIP__SEND\nMCP: zulip send'
+        );
+      });
+
+      test('truncates a long title at 100 chars', () => {
+        const title = 'b'.repeat(120);
+        expect(formatToolCall('command_execution', undefined, title)).toBe(
+          `🔧 COMMAND_EXECUTION\n${'b'.repeat(100)}...`
+        );
+      });
+    });
+
     describe('no toolInput', () => {
       test('returns tool name only when toolInput is undefined', () => {
         const result = formatToolCall('SomeTool');

@@ -927,6 +927,7 @@ describe('DELETE /api/workflows/runs/:runId', () => {
     const failed = [{ path: '/archon/workspaces/o/r/logs/x.jsonl', error: 'EACCES: denied' }];
     const removal = spyOn(runFiles, 'removeRunFiles').mockResolvedValueOnce({
       removedBytes: 10,
+      removedSourceEntries: 0,
       failed,
       unlocated: [],
     });

@@ -1,3 +1,4 @@
+// @archon-test-scheduled
 /**
  * Capability scope, proved on the real bundled Codex binary at zero spend.
  *

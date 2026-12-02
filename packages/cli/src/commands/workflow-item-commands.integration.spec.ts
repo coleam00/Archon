@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 /**
  * The item commands against a real SQLite store, in-process: `workflow run --item` and
  * `--supersedes`, `workflow runs --item` and `--item-of`, `workflow rule`, `workflow end`,

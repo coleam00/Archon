@@ -4,7 +4,7 @@ import type { ContainerPauseBoundary } from './pause';
 import type { InteractionAdmission } from '../interaction-admission';
 import { newNodeInvocation, startNodeExecution } from '../node-execution';
 import { observeCheckout } from '../checkout-observation';
-import { buildAiNodeEnvironment } from '../exec-environment';
+import { buildAiNodeEnvironment, hostCliEnvironment } from '../exec-environment';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import type { FanOutFrame, NodeExecutionRecord, NodeInvocation } from '../schemas/node-execution';
 import type { CheckoutObservation } from '../schemas/checkout-observation';
@@ -352,7 +352,7 @@ export function aiNodeEnvironment(
 ): Record<string, string> {
   return buildAiNodeEnvironment(
     execution,
-    ctx.execContext.kind === 'host' ? process.env.ARCHON_CLI_COMMAND : undefined
+    hostCliEnvironment(ctx.execContext, ctx.config.envVars ?? {})
   );
 }
 

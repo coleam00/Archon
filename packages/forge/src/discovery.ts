@@ -232,8 +232,8 @@ export async function discoverPlugins(
     maxOutputBytes?: number;
     /**
      * The installed plugins directory to scan, the one `archon plugin add` writes.
-     * The host owns where that is (the CLI passes `getPluginsPath()` from
-     * `@archon/paths`); forge stays a leaf package and has no rule of its own for it.
+     * The host owns where that is (`hostForgeDiscovery` in `./host-plugins` passes
+     * `getPluginsPath()`); discovery itself has no rule of its own for it.
      * Omitted, only configured plugins, `pluginDirs` and PATH are scanned.
      */
     pluginsDir?: string;

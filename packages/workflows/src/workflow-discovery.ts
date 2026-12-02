@@ -92,7 +92,12 @@ export async function discoverWorkflows(
     providers: options.providers,
     capture:
       roots.kind === 'captured'
-        ? await loadWorkflowSource(roots.anchor.root, roots.anchor.digest, roots.anchor.config)
+        ? await loadWorkflowSource(
+            roots.anchor.root,
+            roots.anchor.digest,
+            roots.anchor.config,
+            roots.anchor.key
+          )
         : undefined,
     // Names the exec env-read checker treats as "supplied": .archon/.env + ~/.archon/.env
     // (read fresh, not from the process's full ambient environment — see

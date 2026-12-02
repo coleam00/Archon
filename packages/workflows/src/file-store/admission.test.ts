@@ -12,6 +12,9 @@ import type { ResourceStartIntent } from '../schemas/resource-start';
 import { FileStoreUnsupportedError } from './errors';
 import { createFileWorkflowStore } from './store';
 import * as commitModule from './commit';
+import { skipFsyncInThisFile } from './test-utils';
+
+skipFsyncInThisFile();
 const roots = trackTempRoots();
 const intent = (): ResourceStartIntent => ({
   resource: 'resource',
