@@ -290,6 +290,9 @@ describe('workflowRunCommand — detach', () => {
       expect.objectContaining({ adopted_from_run_id: adoptedRunId })
     );
     expect(spawnCmd).not.toContain('--branch');
+    // No explicit source: the child must find the workflow in the adopted lane, as an
+    // inline adopt does, so no source may be pinned on its argv.
+    expect(spawnCmd).not.toContain('--workflow-source');
   });
 
   // #2872 — the launch printed `Started` and exited 0 while the child died on adoption

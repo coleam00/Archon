@@ -76,9 +76,11 @@ export async function captureWorkflowCommand(
   archonHome: string,
   command: (
     host: import('@archon/core/workflows/host-store').WorkflowHost
-  ) => Promise<void | number>
+  ) => Promise<void | number>,
+  /** Set before the host is created, so host startup reads it (GitHub App config, node env). */
+  env: NodeJS.ProcessEnv = {}
 ): ReturnType<typeof captureCommand> {
-  return captureCommand({ ARCHON_HOME: archonHome }, async () => {
+  return captureCommand({ ...env, ARCHON_HOME: archonHome }, async () => {
     const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
     const { defaultPlatformPolicies } = await import('@archon/adapters/platform-policies');
     const { registerHostProviders } = await import(
