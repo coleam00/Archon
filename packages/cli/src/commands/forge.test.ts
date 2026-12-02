@@ -1183,7 +1183,7 @@ test('an already-merged refusal whose item write fails says so and exits 2', asy
   expect(result.stderr).toHaveLength(1);
 });
 
-async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws') {
+async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws', changed = true) {
   const recorded: unknown[] = [];
   const output: unknown[] = [];
   const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -1214,7 +1214,7 @@ async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws') {
               value: {
                 target: mergeRef.repo,
                 outcome: 'applied',
-                changed: true,
+                changed,
                 pr: { ...mergedPr, state: 'open' },
               },
             },
@@ -1252,11 +1252,15 @@ async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws') {
   }
 }
 
-test("a pull request a run opens is recorded as its item's change; outside a run it is not", async () => {
+test("a pull request a run opens or finds open is recorded as its item's change; outside a run it is not", async () => {
   const inRun = await runCreate({ WORKFLOW_ID: 'run-1' });
   expect(inRun.code).toBe(0);
   expect(inRun.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
   expect(inRun.output).toEqual([expect.objectContaining({ ok: true })]);
+  // A run that finds its pull request already open gets `changed: false`; it is the same change.
+  const found = await runCreate({ WORKFLOW_ID: 'run-1' }, undefined, false);
+  expect(found.code).toBe(0);
+  expect(found.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
   const outside = await runCreate({});
   expect(outside.code).toBe(0);
   expect(outside.recorded).toEqual([]);

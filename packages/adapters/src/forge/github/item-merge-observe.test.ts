@@ -15,9 +15,13 @@ const mergedAt = '2026-11-30T12:00:00Z';
 const item = { id: 'item-1', projectKey: 'p', key: 'order' };
 const ref = { repo: { host: 'github.com', path: 'archon/test' }, number: 7 };
 
-/** GitHub's REST record of pull request 7; any other request, GraphQL included, is refused. */
-function github(pull: { merged: boolean }): typeof fetch {
+/**
+ * GitHub's REST record of pull request 7; any other request, GraphQL included, is refused.
+ * Every URL asked for is kept in `requested`.
+ */
+function github(pull: { merged: boolean }, requested: string[] = []): typeof fetch {
   return (async (input: string | URL | Request) => {
+    requested.push(String(input));
     if (!String(input).endsWith('/repos/archon/test/pulls/7'))
       return Response.json({ message: 'Not Found' }, { status: 404 });
     return Response.json({
@@ -59,7 +63,8 @@ test('a pull request merged into a base branch deleted since is recorded with it
     },
     createWorkflowEvent: async () => undefined,
   };
-  const fetchImpl = github({ merged: true });
+  const requested: string[] = [];
+  const fetchImpl = github({ merged: true }, requested);
   await observeItemMerge(
     store,
     { id: 'run-1', item_id: item.id },
@@ -75,6 +80,8 @@ test('a pull request merged into a base branch deleted since is recorded with it
     expect.objectContaining({ change: url, commit: 'a'.repeat(40), at: mergedAt, via: 'engine' }),
   ]);
   expect(landings).toEqual(['release/1']);
+  // The merge is read from the pull request's own record alone: no comparison with its base.
+  expect(requested).toEqual(['https://api.github.com/repos/archon/test/pulls/7']);
 });
 
 test("an open pull request's test merge is not reported as its merge commit", async () => {
