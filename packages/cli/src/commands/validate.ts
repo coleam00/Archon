@@ -263,16 +263,7 @@ async function collectWorkflowResults(
       defaultProvider
     );
 
-    for (const message of await validateProjectPackSettings(cwd, workflow)) {
-      issues.push({ level: 'error', field: 'pack_settings', message });
-    }
-    if (workflow.pack !== undefined) {
-      const misnamed = await misnamedPackSettingsFiles(cwd, workflow.pack);
-      if (misnamed !== undefined) {
-        const message = misnamedPackSettingsMessage(cwd, workflow.pack, misnamed);
-        issues.push({ level: 'warning', field: 'pack_settings', message });
-      }
-    }
+    issues.push(...(await packSettingsIssues(cwd, workflow)));
 
     if (workflow.pack?.forge !== undefined) {
       forgePlugins ??= discoverInstalledForgePlugins(forgeTrustedEnv).catch((error: unknown) =>
@@ -592,6 +583,20 @@ async function nearestManifestDir(from: string, root: string): Promise<string | 
     if (!inside || dir === top || dirname(dir) === dir) return undefined;
     dir = dirname(dir);
   }
+}
+
+/** Run start's checks of the pack's settings, and a warning when they sit under another key. */
+async function packSettingsIssues(
+  cwd: string,
+  workflow: WorkflowWithSource['workflow']
+): Promise<ValidationIssue[]> {
+  const issues: ValidationIssue[] = (await validateProjectPackSettings(cwd, workflow)).map(
+    message => ({ level: 'error', field: 'pack_settings', message })
+  );
+  const misnamed = workflow.pack && (await misnamedPackSettingsFiles(cwd, workflow.pack));
+  if (!workflow.pack || !misnamed) return issues;
+  const message = misnamedPackSettingsMessage(cwd, workflow.pack, misnamed);
+  return [...issues, { level: 'warning', field: 'pack_settings', message }];
 }
 
 /**
