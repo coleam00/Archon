@@ -553,17 +553,37 @@ describe('the credential of a project forge read', () => {
     expect(JSON.stringify(forge)).not.toContain(SHARED);
   });
 
-  test("a connected user's read carries their own token and none of the shared environment", async () => {
-    const env = await projectCredentialEnv(workflowDeps(true, { ada: 'ada-token' }), serverEnv)(
-      codebases.archon,
-      'ada'
-    );
+  const githubRead = { forge: 'github', host: 'github.com', tokenEnv: ['GH_TOKEN', 'ACME_TOKEN'] };
+
+  test("a connected user's read carries their own token, under the configured token_env too", async () => {
+    const credential = projectCredentialEnv(workflowDeps(true, { ada: 'ada-token' }), serverEnv);
+    const env = await credential(codebases.archon, 'ada', githubRead);
     expect(env.GH_TOKEN).toBe('ada-token');
-    expect(env.ACME_TOKEN).toBeUndefined();
+    expect(env.ACME_TOKEN).toBe('ada-token');
+    expect(JSON.stringify(env)).not.toContain(SHARED);
+    // The user's token is a github.com token: another GitHub host gets neither it nor the shared one.
+    const enterprise = await credential(codebases.archon, 'ada', {
+      ...githubRead,
+      host: 'github.acme.example',
+    });
+    expect(enterprise.ACME_TOKEN).toBe('');
+  });
+
+  test('per-user GitHub governs only GitHub: another forge keeps the shared credential', async () => {
+    const env = await projectCredentialEnv(workflowDeps(true), { GITLAB_TOKEN: SHARED })(
+      codebases.lab,
+      'ada',
+      { forge: 'gitlab', host: 'gitlab.example', tokenEnv: ['GITLAB_TOKEN'] }
+    );
+    expect(env.GITLAB_TOKEN).toBe(SHARED);
   });
 
   test('with per-user GitHub off, the shared environment is the credential, as it is for a run', async () => {
-    const env = await projectCredentialEnv(workflowDeps(false), serverEnv)(codebases.archon, 'ada');
+    const env = await projectCredentialEnv(workflowDeps(false), serverEnv)(
+      codebases.archon,
+      'ada',
+      githubRead
+    );
     expect(env.ACME_TOKEN).toBe(SHARED);
   });
 });
