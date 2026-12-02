@@ -151,6 +151,7 @@ export type MockModelRegistry = Pick<ModelRegistry, 'find'> &
 export type MockModelRuntime = Pick<
   ModelRuntime,
   | 'checkAuth'
+  | 'getError'
   | 'getModels'
   | 'setRuntimeApiKey'
   | 'getAuth'
@@ -194,6 +195,7 @@ export const mockModelRegistryConstruct = mock(
 export const mockModelRuntimeCreate = mock(
   async (..._args: Parameters<typeof ModelRuntime.create>): Promise<MockModelRuntime> => ({
     checkAuth: mockCheckAuth,
+    getError: () => undefined,
     getModels: () => [createMockModel('google', 'gemini-2.5-pro')],
     setRuntimeApiKey: mockSetRuntimeApiKey,
     getAuth: mockGetAuth,

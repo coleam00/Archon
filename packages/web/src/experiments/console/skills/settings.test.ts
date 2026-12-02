@@ -96,9 +96,10 @@ describe('buildTiersUpdate', () => {
     expect(body.tiers.large).toBeNull();
   });
 
-  test('blank model → null (unset) — the OR-blank branch is not inverted', () => {
-    const body = buildTiersUpdate(tierForm({ large: { provider: 'claude', model: '' } }));
-    expect(body.tiers.large).toBeNull();
+  test('a selected provider requires a model ID', () => {
+    expect(() =>
+      buildTiersUpdate(tierForm({ large: { provider: 'claude', model: '  ' } }))
+    ).toThrow('Enter a model ID for the large tier, or choose Default.');
   });
 
   test('always sends all three tiers (set + null)', () => {
@@ -143,16 +144,17 @@ describe('buildAliasesUpdate / seedAliasRows', () => {
     expect(body.aliases['@quick']).toEqual({ provider: 'claude', model: 'haiku' });
   });
 
-  test('incomplete rows are dropped (no accidental writes)', () => {
-    const body = buildAliasesUpdate(
-      [
-        { name: '@', provider: 'claude', model: '', effort: '' },
-        { name: '', provider: 'claude', model: 'haiku', effort: '' },
-      ],
-      []
-    );
-    expect(Object.keys(body.aliases)).toEqual([]);
-  });
+  test.each(['name', 'provider', 'model'] as const)(
+    'rejects an alias row with a blank %s',
+    field => {
+      expect(() =>
+        buildAliasesUpdate(
+          [{ name: '@quick', provider: 'claude', model: 'haiku', effort: '', [field]: ' ' }],
+          ['@fast']
+        )
+      ).toThrow('Enter a name, provider, and model ID for alias row 1.');
+    }
+  );
 
   test('a complete row without the @ prefix is rejected with the server message', () => {
     expect(() =>

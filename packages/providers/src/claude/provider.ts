@@ -29,12 +29,11 @@
  *   the SDK switched to native binaries in the 0.2.x series. See
  *   `shouldPassNoEnvFile` for the implications on the `--no-env-file` flag.
  */
-import { buildProviderSubprocessEnv } from '@archon/provider-contract';
 import type {
   CredentialStatus,
-  ProviderCredentialInput,
-  ProviderCredentialKey,
   ProviderDiagnostics,
+  ProviderModelList,
+  ProviderModelListRequest,
 } from '@archon/provider-contract';
 import {
   query,
@@ -54,7 +53,13 @@ import { sessionPreview, truncateToolOutput } from '@archon/provider-contract';
 import { parseClaudeConfig, resolveSettingSources } from './config';
 import { CLAUDE_CAPABILITIES } from './capabilities';
 import { buildContainerSpawn } from './container-spawn';
-import { checkClaudeNativeAuth } from './native-auth';
+import {
+  buildRequestSubprocessEnv,
+  checkClaudeNativeAuth,
+  deliveredClaudeCredential,
+  listClaudeModels,
+} from './native-auth';
+export { buildRequestSubprocessEnv } from './native-auth';
 import { resolveClaudeBinaryPath, resolveClaudeBinaryWithSource } from './binary-resolver';
 import { ClassifiedProviderError } from '../shared/failure';
 import { buildArchonMcpServer, ARCHON_TOOL_SERVER } from './native-tools';
@@ -82,75 +87,6 @@ let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('provider.claude');
   return cachedLog;
-}
-
-function deliveredClaudeCredential(options: SendQueryOptions | undefined): string | undefined {
-  return ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_API_KEY'].find(
-    key => options?.userCredentialEnvKeys?.includes(key) && options.env?.[key]
-  );
-}
-
-/** Env inputs that can authenticate Claude Code; a delivered credential replaces them all. */
-const COMPETING_AUTH_KEYS = [
-  'ANTHROPIC_API_KEY',
-  'CLAUDE_API_KEY',
-  'CLAUDE_CODE_OAUTH_TOKEN',
-  'ANTHROPIC_AUTH_TOKEN',
-  'ANTHROPIC_CUSTOM_HEADERS',
-  'CLAUDE_CODE_API_KEY_HELPER_FD',
-  'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
-] as const satisfies readonly ProviderCredentialKey[];
-/** Env selectors that route Claude Code to a cloud backend; a delivered credential sets them to '0'. */
-const CLOUD_SELECTOR_KEYS = [
-  'CLAUDE_CODE_USE_BEDROCK',
-  'CLAUDE_CODE_USE_VERTEX',
-  'CLAUDE_CODE_USE_FOUNDRY',
-  'CLAUDE_CODE_USE_MANTLE',
-  'CLAUDE_CODE_USE_ANTHROPIC_AWS',
-  'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
-] as const satisfies readonly ProviderCredentialKey[];
-
-/**
- * Logs the credential input in the final subprocess env: key names only, never values.
- * The fields are the contract's `ProviderCredentialInput`, so the event crosses the
- * provider process boundary to the host log.
- */
-function logCredentialInput(env: NodeJS.ProcessEnv, delivered: string | undefined): void {
-  // Names every forwarded key; which one Claude Code uses is its precedence, not Archon's.
-  const credentialKeys = delivered
-    ? [delivered]
-    : [...COMPETING_AUTH_KEYS, ...CLOUD_SELECTOR_KEYS].filter(key => env[key]);
-  const credentialInput: ProviderCredentialInput = delivered
-    ? 'delivered'
-    : credentialKeys.length > 0
-      ? 'forwarded'
-      : 'none';
-  getLog().info({ credentialInput, credentialKeys }, 'claude.credential_input');
-}
-
-export function buildRequestSubprocessEnv(
-  requestOptions: SendQueryOptions | undefined
-): NodeJS.ProcessEnv {
-  const env = buildProviderSubprocessEnv(requestOptions);
-  const delivered = deliveredClaudeCredential(requestOptions);
-  if (delivered) {
-    for (const key of COMPETING_AUTH_KEYS) delete env[key];
-    env[delivered === 'CLAUDE_API_KEY' ? 'ANTHROPIC_API_KEY' : delivered] =
-      requestOptions?.env?.[delivered];
-    for (const key of CLOUD_SELECTOR_KEYS) env[key] = '0';
-    // Native settings env otherwise overwrites the delivered identity.
-    env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST = '1';
-  } else if (env.CLAUDE_API_KEY && !env.ANTHROPIC_API_KEY && !env.CLAUDE_CODE_OAUTH_TOKEN) {
-    env.ANTHROPIC_API_KEY = env.CLAUDE_API_KEY;
-    getLog().debug('claude.api_key_mirrored');
-  }
-  logCredentialInput(env, delivered);
-  // Without this, Claude Code reports some refusals to start (an invalid proxy URL, for
-  // one) only on stderr and exits 1, which reads as a crashed process and is retried.
-  // With it, every refusal with a known cause also ends in an error result carrying
-  // `startup_failure_reason`, which classifyClaudeErrorResult turns into a failure class.
-  env.CLAUDE_CODE_STARTUP_FAILURE_RESULTS = '1';
-  return env;
 }
 
 /**
@@ -645,6 +581,10 @@ async function* awaitMcpReadiness(
  * - thrownErrorChunks (./failure.ts): cancellation or a typed failure for an error the SDK throws
  */
 export class ClaudeProvider implements IAgentProvider {
+  listModels(request: ProviderModelListRequest): Promise<ProviderModelList> {
+    return listClaudeModels(request, buildRequestSubprocessEnv(request));
+  }
+
   async diagnose(
     request: Parameters<NonNullable<IAgentProvider['diagnose']>>[0]
   ): Promise<ProviderDiagnostics> {

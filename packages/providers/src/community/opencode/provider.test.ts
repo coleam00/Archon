@@ -32,6 +32,9 @@ type MockRuntime = {
     instance: {
       dispose: ReturnType<typeof mock>;
     };
+    provider: {
+      list: ReturnType<typeof mock>;
+    };
   };
   server: {
     url: string;
@@ -73,6 +76,7 @@ function makeRuntime(overrides?: {
   sessionAbort?: ReturnType<typeof mock>;
   subscribe?: ReturnType<typeof mock>;
   instanceDispose?: ReturnType<typeof mock>;
+  providerList?: ReturnType<typeof mock>;
   close?: ReturnType<typeof mock>;
 }): MockRuntime {
   const sessionCreate =
@@ -104,6 +108,9 @@ function makeRuntime(overrides?: {
       },
       instance: {
         dispose: instanceDispose,
+      },
+      provider: {
+        list: overrides?.providerList ?? mock(async () => ({ data: { all: [], connected: [] } })),
       },
     },
     server: {
@@ -223,6 +230,72 @@ describe('OpencodeProvider', () => {
   afterEach(async () => {
     await Promise.all(Array.from(tempDirs, dir => rm(dir, { recursive: true, force: true })));
     tempDirs.clear();
+  });
+
+  test('lists canonical models from the OpenCode install connections without a session', async () => {
+    const signal = new AbortController().signal;
+    const providerList = mock(async () => ({
+      data: {
+        all: [
+          {
+            id: 'available',
+            models: { 'vendor/model-alias': { id: 'upstream-model', name: 'Available' } },
+          },
+          { id: 'disconnected', models: { 'listed-model': { name: 'Disconnected' } } },
+        ],
+        connected: ['available'],
+      },
+    }));
+    const runtime = makeRuntime({ providerList });
+    runtimeQueue.push(runtime);
+
+    expect(await new OpencodeProvider().listModels({ signal })).toEqual({
+      source: 'catalog',
+      models: [{ id: 'available/vendor/model-alias', label: 'Available' }],
+    });
+    expect(providerList).toHaveBeenCalledWith({ signal });
+    expect(runtime.client.session.create).not.toHaveBeenCalled();
+    expect(runtime.server.close).toHaveBeenCalledTimes(1);
+  });
+
+  test('an empty OpenCode connection list explicitly reports not connected', async () => {
+    const runtime = makeRuntime();
+    runtimeQueue.push(runtime);
+
+    expect(
+      await new OpencodeProvider().listModels({ signal: new AbortController().signal })
+    ).toEqual({ source: 'catalog', status: 'not_connected', models: [] });
+    expect(runtime.server.close).toHaveBeenCalledTimes(1);
+  });
+
+  test('a malformed OpenCode connection list fails and releases the runtime', async () => {
+    const runtime = makeRuntime({ providerList: mock(async () => ({ data: { all: [] } })) });
+    runtimeQueue.push(runtime);
+
+    await expect(
+      new OpencodeProvider().listModels({ signal: new AbortController().signal })
+    ).rejects.toThrow('missing data.connected');
+    expect(runtime.server.close).toHaveBeenCalledTimes(1);
+  });
+
+  test('canceling OpenCode model discovery aborts the request and releases the runtime', async () => {
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const providerList = mock(({ signal }: { signal: AbortSignal }) => {
+      started.resolve();
+      return new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    });
+    const runtime = makeRuntime({ providerList });
+    runtimeQueue.push(runtime);
+    const pending = new OpencodeProvider().listModels({ signal: controller.signal });
+
+    await started.promise;
+    const reason = new Error('model catalog request canceled');
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(runtime.server.close).toHaveBeenCalledTimes(1);
   });
 
   test.each([

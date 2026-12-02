@@ -9,7 +9,7 @@
  * @archon/paths process-wide.
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
-import type { SessionConfig, SessionEvent } from '@github/copilot-sdk';
+import type { ModelInfo, SessionConfig, SessionEvent } from '@github/copilot-sdk';
 
 import { createMockLogger } from '../../test/mocks/logger';
 
@@ -103,9 +103,18 @@ const resumeSessionSpy = mock((_id: string, _opts: unknown): Promise<FakeSession
 });
 
 let lastClientOpts: Record<string, unknown> | undefined;
+const modelListSpy = mock(async (): Promise<ModelInfo[]> => []);
+const authSpy = mock(async () => ({ isAuthenticated: true }));
+const stopSpy = mock(async (): Promise<Error[]> => []);
+const forceStopSpy = mock(async () => {});
 class FakeCopilotClient {
   createSession = createSessionSpy;
   resumeSession = resumeSessionSpy;
+  listModels = modelListSpy;
+  getAuthStatus = authSpy;
+  stop = stopSpy;
+  forceStop = forceStopSpy;
+  async start(): Promise<void> {}
   constructor(opts: Record<string, unknown>) {
     lastClientOpts = opts;
   }
@@ -122,6 +131,74 @@ mock.module('@github/copilot-sdk', () => ({
 // Provider imports AFTER mocks are installed.
 import { runProviderConformance } from '@archon/provider-contract/conformance';
 import { CopilotProvider, resetCopilotSingleton } from './provider';
+
+describe('CopilotProvider.listModels', () => {
+  beforeEach(() => {
+    createSessionSpy.mockClear();
+    modelListSpy.mockReset();
+    modelListSpy.mockResolvedValue([]);
+    authSpy.mockReset();
+    authSpy.mockResolvedValue({ isAuthenticated: true });
+    stopSpy.mockClear();
+    forceStopSpy.mockClear();
+  });
+
+  test('uses the requested connection and lists eligible models without a session', async () => {
+    const available: ModelInfo = {
+      id: 'a-model',
+      name: 'A model',
+      capabilities: {
+        supports: { vision: false, reasoningEffort: true },
+        limits: { max_context_window_tokens: 1000 },
+      },
+      supportedReasoningEfforts: ['low', 'high'],
+    };
+    modelListSpy.mockResolvedValue([
+      available,
+      { ...available, id: 'blocked', policy: { state: 'disabled', terms: '' } },
+    ]);
+    const models = await new CopilotProvider().listModels({
+      signal: new AbortController().signal,
+      cwd: '/test-settings',
+      env: { COPILOT_GITHUB_TOKEN: 'personal-credential' },
+    });
+    expect(lastClientOpts).toMatchObject({
+      workingDirectory: '/test-settings',
+      gitHubToken: 'personal-credential',
+      useLoggedInUser: false,
+    });
+    expect(models).toEqual({
+      source: 'runtime',
+      models: [{ id: 'a-model', label: 'A model', effortLevels: ['low', 'high'] }],
+    });
+    expect(createSessionSpy).not.toHaveBeenCalled();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('reports missing authentication separately from an empty model catalog', async () => {
+    authSpy.mockResolvedValue({ isAuthenticated: false });
+    expect(
+      await new CopilotProvider().listModels({ signal: new AbortController().signal })
+    ).toEqual({ status: 'not_connected', models: [] });
+    expect(modelListSpy).not.toHaveBeenCalled();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('cancels a pending catalog call and stops its client', async () => {
+    const controller = new AbortController();
+    const querying = Promise.withResolvers<void>();
+    modelListSpy.mockImplementationOnce(() => {
+      querying.resolve();
+      return new Promise(() => {});
+    });
+    const result = new CopilotProvider().listModels({ signal: controller.signal });
+    await querying.promise;
+    controller.abort(new Error('catalog cancelled'));
+    await expect(result).rejects.toThrow('catalog cancelled');
+    expect(forceStopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
+});
 
 function evt<T extends SessionEvent['type']>(type: T, data: unknown): SessionEvent {
   return {

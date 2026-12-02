@@ -198,6 +198,115 @@ beforeEach(() => {
 });
 
 describe('CodexProvider', () => {
+  test('lists visible app-server models across pages using the supplied subscription', async () => {
+    const { provider, server } = providerWith({
+      modelPages: [
+        {
+          nextCursor: '1',
+          data: [
+            {
+              model: 'gpt-6.2-sol',
+              displayName: 'GPT-6.2 Sol',
+              hidden: false,
+              supportedReasoningEfforts: [
+                { reasoningEffort: 'high' },
+                { reasoningEffort: 'future' },
+              ],
+            },
+            { model: 'hidden', displayName: 'Hidden', hidden: true, supportedReasoningEfforts: [] },
+          ],
+        },
+        {
+          nextCursor: null,
+          data: [
+            { model: 'other', displayName: 'Other', hidden: false, supportedReasoningEfforts: [] },
+          ],
+        },
+      ],
+    });
+    const env = {
+      ARCHON_CODEX_CHATGPT_ACCESS_TOKEN: 'test-subscription',
+      ARCHON_CODEX_CHATGPT_ACCOUNT_ID: 'test-account',
+      CODEX_API_KEY: 'shared-test-key',
+    };
+    expect(
+      await provider.listModels({
+        signal: new AbortController().signal,
+        cwd: '/workspace',
+        env,
+        userCredentialEnvKeys: ['ARCHON_CODEX_CHATGPT_ACCESS_TOKEN'],
+      })
+    ).toEqual({
+      source: 'runtime',
+      models: [
+        { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', effortLevels: ['high'] },
+        { id: 'other', label: 'Other', effortLevels: [] },
+      ],
+    });
+    const [appServer] = server.processes;
+    expect(appServer.methods).toEqual([
+      'initialize',
+      'config/read',
+      'account/login/start',
+      'model/list',
+      'model/list',
+    ]);
+    expect(appServer.requests[2].params).toEqual({
+      type: 'chatgptAuthTokens',
+      accessToken: 'test-subscription',
+      chatgptAccountId: 'test-account',
+    });
+    expect(appServer.args).toContain('cli_auth_credentials_store="ephemeral"');
+    expect(appServer.cwd).toBe('/workspace');
+    expect(appServer.env.CODEX_HOME).toBe(process.env.CODEX_HOME as string);
+    expect(appServer.env.CODEX_API_KEY).toBeUndefined();
+    expect(appServer.stdinEnded).toBeTrue();
+  });
+
+  test('reports no native login before requesting the model catalog', async () => {
+    const { provider, server } = providerWith();
+    expect(
+      await provider.listModels({
+        signal: new AbortController().signal,
+        env: {
+          CODEX_API_KEY: '',
+          ARCHON_CODEX_CHATGPT_ACCESS_TOKEN: '',
+          ARCHON_CODEX_CHATGPT_ACCOUNT_ID: '',
+        },
+      })
+    ).toEqual({ source: 'runtime', status: 'not_connected', models: [] });
+    expect(server.processes[0].methods).toEqual(['initialize', 'account/read']);
+    expect(server.processes[0].stdinEnded).toBeTrue();
+  });
+
+  test('refuses to query a native custom model provider with a delivered personal credential', async () => {
+    const { provider, server } = providerWith({ modelProvider: 'configured-proxy' });
+    await expect(
+      provider.listModels({
+        signal: new AbortController().signal,
+        env: { CODEX_API_KEY: 'test-personal-key' },
+        userCredentialEnvKeys: ['CODEX_API_KEY'],
+      })
+    ).rejects.toThrow('Personal Codex model discovery requires the native OpenAI provider');
+    expect(server.processes[0].methods).toEqual(['initialize', 'config/read']);
+    expect(server.processes[0].stdinEnded).toBeTrue();
+  });
+
+  test('closes the app-server when a model page is cancelled', async () => {
+    const started = Promise.withResolvers<void>();
+    const { provider, server } = providerWith({ deferModelList: () => started.resolve() });
+    const controller = new AbortController();
+    const pending = provider.listModels({
+      signal: controller.signal,
+      env: { CODEX_API_KEY: 'test-personal-key' },
+      userCredentialEnvKeys: ['CODEX_API_KEY'],
+    });
+    await started.promise;
+    controller.abort(new Error('catalog deadline'));
+    await expect(pending).rejects.toThrow('catalog deadline');
+    expect(server.processes[0].stdinEnded).toBeTrue();
+  });
+
   test.each([false, true])(
     'a post-result cleanup failure throws without settling (remote=%s)',
     async remote => {
@@ -249,6 +358,7 @@ describe('CodexProvider', () => {
       structuredOutputCorrection: 'same-session',
       requiresAllPropertiesRequired: true,
       envInjection: true,
+      modelCatalogContext: true,
       costControl: false,
       costReporting: false,
       tokenReporting: true,

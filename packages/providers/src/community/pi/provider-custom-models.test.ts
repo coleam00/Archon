@@ -52,6 +52,7 @@ describe('PiProvider custom models', () => {
       }
       return {
         checkAuth: mockCheckAuth,
+        getError: () => undefined,
         getModels: () => [createMockModel('google', 'gemini-2.5-pro')],
         setRuntimeApiKey: mockSetRuntimeApiKey,
         getAuth: mockGetAuth,

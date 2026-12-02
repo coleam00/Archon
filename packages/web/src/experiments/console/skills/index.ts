@@ -18,7 +18,16 @@ export * from './messages';
 export * from './conversations';
 export * from './envVars';
 export * from './settings';
-export * from './providers';
+export {
+  listProviders,
+  listPiModels,
+  listOpencodeCredentials,
+  OPENCODE_LOAD_TIMEOUT_MS,
+  type ProviderInfo,
+  type PiModelInfo,
+  type OpencodeCredentialProvider,
+  type ProviderModelCatalog,
+} from './providers';
 export * from './github';
 export * from './providerKeys';
 

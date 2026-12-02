@@ -75,6 +75,7 @@ const AXES: readonly { key: keyof ProviderCapabilities; label: string }[] = [
   { key: 'turnCountReporting', label: 'Turn count reporting' },
   { key: 'resolvedModelReporting', label: 'Resolved model reporting' },
   { key: 'effortControl', label: 'Effort control (`effort`)' },
+  { key: 'modelCatalogContext', label: 'Model catalog with scoped credentials' },
   { key: 'fallbackModel', label: 'Fallback model (`fallbackModel`)' },
   { key: 'sandbox', label: 'Sandbox (`sandbox`)' },
   { key: 'settingSources', label: 'Setting sources (`settingSources`)' },

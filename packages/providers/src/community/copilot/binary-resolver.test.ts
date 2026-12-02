@@ -53,9 +53,10 @@ describe('resolveCopilotBinaryPath (binary mode)', () => {
   test('throws when config cliPath is not executable', async () => {
     isExecutableFileSpy = spyOn(resolver, 'isExecutableFile').mockReturnValue(false);
 
-    await expect(resolver.resolveCopilotBinaryPath('/nonexistent/copilot')).rejects.toThrow(
-      'is not an executable file'
-    );
+    await expect(resolver.resolveCopilotBinaryPath('/nonexistent/copilot')).rejects.toMatchObject({
+      diagnosticCode: 'binary_not_executable',
+      message: expect.stringContaining('is not an executable file'),
+    });
   });
 
   test('env var takes precedence over config path', async () => {

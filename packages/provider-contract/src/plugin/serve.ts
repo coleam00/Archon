@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { providerDiagnosticsSchema, providerModelListSchema } from '../information';
+import {
+  ProviderDiagnosticError,
+  providerDiagnosticsSchema,
+  providerModelListSchema,
+} from '../information';
 import { Readable, Writable } from 'node:stream';
 import type { IAgentProvider } from '../agent-provider';
 import { createTurnMessageQueue, type TurnMessageQueue } from '../turn-messages';
@@ -182,13 +186,25 @@ export async function serveProvider(
   });
   rpc.handle('_archon/list_models', async raw => {
     requireInitialized();
-    listModelsRequestSchema.parse(raw);
+    const context = listModelsRequestSchema.parse(raw);
     const provider = options.create(log);
     if (!provider.listModels)
       throw new PluginRemoteError(-32601, 'Provider does not support listModels');
-    return providerModelListSchema.parse(
-      await provider.listModels({ signal: connectionAbort.signal })
-    );
+    try {
+      return providerModelListSchema.parse(
+        await provider.listModels({
+          ...(descriptor.capabilities.modelCatalogContext ? { ...context, env } : {}),
+          signal: connectionAbort.signal,
+        })
+      );
+    } catch (error) {
+      if (error instanceof ProviderDiagnosticError) {
+        throw new PluginRemoteError(-32603, 'Provider model discovery failed', {
+          diagnosticCode: error.diagnosticCode,
+        });
+      }
+      throw error;
+    }
   });
   try {
     await rpc.done;

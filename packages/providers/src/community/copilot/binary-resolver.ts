@@ -26,6 +26,7 @@ import { execFileSync as _execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { BUNDLED_IS_BINARY, getArchonHome, createLogger } from '@archon/paths';
+import { ProviderDiagnosticError } from '@archon/provider-contract';
 
 /**
  * Resolve `copilot` via the OS path lookup (`which` / `where`). Wrapper is
@@ -102,7 +103,8 @@ export async function resolveCopilotBinaryPath(
   const envPath = process.env.COPILOT_BIN_PATH;
   if (envPath) {
     if (!isExecutableFile(envPath)) {
-      throw new Error(
+      throw new ProviderDiagnosticError(
+        'binary_not_executable',
         `COPILOT_BIN_PATH is set to "${envPath}" but it is not an executable file.\n` +
           'Please verify the path points to the Copilot CLI executable (chmod +x if needed).'
       );
@@ -114,7 +116,8 @@ export async function resolveCopilotBinaryPath(
   // 2. Config file override
   if (configCliPath) {
     if (!isExecutableFile(configCliPath)) {
-      throw new Error(
+      throw new ProviderDiagnosticError(
+        'binary_not_executable',
         `assistants.copilot.copilotCliPath is set to "${configCliPath}" but it is not an executable file.\n` +
           'Please verify the path in .archon/config.yaml points to the Copilot CLI executable (chmod +x if needed).'
       );
@@ -155,7 +158,8 @@ export async function resolveCopilotBinaryPath(
 
   // 6. Not found — throw with install instructions
   const vendorPath = `~/.archon/${COPILOT_VENDOR_DIR}/`;
-  throw new Error(
+  throw new ProviderDiagnosticError(
+    'binary_not_found',
     'Copilot CLI binary not found. The Copilot provider requires the\n' +
       '@github/copilot CLI, which cannot be resolved automatically in\n' +
       'compiled Archon builds.\n\n' +
