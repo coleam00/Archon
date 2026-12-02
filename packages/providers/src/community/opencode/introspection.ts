@@ -19,6 +19,8 @@
  * install, not the calling user.
  */
 import { createLogger } from '@archon/paths';
+import type { ProviderModelList } from '@archon/provider-contract';
+import type { OpencodeClient, ProviderListResponse } from '@opencode-ai/sdk';
 import { acquireEmbeddedRuntime, releaseEmbeddedRuntime, type EmbeddedRuntime } from './runtime';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -50,19 +52,60 @@ export interface OpencodeCredentialIntrospection {
   providers: OpencodeCredentialProvider[];
 }
 
-/** Minimal structural view of the SDK client's provider namespace. */
-interface ProviderIntrospectionClient {
-  provider?: {
-    list(options?: Record<string, unknown>): Promise<{
-      data?: {
-        all?: { id: string; name: string; env: string[]; models: Record<string, unknown> }[];
-        connected?: string[];
-      };
-    }>;
-    auth(options?: Record<string, unknown>): Promise<{
-      data?: Record<string, { type: 'oauth' | 'api'; label: string }[]>;
-    }>;
-  };
+function getProviderClient(runtime: EmbeddedRuntime): OpencodeClient['provider'] {
+  const client = runtime.client as EmbeddedRuntime['client'] &
+    Partial<Pick<OpencodeClient, 'provider'>>;
+  if (!client.provider?.list) {
+    throw new Error('Embedded OpenCode server does not expose provider introspection');
+  }
+  return client.provider;
+}
+
+async function fetchProviderCatalog(
+  provider: OpencodeClient['provider'],
+  signal?: AbortSignal
+): Promise<ProviderListResponse> {
+  const { data, response } = await provider.list({ signal });
+  signal?.throwIfAborted();
+  if (response?.ok === false) {
+    throw new Error(`OpenCode provider list returned HTTP ${response.status}`);
+  }
+  if (!Array.isArray(data?.all)) {
+    throw new Error(
+      'Embedded OpenCode server returned a malformed provider list (missing data.all)'
+    );
+  }
+  return data;
+}
+
+export async function listOpencodeModels(signal: AbortSignal): Promise<ProviderModelList> {
+  signal.throwIfAborted();
+  const runtime = await acquireEmbeddedRuntime(signal);
+  try {
+    const catalog = await fetchProviderCatalog(getProviderClient(runtime), signal);
+    if (!Array.isArray(catalog.connected)) {
+      throw new Error(
+        'Embedded OpenCode server returned a malformed provider list (missing data.connected)'
+      );
+    }
+    if (catalog.connected.length === 0) {
+      return { source: 'catalog', status: 'not_connected', models: [] };
+    }
+    const connected = new Set(catalog.connected);
+    return {
+      source: 'catalog',
+      models: catalog.all
+        .filter(backend => connected.has(backend.id))
+        .flatMap(backend =>
+          Object.entries(backend.models).map(([id, model]) => ({
+            id: `${backend.id}/${id}`,
+            label: model.name,
+          }))
+        ),
+    };
+  } finally {
+    releaseEmbeddedRuntime(runtime);
+  }
 }
 
 /**
@@ -75,29 +118,17 @@ export async function introspectOpencodeCredentials(
 ): Promise<OpencodeCredentialIntrospection> {
   const runtime: EmbeddedRuntime = await acquireEmbeddedRuntime(signal);
   try {
-    const client = runtime.client as unknown as ProviderIntrospectionClient;
-    if (!client.provider?.list || !client.provider.auth) {
-      throw new Error(
-        'Embedded OpenCode server does not expose provider introspection (SDK too old?)'
-      );
+    const provider = getProviderClient(runtime);
+    if (!provider.auth) {
+      throw new Error('Embedded OpenCode server does not expose provider authentication methods');
     }
-    const [listResult, authResult] = await Promise.all([
-      client.provider.list(),
-      client.provider.auth(),
+    const [catalog, authResult] = await Promise.all([
+      fetchProviderCatalog(provider, signal),
+      provider.auth({ signal }),
     ]);
-    // A structurally partial response (missing `data.all`) must surface as a
-    // failure (→ 503 at the route), never as an empty-but-200 catalog. The
-    // per-provider `authMethods[p.id] ?? []` fallback below is fine — a
-    // provider without listed auth methods is a real upstream state.
-    const all = listResult.data?.all;
-    if (!Array.isArray(all)) {
-      throw new Error(
-        'Embedded OpenCode server returned a malformed provider list (missing data.all)'
-      );
-    }
-    const connected = new Set(listResult.data?.connected ?? []);
+    const connected = new Set(catalog.connected);
     const authMethods = authResult.data ?? {};
-    const providers = all
+    const providers = catalog.all
       .map(p => ({
         id: p.id,
         name: p.name,

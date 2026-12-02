@@ -7,6 +7,7 @@ import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import {
   buildProviderSubprocessEnv,
   MAINTAINED_PROVIDER_IDS,
+  ProviderDiagnosticError,
   type ProviderChunk,
 } from '@archon/provider-contract';
 import { runProviderConformance } from '@archon/provider-contract/conformance';
@@ -18,7 +19,12 @@ import {
 } from '@archon/provider-contract/plugin';
 import { ProcessAgentProvider, ProviderPluginExitedError } from './process-provider';
 import { processProviderRegistration } from './process-registration';
-import { descriptor, chunks, invalidMessages } from './fixtures/process-provider-data';
+import {
+  descriptor,
+  contextualModelCatalogDescriptor,
+  chunks,
+  invalidMessages,
+} from './fixtures/process-provider-data';
 
 const processLog = paths.createLogger('core.provider-process');
 const providerLog = paths.createLogger(`provider.${descriptor.id}`);
@@ -453,6 +459,53 @@ test('information hooks round-trip through fresh processes and close them', asyn
   } finally {
     await removeTempTree(directory);
   }
+});
+
+test('model discovery delivers scoped credentials only to opted-in plugin processes', async () => {
+  const request = {
+    signal: new AbortController().signal,
+    cwd: '/model-catalog-workspace',
+    assistantConfig: { model: 'fixture/model', unset: undefined },
+    env: { ARCHON_TEST_CATALOG_CREDENTIAL: 'fixture-catalog-credential' },
+    protectedEnvKeys: ['ARCHON_TEST_CATALOG_CREDENTIAL'],
+    userCredentialEnvKeys: ['ARCHON_TEST_CATALOG_CREDENTIAL'],
+  };
+  const optedIn = processProviderRegistration(contextualModelCatalogDescriptor, [
+    process.execPath,
+    fixture,
+    'catalog-context',
+  ]).factory();
+  expect(await optedIn.listModels?.(request)).toEqual({
+    source: 'runtime',
+    models: [{ id: 'fixture/model', effortLevels: ['low', 'high'] }],
+  });
+  expect(await provider('catalog-legacy').listModels?.(request)).toEqual({
+    models: [{ id: 'fixture/model', label: 'Fixture model' }, { id: 'fixture/other' }],
+  });
+});
+
+test('a process without model discovery preserves the typed method-not-found response', async () => {
+  await expect(
+    provider('no-models').listModels?.({ signal: new AbortController().signal })
+  ).rejects.toMatchObject({ name: 'PluginRemoteError', code: -32601 });
+});
+
+test('model discovery preserves a known diagnostic code without plugin prose', async () => {
+  const request = { signal: new AbortController().signal };
+  const error = await provider('catalog-diagnostic')
+    .listModels?.(request)
+    .catch((failure: unknown) => failure);
+  expect(error).toBeInstanceOf(ProviderDiagnosticError);
+  expect(error).toMatchObject({
+    diagnosticCode: 'invalid_model_config',
+    message: 'Provider model discovery failed',
+  });
+  await expect(provider('catalog-invalid-diagnostic').listModels?.(request)).rejects.toMatchObject({
+    name: 'PluginRemoteError',
+    code: -32603,
+    message: expect.stringContaining('request failed (RPC -32603)'),
+    data: undefined,
+  });
 });
 
 test('diagnostic hook errors withhold plugin prose and stderr', async () => {

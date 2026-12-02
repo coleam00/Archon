@@ -117,6 +117,8 @@ export const providerCapabilitiesSchema = z.object({
   /** Whether the provider translates a reported model identity, not the requested alias. */
   resolvedModelReporting: z.boolean().optional(),
   effortControl: z.boolean(),
+  /** Accepts host-resolved configuration and credentials for `listModels`. */
+  modelCatalogContext: z.boolean().optional(),
   fallbackModel: z.boolean(),
   sandbox: z.boolean(),
   /**

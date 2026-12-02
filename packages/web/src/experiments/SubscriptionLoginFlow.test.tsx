@@ -81,20 +81,23 @@ test('connected login invalidates and completes once, then stops polling', async
     '/api/auth/providers/claude/oauth/start',
     '/api/auth/providers/claude/oauth/poll',
   ]);
-  expect(invalidate.mock.calls).toEqual([[K.providerConnections]]);
+  expect(invalidate.mock.calls).toEqual([
+    [K.providerConnections],
+    [K.providerModelCatalogs('user'), { discardData: true }],
+  ]);
   expect(onDone).toHaveBeenCalledTimes(1);
 
   await advancePollInterval();
   await advancePollInterval();
   expect(request).toHaveBeenCalledTimes(2);
-  expect(invalidate).toHaveBeenCalledTimes(1);
+  expect(invalidate).toHaveBeenCalledTimes(2);
   expect(onDone).toHaveBeenCalledTimes(1);
   expect(timers).toHaveLength(0);
 });
 
 // Unmount runs every cleanup, so the provider-change case (only the polling effect's
 // cleanup) is the stricter check of the same staleness guard.
-test('ignores an in-flight connected poll after provider change', async () => {
+test('refreshes saved credentials without completing a superseded login UI', async () => {
   const poll = Promise.withResolvers<Response>();
   const request = mock((input: RequestInfo | URL) =>
     String(input).endsWith('/start')
@@ -121,7 +124,10 @@ test('ignores an in-flight connected poll after provider change', async () => {
   await advancePollInterval();
   await advancePollInterval();
 
-  expect(invalidate).not.toHaveBeenCalled();
+  expect(invalidate.mock.calls).toEqual([
+    [K.providerConnections],
+    [K.providerModelCatalogs('user'), { discardData: true }],
+  ]);
   expect(onDone).not.toHaveBeenCalled();
   expect(request).toHaveBeenCalledTimes(2);
   expect(timers).toHaveLength(0);

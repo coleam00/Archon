@@ -96,6 +96,11 @@ function ensureLoad(key: string): void {
   void reload(key, loader);
 }
 
+/** Start a read after a user action, before a subscriber opens the result. */
+export function prefetch(key: string, loader: () => Promise<unknown>): void {
+  if (!cache.has(key) && !inflight.has(key)) void reload(key, loader);
+}
+
 export function get(key: string): unknown {
   return cache.get(key);
 }
@@ -138,28 +143,30 @@ function revalidate(key: string): void {
   void reload(key, loader);
 }
 
-export function invalidate(keyPrefix: string): void {
+export function invalidate(keyPrefix: string, options: { discardData?: boolean } = {}): void {
   // Match by exact key OR by `${prefix}:` so callers can pass either a
   // concrete key (`run:abc`) or a prefix that fans out (`runs`).
   const matches = (key: string): boolean => key === keyPrefix || key.startsWith(`${keyPrefix}:`);
 
-  // Subscribed keys may still be loading their first value, or hold only an error.
+  // Include abandoned loads so their late results cannot resurrect a purged key.
   const toRefresh = new Set<string>();
-  for (const key of [...cache.keys()]) {
-    if (matches(key)) toRefresh.add(key);
-  }
-  for (const key of [...errors.keys()]) {
-    if (matches(key)) toRefresh.add(key);
-  }
-  for (const key of loaders.keys()) {
-    if (matches(key)) toRefresh.add(key);
-  }
-  // A cold load abandoned by its last subscriber leaves only its token behind.
-  for (const key of latestLoad.keys()) {
-    if (matches(key)) toRefresh.add(key);
+  for (const keys of [cache.keys(), errors.keys(), loaders.keys(), latestLoad.keys()]) {
+    for (const key of keys) {
+      if (matches(key)) toRefresh.add(key);
+    }
   }
   for (const key of toRefresh) {
+    if (options.discardData) {
+      // Credential changes invalidate the old result, including any request
+      // still running with the previous credential.
+      cache.delete(key);
+      errors.delete(key);
+      latestLoad.delete(key);
+      inflight.delete(key);
+      pendingRevalidation.delete(key);
+    }
     revalidate(key);
+    if (options.discardData) notify(key);
   }
 }
 
@@ -260,7 +267,7 @@ export interface EntityView<T> {
  * version counter (see below) so error transitions re-render too.
  */
 export function useEntity<T>(
-  key: string,
+  key: string | undefined,
   loader: () => Promise<T>,
   options: SubscribeOptions = {}
 ): EntityView<T> {
@@ -269,8 +276,10 @@ export function useEntity<T>(
   const { revalidateOnSubscribe } = options;
 
   const subscribe = useCallback(
-    (onStoreChange: () => void): (() => void) =>
-      subscribeKey(key, onStoreChange, () => loaderRef.current(), { revalidateOnSubscribe }),
+    (onStoreChange: () => void): (() => void) => {
+      if (key === undefined) return () => undefined;
+      return subscribeKey(key, onStoreChange, () => loaderRef.current(), { revalidateOnSubscribe });
+    },
     [key, revalidateOnSubscribe]
   );
 
@@ -284,16 +293,16 @@ export function useEntity<T>(
   // `loading`, as the panels do.
   useSyncExternalStore(
     subscribe,
-    () => versionOf(key),
-    () => versionOf(key)
+    () => (key === undefined ? 0 : versionOf(key)),
+    () => (key === undefined ? 0 : versionOf(key))
   );
 
   return {
-    data: cache.get(key) as T | undefined,
-    error: errors.get(key),
-    loading: !cache.has(key) && inflight.has(key),
+    data: key === undefined ? undefined : (cache.get(key) as T | undefined),
+    error: key === undefined ? undefined : errors.get(key),
+    loading: key !== undefined && !cache.has(key) && inflight.has(key),
     refetch: (): void => {
-      revalidate(key);
+      if (key !== undefined) revalidate(key);
     },
   };
 }

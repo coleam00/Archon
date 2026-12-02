@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type { ProviderOAuthStart } from '../skills';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
 import { normalizeOAuthCode } from '../lib/oauth-code';
 import { mergeOAuthSignals } from '../lib/oauth-flow';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
@@ -15,7 +13,7 @@ type Phase = 'starting' | 'manual' | 'device' | 'error';
  * modes: `device` (copilot — show user-code + URL, poll) and `manual` (claude —
  * show URL + a paste-code input; the single poll loop submits the pasted code via
  * `pendingCodeRef`, and also catches the local-callback-server resolution with no
- * paste). On `connected` it invalidates the connections cache and calls `onDone`.
+ * paste). On `connected` it calls `onDone`.
  */
 export function SubscriptionLoginFlow({
   provider,
@@ -66,7 +64,6 @@ export function SubscriptionLoginFlow({
           setPhase(p => (p === 'error' ? p : polledMode));
         }
         if (res.status === 'connected') {
-          invalidate(K.providerConnections);
           onDoneRef.current();
           return true;
         }

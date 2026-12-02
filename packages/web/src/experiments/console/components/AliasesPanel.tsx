@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import * as skill from '../skills';
+import { prefetchProviderModels } from '../skills/providers';
 import type {
   AliasRowForm,
-  PiModelInfo,
   ProviderInfo,
   ProviderKeyList,
   SafeConfigAliases,
@@ -18,7 +18,7 @@ import { errorDetail } from '../lib/http';
 import { SettingsSection } from './SettingsSection';
 import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
 import { INPUT_CLASS, SELECT_CLASS, SelectShell } from './SettingsFormPrimitives';
-import { ModelPickerField } from './ModelPickerField';
+import { ModelEffortSelect, ModelPickerField } from './ModelPickerField';
 
 /**
  * Editor for `@custom` model aliases in two scopes: "This install" writes
@@ -44,10 +44,6 @@ export function AliasesPanel(): ReactElement {
     K.providerConnections,
     skill.listProviderKeys
   );
-  // Pi catalog for the model picker's suggestions + cost hints. Best-effort:
-  // the server returns [] when the catalog can't load; an error means no hints.
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
-
   const userScope = userScopeStatus(userPrefsError);
   const [selectedScope, setScope] = useState<SettingsScope>('install');
   // Without per-user prefs the editor is install-only, so it never labels
@@ -147,7 +143,6 @@ export function AliasesPanel(): ReactElement {
       ) : (
         <div className="flex flex-col gap-2.75">
           {rows.map((row, i) => {
-            const effortOptions = effortOptionsForAgent(row.provider, providers);
             return (
               <div
                 // Index key is intentional: rows are positional edit buffers and
@@ -171,8 +166,11 @@ export function AliasesPanel(): ReactElement {
                       // Carry effort across the switch only when the new agent's
                       // vocabulary accepts it (see ModelTiersPanel).
                       const provider = e.target.value;
+                      if (provider === row.provider) return;
+                      prefetchProviderModels(provider, scope);
                       setRow(i, {
                         provider,
+                        model: '',
                         effort: normalizeEffortForAgent(provider, row.effort, providers),
                       });
                     }}
@@ -182,47 +180,36 @@ export function AliasesPanel(): ReactElement {
                     {providers.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.displayName}
-                        {providerOptionHint(keyData?.agents, p.id)}
+                        {scope === 'user' ? providerOptionHint(keyData?.agents, p.id) : ''}
                       </option>
                     ))}
                   </select>
                 </SelectShell>
                 <ModelPickerField
-                  // Re-key per agent so picker-internal state never bleeds
-                  // across a provider switch.
-                  key={row.provider}
+                  key={K.providerModelCatalog(row.provider, scope)}
                   agentId={row.provider}
+                  scope={scope}
                   value={row.model}
                   onChange={v => {
                     setRow(i, { model: v });
                   }}
-                  placeholder="model (e.g. opus, gpt-6.1-terra)"
+                  placeholder="Search or enter a model ID"
                   ariaLabel="Model"
                   className="min-w-35 flex-1"
                   agents={keyData?.agents}
-                  piModels={piModels}
+                  renderEffort={modelLevels => {
+                    const options = effortOptionsForAgent(row.provider, providers, modelLevels);
+                    return options === null ? null : (
+                      <ModelEffortSelect
+                        options={options}
+                        value={row.effort}
+                        onChange={effort => setRow(i, { effort })}
+                        ariaLabel="Effort"
+                        className="w-27.5 shrink-0"
+                      />
+                    );
+                  }}
                 />
-                {effortOptions !== null ? (
-                  <SelectShell className="w-27.5 shrink-0">
-                    <select
-                      value={row.effort}
-                      onChange={e => {
-                        setRow(i, {
-                          effort: effortOptions.find(option => option === e.target.value) ?? '',
-                        });
-                      }}
-                      aria-label="Effort"
-                      className={SELECT_CLASS}
-                    >
-                      <option value="">effort</option>
-                      {effortOptions.map(o => (
-                        <option key={o} value={o}>
-                          {o}
-                        </option>
-                      ))}
-                    </select>
-                  </SelectShell>
-                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -249,7 +236,9 @@ export function AliasesPanel(): ReactElement {
         </button>
         <div className="flex items-center gap-3">
           {saveError !== null ? (
-            <span className="font-mono text-console-11 text-error">{saveError}</span>
+            <span role="alert" className="font-mono text-console-11 text-error">
+              {saveError}
+            </span>
           ) : null}
           <button
             type="button"

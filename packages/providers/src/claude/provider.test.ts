@@ -3,9 +3,11 @@ import * as sessionSpendReader from './session-spend-reader';
 import { overStreams } from '../test/plugin';
 import { createProvider, descriptor } from './index';
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import * as childProcess from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { Options, query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import { createMockLogger } from '../test/mocks/logger';
@@ -245,6 +247,118 @@ describe('shouldPassNoEnvFile', () => {
 });
 
 describe('ClaudeProvider', () => {
+  test('lists models through an ephemeral control session with the delivered credential', async () => {
+    const close = mock(() => {});
+    const supportedModels = mock(async () => [
+      {
+        value: 'sonnet',
+        displayName: 'Sonnet',
+        description: 'Test model',
+        supportedEffortLevels: ['medium', 'high'],
+      },
+    ]);
+    mockQuery.mockImplementationOnce(() =>
+      Object.assign((async function* () {})(), {
+        close,
+        supportedModels,
+        accountInfo: async () => ({ apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' }),
+      })
+    );
+
+    const result = await client.listModels({
+      cwd: '/catalog-context',
+      signal: new AbortController().signal,
+      env: { ANTHROPIC_API_KEY: 'test-claude-key', CLAUDE_CODE_OAUTH_TOKEN: 'shared-test-token' },
+      userCredentialEnvKeys: ['ANTHROPIC_API_KEY'],
+    });
+    expect(result).toEqual({
+      source: 'runtime',
+      models: [{ id: 'sonnet', label: 'Sonnet', effortLevels: ['medium', 'high'] }],
+    });
+    const { options, prompt } = mockQuery.mock.calls[0][0];
+    expect(options).toMatchObject({
+      cwd: '/catalog-context',
+      env: { ANTHROPIC_API_KEY: 'test-claude-key', CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1' },
+      persistSession: false,
+      settings: { disableAllHooks: true, apiKeyHelper: '' },
+      plugins: [],
+      tools: [],
+      strictMcpConfig: true,
+    });
+    expect(options?.env?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    if (typeof prompt === 'string') throw new Error('Catalog sent a model prompt.');
+    expect(await Array.fromAsync(prompt)).toEqual([]);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    { helper: 'exit 1', usable: false },
+    { helper: 'echo test-helper-key', usable: true },
+  ])(
+    'discovers models according to the native helper result ($helper)',
+    async ({ helper, usable }) => {
+      const child = new childProcess.ChildProcess();
+      Object.defineProperty(child, 'stderr', { value: new PassThrough() });
+      const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
+      const close = mock(() => {});
+      const supportedModels = mock(async () => [
+        { value: 'sonnet', displayName: 'Sonnet', description: 'Test model' },
+      ]);
+      const readSettings = mock(async () => ({
+        response: { effective: { apiKeyHelper: helper } },
+      }));
+      mockQuery.mockImplementationOnce(({ options }) => {
+        options?.spawnClaudeCodeProcess?.({
+          command: 'claude',
+          args: [],
+          env: {},
+          signal: new AbortController().signal,
+        });
+        return Object.assign((async function* () {})(), {
+          accountInfo: async () => ({ apiProvider: 'firstParty', apiKeySource: 'apiKeyHelper' }),
+          close,
+          request: readSettings,
+          supportedModels,
+        });
+      });
+      try {
+        const result = await client.listModels({ signal: new AbortController().signal });
+        expect(result).toEqual(
+          usable
+            ? { source: 'runtime', models: [{ id: 'sonnet', label: 'Sonnet' }] }
+            : { status: 'not_connected', source: 'runtime', models: [] }
+        );
+        expect(readSettings).toHaveBeenCalledWith({ subtype: 'get_settings' });
+        expect(supportedModels).toHaveBeenCalledTimes(usable ? 1 : 0);
+        expect(close).toHaveBeenCalledTimes(1);
+      } finally {
+        spawn.mockRestore();
+      }
+    }
+  );
+
+  test('closes a pending model catalog control session on cancellation', async () => {
+    const started = Promise.withResolvers<void>();
+    const close = mock(() => {});
+    mockQuery.mockImplementationOnce(() =>
+      Object.assign((async function* () {})(), {
+        close,
+        supportedModels: () => {
+          started.resolve();
+          return new Promise(() => {});
+        },
+        accountInfo: async () => ({ apiProvider: 'firstParty', subscriptionType: 'pro' }),
+      })
+    );
+    const controller = new AbortController();
+    const pending = client.listModels({ signal: controller.signal });
+    await started.promise;
+    controller.abort(new Error('catalog deadline'));
+    await expect(pending).rejects.toThrow('catalog deadline');
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mockQuery.mock.calls[0][0].options?.abortController?.signal.aborted).toBeTrue();
+  });
+
   test('refuses to construct when running as root (UID 0)', () => {
     const spy = spyOn(claudeModule, 'getProcessUid').mockReturnValue(0);
     // IS_SANDBOX=1 bypasses the root check; clear it so the guard can trigger

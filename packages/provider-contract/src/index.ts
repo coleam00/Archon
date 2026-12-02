@@ -151,11 +151,13 @@ export {
   type SkillRootScope,
 } from './skills';
 
-export { buildProviderSubprocessEnv } from './agent-provider';
+export { buildProviderSubprocessEnv, type ProviderModelListRequest } from './agent-provider';
 
 export { mcpServerMap, type McpServerMap } from './mcp-config';
 
 export {
+  ProviderDiagnosticError,
+  providerDiagnosticDataSchema,
   providerDiagnosticsSchema,
   providerModelListSchema,
   type ProviderDiagnostics,

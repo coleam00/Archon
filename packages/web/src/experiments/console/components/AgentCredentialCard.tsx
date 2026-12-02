@@ -6,8 +6,6 @@ import type {
   OpencodeCredentialProvider,
   ProviderKeyConnection,
 } from '../skills';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
 import {
   agentReadiness,
   connectionLabel,
@@ -84,10 +82,6 @@ export function AgentCredentialCard({
     setMessage(null);
     try {
       await skill.deleteProviderKey(vendor);
-      // Invalidation only touches the cache Map (no React state), so it is
-      // unmount-safe — never gate it behind the cancelled guard, or a
-      // mid-flight unmount leaves stale connection state in the cache (I1).
-      invalidate(K.providerConnections);
     } catch (e: unknown) {
       if (cancelledRef.current) return;
       setMessage(e instanceof Error ? e.message : 'Disconnect failed.');
@@ -357,10 +351,6 @@ function KeyConnectForm({
     setError(null);
     try {
       await skill.setProviderKey(cred.vendor, apiKey.trim(), label.trim() || undefined);
-      // Invalidation only touches the cache Map (no React state), so it is
-      // unmount-safe — run it BEFORE the cancelled guard, or a mid-save
-      // unmount leaves a stored key rendered as "not connected" (I1).
-      invalidate(K.providerConnections);
       if (cancelledRef.current) return;
       onDone();
     } catch (e: unknown) {

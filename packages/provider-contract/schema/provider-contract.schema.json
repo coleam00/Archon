@@ -313,6 +313,9 @@
         "effortControl": {
           "type": "boolean"
         },
+        "modelCatalogContext": {
+          "type": "boolean"
+        },
         "fallbackModel": {
           "type": "boolean"
         },
@@ -2084,11 +2087,50 @@
     },
     "ProviderListModelsRequest": {
       "type": "object",
-      "properties": {}
+      "properties": {
+        "cwd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assistantConfig": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/schema9"
+          }
+        },
+        "protectedEnvKeys": {
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "userCredentialEnvKeys": {
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "ProviderListModelsResponse": {
       "type": "object",
       "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "runtime",
+            "catalog"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "const": "not_connected"
+        },
         "models": {
           "type": "array",
           "items": {
@@ -2099,6 +2141,22 @@
               },
               "label": {
                 "type": "string"
+              },
+              "effortLevels": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max",
+                    "ultra",
+                    "persistent"
+                  ]
+                }
               },
               "details": {
                 "type": "object",
