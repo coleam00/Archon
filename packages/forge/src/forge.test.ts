@@ -161,19 +161,20 @@ describe('authored forge bindings', () => {
       matchForgeEvent(listed, { ...labelled, actor: { ...labelled.actor, login: 'stranger' } })
     ).toBe(false);
     expect(matchForgeEvent(listed, { ...labelled, actor: null })).toBe(false);
-    // Several labeller predicates all apply: a pack's own list and the install's.
+    // Several labeller predicates all apply, a pack's own list and the install's: only a
+    // login both admit, whatever its case, matches; one only either list admits does not.
     const both = forgeEventSelectorSchema.parse({
       kind: 'label.changed',
       actions: ['added'],
       predicates: [
-        { field: 'label.actor.login', in: ['wirasm'] },
-        { field: 'label.actor.login', in: ['Wirasm', 'octo'] },
+        { field: 'label.actor.login', in: ['wirasm', 'pack-only'] },
+        { field: 'label.actor.login', in: ['Wirasm', 'install-only'] },
       ],
     });
-    expect(matchForgeEvent(both, labelled)).toBe(true);
-    expect(
-      matchForgeEvent(both, { ...labelled, actor: { ...labelled.actor, login: 'octo' } })
-    ).toBe(false);
+    const by = (login: string) => ({ ...labelled, actor: { ...labelled.actor, login } });
+    expect(matchForgeEvent(both, by('WIRASM'))).toBe(true);
+    expect(matchForgeEvent(both, by('pack-only'))).toBe(false);
+    expect(matchForgeEvent(both, by('install-only'))).toBe(false);
     // Without the predicate a selector admits every labeller, as before.
     expect(
       matchForgeEvent(
