@@ -81,6 +81,7 @@ describe('Run continuation UI and lineage', () => {
       </MemoryRouter>
     );
     expect(html).toContain('Continue with note');
-    expect(html).toContain('brand-bar');
+    const continueButton = html.match(/<button[^>]*>Continue with note<\/button>/)?.[0] ?? '';
+    expect(continueButton).toContain('brand-bar');
   });
 });

@@ -82,4 +82,25 @@ describe('RunReturnDetails', () => {
     expect(html).toContain('pr-merged');
     expect(html).not.toContain('Answered later');
   });
+
+  test.each([undefined, null])(
+    'preserves terminal questions and waits without an item: %s',
+    item => {
+      const html = renderToStaticMarkup(
+        <RunReturnDetails
+          terminalRecord={terminalRecord({
+            availability: 'available',
+            node_id: 'plan',
+            value: {
+              open_questions: ['Terminal question'],
+              open_waits: [{ event: 'pr-merged' }],
+            },
+          })}
+          currentItem={item}
+        />
+      );
+      expect(html).toContain('Terminal question');
+      expect(html).toContain('pr-merged');
+    }
+  );
 });

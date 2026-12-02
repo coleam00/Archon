@@ -140,6 +140,26 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
   });
 
+  test('run-route adoption defers a worktree conversation to dispatch', async () => {
+    mockStartWorkflow.mockClear();
+    mockResolveWorkflowAdoption.mockClear();
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockResolveWorkflowSourceRoot.mockResolvedValueOnce('/repos/test-repo');
+
+    expect(
+      await workflowStartRefusal({
+        conversationId: 'conv-1',
+        conversation: makeDispatchConversation(),
+        workflowName: 'test-workflow',
+        inputs: undefined,
+        adoptRunId: 'run-to-adopt',
+        actor: operator,
+      })
+    ).toBeUndefined();
+    expect(mockStartWorkflow).not.toHaveBeenCalled();
+    expect(mockResolveWorkflowAdoption).not.toHaveBeenCalled();
+  });
+
   test('tells the caller when supplied inputs could not be applied to an auto-resumed run', async () => {
     // The resume replays its own row's inputs; values supplied on this call cannot
     // reach it. Accepting them and silently running something else is the failure this

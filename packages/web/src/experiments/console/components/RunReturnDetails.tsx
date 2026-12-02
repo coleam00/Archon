@@ -56,7 +56,7 @@ export function RunReturnDetails({
 }): ReactElement | null {
   const historical = extractStructuredReturnEntries(terminalRecord);
   const entries =
-    currentItem === undefined
+    currentItem === null || currentItem === undefined
       ? historical
       : [
           ...historical.filter(([key]) => key !== 'open_questions' && key !== 'open_waits'),

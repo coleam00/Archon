@@ -70,6 +70,14 @@ async function resolveAdoptionStartRefusal(
 ): Promise<string | undefined> {
   const { conversation } = start;
   if (conversation === null) return resolveAdoptionRefusal(adoptedRunId, codebase, undefined);
+  if (codebase) {
+    // A worktree conversation resolves the canonical repository's workflow in dispatch.
+    // Resolving it here would apply this checkout's worktree.enabled to a different source.
+    const sourceRoot = await resolveWorkflowSourceRoot(
+      conversation.cwd ?? codebase.default_cwd
+    ).catch(() => 'unknown');
+    if (sourceRoot !== undefined) return undefined;
+  }
   const command = await startWorkflow(conversation, start.workflowName, '', false, {});
   const request = command.workflow;
   if (request?.kind !== 'start') return command.message;
