@@ -130,6 +130,11 @@ mock.module('node:child_process', () => ({...childProcess, spawn: (...args) => {
 const fail=() => {appendFileSync(${JSON.stringify(trap)},'open\\n');throw new Error('SQL open trap');};
 const connection=await import(${src('packages/core/src/db/connection.ts')});
 mock.module(${src('packages/core/src/db/connection.ts')},()=>({...connection,getDatabase:fail,getDialect:fail,pool:{query:fail,connect:fail}}));
+// A command that reads no definition must not discover workflows; DISCOVERY_TRAP proves it.
+if (process.env.DISCOVERY_TRAP) {
+  const discovery=await import(${src('packages/workflows/src/workflow-discovery.ts')});
+  mock.module(${src('packages/workflows/src/workflow-discovery.ts')},()=>({...discovery,discoverWorkflowsWithConfig:()=>{appendFileSync(${JSON.stringify(trap)},'discovery\\n');throw new Error('discovery trap');}}));
+}
 ${
   nativeStatus
     ? `const {ClaudeProvider}=await import(${src('packages/providers/src/claude/provider.ts')});
@@ -1084,16 +1089,27 @@ nodes:
     if (!run) throw new Error('Missing paused run');
     const attention = runAttention(run);
     if (attention?.kind !== 'attention') throw new Error('Run not awaiting answer');
-    const result = await cli(f, [
-      'workflow',
-      action,
-      run.id,
-      ...(action === 'answer' ? ['--choose', 'approve'] : action === 'respond' ? ['retry'] : []),
-      '--occurrence',
-      attention.occurrence,
-      '--json',
-    ]);
+    // Reading and answering a run reads no definition, so none of these discovers one.
+    const noDiscovery = { ...f.env, DISCOVERY_TRAP: '1' };
+    for (const read of [['runs'], ['get', run.id]]) {
+      const listed = await cli(f, ['workflow', ...read, '--json'], noDiscovery);
+      expect(listed, listed.output + listed.error).toMatchObject({ code: 0 });
+    }
+    const result = await cli(
+      f,
+      [
+        'workflow',
+        action,
+        run.id,
+        ...(action === 'answer' ? ['--choose', 'approve'] : action === 'respond' ? ['retry'] : []),
+        '--occurrence',
+        attention.occurrence,
+        '--json',
+      ],
+      noDiscovery
+    );
     expect(result, result.output + result.error).toMatchObject({ code: 0 });
+    expect(existsSync(f.trap)).toBe(false);
     expect(JSON.parse(result.output)).toEqual({
       ok: true,
       runId: run.id,

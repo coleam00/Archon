@@ -440,12 +440,14 @@ function requiresGitRepo({ command, subcommand, values }: CliRouteContext): bool
   // `workflow attention` resolves its own scope: `--all`, `--project`, or the working
   // directory's project, which need not be registered or a git repository. `workflow
   // notice` acts on the run its environment names, wherever the node runs, and so does
-  // an `--item-of` read or write, which `archon:script` makes from any directory.
+  // an `--item-of` read or write or a `result --project-of` read, which `archon:script`
+  // makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   if (command !== 'workflow') return true;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
   // Run-file retention covers the whole install and never reads the working project.
   if (subcommand === 'cleanup' && values.retention === true) return false;
+  if (subcommand === 'result' && values['project-of'] !== undefined) return false;
   return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));
 }
 
@@ -543,11 +545,11 @@ async function dispatchGatedCommand(ctx: CliRouteContext): Promise<number> {
     case 'setup':
       return await routes.runSetup(ctx);
     case 'workflow': {
+      // `list` reads definitions only, so it builds no workflow host.
+      if (subcommand === 'list') return await workflowRoutes.runWorkflowList(ctx);
       const route = await workflowRoutes.prepareWorkflowRoute(ctx);
       if (typeof route === 'number') return route;
       switch (subcommand) {
-        case 'list':
-          return await workflowRoutes.runWorkflowList(route);
         case 'run':
           return await runWorkflowRun(route);
         case 'status':
@@ -596,6 +598,8 @@ async function dispatchGatedCommand(ctx: CliRouteContext): Promise<number> {
           return await workflowRoutes.runWorkflowEnd(route);
         case 'items':
           return await workflowRoutes.runWorkflowItems(route);
+        case 'result':
+          return await workflowRoutes.runWorkflowResult(route);
         case 'merged':
           return await workflowRoutes.runWorkflowMerged(route);
         case 'landing':

@@ -263,8 +263,8 @@ The `serve-binary` CI job builds matching CLI and server executables on Linux an
 Windows, then checks `archon serve` against `/api/health` and the console. The
 release workflow runs the same smoke with its release artifacts. These compiled
 checks, and the server-free bundle assertion (including a restored-import
-negative proof), run in CI. Local `check:cli-import-boundary` still checks startup
-and policy import boundaries. Do not compile these binaries locally on macOS.
+negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
+policy and definition-free workflow command import boundaries. Do not compile these binaries locally on macOS.
 
 **Schema changes**: if you touched `migrations/000_combined.sql`, run
 `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` and

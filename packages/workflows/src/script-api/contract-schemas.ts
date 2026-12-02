@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { itemReadSchema } from '../item-read';
 import { itemWindowSchema } from '../item-window';
+import { runResultSchema } from '../run-result-document';
 import { itemLandingSchema } from '../schemas/item-landing';
 import { itemLinkSchema } from '../schemas/item-link';
 import { itemMergeRecordedSchema } from '../schemas/item-merge';
@@ -71,6 +72,12 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
     'ItemWindow',
     "A page of the project's items with a run started in a window, each read whole.",
     itemWindowSchema,
+    'output',
+  ],
+  [
+    'RunResult',
+    'A run of this project as `runResult()` reads it: its status, outcome, and returned value or why it has none.',
+    runResultSchema,
     'output',
   ],
   [

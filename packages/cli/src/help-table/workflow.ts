@@ -355,6 +355,13 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
+      subcommand: 'result',
+      spec: 'workflow result <run-id> --project-of <run-id>',
+      description:
+        "A run's returned result and outcome, read only in the project of the run\n--project-of names (archon:script runResult())",
+    },
+    {
+      command: 'workflow',
       subcommand: 'merged',
       spec: 'workflow merged --item <key> --change <ref> --at <ISO>',
       description:

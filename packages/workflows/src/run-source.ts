@@ -25,7 +25,6 @@ import {
 import { isContainerRun } from './schemas/workflow-run';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { discoverWorkflowsWithConfig } from './workflow-discovery';
 import {
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
@@ -230,6 +229,7 @@ export async function resolveContinuationWorkflow(
   if (!capture) return undefined; // predates capture — the caller keeps live behavior
   const roots = capturedSourceRoots(capture.anchor);
 
+  const { discoverWorkflowsWithConfig } = await import('./workflow-discovery');
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
     deps.loadConfig,
