@@ -408,14 +408,17 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     await file(getRunLogPathForRoot(repo, id(1)), 200);
     const locked = join(getArchonWorkspacesPath(), 'locked');
     await mkdir(join(locked, 'project'), { recursive: true });
+    // A file of the home's own, measured in `other` whatever discovery could not read.
+    await file(join(home, 'notes.bin'), 1_000_000);
     await chmod(locked, 0o000);
     try {
       const { inspection } = inspectionOf([{ n: 1, root: repo, ended: 30 }]);
       const report = await readHomeReport(inspection);
       expect(report.complete).toBe(false);
-      expect(report.failed.map(failure => failure.path)).toContain(locked);
+      expect(report.failed.map(failure => failure.path)).toEqual([locked]);
       expect(report.projects.map(project => project.key)).toContain('owner/repo');
       expect(report.totals.logs.eligible).toBe(200);
+      expect(report.other).toBeGreaterThan(1_000_000);
     } finally {
       await chmod(locked, 0o755);
     }

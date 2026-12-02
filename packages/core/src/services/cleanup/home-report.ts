@@ -197,8 +197,16 @@ export async function readHomeReport(
   const globalWorktrees = (await measure(globalWorktreesPath)) ?? 0;
   const measured = projects.map(project => project.root);
   const other =
-    (await measure(home, { skip: new Set([...measured, globalWorktreesPath, ...storeInHome]) })) ??
-    0;
+    (await measure(home, {
+      // A directory discovery could not list is already in `failed`; walking it again would
+      // fail the whole home's walk and lose every readable byte beside it.
+      skip: new Set([
+        ...measured,
+        globalWorktreesPath,
+        ...storeInHome,
+        ...workspace.unread.map(entry => entry.path),
+      ]),
+    })) ?? 0;
   const inHome = storeInHome.length > 0;
   const projectBytes = projects.reduce((sum, project) => sum + project.total, 0);
 
