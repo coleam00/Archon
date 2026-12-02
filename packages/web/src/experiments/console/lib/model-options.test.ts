@@ -1,302 +1,104 @@
-import { describe, test, expect } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import {
-  CLAUDE_MODEL_OPTIONS,
-  CODEX_MODEL_OPTIONS,
-  curatedOptionsForAgent,
+  catalogModelOptions,
   effortOptionsForAgent,
-  filterModelOptions,
-  findPiModel,
-  modelPickerShape,
-  modelRefBackend,
+  modelDetailsHint,
   normalizeEffortForAgent,
   piDisconnectedBackendHint,
-  piModelHint,
-  piModelOptions,
   usablePiBackends,
+  type CatalogModel,
 } from './model-options';
-import type { AgentCredentialStatus, AgentCredentials, PiModelInfo, ProviderInfo } from '../skills';
+import type { AgentCredentialStatus, AgentCredentials, ProviderInfo } from '../skills';
 
-/** Server-shaped row: a connection is consumed and the row usable unless the override says otherwise. */
-function cred(over: Partial<AgentCredentialStatus> & { vendor: string }): AgentCredentialStatus {
-  const connectionConsumed = over.connectionConsumed ?? (over.connected ?? null) !== null;
+function backend(vendor: string, usable: boolean): AgentCredentialStatus {
   return {
-    displayName: over.vendor,
+    vendor,
+    displayName: vendor,
     kinds: ['api_key'],
     connected: null,
-    connectionConsumed,
+    connectionConsumed: false,
     subscriptionAvailable: false,
-    installEnv: false,
-    usable: connectionConsumed || over.installEnv === true || over.ambientConfigured === true,
-    ...over,
+    installEnv: usable,
+    usable,
   };
 }
 
-function piAgent(credentials: AgentCredentialStatus[]): AgentCredentials {
-  return { id: 'pi', displayName: 'Pi', catalog: 'static', ready: true, credentials };
-}
-
-function model(over: Partial<PiModelInfo> & { ref: string; provider: string }): PiModelInfo {
+function model(id: string, label: string, provider: string): CatalogModel {
   return {
-    id: over.ref.split('/').slice(1).join('/'),
-    name: over.ref,
-    reasoning: false,
-    cost: { input: 1, output: 2 },
-    contextWindow: 200_000,
-    ...over,
+    id,
+    label,
+    details: {
+      provider,
+      modelId: id,
+      reasoning: true,
+      cost: { input: 1, output: 2 },
+      contextWindow: 200_000,
+    },
   };
 }
 
-describe('modelPickerShape', () => {
-  test('maps each known agent to its shape', () => {
-    expect(modelPickerShape('pi')).toBe('pi');
-    expect(modelPickerShape('claude')).toBe('curated');
-    expect(modelPickerShape('codex')).toBe('curated');
-  });
-
-  test('unknown agents (and the unset row sentinel) fall back to free text', () => {
-    expect(modelPickerShape('')).toBe('free');
-    expect(modelPickerShape('some-future-agent')).toBe('free');
-  });
-});
-
-describe('curatedOptionsForAgent', () => {
-  test('claude/codex get their curated lists; others get none', () => {
-    expect(curatedOptionsForAgent('claude')).toBe(CLAUDE_MODEL_OPTIONS);
-    expect(curatedOptionsForAgent('codex')).toBe(CODEX_MODEL_OPTIONS);
-    expect(curatedOptionsForAgent('pi')).toEqual([]);
-    expect(curatedOptionsForAgent('')).toEqual([]);
-  });
-});
-
-const LADDER: NonNullable<ProviderInfo['effortLevels']> = ['minimal', 'high', 'persistent'];
-
-/** `GET /api/providers` shape, trimmed to what the effort helpers read. */
-const PROVIDERS = [
-  { id: 'claude', effortLevels: LADDER },
-  { id: 'codex', effortLevels: LADDER },
-  { id: 'pi', effortLevels: LADDER },
-  { id: 'no-effort' },
+const models = [
+  model('anthropic/claude-haiku-4-5', 'Claude Haiku 4.5', 'anthropic'),
+  model('anthropic/claude-sonnet-4-6', 'Claude Sonnet 4.6', 'anthropic'),
+  model('groq/llama-4', 'Llama 4', 'groq'),
 ];
 
-describe('effortOptionsForAgent', () => {
-  // #2556: one ladder, and the capability — not a hardcoded id list — decides
-  // who shows the field. Pi and Copilot were previously hidden despite having
-  // the control, so a tier's effort silently vanished on them.
-  test('returns the ladder supplied by the provider API', () => {
-    for (const id of ['claude', 'codex', 'pi']) {
-      expect(effortOptionsForAgent(id, PROVIDERS)).toEqual(LADDER);
-    }
+const agents: AgentCredentials[] = [
+  {
+    id: 'pi',
+    displayName: 'Pi',
+    catalog: 'static',
+    ready: true,
+    credentials: [backend('anthropic', true), backend('groq', false)],
+  },
+];
+
+describe('catalog model options', () => {
+  test('matches canonical IDs and display names case-insensitively', () => {
+    expect(catalogModelOptions(models, 'GROQ/LLAMA', 30).options).toEqual([models[2]]);
+    expect(catalogModelOptions(models, '4.5', 30).options).toEqual([models[0]]);
   });
 
-  test('agents with no reasoning control get null (field hidden)', () => {
-    expect(effortOptionsForAgent('no-effort', PROVIDERS)).toBeNull();
-    expect(effortOptionsForAgent('', PROVIDERS)).toBeNull();
-    expect(effortOptionsForAgent('claude', [])).toBeNull();
-  });
-});
-
-describe('normalizeEffortForAgent', () => {
-  test('carries any rung across a switch between effort-capable agents', () => {
-    expect(normalizeEffortForAgent('claude', 'high', PROVIDERS)).toBe('high');
-    expect(normalizeEffortForAgent('claude', 'minimal', PROVIDERS)).toBe('minimal');
-    expect(normalizeEffortForAgent('codex', 'persistent', PROVIDERS)).toBe('persistent');
-  });
-
-  test('clears a value that is not a rung', () => {
-    expect(normalizeEffortForAgent('claude', 'extreme', PROVIDERS)).toBe('');
-  });
-
-  test('clears any value for agents without an effort concept', () => {
-    expect(normalizeEffortForAgent('no-effort', 'high', PROVIDERS)).toBe('');
-    expect(normalizeEffortForAgent('', 'high', PROVIDERS)).toBe('');
-  });
-});
-
-describe('usablePiBackends', () => {
-  test('null when the matrix is unavailable or carries no pi rows', () => {
-    expect(usablePiBackends(undefined)).toBeNull();
-    expect(usablePiBackends([])).toBeNull();
-    expect(usablePiBackends([piAgent([])])).toBeNull();
-  });
-
-  test('collects vendors with a usable credential (connected / env / ambient)', () => {
-    const backends = usablePiBackends([
-      piAgent([
-        cred({ vendor: 'anthropic', connected: 'api_key' }),
-        cred({ vendor: 'openrouter', installEnv: true }),
-        cred({ vendor: 'amazon-bedrock', kinds: ['ambient'], ambientConfigured: true }),
-        cred({ vendor: 'groq' }),
-      ]),
-    ]);
-    expect(backends).not.toBeNull();
-    expect([...(backends ?? [])].sort()).toEqual(['amazon-bedrock', 'anthropic', 'openrouter']);
-  });
-
-  test('pi present but nothing usable → empty set (filter to nothing, not null)', () => {
-    const backends = usablePiBackends([piAgent([cred({ vendor: 'groq' })])]);
-    expect(backends?.size).toBe(0);
-  });
-});
-
-describe('piModelOptions', () => {
-  const catalog = [
-    model({ ref: 'anthropic/claude-haiku-4-5', provider: 'anthropic' }),
-    model({ ref: 'anthropic/claude-opus-4-5', provider: 'anthropic', reasoning: true }),
-    model({ ref: 'groq/llama-4', provider: 'groq' }),
-    model({ ref: 'openrouter/qwen/qwen3-coder', provider: 'openrouter' }),
-  ];
-  const connected = new Set(['anthropic']);
-
-  test('default-filters to usable backends and reports the hidden count', () => {
-    const r = piModelOptions(catalog, '', connected, false, 30);
-    expect(r.options.map(o => o.value)).toEqual([
-      'anthropic/claude-haiku-4-5',
-      'anthropic/claude-opus-4-5',
-    ]);
-    expect(r.matchTotal).toBe(2);
-    expect(r.hiddenByFilter).toBe(2);
-  });
-
-  test('showAll lifts the backend filter', () => {
-    const r = piModelOptions(catalog, '', connected, true, 30);
-    expect(r.options).toHaveLength(4);
-    expect(r.hiddenByFilter).toBe(0);
-  });
-
-  test('null backends (matrix unavailable) means no filtering', () => {
-    const r = piModelOptions(catalog, '', null, false, 30);
-    expect(r.options).toHaveLength(4);
-  });
-
-  test('query matches ref and name case-insensitively', () => {
-    const r = piModelOptions(catalog, 'QWEN', connected, true, 30);
-    expect(r.options.map(o => o.value)).toEqual(['openrouter/qwen/qwen3-coder']);
-  });
-
-  test('matches the display name alone when it differs from the ref', () => {
-    const named = [
-      model({ ref: 'anthropic/claude-haiku-4-5', provider: 'anthropic', name: 'Claude Haiku 4.5' }),
-      model({ ref: 'groq/llama-4', provider: 'groq', name: 'Llama 4' }),
-    ];
-    // '4.5' appears only in the display name — the ref spells it '4-5'.
-    const r = piModelOptions(named, '4.5', null, false, 30);
-    expect(r.options.map(o => o.value)).toEqual(['anthropic/claude-haiku-4-5']);
-  });
-
-  test('caps options at limit but reports the full match total', () => {
-    const r = piModelOptions(catalog, '', connected, true, 2);
-    expect(r.options).toHaveLength(2);
-    expect(r.matchTotal).toBe(4);
-  });
-
-  test('backend filter and limit cap combine without double-counting', () => {
-    const wide = [
-      model({ ref: 'anthropic/a', provider: 'anthropic' }),
-      model({ ref: 'anthropic/b', provider: 'anthropic' }),
-      model({ ref: 'anthropic/c', provider: 'anthropic' }),
-      model({ ref: 'groq/d', provider: 'groq' }),
-      model({ ref: 'xai/e', provider: 'xai' }),
-    ];
-    const r = piModelOptions(wide, '', new Set(['anthropic']), false, 2);
-    expect(r.options.map(o => o.value)).toEqual(['anthropic/a', 'anthropic/b']);
-    expect(r.matchTotal).toBe(3); // every filtered match, not just the rendered cap
-    expect(r.hiddenByFilter).toBe(2); // groq + xai, unaffected by the cap
-  });
-
-  test('undefined catalog → empty result', () => {
-    const r = piModelOptions(undefined, '', null, false, 30);
-    expect(r.options).toEqual([]);
-    expect(r.matchTotal).toBe(0);
-    expect(r.hiddenByFilter).toBe(0);
-  });
-
-  test('options carry the cost/context hint', () => {
-    const r = piModelOptions(catalog, 'opus', connected, false, 30);
-    expect(r.options[0]?.hint).toBe('$1/M in · $2/M out · reasoning · 200k ctx');
-  });
-});
-
-describe('piModelHint', () => {
-  test('formats cost, reasoning flag, and rounded context window', () => {
-    const m = model({
-      ref: 'x/y',
-      provider: 'x',
-      reasoning: true,
-      cost: { input: 3, output: 15 },
-      contextWindow: 1_048_576,
+  test('caps visible results and distinguishes models hidden by the backend filter', () => {
+    expect(catalogModelOptions(models, '', 1, usablePiBackends(agents))).toEqual({
+      options: [models[0]],
+      more: 1,
+      hiddenByFilter: 1,
     });
-    expect(piModelHint(m)).toBe('$3/M in · $15/M out · reasoning · 1049k ctx');
-    expect(piModelHint(model({ ref: 'x/z', provider: 'x' }))).toBe('$1/M in · $2/M out · 200k ctx');
+    expect(catalogModelOptions(models, '', 30).options).toEqual(models);
   });
 
-  test('zero-cost (free-tier) models render $0 rather than dropping the hint', () => {
-    expect(
-      piModelHint(model({ ref: 'x/free', provider: 'x', cost: { input: 0, output: 0 } }))
-    ).toBe('$0/M in · $0/M out · 200k ctx');
-  });
-});
-
-describe('findPiModel', () => {
-  const catalog = [model({ ref: 'groq/llama-4', provider: 'groq' })];
-
-  test('exact ref match, input trimmed', () => {
-    expect(findPiModel(catalog, '  groq/llama-4 ')?.ref).toBe('groq/llama-4');
+  test('keeps backend readiness separate from model metadata', () => {
+    expect(usablePiBackends(undefined)).toBeNull();
+    expect(piDisconnectedBackendHint('groq/llama-4', agents)).toContain('Connect groq');
+    expect(piDisconnectedBackendHint('anthropic/claude-haiku-4-5', agents)).toBeNull();
+    expect(piDisconnectedBackendHint('local/custom', agents)).toBeNull();
   });
 
-  test('no match / blank / undefined catalog → undefined', () => {
-    expect(findPiModel(catalog, 'groq/llama')).toBeUndefined();
-    expect(findPiModel(catalog, '')).toBeUndefined();
-    expect(findPiModel(undefined, 'groq/llama-4')).toBeUndefined();
+  test('formats reasoning, cost and context metadata', () => {
+    const { details } = model('test/model', 'Test', 'test');
+    if (details === undefined) throw new Error('Expected model details');
+    expect(modelDetailsHint(details)).toBe('$1/M in · $2/M out · reasoning · 200k ctx');
   });
 });
 
-describe('modelRefBackend', () => {
-  test('extracts the backend prefix of backend/model refs', () => {
-    expect(modelRefBackend('groq/llama-4')).toBe('groq');
-    expect(modelRefBackend('openrouter/qwen/qwen3-coder')).toBe('openrouter');
+const ladder: NonNullable<ProviderInfo['effortLevels']> = ['minimal', 'high', 'persistent'];
+const providers = [{ id: 'codex', effortLevels: ladder }, { id: 'custom-provider' }];
+
+describe('effort options', () => {
+  test('uses the provider ladder when model effort metadata is absent', () => {
+    expect(effortOptionsForAgent('codex', providers)).toEqual(ladder);
+    expect(effortOptionsForAgent('custom-provider', providers)).toBeNull();
   });
 
-  test('no slash, leading slash, or empty → null', () => {
-    expect(modelRefBackend('sonnet')).toBeNull();
-    expect(modelRefBackend('/oops')).toBeNull();
-    expect(modelRefBackend('')).toBeNull();
-  });
-});
-
-describe('piDisconnectedBackendHint', () => {
-  const agents = [
-    piAgent([
-      cred({ vendor: 'anthropic', connected: 'api_key' }),
-      cred({ vendor: 'groq', displayName: 'Groq' }),
-    ]),
-  ];
-
-  test('known backend without usable credential → non-blocking hint', () => {
-    const hint = piDisconnectedBackendHint('groq/llama-4', agents);
-    expect(hint).toContain('Groq');
-    expect(hint).toContain('saves fine');
+  test('uses the intersection when the model reports supported levels', () => {
+    expect(effortOptionsForAgent('codex', providers, ['low', 'high'])).toEqual(['high']);
+    expect(effortOptionsForAgent('codex', providers, [])).toEqual([]);
   });
 
-  test('usable backend → no hint', () => {
-    expect(piDisconnectedBackendHint('anthropic/claude-opus-4-5', agents)).toBeNull();
-  });
-
-  test('unknown backend (custom models.json provider) → no hint, we cannot know', () => {
-    expect(piDisconnectedBackendHint('my-custom/model', agents)).toBeNull();
-  });
-
-  test('no prefix or no matrix → no hint', () => {
-    expect(piDisconnectedBackendHint('sonnet', agents)).toBeNull();
-    expect(piDisconnectedBackendHint('groq/llama-4', undefined)).toBeNull();
-  });
-});
-
-describe('filterModelOptions', () => {
-  const options = [{ value: 'sonnet' }, { value: 'opus' }, { value: 'haiku' }];
-
-  test('case-insensitive substring over values; blank returns all', () => {
-    expect(filterModelOptions(options, 'OP').map(o => o.value)).toEqual(['opus']);
-    expect(filterModelOptions(options, '  ')).toHaveLength(3);
-    expect(filterModelOptions(options, 'gpt')).toEqual([]);
+  test('carries saved effort across a provider change if the new provider accepts it', () => {
+    expect(normalizeEffortForAgent('codex', 'high', providers)).toBe('high');
+    expect(normalizeEffortForAgent('codex', 'extreme', providers)).toBe('');
+    expect(normalizeEffortForAgent('custom-provider', 'high', providers)).toBe('');
   });
 });

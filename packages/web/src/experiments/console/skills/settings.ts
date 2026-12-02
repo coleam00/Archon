@@ -87,11 +87,7 @@ export function updateTiers(body: UpdateTiersBody): Promise<ConfigResponse> {
 }
 
 /**
- * Pure form → PATCH body. A row whose provider OR model is blank is sent as
- * `null` (unset → built-in default); a fully-set row carries `effort` when
- * present. A blank row is left out when its tier is not in `unsettable`: the
- * "Just me" scope passes the tiers it loaded, so a save never unsets a stored
- * tier the form could not show.
+ * A selected provider requires a model ID. Default unsets only tiers the editor loaded.
  */
 export function buildTiersUpdate(
   form: TiersForm,
@@ -101,14 +97,15 @@ export function buildTiersUpdate(
   for (const tier of TIER_ORDER) {
     const row = form[tier];
     const provider = row.provider.trim();
-    const model = row.model.trim();
-    if (provider && model) {
-      const entry: TierEntry = { provider, model };
-      if (row.effort) entry.effort = row.effort;
-      tiers[tier] = entry;
-    } else if (unsettable.includes(tier)) {
-      tiers[tier] = null;
+    if (provider === '') {
+      if (unsettable.includes(tier)) tiers[tier] = null;
+      continue;
     }
+    const model = row.model.trim();
+    if (model === '') throw new Error(`Enter a model ID for the ${tier} tier, or choose Default.`);
+    const entry: TierEntry = { provider, model };
+    if (row.effort) entry.effort = row.effort;
+    tiers[tier] = entry;
   }
   return { tiers };
 }
@@ -179,30 +176,30 @@ export function aliasNameError(name: string): string | null {
 }
 
 /**
- * Pure form → PATCH body. Baseline names that no longer appear in the rows are
- * sent as `null` (unset — covers both deletion and rename), complete rows are
- * sent as entries, and incomplete rows (blank name/provider/model) are dropped.
- * Throws on a complete row whose name the server would reject.
+ * Pure form → PATCH body. Validate every row before emitting removals so an
+ * incomplete rename cannot delete the original alias. Baseline names absent
+ * from the completed rows are sent as `null` for removal or rename.
  */
 export function buildAliasesUpdate(
   rows: AliasRowForm[],
   baselineNames: readonly string[]
 ): UpdateAliasesBody {
   const aliases: UpdateAliasesBody['aliases'] = {};
-  const present = new Set(rows.map(r => r.name.trim()).filter(n => n !== ''));
-  for (const name of baselineNames) {
-    if (!present.has(name)) aliases[name] = null;
-  }
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const name = row.name.trim();
     const provider = row.provider.trim();
     const model = row.model.trim();
-    if (!name || !provider || !model) continue;
+    if (!name || !provider || !model) {
+      throw new Error(`Enter a name, provider, and model ID for alias row ${index + 1}.`);
+    }
     const nameError = aliasNameError(name);
     if (nameError !== null) throw new Error(nameError);
     const entry: TierEntry = { provider, model };
     if (row.effort) entry.effort = row.effort;
     aliases[name] = entry;
+  }
+  for (const name of baselineNames) {
+    if (!Object.hasOwn(aliases, name)) aliases[name] = null;
   }
   return { aliases };
 }

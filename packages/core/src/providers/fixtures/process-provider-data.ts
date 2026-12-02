@@ -59,6 +59,12 @@ export const descriptor = providerPluginDescriptorSchema.parse({
     containerExec: false,
   },
 });
+
+export const contextualModelCatalogDescriptor = providerPluginDescriptorSchema.parse({
+  ...descriptor,
+  capabilities: { ...descriptor.capabilities, modelCatalogContext: true },
+});
+
 export const chunks: ProviderChunk[] = [
   { type: 'subtask', taskId: 'background', status: 'started' },
   {

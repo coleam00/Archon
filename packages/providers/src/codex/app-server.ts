@@ -45,6 +45,7 @@ export type Spawner = (
     stdio: ['pipe', 'pipe', 'pipe'];
     detached: boolean;
     windowsHide: boolean;
+    cwd?: string;
   }
 ) => ChildProcessWithoutNullStreams;
 
@@ -273,10 +274,12 @@ export class AppServerConnection {
     {
       protectedEnvKeys,
       runId,
+      cwd,
       processGroupOwner = 'connection',
     }: {
       protectedEnvKeys?: readonly string[];
       runId?: string;
+      cwd?: string;
       processGroupOwner?: ProcessGroupOwner;
     } = {}
   ): AppServerConnection {
@@ -290,6 +293,7 @@ export class AppServerConnection {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       detached: process.platform !== 'win32' && processGroupOwner === 'connection',
+      ...(cwd === undefined ? {} : { cwd }),
     });
     return new AppServerConnection(child, childEnv, protectedEnvKeys, runId, processGroupOwner);
   }

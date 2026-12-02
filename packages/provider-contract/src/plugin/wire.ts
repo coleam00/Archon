@@ -168,7 +168,16 @@ export const resolveCredentialModelResponseSchema = z.object({ model: z.string()
 export const diagnoseRequestSchema = z.object({
   assistantConfig: configSchema.optional(),
 });
-export const listModelsRequestSchema = z.object({});
+export const listModelsRequestSchema = z.object(
+  providerSessionRequestSchema
+    .pick({
+      cwd: true,
+      assistantConfig: true,
+      protectedEnvKeys: true,
+      userCredentialEnvKeys: true,
+    })
+    .partial().shape
+);
 
 // ACP requires a stopReason even when the provider cannot report one. This response
 // is lifecycle acknowledgement only; the host's result comes from the unchanged chunk.

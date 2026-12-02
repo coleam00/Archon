@@ -158,10 +158,30 @@ test('baseline-shaped requests reach the current plugin', async () => {
       yield { type: 'settled' };
     },
     diagnose: async () => ({ checks: [] }),
-    listModels: async () => ({ models: [] }),
+    listModels: async ({ cwd, assistantConfig, protectedEnvKeys, userCredentialEnvKeys }) => {
+      expect([cwd, assistantConfig, protectedEnvKeys, userCredentialEnvKeys]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      return {
+        source: 'runtime',
+        models: [{ id: 'test-model', effortLevels: ['low'] }],
+      };
+    },
   });
   const pair = streamPair();
-  const serving = serveProvider({ descriptor, create: () => provider }, pair.provider);
+  const serving = serveProvider(
+    {
+      descriptor: {
+        ...descriptor,
+        capabilities: { ...descriptor.capabilities, modelCatalogContext: true },
+      },
+      create: () => provider,
+    },
+    pair.provider
+  );
   const host = new PluginRpc(pair.host);
   const send = async (
     method: string,
@@ -172,10 +192,12 @@ test('baseline-shaped requests reach the current plugin', async () => {
     return host.request(method, params);
   };
   try {
-    await send(
-      'initialize',
-      'ProviderInitializeRequest',
-      initializeParams(PROVIDER_PLUGIN_PROTOCOL)
+    baselineDef('ProviderInitializeResponse').parse(
+      await send(
+        'initialize',
+        'ProviderInitializeRequest',
+        initializeParams(PROVIDER_PLUGIN_PROTOCOL)
+      )
     );
     // The minimal request catches a field that became required; the full one, a field that
     // was removed or narrowed.
@@ -202,7 +224,11 @@ test('baseline-shaped requests reach the current plugin', async () => {
     await send('_archon/diagnose', 'ProviderDiagnoseRequest', {
       assistantConfig: { model: 'test-model' },
     });
-    await send('_archon/list_models', 'ProviderListModelsRequest', {});
+    expect(
+      baselineDef('ProviderListModelsResponse').parse(
+        await send('_archon/list_models', 'ProviderListModelsRequest', {})
+      )
+    ).toMatchObject({ models: [{ id: 'test-model' }] });
     const cancelled = z.object({ sessionId: z.string() }).parse(
       await send('session/new', 'ProviderNewSessionRequest', {
         cwd: '/workspace',
@@ -228,7 +254,8 @@ function pinnedPlugin(io: ReturnType<typeof streamPair>['provider']): {
   const requests: unknown[] = [];
   const handle = (method: string, def: keyof typeof baseline.$defs, result: unknown): void => {
     agent.handle(method, params => {
-      requests.push(baselineDef(def).parse(params));
+      baselineDef(def).parse(params);
+      requests.push(params);
       return result;
     });
   };
@@ -278,7 +305,17 @@ test('current requests reach a plugin pinned to the baseline', async () => {
     });
     expect(await client.resolveCredentialModel({ cwd: '/workspace' })).toBeUndefined();
     expect(await client.diagnose({ signal })).toEqual({ checks: [] });
-    expect(await client.listModels({ signal })).toEqual({ models: [] });
+    expect(
+      await client.listModels({
+        signal,
+        cwd: '/workspace',
+        assistantConfig: { model: 'test-model' },
+        env: { SECRET: 'fixture-only' },
+        userCredentialEnvKeys: ['SECRET'],
+        protectedEnvKeys: ['SECRET'],
+      })
+    ).toEqual({ models: [] });
+    expect(requests.at(-1)).toEqual({});
   } finally {
     await client.close();
     await agent.close();

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import * as skill from '../skills';
+import { prefetchProviderModels } from '../skills/providers';
 import type {
   SafeConfig,
-  PiModelInfo,
   ProviderInfo,
   ProviderKeyList,
   AssistantConfigForm,
@@ -15,7 +15,7 @@ import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
 import { SettingsSection } from './SettingsSection';
 import { SELECT_CLASS_COMPACT, SelectShell } from './SettingsFormPrimitives';
-import { ModelPickerField } from './ModelPickerField';
+import { ModelEffortSelect, ModelPickerField } from './ModelPickerField';
 import { UserPrefsLoadFailed, userScopeStatus } from './ScopeToggle';
 
 const WEB_SEARCH_MODES = ['disabled', 'cached', 'live'] as const;
@@ -58,14 +58,11 @@ export function AssistantConfigPanel(): ReactElement {
     K.userAiPrefs,
     skill.getUserAiPrefs
   );
-  // Agents matrix + Pi catalog for the agent-aware model pickers (#1957).
-  // Both share cache keys with other Settings panels (one fetch per page);
-  // undefined (401/error) just means pickers render without readiness data.
+  // A 401 leaves install settings usable without per-user connection hints.
   const { data: keyData } = useEntity<ProviderKeyList>(
     K.providerConnections,
     skill.listProviderKeys
   );
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
   const userScope = userScopeStatus(userPrefsError);
   const [savingUserDefault, setSavingUserDefault] = useState(false);
   const [userDefaultError, setUserDefaultError] = useState<string | null>(null);
@@ -180,6 +177,7 @@ export function AssistantConfigPanel(): ReactElement {
                 // Model pin belongs to the provider it was set with — clear it
                 // on a switch (mirrors the atomic server write).
                 const provider = e.target.value;
+                prefetchProviderModels(provider, 'user');
                 setUserDraft({ provider, model: '' });
               }}
               disabled={savingUserDefault}
@@ -197,6 +195,7 @@ export function AssistantConfigPanel(): ReactElement {
           <ModelPickerField
             key={userDraft.provider}
             agentId={userDraft.provider}
+            scope="user"
             value={userDraft.model}
             onChange={v => {
               setUserDraft(d => (d === null ? d : { ...d, model: v }));
@@ -208,7 +207,6 @@ export function AssistantConfigPanel(): ReactElement {
             ariaLabel="Your default chat model"
             className="min-w-40 flex-1"
             agents={keyData?.agents}
-            piModels={piModels}
           />
           {userDirty ? (
             <button
@@ -245,8 +243,11 @@ export function AssistantConfigPanel(): ReactElement {
           <select
             value={form.assistant}
             onChange={e => {
-              patch({ assistant: e.target.value });
+              const provider = e.target.value;
+              prefetchProviderModels(provider, 'install');
+              patch({ assistant: provider });
             }}
+            aria-label="Install default assistant"
             className={`${SELECT_CLASS_COMPACT} py-2.75 pl-3.5 text-console-14`}
           >
             {form.assistant === '' && (
@@ -266,6 +267,7 @@ export function AssistantConfigPanel(): ReactElement {
             // Re-key per agent so picker-internal state never bleeds across a switch.
             key={form.assistant}
             agentId={form.assistant}
+            scope="install"
             value={form.models[form.assistant] ?? ''}
             onChange={v => {
               setModel(form.assistant, v);
@@ -274,7 +276,6 @@ export function AssistantConfigPanel(): ReactElement {
             ariaLabel="Install default chat model"
             className="min-w-40 flex-1"
             agents={keyData?.agents}
-            piModels={piModels}
           />
         )}
       </label>
@@ -317,58 +318,54 @@ export function AssistantConfigPanel(): ReactElement {
               <div className="w-full min-w-0 flex-1">
                 <ModelPickerField
                   agentId={p.id}
+                  scope="install"
                   value={form.models[p.id] ?? ''}
                   onChange={v => {
                     setModel(p.id, v);
                   }}
-                  placeholder="model (e.g. sonnet, gpt-6.1-sol) — blank = inherit"
+                  placeholder="Search or enter a model ID — blank = inherit"
                   ariaLabel={`${p.displayName} default model`}
                   className="w-full"
                   agents={keyData?.agents}
-                  piModels={piModels}
+                  renderEffort={
+                    p.id === 'codex'
+                      ? modelLevels => (
+                          <div className="mt-2.75 flex flex-wrap items-center justify-end gap-5">
+                            <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
+                              <span>effort</span>
+                              <ModelEffortSelect
+                                value={form.modelReasoningEffort}
+                                onChange={modelReasoningEffort => patch({ modelReasoningEffort })}
+                                options={effortOptionsForAgent(p.id, providers, modelLevels) ?? []}
+                                selectClassName={SELECT_CLASS_COMPACT}
+                                ariaLabel="Codex effort"
+                                placeholder="inherit"
+                              />
+                            </label>
+                            <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
+                              <span>web search</span>
+                              <SelectShell>
+                                <select
+                                  value={form.webSearchMode}
+                                  onChange={e => {
+                                    patch({ webSearchMode: e.target.value });
+                                  }}
+                                  className={SELECT_CLASS_COMPACT}
+                                >
+                                  <option value="">inherit</option>
+                                  {WEB_SEARCH_MODES.map(o => (
+                                    <option key={o} value={o}>
+                                      {o}
+                                    </option>
+                                  ))}
+                                </select>
+                              </SelectShell>
+                            </label>
+                          </div>
+                        )
+                      : undefined
+                  }
                 />
-                {p.id === 'codex' ? (
-                  <div className="mt-2.75 flex flex-wrap items-center justify-end gap-5">
-                    <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
-                      <span>effort</span>
-                      <SelectShell>
-                        <select
-                          value={form.modelReasoningEffort}
-                          onChange={e => {
-                            patch({ modelReasoningEffort: e.target.value });
-                          }}
-                          className={SELECT_CLASS_COMPACT}
-                        >
-                          <option value="">inherit</option>
-                          {effortOptionsForAgent('codex', providers)?.map(o => (
-                            <option key={o} value={o}>
-                              {o}
-                            </option>
-                          ))}
-                        </select>
-                      </SelectShell>
-                    </label>
-                    <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
-                      <span>web search</span>
-                      <SelectShell>
-                        <select
-                          value={form.webSearchMode}
-                          onChange={e => {
-                            patch({ webSearchMode: e.target.value });
-                          }}
-                          className={SELECT_CLASS_COMPACT}
-                        >
-                          <option value="">inherit</option>
-                          {WEB_SEARCH_MODES.map(o => (
-                            <option key={o} value={o}>
-                              {o}
-                            </option>
-                          ))}
-                        </select>
-                      </SelectShell>
-                    </label>
-                  </div>
-                ) : null}
               </div>
             </div>
           );

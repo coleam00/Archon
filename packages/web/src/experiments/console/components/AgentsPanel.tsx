@@ -23,8 +23,7 @@ import { AgentCredentialCard } from './AgentCredentialCard';
  */
 export function AgentsPanel(): ReactElement | null {
   const { data, error } = useEntity<ProviderKeyList>(K.providerConnections, skill.listProviderKeys);
-  // Pi catalog for backend model counts in the picker. Best-effort: the server
-  // returns [] when the catalog can't load, and a fetch error means no counts.
+  // The credential cards show counts from Pi's full catalog.
   const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
 
   // 401 = no web identity: nothing per-user to manage and the grouped matrix

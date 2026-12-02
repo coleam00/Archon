@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EFFORT_LADDER } from './effort';
 
 export const providerDiagnosticsSchema = z.object({
   checks: z.array(
@@ -13,11 +14,29 @@ export const providerDiagnosticsSchema = z.object({
 });
 export type ProviderDiagnostics = z.infer<typeof providerDiagnosticsSchema>;
 
+export const providerDiagnosticDataSchema = z.object({
+  diagnosticCode: z.enum(['binary_not_executable', 'binary_not_found', 'invalid_model_config']),
+});
+
+/** The code is safe to log or forward. The message can contain local settings or vendor text. */
+export class ProviderDiagnosticError extends Error {
+  constructor(
+    readonly diagnosticCode: z.infer<typeof providerDiagnosticDataSchema>['diagnosticCode'],
+    message = 'Provider model discovery failed'
+  ) {
+    super(message);
+    this.name = 'ProviderDiagnosticError';
+  }
+}
+
 export const providerModelListSchema = z.object({
+  source: z.enum(['runtime', 'catalog']).optional(),
+  status: z.literal('not_connected').optional(),
   models: z.array(
     z.object({
       id: z.string(),
       label: z.string().optional(),
+      effortLevels: z.array(z.enum(EFFORT_LADDER)).optional(),
       details: z
         .object({
           provider: z.string(),

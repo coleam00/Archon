@@ -2,8 +2,11 @@
  * Zod schemas for provider API endpoints.
  */
 import { z } from '@hono/zod-openapi';
-import { EFFORT_LADDER } from '@archon/provider-contract';
-import { providerCapabilitiesSchema } from '@archon/provider-contract';
+import {
+  providerCatalogScopeSchema,
+  providerModelCatalogResultSchema,
+} from '@archon/core/services/provider-model-catalog';
+import { EFFORT_LADDER, providerCapabilitiesSchema } from '@archon/provider-contract';
 
 /** A single provider info entry (API-safe projection of ProviderRegistration). */
 export const providerInfoSchema = z
@@ -24,6 +27,14 @@ export const providerListResponseSchema = z
     providers: z.array(providerInfoSchema),
   })
   .openapi('ProviderListResponse');
+
+export const providerCatalogParamsSchema = z.object({ providerId: z.string().min(1) });
+
+export const providerCatalogQuerySchema = z.object({ scope: providerCatalogScopeSchema });
+
+export const providerModelCatalogResponseSchema = z
+  .discriminatedUnion('status', providerModelCatalogResultSchema.options)
+  .openapi('ProviderModelCatalogResponse');
 
 /** One Pi catalog model — metadata only (no credentials). */
 export const piModelInfoSchema = z

@@ -7,6 +7,9 @@ export const ALL_SCOPE = 'all';
 export const scopeKey = (scope: Scope): string =>
   scope === ALL_SCOPE ? 'all' : `project:${scope}`;
 
+const providerModelCatalogs = (scope: 'install' | 'user'): string =>
+  `provider-model-catalogs:${scope}`;
+
 export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
@@ -68,6 +71,9 @@ export const K = {
   updateCheck: 'update-check' as const,
   githubConnection: 'github-connection' as const,
   providerConnections: 'provider-connections' as const,
+  providerModelCatalogs,
+  providerModelCatalog: (providerId: string, scope: 'install' | 'user'): string =>
+    `${providerModelCatalogs(scope)}:${encodeURIComponent(providerId)}`,
   userAiPrefs: 'user-ai-prefs' as const,
   piModels: 'pi-models' as const,
 } as const;
