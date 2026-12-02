@@ -11,6 +11,7 @@ import {
   findOrphanRunFiles,
   removeOrphanRunFiles,
   removeRunFiles,
+  type OrphanRunFiles,
   type RunFilesReport,
 } from '@archon/core/services/cleanup/run-files';
 import { loadRetentionDays } from '@archon/core/config/retention-config';
@@ -127,6 +128,21 @@ async function otherStoreHistory(kind: OpenedStoreKind): Promise<string | undefi
 }
 
 /**
+ * Print the paths the orphan scan lists nowhere: links it never follows, and paths it could
+ * not check. 1 when any could not be checked, so the command exits 1; else 0.
+ */
+function reportUnlisted(linked: OrphanRunFiles['linked'], failed: OrphanRunFiles['failed']): 0 | 1 {
+  for (const { path, linksTo } of linked)
+    console.log(`Skipped ${path}: it links to ${linksTo}, and Archon never follows or removes it.`);
+  if (failed.length === 0) return 0;
+  console.error(
+    `Could not check ${String(failed.length)} path(s); nothing is listed or removed for them:`
+  );
+  for (const { path, error } of failed) console.error(`  ${path}: ${error}`);
+  return 1;
+}
+
+/**
  * List run-id paths whose run has no row in the open store, with their sizes. With `yes`,
  * remove them, unless this ARCHON_HOME holds another store's history. Exits 1 when a path
  * could not be checked or removed.
@@ -136,15 +152,7 @@ export async function workflowOrphanCleanupCommand(
   options: { yes: boolean; storeKind?: OpenedStoreKind }
 ): Promise<number> {
   const { orphans, linked, deferred, failed } = await findOrphanRunFiles(host.deps.store);
-  for (const { path, linksTo } of linked)
-    console.log(`Skipped ${path}: it links to ${linksTo}, and Archon never follows or removes it.`);
-  if (failed.length > 0) {
-    console.error(
-      `Could not check ${String(failed.length)} path(s); nothing is listed or removed for them:`
-    );
-    for (const { path, error } of failed) console.error(`  ${path}: ${error}`);
-  }
-  const unchecked = failed.length > 0 ? 1 : 0;
+  const unchecked = reportUnlisted(linked, failed);
   if (deferred.paths.length > 0 && deferred.readyAt)
     console.log(
       `Left ${String(deferred.paths.length)} path(s) of runs with no row for now: each changed in the last ${String(ORPHAN_MIN_AGE_MS / 3_600_000)} hours and may belong to a run being created. Run again after ${deferred.readyAt.toISOString()} to list them.`

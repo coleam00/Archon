@@ -498,6 +498,9 @@ export async function removalCandidate(
   return outside.length > 0 ? { outside } : { bytes };
 }
 
+/** Windows takes either separator, so a link's target may mix them. */
+const SEPARATORS = sep === '/' ? '/' : /[\\/]/;
+
 /**
  * Where a path really leads: its real path or, when it does not exist, as far as it gets,
  * walked one component at a time on disk, in the order the filesystem would. A `..` steps
@@ -515,38 +518,42 @@ async function linkTarget(path: string): Promise<string> {
   }
   const root = parse(path).root;
   let at = root;
-  // Windows takes either separator, so a link's target may mix them.
-  for (const part of path.slice(root.length).split(sep === '/' ? '/' : /[\\/]/)) {
+  for (const part of path.slice(root.length).split(SEPARATORS)) {
     if (part === '') continue;
-    // `at` exists and is real; one that is not a directory cannot be entered.
-    if (!(await stat(at)).isDirectory()) return at;
-    if (part === '.') continue;
-    if (part === '..') {
-      at = dirname(at);
-      continue;
-    }
-    const next = join(at, part);
-    let info;
-    try {
-      info = await lstat(next);
-    } catch (error) {
-      if (isMissing(error)) return next;
-      throw error;
-    }
-    if (!info.isSymbolicLink()) {
-      at = next;
-      continue;
-    }
-    try {
-      at = await realpath(next);
-    } catch (error) {
-      if (!isMissing(error)) throw error;
-      // Joined as spelled: `join` and `resolve` would apply its `..` before the walk can.
-      const target = await readlink(next);
-      return linkTarget(isAbsolute(target) ? target : `${at}${sep}${target}`);
-    }
+    const next = await walkStep(at, part);
+    if (typeof next === 'object') return next.end;
+    at = next;
   }
   return at;
+}
+
+/**
+ * One component of `linkTarget`'s walk from `at`, which exists and is real: where the walk
+ * stands after it, or `end`, the place the walk stops.
+ */
+async function walkStep(at: string, part: string): Promise<string | { end: string }> {
+  // A path that is not a directory cannot be entered, not even by `.` or `..`.
+  if (!(await stat(at)).isDirectory()) return { end: at };
+  if (part === '.') return at;
+  if (part === '..') return dirname(at);
+  const next = join(at, part);
+  let info;
+  try {
+    info = await lstat(next);
+  } catch (error) {
+    if (isMissing(error)) return { end: next };
+    throw error;
+  }
+  if (!info.isSymbolicLink()) return next;
+  try {
+    return await realpath(next);
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+  }
+  // A dangling link: walk its target, joined as spelled, because `join` and `resolve` would
+  // apply its `..` before the walk can.
+  const target = await readlink(next);
+  return { end: await linkTarget(isAbsolute(target) ? target : `${at}${sep}${target}`) };
 }
 
 /** One of a project's run directories, holding one kind of run file. */
