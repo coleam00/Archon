@@ -84,8 +84,9 @@ The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
    directory Archon keeps in the run's artifact directory; see
    [Dependencies](#dependencies-uv-only) for why.
 4. **Capture.** `stdout` (with the trailing newline stripped) becomes
-   `$nodeId.output`. On a successful run, `stderr` is logged as a warning and
-   posted to the conversation but does **not** fail the node. A non-zero exit
+   `$nodeId.output`. On a successful run, the last 2,000 characters of
+   `stderr` are logged as a warning and posted to the conversation, but stderr
+   does **not** fail the node. A non-zero exit
    code fails the node; on failure, tails of both streams are surfaced in the
    error message (`Script node 'X' failed [exit N]: [stderr] ... [stdout] ...`),
    sharing a ~2 KB diagnostic budget — stderr keeps priority, stdout gets the
@@ -266,6 +267,7 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 | `notice(text, labels)` | Tells whoever watches attention with `--notices` what the run did (`archon workflow notice`). The run does not pause |
 | `item()` | The [item](/reference/cli/#items) the run belongs to (`archon workflow runs --item-of`): its runs, open questions, and answers with rulings, oldest first, and its links; `null` when the run is on no item. Each run's `pack` names its pack's `key` and its workflow's `name:` within the pack; `pack.workflow` is the same whether the pack is in the project or installed. See [Reading the item a run belongs to](/reference/workflow-language/#reading-the-item-a-run-belongs-to) |
 | `items(query?)` | The items of the run's project with a run started in a window (`archon workflow items`), each read as `item()` reads one, a page at a time: `{ window, items, next }`; pass `next` as `after` for the following page. See [Reading a project's items over a window](/reference/workflow-language/#reading-a-projects-items-over-a-window) |
+| `runResult(id)` | Another run of the run's project by its full id (`archon workflow result`): its `status`, `outcome`, and `result`, the value its `returns:` node gave or why it has none. See [Reading another run's result](/reference/workflow-language/#reading-another-runs-result) |
 | `linkItem({ kind, to })`, `linkItem({ kind, from })` | Records a link (`archon workflow link`) from the run's own item to `to`, or to it from `from` |
 | `recordMerge({ change, at, commit? })` | Records that the run's own item's change merged (`archon workflow merged`) |
 | `recordLanding(branch)` | Records the branch the run's own item's change lands on (`archon workflow landing`) |

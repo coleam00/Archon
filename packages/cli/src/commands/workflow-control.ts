@@ -33,7 +33,6 @@ import {
 } from './workflow-shared';
 import { runDetachedControlCommand } from './workflow-detach';
 import { assertResumeWorkingPathExists } from './workflow-isolation';
-import { workflowRunCommand } from './workflow-run-owned';
 
 /**
  * Resume a workflow run by ID: a failed or paused one, or a running one whose owner is
@@ -117,6 +116,9 @@ export async function workflowResumeCommand(
     : undefined;
 
   // Re-execute this run via workflowRunCommand; it skips already-completed nodes.
+  // Loaded only when a control command continues the run inline, so the others do not
+  // load workflow execution and discovery.
+  const { workflowRunCommand } = await import('./workflow-run-owned');
   try {
     await workflowRunCommand(host, run.working_path, run.workflow_name, run.user_message ?? '', {
       // Continue from the source this run froze, not a fresh capture of the target.
@@ -330,6 +332,7 @@ async function continueAnsweredRun(
       ? await resolveDiscoveryCwdForCodebase(host, resolvedId, result.codebaseId, action)
       : undefined;
 
+    const { workflowRunCommand } = await import('./workflow-run-owned');
     await workflowRunCommand(host, workingPath, result.workflowName, result.userMessage ?? '', {
       // Continue from the source this run froze, not a fresh capture of the target.
       continuationRun: (await host.deps.store.getWorkflowRun(resolvedId)) ?? undefined,

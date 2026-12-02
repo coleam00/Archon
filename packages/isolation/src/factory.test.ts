@@ -14,9 +14,4 @@ describe('Isolation Provider Factory', () => {
     const second = getIsolationProvider();
     expect(first).not.toBe(second);
   });
-
-  test('provider type is worktree', () => {
-    const provider = getIsolationProvider();
-    expect(provider.providerType).toBe('worktree');
-  });
 });

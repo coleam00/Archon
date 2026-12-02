@@ -90,7 +90,7 @@ const ROOT_SCRIPTS = 'scripts/';
 /** The files the workspace shards' CI step runs before any package test. */
 const WORKSPACE_RUNNER_ENTRY_POINTS = ['scripts/validate.ts', 'scripts/repo-tests.ts'];
 
-function trackedFiles(repo: string, ...paths: string[]): string[] {
+export function trackedFiles(repo: string, ...paths: string[]): string[] {
   const result = Bun.spawnSync(['git', 'ls-files', '-z', '--', ...paths], {
     cwd: repo,
     stdout: 'pipe',
@@ -267,10 +267,10 @@ export function shouldRunPackTests(
 
 /**
  * A pull request runs the Linux jobs its change can affect. The other platforms and the builds
- * (`PUSH_ONLY_MODES`) wait for the push to `dev` or `main`, which runs every job (the whole
- * Windows suite only on `main`; `WINDOWS_FULL_SUITE_REF`). These paths are
- * the exception: a pull request that changes one runs every job, as a push does, because the
- * change can break any job on any platform and nothing narrower is safe to assume.
+ * (`PUSH_ONLY_MODES`) wait for the push to `dev` or `main`, which runs every job (some only on
+ * `main`; `MAIN_PUSH_ONLY_MODES`). These paths are the exception: a pull request that changes
+ * one runs every job, as a push does, because the change can break any job on any platform and
+ * nothing narrower is safe to assume.
  *   - `.github/workflows/`: changing the gate must run the gate.
  *   - The install and the root test configuration: the root manifest, the lockfile, `bunfig.toml`.
  *   - The scripts that make the decision and judge the result.
@@ -626,6 +626,7 @@ const MODES = {
   '--docker-build': 'docker-build',
   '--serve-binary': 'serve-binary',
   '--windows-full-suite': 'windows-full-suite',
+  '--scheduled-tests': 'scheduled-tests',
 } as const;
 export type Mode = 'suite' | (typeof MODES)[keyof typeof MODES];
 
@@ -634,17 +635,21 @@ const OPT_IN_MODES: ReadonlySet<Mode> = new Set([
   'pack-tests',
   'pack-fixtures',
   'windows-full-suite',
+  'scheduled-tests',
 ]);
 
 /**
- * A push runs the whole suite on Windows only on `main`. A push to `dev` runs the
- * Windows set (`full-matrix`) instead: on a slow runner the whole suite failed mostly on timing,
- * not on Windows behaviour (#5926). `main` keeps it because a release has no Windows test run of
- * its own. `dev` gets it once a day from the schedule (`scheduleDecision`). A pull request runs
- * it when its change runs every job, so its run can still prove the push; a dispatch runs it
- * when its `windows-full-suite` input asks.
+ * The modes a push runs only on `main`: the whole suite on Windows, and the scheduled-only test
+ * files (`// @archon-test-scheduled`) on Linux. A push to `dev` runs the Windows set
+ * (`full-matrix`) instead of the first, because on a slow runner the whole suite failed mostly on
+ * timing, not on Windows behaviour (#5926), and skips the second, which is too slow for every
+ * merge. `main` keeps both because a release has no scheduled run of its own. `dev` gets both
+ * once a day from the schedule (`scheduleDecision`). A pull request runs them when its change
+ * runs every job, so its run can still prove the push; a dispatch runs each when its input of
+ * the same name asks.
  */
-const WINDOWS_FULL_SUITE_REF = 'refs/heads/main';
+const MAIN_PUSH_ONLY_MODES: ReadonlySet<Mode> = new Set(['windows-full-suite', 'scheduled-tests']);
+const MAIN_REF = 'refs/heads/main';
 
 /**
  * A manual dispatch runs every job on every platform, and the opt-in checks only when their
@@ -660,8 +665,8 @@ export function dispatchDecision(mode: Mode, event: EventPayload): boolean {
   throw new Error(`The dispatch input ${mode} is ${JSON.stringify(value)}, not a boolean`);
 }
 
-/** What a schedule can turn on: the whole Windows suite, and the pack checks its job gates on. */
-const SCHEDULED_MODES = new Set<Mode>(['windows-full-suite', 'pack-tests', 'pack-fixtures']);
+/** What a schedule can turn on: the `main`-only push modes, and the pack checks a job gates on. */
+const SCHEDULED_MODES = new Set<Mode>([...MAIN_PUSH_ONLY_MODES, 'pack-tests', 'pack-fixtures']);
 
 export type ScheduleCoverage = { covered: boolean; why: string };
 
@@ -731,6 +736,7 @@ const PREDICATES: Record<Mode, (files: Iterable<string>) => boolean> = {
   'docker-build': files => shouldRunPushOnlyJob('docker-build', files),
   'serve-binary': files => shouldRunPushOnlyJob('serve-binary', files),
   'windows-full-suite': () => false,
+  'scheduled-tests': () => false,
 };
 
 function packPredicate(files: Iterable<string>): boolean {
@@ -766,11 +772,7 @@ async function main(): Promise<void> {
     console.log(await scheduledRun(mode));
     return;
   }
-  if (
-    eventName === 'push' &&
-    mode === 'windows-full-suite' &&
-    event.ref !== WINDOWS_FULL_SUITE_REF
-  ) {
+  if (eventName === 'push' && MAIN_PUSH_ONLY_MODES.has(mode) && event.ref !== MAIN_REF) {
     console.log(false);
     return;
   }

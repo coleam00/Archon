@@ -21,9 +21,6 @@ import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
 import { type ItemTarget, NoRunItemError, resolveItemTarget } from './item-target';
 
-export const WORKFLOW_LANDING_USAGE =
-  'Usage: archon workflow landing --item <key>|--item-of <run-id> --branch <name> [--from <start-point>] [--json]';
-
 export type WorkflowLandingRequest = ItemTarget & {
   branch: string;
   /** Create the branch on the remote from this start point before recording it. */

@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  cpSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -14,7 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { prepareWorkflowSource, preparedWorkflowSourceRecord } from '@archon/workflows/run-source';
 import { definitionsStartCommit } from './binding-definitions';
@@ -45,10 +46,10 @@ function commitAll(repo: string, message: string): void {
 
 /**
  * A remote with `dev`, an operator checkout cloned from it, and a second clone that lands
- * changes on the remote the operator has not pulled.
+ * changes on the remote the operator has not pulled. Built once with Git; each test gets a
+ * copy whose clones point at its own remote.
  */
-function project(): { checkout: string; upstream: string } {
-  const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));
+function buildProject(root: string): void {
   const remote = join(root, 'remote.git');
   Bun.spawnSync(['git', 'init', '-q', '--bare', '--initial-branch=dev', remote]);
   const clone = (name: string): string => {
@@ -72,7 +73,28 @@ function project(): { checkout: string; upstream: string } {
   write(upstream, 'src/app.ts', 'app\n');
   commitAll(upstream, 'initial');
   git(upstream, 'push', '-q', 'origin', 'dev');
-  return { checkout: clone('checkout'), upstream };
+  clone('checkout');
+}
+
+let template: string | undefined;
+afterAll(async () => {
+  if (template) await removeTempTree(template);
+});
+
+function project(): { checkout: string; upstream: string } {
+  if (template === undefined) {
+    template = realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-template-')));
+    buildProject(template);
+  }
+  const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));
+  cpSync(template, root, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+  // Point each copied clone at the copied remote. Git writes the URL into its config in its
+  // own spelling (on Windows, with escaped backslashes), so set it through Git rather than
+  // editing the file.
+  for (const clone of ['upstream', 'checkout']) {
+    git(join(root, clone), 'remote', 'set-url', 'origin', join(root, 'remote.git'));
+  }
+  return { checkout: join(root, 'checkout'), upstream: join(root, 'upstream') };
 }
 
 function land(upstream: string, files: Record<string, string>): void {

@@ -17,7 +17,7 @@ import { tmpdir } from 'os';
 import { executeWorkflow } from './executor';
 import { dryRunWorkflow } from './dry-run';
 import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
-import { prepareWorkflowSource, recordSelectedWorkflow } from './run-source';
+import { prepareWorkflowSource } from './run-source';
 import type { WorkflowConfig, WorkflowDeps } from './deps';
 import type { IWorkflowStore } from './store';
 import type { ResolvedWorkflow } from './schemas/workflow';
@@ -150,7 +150,6 @@ nodes:
     );
     const host = workflows.find(w => w.workflow.name === 'host')?.workflow;
     if (host === undefined) throw new Error('host not discovered from the capture');
-    await recordSelectedWorkflow(preparedSource.anchor.root, host.name);
     const result = await executeWorkflow(
       deps,
       makePlatform(),

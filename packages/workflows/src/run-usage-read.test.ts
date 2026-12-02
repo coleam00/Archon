@@ -46,6 +46,7 @@ function run(
     status: 'completed',
     outcome: null,
     completed_outcome: null,
+    files_retired_at: null,
     user_message: 'PRIVATE_MESSAGE',
     metadata,
     started_at: new Date(),

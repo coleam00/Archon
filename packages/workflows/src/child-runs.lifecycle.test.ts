@@ -2333,6 +2333,63 @@ nodes:
     );
   });
 
+  it('a failed child whose files retention retired fails its node naming retention, not re-driven', async () => {
+    await writeWorkflow(
+      'child-fails',
+      `
+name: child-fails
+description: always fails
+nodes:
+  - id: attempt
+    bash: "exit 3"
+`
+    );
+    await writeWorkflow(
+      'parent-retired-child',
+      `
+name: parent-retired-child
+description: parent whose failed child was retired
+nodes:
+  - id: sub
+    workflow: child-fails
+    input: "x"
+`
+    );
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const parent = await discover('parent-retired-child');
+    const first = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
+      conversationId: 'conv-db',
+    });
+    expect(first.success).toBe(false);
+    const child = [...store.runs.values()].find(r => r.workflow_name === 'child-fails');
+    const parentRun = [...store.runs.values()].find(
+      r => r.workflow_name === 'parent-retired-child'
+    );
+    if (!child || !parentRun) throw new Error('runs missing');
+    child.files_retired_at = new Date(0);
+    const claims = spyOn(store, 'resumeWorkflowRun');
+    const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
+    const second = await executeWorkflow(
+      deps,
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      parent,
+      'goal',
+      { conversationId: 'conv-db' },
+      { ...hydrated }
+    );
+    expect(second.success).toBe(false);
+    // Only the parent was claimed: the child was refused before it was prepared or claimed.
+    expect(claims.mock.calls.map(([id]) => id)).toEqual([parentRun.id]);
+    expect((await store.getWorkflowRun(child.id))?.status).toBe('failed');
+    const subFailed = store.events.filter(
+      e => e.event_type === 'node_failed' && e.step_name === 'sub'
+    );
+    expect(JSON.stringify(subFailed.at(-1)?.data)).toMatch(/run-file retention/i);
+  });
+
   it.each(['configuration', 'credential'] as const)(
     'fails child %s preflight before creating a child row or isolation',
     async failure => {

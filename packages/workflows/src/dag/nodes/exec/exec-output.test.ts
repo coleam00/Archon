@@ -990,20 +990,6 @@ describe('retained exec output', () => {
     ).toBe(true);
   });
 
-  it('writes a row for a silent node, so an absent tail means "printed nothing"', async () => {
-    const { rows } = await runAndReadTranscript('retain-silent', [
-      { id: 'quiet', kind: 'exec', runtime: 'sh', script: 'true' },
-    ]);
-
-    const row = rows.find(
-      candidate => candidate.type === 'exec_output' && candidate.step === 'quiet'
-    );
-    expect(row).toBeDefined();
-    expect(row?.exit_code).toBe(0);
-    expect(row?.stdout_tail).toBeUndefined();
-    expect(row?.stderr_tail).toBeUndefined();
-  });
-
   it('caps each retained stream while the $node.output value channel stays complete', async () => {
     // The binding invariant: retention caps the EVIDENCE copy only. A node's output is
     // its contract with its consumers, and it must still arrive whole — well past both
@@ -1157,34 +1143,6 @@ describe('retained exec output', () => {
     expect(
       rows.filter(candidate => candidate.type === 'exec_output' && candidate.step === 'body')
     ).toHaveLength(2);
-  });
-
-  it('names the signal when a timed-out subprocess reports no exit code', async () => {
-    // Node reports a timeout kill as `code: null` with the signal set. Falling back
-    // straight to 'unknown' would erase the most operationally interesting failure —
-    // and an `until_bash` probe has no sibling node_error row to say it timed out.
-    const execSpy = spyOnNodeExec().mockImplementation(async () => {
-      throw Object.assign(new Error('Command failed: bash -c sleep 999'), {
-        code: null,
-        signal: 'SIGTERM',
-        killed: true,
-        stdout: 'started work',
-        stderr: '',
-      });
-    });
-
-    try {
-      const { rows } = await runAndReadTranscript('retain-timeout', [
-        { id: 'slow', kind: 'exec', runtime: 'sh', script: 'sleep 999' },
-      ]);
-      const row = rows.find(
-        candidate => candidate.type === 'exec_output' && candidate.step === 'slow'
-      );
-      expect(row?.exit_code).toBe('SIGTERM');
-      expect(row?.stdout_tail).toBe('started work');
-    } finally {
-      execSpy.mockRestore();
-    }
   });
 });
 

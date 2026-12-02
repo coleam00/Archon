@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 import { expect, test } from 'bun:test';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -7,6 +8,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
+import { NODE_OUTPUT_MAX_BYTES } from '@archon/workflows/subprocess';
 import { requestRunLiveOwnerStop } from '@archon/core/services/run-live-owner';
 
 const posix = process.platform === 'win32' ? test.skip : test;
@@ -59,7 +61,7 @@ function commandBody(kind: 'bash' | 'script', mode: FixtureMode, dir: string): s
   if (completed) afterSpawn = 'c.unref();';
   else if (exitsAfterSpawn) afterSpawn = 'process.exit(0);';
   if (mode === 'overlap-buffer')
-    afterSpawn = `while (!require('fs').existsSync(${JSON.stringify(join(dir, 'stubborn'))})) await Bun.sleep(10); process.stdout.write('x'.repeat(2 * 1024 * 1024)); await c.exited;`;
+    afterSpawn = `while (!require('fs').existsSync(${JSON.stringify(join(dir, 'stubborn'))})) await Bun.sleep(10); process.stdout.write(Buffer.alloc(${NODE_OUTPUT_MAX_BYTES + 1}, 'x')); await c.exited;`;
   const script = `require('fs').writeFileSync(${JSON.stringify(rootFile)}, String(process.pid)); const c = Bun.spawn(${JSON.stringify(command)}, {detached: ${['escaped', 'escaped-live', 'escaped-redirected'].includes(mode)}, stdio: ${JSON.stringify(completed || mode === 'escaped-redirected' ? ['ignore', 'ignore', 'ignore'] : ['ignore', 'inherit', 'inherit'])}}); ${afterSpawn}`;
   const shell = `echo $$ > '${rootFile}'; ${command.map(arg => `'${arg}'`).join(' ')} ${completed ? '</dev/null >/dev/null 2>&1' : ''} & ${exitsAfterSpawn ? 'exit 0' : 'wait'}`;
   return kind === 'bash'

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, mock, spyOn, test } from 'bun:test';
 import type { BlockButtonAction, ButtonAction } from '@slack/bolt';
 import type { ChatContext, ChatRunActionResponse, RunActionResult } from '@archon/chat-contract';
 import { SlackAdapter } from './adapter';
@@ -67,6 +67,21 @@ async function click(action_id: string, value?: string): Promise<void> {
 function rendered(): string {
   return JSON.stringify(slack.updates);
 }
+/**
+ * Delivers node events under fake timers, then fires the 500 ms status-edit debounce they
+ * scheduled at once. Real timers return before the edit runs.
+ */
+async function nodeEvents(...events: Parameters<SlackPlugin['onRunEvent']>[0][]): Promise<number> {
+  jest.useFakeTimers();
+  try {
+    for (const event of events) await plugin.onRunEvent(event);
+    const editsBeforeDebounce = slack.updates.length;
+    jest.advanceTimersByTime(500);
+    return editsBeforeDebounce;
+  } finally {
+    jest.useRealTimers();
+  }
+}
 
 test('started runs react to their trigger and post a threaded status with cancel', async () => {
   await started();
@@ -90,25 +105,26 @@ test('host-owned conversations render after restart without an in-memory trigger
 });
 test('node bursts debounce status edits and preserve node arrival order', async () => {
   await started();
-  for (const state of ['running', 'completed'] as const)
-    await plugin.onRunEvent({
-      type: 'node_state',
+  const editsBeforeDebounce = await nodeEvents(
+    ...(['running', 'completed'] as const).map(state => ({
+      type: 'node_state' as const,
       runId: 'run',
       nodeId: 'plan',
       nodeName: 'plan',
       state,
       durationMs: 4000,
-    });
-  await plugin.onRunEvent({
-    type: 'node_state',
-    runId: 'run',
-    nodeId: 'apply',
-    nodeName: 'apply',
-    state: 'failed',
-    error: 'boom',
-  });
-  expect(slack.updates).toHaveLength(0);
-  await new Promise(resolve => setTimeout(resolve, 550));
+    })),
+    {
+      type: 'node_state',
+      runId: 'run',
+      nodeId: 'apply',
+      nodeName: 'apply',
+      state: 'failed',
+      error: 'boom',
+    }
+  );
+  expect(editsBeforeDebounce).toBe(0);
+  await new Promise(resolve => setTimeout(resolve, 0));
   expect(slack.updates).toHaveLength(1);
   expect(rendered()).toContain('4s');
   expect(rendered()).toContain('boom');
@@ -451,7 +467,7 @@ for (const status of ['completed', 'failed', 'cancelled', 'paused'] as const) {
       await barrier;
       return original(args);
     });
-    await plugin.onRunEvent({
+    await nodeEvents({
       type: 'node_state',
       runId: 'run',
       nodeId: 'work',
@@ -501,7 +517,7 @@ test('stop drains a timer-triggered Slack edit before stopping the client', asyn
     await barrier;
     return original(args);
   });
-  await plugin.onRunEvent({
+  await nodeEvents({
     type: 'node_state',
     runId: 'run',
     nodeId: 'work',
@@ -545,7 +561,7 @@ test('approval delivery recovery survives paused edits and clears after resume',
         return result;
       });
     });
-    await plugin.onRunEvent({
+    await nodeEvents({
       type: 'node_state',
       runId: 'run',
       nodeId: 'work',

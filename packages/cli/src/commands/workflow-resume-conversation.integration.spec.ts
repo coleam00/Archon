@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 /**
  * A resumed run keeps writing to its own conversation (#3328).
  *

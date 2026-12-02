@@ -21,6 +21,7 @@ import {
   mockRm,
   prRequest,
   ranGit,
+  REPO,
   readWorktreeLockSpy,
   realGit,
   refreshWorktreeIndexSpy,
@@ -45,6 +46,7 @@ import type { IIsolationStore } from '../store';
 import { classifyIsolationError } from '../errors';
 import { IsolationResolver } from '../resolver';
 import { WorktreeProvider } from './worktree';
+import { refuseUnappliedStartPoint } from './worktree/adopt';
 
 let provider: WorktreeProvider;
 beforeEach(() => {
@@ -774,7 +776,9 @@ describe('fork PRs', () => {
     });
   });
 
-  test.each(['already exists', 'cannot lock ref: unable to update local ref'])(
+  // The text is never classified, so any wording takes the same path; each retry waits
+  // 250 ms more, so one wording is enough.
+  test.each(['cannot lock ref: unable to update local ref'])(
     'a fork fetch failure containing %s never deletes a branch and has bounded retries',
     async text => {
       const error = new git.GitFailure(
@@ -1643,4 +1647,70 @@ describe('infrastructure failures through the resolver', () => {
       }
     });
   }
+});
+
+describe('reusing a checkout for a task with a start point', () => {
+  const worktree = git.toWorktreePath('/worktrees/factory-x');
+  const answer = (args: string[]): { stdout: string; stderr: string } => {
+    if (args.includes('rev-parse')) return { stdout: `${'f'.repeat(40)}\n`, stderr: '' };
+    if (args.includes('merge-base')) return { stdout: `${'b'.repeat(40)}\n`, stderr: '' };
+    return { stdout: '', stderr: '' };
+  };
+
+  test('accepts a start point already in the checkout history', async () => {
+    const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(true);
+    execSpy.mockImplementation(async (_cmd, args) => answer(args));
+    try {
+      await refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'main');
+      expect(ancestor).toHaveBeenCalledWith(worktree, 'f'.repeat(40));
+    } finally {
+      ancestor.mockRestore();
+    }
+  });
+
+  test('refuses a start point outside the checkout history and names the shared base', async () => {
+    const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
+    execSpy.mockImplementation(async (_cmd, args) => answer(args));
+    try {
+      const failure = await rejection(
+        refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'main')
+      );
+      expect(failure).toMatchObject({ kind: 'branch_exists' });
+      expect(failure.message).toContain(`based on ${'b'.repeat(12)}`);
+      // The start point resolves in the canonical repository: inside the worktree, HEAD
+      // would name the worktree's own commits and always pass.
+      expect(gitCalls()).toContainEqual([
+        '-C',
+        REPO,
+        'rev-parse',
+        '--verify',
+        '--end-of-options',
+        'main^{commit}',
+      ]);
+    } finally {
+      ancestor.mockRestore();
+    }
+  });
+
+  test('refuses a start point that shares no history with the checkout', async () => {
+    const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
+    execSpy.mockImplementation(async (_cmd, args) => {
+      if (args.includes('merge-base'))
+        throw new git.GitFailure(
+          'unclassified',
+          'no merge base',
+          Object.assign(new Error('no merge base'), { code: 1 })
+        );
+      return answer(args);
+    });
+    try {
+      const failure = await rejection(
+        refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'unrelated')
+      );
+      expect(failure).toMatchObject({ kind: 'branch_exists' });
+      expect(failure.message).toContain('shares no history with --from');
+    } finally {
+      ancestor.mockRestore();
+    }
+  });
 });

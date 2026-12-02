@@ -34,6 +34,9 @@ import {
   capturedSourceRoots,
   WorkflowSourceUnavailableError,
 } from '../workflow-source';
+import { skipFsyncInThisFile } from '../file-store/test-utils';
+
+skipFsyncInThisFile();
 
 // ---------------------------------------------------------------------------
 // Container write-back gate + suspend-on-pause (Phase C)

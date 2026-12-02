@@ -14,9 +14,6 @@ import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
 import { type ItemTarget, NoRunItemError, resolveItemTarget } from './item-target';
 
-export const WORKFLOW_MERGED_USAGE =
-  'Usage: archon workflow merged --item <key>|--item-of <run-id> --change <ref> --at <ISO> [--commit <sha>] [--json]';
-
 export type WorkflowMergedRequest = ItemTarget & {
   change: string;
   at: string;
