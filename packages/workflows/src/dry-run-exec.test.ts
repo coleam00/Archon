@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { makeTestWorkflow } from './test-utils';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { inputEnvKey } from './schemas/node-bindings';
+import { NODE_OUTPUT_MAX_BYTES } from './subprocess';
 
 const { temporaryDirectory } = useDryRunFiles();
 
@@ -63,6 +64,28 @@ describe('dry-run code execution', () => {
       state: 'failed',
       reason: "Bash node 'code' failed [exit 7]: nope",
     });
+  });
+
+  test('shares the live output limit: 5 MB completes, past the limit fails naming it', async () => {
+    const produce = (bytes: number) =>
+      makeTestWorkflow({
+        name: 'bash-large',
+        nodes: [{ id: 'producer', bash: `head -c ${bytes} /dev/zero | tr '\\0' x` }],
+      });
+    expect((await dryRunWorkflow({ workflow: produce(5_000_000), execCode: true })).outcome).toBe(
+      'completed'
+    );
+
+    const overflow = await dryRunWorkflow({
+      workflow: produce(NODE_OUTPUT_MAX_BYTES + 1),
+      execCode: true,
+    });
+    expect(overflow.outcome).toBe('failed');
+    const reason = overflow.trace[0]?.reason ?? '';
+    expect(reason).toContain("Bash node 'producer'");
+    expect(reason).toContain('[error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]');
+    expect(reason).toContain(String(NODE_OUTPUT_MAX_BYTES));
+    expect(reason).not.toContain('xxxx');
   });
 
   test.each([

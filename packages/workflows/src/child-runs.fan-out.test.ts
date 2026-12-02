@@ -177,6 +177,63 @@ nodes:
     ]);
   });
 
+  it('fans out over a script node whose output is far past 1 MiB (#6550)', async () => {
+    // Fifty items of 100,000 characters each: about 5 MB of JSON on the script's stdout.
+    // An item stays well under the argv/env size a child's $ARGUMENTS must fit in.
+    await writeWorkflow(
+      'fan-child-size',
+      `
+name: fan-child-size
+description: reports the size of its per-item argument
+mutates_checkout: false
+nodes:
+  - id: size
+    bash: |
+      printf '%s' "\${#ARGUMENTS}"
+`
+    );
+    await writeWorkflow(
+      'fan-parent-large',
+      `
+name: fan-parent-large
+description: fan out over a large produced list
+nodes:
+  - id: plan
+    runtime: bun
+    script: |
+      const items = Array.from({ length: 50 }, (_, i) => String(i).padEnd(100_000, 'x'));
+      process.stdout.write(JSON.stringify(items));
+  - id: work
+    workflow: fan-child-size
+    depends_on: [plan]
+    mutates_checkout: false
+    fan_out:
+      items: "$plan.output"
+`
+    );
+
+    const store = new InMemoryStore();
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discover('fan-parent-large'),
+      'goal',
+      { conversationId: 'conv-db' }
+    );
+
+    expect(result.success).toBe(true);
+    const children = [...store.runs.values()].filter(r => r.workflow_name === 'fan-child-size');
+    expect(children).toHaveLength(50);
+    const workCompleted = store.events.find(
+      e => e.event_type === 'node_completed' && e.step_name === 'work'
+    );
+    expect(JSON.parse(String(workCompleted?.data?.node_output))).toEqual(
+      Array.from({ length: 50 }, () => 100_000)
+    );
+  });
+
   it('refuses to load a fan-out workflow: node that declares output_format (#2453)', async () => {
     // The per-item contract belongs to each child's own `returns:` node; the caller
     // has nothing to assert, so the load rejects the workflow before a single child

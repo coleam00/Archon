@@ -147,6 +147,13 @@ export interface WorkflowRunOptions {
    * contents, read once at the invocation gate.
    */
   inputFiles?: Readonly<Record<string, string>>;
+  /**
+   * The inputs recorded on the run `--supersedes` names, when the start names that run's
+   * workflow (or names none). The start begins from them:
+   * `--input` and `--input-file` each replace the one input they name, and add one the
+   * record lacks. The route reads them with `recordedLaunchInputs`.
+   */
+  recordedInputs?: Readonly<Record<string, string>>;
   /** Raw repeatable `--model name=spec` mappings; parsed once at the invocation gate. */
   modelAssignments?: string[];
   /** Local YAML file supplying a sparse configuration layer for this run. */

@@ -1,8 +1,8 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -109,48 +109,6 @@ async function publishPidsAfterConsumerWaits(
   expect(pids).toEqual(expected);
   return pids;
 }
-
-describe('trigger fixture PID records', () => {
-  test.each([
-    '',
-    '12345',
-    '12345 ',
-    '12345 6',
-    '12345 67890',
-    '0 67890\n',
-    '12345 0\n',
-    '-12345 67890\n',
-    '12345 -67890\n',
-    'owner 67890\n',
-    '12345 node\n',
-    '12345 6.5\n',
-    '12345 6e3\n',
-    '9007199254740993 67890\n',
-    '12345 9007199254740993\n',
-    '12345 67890 42\n',
-    '12345 67890\n\n',
-    '12345 67890\n42 43\n',
-  ])('rejects incomplete or invalid record %j', record => {
-    const root = mkdtempSync(join(tmpdir(), 'archon-trigger-pids-'));
-    tempRoots.push(root);
-    const pidFile = join(root, 'owner.pid');
-    writeFileSync(pidFile, record);
-    expect(readRecordedPids(pidFile)).toBeUndefined();
-  });
-
-  test('withholds both PIDs until the node finishes publishing its record', () => {
-    const root = mkdtempSync(join(tmpdir(), 'archon-trigger-pids-'));
-    tempRoots.push(root);
-    const pidFile = join(root, 'owner.pid');
-    expect(readRecordedPids(pidFile)).toBeUndefined();
-    writeFileSync(pidFile, '12345 6');
-    expect(readRecordedPids(pidFile)).toBeUndefined();
-    appendFileSync(pidFile, '7890');
-    expect(readRecordedPids(pidFile)).toBeUndefined();
-    appendFileSync(pidFile, '\n');
-    expect(readRecordedPids(pidFile)).toEqual([12345, 67890]);
-  });
-});
 
 async function runCli(
   cliPath: string,

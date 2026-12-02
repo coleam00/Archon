@@ -355,7 +355,9 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
       value.plugin.version === metadata.version),
   'pr.reviews': byRef,
   'pr.threads': byRef,
-  'checks.state': byRef,
+  'checks.state': (request, value) =>
+    byRef(request, value) &&
+    (request.revision === undefined || value.revision === request.revision),
   'checks.commit': (request, value) =>
     sameRepo(value.repo, request.repo) &&
     (request.at.kind === 'revision'

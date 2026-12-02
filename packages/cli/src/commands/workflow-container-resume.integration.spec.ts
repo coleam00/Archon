@@ -448,8 +448,15 @@ test.each(['restart', 'credentials'] as const)(
   }
 );
 
-for (const stage of ['admission', 'restart', 'credentials', 'conversation'] as const) {
-  test.each(['SIGINT', 'SIGTERM'] as const)(
+// One signal per stage, alternating: both signals install the same handler, so each
+// stage needs one interruption and each signal still runs in two stages.
+const alternatingSignal = (index: number): 'SIGINT' | 'SIGTERM' =>
+  index % 2 === 0 ? 'SIGINT' : 'SIGTERM';
+
+for (const [index, stage] of (
+  ['admission', 'restart', 'credentials', 'conversation'] as const
+).entries()) {
+  test.each([alternatingSignal(index)])(
     `resume interruption during ${stage} fails the admitted run on %s`,
     async signal => {
       await fixture(async f => {
@@ -744,8 +751,10 @@ test.each(['execContext', 'container', 'both'] as const)(
   }
 );
 
-for (const stage of ['notice', 'announcement', 'subscription', 'lease'] as const) {
-  test.each(['SIGINT', 'SIGTERM'] as const)(
+for (const [index, stage] of (
+  ['notice', 'announcement', 'subscription', 'lease'] as const
+).entries()) {
+  test.each([alternatingSignal(index)])(
     `fresh container cleanup during ${stage} on %s`,
     async signal => {
       await fixture(async f => {

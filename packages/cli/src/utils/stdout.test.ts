@@ -46,8 +46,11 @@ const BUN = process.execPath;
 /** Tuned so the JSON payload lands in the size window proven to truncate pre-fix. */
 const WORKFLOW_COUNT = 40;
 const DESCRIPTION_WORDS = 450;
-/** Piped runs per assertion. The pre-fix failure was probabilistic (10/10 at this size). */
-const PIPED_RUNS = 10;
+/**
+ * Piped runs per assertion. The pre-fix build truncated 10/10 runs at this size, so three
+ * runs keep the detection while costing a third of the CLI starts.
+ */
+const PIPED_RUNS = 3;
 
 let repoDir: string;
 let archonHome: string;
@@ -167,8 +170,8 @@ describePosix('CLI human-readable console.log over a real pipe (#2400)', () => {
   /** Tuned so the human-readable payload lands in the proven truncation window. */
   const WORKFLOW_COUNT = 150;
   const DESCRIPTION_CHARS = 7000;
-  /** Piped runs per assertion. Pre-fix truncates 5/5; post-fix passes 10/10. */
-  const PIPED_RUNS = 5;
+  /** Piped runs per assertion. Pre-fix truncates 5/5, so two runs keep the detection. */
+  const PIPED_RUNS = 2;
 
   let repoDir: string;
   let archonHome: string;

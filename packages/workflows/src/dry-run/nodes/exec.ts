@@ -1,7 +1,7 @@
 import { scriptInvocation } from '../../script-invocation';
 import { bashInvocation } from '../../bash-invocation';
 import { mkdir } from 'node:fs/promises';
-import { execFileAsync, resolveBashPath } from '@archon/git';
+import { resolveBashPath } from '@archon/git';
 import { certifyExecOutput } from '../../dag/nodes/exec/exec-output';
 import { discoverScriptsForCwd } from '../../script-discovery';
 import {
@@ -12,10 +12,10 @@ import {
 import {
   hostSpawnFailure,
   isSubprocessTimeout,
-  redactSubprocessError,
+  runSubprocess,
+  subprocessCredentialValues,
   type RawSubprocessRejection,
 } from '../../subprocess';
-import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { assertWorkflowSourceIntegrity } from '../../workflow-source';
 import { buildExecNodeEnvironment } from '../../exec-environment';
 import { currentNodeScratchDir } from '../../workflow-variables';
@@ -60,10 +60,13 @@ export async function prepareCodeExecution(
   };
   return {
     env,
-    credentialValues: collectCredentialValues(
-      env,
-      ctx.protectedEnvKeys,
-      ctx.protectedCredentialValues
+    credentialValues: subprocessCredentialValues(
+      { kind: 'host' },
+      {
+        env,
+        protectedEnvKeys: ctx.protectedEnvKeys,
+        protectedCredentialValues: ctx.protectedCredentialValues,
+      }
     ),
   };
 }
@@ -78,21 +81,23 @@ export async function executeCodeNode(
 ): Promise<ReturnType<typeof certifyExecOutput> | { error: string }> {
   try {
     const { command, args, input } = await resolveCodeInvocation(node, code, ctx);
-    const { env, credentialValues } = await prepareCodeExecution(ctx, inputEnv, execution);
-    let result: Awaited<ReturnType<typeof execFileAsync>>;
+    const { env } = await prepareCodeExecution(ctx, inputEnv, execution);
+    let result: Awaited<ReturnType<typeof runSubprocess>>;
     try {
-      result = await execFileAsync(command, args, {
+      result = await runSubprocess({ kind: 'host' }, command, args, {
         input,
         cwd: ctx.execWorkspace,
         timeout: node.timeout ?? 300_000,
         env,
+        protectedEnvKeys: ctx.protectedEnvKeys,
+        protectedCredentialValues: ctx.protectedCredentialValues,
+        retention: { standalone: true },
       });
     } catch (error) {
-      const err = redactSubprocessError(error as RawSubprocessRejection, credentialValues);
-      return { error: codeNodeFailure(node, command, err) };
+      return { error: codeNodeFailure(node, command, error as RawSubprocessRejection) };
     }
     // The real run's gate, so a fixture cannot pass a node whose stdout the engine would reject.
-    return certifyExecOutput(node, result.stdout.replace(/\n$/, ''), credentialValues);
+    return certifyExecOutput(node, result.stdout.replace(/\n$/, ''), result.credentialValues);
   } catch (error) {
     return { error: (error as Error).message };
   }

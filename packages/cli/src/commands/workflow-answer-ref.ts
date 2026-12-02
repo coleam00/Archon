@@ -27,10 +27,6 @@ import { servedHosts } from '../utils/install-hosts';
 import { writeJsonLine } from '../utils/stdout';
 import { admittedByText } from './workflow-item-text';
 
-export const WORKFLOW_ANSWER_REF_USAGE =
-  'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
-  '       archon workflow answer --withdraw <ref> [--as <name>] [--json]';
-
 export type WorkflowAnswerRefRequest =
   | {
       ref: string;

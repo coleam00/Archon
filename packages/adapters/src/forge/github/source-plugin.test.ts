@@ -567,7 +567,10 @@ describe('GitHub source plugin observing open waits', () => {
     host = 'github.com',
     runsPending: boolean | null = false,
     // The checks the pull request's base requires (null: not established).
-    pr: { required?: CheckObservation[] | null } = {}
+    pr: {
+      required?: CheckObservation[] | null;
+      requiredUnknownReason?: string;
+    } = {}
   ) {
     const reads: unknown[] = [];
     const required = pr.required === undefined ? [] : pr.required;
@@ -603,6 +606,9 @@ describe('GitHub source plugin observing open waits', () => {
             required:
               required === null ? null : { units: required, summary: summarizeChecks(required) },
             runsPending,
+            ...(required === null && pr.requiredUnknownReason !== undefined
+              ? { requiredUnknownReason: pr.requiredUnknownReason }
+              : {}),
           };
         },
         issuesWithLabel: async (): Promise<never> => {
@@ -664,6 +670,21 @@ describe('GitHub source plugin observing open waits', () => {
     expect(observed.acceptances[0]?.receipt.deliveryId).toBe(
       `observe:check:github.com/owner/repo@${revision}:check:77:completed:success:checks-done:pr-7`
     );
+  });
+
+  test('each check at the commit is its own delivery, in the order read, a running one with no result', async () => {
+    const anyCheck = binding({
+      bindingId: 'any-check',
+      selector: { kind: 'check.changed', actions: ['changed'] },
+      wake: { workflow: 'host', wait: 'checks', about: { field: 'check.revision' } },
+    });
+    const { observe } = await observer([anyCheck]);
+    const { forge } = reader([unit('78', 'in_progress'), unit('77', 'completed')]);
+    const observed = await observe({ labels: [], waits: [wait], forge });
+    expect(observed.acceptances.map(acceptance => acceptance.receipt.deliveryId)).toEqual([
+      `observe:check:github.com/owner/repo@${revision}:check:78:running::any-check:pr-7`,
+      `observe:check:github.com/owner/repo@${revision}:check:77:completed:success:any-check:pr-7`,
+    ]);
   });
 
   test('the same state again is the same delivery; another item or binding is a new one', async () => {
@@ -1097,6 +1118,22 @@ describe('GitHub source plugin observing open waits', () => {
     expect(
       (await observe({ labels: [], waits: [wait], forge: unknown.forge })).acceptances
     ).toEqual([]);
+  });
+
+  test('a settled-check wait the policy read cannot settle is named as not observed', async () => {
+    const { observe } = await observer([settledWake]);
+    const { forge } = reader([unit('77', 'completed')], [], 'github.com', false, {
+      required: null,
+      requiredUnknownReason: 'GitHub API request failed with HTTP 403',
+    });
+    const observed = await observe({ labels: [], waits: [wait], forge });
+    expect(observed.acceptances).toEqual([]);
+    expect(observed.unserved).toEqual([
+      {
+        wait: { workflowName: 'host', event: 'checks', about: revision, itemKey: 'pr-7' },
+        reason: 'the checks cannot settle: GitHub API request failed with HTTP 403',
+      },
+    ]);
   });
 
   test('a settled-check wait is read at its own commit, and needs a pull request', async () => {

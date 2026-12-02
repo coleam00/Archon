@@ -756,19 +756,23 @@ Archon's `dev`. At each Archon release, on the same day:
    `/test-release curl-mac` install in a temp dir. Use a scratch home, never your live install, and a scratch repository with a GitHub remote:
 
    ```bash
-   PACK_HOME=$(mktemp -d)
+   PACK_HOME=$(mktemp -d); W=$(mktemp -d)
    pk() { env -u DATABASE_URL ARCHON_HOME="$PACK_HOME" "$BINARY" "$@"; }
-   pk provider add claude
+   # `plugin add` takes a tag, never a branch, so pack dev is proved from a clone.
+   git clone -q -b dev https://github.com/dynamous-community/archon-software-factory.git "$W/pack"
+   git clone -q <a repository with a GitHub remote> "$W/repo" && cd "$W/repo"
+   pk provider add claude && pk ai default claude
    pk plugin add coleam00/Archon/plugins/forge-github@vx.y.z
-   pk plugin add dynamous-community/archon-software-factory@dev
-   pk validate workflows                # in the scratch repository; must list no errors
-   # in the scratch repository; host, user, checkout and folder default and are printed
-   pk pack bindings dynamous-community.archon-software-factory --repo github.com/<owner>/<name>
-   rm -rf "$PACK_HOME"
+   pk validate workflows --workflow-source "$W/pack"     # must list no errors
+   pk pack bindings archon-software-factory --workflow-source "$W/pack" --repo github.com/<owner>/<name>
    ```
 
-   Then order one small item through it on a throwaway repository and see it reach its
-   first ask. Every binding file `pack bindings` writes must register with `trigger add`.
+   Register every file it wrote except the order file and the three label files (the pack
+   README's step 4 has the loop), then `pk trigger check` must exit 0. Then order one small item through it on a throwaway repository and see it reach its
+   first ask. Remove `$PACK_HOME` and `$W` afterwards.
+
+   After merging (step 2), check that the published pack installs: `pk plugin add
+   dynamous-community/archon-software-factory` with no tag gets `main`.
 
 2. **Merge pack `dev` into `main` and tag `main`** with this Archon version:
 

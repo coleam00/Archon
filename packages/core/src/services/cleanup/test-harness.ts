@@ -28,6 +28,7 @@ import type * as ConversationDb from '../../db/conversations';
 import type * as SessionDb from '../../db/sessions';
 import type * as CodebaseDb from '../../db/codebases';
 import type * as ConfigLoader from '../../config/config-loader';
+import type * as RunRetention from './run-retention';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as CheckoutPresence from './checkout-presence';
 import type { CleanupOperationResult } from './merged-sweep';
@@ -350,6 +351,14 @@ mock.module('../../config/config-loader', () => ({
   loadRepoConfig: mockLoadRepoConfig,
 }));
 
+// The scheduled cycle's retention pass reads the global config and the workflow store;
+// neither may be the real one here. Retention defaults to off.
+export const mockRunConfiguredRetention = mock<typeof RunRetention.runConfiguredRetention>();
+mock.module('./run-retention', () => ({
+  runRetentionPass: mock(),
+  runConfiguredRetention: mockRunConfiguredRetention,
+}));
+
 // The fixtures' checkout paths are fake, so the merged sweep's presence check is mocked;
 // it defaults to present.
 export const mockCheckoutExists = mock<typeof CheckoutPresence.checkoutExists>();
@@ -369,6 +378,7 @@ export function resetCleanupMocks(): void {
     { id: RETAINING_PLATFORM, workspaceRetention: 'retain' },
   ]);
   mockLogger.warn.mockClear();
+  mockRunConfiguredRetention.mockReset().mockResolvedValue(undefined);
   mockHasUncommittedChanges.mockReset().mockResolvedValue(false);
   mockWorktreeExists.mockReset().mockResolvedValue(false);
   mockGetDefaultBranch.mockReset().mockResolvedValue(toBranchName('main'));

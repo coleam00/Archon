@@ -66,7 +66,33 @@ export type RawSubprocessRejection = Omit<ExecFileException, 'signal'> & {
   cancelled?: true;
   /** Spawn's close event includes null when the command exited without a signal. */
   signal?: string | null;
+  /**
+   * The node's output passed {@link NODE_OUTPUT_MAX_BYTES}; the kept stream is cut short
+   * and must not be read as complete. `stream` and `receivedBytes` are known only on the
+   * owned-group path: execFile does not say which stream overflowed.
+   */
+  outputLimit?: OutputLimit;
 };
+
+interface OutputLimit {
+  limitBytes: number;
+  stream?: 'stdout' | 'stderr';
+  receivedBytes?: number;
+}
+
+/**
+ * The most a node subprocess may write to each of stdout and stderr. It bounds memory:
+ * the whole of stdout is held as the node's value. Applies to every execution path.
+ */
+export const NODE_OUTPUT_MAX_BYTES = 64 * 1024 * 1024;
+
+/** The operator-facing text of an output-limit failure; it quotes none of the output. */
+function describeOutputLimit({ limitBytes, stream, receivedBytes }: OutputLimit): string {
+  const limit = `${stream ?? 'output'} passed the node output limit of ${String(limitBytes)} bytes (${String(limitBytes / (1024 * 1024))} MiB)`;
+  return receivedBytes === undefined
+    ? `${limit}; more than ${String(limitBytes)} bytes were written`
+    : `${limit}; ${String(receivedBytes)} bytes were received before it was stopped`;
+}
 
 /**
  * The errno of a host command that could not be spawned. In a container the spawned
@@ -98,11 +124,11 @@ export function isSubprocessTimeout(error: RawSubprocessRejection): boolean {
  * timeout into a generic failure.
  *
  * `cmd` and `spawnargs` are not redundant with `message`. They can be the only
- * carriers when the rejection
- * is not a non-zero exit: a maxBuffer overflow rejects with `message` = 'stdout
- * maxBuffer length exceeded' — no argv at all — so the credentials survive solely
- * in `cmd`. Pino serializes every enumerable `err` property, so an unredacted `cmd`
- * writes the token to the detached-run log even when `message` is already clean.
+ * carriers when the rejection is not a non-zero exit: an output-limit overflow
+ * rejects with a `message` that names the limit — no argv at all — so the
+ * credentials survive solely in `cmd`. Pino serializes every enumerable `err`
+ * property, so an unredacted `cmd` writes the token to the detached-run log even
+ * when `message` is already clean.
  */
 export function redactSubprocessError(
   e: RawSubprocessRejection,
@@ -342,7 +368,7 @@ export async function runSubprocess(
               env: options.env,
               input: options.input,
             }),
-            { timeout: options.timeout, input: options.input }
+            { timeout: options.timeout, input: options.input, maxBuffer: NODE_OUTPUT_MAX_BYTES }
           )
         : await execHostSubprocess(cmd, args, options, subprocessEnv);
 
@@ -367,7 +393,14 @@ export async function runSubprocess(
     // failure's preview) redacts against exactly this set rather than resolving its own.
     return { ...result, credentialValues };
   } catch (err) {
-    const rejection = redactSubprocessError(err as RawSubprocessRejection, credentialValues);
+    const raw = err as RawSubprocessRejection;
+    // execFile's overflow message names neither the limit nor the node; the owned group
+    // already set `outputLimit`. Branch on the code, never on Node's message text.
+    if (raw.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && !raw.outputLimit) {
+      raw.outputLimit = { limitBytes: NODE_OUTPUT_MAX_BYTES };
+      raw.message = describeOutputLimit(raw.outputLimit);
+    }
+    const rejection = redactSubprocessError(raw, credentialValues);
     // `redactSubprocessError` already scrubbed these fields in place, so retention reads
     // the same safe values every other failure consumer sees.
     if (!('standalone' in retention))
@@ -428,7 +461,11 @@ function execHostSubprocess(
       },
     });
   }
-  return execFileAsync(cmd, args, { ...shared, input: options.input });
+  return execFileAsync(cmd, args, {
+    ...shared,
+    input: options.input,
+    maxBuffer: NODE_OUTPUT_MAX_BYTES,
+  });
 }
 
 // Explicit <&0 keeps bash from replacing the background watcher's stdin with /dev/null.
@@ -501,8 +538,9 @@ interface OwnedGroup {
   readonly posix: boolean;
   /** An unrecorded command's watcher ends its group when the owner's pipe closes. */
   readonly lifeline: false | 'setup' | 'input';
-  stdout: Buffer;
-  stderr: Buffer;
+  /** Chunks kept so far, joined once at settle; never more than the limit in total. */
+  stdout: StreamOutput;
+  stderr: StreamOutput;
   failure?: RawSubprocessRejection;
   inputError?: Error;
   timedOut: boolean;
@@ -513,7 +551,11 @@ interface OwnedGroup {
   terminationError?: Error;
 }
 
-const OUTPUT_MAX_BUFFER = 1024 * 1024;
+interface StreamOutput {
+  chunks: Buffer[];
+  /** Bytes the stream delivered, including any past the limit that were not kept. */
+  received: number;
+}
 
 export async function execOwnedProcessGroup(
   cmd: string,
@@ -570,8 +612,8 @@ function spawnOwnedGroup(
     recorder: node?.recorder,
     posix,
     lifeline,
-    stdout: Buffer.alloc(0),
-    stderr: Buffer.alloc(0),
+    stdout: { chunks: [], received: 0 },
+    stderr: { chunks: [], received: 0 },
     timedOut: false,
     cancelled: false,
     exited: false,
@@ -645,11 +687,21 @@ function armAbort(group: OwnedGroup): () => void {
 }
 
 function collectOutput(group: OwnedGroup, stream: 'stdout' | 'stderr', chunk: Buffer): void {
-  const previous = group[stream];
-  group[stream] = Buffer.concat([previous, chunk.subarray(0, OUTPUT_MAX_BUFFER - previous.length)]);
-  if (previous.length + chunk.length <= OUTPUT_MAX_BUFFER || group.failure) return;
-  group.failure = Object.assign(new Error(`${stream} maxBuffer length exceeded`), {
+  const output = group[stream];
+  const kept = Math.min(output.received, NODE_OUTPUT_MAX_BYTES);
+  if (kept < NODE_OUTPUT_MAX_BYTES)
+    output.chunks.push(chunk.subarray(0, NODE_OUTPUT_MAX_BYTES - kept));
+  output.received += chunk.length;
+  if (output.received <= NODE_OUTPUT_MAX_BYTES || group.failure) return;
+  const outputLimit = {
+    limitBytes: NODE_OUTPUT_MAX_BYTES,
+    stream,
+    receivedBytes: output.received,
+  };
+  // The code stays execFile's, so every reader classifies both paths alike.
+  group.failure = Object.assign(new Error(describeOutputLimit(outputLimit)), {
     code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+    outputLimit,
   });
   clearTimeout(group.timer);
   stopGroup(group, !group.node || group.recorder?.mode === 'detached-posix');
@@ -713,7 +765,10 @@ function settleOwnedGroup(
   // child.kill reported for it, as documented for `exit_code`.
   const exit =
     group.node && group.termination && !group.posix ? { code: null, signal: 'SIGTERM' } : closed;
-  const output = { stdout: group.stdout.toString('utf8'), stderr: group.stderr.toString('utf8') };
+  const output = {
+    stdout: Buffer.concat(group.stdout.chunks).toString('utf8'),
+    stderr: Buffer.concat(group.stderr.chunks).toString('utf8'),
+  };
   if (group.timedOut || group.cancelled || group.failure || exit.code !== 0)
     throw ownedGroupRejection(group, exit, output);
   if (group.inputError) throw Object.assign(group.inputError, output);
