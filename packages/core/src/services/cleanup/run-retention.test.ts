@@ -206,7 +206,14 @@ test('a run holding a link whose target is missing, through a directory relocate
   await symlink(join(outside, 'sub'), join(projectRoot, 'hop'));
   const parentRelative = join(getRunArtifactsDirForRoot(projectRoot, id(3)), 'up');
   await symlink(`${join(realRoot, 'hop')}/../gone`, parentRelative);
-  const runs = [1, 2, 3];
+  // Run 4 names a file as a directory: nothing past it exists, so a `..` after it cannot
+  // step back, through `back`, into the repo.
+  await writeRunFiles(projectRoot, id(4));
+  await writeFile(join(outside, 'sub', 'file'), 'not a directory');
+  await symlink(realRoot, join(outside, 'sub', 'back'));
+  const blocked = join(getRunArtifactsDirForRoot(projectRoot, id(4)), 'blocked');
+  await symlink(`${join(realRoot, 'hop', 'file')}/../back/gone`, blocked);
+  const runs = [1, 2, 3, 4];
   const { store, claims } = storeOf({ eligible: runs.map(n => run(n)), kept: [] });
 
   const dry = await runRetentionPass(store, { days: 14, apply: false });
@@ -218,7 +225,7 @@ test('a run holding a link whose target is missing, through a directory relocate
   const applied = await runRetentionPass(store, { days: 14, apply: true });
   expect(claims).toEqual([]);
   expect(applied.projects).toEqual([]);
-  for (const link of [dangling, chained, parentRelative])
+  for (const link of [dangling, chained, parentRelative, blocked])
     expect((await lstat(link)).isSymbolicLink()).toBe(true);
 });
 

@@ -15,7 +15,7 @@
  */
 import type { Dirent } from 'node:fs';
 import { constants } from 'node:fs';
-import { access, lstat, readdir, readlink, realpath, rm } from 'node:fs/promises';
+import { access, lstat, readdir, readlink, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 import {
   RUN_ID_PATTERN,
@@ -492,11 +492,11 @@ export async function removalCandidate(
 
 /**
  * Where a path really leads: its real path or, when it does not exist, as far as it gets,
- * walked one component at a time on disk. A `..` steps up from where the walk really is,
- * never from the spelling, and a dangling link is followed from where it really sits. The
- * walk ends at the first component that is missing, or that cannot be entered because a
- * file stands where a directory is named, and names that place: nothing past it exists, so
- * a later `..` cannot bring the target back inside the workspace. A loop of links is
+ * walked one component at a time on disk, in the order the filesystem would. A `..` steps
+ * up from where the walk really is, never from the spelling, and a dangling link is followed
+ * from where it really sits. The walk ends at the first component that is missing, or at one
+ * that is not a directory when more follow, and names that place: nothing past it exists, so
+ * no later `.` or `..` can bring the target back inside the workspace. A loop of links is
  * `realpath`'s ELOOP, thrown, so nothing is removed.
  */
 async function linkTarget(path: string): Promise<string> {
@@ -507,8 +507,12 @@ async function linkTarget(path: string): Promise<string> {
   }
   const root = parse(path).root;
   let at = root;
-  for (const part of path.slice(root.length).split(sep)) {
-    if (part === '' || part === '.') continue;
+  // Windows takes either separator, so a link's target may mix them.
+  for (const part of path.slice(root.length).split(sep === '/' ? '/' : /[\\/]/)) {
+    if (part === '') continue;
+    // `at` exists and is real; one that is not a directory cannot be entered.
+    if (!(await stat(at)).isDirectory()) return at;
+    if (part === '.') continue;
     if (part === '..') {
       at = dirname(at);
       continue;
