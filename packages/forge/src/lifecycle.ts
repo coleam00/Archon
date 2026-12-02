@@ -450,6 +450,9 @@ export const attachmentContentTypeSchema = z.enum([
   'image/gif',
   'image/webp',
 ]);
+// A pattern rather than `z.base64()`: its JSON Schema `contentEncoding` keyword is
+// one the script API type generator cannot state.
+export const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /** The most decoded bytes one `attachment.put` stores. */
 export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
 /**
@@ -463,14 +466,9 @@ export const attachmentPutRequestSchema = requestBase.extend({
   op: z.literal('attachment.put'),
   repo: repoRefSchema,
   contentType: attachmentContentTypeSchema,
-  // A pattern rather than `z.base64()`: its JSON Schema `contentEncoding` keyword is
-  // one the script API type generator cannot state.
   content: z
     .string()
-    .regex(
-      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/,
-      'content must be base64'
-    )
+    .regex(BASE64_PATTERN, 'content must be base64')
     .refine(
       value => {
         const bytes = Buffer.byteLength(value, 'base64');
