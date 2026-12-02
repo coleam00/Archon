@@ -813,8 +813,9 @@ describe('archon pack bindings: start limits', () => {
 });
 
 describe('archon pack bindings: --labellers', () => {
-  // A label binding with its own predicate, one with none, and a label wake, beside the
-  // fixture's timers, fire-only binding and non-label event binding.
+  // A label binding with its own predicates, including a labeller list narrower than the
+  // operator's, one with none, and a label wake, beside the fixture's timers, fire-only
+  // binding and non-label event binding.
   const LABELLED = `${DECLARATION}  ordered:
     workflow: fixture-sweep
     resource: ordered
@@ -824,6 +825,7 @@ describe('archon pack bindings: --labellers', () => {
       actions: [added]
       predicates:
         - { field: label.name, equals: factory }
+        - { field: label.actor.login, in: [Wirasm] }
     item: { field: subject.number, prefix: issue- }
     inputs:
       number: { event: subject.number }
@@ -893,6 +895,7 @@ describe('archon pack bindings: --labellers', () => {
     // Without the flag each label selector holds exactly what the pack declares.
     expect(predicatesOf(before[await fileFor('ordered')])).toEqual([
       { field: 'label.name', equals: 'factory' },
+      { field: 'label.actor.login', in: ['Wirasm'] },
     ]);
     expect(predicatesOf(before[await fileFor('any-label')])).toBeUndefined();
     expect(predicatesOf(before[await fileFor('relabelled')])).toBeUndefined();
@@ -916,6 +919,12 @@ describe('archon pack bindings: --labellers', () => {
     }
     // Every other file is what the command writes without the flag.
     expect(after).toEqual(expected);
+    // The pack's own, narrower labeller list stays beside the operator's.
+    expect(predicatesOf(after[await fileFor('ordered')])).toEqual([
+      { field: 'label.name', equals: 'factory' },
+      { field: 'label.actor.login', in: ['Wirasm'] },
+      actor,
+    ]);
     const printed: string[] = logSpy.mock.calls.flat().join('\n').split('\n');
     expect(
       printed.some(line => [...LABEL_BINDINGS, 'Wirasm', 'octo'].every(word => line.includes(word)))

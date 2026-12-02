@@ -161,6 +161,19 @@ describe('authored forge bindings', () => {
       matchForgeEvent(listed, { ...labelled, actor: { ...labelled.actor, login: 'stranger' } })
     ).toBe(false);
     expect(matchForgeEvent(listed, { ...labelled, actor: null })).toBe(false);
+    // Several labeller predicates all apply: a pack's own list and the install's.
+    const both = forgeEventSelectorSchema.parse({
+      kind: 'label.changed',
+      actions: ['added'],
+      predicates: [
+        { field: 'label.actor.login', in: ['wirasm'] },
+        { field: 'label.actor.login', in: ['Wirasm', 'octo'] },
+      ],
+    });
+    expect(matchForgeEvent(both, labelled)).toBe(true);
+    expect(
+      matchForgeEvent(both, { ...labelled, actor: { ...labelled.actor, login: 'octo' } })
+    ).toBe(false);
     // Without the predicate a selector admits every labeller, as before.
     expect(
       matchForgeEvent(
