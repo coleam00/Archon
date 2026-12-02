@@ -2879,6 +2879,35 @@ declare module 'archon:script' {
         readonly hostId: string;
         readonly behind: number;
       };
+    } | {
+      readonly kind: 'no_waker';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly continuations: ReadonlyArray<{
+        readonly runId: string;
+        readonly workflow: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+      }>;
+      readonly lastPass: string | null;
+      readonly wakeWith: ReadonlyArray<string>;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -3687,6 +3716,35 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly behind: number;
         };
+      } | {
+        readonly kind: 'no_waker';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly continuations: ReadonlyArray<{
+          readonly runId: string;
+          readonly workflow: string;
+          readonly project: {
+            readonly key: string;
+            readonly codebaseId: string | null;
+            readonly name: string;
+          } | null;
+        }>;
+        readonly lastPass: string | null;
+        readonly wakeWith: ReadonlyArray<string>;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';
