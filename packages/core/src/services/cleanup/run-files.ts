@@ -373,6 +373,9 @@ export async function findOrphanRunFiles(
   let roots = projects;
   if (roots === undefined) {
     const workspace = await workspaceProjects();
+    // A listing that removes must not skip what it could not read.
+    const [unread] = workspace.unread;
+    if (unread) throw unread.error;
     result.linked.push(...workspace.linked);
     roots = workspace.roots;
   }
@@ -403,14 +406,28 @@ type RunIdOf = (name: string) => string | null;
 /**
  * Every project root, two levels under the workspaces root, and the owner directories and
  * project roots there that are not where their names say (`containment`): they are not
- * followed, so their files are not Archon's to scan.
+ * followed, so their files are not Archon's to scan. A directory that cannot be listed is
+ * in `unread` with its error, and discovery goes on with the rest.
  */
 export async function workspaceProjects(): Promise<{
   roots: string[];
   linked: { path: string; linksTo: string }[];
+  unread: { path: string; error: unknown }[];
 }> {
   const workspaces = getArchonWorkspacesPath();
-  const found = { roots: [] as string[], linked: [] as { path: string; linksTo: string }[] };
+  const found = {
+    roots: [] as string[],
+    linked: [] as { path: string; linksTo: string }[],
+    unread: [] as { path: string; error: unknown }[],
+  };
+  const list = async (dir: string): Promise<Dirent[]> => {
+    try {
+      return await children(dir);
+    } catch (error) {
+      found.unread.push({ path: dir, error });
+      return [];
+    }
+  };
   /** The entry's directory when it is one in place; a link is recorded in `linked`. */
   const place = async (path: string, entry: Dirent): Promise<boolean> => {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) return false;
@@ -418,10 +435,10 @@ export async function workspaceProjects(): Promise<{
     if (typeof where === 'object') found.linked.push({ path, linksTo: where.linksTo });
     return where === 'contained';
   };
-  for (const owner of await children(workspaces)) {
+  for (const owner of await list(workspaces)) {
     const ownerPath = join(workspaces, owner.name);
     if (!(await place(ownerPath, owner))) continue;
-    for (const project of await children(ownerPath)) {
+    for (const project of await list(ownerPath)) {
       const path = join(ownerPath, project.name);
       if (await place(path, project)) found.roots.push(path);
     }

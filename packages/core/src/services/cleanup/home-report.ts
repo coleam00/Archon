@@ -161,6 +161,8 @@ export async function readHomeReport(
 
   const storage = await inspection.measure();
   const workspace = await workspaceProjects();
+  for (const { path, error } of workspace.unread)
+    failed.push({ path, error: `not listed: ${describeError(error)}` });
   const eventsByRoot = await eventsByProject(storage, store, failed);
 
   // Every project the home has, the pass reached, or event rows name, each decided once by

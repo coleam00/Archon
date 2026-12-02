@@ -259,10 +259,14 @@ test('each category of each project splits into eligible, orphan, recent and hel
     // The run with no row, and the moved project's, which is not measured.
     unattributedEvents: 8,
   });
-  expect(report.outside).toEqual([
-    { path: moved, linksTo: await realpath(elsewhere) },
-    { path: relocated, linksTo: await realpath(relocatedTree) },
-  ]);
+  // Directory listing order differs by filesystem, so the list is compared as a set.
+  const byPath = (a: { path: string }, b: { path: string }) => a.path.localeCompare(b.path);
+  expect([...report.outside].sort(byPath)).toEqual(
+    [
+      { path: moved, linksTo: await realpath(elsewhere) },
+      { path: relocated, linksTo: await realpath(relocatedTree) },
+    ].sort(byPath)
+  );
   const byKey = Object.fromEntries(report.projects.map(project => [project.key, project]));
   expect(Object.keys(byKey).sort()).toEqual(['owner/linked', 'owner/other', 'owner/repo']);
   expect(byKey['owner/linked']?.outside).toEqual([
@@ -394,6 +398,26 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       expect(report.total).toBeGreaterThan(0);
     } finally {
       await chmod(join(repo, 'logs'), 0o755);
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'an owner directory that cannot be listed is reported, and the readable owners are still measured',
+  async () => {
+    await file(getRunLogPathForRoot(repo, id(1)), 200);
+    const locked = join(getArchonWorkspacesPath(), 'locked');
+    await mkdir(join(locked, 'project'), { recursive: true });
+    await chmod(locked, 0o000);
+    try {
+      const { inspection } = inspectionOf([{ n: 1, root: repo, ended: 30 }]);
+      const report = await readHomeReport(inspection);
+      expect(report.complete).toBe(false);
+      expect(report.failed.map(failure => failure.path)).toContain(locked);
+      expect(report.projects.map(project => project.key)).toContain('owner/repo');
+      expect(report.totals.logs.eligible).toBe(200);
+    } finally {
+      await chmod(locked, 0o755);
     }
   }
 );

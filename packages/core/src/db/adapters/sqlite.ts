@@ -2,7 +2,7 @@
  * SQLite adapter using bun:sqlite
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Database, SQLiteError, type SQLQueryBindings } from 'bun:sqlite';
+import { Database, SQLiteError, constants, type SQLQueryBindings } from 'bun:sqlite';
 import { existsSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { pathToFileURL } from 'node:url';
@@ -79,9 +79,14 @@ export class SqliteAdapter implements IDatabase {
       // cannot create. With no `-wal`, every committed page is in the main file (no writer
       // has it open), so it is read as immutable: SQLite then creates and locks nothing. A
       // writer that opens it meanwhile writes to a WAL this reader does not see.
+      // SQLITE_OPEN_URI: a build without URI filenames compiled in (Bun's on Linux) would
+      // otherwise take the URI as a literal file name.
       this.db = existsSync(`${dbPath}-wal`)
         ? new Database(dbPath, { readonly: true })
-        : new Database(`${pathToFileURL(dbPath).href}?immutable=1`, { readonly: true });
+        : new Database(
+            `${pathToFileURL(dbPath).href}?immutable=1`,
+            constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI
+          );
       this.db.run('PRAGMA busy_timeout = 5000');
       try {
         const digest = SqliteAdapter.schemaDigest;
