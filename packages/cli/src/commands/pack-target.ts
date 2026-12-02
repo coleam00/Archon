@@ -2,12 +2,12 @@
  * What `archon pack bindings` writes for: the flags as given, and a default on this
  * machine for each of `--host`, `--run-as`, `--cwd` and `--out` the operator left out.
  */
-import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   assertCheckoutRemote,
   ProjectRegistrationError,
 } from '@archon/core/services/registration-remote';
+import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import { findRepoRoot } from '@archon/git';
 import { getArchonHome } from '@archon/paths';
 import { cliRunAsUser } from '../utils/cli-run-as';
@@ -91,7 +91,7 @@ async function currentCheckout(repo: Target['repo']): Promise<string> {
 
 /**
  * The target from the flags, with every omitted one defaulted for this machine: the
- * server's `ARCHON_TRIGGER_HOST` or the host name, the user `trigger whoami` reports, the
+ * trigger host the server drains (`defaultTriggerHost`), the user `trigger whoami` reports, the
  * checkout of `--repo` around the current directory, and a folder under the Archon home,
  * never in the repository, because the files name this machine's paths and user. An
  * explicit flag always wins.
@@ -112,14 +112,11 @@ export async function targetFrom(
 
   let hostId = options.host;
   if (hostId === undefined) {
-    // The host this install's server drains, when it names one, so its event bindings
-    // start; else the machine's name. `trigger fire` and a run end drain the host the
-    // files themselves name, so either matches this machine's other starts.
-    const serverHost = process.env.ARCHON_TRIGGER_HOST?.trim();
-    hostId = serverHost
-      ? choose('host', serverHost, 'ARCHON_TRIGGER_HOST')
-      : choose('host', hostname().trim(), "this machine's host name");
-    if (!hostId) throw new Error("Pass --host <host-id>: this machine's host name is empty.");
+    // The host this machine's server drains, so its starts run there. `trigger fire` and
+    // a run end drain the host the files themselves name, so it also matches this
+    // machine's other starts.
+    const host = defaultTriggerHost();
+    hostId = choose('host', host.hostId, host.from);
   }
   const cwd =
     absolute(options.cwd) ??

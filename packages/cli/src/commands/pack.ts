@@ -514,7 +514,7 @@ function nextSteps(generated: readonly Generated[], target: Target): string[] {
   if (events.length > 0) {
     lines.push(
       '',
-      `Event bindings. Add each file's object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names, and start the server with ARCHON_TRIGGER_HOST=${target.hostId}:`
+      `Event bindings. Add each file's object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its trigger host is ${target.hostId}: its ARCHON_TRIGGER_HOST, or its machine's host name when that is unset:`
     );
     for (const event of events) lines.push(`  ${event.path}`);
   }

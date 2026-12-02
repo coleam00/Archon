@@ -80,7 +80,7 @@ Rules that hold now and during the move. Each names what enforces it, or says it
 | `workflows` never imports `core`, `server`, adapters or provider implementations; it gets them through `WorkflowDeps` | `check:package-edges`: the `workflows` row allows none of them at runtime |
 | Workflow-facing code in `core` and `cli` reaches persistence only through the workflow host contract | `bun run lint` ([`scripts/check-workflow-persistence.ts`](../scripts/check-workflow-persistence.ts)) |
 | Engine schemas use plain `zod`, not `@hono/zod-openapi` | `check:package-edges` |
-| CLI startup doesn't load core, the engine or provider SDKs before a command needs them | `check:cli-import-boundary` ([`scripts/check-cli-import-boundary.ts`](../scripts/check-cli-import-boundary.ts)) |
+| CLI startup doesn't load core, the engine or provider SDKs before a command needs them; a workflow command that reads no definition doesn't load workflow discovery, the loader or Ajv | `check:cli-import-boundary` ([`scripts/check-cli-import-boundary.ts`](../scripts/check-cli-import-boundary.ts)) |
 | Provider SDK dependencies live only in `providers`; copied SDK types conform to the SDK | `bun run lint` ([`scripts/check-sdk-type-drift.ts`](../scripts/check-sdk-type-drift.ts)) for the copies. **The location rule is not enforced.** |
 | No provider- or platform-specific branches in engine control flow | **Not enforced.** Review only. |
 | The console uses only generated API types | Generated path/method transport, `scripts/check-web-api-types.ts` in lint, `check:api-types`, plus `web` declaring no `@archon` dependency |

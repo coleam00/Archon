@@ -5,7 +5,10 @@ import {
   resolvePackageTestConcurrency,
   resolvePackageTestGroups,
   discoverPackageTestFiles,
-  selectWindowsTestFiles,
+  selectTestSetFiles,
+  testSetFlag,
+  withoutTestFiles,
+  type TestSet,
 } from './package-test-groups';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
 import { parseTestArguments, resolveRequestedTestGroups } from './package-test-requests';
@@ -36,6 +39,9 @@ import { runReportedGroup, writeCombinedReport, type TestReport } from './packag
  *
  * `--windows` runs only the package's files marked `WINDOWS_TEST_DIRECTIVE`, each named by its
  * exact path, in the package's isolation groups. A package with none runs nothing and passes.
+ * `--scheduled` does the same for `SCHEDULED_TEST_DIRECTIVE`. A run without arguments, whole or
+ * one `ARCHON_TEST_PART`, leaves the scheduled-only files out and prints how many; a requested
+ * run selects them like any other file.
  */
 
 const packageDir = process.cwd();
@@ -52,10 +58,9 @@ const run = async (args: string[]): Promise<number> => {
 };
 
 const requested = Bun.argv.slice(2);
-const windowsSet = requested.length === 1 && requested[0] === '--windows';
+const testSet = testSetFlag(requested);
 
-const part =
-  requested.length === 0 && !windowsSet ? parseTestPart(process.env.ARCHON_TEST_PART) : undefined;
+const part = requested.length === 0 ? parseTestPart(process.env.ARCHON_TEST_PART) : undefined;
 const packageName =
   typeof manifest === 'object' && manifest !== null && 'name' in manifest
     ? String(manifest.name)
@@ -64,32 +69,43 @@ const weights: Record<string, Record<string, number>> = await Bun.file(
   join(import.meta.dir, 'test-weights.json')
 ).json();
 const request =
-  requested.length > 0 && !windowsSet
+  requested.length > 0 && testSet === undefined
     ? resolveRequestedTestGroups(packageDir, manifest, requested)
     : undefined;
 /**
  * The marked files, as `./` paths: Bun reads a `./` argument as that one file, where a bare
  * path is a substring filter that also runs any file whose path ends the same way.
  */
-const windowsGroups = (): string[][] => {
-  const marked = selectWindowsTestFiles(packageDir, discoverPackageTestFiles(packageDir));
+const testSetGroups = (set: TestSet): string[][] => {
+  const marked = selectTestSetFiles(packageDir, discoverPackageTestFiles(packageDir), set);
   if (marked.length === 0) return [];
   return resolvePackageTestGroups(packageDir, manifest, marked)
     .filter(group => group.length > 0)
     .map(group => group.map(file => `./${file}`));
 };
+/** A normal run's groups: every group without the scheduled-only files, which it reports. */
+const normalGroups = (): string[][] => {
+  const files = discoverPackageTestFiles(packageDir);
+  const scheduled = selectTestSetFiles(packageDir, files, 'scheduled');
+  if (scheduled.length > 0) {
+    console.log(
+      `${packageName}: skipped ${String(scheduled.length)} scheduled-only test file${scheduled.length === 1 ? '' : 's'} (\`bun run test --scheduled\` runs the scheduled set)`
+    );
+  }
+  return withoutTestFiles(resolvePackageTestGroups(packageDir, manifest), files, scheduled);
+};
 /** Whether every selected group runs even after one fails, as a requested run does. */
-const finishEveryGroup = request !== undefined || windowsSet;
+const finishEveryGroup = request !== undefined || testSet !== undefined;
 const groups =
-  (windowsSet ? windowsGroups() : undefined) ??
+  (testSet !== undefined ? testSetGroups(testSet) : undefined) ??
   request?.groups ??
-  partitionTestGroups(
-    resolvePackageTestGroups(packageDir, manifest),
-    weights[packageName] ?? {},
-    part?.count ?? 1
-  )[(part?.index ?? 1) - 1];
+  partitionTestGroups(normalGroups(), weights[packageName] ?? {}, part?.count ?? 1)[
+    (part?.index ?? 1) - 1
+  ];
 const concurrency = resolvePackageTestConcurrency(manifest);
-if (windowsSet && groups.length === 0) console.log(`${packageName}: no file in the Windows set`);
+if (testSet !== undefined && groups.length === 0) {
+  console.log(`${packageName}: no file in the ${testSet} set`);
+}
 if (part !== undefined) {
   console.log(`Part ${String(part.index)}/${String(part.count)}: ${String(groups.length)} groups`);
 }

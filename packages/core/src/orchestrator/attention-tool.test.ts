@@ -61,6 +61,7 @@ function pausedRun(
     adopted_from_run_id: null,
     output_root: join(getArchonWorkspacesPath(), ...codebase.name.split('/')),
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   };
 }

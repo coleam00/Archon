@@ -178,22 +178,55 @@ function targetOf(
   return { reason: `${binding.selector.kind} wakes about ${String(field)} are not observed` };
 }
 
-/** The events one target's read makes, each with the key that makes it one delivery. */
+/**
+ * The events one target's read makes, each with the key that makes it one delivery; for a
+ * pull request's checks, also why they cannot settle when the read knows.
+ */
 async function targetEvents(
   target: ObserveTarget,
   forge: ObserveInput['forge']
-): Promise<{ host: string; events: ObservedEvent[] }> {
+): Promise<{ host: string; events: ObservedEvent[]; cannotSettle: string | null }> {
   if (target.kind === 'commit') {
     const observed = await forge.commitChecks({ remote: target.remote, revision: target.revision });
-    return { host: observed.repo.host, events: commitCheckEvents(observed) };
+    return { host: observed.repo.host, events: commitCheckEvents(observed), cannotSettle: null };
   }
   if (target.kind === 'pr-checks') {
     const { remote, number, revision } = target;
     const observed = await forge.prChecks({ remote, number, revision });
-    return { host: observed.ref.repo.host, events: prCheckEvents(observed) };
+    return {
+      host: observed.ref.repo.host,
+      events: prCheckEvents(observed),
+      // A plugin released before this field answers null without a reason; say why anyway,
+      // because `required: null` alone never settles a commit.
+      cannotSettle:
+        observed.required === null
+          ? `the checks cannot settle: ${observed.requiredUnknownReason ?? "the base branch's required checks are unknown"}`
+          : null,
+    };
   }
   const observed = await forge.prReviews({ remote: target.remote, number: target.number });
-  return { host: observed.ref.repo.host, events: reviewEvents(observed) };
+  return { host: observed.ref.repo.host, events: reviewEvents(observed), cannotSettle: null };
+}
+
+/** What one wait's read admits, or why it cannot: its binding's start, or the reasons. */
+function acceptancesForWait(
+  sourceInstanceId: string,
+  receivedAt: string,
+  config: GitHubSourceConfig,
+  wait: ObservedWaitRef,
+  binding: GitHubSourceBinding,
+  read: Awaited<ReturnType<typeof targetEvents>>
+): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
+  if (read.host !== config.host)
+    return {
+      acceptances: [],
+      unserved: [{ wait, reason: `the wait's repository is not on ${config.host}` }],
+    };
+  const result = waitAcceptances(sourceInstanceId, receivedAt, wait, binding, read.events);
+  // Only a wait the read could not wake needs a reason; a settled one has its acceptance.
+  if (result.acceptances.length === 0 && result.unserved.length === 0 && read.cannotSettle !== null)
+    result.unserved.push({ wait, reason: read.cannotSettle });
+  return result;
 }
 
 /**
@@ -228,11 +261,7 @@ async function observeWaits(
       continue;
     }
     for (const { wait, binding } of served) {
-      if (read.host !== config.host) {
-        unserved.push({ wait, reason: `the wait's repository is not on ${config.host}` });
-        continue;
-      }
-      const result = waitAcceptances(sourceInstanceId, receivedAt, wait, binding, read.events);
+      const result = acceptancesForWait(sourceInstanceId, receivedAt, config, wait, binding, read);
       acceptances.push(...result.acceptances);
       unserved.push(...result.unserved);
     }

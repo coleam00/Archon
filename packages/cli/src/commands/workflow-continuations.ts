@@ -22,6 +22,7 @@ import { validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 
+import { startRetentionLoop } from './wake-retention';
 import {
   followedWakeJob,
   lastPassRecorder,
@@ -719,6 +720,9 @@ async function wake(
   process.on('SIGTERM', stop);
   let ok = true;
   let observedOk = true;
+  let retainedOk = true;
+  const retaining =
+    values.watch === true ? (await startRetentionLoop(host, json, control, record)).done : true;
   const observing = observeLoop(host, observation, values.watch === true, json, control, record);
   try {
     do {
@@ -736,10 +740,11 @@ async function wake(
     // The observation loop ends with this one, after the pass it is in.
     stop();
     observedOk = await observing;
+    retainedOk = await retaining;
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
-  return wakeExitCode(control.moved(), [ok, observedOk]);
+  return wakeExitCode(control.moved(), [ok, observedOk, retainedOk]);
 }
 
 /** 75 when the engine changed under the watch, so its supervisor restarts it; else 0 or 1. */
