@@ -5,6 +5,7 @@ import {
   lutimes,
   mkdir,
   mkdtemp,
+  realpath,
   rename,
   symlink,
   utimes,
@@ -198,6 +199,51 @@ test('a run directory linked outside the workspace is neither scanned nor remove
   const { orphans, linked } = await findOrphanRunFiles(host.deps.store);
   expect(orphans).toEqual([]);
   expect(linked.map(entry => entry.path)).toEqual([join(projectRoot, 'logs')]);
+  expect(existsSync(external)).toBe(true);
+});
+
+test('a run directory holding a link out of the workspace is listed as linked and never as an orphan, with or without a row', async () => {
+  const outside = roots(await realpath(await mkdtemp(join(tmpdir(), 'run-files-outside-'))));
+  await writeFile(join(outside, 'kept.txt'), 'not the workspace');
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  const live = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  const [rowless] = await writeRunFiles(projectRoot, id(1));
+  const [withRow] = await writeRunFiles(projectRoot, live.id);
+  const dirLink = process.platform === 'win32' ? 'junction' : 'dir';
+  for (const artifacts of [rowless, withRow])
+    await symlink(outside, join(artifacts ?? '', 'nested', 'out'), dirLink);
+  await age([rowless ?? '', withRow ?? ''], DAY);
+
+  const { orphans, linked, deferred } = await findOrphanRunFiles(host.deps.store);
+  const byPath = (a: { path: string }, b: { path: string }) => a.path.localeCompare(b.path);
+  expect([...linked].sort(byPath)).toEqual(
+    [rowless, withRow]
+      .map(artifacts => ({ path: join(artifacts ?? '', 'nested', 'out'), linksTo: outside }))
+      .sort(byPath)
+  );
+  const listed = [...orphans, ...deferred.paths].map(entry => entry.path);
+  expect(listed).not.toContain(rowless);
+  expect(listed).not.toContain(withRow);
+});
+
+test('a link out of the workspace placed in an orphan after it was listed is not removed', async () => {
+  const outside = roots(await mkdtemp(join(tmpdir(), 'run-files-outside-')));
+  const external = join(outside, 'kept.txt');
+  await writeFile(external, 'not the workspace');
+  const paths = await writeRunFiles(projectRoot, id(1));
+  const [artifacts] = paths;
+  await age(paths, DAY);
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  const { orphans } = await findOrphanRunFiles(host.deps.store);
+  expect(orphans.map(entry => entry.path)).toContain(artifacts);
+
+  const late = join(artifacts ?? '', 'late');
+  await symlink(outside, late, process.platform === 'win32' ? 'junction' : 'dir');
+  const report = await removeOrphanRunFiles(orphans);
+  expect(report.failed).toEqual([
+    { path: artifacts, error: expect.stringContaining('outside the project workspace') },
+  ]);
+  expect((await lstat(late)).isSymbolicLink()).toBe(true);
   expect(existsSync(external)).toBe(true);
 });
 

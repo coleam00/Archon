@@ -322,8 +322,8 @@ export interface OrphanRunFiles {
   orphans: OrphanRunFile[];
   /**
    * Paths that are not where their names say (`containment`), never followed or removed:
-   * owner directories, project roots and run directories left unscanned, and run-id
-   * entries that are links other than the engine's own.
+   * owner directories, project roots and run directories left unscanned, and run-id paths,
+   * with or without a row, that are or hold links out of the workspace (`removalCandidate`).
    */
   linked: { path: string; linksTo: string }[];
   /**
@@ -356,7 +356,8 @@ async function children(path: string): Promise<Dirent[]> {
  * Projects sit two levels under the workspaces root (`owner/repo`, `_folder/<slug>`,
  * `@cwd/<name>`); symlinked entries are never followed (a run's source link is listed, and
  * removing it unlinks it), and a project root or run directory that links elsewhere is
- * reported in `linked`, not scanned. A run path that changed within
+ * reported in `linked`, not scanned, as is any run-id path, with or without a row, that is
+ * or holds a link out of the workspace. A run path that changed within
  * {@link ORPHAN_MIN_AGE_MS} is counted in `deferred`, not listed. `projects` scans only
  * those roots, so a caller can keep the projects whose scan succeeded.
  */
@@ -482,14 +483,28 @@ export async function removalCandidate(
   return outside.length > 0 ? { outside } : { bytes };
 }
 
-/** Where a link leads: its resolved path, or the path it names when that does not exist. */
+/**
+ * Where a path really leads: its real path or, when its target is missing, that target
+ * resolved through every part of it that exists, links included. Never the link's own
+ * spelling, which can name a place inside the workspace that a directory link above it puts
+ * outside. A loop of links is `realpath`'s ELOOP, thrown, so nothing is removed.
+ */
 async function linkTarget(path: string): Promise<string> {
   try {
     return await realpath(path);
   } catch (error) {
-    if (isNotFound(error)) return resolve(dirname(path), await readlink(path));
+    if (!isNotFound(error)) throw error;
+  }
+  const parent = await linkTarget(dirname(path));
+  const here = join(parent, basename(path));
+  let info;
+  try {
+    info = await lstat(here);
+  } catch (error) {
+    if (isNotFound(error)) return here;
     throw error;
   }
+  return info.isSymbolicLink() ? linkTarget(resolve(parent, await readlink(here))) : here;
 }
 
 /** One of a project's run directories, holding one kind of run file. */
@@ -515,7 +530,10 @@ function sourceRunsDir(project: string): string {
   return join(getStoragePathsForRoot(project).workflowSourceRoot, 'runs');
 }
 
-/** Add one run directory's entries with no row to `result`, as orphans or deferred. */
+/**
+ * Add one run directory's entries to `result`: those that are or hold links out of the
+ * workspace as `linked`, and those with no row as orphans or deferred.
+ */
 async function scanRunDirectory(
   project: string,
   { parent, kind, idOf }: RunDirectory,
@@ -527,23 +545,16 @@ async function scanRunDirectory(
     const id = idOf(entry.name);
     if (id === null || !RUN_ID_PATTERN.test(id)) continue;
     const path = join(parent, entry.name);
-    // A link that is not the engine's own is shown and never removed, whatever run it is
-    // named for: retention refuses it too (`runPathsOutsideWorkspace`).
-    if (entry.isSymbolicLink()) {
-      const where = await containment(path);
-      if (typeof where === 'object') {
-        result.linked.push({ path, linksTo: where.linksTo });
-        continue;
-      }
-    }
-    if (await hasRow(id)) continue;
-    // An orphan is listed only when its removal could go ahead; what stops it is shown.
+    // A path that is, or holds, a link out of the workspace is shown and never removed,
+    // whether or not its run has a row: the check retention reads too
+    // (`runPathsOutsideWorkspace`). An orphan is listed only when its removal could go ahead.
     const candidate = await removalCandidate(path);
     if (candidate === 'missing') continue;
     if ('outside' in candidate) {
       result.linked.push(...candidate.outside);
       continue;
     }
+    if (await hasRow(id)) continue;
     const changed = (await lstat(path)).mtimeMs;
     const found = { path, project, file: kind, bytes: candidate.bytes };
     if (now - changed >= ORPHAN_MIN_AGE_MS) {

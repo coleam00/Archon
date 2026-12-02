@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
-import { chmod, lstat, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -170,6 +180,38 @@ test('a run with a directory linked outside the workspace is kept whole and neve
   } finally {
     info.mockRestore();
   }
+});
+
+test('a run holding a link whose target is missing, through a directory relocated outside the workspace, is never eligible and the link survives', async () => {
+  const outside = roots(await mkdtemp(join(tmpdir(), 'run-retention-outside-')));
+  await writeRunFiles(projectRoot, id(1));
+  await writeRunFiles(projectRoot, id(2));
+  // Link targets are spelled through the real home (macOS's tmpdir is itself a link), so
+  // only the relocated directory puts them outside.
+  const realRoot = await realpath(projectRoot);
+  // The operator moved a project directory elsewhere and linked it back; run 1 links to a
+  // file in it that is gone, spelled through the in-workspace link.
+  await mkdir(join(outside, 'shared'));
+  await symlink(join(outside, 'shared'), join(projectRoot, 'shared'));
+  const dangling = join(getRunArtifactsDirForRoot(projectRoot, id(1)), 'dangling');
+  await symlink(join(realRoot, 'shared', 'gone'), dangling);
+  // Run 2 links through an in-workspace link that is itself dangling and points outside.
+  await symlink(join(outside, 'gone'), join(projectRoot, 'dl'));
+  const chained = join(getRunArtifactsDirForRoot(projectRoot, id(2)), 'chained');
+  await symlink(join(realRoot, 'dl', 'x'), chained);
+  const { store, claims } = storeOf({ eligible: [run(1), run(2)], kept: [] });
+
+  const dry = await runRetentionPass(store, { days: 14, apply: false });
+  expect(dry.projects).toEqual([]);
+  expect(dry.kept.map(({ runId, reason }) => ({ runId, reason }))).toEqual([
+    { runId: id(1), reason: 'outside_workspace' },
+    { runId: id(2), reason: 'outside_workspace' },
+  ]);
+
+  const applied = await runRetentionPass(store, { days: 14, apply: true });
+  expect(claims).toEqual([]);
+  expect(applied.projects).toEqual([]);
+  for (const link of [dangling, chained]) expect((await lstat(link)).isSymbolicLink()).toBe(true);
 });
 
 test('on PostgreSQL every eligible run keeps its files and is reported as a shared database', async () => {
