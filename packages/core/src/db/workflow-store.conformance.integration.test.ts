@@ -16,6 +16,7 @@ import { describeLinkedStartConformance } from './linked-starts.conformance-harn
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
 import { describeSqlRunDeleteConformance } from './workflow-run-delete.conformance';
+import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
@@ -54,6 +55,7 @@ describeSqlItemStopConformance(makeHarness);
 describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunDeleteConformance(makeHarness);
+describeSqlRunEventRetentionConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);

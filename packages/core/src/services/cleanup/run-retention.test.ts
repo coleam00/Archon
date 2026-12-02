@@ -12,11 +12,7 @@ import {
   getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type {
-  DeletedWorkflowRun,
-  IWorkflowStore,
-  RunFilesRetention,
-} from '@archon/workflows/store';
+import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
 import { getLog } from './log';
 import { runConfiguredRetention, runRetentionPass } from './run-retention';
 
@@ -66,11 +62,43 @@ async function writeRunFiles(root: string, runId: string): Promise<string[]> {
   return [artifacts, log, source];
 }
 
-/** A store whose guards already ran: it lists `retention` and claims all but `refuse`. */
-function storeOf(retention: RunFilesRetention, refuse: readonly string[] = []) {
+type RetentionStore = Parameters<typeof runRetentionPass>[0];
+
+/**
+ * A store whose guards already ran: it lists `retention`, claims all but `refuse`, and
+ * holds `events` deletable event rows (the file store's answer when `append_only`). Like
+ * the SQL store, a pass's first batch examines only kept rows and removes none, and every
+ * batch must continue from the position the one before it returned.
+ */
+function storeOf(
+  retention: RunFilesRetention,
+  refuse: readonly string[] = [],
+  events: number | 'append_only' = 0
+) {
   const claims: string[][] = [];
   const windows: number[] = [];
-  const store: Pick<IWorkflowStore, 'listRunFilesRetention' | 'retireRunFiles' | 'getCodebase'> = {
+  const eventWindows: number[] = [];
+  const batches: number[] = [];
+  let remaining = events;
+  let position: string | null = null;
+  const store: RetentionStore = {
+    countRunEventsPastRetention: async days => {
+      eventWindows.push(days);
+      return remaining === 'append_only'
+        ? { kind: 'append_only' }
+        : { kind: 'events', events: remaining };
+    },
+    deleteRunEventsPastRetention: async (days, { after, limit }) => {
+      eventWindows.push(days);
+      if (remaining === 'append_only') return { kind: 'append_only' };
+      if (after !== position)
+        throw new Error(`batch from ${String(after)}, expected ${String(position)}`);
+      const removed = after === null ? 0 : Math.min(limit, remaining);
+      remaining -= removed;
+      batches.push(removed);
+      position = after === null || remaining > 0 ? `position-${String(batches.length)}` : null;
+      return { kind: 'events', events: removed, next: position };
+    },
     listRunFilesRetention: async days => {
       windows.push(days);
       return structuredClone(retention);
@@ -85,7 +113,7 @@ function storeOf(retention: RunFilesRetention, refuse: readonly string[] = []) {
     },
     getCodebase: async () => null,
   };
-  return { store, claims, windows };
+  return { store, claims, windows, eventWindows, batches };
 }
 
 test('a dry run reports per project what the pass frees, and the pass then frees it', async () => {
@@ -148,7 +176,7 @@ test('on PostgreSQL every eligible run keeps its files and is reported as a shar
   // Only the env is read; no connection is made.
   process.env.DATABASE_URL = 'postgres://archon@localhost/archon';
   const paths = await writeRunFiles(projectRoot, id(1));
-  const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
+  const { store, claims } = storeOf({ eligible: [run(1)], kept: [] }, [], 3);
   const info = spyOn(getLog(), 'info');
   try {
     const report = await runRetentionPass(store, { days: 14, apply: true });
@@ -156,6 +184,8 @@ test('on PostgreSQL every eligible run keeps its files and is reported as a shar
     for (const path of paths) expect(existsSync(path)).toBe(true);
     expect(report.projects).toEqual([]);
     expect(report.kept).toEqual([{ runId: id(1), reason: 'shared_database' }]);
+    // Event rows live in the database every home reads, so they go on PostgreSQL too.
+    expect(report.events).toEqual({ removed: 3 });
     expect(info).toHaveBeenCalledWith(
       expect.objectContaining({ runId: id(1), reason: 'shared_database' }),
       'run_files.retention_kept'
@@ -256,7 +286,7 @@ test('the bytes reported are the sizes of the files that go, dry run and applied
 
 test('the unattended pass uses retention.days from the config, and builds no store when it is false', async () => {
   const paths = await writeRunFiles(projectRoot, id(1));
-  const { store, windows } = storeOf({ eligible: [run(1)], kept: [] });
+  const { store, windows, eventWindows } = storeOf({ eligible: [run(1)], kept: [] });
   let built = 0;
   const factory = async () => {
     built++;
@@ -271,6 +301,7 @@ test('the unattended pass uses retention.days from the config, and builds no sto
   await writeFile(getArchonConfigPath(), 'retention:\n  days: 30\n');
   const report = await runConfiguredRetention(factory);
   expect(windows).toEqual([30]);
+  expect(new Set(eventWindows)).toEqual(new Set([30]));
   expect(report?.applied).toBe(true);
   for (const path of paths) expect(existsSync(path)).toBe(false);
 });
@@ -313,4 +344,47 @@ test('a shared source entry is measured by a dry run without being touched, and 
   expect(applied.projects).toEqual(dry.projects);
   // Directory sizes differ by filesystem, so only that something was freed is fixed here.
   expect(applied.projects[0]?.bytes).toBeGreaterThan(0);
+});
+
+test('a dry run counts the event rows the pass would remove; the pass removes them in batches', async () => {
+  const { store, batches, eventWindows } = storeOf({ eligible: [], kept: [] }, [], 4500);
+  const dry = await runRetentionPass(store, { days: 14, apply: false });
+  expect(dry.events).toEqual({ removed: 4500 });
+  expect(batches).toEqual([]);
+  const applied = await runRetentionPass(store, { days: 14, apply: true });
+  expect(applied.events).toEqual({ removed: 4500 });
+  // Bounded transactions, each from where the last stopped, past a batch that removed
+  // nothing, until the store says the pass reached the end.
+  expect(batches).toEqual([0, 2000, 2000, 500]);
+  // The pass's window reaches the count and every batch.
+  expect(new Set(eventWindows)).toEqual(new Set([14]));
+  expect((await runRetentionPass(store, { days: 14, apply: true })).events).toEqual({
+    removed: 0,
+  });
+});
+
+test('the file store keeps every event, and reports why', async () => {
+  const { store } = storeOf({ eligible: [], kept: [] }, [], 'append_only');
+  for (const apply of [false, true])
+    expect((await runRetentionPass(store, { days: 14, apply })).events).toEqual({
+      kept: 'append_only_store',
+    });
+});
+
+test('an event batch that fails is reported with what went before it, and the files still go', async () => {
+  const paths = await writeRunFiles(projectRoot, id(1));
+  const { store } = storeOf({ eligible: [run(1)], kept: [] });
+  let calls = 0;
+  store.deleteRunEventsPastRetention = async () => {
+    calls++;
+    if (calls === 1) return { kind: 'events', events: 2000, next: 'more' };
+    throw new Error('database is locked');
+  };
+
+  const report = await runRetentionPass(store, { days: 14, apply: true });
+  expect(report.events).toEqual({ removed: 2000 });
+  expect(report.failed).toEqual([
+    { path: 'events', error: expect.stringContaining('database is locked') },
+  ]);
+  for (const path of paths) expect(existsSync(path)).toBe(false);
 });

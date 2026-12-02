@@ -1,6 +1,7 @@
 /**
- * Run-file retention: remove the frozen workflow source, artifacts and log of ended runs
- * past the window, keeping their rows and events.
+ * Run retention: remove the frozen workflow source, artifacts and log of ended runs past
+ * the window, and their disposable provider events (`DISPOSABLE_PROVIDER_EVENT_TYPES`),
+ * keeping their rows and every other event: results, asks, audit records and node state.
  *
  * The store decides which runs qualify, with the guards `deleteOldWorkflowRuns` applies,
  * and records each run it hands over as retired before any file goes, so a resume can
@@ -55,12 +56,30 @@ export interface RetentionReport {
   failed: { runId?: string; path: string; error: string }[];
   /** Runs whose files this pass could not find, with why; none of them is marked retired. */
   unlocated: { runId: string; reason: RetentionUnlocatedReason }[];
+  /**
+   * Event rows of runs past the window that were (or would be) removed for good; a failure
+   * part way is in `failed` under the path `events`, with the rows removed before it here.
+   * The file store keeps every event: its logs are append-only.
+   */
+  events: { removed: number } | { kept: 'append_only_store' };
 }
 
 type RetentionStore = Pick<
   IWorkflowStore,
-  'listRunFilesRetention' | 'retireRunFiles' | 'getCodebase'
+  | 'listRunFilesRetention'
+  | 'retireRunFiles'
+  | 'countRunEventsPastRetention'
+  | 'deleteRunEventsPastRetention'
+  | 'getCodebase'
 >;
+
+/**
+ * Rows a batch examines, and the pause between batches. One batch is one short transaction,
+ * so a pass over millions of rows lets live runs, and on SQLite other processes, write
+ * between batches instead of waiting for the whole pass.
+ */
+const EVENT_BATCH = 2000;
+const EVENT_BATCH_PAUSE_MS = 50;
 
 const measureOnly: RemovePath = async () => undefined;
 
@@ -132,6 +151,7 @@ function logReport(report: RetentionReport): void {
       runs: report.projects.reduce((sum, project) => sum + project.runs, 0),
       bytes: report.projects.reduce((sum, project) => sum + project.bytes, 0),
       kept: report.kept.length,
+      events: 'removed' in report.events ? report.events.removed : report.events.kept,
       failed: report.failed.length,
       unlocated: report.unlocated.length,
     },
@@ -140,9 +160,44 @@ function logReport(report: RetentionReport): void {
 }
 
 /**
+ * Count (in a dry run) or remove the disposable provider events of runs past the window,
+ * batch by batch. Event rows live in the one database every home reads, so this runs on
+ * PostgreSQL too, unlike file removal. A store failure goes in the report, so the file part still runs.
+ */
+async function compactRunEvents(
+  store: RetentionStore,
+  report: RetentionReport
+): Promise<RetentionReport['events']> {
+  let removed = 0;
+  try {
+    if (!report.applied) {
+      const counted = await store.countRunEventsPastRetention(report.days);
+      return counted.kind === 'append_only'
+        ? { kept: 'append_only_store' }
+        : { removed: counted.events };
+    }
+    let after: string | null = null;
+    do {
+      const batch = await store.deleteRunEventsPastRetention(report.days, {
+        after,
+        limit: EVENT_BATCH,
+      });
+      if (batch.kind === 'append_only') return { kept: 'append_only_store' };
+      removed += batch.events;
+      after = batch.next;
+      if (after !== null) await new Promise(resolve => setTimeout(resolve, EVENT_BATCH_PAUSE_MS));
+    } while (after !== null);
+  } catch (error) {
+    report.failed.push({ path: 'events', error: describeError(error) });
+  }
+  if (removed > 0) getLog().info({ events: removed }, 'run_events.retention_removed');
+  return { removed };
+}
+
+/**
  * One retention pass over every project of the store. With `apply`, retire and remove;
  * without it, report what would go. A path that fails to go is in the report and the pass
- * moves on; only a store failure throws.
+ * moves on; only a store failure of the file listing or claim throws.
  */
 export async function runRetentionPass(
   store: RetentionStore,
@@ -156,7 +211,9 @@ export async function runRetentionPass(
     kept: kept.map(({ run, reason }) => ({ runId: run.id, reason })),
     failed: [],
     unlocated: [],
+    events: { removed: 0 },
   };
+  report.events = await compactRunEvents(store, report);
   // On PostgreSQL several Archon homes may share the database, and nothing records which
   // home ran a run, so no run is provably this install's: keep every one. A SQLite database
   // and the file store live in this home, so every run in them is this install's. A
