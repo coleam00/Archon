@@ -1115,4 +1115,34 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
       },
     ]);
   });
+
+  test('keeps supersessions and other projects out of adoption links', async () => {
+    const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+    mockGetWorkflowRun.mockResolvedValueOnce(MOCK_COMPLETED_RUN);
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    mockFindAdoptingRuns.mockResolvedValueOnce([
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-adopted',
+        metadata: { continuation: { mode: 'adopt' } },
+      },
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-superseded',
+        metadata: { continuation: { mode: 'supersede' } },
+      },
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-other-project',
+        codebase_id: 'other-project',
+        metadata: { continuation: { mode: 'adopt' } },
+      },
+    ]);
+
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-1');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { run: { adopted_by?: Array<{ id: string }> } };
+    expect(body.run.adopted_by?.map(run => run.id)).toEqual(['run-adopted']);
+  });
 });

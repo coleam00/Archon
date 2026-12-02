@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { terminalRecord } from '../primitives/run.test-fixtures';
+import type { Run } from '../primitives/run';
 import { RunReturnDetails } from './RunReturnDetails';
+
+const noCurrentWork = { questions: [], waits: [] } as NonNullable<Run['currentItem']>;
 
 describe('RunReturnDetails', () => {
   test('renders non-string structured return fields in authored order without parsing prose', () => {
@@ -48,5 +51,38 @@ describe('RunReturnDetails', () => {
     for (const record of emptyRecords) {
       expect(renderToStaticMarkup(<RunReturnDetails terminalRecord={record} />)).toBe('');
     }
+  });
+
+  test('reads open questions from the item instead of terminal history', () => {
+    const record = terminalRecord({
+      availability: 'available',
+      node_id: 'plan',
+      value: { open_questions: ['Answered later'] },
+    });
+    expect(
+      renderToStaticMarkup(<RunReturnDetails terminalRecord={record} currentItem={noCurrentWork} />)
+    ).not.toContain('Answered later');
+
+    const currentItem = {
+      questions: [{ kind: 'attention', message: 'Still needs an answer' }],
+      waits: [
+        {
+          event: 'pr-merged',
+          about: 'Wait for merge',
+          subject: null,
+          workflow: 'deliver',
+          runId: 'run-1',
+          waitingSince: '2026-11-24T10:00:00Z',
+          deadline: '2026-11-24T11:00:00Z',
+          overdue: false,
+        },
+      ],
+    } as NonNullable<Run['currentItem']>;
+    const html = renderToStaticMarkup(
+      <RunReturnDetails terminalRecord={record} currentItem={currentItem} />
+    );
+    expect(html).toContain('Still needs an answer');
+    expect(html).toContain('pr-merged');
+    expect(html).not.toContain('Answered later');
   });
 });

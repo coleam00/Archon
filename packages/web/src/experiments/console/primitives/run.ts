@@ -119,6 +119,8 @@ export interface Run {
     status: RunStatus;
     startedAt: string;
   }>;
+  /** The item's live asks and waits; undefined only on an older detail response. */
+  currentItem?: DetailRun['current_item'];
 }
 
 /**
@@ -172,7 +174,9 @@ type RawWorkflowRun = Pick<
       | 'owner_observation'
     >
   > &
-  Partial<Pick<DetailRun, 'conversation_platform_id' | 'terminal_record' | 'adopted_by'>>;
+  Partial<
+    Pick<DetailRun, 'conversation_platform_id' | 'terminal_record' | 'adopted_by' | 'current_item'>
+  >;
 
 function normalizeStatus(status: WorkflowRun['status']): RunStatus {
   return status === 'pending' ? 'running' : status;
@@ -310,6 +314,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     operatorPause: raw.operator_pause ?? null,
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
+    currentItem: raw.current_item,
     startedAt: raw.started_at,
     activePhaseStartedAt: raw.active_phase_started_at ?? null,
     finishedAt: raw.completed_at ?? null,

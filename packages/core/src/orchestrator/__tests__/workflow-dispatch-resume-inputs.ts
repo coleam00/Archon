@@ -123,8 +123,12 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     ).toContain('different project');
     // An adopting start is admitted when the project matches and adoption resolves.
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockStartWorkflow.mockReturnValueOnce(
+      Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled: false }))
+    );
     mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
       expect(input.codebaseId).toBe(makeCodebase().id);
+      expect(input.worktreeEnabled).toBe(false);
       return {
         adoptedRun: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
         lane: { kind: 'in-place' },

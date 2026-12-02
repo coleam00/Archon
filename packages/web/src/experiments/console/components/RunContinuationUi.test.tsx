@@ -63,4 +63,24 @@ describe('Run continuation UI and lineage', () => {
     expect(html).toContain('Continued by');
     expect(html).toContain('/console/p/p1/r/run-next-333');
   });
+
+  test('a failed run with no outcome still emphasizes Continue with note', () => {
+    const run = toRun({
+      id: 'run-failed',
+      workflow_name: 'archon-plan',
+      codebase_id: 'p1',
+      status: 'failed',
+      outcome: null,
+      completed_outcome: null,
+      started_at: '2026-11-24T10:00:00Z',
+      completed_at: '2026-11-24T10:08:00Z',
+    });
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <RunActionBar run={run} />
+      </MemoryRouter>
+    );
+    expect(html).toContain('Continue with note');
+    expect(html).toContain('brand-bar');
+  });
 });

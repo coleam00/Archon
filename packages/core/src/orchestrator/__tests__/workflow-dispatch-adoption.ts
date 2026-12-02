@@ -43,6 +43,7 @@ export function setupRoutingTests() {
       args?: string;
       /** Declared `inputs:` on the resolved workflow (#2554). */
       inputs?: Record<string, { required?: boolean; default?: string }>;
+      worktreeEnabled?: boolean;
     } = {}
   ) {
     return {
@@ -55,6 +56,9 @@ export function setupRoutingTests() {
             definition: makeTestResolvedWorkflow({
               name: 'test-workflow',
               ...(options.inputs ? { inputs: options.inputs } : {}),
+              ...(options.worktreeEnabled === undefined
+                ? {}
+                : { worktree: { enabled: options.worktreeEnabled } }),
             }),
             args: options.args ?? 'test message',
             force: options.force,

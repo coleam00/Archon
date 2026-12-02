@@ -225,6 +225,32 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
+  test('a fresh-worktree adoption is refused too when the workflow opts out', async () => {
+    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    const noWorktreeResult = fixture.makeWorkflowResult({ worktreeEnabled: false });
+    mockHandleCommand.mockReturnValueOnce(Promise.resolve(noWorktreeResult));
+    mockResolveWorkflowAdoption.mockResolvedValueOnce({
+      adoptedRun: makeResumableRun({
+        id: '11111111-1111-4111-8111-111111111111',
+        status: 'completed',
+      }),
+      lane: { kind: 'fresh-worktree' },
+    });
+
+    const platform = makeForegroundPlatform();
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      actor: operator,
+      workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
+    });
+
+    expect(platform.sendMessage).toHaveBeenCalledWith(
+      'conv-1',
+      expect.stringContaining('disables worktrees')
+    );
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
   test('failed_resume_user_prompted: failed runs are not auto-resumed', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));

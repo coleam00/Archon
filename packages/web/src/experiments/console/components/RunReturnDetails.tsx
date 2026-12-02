@@ -49,10 +49,19 @@ function formatStructuredItem(item: unknown): string {
  */
 export function RunReturnDetails({
   terminalRecord,
+  currentItem,
 }: {
   terminalRecord?: Run['terminalRecord'];
+  currentItem?: Run['currentItem'];
 }): ReactElement | null {
-  const entries = extractStructuredReturnEntries(terminalRecord);
+  const historical = extractStructuredReturnEntries(terminalRecord);
+  const entries =
+    currentItem === undefined
+      ? historical
+      : [
+          ...historical.filter(([key]) => key !== 'open_questions' && key !== 'open_waits'),
+          ...currentItemEntries(currentItem),
+        ];
   if (entries.length === 0) return null;
 
   return (
@@ -94,4 +103,22 @@ export function RunReturnDetails({
       ))}
     </section>
   );
+}
+
+function currentItemEntries(currentItem: Run['currentItem']): StructuredEntry[] {
+  if (currentItem === null || currentItem === undefined) return [];
+  const questions = currentItem.questions
+    .filter(question => question.kind === 'attention' || question.kind === 'awaiting_response')
+    .map(question => question.message);
+  const waits = currentItem.waits.map(wait => ({
+    event: wait.event,
+    about: wait.about,
+    workflow: wait.workflow,
+    deadline: wait.deadline,
+    overdue: wait.overdue,
+  }));
+  return [
+    ...(questions.length > 0 ? ([['open_questions', questions]] as StructuredEntry[]) : []),
+    ...(waits.length > 0 ? ([['open_waits', waits]] as StructuredEntry[]) : []),
+  ];
 }

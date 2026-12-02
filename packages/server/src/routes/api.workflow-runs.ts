@@ -2,8 +2,12 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
+import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { readItemOfRun } from '@archon/workflows/item-read';
+import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import {
   buildLoopRounds,
@@ -260,7 +264,16 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
       const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
-      const adoptedBy = [...adoptingRuns]
+      const currentItem = await readItemOfRun(
+        attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
+        runId
+      );
+      const adoptedBy = adoptingRuns
+        .filter(
+          adopter =>
+            adopter.codebase_id === run.codebase_id &&
+            readContinuationMode(adopter.metadata) !== CONTINUATION_MODES.supersede
+        )
         .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
         .map(adopter => ({
           id: adopter.id,
@@ -277,6 +290,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           conversation_platform_id: conversationPlatformId ?? null,
           owner_observation: await observeRunOwner(createWorkflowStore(), run),
           terminal_record: terminalRecord,
+          current_item:
+            currentItem === null
+              ? null
+              : { questions: currentItem.questions, waits: currentItem.waits },
           ...(adoptedBy.length > 0 ? { adopted_by: adoptedBy } : {}),
           // The console reads node state from here and keeps no fold of its own.
           nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),

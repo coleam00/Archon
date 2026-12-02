@@ -297,6 +297,14 @@ export const workflowRunDetailSchema = z
       adopted_by: z.array(adoptedByRunSummarySchema).optional().openapi({
         description: 'Runs that adopted this run via `adopt_run_id`, oldest first.',
       }),
+      current_item: itemReadSchema
+        .pick({ questions: true, waits: true })
+        .nullable()
+        .optional()
+        .openapi({
+          description:
+            "The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item.",
+        }),
       nodes: z.array(runNodeStateSchema).openapi({
         description:
           "The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round.",

@@ -167,7 +167,9 @@ function ContinueActionButton({ run }: { run: Run }): ReactElement | null {
   const navigate = useNavigate();
   if (!isContinueEligible(run)) return null;
   const emphasize =
-    run.outcome === 'failed' || extractStructuredReturnEntries(run.terminalRecord).length > 0;
+    run.status === 'failed' ||
+    run.outcome === 'failed' ||
+    extractStructuredReturnEntries(run.terminalRecord).length > 0;
   return (
     <button
       type="button"

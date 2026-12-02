@@ -382,6 +382,52 @@ describe('resolveWorkflowAdoption', () => {
     expect(lane).toEqual({ kind: 'fresh-worktree' });
   });
 
+  test('refuses a fresh-worktree or surviving-branch lane when the target disables worktrees', async () => {
+    const releasedDeps = makeDeps({
+      run: runRow({
+        status: 'completed',
+        working_path: '/ws/repo/.worktrees/released',
+        metadata: {
+          owned_worktree: {
+            envId: 'env-released',
+            creationId: '00000000-0000-4000-8000-000000000001',
+          },
+          worktree_disposition: { disposition: 'release' },
+        },
+      }),
+      environment: envRow({
+        id: 'env-released',
+        working_path: '/ws/repo/.worktrees/released',
+        branch_name: 'deleted-branch',
+        status: 'destroyed',
+      }),
+    });
+    await expect(
+      resolveWorkflowAdoption({
+        ...baseArgs,
+        adoptedRunId: 'run-1',
+        worktreeEnabled: false,
+        deps: releasedDeps,
+      })
+    ).rejects.toThrow(/target workflow disables worktrees/);
+
+    await expect(
+      resolveWorkflowAdoption({
+        ...baseArgs,
+        adoptedRunId: 'run-1',
+        worktreeEnabled: false,
+        deps: makeDeps({
+          run: runRow({ working_path: '/ws/repo/.worktrees/vanished' }),
+          environment: envRow({
+            working_path: '/ws/repo/.worktrees/vanished',
+            branch_name: 'alive-branch',
+            status: 'destroyed',
+          }),
+        }),
+      })
+    ).rejects.toThrow(/target workflow disables worktrees/);
+  });
+
   test('still refuses missing branch when worktree_disposition is retained rather than release', async () => {
     const err = await resolveWorkflowAdoption({
       ...baseArgs,
@@ -420,6 +466,15 @@ describe('resolveWorkflowAdoption', () => {
       })
     ).lane;
     expect(lane).toEqual({ kind: 'in-place' });
+    await expect(
+      resolveWorkflowAdoption({
+        ...baseArgs,
+        adoptedRunId: 'run-1',
+        worktreeEnabled: false,
+        codebaseKind: 'folder',
+        deps: makeDeps({ run: runRow() }),
+      })
+    ).resolves.toMatchObject({ lane: { kind: 'in-place' } });
   });
 });
 

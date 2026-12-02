@@ -27,21 +27,19 @@ export interface WorkflowStart {
  * asks before it writes or dispatches anything, so a refusal is the request's response and
  * never a later chat message.
  *
- * It answers only for a start the dispatch judges on the workflow this conversation
- * resolves: a fresh run that adopts nothing, from a checkout that is its own workflow
- * source. That start gets the dispatch's own signature gates. Three starts are judged on a
- * definition only the dispatch can reach, so it answers them on the conversation as before:
- * one that adopts a run, whose branch can carry its own workflow; one whose conversation
- * sits in a worktree, which runs the workflow of the canonical repository; and one that
- * continues a paused run, which runs the definition frozen on that run. A start with more than
- * one run it could continue is left to the dispatch too, which lists them.
+ * Adoption and fresh starts resolve the target workflow before admission, so a disabled
+ * worktree setting refuses the same request here and in dispatch. A start whose conversation
+ * sits in a worktree is left to dispatch, which resolves the canonical repository's workflow;
+ * a paused continuation likewise keeps the definition frozen on its run. A start with more
+ * than one run it could continue is left to the dispatch too, which lists them.
  *
  * A conversation with no project resolves workflows as the dispatch does for it, and has no
  * run to continue.
  */
 async function resolveAdoptionRefusal(
   adoptedRunId: string,
-  codebase: Awaited<ReturnType<typeof codebaseDb.getCodebase>>
+  codebase: Awaited<ReturnType<typeof codebaseDb.getCodebase>>,
+  worktreeEnabled: boolean | undefined
 ): Promise<string | undefined> {
   try {
     const { store } = createWorkflowDeps();
@@ -56,6 +54,7 @@ async function resolveAdoptionRefusal(
       codebaseId: codebase?.id ?? null,
       codebasePath: codebase?.default_cwd,
       codebaseKind: codebase?.kind ?? null,
+      worktreeEnabled,
     });
     return undefined;
   } catch (error) {
@@ -64,14 +63,26 @@ async function resolveAdoptionRefusal(
   }
 }
 
+async function resolveAdoptionStartRefusal(
+  start: WorkflowStart,
+  adoptedRunId: string,
+  codebase: Awaited<ReturnType<typeof codebaseDb.getCodebase>>
+): Promise<string | undefined> {
+  const { conversation } = start;
+  if (conversation === null) return resolveAdoptionRefusal(adoptedRunId, codebase, undefined);
+  const command = await startWorkflow(conversation, start.workflowName, '', false, {});
+  const request = command.workflow;
+  if (request?.kind !== 'start') return command.message;
+  return resolveAdoptionRefusal(adoptedRunId, codebase, request.definition.worktree?.enabled);
+}
+
 export async function workflowStartRefusal(start: WorkflowStart): Promise<string | undefined> {
   const { conversation, workflowName, actor } = start;
   const codebase = conversation?.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;
-  if (start.adoptRunId !== undefined) {
-    return resolveAdoptionRefusal(start.adoptRunId, codebase);
-  }
+  const adoptedRunId = start.adoptRunId;
+  if (adoptedRunId !== undefined) return resolveAdoptionStartRefusal(start, adoptedRunId, codebase);
   if (conversation && codebase) {
     // When git cannot say where this checkout's workflows come from, the dispatch owns that
     // failure too: it re-resolves the conversation's checkout before it reads the source.
