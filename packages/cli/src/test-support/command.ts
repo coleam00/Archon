@@ -2,6 +2,8 @@ import { spyOn } from 'bun:test';
 import { format } from 'node:util';
 import { closeDatabase } from '@archon/core/db/connection';
 import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
+import { applyEnvLogLevel, resetLogLevelOverride } from '@archon/paths/logger';
+import type { CliEnv } from '../run-cli';
 
 /**
  * Runs a command in this process the way `cli.ts` would and captures what it printed:
@@ -70,6 +72,57 @@ function captureWrites(stream: NodeJS.WriteStream, keep: (chunk: string) => void
     (typeof encodingOrCallback === 'function' ? (encodingOrCallback as () => void) : callback)?.();
     return true;
   }) as typeof stream.write);
+}
+
+/**
+ * Runs one CLI invocation in process, through the `runCli` the process entry calls,
+ * and captures what it wrote. The process boot does not run: no env file loads, and
+ * `inheritedEnv` and `forgeTrustedEnv` default to process.env with `env` applied. Pass
+ * `--cwd`: the test runner's working directory is not the project's.
+ *
+ * The log level starts where the boot leaves it, from LOG_LEVEL (an invalid value falls
+ * back to info, as in the CLI), not at captureCommand's debug. Route-loader registers
+ * providers once per process, which is once per invocation for the real CLI; here it is
+ * made once per invocation, against the invocation's own home, and the registry is
+ * cleared afterwards.
+ */
+export async function captureCli(
+  argv: string[],
+  env: NodeJS.ProcessEnv = {},
+  cliEnv: Partial<CliEnv> = {}
+): ReturnType<typeof captureCommand> {
+  const { runCli } = await import('../run-cli');
+  const routeLoader = await import('../routes/route-loader');
+  const { registerHostProviders } = await import('@archon/core/providers/register-host-providers');
+  const { clearRegistry } = await import('@archon/providers');
+  let warnings = '';
+  let registered = false;
+  const warn = spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+    warnings += `${format(...args)}\n`;
+  });
+  const register = spyOn(routeLoader, 'registerProviders').mockImplementation(async () => {
+    if (registered) return;
+    registered = true;
+    await registerHostProviders();
+  });
+  clearRegistry();
+  try {
+    const result = await captureCommand(env, async () => {
+      resetLogLevelOverride();
+      applyEnvLogLevel();
+      const snapshot = { ...process.env };
+      return await runCli(argv, {
+        inheritedEnv: cliEnv.inheritedEnv ?? snapshot,
+        forgeTrustedEnv: cliEnv.forgeTrustedEnv ?? snapshot,
+      });
+    });
+    const stderr = warnings + result.stderr;
+    return { ...result, stderr, output: result.stdout + stderr };
+  } finally {
+    warn.mockRestore();
+    register.mockRestore();
+    clearRegistry();
+  }
 }
 
 export async function captureWorkflowCommand(
