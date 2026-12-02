@@ -22,7 +22,6 @@ import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import { requireTerminalStatusWrite } from '@archon/workflows/terminal-status-write';
 import {
   prepareWorkflowSource,
-  recordSelectedWorkflow,
   withCapturedSource,
   type CapturedSourceOwner,
   type PreparedWorkflowSource,
@@ -391,7 +390,6 @@ async function captureLaunchSource(
       }
       workflow = reResolved;
     }
-    await recordSelectedWorkflow(preparedSource.anchor.root, workflow.name);
     return { workflow, preparedSource };
   } catch (error) {
     const err = error as Error;

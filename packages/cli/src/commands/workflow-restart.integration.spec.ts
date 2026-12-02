@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 /**
  * A run that failed before its checkout was prepared, and a run that was abandoned, are
  * refused by `workflow resume` with a line that starts it again; abandon prints it too. The line is run as printed, through `sh -c`, with an
@@ -305,7 +306,6 @@ async function twoRepos() {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
     ARCHON_TRIGGER_HOST: '',
-    ARCHON_WEBHOOK_SOURCES: '',
     DATABASE_URL: '',
     ARCHON_HOME: archonHome,
     GITHUB_TOKEN: '',

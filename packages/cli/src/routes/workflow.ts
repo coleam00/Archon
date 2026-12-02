@@ -48,7 +48,7 @@ export async function runWorkflowTest({
 }: CliRouteContext): Promise<number> {
   const target = positionals[2];
   try {
-    const { workflowTestCommand } = await loadRoute(() => import('../commands/workflow'));
+    const { workflowTestCommand } = await loadRoute(() => import('../commands/workflow-list'));
     return await workflowTestCommand(cwd, target, { json });
   } catch (error) {
     const err = error as Error;
@@ -120,24 +120,21 @@ export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<Workfl
   return { ...ctx, commands, host };
 }
 
-export async function runWorkflowList(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd, commands } = route;
+export async function runWorkflowList(ctx: CliRouteContext): Promise<number> {
+  const { positionals, values, json, effectiveCwd } = ctx;
   if (positionals[3] !== undefined) {
     return await fail(json, 'Usage: archon workflow list [name] [--full] [--json]');
   }
+  const list = await loadRoute(() => import('../commands/workflow-list'));
   try {
-    await commands.workflowListCommand(effectiveCwd, {
+    await list.workflowListCommand(effectiveCwd, {
       json,
       name: positionals[2],
       full: values.full as boolean | undefined,
     });
   } catch (error) {
-    if (json && error instanceof commands.WorkflowListLookupError) {
-      await writeJsonLine({
-        ok: false,
-        error: error.message,
-        errors: error.loadErrors,
-      });
+    if (json && error instanceof list.WorkflowListLookupError) {
+      await writeJsonLine({ ok: false, error: error.message, errors: error.loadErrors });
       return 1;
     }
     throw error;
@@ -571,6 +568,11 @@ async function runWorkflowAttentionLabel(route: WorkflowRoute): Promise<number> 
 
 export async function runWorkflowCleanup(route: WorkflowRoute): Promise<number> {
   const daysArg = route.positionals[2];
+  // The window is retention.days in the config, so it takes no days argument.
+  if (route.values.retention)
+    return daysArg === undefined && !route.values.orphans
+      ? await route.commands.workflowRetentionCommand(route.host, { yes: !!route.values.yes })
+      : await fail(route.json, 'Usage: archon workflow cleanup --retention [--yes]');
   if (route.values.orphans)
     return daysArg === undefined
       ? await route.commands.workflowOrphanCleanupCommand(route.host, { yes: !!route.values.yes })
@@ -579,7 +581,7 @@ export async function runWorkflowCleanup(route: WorkflowRoute): Promise<number> 
   if (Number.isNaN(days) || days < 0) {
     return await fail(
       route.json,
-      'Usage: archon workflow cleanup [days] | archon workflow cleanup --orphans [--yes]\n' +
+      'Usage: archon workflow cleanup [days] | --orphans [--yes] | --retention [--yes]\n' +
         '  days: delete terminal runs older than N days, with their files (default: 7)'
     );
   }
@@ -682,6 +684,15 @@ export async function runWorkflowItems(route: WorkflowRoute): Promise<number> {
     },
     json
   );
+}
+
+export async function runWorkflowResult(route: WorkflowRoute): Promise<number> {
+  const { positionals, values, json, commands } = route;
+  const runId = positionals[2];
+  const projectOf = values['project-of'] as string | undefined;
+  if (runId === undefined || projectOf === undefined || positionals[3] !== undefined)
+    return await fail(json, commands.WORKFLOW_RESULT_USAGE);
+  return await commands.workflowResultCommand(route.host, runId, projectOf, json);
 }
 
 export async function runWorkflowMerged(route: WorkflowRoute): Promise<number> {
@@ -835,6 +846,6 @@ export async function runUnknownWorkflowSubcommand({
       : `Unknown workflow subcommand: ${subcommand}`;
   return await fail(
     json,
-    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, attention, rule, end, link, items, merged, landing, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
+    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, attention, rule, end, link, items, result, merged, landing, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
   );
 }

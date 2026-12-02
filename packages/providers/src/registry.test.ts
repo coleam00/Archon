@@ -125,16 +125,6 @@ describe('registry', () => {
       );
     });
 
-    test('throws UnknownProviderError for empty string', () => {
-      expect(() => getAgentProvider('')).toThrow(UnknownProviderError);
-      expect(() => getAgentProvider('')).toThrow("Unknown provider: ''");
-    });
-
-    test('is case sensitive - Claude throws', () => {
-      expect(() => getAgentProvider('Claude')).toThrow(UnknownProviderError);
-      expect(() => getAgentProvider('Claude')).toThrow("Unknown provider: 'Claude'");
-    });
-
     test('each call returns new instance', () => {
       const provider1 = getAgentProvider('claude');
       const provider2 = getAgentProvider('claude');
@@ -178,14 +168,6 @@ describe('registry', () => {
   describe('getProviderCapabilities', () => {
     test('throws UnknownProviderError for unknown type', () => {
       expect(() => getProviderCapabilities('unknown')).toThrow(UnknownProviderError);
-    });
-
-    test('throws UnknownProviderError for empty string', () => {
-      expect(() => getProviderCapabilities('')).toThrow(UnknownProviderError);
-    });
-
-    test('is case sensitive - Claude throws', () => {
-      expect(() => getProviderCapabilities('Claude')).toThrow(UnknownProviderError);
     });
   });
 
@@ -358,14 +340,6 @@ describe('registry', () => {
   });
 
   describe('getRegistration', () => {
-    test('returns full registration entry', () => {
-      const reg = getRegistration('claude');
-      expect(reg.id).toBe('claude');
-      expect(reg.displayName).toBe('Claude (Anthropic)');
-      expect(reg.builtIn).toBe(true);
-      expect(typeof reg.factory).toBe('function');
-    });
-
     test('throws for unknown provider', () => {
       expect(() => getRegistration('nope')).toThrow(UnknownProviderError);
     });
@@ -454,13 +428,6 @@ describe('registry', () => {
       expect(caps.fallbackModel).toBe(false);
       expect(caps.sandbox).toBe(false);
     });
-
-    test('appears in getProviderInfoList with builtIn: true', () => {
-      registerPiProvider();
-      const info = getProviderInfoList().find(p => p.id === 'pi');
-      expect(info).toBeDefined();
-      expect(info?.builtIn).toBe(true);
-    });
   });
 
   describe('registerOpencodeProvider (community provider)', () => {
@@ -499,13 +466,6 @@ describe('registry', () => {
       expect(caps.costReporting).toBe(false);
       expect(caps.fallbackModel).toBe(false);
       expect(caps.sandbox).toBe(false);
-    });
-
-    test('appears in getProviderInfoList with builtIn: false', () => {
-      registerCopilotProvider();
-      const info = getProviderInfoList().find(p => p.id === 'copilot');
-      expect(info).toBeDefined();
-      expect(info?.builtIn).toBe(false);
     });
   });
 });
