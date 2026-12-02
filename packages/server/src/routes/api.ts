@@ -23,12 +23,15 @@ import { readPackGraph } from '@archon/core/workflows/pack-graph';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import { providerRegistry } from '@archon/providers';
-import { resolveWorkflowGithubEnvironment } from '@archon/workflows/run-credential-env';
 import type { WebAdapter } from '../adapters/web';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
-import { createProjectForgeReader, hostForgeAccess } from '../services/project-forge';
+import {
+  createProjectForgeReader,
+  hostForgeAccess,
+  projectCredentialEnv,
+} from '../services/project-forge';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
 import { createOrchestratorDispatch } from './api-message-dispatch';
@@ -226,16 +229,7 @@ export function registerApiRoutes(
         : { userId: await resolveWebUserId(c) },
     readProjectForge: createProjectForgeReader({
       ...hostForgeAccess(),
-      // The credential a run for this user on this project would get: the App installation
-      // token, the user's own token, or the per-user scrub. The shared token is never borrowed.
-      credentialEnv: async (codebase, userId) => ({
-        ...process.env,
-        ...(
-          await resolveWorkflowGithubEnvironment(createSqlWorkflowHost().deps, codebase, userId, {
-            envVars: {},
-          })
-        ).envVars,
-      }),
+      credentialEnv: projectCredentialEnv(() => createSqlWorkflowHost().deps),
       now: () => new Date(),
     }),
   });

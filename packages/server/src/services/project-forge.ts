@@ -5,6 +5,11 @@ import type { ForgeError, ForgeRequest } from '@archon/forge/operations';
 import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
 import { dispatchForge, readRefusalRemedy, type ForgeDispatchResult } from '@archon/forge/dispatch';
 import { hostForgeDiscovery } from '@archon/forge/host-plugins';
+import {
+  resolveUserGithubIdentityEnv,
+  resolveWorkflowGithubEnvironment,
+  type WorkflowGithubDeps,
+} from '@archon/workflows/run-credential-env';
 import type { ProjectForge } from '../routes/schemas/forge.schemas';
 
 export type ProjectCodebase = Pick<Codebase, 'id' | 'kind' | 'repository_url'>;
@@ -45,6 +50,30 @@ export function hostForgeAccess(
   return {
     discover: async () => discoverPlugins(await hostForgeDiscovery(env)),
     dispatch: (request, options) => dispatchForge(request, { ...options, env }),
+  };
+}
+
+/**
+ * The credential a run for this user on this project would get: the App installation
+ * token, the user's own token, or the per-user scrub.
+ *
+ * Where a per-user GitHub identity applies to the caller, the environment is that identity
+ * alone. A `token_env` configured for a plugin names a shared secret the per-user scrub
+ * does not clear, so spreading the shared environment would hand it to a user who has no
+ * token of their own. Without a per-user identity (per-user GitHub off, no user, or the
+ * opted-in org fallback) the shared environment is the credential, as it is for a run.
+ */
+export function projectCredentialEnv(
+  deps: () => WorkflowGithubDeps,
+  env: NodeJS.ProcessEnv = process.env
+): ProjectForgeDeps['credentialEnv'] {
+  return async (codebase, userId) => {
+    const host = deps();
+    const identity = await resolveUserGithubIdentityEnv(host, userId);
+    const { envVars = {} } = await resolveWorkflowGithubEnvironment(host, codebase, userId, {
+      envVars: {},
+    });
+    return Object.keys(identity).length > 0 ? envVars : { ...env, ...envVars };
   };
 }
 

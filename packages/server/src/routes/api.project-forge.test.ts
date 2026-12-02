@@ -8,8 +8,10 @@ import type {
   PluginMetadata,
   RepoOverview,
 } from '@archon/forge/operations';
+import { dispatchForge } from '@archon/forge/dispatch';
 import {
   createProjectForgeReader,
+  projectCredentialEnv,
   type ProjectCodebase,
   type ProjectForgeDeps,
 } from '../services/project-forge';
@@ -450,5 +452,86 @@ describe('GET /api/codebases/{id}/forge', () => {
 
   test('an unknown codebase is not found', async () => {
     expect((await answering().get('missing')).status).toBe(404);
+  });
+});
+
+/**
+ * The credential through the real per-user resolver and dispatch's real credential
+ * selection: only `resolve` is faked, and a refused credential never starts the plugin.
+ */
+describe('the credential of a project forge read', () => {
+  const SHARED = 'shared-secret-from-the-server-env';
+  const serverEnv = { ACME_TOKEN: SHARED, GH_TOKEN: 'shared-gh-token' };
+  const workflowDeps =
+    (perUser: boolean, tokens: Record<string, string> = {}) =>
+    () => ({
+      isPerUserGitHubEnabled: () => perUser,
+      getUserGithubToken: async (userId: string) => tokens[userId],
+      store: { getCodebase: async () => null },
+    });
+  const discovery: PluginDiscovery = (() => {
+    const plugin = {
+      metadata: github,
+      command: 'unused',
+      args: [],
+      source: 'github',
+      origin: 'source' as const,
+    };
+    return {
+      plugins: [plugin],
+      unavailable: [],
+      byHost: new Map([['github.com', plugin]]),
+      hostConfig: new Map(),
+      // A custom token_env on the server, which the per-user scrub does not know.
+      pluginTokenEnv: new Map([['github', 'ACME_TOKEN']]),
+    };
+  })();
+  const readWith = (credentialEnv: ProjectForgeDeps['credentialEnv']) =>
+    createProjectForgeReader({
+      discover: async () => discovery,
+      dispatch: (request, options) =>
+        request.op === 'resolve'
+          ? Promise.resolve({
+              response: {
+                operationId: request.operationId,
+                ok: true,
+                result: {
+                  op: 'resolve',
+                  value: {
+                    kind: 'resolved',
+                    forge: 'github',
+                    repo: { host: 'github.com', path: 'acme/archon' },
+                    plugin: { name: 'github', version: '1' },
+                  },
+                },
+              },
+            })
+          : dispatchForge(request, { ...options, env: serverEnv }),
+      credentialEnv,
+      now: () => new Date(NOW),
+    });
+
+  test('a user with no token of their own is refused, never handed the configured shared token', async () => {
+    const read = readWith(projectCredentialEnv(workflowDeps(true), serverEnv));
+    const forge = await read(codebases.archon, 'ada');
+    expect(forge).toMatchObject({
+      kind: 'forge',
+      overview: { status: 'failed', error: { kind: 'no_credential' } },
+    });
+    expect(JSON.stringify(forge)).not.toContain(SHARED);
+  });
+
+  test("a connected user's read carries their own token and none of the shared environment", async () => {
+    const env = await projectCredentialEnv(workflowDeps(true, { ada: 'ada-token' }), serverEnv)(
+      codebases.archon,
+      'ada'
+    );
+    expect(env.GH_TOKEN).toBe('ada-token');
+    expect(env.ACME_TOKEN).toBeUndefined();
+  });
+
+  test('with per-user GitHub off, the shared environment is the credential, as it is for a run', async () => {
+    const env = await projectCredentialEnv(workflowDeps(false), serverEnv)(codebases.archon, 'ada');
+    expect(env.ACME_TOKEN).toBe(SHARED);
   });
 });
