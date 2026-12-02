@@ -111,11 +111,7 @@ export const itemHeldBehindSchema = z.object({
 export type ItemHeldBehind = z.infer<typeof itemHeldBehindSchema>;
 
 export const itemRunSchema = runFieldsSchema.extend({
-  /**
-   * Whether the run acts on its item without being one of its steps, read from the
-   * `observes_item` fact its creation recorded (`observesItemRecorded`). An item only
-   * observing runs touched is backlog, not work in progress.
-   */
+  /** Whether this run observes its item rather than acting as one of its steps. */
   observes: z.boolean(),
   /**
    * What started the run, read from the start receipt its start recorded: a run that
