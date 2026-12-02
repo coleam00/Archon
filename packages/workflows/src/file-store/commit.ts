@@ -126,6 +126,16 @@ function archivedRunPath(root: string, id: string): string {
   runPath(root, id);
   return join(archiveRoot(root), id);
 }
+/** Ids of deleted runs whose logs the archive keeps for the feed. Reads; never creates the archive. */
+export async function listArchivedRunIds(root: string): Promise<string[]> {
+  try {
+    const dirs = await readdir(archiveRoot(root), { withFileTypes: true });
+    return dirs.filter(dir => dir.isDirectory()).map(dir => dir.name);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
 /** Whether `id` belonged to a deleted run. Callers creating a run must hold the store lock. */
 export async function isRunArchived(root: string, id: string): Promise<boolean> {
   try {
@@ -289,8 +299,12 @@ async function readLastLogLine(root: string, id: string): Promise<RunCommitLine 
     await file.close();
   }
 }
-export async function readRunState(root: string, id: string): Promise<RunState | null> {
-  const { lines } = await readLog(root, id);
+export async function readRunState(
+  root: string,
+  id: string,
+  archived = false
+): Promise<RunState | null> {
+  const { lines } = await readLog(root, id, archived);
   const last = lines.at(-1);
   if (!last) return null;
   const retracted = new Set(lines.flatMap(line => line.retract));
