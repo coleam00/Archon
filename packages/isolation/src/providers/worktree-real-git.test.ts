@@ -353,12 +353,12 @@ describe('WorktreeProvider against real git', () => {
 
   test('does not let a safe tracked deletion hide a later modification', async () => {
     const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
-    await writeFile(join(repoPath, 'delete-me'), 'tracked\n');
-    await git(repoPath, 'add', 'delete-me');
+    await writeFile(join(repoPath, '0-delete-me'), 'tracked\n');
+    await git(repoPath, 'add', '0-delete-me');
     await git(repoPath, 'commit', '-qm', 'add deletion fixture');
     await writeFile(
       join(repoPath, '.git', 'hooks', 'post-checkout'),
-      '#!/bin/sh\nrm delete-me\nprintf modified > README.md\necho mixed-status-hook-failure >&2\nexit 42\n',
+      '#!/bin/sh\nrm 0-delete-me\nprintf modified > README.md\necho mixed-status-hook-failure >&2\nexit 42\n',
       { mode: 0o755 }
     );
 
@@ -366,6 +366,11 @@ describe('WorktreeProvider against real git', () => {
     if (!(error instanceof Error)) throw new Error('Expected hook failure');
     expect(await readFile(join(worktreePath, 'README.md'), 'utf8')).toBe('modified');
     expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+    const status = await git(worktreePath, 'status', '--porcelain', '-z');
+    const records = status.split('\0');
+    expect(records.findIndex(record => record === ' D 0-delete-me')).toBeLessThan(
+      records.findIndex(record => record === ' M README.md')
+    );
   });
 
   test('a failed setup keeps what it wrote and refuses to reuse the checkout', async () => {
