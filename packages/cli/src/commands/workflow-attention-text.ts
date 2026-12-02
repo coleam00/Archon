@@ -350,15 +350,18 @@ function headingLine(item: AttentionQueueItem): string {
   }
   const key = item.item === undefined ? '' : `  item ${item.item.key}`;
   const [what, event] = withoutRunHeading[item.kind];
-  const at =
-    item.kind === 'no_waker'
-      ? item.lastPass === null
-        ? 'no wake pass recorded'
-        : `last wake pass ${formatAge(item.lastPass)} ago`
-      : item.pausedAt === null
-        ? `${event} time not recorded`
-        : `${event} ${formatAge(item.pausedAt)} ago`;
+  const at = headingTime(item, event);
   return `  ${item.ref}  ${what}  ${project}${key}  ${at}${mark}${stale}`;
+}
+
+function headingTime(item: AttentionQueueItem, event: string): string {
+  if (item.kind === 'no_waker')
+    return item.lastPass === null
+      ? 'no wake pass recorded'
+      : `last wake pass ${formatAge(item.lastPass)} ago`;
+  return item.pausedAt === null
+    ? `${event} time not recorded`
+    : `${event} ${formatAge(item.pausedAt)} ago`;
 }
 
 /** What the heading of an item no run holds calls it, and the event its time is of. */
