@@ -130,11 +130,13 @@ export function projectSetAside(
   const at = (entry: SetAside): number => (entry.since === null ? 0 : ms(entry.since));
   return [
     ...items.flatMap(read => setAsideOf(read, wordsFor(read)) ?? []),
-    ...unplaced.map(({ read, why }) => ({
-      read,
-      why,
-      since: standingRun(read)?.startedAt ?? null,
-    })),
+    ...unplaced
+      .filter(({ read }) => !isSurveyedBacklog(read))
+      .map(({ read, why }) => ({
+        read,
+        why,
+        since: standingRun(read)?.startedAt ?? null,
+      })),
   ].sort((a, b) => at(b) - at(a));
 }
 
@@ -246,8 +248,8 @@ export function packBoard(
 ): PackBoardGroups {
   const own = items.filter(read => read.standing.pack === pack);
   const placed = (read: ItemRead): boolean => place === undefined || place(read) !== undefined;
-  const moving = own.filter(read => isMoving(read) && placed(read));
-  const unplaced = own.filter(read => isMoving(read) && !placed(read));
+  const moving = own.filter(read => isMoving(read) && !isSurveyedBacklog(read) && placed(read));
+  const unplaced = own.filter(read => isMoving(read) && !isSurveyedBacklog(read) && !placed(read));
   const decide = own.filter(needsDecision);
   const merged = own
     .filter(read => read.standing.state === 'done' && read.merged !== null)

@@ -279,3 +279,14 @@ test('with a placement, a moving item at no stage is set aside and on no count',
     { read: lost, why: 'On no stage', since: '2026-11-20 10:00:00' },
   ]);
 });
+
+test('a queued observed item stays off the moving counts and the unplaced set-aside strip', () => {
+  const observed = item('observed', 'queued', { observes: true });
+  const board = packBoard([observed], 'flow', NOW, () => undefined);
+  expect(board.moving).toEqual([]);
+  expect(board.unplaced).toEqual([]);
+  expect(board.onBoard).toEqual([]);
+  expect(board.numbers.inFlight).toBe(0);
+  expect(board.numbers.total).toBe(0);
+  expect(projectSetAside([], words, [{ read: observed, why: 'On no stage' }])).toEqual([]);
+});
