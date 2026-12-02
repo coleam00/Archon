@@ -17,7 +17,6 @@ import {
   attentionQueueItemSchema,
   isHeldByRun,
   isInAttentionScope,
-  isItemInAttentionScope,
   listAttentionQueue,
   matchesAttentionLabels,
   projectRefSchema,
@@ -360,7 +359,7 @@ export async function watchAttentionQueue(
   }
 
   const inQuery = (item: AttentionQueueItem): boolean =>
-    isItemInAttentionScope(item, scope) && matchesAttentionLabels(item, labels);
+    isInAttentionScope(item.project, scope) && matchesAttentionLabels(item, labels);
   const emitOpen = async (
     item: AttentionQueueItem,
     cursor: WorkflowEventCursor,

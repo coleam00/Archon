@@ -966,22 +966,17 @@ export function matchesAttentionLabels(
 }
 
 /**
- * True when an item is in `scope`: the install's `no_waker` item is in every scope, since
- * no waker passing stops every project; any other item by its project.
+ * True when an item is in the query's scope and it carries the query's labels. The install's
+ * `no_waker` item is in every scope, since no waker passing stops every project.
  */
-export function isItemInAttentionScope(
-  item: Pick<AttentionQueueItem, 'project'> & { kind?: AttentionQueueItem['kind'] },
-  scope: AttentionQueueScope
-): boolean {
-  return item.kind === 'no_waker' || isInAttentionScope(item.project, scope);
-}
-
-/** True when an item is in the query's scope and it carries the query's labels. */
 export function inQuery(
   item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
   query: AttentionQueueQuery
 ): boolean {
-  return isItemInAttentionScope(item, query.scope) && matchesAttentionLabels(item, query.labels);
+  return (
+    (item.kind === 'no_waker' || isInAttentionScope(item.project, query.scope)) &&
+    matchesAttentionLabels(item, query.labels)
+  );
 }
 
 export function compareStrings(a: string, b: string): number {

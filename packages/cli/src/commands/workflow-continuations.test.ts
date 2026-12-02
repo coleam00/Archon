@@ -762,21 +762,36 @@ test('a watch the job started that fails before its first pass records the failu
   }
 });
 
-test('a wake with no wake job records only its wake part, so attention can tell a waker passes', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'archon-wake-no-job-'));
-  try {
-    await withHome(home, undefined, async () => {
-      expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
-    });
-    const files = await readdir(join(home, 'schedules'));
-    expect(files).toHaveLength(1);
-    const recorded = JSON.parse(await readFile(join(home, 'schedules', files[0] ?? ''), 'utf8'));
-    expect(recorded).toMatchObject({ pid: process.pid, ok: true });
-    expect(Object.keys(recorded.parts)).toEqual(['wake']);
-  } finally {
-    await removeTempTree(home);
+test.each([
+  { watch: false, record: 'waker-once.last-pass.json' },
+  { watch: true, record: 'waker-watch.last-pass.json' },
+])(
+  'a wake no job started records its wake part in its own kind of record (watch: $watch)',
+  async ({ watch, record }) => {
+    const home = await mkdtemp(join(tmpdir(), 'archon-wake-no-job-'));
+    try {
+      // A watch ends after its first pass.
+      if (watch)
+        scan.mockImplementationOnce(async () => {
+          process.emit('SIGTERM');
+          return [];
+        });
+      await withHome(home, undefined, () =>
+        withoutSleeps(async () => {
+          expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch })).toBe(
+            0
+          );
+        })
+      );
+      expect(await readdir(join(home, 'schedules'))).toEqual([record]);
+      const recorded = JSON.parse(await readFile(join(home, 'schedules', record), 'utf8'));
+      expect(recorded).toMatchObject({ pid: process.pid, ok: true });
+      expect(Object.keys(recorded.parts)).toEqual(['wake']);
+    } finally {
+      await removeTempTree(home);
+    }
   }
-});
+);
 
 test('a watch following the wake job stops when its sources file changes', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-sources-change-'));

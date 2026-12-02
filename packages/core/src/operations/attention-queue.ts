@@ -50,9 +50,8 @@ function getLog(): ReturnType<typeof createLogger> {
  * the store (`readItem`) takes the same source. A run's branch is the newest isolation record for its
  * checkout path; a paused run holds that path, so no later checkout can have taken it.
  * The items no run holds are the open asks completed runs left, their overdue waits and the
- * items they stopped, and the due continuations a wake pass would take while the wakers'
- * records prove none can pass (`wakerAbsence`). A running or paused run's owner is
- * observed by the rule `workflow wait` uses (`observeRunOwner`), and a pending admitted start's executor by
+ * items they stopped. A running or paused run's owner is observed by the rule
+ * `workflow wait` uses (`observeRunOwner`), and a pending admitted start's executor by
  * `observeStartExecutor`, so the queue lists every run whose owner is provably gone and an
  * item read tells a start that is starting from one nobody runs; observing never changes
  * the run.
@@ -65,10 +64,7 @@ export function attentionQueueSource<
     PreparingItemStore &
     RefusedStartItemStore &
     UnreadableStartItemStore &
-    Pick<
-      IWorkflowStore,
-      'listUnfinishedRuns' | 'getResourceStartRequest' | 'listDueWorkflowContinuations'
-    >,
+    Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest'>,
 >(
   store: Store,
   isolation: Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>
@@ -86,16 +82,6 @@ export function attentionQueueSource<
       ...(await refusedStartItems(store)),
       ...(await preparationLostItems(store)),
       ...(await unreadableStartItems(store)),
-      ...(await noWakerItems(store, {
-        absence: now => wakerAbsence(now),
-        // Loaded only once no waker passes, so an ordinary read pays nothing for it.
-        // Every due run, not one pass's batch, so each reader can find their own among them.
-        due: async now =>
-          (
-            await import('../workflows/continuation-resume')
-          ).eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
-        storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
-      })),
     ],
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null
@@ -140,6 +126,36 @@ export function attentionQueueSource<
         return null;
       }
     },
+  };
+}
+
+/**
+ * `source` with the install's `no_waker` item among the items no run holds: the due
+ * continuations a wake pass would take, while the wakers' records prove none can pass
+ * (`wakerAbsence`). Only the surfaces the item is scoped to add it, the CLI's attention list
+ * and the chat attention tool; a server's routes and the attention stream do not.
+ */
+export function withNoWakerItem<
+  Source extends AttentionQueueSource & {
+    store: Pick<IWorkflowStore, 'listDueWorkflowContinuations' | 'getCodebase'>;
+  },
+>(source: Source): Source {
+  const { store, itemsWithoutRun } = source;
+  return {
+    ...source,
+    itemsWithoutRun: async () => [
+      ...((await itemsWithoutRun?.()) ?? []),
+      ...(await noWakerItems(store, {
+        absence: now => wakerAbsence(now),
+        // Loaded only once no waker passes, so an ordinary read pays nothing for them.
+        // Every due run, not one pass's batch, so each reader can find their own among them.
+        due: async now =>
+          (
+            await import('../workflows/continuation-resume')
+          ).eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+        storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
+      })),
+    ],
   };
 }
 

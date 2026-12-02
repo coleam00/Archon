@@ -1292,7 +1292,7 @@ that failed with stop reason
 [`outcome_unknown`](/reference/workflow-language/#a-failure-whose-outcome-is-unknown) is a
 `stopped` item too, also as a child run or with no item; it names the nodes whose outcome is
 unknown, offers `resume` and `abandon`, and closes only when the run is resumed or abandoned.
-`no_waker` is one item for the whole install, in every scope: the due continuations a wake
+`no_waker` (not in `--watch`) is one item for the whole install, in every scope: the due continuations a wake
 pass would take while no waker passes, with the commands that start one; it takes no answer
 and closes once a waker passes ([kinds](/getting-started/operate/)).
 Read-only.

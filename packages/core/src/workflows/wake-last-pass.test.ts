@@ -89,14 +89,19 @@ describe('whether no waker can pass', () => {
     expect(await wakerAbsence(now, archonHome)).toEqual({ lastPass: null });
   });
 
-  test("an installed job's record or a one-shot's of any age keeps it unknown", async () => {
+  test("an installed job's record or a one-shot's of any age keeps it unknown, a failed pass too", async () => {
     gone(GONE_PID);
-    const job = await home();
-    await writeWakeLastPass(job.job, pass('2026-11-01T00:00:00.000Z'));
-    expect(await wakerAbsence(now, job.archonHome)).toBeUndefined();
-    const once = await home();
-    await writeWakeLastPass(once.once, pass('2026-12-02T08:00:00.000Z'));
-    expect(await wakerAbsence(now, once.archonHome)).toBeUndefined();
+    for (const ok of [true, false]) {
+      const job = await home();
+      await writeWakeLastPass(job.job, pass('2026-11-01T00:00:00.000Z', GONE_PID, hostname(), ok));
+      expect(await wakerAbsence(now, job.archonHome)).toBeUndefined();
+      const once = await home();
+      await writeWakeLastPass(
+        once.once,
+        pass('2026-12-02T08:00:00.000Z', GONE_PID, hostname(), ok)
+      );
+      expect(await wakerAbsence(now, once.archonHome)).toBeUndefined();
+    }
   });
 
   test('a gone watch or server on this host counts once two passes have gone by', async () => {

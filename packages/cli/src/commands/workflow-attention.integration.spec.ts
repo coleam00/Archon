@@ -21,7 +21,11 @@ import { workflowEventCursor } from '@archon/workflows/store';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { eligibleDueContinuations } from '@archon/core/workflows/continuation-resume';
+import {
+  eligibleDueContinuations,
+  wakeDueWorkflowContinuations,
+} from '@archon/core/workflows/continuation-resume';
+import { WorkflowSourceIntegrityError } from '@archon/workflows/run-source';
 import { recordWakePass } from '@archon/core/workflows/wake-last-pass';
 import {
   createInMemoryWorkflowHostStore,
@@ -1567,4 +1571,58 @@ test('due continuations no waker passes are one item in every scope, with the co
   expect(await listed()).toContain(`  ${later.id}  deliver`);
   await recordWakePass('once', true, []);
   expect(await listed()).not.toContain('no waker');
+});
+
+test('a due run the wake pass gave up on is not listed as waiting for a waker', async () => {
+  const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
+  process.env.ARCHON_HOME = join(root, 'home');
+  const host = createHost();
+  const { store } = host.deps;
+  const timeWait = async (workflow: string): Promise<string> => {
+    const run = await store.createWorkflowRun({ workflow_name: workflow, user_message: '' });
+    await store.claimPendingWorkflowRun(run.id);
+    await store.pauseWorkflowRunForWait(
+      run.id,
+      {
+        owner: 'node',
+        nodeId: 'later',
+        kind: 'time',
+        pauseId: `time-${run.id}`,
+        waitingSince: new Date(Date.now() - 60 * 60_000).toISOString(),
+        resumeAt: new Date(Date.now() - 30 * 60_000).toISOString(),
+      },
+      { kind: 'started', stepName: 'later' }
+    );
+    return run.id;
+  };
+  const blocked = await timeWait('unreadable-source');
+  // Three passes in the past, each failing to read the run's source: this host gives up on
+  // it, and the last pass defers nothing, so the store still has it due.
+  const failing = async (run: { id: string }) => ({
+    kind: 'unavailable' as const,
+    reason: 'source does not read',
+    sourceError: new WorkflowSourceIntegrityError(`source of ${run.id} does not read`),
+  });
+  for (const minutesAgo of [20, 15, 10])
+    await wakeDueWorkflowContinuations(store, new Date(Date.now() - minutesAgo * 60_000), failing);
+  const eligible = await timeWait('deliver');
+  expect((await store.listDueWorkflowContinuations(new Date(), 50)).map(run => run.id)).toContain(
+    blocked
+  );
+
+  // Attention lists only the eligible run, and a pass now takes exactly that one. Attention
+  // reads first: the pass defers what it cannot resume.
+  const { json } = await captured(() =>
+    workflowAttentionCommand(host, root, undefined, { all: true, labels: [], json: true })
+  );
+  const item = (json as { items: AttentionQueueItem[] }).items.find(
+    found => found.kind === 'no_waker'
+  );
+  expect(item?.kind === 'no_waker' && item.continuations.map(due => due.runId)).toEqual([eligible]);
+  const taken: string[] = [];
+  await wakeDueWorkflowContinuations(store, new Date(), async run => {
+    taken.push(run.id);
+    return { kind: 'unavailable', reason: 'not resumed in this test' };
+  });
+  expect(taken).toEqual([eligible]);
 });

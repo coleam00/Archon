@@ -151,9 +151,12 @@ test('delegates immediately, guards overlap, ticks other host work and stops the
   // The pass settles, records itself and frees the scheduler within one turn of the loop.
   await new Promise(resolve => setTimeout(resolve, 0));
   // Each pass records itself, so attention can tell that a waker passes.
-  expect(recordWakePass).toHaveBeenCalledWith('watch', true, []);
+  expect(recordWakePass.mock.calls).toEqual([['watch', true, []]]);
   tick?.();
   expect(scan).toHaveBeenCalledTimes(2);
+  // A later pass records again, not only the first.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(recordWakePass).toHaveBeenCalledTimes(2);
   stopWorkflowContinuationScheduler();
   expect(clear).toHaveBeenCalledTimes(1);
 });
