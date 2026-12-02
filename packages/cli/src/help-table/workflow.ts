@@ -411,6 +411,20 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
+      subcommand: 'change',
+      spec: 'workflow change --item <key> --change <ref>',
+      description:
+        "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged.\nRecording again replaces it",
+      scopedFlags: [
+        {
+          spec: '--item-of <run-id>',
+          description: 'In place of --item: the item the run is on, in its own project',
+        },
+        { spec: '--change <ref>', description: 'The change, such as its pull request URL' },
+      ],
+    },
+    {
+      command: 'workflow',
       subcommand: 'priority',
       spec: 'workflow priority --item <key> [--clear]',
       description:

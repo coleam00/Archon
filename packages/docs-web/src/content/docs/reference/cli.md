@@ -1627,7 +1627,8 @@ project's run by id, use [`workflow get`](#workflow-get).
 
 Record that an item's change merged, as the forge reported it. The caller decides which
 change belongs to which item, typically the step that merged the pull request or read it
-back from the forge; the engine stores the fact and never reads the forge for it.
+back from the forge, and the engine stores the fact. An item with a recorded
+[change](#workflow-change) needs no such call: a run's end on it reads the merge itself.
 
 ```bash
 archon workflow merged --item issue-42 --change https://github.com/acme/web/pull/12 \
@@ -1661,6 +1662,10 @@ for that same change it only gains the landing branch when it has none.
 With a plugin that omits the merge time, nothing is recorded and the exit is what it would
 have been: 0 for an applied merge, 1 for an already-merged refusal (on which `forge()` in
 `archon:script` throws `ForgeError`).
+
+A change merged any other way, such as with `gh pr merge`, the forge's web UI or a merge
+queue, is recorded when a run on the item ends, once the item has a
+[change](#workflow-change) on record and no merge (`via: engine`, `fromRun: null`).
 
 ### `workflow title`
 
@@ -1747,6 +1752,50 @@ the remote's HEAD. Called from inside a workflow node, it records the node's run
 `--from` that names no commit, or a create the remote refused.
 `workflow runs --item <key>` shows the branch and where it came from. It needs the database store;
 with `store: files`, `--from` is refused before anything is pushed.
+
+### `workflow change`
+
+Record the change proposed for an item, such as its pull request URL. When a run on the item
+ends and the item has no merge on record, the engine reads the change's merge from the forge
+and records a merge the forge reports, with its landing branch, under the rules
+[`workflow merged`](#workflow-merged) and [`workflow landing`](#workflow-landing) describe
+for `archon forge pr.merge`, however the change was merged. A completing run reads it before
+its completion write, so a stage that run's end starts sees the merge; a run that fails or is
+cancelled while it executes reads it after its terminal write. A paused run is not read,
+and neither is a run an operator ends with no executor left to finish it:
+[`workflow reject`](#workflow-reject) of a paused run, [`workflow abandon`](#workflow-abandon),
+or [`workflow cancel`](#workflow-cancel) of a pending run or of one whose owner it stops. Its
+item's merge is read when the next run on the item ends. The read uses the env the run's own
+nodes run with, so a forge credential the project's configuration supplies reaches it. A run
+that ends before its credentials are prepared, such as one whose GitHub App token cannot be
+read, is not read either, rather than read with the host's own credential. An item whose merge of
+this change is on record without its landing branch is read again, and gets the landing.
+
+```bash
+archon workflow change --item issue-42 --change https://github.com/acme/web/pull/12
+```
+
+| Flag | Effect |
+| --- | --- |
+| `--item <key>` | The item, in the project the working directory belongs to. A key nothing has named yet writes the item |
+| `--item-of <run-id>` | In place of `--item`: the item the run is on (its root run's, for a `workflow:` child), in that item's project whatever the working directory. A run on no item exits 1 with `error: "no_item"` |
+| `--change <ref>` | The change as the forge names it, such as its pull request URL; 1 to 2048 characters, never parsed |
+| `--json` | Print `{ change, recordedAt, fromRun }`, or `{ ok: false, error }` |
+
+Recording again replaces it. A run that opens a pull request through
+[`archon forge pr.create`](/reference/forge/#workflow-host-integration-and-audit) records it
+as its item's change by itself. The read at the run's end is `resolve` of the change with
+`web: true`, then `pr.view`, which reports whether it merged, its merge commit and its merge
+time with no comparison against its base branch, so a merge into a branch deleted since is
+still read. Each runs as `archon forge` with the run's credential and is audited on the run.
+Only a change the forge names as a pull request, reports merged with a merge time, and gives a
+merge commit is recorded; anything else, including a
+plugin that lacks `resolve:subject`, records nothing and leaves an `item_merge_observed`
+event on the run with `outcome: "unobserved"` and the reason, and the next run end on the item
+reads again. A change the forge reports open, or closed without merging, records nothing and
+writes no event. A merge made after the item's last run ended is not read until another run
+on the item ends. Called from inside a workflow node, it records the node's run and node as
+`fromRun`. It needs the database store.
 
 ### `workflow priority`
 

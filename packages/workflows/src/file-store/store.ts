@@ -401,6 +401,12 @@ export async function createFileWorkflowStore(
     recordItemLanding: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    getItemChange: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    recordItemChange: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     recordItemTitle: async () => {
       throw new FileStoreUnsupportedError('items');
     },

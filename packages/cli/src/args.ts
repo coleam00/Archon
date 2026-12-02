@@ -137,13 +137,14 @@ export const cliArgOptions: CliArgOptions = {
   // `workflow cancel|abandon --item <key> --all-runs`: act on every matching run of the item.
   'all-runs': { type: 'boolean' },
   // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
-  // `merged` and `landing` write on it.
+  // `merged`, `landing` and `change` write on it.
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },
   // `workflow rule --withdraw <ruling-id>` and `workflow answer --withdraw <ref>`.
   withdraw: { type: 'string' },
-  // `workflow merged --change <ref> --at <ISO> --commit <sha>`: the merge the forge reported.
+  // `workflow merged --change <ref> --at <ISO> --commit <sha>`: the merge the forge reported;
+  // `workflow change --change <ref>`: the change proposed for the item.
   change: { type: 'string' },
   at: { type: 'string' },
   commit: { type: 'string' },
