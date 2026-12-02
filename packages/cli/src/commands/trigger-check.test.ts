@@ -38,6 +38,7 @@ import {
 } from '../triggers/native-schedule';
 import { triggerCommand } from './trigger';
 import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
+import * as sourceConfigFile from '@archon/core/workflows/source-config-file';
 import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
 
 const tempRoots = trackTempRoots();
@@ -45,6 +46,30 @@ const tempRoots = trackTempRoots();
 /** The commands a refusal tells the operator to run, as printed between backticks. */
 function commandsIn(message: string): string[] {
   return [...message.matchAll(/\(`([^`]+)`\)/g)].map(match => match[1] ?? '');
+}
+
+/**
+ * The arguments `archon` receives when the operator runs `command` in their shell: PowerShell
+ * on Windows, `sh` elsewhere. The shell is the subject here, so it runs for real.
+ */
+function argumentsOf(command: string): string[] {
+  const rest = command.replace(/^archon /, '');
+  const argv =
+    process.platform === 'win32'
+      ? [
+          'powershell.exe',
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          Buffer.from(
+            `function archon { foreach ($a in $args) { [Console]::Out.WriteLine($a) } }; archon ${rest}`,
+            'utf16le'
+          ).toString('base64'),
+        ]
+      : ['sh', '-c', `printf '%s\\n' ${rest}`];
+  const result = Bun.spawnSync(argv);
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  return result.stdout.toString().split(/\r?\n/).slice(0, -1);
 }
 const previousHome = process.env.ARCHON_HOME;
 const previousSources = process.env.ARCHON_WEBHOOK_SOURCES;
@@ -487,7 +512,7 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
   expect(await Bun.file(path).exists()).toBe(false);
 });
 
-test('warns of a settled-check wake on a source that does not observe, and only there', async () => {
+test('warns of a settled-check wake on a source that does not observe, and only there, from one read of the sources file', async () => {
   const { root, check } = await fixture();
   const sources = join(root, 'sources.json');
   const observing = join(root, 'observing.mjs');
@@ -519,16 +544,49 @@ test('warns of a settled-check wake on a source that does not observe, and only 
       ],
     })
   );
+  // The watcher's last pass names another file; ARCHON_WEBHOOK_SOURCES comes first.
+  const recorded = join(root, 'recorded-sources.json');
+  await writeFile(
+    recorded,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          sourceInstanceId: 'recorded',
+          module: join(root, 'not-loaded.mjs'),
+          config: { bindings: [wake('settled', 'checks.settled')] },
+        },
+      ],
+    })
+  );
+  const lastPass = wakeLastPassPath();
+  await mkdir(dirname(lastPass), { recursive: true });
+  await writeWakeLastPass(lastPass, {
+    at: '2026-11-23T21:30:00.000Z',
+    pid: 1,
+    ok: true,
+    parts: {},
+    sources: recorded,
+  });
   process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  // Both reports come from one read, so an edit to the file during a check cannot split them.
+  const reads = spyOn(sourceConfigFile, 'readSourceConfig');
   try {
-    const checked = (await check()) as unknown as { unobservedWakes?: unknown; error: unknown };
+    const checked = (await check()) as unknown as {
+      unobservedWakes?: unknown;
+      observing?: { sources: { source: string }[] };
+      error: unknown;
+    };
     // Only the settled wake on the source that does not observe; a report, so the check
     // still passes.
     expect(checked.unobservedWakes).toEqual([
       { source: 'github', bindingId: 'settled', reason: expect.stringContaining('observe') },
     ]);
+    expect(checked.observing?.sources.map(source => source.source)).toEqual(['polling']);
     expect(checked.error).toBeUndefined();
+    expect(reads.mock.calls).toEqual([[sources]]);
   } finally {
+    reads.mockRestore();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
   }
 });
@@ -539,8 +597,8 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
     const host = hostForTest();
     const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
     if (!user) throw new Error('No run-as user');
-    // A directory with a space: the printed commands must keep the path one argument.
-    const path = join(base.root, 'my bindings', 'timer.json');
+    // A space, a `$` and a `'`: the printed commands must pass the path as one literal argument.
+    const path = join(base.root, "my $team's bindings", 'timer.json');
     await mkdir(dirname(path));
     const timerConfig = base.config({ a: 1 });
     timerConfig.binding.runAsUserId = user.id;
@@ -632,12 +690,9 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       expect(refusal).toContain(
         `It was installed with ARCHON_HOME ${archonHome}${sep}; this install would record ${spelling}.`
       );
-      // The path, which holds a space, is one argument in the shell the operator runs:
-      // double quotes for Command Prompt and PowerShell, single quotes for a POSIX shell.
-      const config = process.platform === 'win32' ? `"${path}"` : `'${path}'`;
-      expect(commandsIn(refusal)).toEqual([
-        `archon trigger schedule remove --config ${config}`,
-        `archon trigger schedule install --config ${config}`,
+      expect(commandsIn(refusal).map(argumentsOf)).toEqual([
+        ['trigger', 'schedule', 'remove', '--config', path],
+        ['trigger', 'schedule', 'install', '--config', path],
       ]);
       expect(await timerFiles()).toEqual(installed);
     }

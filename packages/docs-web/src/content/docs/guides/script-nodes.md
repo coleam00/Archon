@@ -84,8 +84,9 @@ The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
    directory Archon keeps in the run's artifact directory; see
    [Dependencies](#dependencies-uv-only) for why.
 4. **Capture.** `stdout` (with the trailing newline stripped) becomes
-   `$nodeId.output`. On a successful run, `stderr` is logged as a warning and
-   posted to the conversation but does **not** fail the node. A non-zero exit
+   `$nodeId.output`. On a successful run, the last 2,000 characters of
+   `stderr` are logged as a warning and posted to the conversation, but stderr
+   does **not** fail the node. A non-zero exit
    code fails the node; on failure, tails of both streams are surfaced in the
    error message (`Script node 'X' failed [exit N]: [stderr] ... [stdout] ...`),
    sharing a ~2 KB diagnostic budget — stderr keeps priority, stdout gets the

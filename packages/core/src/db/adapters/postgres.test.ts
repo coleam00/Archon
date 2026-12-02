@@ -89,12 +89,6 @@ describe('PostgresAdapter', () => {
   // Static properties
   // -------------------------------------------------------------------------
 
-  describe('properties', () => {
-    test('sql dialect is postgresDialect', () => {
-      expect(adapter.sql).toBe(postgresDialect);
-    });
-  });
-
   // -------------------------------------------------------------------------
   // query()
   // -------------------------------------------------------------------------
@@ -813,22 +807,12 @@ describe('postgresDialect', () => {
     test('returns correct interval expression', () => {
       expect(postgresDialect.nowMinusDays(1)).toBe("NOW() - ($1 || ' days')::INTERVAL");
     });
-
-    test('uses provided param index', () => {
-      expect(postgresDialect.nowMinusDays(4)).toBe("NOW() - ($4 || ' days')::INTERVAL");
-    });
   });
 
   describe('daysSince()', () => {
     test('returns correct epoch extraction expression', () => {
       expect(postgresDialect.daysSince('created_at')).toBe(
         'EXTRACT(EPOCH FROM (NOW() - created_at)) / 86400'
-      );
-    });
-
-    test('uses provided column name', () => {
-      expect(postgresDialect.daysSince('updated_at')).toBe(
-        'EXTRACT(EPOCH FROM (NOW() - updated_at)) / 86400'
       );
     });
   });

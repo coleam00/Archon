@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { recordNodeProcessTrees } from '../../../subprocess';
+import { NODE_OUTPUT_MAX_BYTES, recordNodeProcessTrees } from '../../../subprocess';
 import { delimiter, join } from 'path';
 import { installArchonCliShim, publishArchonCliCommand } from '@archon/paths/cli-command';
 import { envPath } from '@archon/paths/env-path';
@@ -225,6 +225,75 @@ describe('executeDagWorkflow -- bash nodes', () => {
     expect(errorMsg).toContain('stdout context before failure');
     expect(errorMsg).toContain('[stderr]');
     expect(errorMsg).toContain('[stdout]');
+  });
+
+  it.each([
+    {
+      label: "Bash node 'big-bash'",
+      node: {
+        id: 'big-bash',
+        kind: 'exec',
+        runtime: 'sh',
+        script: `head -c ${NODE_OUTPUT_MAX_BYTES + 1} /dev/zero | tr '\\0' q`,
+      },
+    },
+    {
+      label: "Script node 'big-script'",
+      node: {
+        id: 'big-script',
+        kind: 'exec',
+        runtime: 'bun',
+        script: `process.stdout.write(Buffer.alloc(${NODE_OUTPUT_MAX_BYTES + 1}, 'q'));`,
+      },
+    },
+  ] satisfies { label: string; node: ExecNode }[])(
+    '$label past the output limit fails naming the node and the limit',
+    async ({ label, node }) => {
+      const mockDeps = createMockDeps();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          cwd: testDir,
+          workflow: { name: 'output-limit', nodes: [node] },
+          workflowRun: makeWorkflowRun('output-limit-run'),
+        })
+      );
+      const error = persistedEvents(mockDeps.store).find(
+        event => event.event_type === 'node_failed' && event.step_name === node.id
+      )?.data?.error;
+      expect(error).toStartWith(`${label} failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: `);
+      expect(error).toContain(String(NODE_OUTPUT_MAX_BYTES));
+      expect(error).not.toContain('qqqq');
+    }
+  );
+
+  it("relays only the bounded tail of a successful node's stderr", async () => {
+    const platform = createMockPlatform();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(),
+        platform,
+        cwd: testDir,
+        workflow: {
+          name: 'verbose-stderr',
+          nodes: [
+            {
+              id: 'verbose',
+              kind: 'exec',
+              runtime: 'sh',
+              script: "head -c 5000000 /dev/zero | tr '\\0' y >&2; printf done",
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('verbose-stderr-run'),
+      })
+    );
+    const relayed = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+      .map(call => String(call[1]))
+      .filter(message => message.startsWith("Bash node 'verbose' stderr:"));
+    expect(relayed).toHaveLength(1);
+    expect(relayed[0]).toContain('y'.repeat(1000));
+    expect(relayed[0]?.length).toBeLessThan(2100);
   });
 
   describe('failed node structured fields', () => {

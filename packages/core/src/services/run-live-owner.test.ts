@@ -1,9 +1,8 @@
 // @archon-test-isolated
-import { describe, expect, expectTypeOf, test } from 'bun:test';
+import { describe, expect, expectTypeOf, spyOn, test } from 'bun:test';
 import type { z } from 'zod';
 import type { ProcessGroupStop } from '@archon/paths/plugin-process';
 import { processGroupStopSchema } from './run-owner-preparation';
-import { testTimeout } from '@archon/paths/test-utils';
 import {
   chmodSync,
   existsSync,
@@ -40,12 +39,6 @@ import {
  * to state one and say why rather than inherit this.
  */
 const LIVE_OWNER_EVENT_DEADLINE_MS = 3_000;
-
-/**
- * Several times the idle lease timeout that used to cut a slow stop off (#3516), and on the
- * scale of the slowest stop a lease has had to outlive.
- */
-const SLOW_STOP_IDLE_MS = 9_000;
 
 async function waitFor(check: () => boolean, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -229,28 +222,39 @@ describe('run live owner', () => {
     expect(events).toEqual(['control_handoff', 'attention']);
   });
 
-  test(
-    'holds a committed stop lease for as long as both ends are alive, however slow the stop',
-    async () => {
-      // A stop can wait seconds terminating and confirming the tree with nothing sent on
-      // the lease (#3516). An idle timer on either end used to close the lease during that
-      // wait, and the stop then refused a live owner. Idle past that window, then prove
-      // both ends still hold the lease.
-      const runId = `slow-stop-${crypto.randomUUID()}`;
-      const owner = await startRunLiveOwner(runId, { detachedProcessPid: process.pid });
-      const lease = await requestRunLiveOwnerStop(runId);
-      try {
-        await lease.commit();
-        await Bun.sleep(SLOW_STOP_IDLE_MS);
-        expect(lease.isLive()).toBe(true);
-        expect(owner.isStopRequested()).toBe(true);
-      } finally {
-        lease.release();
-        await owner.close();
-      }
-    },
-    testTimeout(SLOW_STOP_IDLE_MS + 5_000)
-  );
+  test('holds a committed stop lease for as long as both ends are alive, however slow the stop', async () => {
+    // A stop can wait seconds terminating and confirming the tree with nothing sent on
+    // the lease (#3516). An idle timeout on either end's socket used to close the lease
+    // during that wait, and the stop then refused a live owner. Rather than idle past the
+    // window, record every socket timeout armed and prove that, once committed, neither
+    // end of the lease is left with one.
+    const runId = `slow-stop-${crypto.randomUUID()}`;
+    const armed = new Map<Socket, number>();
+    const realSetTimeout = Socket.prototype.setTimeout;
+    const setTimeoutSpy = spyOn(Socket.prototype, 'setTimeout').mockImplementation(function (
+      this: Socket,
+      ...args: Parameters<Socket['setTimeout']>
+    ) {
+      armed.set(this, args[0]);
+      return realSetTimeout.apply(this, args);
+    });
+    const owner = await startRunLiveOwner(runId, { detachedProcessPid: process.pid });
+    const lease = await requestRunLiveOwnerStop(runId);
+    try {
+      await lease.commit();
+      await waitForOwnerEvent(() => owner.isStopRequested());
+      const leaseEnds = [...armed].filter(([socket]) => !socket.destroyed);
+      // The controller's end and the owner's end of the one lease.
+      expect(leaseEnds).toHaveLength(2);
+      expect(leaseEnds.map(([, timeout]) => timeout)).toEqual([0, 0]);
+      expect(lease.isLive()).toBe(true);
+      expect(owner.isStopRequested()).toBe(true);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      lease.release();
+      await owner.close();
+    }
+  });
 
   test('reads the Windows job an owner reports, and refuses one that is not a name', async () => {
     const runId = `windows-job-${crypto.randomUUID()}`;

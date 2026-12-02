@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 import { afterEach, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { generateKeyPairSync } from 'node:crypto';

@@ -26,10 +26,9 @@ import { attentionAskRecord } from './attention-writes';
 import type { NodeStateEventInput, ObservabilityEventInput } from './event-types';
 
 /**
- * A run `deleteOldWorkflowRuns` deleted, or whose files `retireRunFiles` claimed: enough
- * to locate its files on disk. The caller removes them; the store owns rows, not the paths
- * a run wrote. A run that left asks or waits open, has a sub-run or adopter that has not
- * ended, is kept and not returned.
+ * Enough of a run to locate its files on disk: one `deleteOldWorkflowRuns` deleted, whose
+ * files the caller removes, or one `listRunFilesRetention` listed, eligible or kept with its
+ * reason. The store owns rows, not the paths a run wrote.
  */
 export type DeletedWorkflowRun = Pick<WorkflowRun, 'id' | 'output_root' | 'codebase_id'>;
 

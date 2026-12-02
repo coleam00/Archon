@@ -85,7 +85,8 @@ export function workflowWakeScheduleConfig(
       '--json',
       ...(sources ? ['--sources', resolve(sources)] : []),
     ],
-    workingDirectory: archonHome,
+    // The scheduler enters the directory as a path, so `x/../home` must already be resolved.
+    workingDirectory: archonHomeIdentity(archonHome),
     archonHome,
     path: process.env.PATH ?? '',
     schedule: { intervalSeconds, runAtLoad: true },

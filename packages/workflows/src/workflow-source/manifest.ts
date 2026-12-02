@@ -95,15 +95,18 @@ export interface WorkflowSourceCapture {
  * older build stamped on it. The run row records its own origin and capture time. Fields
  * are removed by name, so a field added to the manifest later separates entries until
  * someone decides it may be shared.
+ *
+ * `manifest` is the one the caller already read from `root`, so the key and the caller's
+ * digest and settings checks use the same read of it.
  */
-export async function entryKey(root: string): Promise<string> {
+export async function entryKey(root: string, manifest: WorkflowSourceManifest): Promise<string> {
   const {
     captured_at: _capturedAt,
     origin: _origin,
     engine_version: _engineVersion,
     workflow_name: _workflowName,
     ...shared
-  } = await readManifest(root);
+  } = manifest;
   const hash = createHash('sha256').update(JSON.stringify(shared));
   for (const line of (await treeShape(root, '')).sort()) hash.update('\n').update(line);
   return hash.digest('hex');

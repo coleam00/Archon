@@ -21,11 +21,8 @@ export interface ObservedEvent {
 /** The `check.changed` event a webhook would have carried for each check on the commit. */
 export function commitCheckEvents(observed: CommitChecksObservation): ObservedEvent[] {
   const repo = { host: observed.repo.host, path: observed.repo.path };
-  const states = observed.units.map(
-    unit => `${unit.unit.kind}:${unit.unit.id}:${unit.phase}:${unit.nativeResult ?? ''}`
-  );
-  const events: ObservedEvent[] = observed.units.map((unit, index) => ({
-    key: `check:${repo.host}/${repo.path}@${observed.revision}:${states[index] ?? ''}`,
+  return observed.units.map(unit => ({
+    key: `check:${repo.host}/${repo.path}@${observed.revision}:${unit.unit.kind}:${unit.unit.id}:${unit.phase}:${unit.nativeResult ?? ''}`,
     event: {
       kind: 'check.changed',
       action: 'changed',
@@ -40,7 +37,6 @@ export function commitCheckEvents(observed: CommitChecksObservation): ObservedEv
       pullRequests: [],
     },
   }));
-  return events;
 }
 
 /**

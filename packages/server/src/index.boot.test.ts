@@ -105,7 +105,7 @@ mock.module('@archon/paths/server-discovery', () => ({
 mock.module('@archon/paths/cli-command', () => ({
   publishArchonCliCommand: (): void => undefined,
   readArchonCliCommand: (): undefined => undefined,
-  archonCliShimPath: (): Record<string, string> => ({}),
+  archonCliShimPath: (): undefined => undefined,
   installArchonCliShim: (): string => {
     throw new Error('the boot test installs no archon shim');
   },
@@ -317,6 +317,7 @@ mock.module('./routes/webhooks', () => ({
 }));
 mock.module('@archon/core/workflows/source-plugins', () => ({
   loadWebhookSourcePlugins: async (): Promise<undefined> => undefined,
+  loadWebhookSourceEntries: async (): Promise<undefined> => undefined,
   createItemWaitObserver: (): undefined => undefined,
 }));
 const servedTriggerHosts: string[] = [];

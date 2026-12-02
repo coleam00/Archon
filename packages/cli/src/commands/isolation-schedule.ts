@@ -33,7 +33,8 @@ export function isolationCleanupScheduleConfig(
   return {
     id: `isolation-cleanup-${createHash('sha256').update(identity).digest('hex')}`,
     programArguments: [...cliProgramArguments(), 'isolation', 'cleanup', '--merged'],
-    workingDirectory: archonHome,
+    // The scheduler enters the directory as a path, so `x/../home` must already be resolved.
+    workingDirectory: identity,
     archonHome,
     path: envPath(env) ?? '',
     schedule: { intervalSeconds, runAtLoad: true },

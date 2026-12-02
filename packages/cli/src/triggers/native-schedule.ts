@@ -200,11 +200,11 @@ function requireBackend(target: NativeScheduleTarget, options: NativeScheduleOpt
 
 /**
  * One argument of a command the operator is told to run, in the shell of `platform`. Windows
- * paths cannot contain `"`, and both Command Prompt and PowerShell read a double-quoted path
- * as one argument; POSIX shells get single quotes.
+ * gets PowerShell single quotes, in which `$` and backticks are literal and `'` is doubled;
+ * double quotes would expand a `$team` in the path. POSIX shells get single quotes.
  */
 export function shellQuote(value: string, platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'win32') return `"${value}"`;
+  if (platform === 'win32') return `'${value.replaceAll("'", "''")}'`;
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 

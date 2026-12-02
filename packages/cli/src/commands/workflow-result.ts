@@ -12,9 +12,6 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { assertInheritedWorkflowCodebase } from './workflow-shared';
 
-export const WORKFLOW_RESULT_USAGE =
-  'Usage: archon workflow result <run-id> --project-of <run-id> [--json]';
-
 type Refusal = 'not_found' | 'no_project' | 'other_project';
 
 const REFUSALS: Record<Refusal, string> = {
