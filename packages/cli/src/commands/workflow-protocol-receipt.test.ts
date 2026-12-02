@@ -28,7 +28,7 @@ import { installPlugin } from './plugin-install';
 import { parsePluginRef } from './plugin-source';
 import { spyOnJsonStdout, spyOnStderr } from '../test-support/workflow-harness-output';
 import { captureCommand } from '../test-support/command';
-import { workflowListCommand, workflowTestCommand } from './workflow-query';
+import { workflowListCommand, workflowTestCommand } from './workflow-list';
 
 const trackRoot = trackTempRoots();
 

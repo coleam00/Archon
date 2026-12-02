@@ -543,11 +543,11 @@ async function dispatchGatedCommand(ctx: CliRouteContext): Promise<number> {
     case 'setup':
       return await routes.runSetup(ctx);
     case 'workflow': {
+      // `list` reads definitions only, so it builds no workflow host.
+      if (subcommand === 'list') return await workflowRoutes.runWorkflowList(ctx);
       const route = await workflowRoutes.prepareWorkflowRoute(ctx);
       if (typeof route === 'number') return route;
       switch (subcommand) {
-        case 'list':
-          return await workflowRoutes.runWorkflowList(route);
         case 'run':
           return await runWorkflowRun(route);
         case 'status':
