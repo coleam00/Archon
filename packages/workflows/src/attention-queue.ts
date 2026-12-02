@@ -142,9 +142,7 @@ const itemBase = {
  * `refused_start` is a start no run caused that was refused and is its item's newest step;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
  * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
- * continuations, which only a waker resumes, while no waker passes on this install (see
- * `noWakerItems`): one item in every scope, which starting a waker closes, so it takes no
- * answer.
+ * continuations while no waker can pass (`noWakerItems`), which takes no answer.
  *
  * `run` is the paused run that holds the item. A gate, a usage-limit wait and an
  * unreadable pause are always a run. A question may have none: then nothing is paused on
@@ -304,15 +302,7 @@ export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
 /** An item a paused run holds. */
 export type RunAttentionQueueItem = Exclude<
   AttentionQueueItem,
-  {
-    kind:
-      | 'overdue_wait'
-      | 'stopped'
-      | 'refused_start'
-      | 'preparation_lost'
-      | 'unreadable_start'
-      | 'no_waker';
-  }
+  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'attention'> }
 > & {
   run: object;
 };
@@ -367,8 +357,6 @@ export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused
 export type PreparationLostQueueItem = Extract<AttentionQueueItem, { kind: 'preparation_lost' }>;
 /** An unreadable queued request's queue item. */
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
-/** The install's due continuations no waker passes, as one queue item. */
-export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
 
 const RUN_REF_SEPARATOR = ':';
 
@@ -965,10 +953,7 @@ export function matchesAttentionLabels(
   );
 }
 
-/**
- * True when an item is in the query's scope and it carries the query's labels. The install's
- * `no_waker` item is in every scope, since no waker passing stops every project.
- */
+/** True when an item is in the query's scope (`no_waker`: every one) and carries its labels. */
 export function inQuery(
   item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
   query: AttentionQueueQuery

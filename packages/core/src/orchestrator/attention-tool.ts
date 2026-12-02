@@ -148,7 +148,7 @@ async function listItems(ctx: AttentionToolContext, project: string): Promise<st
   const items = [];
   for (const item of open) {
     const visible = await visibleAttentionItem(ctx, item, ctx.actor);
-    if (visible !== undefined) items.push(visible);
+    if (visible !== undefined) items.push(visible.item);
   }
   const where = scope.kind === 'all' ? 'every project' : `project ${scope.project.name}`;
   log.info({ scope: scope.kind, count: items.length }, 'attention_tool.list_completed');

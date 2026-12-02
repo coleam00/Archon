@@ -37,6 +37,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
 import { wakerAbsence } from '../workflows/wake-last-pass';
+import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
 // Lazy logger: never at module scope.
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -147,12 +148,9 @@ export function withNoWakerItem<
       ...((await itemsWithoutRun?.()) ?? []),
       ...(await noWakerItems(store, {
         absence: now => wakerAbsence(now),
-        // Loaded only once no waker passes, so an ordinary read pays nothing for them.
         // Every due run, not one pass's batch, so each reader can find their own among them.
-        due: async now =>
-          (
-            await import('../workflows/continuation-resume')
-          ).eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+        due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+        // Loaded only once no waker passes, so an ordinary read pays nothing for it.
         storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
       })),
     ],

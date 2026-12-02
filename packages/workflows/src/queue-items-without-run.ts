@@ -34,7 +34,7 @@ import {
   type AttentionQueueItemSources,
   type AttentionQueueItemWithoutRun,
   type CodebaseCache,
-  type NoWakerQueueItem,
+  type AttentionQueueItem,
   type OverdueWaitQueueItem,
   type PreparationLostQueueItem,
   type RefusedStartQueueItem,
@@ -545,6 +545,9 @@ export interface NoWakerSource {
   /** The store this install runs, which decides the commands that start a waker. */
   storeKind(): Promise<WorkflowStoreKind>;
 }
+
+/** The install's due continuations no waker passes, as one queue item. */
+type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
 
 /**
  * The due continuations no waker resumes, as the install's one queue item, for

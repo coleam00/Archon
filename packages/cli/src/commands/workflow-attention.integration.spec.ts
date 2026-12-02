@@ -21,10 +21,8 @@ import { workflowEventCursor } from '@archon/workflows/store';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  eligibleDueContinuations,
-  wakeDueWorkflowContinuations,
-} from '@archon/core/workflows/continuation-resume';
+import { eligibleDueContinuations } from '@archon/core/workflows/continuation-eligibility';
+import { wakeDueWorkflowContinuations } from '@archon/core/workflows/continuation-resume';
 import { WorkflowSourceIntegrityError } from '@archon/workflows/run-source';
 import { recordWakePass } from '@archon/core/workflows/wake-last-pass';
 import {

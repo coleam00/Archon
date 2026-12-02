@@ -6,7 +6,6 @@ import {
   WorkflowNotResumableError,
   RunLimitError,
   WorkflowResourceBusyError,
-  resumeCursorMatches,
   deadlineWaitCursor,
   leasedResumeCursor,
   type IWorkflowStore,
@@ -14,6 +13,12 @@ import {
 } from '@archon/workflows/store';
 import { startRunLiveOwner, RunLiveOwnerAlreadyOwnedError } from '../services/run-live-owner';
 import { resolveRunWorkflow } from './resolve-run-workflow';
+import {
+  CONTINUATION_PASS_SIZE,
+  countSourceFailure,
+  eligibleDueContinuations,
+  forgetSourceFailures,
+} from './continuation-eligibility';
 import { createLogger, getArchonWorkspacesPath } from '@archon/paths';
 import type {
   IWorkflowEngine,
@@ -231,39 +236,7 @@ type ContinuationStore = Pick<
   IWorkflowStore,
   'listDueWorkflowContinuations' | 'deferWorkflowContinuation' | 'updateWorkflowRun'
 >;
-const structuralFailures = new Map<string, { cursor: WorkflowResumeCursor; count: number }>();
 const warnedRuns = new Set<string>();
-const MAX_SOURCE_FAILURES = 3;
-
-/** How many due continuations one wake pass takes. */
-const CONTINUATION_PASS_SIZE = 25;
-
-/**
- * The due continuations a wake pass on this host would take, in the order it takes them,
- * past the occurrences this host gave up on: the first `limit` of them. A pass takes
- * `CONTINUATION_PASS_SIZE`; the attention queue's `no_waker` item reads them all. Both use
- * this one rule, so they cannot disagree.
- */
-export async function eligibleDueContinuations(
-  store: Pick<IWorkflowStore, 'listDueWorkflowContinuations'>,
-  now: Date,
-  limit: number
-): Promise<WorkflowRun[]> {
-  const blockedCount = [...structuralFailures.values()].filter(
-    state => state.count >= MAX_SOURCE_FAILURES
-  ).length;
-  // Blocked rows remain due for other hosts; fetch past them so they cannot starve this host.
-  return (await store.listDueWorkflowContinuations(now, limit + blockedCount))
-    .filter(run => {
-      const state = structuralFailures.get(run.id);
-      if (state && !resumeCursorMatches(run, state.cursor)) {
-        structuralFailures.delete(run.id);
-        return true;
-      }
-      return (state?.count ?? 0) < MAX_SOURCE_FAILURES;
-    })
-    .slice(0, limit);
-}
 
 export async function wakeDueWorkflowContinuations(
   store: ContinuationStore,
@@ -298,7 +271,7 @@ export async function wakeDueWorkflowContinuations(
       if (outcome.kind === 'run_limit_full')
         log.info({ runId: run.id, kind: outcome.kind }, 'workflow_continuation_capacity_refused');
       if (await sourceFailureLimitReached(store, outcome, cursor)) return outcome;
-      if (outcome.kind === 'accepted') structuralFailures.delete(run.id);
+      if (outcome.kind === 'accepted') forgetSourceFailures(run.id);
       if (outcome.kind !== 'accepted') {
         try {
           await store.deferWorkflowContinuation(
@@ -354,9 +327,8 @@ async function sourceFailureLimitReached(
         ? outcome.error
         : undefined;
   if (sourceError) {
-    const count = (structuralFailures.get(runId)?.count ?? 0) + 1;
-    structuralFailures.set(runId, { cursor, count });
-    if (count >= MAX_SOURCE_FAILURES) {
+    const { count, gaveUp } = countSourceFailure(runId, cursor);
+    if (gaveUp) {
       if (!warnedRuns.has(runId)) {
         warnedRuns.add(runId);
         log.warn(

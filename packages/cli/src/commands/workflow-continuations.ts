@@ -11,6 +11,7 @@ import {
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
+import { createLogger } from '@archon/paths';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -24,7 +25,6 @@ import { writeStdout } from '../utils/stdout';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 
 import { startRetentionLoop } from './wake-retention';
-import { getLog } from './workflow-shared';
 import {
   followedWakeJob,
   lastPassRecorder,
@@ -738,7 +738,7 @@ async function wake(
       if (job === undefined)
         await recordWakePass(values.watch === true ? 'watch' : 'once', passOk, errors).catch(
           (error: unknown) => {
-            getLog().warn({ err: error }, 'wake.waker_pass_record_failed');
+            createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
           }
         );
       ok = passOk && ok;
