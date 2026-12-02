@@ -439,6 +439,10 @@ export function createInMemoryWorkflowStore(
     signalWorkflowWait: (id, wait, payload) =>
       write(view => view.signalWorkflowWait(id, wait, payload)),
     deleteOldWorkflowRuns: days => write(view => view.deleteOldWorkflowRuns(days)),
+    listRunFilesRetention: days => write(view => view.listRunFilesRetention(days)),
+    retireRunFiles: (ids, days) => write(view => view.retireRunFiles(ids, days)),
+    countRunEventsPastRetention: async () => ({ kind: 'append_only' }),
+    deleteRunEventsPastRetention: async () => ({ kind: 'append_only' }),
     listWorkflowNodeSessions: async scope =>
       structuredClone(
         [...sessions.values()].filter(

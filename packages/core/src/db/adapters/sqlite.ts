@@ -2,12 +2,14 @@
  * SQLite adapter using bun:sqlite
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Database, SQLiteError, type SQLQueryBindings } from 'bun:sqlite';
+import { Database, SQLiteError, constants, type SQLQueryBindings } from 'bun:sqlite';
 import { existsSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
+import { pathToFileURL } from 'node:url';
 import type { IDatabase, QueryResult, SqlDialect } from './types';
 import { createLogger } from '@archon/paths';
 import { APP_VERSION } from '../schema-version';
+import { DatabaseSchemaNotCurrentError } from './read-only';
 import {
   isSqliteSchemaCurrent,
   recordSqliteSchemaFingerprint,
@@ -16,6 +18,7 @@ import {
 import { migrateColumns } from './sqlite-migrations';
 import { prepareAll, prepareGet } from './sqlite-statements';
 import { isSqliteBusy, retryWhileBusy, retryWhileBusySync } from './sqlite-busy';
+import { configureConnection } from './sqlite-connection';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -63,7 +66,38 @@ export class SqliteAdapter implements IDatabase {
     SqliteAdapter.prototype.createSchema,
   ]);
 
-  constructor(dbPath: string) {
+  /**
+   * With `readOnly`, the file must exist and be at this build's schema: no data is created,
+   * migrated or written, and SQLite itself refuses a write on the connection. In WAL mode
+   * the reader takes no lock a writer waits on. Like any reader of a WAL database it uses
+   * the `-shm` shared-memory index, which it may update, or create beside a `-wal` that has
+   * none; the index holds no data.
+   */
+  constructor(dbPath: string, { readOnly = false }: { readOnly?: boolean } = {}) {
+    if (readOnly) {
+      // A reader of a WAL database needs its `-shm` index, which a read-only connection
+      // cannot create. With no `-wal`, every committed page is in the main file (no writer
+      // has it open), so it is read as immutable: SQLite then creates and locks nothing. A
+      // writer that opens it meanwhile writes to a WAL this reader does not see.
+      // SQLITE_OPEN_URI: a build without URI filenames compiled in (Bun's on Linux) would
+      // otherwise take the URI as a literal file name.
+      this.db = existsSync(`${dbPath}-wal`)
+        ? new Database(dbPath, { readonly: true })
+        : new Database(
+            `${pathToFileURL(dbPath).href}?immutable=1`,
+            constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI
+          );
+      this.db.run('PRAGMA busy_timeout = 5000');
+      try {
+        const digest = SqliteAdapter.schemaDigest;
+        if (!this.db.transaction(() => isSqliteSchemaCurrent(this.db, digest)).deferred())
+          throw new DatabaseSchemaNotCurrentError(dbPath);
+      } catch (error) {
+        this.db.close();
+        throw error;
+      }
+      return;
+    }
     // Ensure directory exists
     const dir = dirname(dbPath);
     if (!existsSync(dir)) {
@@ -71,16 +105,7 @@ export class SqliteAdapter implements IDatabase {
     }
 
     this.db = new Database(dbPath);
-
-    // Set this before WAL initialization: opening two CLI processes can make
-    // `journal_mode = WAL` itself contend on the database header.
-    this.db.run('PRAGMA busy_timeout = 5000');
-
-    // Enable WAL mode for better concurrent performance
-    retryWhileBusySync(() => this.db.run('PRAGMA journal_mode = WAL'));
-
-    // Enable foreign keys
-    this.db.run('PRAGMA foreign_keys = ON');
+    configureConnection(this.db);
 
     // Initialize schema if needed
     try {
@@ -555,7 +580,8 @@ export class SqliteAdapter implements IDatabase {
         output_root TEXT,
         checkout_baseline TEXT,
         item_id TEXT REFERENCES remote_agent_items(id),
-        completed_outcome TEXT
+        completed_outcome TEXT,
+        files_retired_at TEXT
       );
 
       -- The durable thing runs are about; see migrations/000_combined.sql.
@@ -626,6 +652,14 @@ export class SqliteAdapter implements IDatabase {
       CREATE TABLE IF NOT EXISTS remote_agent_item_landings (
         item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id),
         branch TEXT NOT NULL,
+        from_run_id TEXT,
+        from_node_path TEXT,
+        recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      -- An item's change, such as its pull request URL; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_item_changes (
+        item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id),
+        change TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
         recorded_at TEXT NOT NULL DEFAULT (datetime('now'))

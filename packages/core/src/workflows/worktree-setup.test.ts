@@ -1,10 +1,11 @@
 // @archon-test-isolated
-import { test, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
 import { resolveBashPath } from '@archon/git';
+import * as subprocess from '@archon/workflows/subprocess';
 import { runSubprocess } from '@archon/workflows/subprocess';
 import { WorktreePostCreateError, classifyIsolationError } from '@archon/isolation';
 import type { WorkflowEventInput } from '@archon/workflows/store';
@@ -272,9 +273,23 @@ test('a failed command and failed audit both remain visible without leaking cred
 });
 
 test('output overflow has its own failure kind and retains bounded evidence', async () => {
-  await expect(
-    createRunWorktreeSetupExecutor(deps, run, {})(input(["printf '%1100000s' x | tr ' ' x"]))
-  ).rejects.toThrow('output_limit');
+  // A small limit, so the overflow does not take a 64 MiB write.
+  const limitBytes = 64 * 1024;
+  const original = subprocess.runSubprocess;
+  const spy = spyOn(subprocess, 'runSubprocess').mockImplementation((context, cmd, args, options) =>
+    original(context, cmd, args, { ...options, outputLimitBytes: limitBytes })
+  );
+  try {
+    await expect(
+      createRunWorktreeSetupExecutor(
+        deps,
+        run,
+        {}
+      )(input([`head -c ${limitBytes + 1} /dev/zero | tr '\\0' x`]))
+    ).rejects.toThrow('output_limit');
+  } finally {
+    spy.mockRestore();
+  }
   expect(rows[1].data?.failureKind).toBe('output_limit');
   expect(rows[1].data?.stdoutTail).toBe(`…[truncated to last 2000 chars]\n${'x'.repeat(2000)}`);
 });

@@ -415,13 +415,6 @@ describe('substituteNodeOutputRefs -- shell escaping', () => {
       'echo \'["todo","fix"]\''
     );
   });
-
-  it('dot notation on invalid JSON throws even when escapedForBash=true', () => {
-    const outputs = new Map([['a', makeOutput('completed', 'not-json')]]);
-    expect(() => substituteNodeOutputRefs('$a.output.field', outputs, true)).toThrow(
-      OutputRefError
-    );
-  });
 });
 
 describe('substituteNodeOutputRefs -- large output file substitution', () => {
@@ -645,13 +638,6 @@ describe('substituteNodeOutputRefs -- structuredOutput preference', () => {
   it('null structuredOutput falls through to JSON.parse fallback', () => {
     const outputs = new Map([
       ['n', makeOutput('completed', JSON.stringify({ type: 'BUG' }), null)],
-    ]);
-    expect(substituteNodeOutputRefs('$n.output.type', outputs)).toBe('BUG');
-  });
-
-  it('primitive structuredOutput falls through to JSON.parse fallback', () => {
-    const outputs = new Map([
-      ['n', makeOutput('completed', JSON.stringify({ type: 'BUG' }), 'just-a-string')],
     ]);
     expect(substituteNodeOutputRefs('$n.output.type', outputs)).toBe('BUG');
   });

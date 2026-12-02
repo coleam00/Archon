@@ -103,13 +103,7 @@ async function invoke(
   }
   const run = mock<typeof commands.workflowRunCommand>(async () => {});
   let exitCode: number | undefined;
-  let stdout = '';
   let storedRun: WorkflowRun | null | undefined;
-  const write = spyOn(process.stdout, 'write').mockImplementation((chunk, callback) => {
-    stdout += String(chunk);
-    if (typeof callback === 'function') callback();
-    return true;
-  });
   const result = await captureWorkflowCommand(home, async host => {
     process.env.ARCHON_DETACHED_RUN_OWNER = options.detachedOwner === false ? '' : '1';
     process.env.ARCHON_DETACHED_LAUNCH_TOKEN = options.missingToken ? '' : 'launch-token';
@@ -161,9 +155,15 @@ async function invoke(
       get.mockRestore();
     }
   });
-  write.mockRestore();
   expect(result.status, result.output).toBe(0);
-  return { run, exitCode, output: result.output, stderr: result.stderr, stdout, storedRun };
+  return {
+    run,
+    exitCode,
+    output: result.output,
+    stderr: result.stderr,
+    stdout: result.stdout,
+    storedRun,
+  };
 }
 
 test.each([false, true])(
@@ -491,14 +491,18 @@ test('without a workflow name, --supersedes starts the run from its record', asy
     supersedesRunId: failedRun({}).id,
     adoptRunId: undefined,
     fromBranch: undefined,
-    inputs: ["note=it's $x"],
+    recordedInputs: { note: "it's $x" },
   });
 });
 
 test('without a workflow name, --supersedes passes a recorded number or boolean as its text', async () => {
   const result = await restart(runInputsMetadata({ count: 12, enabled: true, note: 'x' }));
   expect(result.exitCode, result.output).toBe(0);
-  expect(result.run.mock.calls[0]?.[4]?.inputs).toEqual(['count=12', 'enabled=true', 'note=x']);
+  expect(result.run.mock.calls[0]?.[4]?.recordedInputs).toEqual({
+    count: '12',
+    enabled: 'true',
+    note: 'x',
+  });
 });
 
 test('without a workflow name, a continue hand-off restarts as adoption of the hand-off run on the same item', async () => {

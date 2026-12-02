@@ -1,8 +1,10 @@
 /** Where a host process (the CLI or `archon serve`) finds forge plugins and their config. */
 import { readFile } from 'node:fs/promises';
-import { BUNDLED_IS_BINARY } from '@archon/paths';
+import { BUNDLED_IS_BINARY, getPluginsPath } from '@archon/paths';
+import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import { getSourceGithubForgeEntry } from '@archon/paths/source-tree-paths';
 import type { SourcePlugin } from './discovery';
+import { type ForgePluginConfig, forgePluginConfigSchema } from './plugin-config';
 
 /** The `forge:` block of an Archon config file; empty when the file or the block is absent. */
 export async function readForgeConfig(configPath: string): Promise<unknown> {
@@ -34,4 +36,40 @@ export function sourceForgePlugins(isBinary: boolean = BUNDLED_IS_BINARY): Sourc
       args: ['--no-env-file', getSourceGithubForgeEntry()],
     },
   ];
+}
+
+/** What `discoverPlugins`, `checkForgeAccess` and `dispatchForge` need to find a host's forge plugins. */
+export interface HostForgeDiscovery {
+  config: ForgePluginConfig;
+  env: NodeJS.ProcessEnv;
+  pluginsDir: string;
+  sourcePlugins: readonly SourcePlugin[];
+}
+
+/**
+ * Where a host finds forge plugins, from `env`'s Archon home: the `forge:` block of its
+ * config, the plugins directory `archon plugin add` writes, and the source checkout's
+ * bundled plugins. Every host lookup goes through here, so a preflight never answers for a
+ * different plugin than the one dispatch runs. Pass the trusted env: repo env must not move
+ * the plugins directory. `configPath`, `readConfig` and `sourcePlugins` replace their
+ * defaults for `archon forge --config-path` and tests.
+ */
+export async function hostForgeDiscovery(
+  env: NodeJS.ProcessEnv,
+  overrides: {
+    configPath?: string;
+    readConfig?: () => Promise<unknown>;
+    sourcePlugins?: readonly SourcePlugin[];
+  } = {}
+): Promise<HostForgeDiscovery> {
+  const archonHome = getArchonHome(env);
+  const config = overrides.readConfig
+    ? await overrides.readConfig()
+    : await readForgeConfig(overrides.configPath ?? getArchonConfigPath(archonHome));
+  return {
+    config: forgePluginConfigSchema.parse(config),
+    env,
+    pluginsDir: getPluginsPath(archonHome),
+    sourcePlugins: overrides.sourcePlugins ?? sourceForgePlugins(),
+  };
 }

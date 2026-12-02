@@ -33,7 +33,7 @@ export interface ServerRouteDeps {
   };
   adapters: PlatformAdapters;
   webhookSources: WebhookSourcePluginHost | undefined;
-  requestResourceStartDrain: (() => void) | undefined;
+  requestResourceStartDrain: () => void;
   webDistPath: string | undefined;
   commit: AppCommit | undefined;
 }

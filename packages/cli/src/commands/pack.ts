@@ -78,6 +78,7 @@ import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
   defaultedLines,
+  eventSelector,
   type PackBindingsOptions,
   type Target,
   targetFrom,
@@ -95,6 +96,8 @@ interface Generated {
   outcome?: string;
   /** The option an asks-settled file starts on; one file per option, when it names any. */
   option?: string;
+  /** The logins `--labellers` limited this label binding to, when it did. */
+  labellers?: string[];
 }
 
 /**
@@ -266,21 +269,24 @@ function generate(
           },
         },
       ];
-    case 'event':
+    case 'event': {
+      const { selector, labellers } = eventSelector(kinded.binding.event, target);
       return [
         {
           id,
           kind: kinded.kind,
           path,
+          ...(labellers === undefined ? {} : { labellers }),
           document: {
             ...intent,
-            selector: { ...kinded.binding.event, repository: target.repo },
+            selector,
             inputMapping: fields,
             ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
             ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
           },
         },
       ];
+    }
   }
 }
 
@@ -514,7 +520,7 @@ function nextSteps(generated: readonly Generated[], target: Target): string[] {
   if (events.length > 0) {
     lines.push(
       '',
-      `Event bindings. Add each file's object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names, and start the server with ARCHON_TRIGGER_HOST=${target.hostId}:`
+      `Event bindings. Add each file's object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its trigger host is ${target.hostId}: its ARCHON_TRIGGER_HOST, or its machine's host name when that is unset:`
     );
     for (const event of events) lines.push(`  ${event.path}`);
   }
@@ -667,6 +673,11 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
     target.discoveryCwd !== undefined
   );
   const generated = await generateChecked(pack, selectIds(pack, options.only), target);
+  const limited = generated.filter(item => item.labellers !== undefined);
+  if (target.labellers !== undefined && limited.length === 0)
+    throw new Error(
+      `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
+    );
   await checkReplacedFiles(generated, options.force === true);
 
   await mkdir(target.outDir, { recursive: true });
@@ -682,12 +693,13 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
       pack: packKey,
       ...pack.copies,
       defaulted,
-      written: generated.map(({ id, kind, path, outcome, option }) => ({
+      written: generated.map(({ id, kind, path, outcome, option, labellers }) => ({
         id,
         kind,
         path,
         ...(outcome === undefined ? {} : { outcome }),
         ...(option === undefined ? {} : { option }),
+        ...(labellers === undefined ? {} : { labellers }),
       })),
     });
     return;
@@ -702,6 +714,12 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
       ),
       ...defaultedLines(defaulted),
       `Wrote ${generated.length} binding file${generated.length === 1 ? '' : 's'} for ${repo.host}/${repo.path} to ${target.outDir}. Nothing is registered or scheduled yet.`,
+      ...(target.labellers === undefined
+        ? []
+        : [
+            // Says what was added, not who can start: the pack's own predicates still apply.
+            `Added label.actor.login in [${target.labellers.join(', ')}] to the selector of ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
+          ]),
       ...nextSteps(generated, target),
     ].join('\n')
   );

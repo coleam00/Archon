@@ -40,6 +40,7 @@ describe('workflowLogsCommand', () => {
     adopted_from_run_id: null,
     output_root: projectRoot,
     checkout_baseline: null,
+    files_retired_at: null,
   });
 
   const stdoutText = (): string =>
@@ -113,6 +114,7 @@ describe('workflowLogsCommand', () => {
       ...run('completed'),
       output_root: '/previous/archon/home/workspaces/acme/widget',
       checkout_baseline: null,
+      files_retired_at: null,
     });
     (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce({
       id: 'cb-1',

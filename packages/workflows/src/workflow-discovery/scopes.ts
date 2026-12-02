@@ -32,6 +32,8 @@ import {
   sourcePackFolder,
   type SourcePackFolder,
 } from '../workflow-source/source-pack';
+import { listInstalledPacks } from '../workflow-source/installed-packs';
+import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import { getLog } from './log';
 
@@ -344,8 +346,30 @@ async function addSourcePack(
     name: pack.name,
     path: pack.dir,
     source: 'project',
+    ...(pack.owner !== undefined
+      ? { published: await publishedIdentity(context, pack.owner, pack.name) }
+      : {}),
   });
   mergeScopeResults(into, packaged);
+}
+
+/**
+ * The `<owner>/<name>` a source pack folder declares, with the owner spelled as an installed
+ * copy's receipt spells it. GitHub owners are case-insensitive, so `Acme/kit` installed and
+ * `acme` declared are one pack, and the installed pack's settings file carries the receipt's
+ * spelling. The installer allows one pack per owner and name, ignoring case, so at most one
+ * matches. Listing errors are discovery's to report with the installed scope.
+ */
+async function publishedIdentity(
+  context: DiscoveryContext,
+  owner: string,
+  name: string
+): Promise<PublishedPackIdentity> {
+  const { packs } = await listInstalledPacks(context.roots.installed);
+  const installed = packs.find(
+    pack => pack.name === name && pack.owner.toLowerCase() === owner.toLowerCase()
+  );
+  return { owner: installed?.owner ?? owner, name };
 }
 
 /** Warn about deprecated non-prefixed defaults in the repo's defaults folder. */

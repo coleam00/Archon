@@ -10,9 +10,6 @@ import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
 import { type ItemTarget, NoRunItemError, resolveItemTarget } from './item-target';
 
-export const WORKFLOW_PRIORITY_USAGE =
-  'Usage: archon workflow priority --item <key>|--item-of <run-id> [--clear] [--json]';
-
 export type WorkflowPriorityRequest = ItemTarget & { clear: boolean };
 
 /** How the CLI names where an item's priority comes from: `own`, `part_of <key>`, or both. */
