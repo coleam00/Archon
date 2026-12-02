@@ -13,7 +13,6 @@ import type { createRunToolCallAttention, StreamStall } from './tool-call-attent
 import type { ProviderEvent } from '@archon/provider-contract';
 import {
   subtaskTerminalStatusSchema,
-  toolCallDisplayName,
   TURN_MESSAGE_REFUSED_WARNING_CODE,
 } from '@archon/provider-contract';
 import type { StallMessagePass } from './stall-message';
@@ -139,7 +138,7 @@ export function createProviderEventHandler(deps: ProviderEventHandlerDeps): Prov
     await safeSendMessage(
       platform,
       conversationId,
-      formatToolCall(toolCallDisplayName(event), event.rawInput),
+      formatToolCall(event.name, event.rawInput, event.title),
       messageContext,
       { category: 'tool_call_formatted' } as WorkflowMessageMetadata
     );

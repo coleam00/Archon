@@ -483,6 +483,9 @@ export async function createFileWorkflowStore(
     // Cleanup archives logs without hydrating current-state events.
     deleteOldWorkflowRuns: days =>
       write('all', view => view.deleteOldWorkflowRuns(days), { events: false }),
+    listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
+    retireRunFiles: (ids, days) =>
+      write('all', view => view.retireRunFiles(ids, days), { events: false }),
     deleteWorkflowRun: id =>
       commit(root, 'all', async runs => {
         const run = runs.get(id);

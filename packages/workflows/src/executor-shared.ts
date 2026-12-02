@@ -290,12 +290,23 @@ const STDERR_LABEL = '[stderr]\n';
 const STDOUT_LABEL = '\n[stdout]\n';
 
 function subprocessDiagnostic(
+  err: Partial<Pick<RawSubprocessRejection, 'message' | 'commandFailed' | 'outputLimit'>>,
   stderrTail: string | undefined,
-  stdoutTail: string | undefined,
-  fallback: string
+  stdoutTail: string | undefined
 ): string {
+  const rawMessage = (err.message ?? '').trim();
+  // An output-limit failure's message names the limit and the size reached; its stream
+  // tails are a slice of the cut-short output and would explain nothing.
+  if (err.outputLimit) return rawMessage;
   if (stderrTail && stdoutTail) return `${STDERR_LABEL}${stderrTail}${STDOUT_LABEL}${stdoutTail}`;
-  return stderrTail || stdoutTail || fallback;
+  // Node embeds multiline argv in this message, so none of it is safe as a
+  // fallback diagnostic. Actual process output belongs to stdout and stderr.
+  const hasCommandFailedPrefix = err.commandFailed || rawMessage.startsWith('Command failed:');
+  return (
+    stderrTail ||
+    stdoutTail ||
+    (hasCommandFailedPrefix ? 'no diagnostic output' : rawMessage || 'unknown error')
+  );
 }
 
 /**
@@ -313,26 +324,16 @@ export function formatSubprocessFailure(
   err: Partial<
     Pick<
       RawSubprocessRejection,
-      'message' | 'stderr' | 'stdout' | 'code' | 'killed' | 'commandFailed'
+      'message' | 'stderr' | 'stdout' | 'code' | 'killed' | 'commandFailed' | 'outputLimit'
     >
   >,
   label: string
 ): SubprocessFailure {
-  const stderr = (err.stderr ?? '').trim();
-  const stdout = (err.stdout ?? '').trim();
-  const rawMessage = (err.message ?? '').trim();
-
-  // Node embeds multiline argv in this message, so none of it is safe as a
-  // fallback diagnostic. Actual process output belongs to stdout and stderr.
-  const hasCommandFailedPrefix = err.commandFailed || rawMessage.startsWith('Command failed:');
-
-  const { stderrTail, stdoutTail } = subprocessStreamTails(stderr, stdout);
-
-  const diagnostic = subprocessDiagnostic(
-    stderrTail,
-    stdoutTail,
-    hasCommandFailedPrefix ? 'no diagnostic output' : rawMessage || 'unknown error'
+  const { stderrTail, stdoutTail } = subprocessStreamTails(
+    (err.stderr ?? '').trim(),
+    (err.stdout ?? '').trim()
   );
+  const diagnostic = subprocessDiagnostic(err, stderrTail, stdoutTail);
 
   const truncated =
     diagnostic.length > SUBPROCESS_ERROR_MAX_CHARS
@@ -356,6 +357,7 @@ export function formatSubprocessFailure(
       killed: err.killed === true,
       stderrTail,
       stdoutTail,
+      ...(err.outputLimit ? { outputLimit: err.outputLimit } : {}),
     },
     exitCode,
     capturedOutput: capturedStdout(err.stdout ?? ''),

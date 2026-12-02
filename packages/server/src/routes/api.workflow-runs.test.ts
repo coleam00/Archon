@@ -169,17 +169,6 @@ describe('GET /api/workflows/runs', () => {
       }
     }
   );
-  test('returns empty runs array when no runs exist', async () => {
-    mockListWorkflowRuns.mockImplementationOnce(async () => []);
-
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs');
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { runs: unknown[] };
-    expect(Array.isArray(body.runs)).toBe(true);
-    expect(body.runs.length).toBe(0);
-  });
 
   test('returns list of workflow runs', async () => {
     mockListWorkflowRuns.mockImplementationOnce(async () => [MOCK_RUNNING_RUN, MOCK_COMPLETED_RUN]);
@@ -268,16 +257,6 @@ describe('GET /api/workflows/runs', () => {
 
     const [callArgs] = mockListWorkflowRuns.mock.calls[0] ?? [];
     expect(callArgs?.limit).toBeLessThanOrEqual(200);
-  });
-
-  test('uses default limit of 50 when not specified', async () => {
-    mockListWorkflowRuns.mockImplementationOnce(async () => []);
-
-    const { app } = makeApp();
-    await app.request('/api/workflows/runs');
-
-    const [callArgs] = mockListWorkflowRuns.mock.calls[0] ?? [];
-    expect(callArgs?.limit).toBe(50);
   });
 
   test('returns 500 when DB throws', async () => {

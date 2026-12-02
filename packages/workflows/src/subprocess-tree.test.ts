@@ -6,7 +6,7 @@
  * set; the rest of the subprocess tests live in subprocess.test.ts.
  */
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -27,21 +27,40 @@ async function waitUntil(label: string, check: () => boolean): Promise<void> {
   }
 }
 
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The grandchild records its PID and then idles well past any test deadline, so it is gone
+// only if the node ended it. An ended process may linger briefly before it is reaped.
+const GRANDCHILD =
+  "require('fs').writeFileSync(process.env.STARTED, String(process.pid)); setTimeout(() => {}, 30000);";
+const WRAPPER = `await Bun.spawn([process.execPath, '-e', ${JSON.stringify(GRANDCHILD)}]).exited;`;
+
+async function expectGrandchildEnded(started: string): Promise<void> {
+  const pid = Number(readFileSync(started, 'utf8'));
+  try {
+    await waitUntil('the grandchild to end', () => !alive(pid));
+  } finally {
+    if (alive(pid)) process.kill(pid, 'SIGKILL');
+  }
+}
+
 // A wrapper runtime (`bun run`, `uv run`) starts the real work as a grandchild. The node's
 // timeout must end that grandchild too, before the timeout is reported.
 async function expectTimeoutEndsGrandchild(): Promise<void> {
   const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-node-timeout-')));
   const started = join(dir, 'started');
-  const marker = join(dir, 'marker');
-  const grandchild =
-    "require('fs').writeFileSync(process.env.STARTED, ''); " +
-    "setTimeout(() => require('fs').writeFileSync(process.env.MARKER, 'leaked'), 2500);";
-  const wrapper = `await Bun.spawn([process.execPath, '-e', ${JSON.stringify(grandchild)}]).exited;`;
-  const error = await runSubprocess({ kind: 'host' }, process.execPath, ['-e', wrapper], {
+  const error = await runSubprocess({ kind: 'host' }, process.execPath, ['-e', WRAPPER], {
     input: '',
     cwd: dir,
     timeout: 1500,
-    env: { STARTED: started, MARKER: marker },
+    env: { STARTED: started },
     endTreeOnTimeout: true,
     retention: { standalone: true },
   }).then(
@@ -51,8 +70,7 @@ async function expectTimeoutEndsGrandchild(): Promise<void> {
   expect(error && isSubprocessTimeout(error)).toBe(true);
   expect(error?.signal).toBe('SIGTERM');
   expect(existsSync(started)).toBe(true);
-  await new Promise<void>(resolve => setTimeout(resolve, 3000));
-  expect(existsSync(marker)).toBe(false);
+  await expectGrandchildEnded(started);
 }
 
 test('a recorded node timeout ends the wrapper and its grandchild', async () => {
@@ -74,20 +92,15 @@ test.skipIf(process.platform !== 'win32')(
 // with no declared deadline to fall back on.
 async function runAbortedWrapper(): Promise<{
   error: RawSubprocessRejection | undefined;
-  leaked: boolean;
+  started: string;
 }> {
   const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-node-abort-')));
   const started = join(dir, 'started');
-  const marker = join(dir, 'marker');
-  const grandchild =
-    "require('fs').writeFileSync(process.env.STARTED, ''); " +
-    "setTimeout(() => require('fs').writeFileSync(process.env.MARKER, 'leaked'), 1500);";
-  const wrapper = `await Bun.spawn([process.execPath, '-e', ${JSON.stringify(grandchild)}]).exited;`;
   const controller = new AbortController();
-  const node = runSubprocess({ kind: 'host' }, process.execPath, ['-e', wrapper], {
+  const node = runSubprocess({ kind: 'host' }, process.execPath, ['-e', WRAPPER], {
     input: '',
     cwd: dir,
-    env: { STARTED: started, MARKER: marker },
+    env: { STARTED: started },
     endTreeOnTimeout: true,
     abortSignal: controller.signal,
     retention: { standalone: true },
@@ -96,7 +109,10 @@ async function runAbortedWrapper(): Promise<{
     (e: unknown) => e as RawSubprocessRejection
   );
   try {
-    await waitUntil('the grandchild to start', () => existsSync(started));
+    await waitUntil(
+      'the grandchild to start',
+      () => existsSync(started) && readFileSync(started, 'utf8') !== ''
+    );
   } catch (readiness) {
     // The caller releases the recorder next, so the tree is ended and settled first. `node`
     // never rejects, so the readiness error stays the one reported.
@@ -105,19 +121,17 @@ async function runAbortedWrapper(): Promise<{
     throw readiness;
   }
   controller.abort();
-  const error = await node;
-  await new Promise<void>(resolve => setTimeout(resolve, 2000));
-  return { error, leaked: existsSync(marker) };
+  return { error: await node, started };
 }
 
 test('aborting a recorded node ends the wrapper and its grandchild', async () => {
   const trees = recordNodeProcessTrees();
   try {
-    const { error, leaked } = await runAbortedWrapper();
+    const { error, started } = await runAbortedWrapper();
     expect(error?.message).toBe('Command cancelled');
     expect(error?.cancelled).toBe(true);
     expect(error && isSubprocessTimeout(error)).toBe(false);
-    expect(leaked).toBe(false);
+    await expectGrandchildEnded(started);
   } finally {
     trees.release();
   }

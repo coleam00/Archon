@@ -1,6 +1,7 @@
 import { isWorkflowExecutionInterruption } from './execution-interruption';
 import { runChildWorkflow } from './child-runs';
 import { layerRunCredentials } from './run-credential-env';
+import { runRepositorySource } from './run-forge-access';
 import { admitWorkflowRun, recordRunCheckoutBaseline } from './run-admission';
 import { resolveRunDispatch, type RunDispatch } from './run-dispatch';
 import { prepareRunPaths, type PreparedRunPaths } from './run-paths';
@@ -33,7 +34,7 @@ import {
 import type { ChildWorkflowOutcome, RunChildWorkflowArgs } from './dag/child-run';
 import type { IWorkflowPlatform, ReleaseVerificationImages, WorkflowDeps } from './deps';
 import type { RunPhase } from './executor-shared';
-import { runWithAdoptedRunDir } from './workflow-variables';
+import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
@@ -352,6 +353,12 @@ export async function executeWorkflow(
       withArtifactWrites
     );
     await recordRunGraph(deps, workflow, workflowRun);
+    const runRepository = await runRepositoryValue(
+      deps,
+      workflow,
+      workflowRun,
+      dispatch.execution.execContext
+    );
     await announceRunStart(
       deps,
       platform,
@@ -369,13 +376,15 @@ export async function executeWorkflow(
     // from a node re-enters
     // `executeWorkflow` and scopes its own (absent) adoption.
     const dagResult = await runWithAdoptedRunDir(adoptedRunDir, () =>
-      withArtifactWrites(() =>
-        executeDagWorkflow(
-          dagArgs(deps, platform, conversationId, cwd, workflow, workflowRun, opts, {
-            dispatch,
-            paths,
-            workflowSourceRoots,
-          })
+      runWithRunRepository(runRepository, () =>
+        withArtifactWrites(() =>
+          executeDagWorkflow(
+            dagArgs(deps, platform, conversationId, cwd, workflow, workflowRun, opts, {
+              dispatch,
+              paths,
+              workflowSourceRoots,
+            })
+          )
         )
       )
     );
@@ -550,6 +559,29 @@ function withDeclaredInputDefaults(
       },
     },
   };
+}
+
+/**
+ * The run's `ARCHON_RUN_REPOSITORY`, read once from the inputs the run executes with and
+ * the project's registered repository URL; `''` for a container run, which cannot reach
+ * the host's forge. Fresh runs, continuations and `workflow:` children all pass here.
+ */
+async function runRepositoryValue(
+  deps: WorkflowDeps,
+  workflow: ResolvedWorkflow,
+  workflowRun: WorkflowRun,
+  execContext: ExecutionContext
+): Promise<string> {
+  if (execContext.kind !== 'host') return '';
+  const executingRun = withDeclaredInputDefaults(workflow, workflowRun);
+  const codebase =
+    executingRun.codebase_id === null
+      ? null
+      : await deps.store.getCodebase(executingRun.codebase_id);
+  const inputs = readSubrunMetadata(
+    executingRun.metadata as Record<string, unknown> | undefined
+  ).inputs;
+  return JSON.stringify(runRepositorySource(workflow, inputs, codebase?.repository_url ?? null));
 }
 
 function dagArgs(

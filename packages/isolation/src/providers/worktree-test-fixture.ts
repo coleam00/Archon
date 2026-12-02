@@ -69,6 +69,7 @@ mock.module('node:fs/promises', () => ({
 /** The real implementations, for a test that needs one behind its spy. */
 export const realGit = {
   getCanonicalRepoPath: git.getCanonicalRepoPath,
+  readWorktreeRegistration: git.readWorktreeRegistration,
   syncWorkspace: git.syncWorkspace,
 };
 

@@ -3,6 +3,7 @@ import {
   WorkflowSourceIntegrityError,
   resolveContinuationWorkflow,
 } from '@archon/workflows/run-source';
+import { RunFilesRetiredError } from '@archon/workflows/workflow-source';
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
 import { findWorkflowLoadError, type ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
@@ -35,7 +36,8 @@ export async function resolveRunWorkflow(
     if (continuation) return { ok: true, workflow: continuation.workflow };
   } catch (error) {
     const err = toError(error);
-    if (!(error instanceof WorkflowSourceIntegrityError))
+    // Retention removing the source is an expected state, not a fault to log.
+    if (!(error instanceof WorkflowSourceIntegrityError || error instanceof RunFilesRetiredError))
       log.error({ err, runId: run.id }, 'workflow.continuation_source_failed');
     return {
       ok: false,

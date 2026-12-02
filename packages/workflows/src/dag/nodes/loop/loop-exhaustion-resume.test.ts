@@ -9,6 +9,9 @@ import { executeDagWorkflow } from '../../../dag-executor';
 import { hydrateResumableRun } from '../../../run-resume';
 import { dagNodeSchema, isWorkflowWaitContext } from '../../../schemas';
 import { createMockDeps, dagOptions, mockSendQueryDag } from '../../test-utils';
+import { skipFsyncInThisFile } from '../../../file-store/test-utils';
+
+skipFsyncInThisFile();
 
 // `on_exhausted: complete` across a real store: what the first pass records is what a
 // resume reads back, and an answer that extends the limit is judged at the new limit.

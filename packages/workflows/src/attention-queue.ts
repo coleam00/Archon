@@ -141,7 +141,8 @@ const itemBase = {
  * unknown, until it is resumed or abandoned;
  * `refused_start` is a start no run caused that was refused and is its item's newest step;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
- * `archon trigger recover-preparation` returns to pending.
+ * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
+ * continuations while no waker can pass (`noWakerItems`), which takes no answer.
  *
  * `run` is the paused run that holds the item. A gate, a usage-limit wait and an
  * unreadable pause are always a run. A question may have none: then nothing is paused on
@@ -282,12 +283,26 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
       behind: z.number().int().nonnegative(),
     }),
   }),
+  z.object({
+    kind: z.literal('no_waker'),
+    ...itemBase,
+    /** Every due continuation a wake pass would take, in the order it takes them. */
+    continuations: z
+      .array(
+        z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
+      )
+      .min(1),
+    /** When the gone watch or server last recorded a pass; null when none is recorded. */
+    lastPass: z.string().nullable(),
+    /** The commands that start a waker on this install's store. */
+    wakeWith: z.array(z.string()).min(1),
+  }),
 ]);
 export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
 /** An item a paused run holds. */
 export type RunAttentionQueueItem = Exclude<
   AttentionQueueItem,
-  { kind: 'overdue_wait' | 'stopped' | 'refused_start' | 'preparation_lost' | 'unreadable_start' }
+  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'attention'> }
 > & {
   run: object;
 };
@@ -328,7 +343,8 @@ export type AttentionQueueItemWithoutRun =
           | 'stopped'
           | 'refused_start'
           | 'preparation_lost'
-          | 'unreadable_start';
+          | 'unreadable_start'
+          | 'no_waker';
       }
     >;
 /** An overdue wait's queue item. */
@@ -937,13 +953,14 @@ export function matchesAttentionLabels(
   );
 }
 
-/** True when an item's project is in the query's scope and it carries the query's labels. */
+/** True when an item is in the query's scope (`no_waker`: every one) and carries its labels. */
 export function inQuery(
-  item: Pick<AttentionQueueItem, 'project' | 'labels'>,
+  item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
   query: AttentionQueueQuery
 ): boolean {
   return (
-    isInAttentionScope(item.project, query.scope) && matchesAttentionLabels(item, query.labels)
+    (item.kind === 'no_waker' || isInAttentionScope(item.project, query.scope)) &&
+    matchesAttentionLabels(item, query.labels)
   );
 }
 
