@@ -335,7 +335,8 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
  * holds, its ref as an open ask with the item it belongs to and when it opened.
  */
 function headingLine(item: AttentionQueueItem): string {
-  const project = item.project?.name ?? '(no project)';
+  const project =
+    item.kind === 'no_waker' ? 'this install' : (item.project?.name ?? '(no project)');
   const mark = item.priority ? '  priority' : '';
   const stale = item.stale === undefined ? '' : '  stale';
   if (isHeldByRun(item)) {
@@ -350,9 +351,13 @@ function headingLine(item: AttentionQueueItem): string {
   const key = item.item === undefined ? '' : `  item ${item.item.key}`;
   const [what, event] = withoutRunHeading[item.kind];
   const at =
-    item.pausedAt === null
-      ? `${event} time not recorded`
-      : `${event} ${formatAge(item.pausedAt)} ago`;
+    item.kind === 'no_waker'
+      ? item.lastPass === null
+        ? 'no wake pass recorded'
+        : `last wake pass ${formatAge(item.lastPass)} ago`
+      : item.pausedAt === null
+        ? `${event} time not recorded`
+        : `${event} ${formatAge(item.pausedAt)} ago`;
   return `  ${item.ref}  ${what}  ${project}${key}  ${at}${mark}${stale}`;
 }
 
@@ -364,6 +369,8 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   refused_start: ['refused start', 'refused'],
   preparation_lost: ['preparer gone', 'claimed'],
   unreadable_start: ['unreadable start', 'queued'],
+  // Its time is the last wake pass, not when it opened.
+  no_waker: ['no waker', 'opened'],
 };
 
 /** An item's heading line, then what its run is part of and its labels. */
@@ -458,6 +465,8 @@ function withoutRunBody(item: AttentionQueueItem): string[] {
       return preparationLostLines(item);
     case 'unreadable_start':
       return unreadableStartLines(item);
+    case 'no_waker':
+      return noWakerLines(item);
     case 'attention':
       return refItemLines(item);
     default:
@@ -526,6 +535,19 @@ function unreadableStartLines(
       ? `a start queued on ${resource} (host ${hostId}) cannot be read; nothing is queued behind it yet`
       : `a start queued on ${resource} (host ${hostId}) cannot be read, so ${behind === 1 ? 'the start queued behind it waits' : `the ${String(behind)} starts queued behind it wait`}`,
     `withdraw it: archon trigger withdraw ${requestId}`,
+  ];
+}
+
+/** The due continuations no waker resumes: each run, and the commands that start a waker. */
+function noWakerLines(item: Extract<AttentionQueueItem, { kind: 'no_waker' }>): string[] {
+  const count = item.continuations.length;
+  return [
+    `${count === 1 ? '1 continuation is' : `${String(count)} continuations are`} due, and no waker on this install passes:`,
+    ...item.continuations.map(
+      ({ runId, workflow, project }) =>
+        `  ${runId}  ${workflow}  ${project?.name ?? '(no project)'}`
+    ),
+    `start a waker: ${item.wakeWith.join(', or ')}`,
   ];
 }
 

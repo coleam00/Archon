@@ -5,8 +5,10 @@
  * one repository.
  *
  * The pack declares each binding once (`bindings:` in its `.pack/pack.yaml`); the operator
- * supplies the repository, the host, the run-as user and the checkout, and optionally the
- * default run config of their starts (an item in flight keeps its own) and where the pack's workflows are discovered.
+ * supplies the repository, and optionally the host, the run-as user, the checkout and the
+ * output folder (each has a default on one machine, printed when used), the default run
+ * config of their starts (an item in flight keeps its own) and where the pack's workflows
+ * are discovered.
  *
  * Every file goes to `--out` and nothing registers it: the operator still runs
  * `archon trigger fire` and `archon trigger schedule install` for a timer binding, adds an
@@ -74,39 +76,16 @@ import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine } from './pack-copies';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
+import {
+  defaultedLines,
+  eventSelector,
+  type PackBindingsOptions,
+  type Target,
+  targetFrom,
+  USAGE,
+} from './pack-target';
 
-export interface PackBindingsOptions {
-  /** The checkout the bindings launch in, and where the pack is discovered from. */
-  cwd: string;
-  repo?: string;
-  host?: string;
-  runAs?: string;
-  out?: string;
-  /**
-   * The default run config of the written bindings' starts (`launch.configSource`). A start
-   * on an item whose latest run recorded a config carries that one instead.
-   */
-  config?: string;
-  /** Where the pack's workflows are discovered when it does not live in the checkout. */
-  workflowSource?: string;
-  only?: string;
-  force?: boolean;
-  json?: boolean;
-}
-
-const USAGE =
-  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> --host <host-id> --run-as <user-id> --out <dir> [--cwd <checkout>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--force]';
-
-interface Target {
-  packKey: string;
-  repo: { host: string; path: string };
-  hostId: string;
-  runAsUserId: string;
-  cwd: string;
-  outDir: string;
-  configSource?: string;
-  discoveryCwd?: string;
-}
+export type { PackBindingsOptions } from './pack-target';
 
 interface Generated {
   id: string;
@@ -117,13 +96,8 @@ interface Generated {
   outcome?: string;
   /** The option an asks-settled file starts on; one file per option, when it names any. */
   option?: string;
-}
-
-function parseRepo(repo: string): Target['repo'] {
-  const match = /^([A-Za-z0-9.-]+)\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo);
-  if (!match?.[1] || !match[2])
-    throw new Error(`--repo must be <host>/<owner>/<name>, such as github.com/acme/widgets`);
-  return { host: match[1], path: match[2] };
+  /** The logins `--labellers` limited this label binding to, when it did. */
+  labellers?: string[];
 }
 
 /**
@@ -295,21 +269,24 @@ function generate(
           },
         },
       ];
-    case 'event':
+    case 'event': {
+      const { selector, labellers } = eventSelector(kinded.binding.event, target);
       return [
         {
           id,
           kind: kinded.kind,
           path,
+          ...(labellers === undefined ? {} : { labellers }),
           document: {
             ...intent,
-            selector: { ...kinded.binding.event, repository: target.repo },
+            selector,
             inputMapping: fields,
             ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
             ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
           },
         },
       ];
+    }
   }
 }
 
@@ -543,27 +520,11 @@ function nextSteps(generated: readonly Generated[], target: Target): string[] {
   if (events.length > 0) {
     lines.push(
       '',
-      `Event bindings. Add each file's object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names, and start the server with ARCHON_TRIGGER_HOST=${target.hostId}:`
+      `Event bindings. Add each file's object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its trigger host is ${target.hostId}: its ARCHON_TRIGGER_HOST, or its machine's host name when that is unset:`
     );
     for (const event of events) lines.push(`  ${event.path}`);
   }
   return lines;
-}
-
-function targetFrom(packKey: string, options: PackBindingsOptions): Target {
-  if (!options.repo || !options.host || !options.runAs || !options.out) throw new Error(USAGE);
-  const absolute = (path: string | undefined): string | undefined =>
-    path === undefined ? undefined : resolve(path);
-  return {
-    packKey,
-    repo: parseRepo(options.repo),
-    hostId: options.host,
-    runAsUserId: options.runAs,
-    cwd: resolve(options.cwd),
-    outDir: resolve(options.out),
-    configSource: absolute(options.config),
-    discoveryCwd: absolute(options.workflowSource),
-  };
 }
 
 /**
@@ -702,7 +663,7 @@ async function generateChecked(
 }
 
 async function packBindings(packKey: string, options: PackBindingsOptions): Promise<void> {
-  const target = targetFrom(packKey, options);
+  const { target, defaulted } = await targetFrom(packKey, options);
   const { repo } = target;
   // A bad run config path fails here, not at the first start that loads it.
   if (target.configSource !== undefined) await loadWorkflowRunConfigFile(target.configSource);
@@ -712,6 +673,11 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
     target.discoveryCwd !== undefined
   );
   const generated = await generateChecked(pack, selectIds(pack, options.only), target);
+  const limited = generated.filter(item => item.labellers !== undefined);
+  if (target.labellers !== undefined && limited.length === 0)
+    throw new Error(
+      `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
+    );
   await checkReplacedFiles(generated, options.force === true);
 
   await mkdir(target.outDir, { recursive: true });
@@ -726,12 +692,14 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
     await writeJsonLine({
       pack: packKey,
       ...pack.copies,
-      written: generated.map(({ id, kind, path, outcome, option }) => ({
+      defaulted,
+      written: generated.map(({ id, kind, path, outcome, option, labellers }) => ({
         id,
         kind,
         path,
         ...(outcome === undefined ? {} : { outcome }),
         ...(option === undefined ? {} : { option }),
+        ...(labellers === undefined ? {} : { labellers }),
       })),
     });
     return;
@@ -744,7 +712,14 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
         target.discoveryCwd ?? target.cwd,
         target.discoveryCwd !== undefined
       ),
+      ...defaultedLines(defaulted),
       `Wrote ${generated.length} binding file${generated.length === 1 ? '' : 's'} for ${repo.host}/${repo.path} to ${target.outDir}. Nothing is registered or scheduled yet.`,
+      ...(target.labellers === undefined
+        ? []
+        : [
+            // Says what was added, not who can start: the pack's own predicates still apply.
+            `Added label.actor.login in [${target.labellers.join(', ')}] to the selector of ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
+          ]),
       ...nextSteps(generated, target),
     ].join('\n')
   );
@@ -785,7 +760,7 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
 }
 
 async function packGraph(packKey: string, options: PackBindingsOptions): Promise<void> {
-  const cwd = resolve(options.cwd);
+  const cwd = resolve(options.cwd ?? process.cwd());
   const workflowSource =
     options.workflowSource === undefined ? undefined : resolve(options.workflowSource);
   const graph = await readPackGraph(

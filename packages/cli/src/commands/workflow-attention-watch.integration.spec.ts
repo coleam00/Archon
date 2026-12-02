@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 /**
  * `archon workflow attention --watch` as its own process against a real SQLite store.
  *

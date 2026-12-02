@@ -45,14 +45,13 @@ limits.
 
 ## Setting up the pack
 
-The pack's own README holds the setup guide: eleven steps, each with a check and a fix,
+The pack's own README holds the setup guide: ordered steps, each with a check and a fix,
 written for an agent doing the setup for a user. Read it before anything else and follow
 it in order. It marks every decision that is the user's with **Ask the user**, and says
 which commands write to the tracker, start a run or enable a schedule: ask before those.
 
 - In an Archon source checkout: `.archon/workflows/sdlc/README.md`, section "Set up the
-  pack". This skill lives in that checkout when it is a source install; follow the
-  skill's own path up to the repository root.
+  pack".
 - Otherwise, on GitHub:
   `https://raw.githubusercontent.com/coleam00/Archon/dev/.archon/workflows/sdlc/README.md`
   for a source install, or the same path on `main` for a released binary.
@@ -65,7 +64,7 @@ the commands to set one; walk the user through it only when they ask to change m
 
 - `archon forge check --data '{"remote":"<checkout remote URL>","operations":["pr.view","pr.merge"]}'`
   must pass in the checkout (or let the engine check forge access automatically when the
-  run starts; see `reference/forge.md`, "Check forge access before a run spends"). It
+  run starts; see https://archon.diy/reference/forge/#check-forge-access-before-a-run-spends). It
   proves the pack can reach the repository through the forge plugin
   (`archon plugin add coleam00/Archon/plugins/forge-github`).
 - `.archon/sdlc/policy/maintainers.json` on the default branch lists the forge logins
@@ -84,11 +83,13 @@ the commands to set one; walk the user through it only when they ask to change m
   rather than replacing them. Where a line in the project's file conflicts with the
   default, the project's line wins.
 - An answered run continues only when something picks it up: a running `archon serve`,
-  or the wake timer (`archon workflow wake schedule install` on macOS). Without either,
+  or the wake timer (`archon workflow wake schedule install`: a launchd job, systemd user
+  timer or Task Scheduler task, by platform). Without either,
   an answered run waits forever and holds its place in its queue.
 - The pack installs no trigger bindings. Nothing runs on its own until the operator
-  adds one. `archon pack bindings sdlc` writes the recommended binding per queue; until
-  then, launch by hand.
+  adds one. `archon pack bindings sdlc --repo <host>/<owner>/<name> --host <host-id>
+  --run-as <user-id> --out <dir>` writes the recommended binding per queue as files and
+  registers nothing (`archon pack bindings --help`); until then, launch by hand.
 
 ## Inputs
 
@@ -144,7 +145,7 @@ triaged. To re-triage one, add the `archon-triage` label on the forge and launch
 label event, naming who added it:
 
 ```bash
-archon workflow run archon-intake $R --input number=<issue> \
+archon workflow run archon-intake --input number=<issue> \
   --input action=added --input label=archon-triage --input label_actor=<maintainer-login> --detach
 ```
 
@@ -170,7 +171,7 @@ A run claims the waiting item that sorts first and works it for one round. To bu
 a chosen issue, name it:
 
 ```bash
-archon workflow run archon-build-queue $R --input number=<issue> --detach
+archon workflow run archon-build-queue --input number=<issue> --detach
 ```
 
 A named issue that cannot be claimed refuses the run before any agent, with the

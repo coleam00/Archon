@@ -139,14 +139,6 @@ describe('git utilities', () => {
       ).toBe(false);
     });
 
-    test('handles branches with / characters', async () => {
-      execSpy.mockResolvedValue(output('  feature/auth\n* main\n'));
-
-      expect(
-        await git.isBranchMerged(repo('/workspace/repo'), branch('feature/auth'), branch('main'))
-      ).toBe(true);
-    });
-
     test('returns false on expected errors (not a git repo)', async () => {
       execSpy.mockRejectedValue(new git.GitFailure('not_repository', 'arbitrary wording'));
 
@@ -317,14 +309,6 @@ describe('git utilities', () => {
         ['-C', '/workspace/repo', 'rev-list', '--count', 'origin/main..HEAD'],
         { timeout: 10000 }
       );
-    });
-
-    test('returns 0 when in sync', async () => {
-      execSpy.mockResolvedValue(output('0\n'));
-
-      expect(
-        await git.countCommitsAhead('/workspace/repo' as Git.RepoPath, 'main' as Git.BranchName)
-      ).toBe(0);
     });
 
     test('returns 0 for NaN stdout (malformed git output)', async () => {

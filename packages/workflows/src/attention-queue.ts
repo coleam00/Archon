@@ -130,10 +130,31 @@ const itemBase = {
 };
 
 /**
- * One queue item. `kind` says what it asks: `attention`, `awaiting_response`, `usage_limit`,
- * `unreadable`, `owner_lost`, `overdue_wait`, `stopped`, `refused_start`, `preparation_lost`,
- * or `unreadable_start`. `run` is the paused run that holds the item when one does; an ask
- * left by a completed run has none (`ref` names it).
+ * One queue item. `kind` says what it asks: `attention` is a question, answered with
+ * `answer`; `awaiting_response` is a gate, answered with `approve`, `reject` or `respond`;
+ * `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
+ * its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
+ * computed backoff for a rate limit) and needs no answer; `unreadable` is a paused run
+ * nothing can describe, which someone has to look at and resume or abandon; `owner_lost`
+ * is a top-level run that needs an owner to move and whose owner this process can prove
+ * gone, on any item or none: a running or paused run whose owner endpoint is gone
+ * (`resume` or `abandon` moves it), or a pending admitted start no process runs (`start`,
+ * which `archon trigger execute` or `abandon` moves). It still holds whatever it held, its
+ * item and its resource slot among them, and the engine never ends it by itself;
+ * `overdue_wait` is an item whose waits a completed run left (`returns.waits`) are still
+ * open past their deadline, which the awaited event, another run of the waiting workflow
+ * on the item, or a withdrawal closes; `stopped`, which takes no answer, is an item whose newest
+ * step (not an `observes: true` run) failed, or completed starting no step, asking nothing and
+ * ending nothing, until a newer step, its end or its merge; or a failed run whose outcome is
+ * unknown, until it is resumed or abandoned;
+ * `refused_start` is a start no run caused that was refused and is its item's newest step;
+ * `preparation_lost` is a binding start whose preparer this process can prove gone, which
+ * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
+ * continuations while no waker can pass (`noWakerItems`), which takes no answer.
+ *
+ * `run` is the paused run that holds the item. A gate, a usage-limit wait and an
+ * unreadable pause are always a run. A question may have none: then nothing is paused on
+ * it, and its `ref` is all that names it.
  */
 export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -275,12 +296,26 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
       behind: z.number().int().nonnegative(),
     }),
   }),
+  z.object({
+    kind: z.literal('no_waker'),
+    ...itemBase,
+    /** Every due continuation a wake pass would take, in the order it takes them. */
+    continuations: z
+      .array(
+        z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
+      )
+      .min(1),
+    /** When the gone watch or server last recorded a pass; null when none is recorded. */
+    lastPass: z.string().nullable(),
+    /** The commands that start a waker on this install's store. */
+    wakeWith: z.array(z.string()).min(1),
+  }),
 ]);
 export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
 /** An item a paused run holds. */
 export type RunAttentionQueueItem = Exclude<
   AttentionQueueItem,
-  { kind: 'overdue_wait' | 'stopped' | 'refused_start' | 'preparation_lost' | 'unreadable_start' }
+  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'attention'> }
 > & {
   run: object;
 };
@@ -321,7 +356,8 @@ export type AttentionQueueItemWithoutRun =
           | 'stopped'
           | 'refused_start'
           | 'preparation_lost'
-          | 'unreadable_start';
+          | 'unreadable_start'
+          | 'no_waker';
       }
     >;
 /** An overdue wait's queue item. */
@@ -936,13 +972,14 @@ export function matchesAttentionLabels(
   );
 }
 
-/** True when an item's project is in the query's scope and it carries the query's labels. */
+/** True when an item is in the query's scope (`no_waker`: every one) and carries its labels. */
 export function inQuery(
-  item: Pick<AttentionQueueItem, 'project' | 'labels'>,
+  item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
   query: AttentionQueueQuery
 ): boolean {
   return (
-    isInAttentionScope(item.project, query.scope) && matchesAttentionLabels(item, query.labels)
+    (item.kind === 'no_waker' || isInAttentionScope(item.project, query.scope)) &&
+    matchesAttentionLabels(item, query.labels)
   );
 }
 

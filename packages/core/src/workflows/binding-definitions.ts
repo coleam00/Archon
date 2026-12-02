@@ -18,7 +18,6 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { resolveWorkflowGithubEnvironment } from '@archon/workflows/run-credential-env';
 import {
   bindingDefinitionsPlan,
@@ -66,8 +65,9 @@ export async function captureBindingDefinitions(
     );
   } catch (error) {
     // An in-place workflow reads its checkout as it is, so it never needs the base.
+    if (!(error instanceof DefinitionSourceError)) throw error;
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     if (
-      !(error instanceof DefinitionSourceError) ||
       !startsPinnedInPlace(
         intent.launch,
         await discoverWorkflowsWithConfig(cwd, host.deps.loadConfig, host.deps.providers)

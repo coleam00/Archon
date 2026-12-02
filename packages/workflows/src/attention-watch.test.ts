@@ -34,6 +34,9 @@ import {
   workflowEventCursor,
   type IWorkflowStore,
 } from './store';
+import { skipFsyncInThisFile } from './file-store/test-utils';
+
+skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const host: AttentionWatchHost = { branchOf: async () => null };

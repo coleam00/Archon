@@ -33,6 +33,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'status',
       spec: 'workflow status',
       description: 'Show running/paused workflows for this project',
+      scopedFlags: [{ spec: '--lost', description: 'Only runs whose owner process is gone' }],
     },
     {
       command: 'workflow',
@@ -353,6 +354,13 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
+      subcommand: 'result',
+      spec: 'workflow result <run-id> --project-of <run-id>',
+      description:
+        "A run's returned result and outcome, read only in the project of the run\n--project-of names (archon:script runResult())",
+    },
+    {
+      command: 'workflow',
       subcommand: 'merged',
       spec: 'workflow merged --item <key> --change <ref> --at <ISO>',
       description:
@@ -547,8 +555,13 @@ export const workflowHelp: HelpGroup = {
             'Instead, list files of runs that have no row (deleted earlier), older than 6 hours',
         },
         {
+          spec: '--retention',
+          description:
+            'Instead, list the files of runs that ended more than retention.days ago, which run-file retention removes while keeping their rows',
+        },
+        {
           spec: '--yes',
-          description: 'With --orphans, remove the listed files',
+          description: 'With --orphans or --retention, remove the listed files',
         },
       ],
     },

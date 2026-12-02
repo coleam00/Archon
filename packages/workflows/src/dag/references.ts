@@ -33,7 +33,11 @@ import {
   resolveInputValue,
 } from '../output-ref';
 import { readComposedMeta } from '../compiled-command';
-import { type ExecNodeEnvironmentContext, buildExecNodeEnvironment } from '../exec-environment';
+import {
+  type ExecNodeEnvironmentContext,
+  buildExecNodeEnvironment,
+  hostCliEnvironment,
+} from '../exec-environment';
 import { substituteWorkflowVariables, type TemplateReferences } from '../workflow-variables';
 import { type PersistedAttentionOption, splitPersistedAttentionOptions } from '../schemas/run-wait';
 import {
@@ -153,10 +157,13 @@ function composedInputText(
   return canonicalValueText(value);
 }
 
-/** Project env cannot shadow inputs or engine-owned delivery keys (#2115). */
+/**
+ * Project env cannot shadow inputs, engine-owned delivery keys (#2115), or the host CLI
+ * (#6525).
+ */
 export function buildNodeShellEnvironment(
   node: DagNode,
-  ctx: ShellInputContext,
+  ctx: ShellInputContext & Pick<RunLayersContext, 'execContext'>,
   envVars: NodeJS.ProcessEnv | undefined,
   executionContext: Omit<ExecNodeEnvironmentContext, 'inputEnvKeys'>
 ): NodeJS.ProcessEnv {
@@ -165,6 +172,7 @@ export function buildNodeShellEnvironment(
     ...envVars,
     ...inputs,
     ...buildExecNodeEnvironment({ ...executionContext, inputEnvKeys: Object.keys(inputs) }),
+    ...hostCliEnvironment(ctx.execContext, envVars ?? {}),
   };
 }
 

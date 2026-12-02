@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { itemReadSchema } from '../item-read';
 import { itemWindowSchema } from '../item-window';
+import { runResultSchema } from '../run-result-document';
 import { itemLandingSchema } from '../schemas/item-landing';
 import { itemLinkSchema } from '../schemas/item-link';
 import { itemMergeRecordedSchema } from '../schemas/item-merge';
 import { nodeOutcomesListingSchema } from '../schemas/node-outcomes';
 import { resourceStartDispositionSchema } from '../schemas/resource-start';
+import { runRepositorySourceSchema } from '../schemas/run-repository';
 import {
   stateClaimResultSchema,
   stateConflictSchema,
@@ -73,6 +75,12 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
     'output',
   ],
   [
+    'RunResult',
+    'A run of this project as `runResult()` reads it: its status, outcome, and returned value or why it has none.',
+    runResultSchema,
+    'output',
+  ],
+  [
     'ItemLink',
     'A link between two items, as the engine records it; `ended` is null while it is active.',
     itemLinkSchema,
@@ -89,6 +97,12 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
     'StartDisposition',
     'The admission a fired trigger binding got.',
     resourceStartDispositionSchema,
+    'output',
+  ],
+  [
+    'RunRepositorySource',
+    "Where the run's repository comes from, as the engine delivers it in `ARCHON_RUN_REPOSITORY`.",
+    runRepositorySourceSchema,
     'output',
   ],
 ];

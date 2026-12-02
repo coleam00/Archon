@@ -6,12 +6,14 @@ mock.module('@archon/core/services/title-generator', () => ({
 }));
 
 // The Claude provider process runs a stand-in for Claude Code whose agent shell
-// commits state; the CLI, engine, provider process and provider stay real.
+// commits state, or the stand-in ARCHON_TEST_AGENT_SHELL names among the provider's
+// fixtures; the CLI, engine, provider process and provider stay real.
 const { getSourceProviderEntry } = await import('@archon/paths');
 const paths = await import('@archon/paths');
 const agentShell = join(
   import.meta.dir,
-  '../../../../providers/src/claude/fixtures/agent-shell.ts'
+  '../../../../providers/src/claude/fixtures',
+  `${process.env.ARCHON_TEST_AGENT_SHELL || 'agent-shell'}.ts`
 );
 mock.module('@archon/paths', () => ({
   ...paths,

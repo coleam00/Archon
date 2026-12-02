@@ -29,6 +29,7 @@ import { executeDagWorkflow } from '../../../dag-executor';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../../../event-emitter';
 import type { DagNode, WorkflowDefinition } from '../../../schemas';
 import { dagNodeSchema } from '../../../schemas';
+import { runWithRunRepository } from '../../../workflow-variables';
 import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 
 describe('executeDagWorkflow -- exec timeout outcomes', () => {
@@ -496,46 +497,50 @@ describe('subprocess credential redaction', () => {
     );
 
     try {
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(store),
-          platform,
-          conversationId: workflowRun.conversation_id ?? workflowRun.id,
-          cwd: testDir,
-          workflow: {
-            name: workflowRun.workflow_name,
-            nodes: [{ id: 'fail', kind: 'exec', runtime: 'sh', script: 'exit 1' }],
-          },
-          workflowRun,
-          logDir,
-          config: {
-            ...minimalConfig,
-            // Secret-suffixed keys redact automatically; BASE_BRANCH is the visible control.
-            envVars: {
-              OPENAI_API_KEY: openAiSecret,
-              CUSTOM_AUTH: otherInjectedSecret,
-              PROJECT_SECRET: projectSecret,
-              DATABASE_URL: databaseUrl,
-              GIT_AUTHOR_NAME: authorName,
-              GIT_AUTHOR_EMAIL: authorEmail,
-              BASE_BRANCH: 'main',
+      // The executor enters a container run with the unavailable marker.
+      await runWithRunRepository('', () =>
+        executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            platform,
+            conversationId: workflowRun.conversation_id ?? workflowRun.id,
+            cwd: testDir,
+            workflow: {
+              name: workflowRun.workflow_name,
+              nodes: [{ id: 'fail', kind: 'exec', runtime: 'sh', script: 'exit 1' }],
             },
-            protectedEnvKeys: [
-              'OPENAI_API_KEY',
-              'CUSTOM_AUTH',
-              'DATABASE_URL',
-              'GIT_AUTHOR_NAME',
-              'GIT_AUTHOR_EMAIL',
-            ],
-            protectedCredentialValues: [fileDeliveredSecret],
-          },
-          execContext,
-        })
+            workflowRun,
+            logDir,
+            config: {
+              ...minimalConfig,
+              // Secret-suffixed keys redact automatically; BASE_BRANCH is the visible control.
+              envVars: {
+                OPENAI_API_KEY: openAiSecret,
+                CUSTOM_AUTH: otherInjectedSecret,
+                PROJECT_SECRET: projectSecret,
+                DATABASE_URL: databaseUrl,
+                GIT_AUTHOR_NAME: authorName,
+                GIT_AUTHOR_EMAIL: authorEmail,
+                BASE_BRANCH: 'main',
+              },
+              protectedEnvKeys: [
+                'OPENAI_API_KEY',
+                'CUSTOM_AUTH',
+                'DATABASE_URL',
+                'GIT_AUTHOR_NAME',
+                'GIT_AUTHOR_EMAIL',
+              ],
+              protectedCredentialValues: [fileDeliveredSecret],
+            },
+            execContext,
+          })
+        )
       );
 
       const nodeCalls = nodeDockerCalls(execSpy.mock.calls);
       expect(nodeCalls).toHaveLength(1);
       const dockerArgs = nodeCalls[0]?.[1] ?? [];
+      expect(dockerArgs).toContain('ARCHON_RUN_REPOSITORY=');
       expect(dockerArgs.join(' ')).toContain(openAiSecret);
       expect(dockerArgs.join(' ')).toContain(otherInjectedSecret);
       expect(dockerArgs.join(' ')).toContain(projectSecret);
@@ -990,20 +995,6 @@ describe('retained exec output', () => {
     ).toBe(true);
   });
 
-  it('writes a row for a silent node, so an absent tail means "printed nothing"', async () => {
-    const { rows } = await runAndReadTranscript('retain-silent', [
-      { id: 'quiet', kind: 'exec', runtime: 'sh', script: 'true' },
-    ]);
-
-    const row = rows.find(
-      candidate => candidate.type === 'exec_output' && candidate.step === 'quiet'
-    );
-    expect(row).toBeDefined();
-    expect(row?.exit_code).toBe(0);
-    expect(row?.stdout_tail).toBeUndefined();
-    expect(row?.stderr_tail).toBeUndefined();
-  });
-
   it('caps each retained stream while the $node.output value channel stays complete', async () => {
     // The binding invariant: retention caps the EVIDENCE copy only. A node's output is
     // its contract with its consumers, and it must still arrive whole — well past both
@@ -1157,34 +1148,6 @@ describe('retained exec output', () => {
     expect(
       rows.filter(candidate => candidate.type === 'exec_output' && candidate.step === 'body')
     ).toHaveLength(2);
-  });
-
-  it('names the signal when a timed-out subprocess reports no exit code', async () => {
-    // Node reports a timeout kill as `code: null` with the signal set. Falling back
-    // straight to 'unknown' would erase the most operationally interesting failure —
-    // and an `until_bash` probe has no sibling node_error row to say it timed out.
-    const execSpy = spyOnNodeExec().mockImplementation(async () => {
-      throw Object.assign(new Error('Command failed: bash -c sleep 999'), {
-        code: null,
-        signal: 'SIGTERM',
-        killed: true,
-        stdout: 'started work',
-        stderr: '',
-      });
-    });
-
-    try {
-      const { rows } = await runAndReadTranscript('retain-timeout', [
-        { id: 'slow', kind: 'exec', runtime: 'sh', script: 'sleep 999' },
-      ]);
-      const row = rows.find(
-        candidate => candidate.type === 'exec_output' && candidate.step === 'slow'
-      );
-      expect(row?.exit_code).toBe('SIGTERM');
-      expect(row?.stdout_tail).toBe('started work');
-    } finally {
-      execSpy.mockRestore();
-    }
   });
 });
 

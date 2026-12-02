@@ -19,7 +19,7 @@ import { resolve } from 'node:path';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { execFileAsync } from '@archon/git';
 import { credentialHelperScript } from './credential-helper-script';
-import { installManagedScript } from './managed-script';
+import { installManagedScript } from '@archon/paths/managed-script';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {

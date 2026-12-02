@@ -19,15 +19,18 @@ import {
   cliForgeResponseSchema,
   type ForgeAccessRefusalKind,
   isForgeAccessRefusalKind,
+  remoteWithoutCredentials,
 } from '@archon/forge';
 import { execFileAsync, GitFailure } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import { readArchonCliCommand } from '@archon/paths/cli-command';
 import type { WorkflowEnvironment } from './deps';
 import type { JsonValue } from './output-ref';
 import { resolveRunStartValues } from './pack-settings';
 import { resolveWorkflowGithubEnvironment, type WorkflowGithubDeps } from './run-credential-env';
 import type { ForgeRefusalFailure } from './schemas/resource-start';
+import type { RunRepositorySource } from './schemas/run-repository';
 import type { ResolvedWorkflow } from './schemas/workflow';
 
 const log = createLogger('workflow.run-forge-access');
@@ -163,7 +166,7 @@ export async function assertRunForgeAccess<
   }
   const target = await forgeTarget(workflow, needs.repository, site);
   if ('reason' in target) refuse([target]);
-  const cliCommand = hostCliCommand();
+  const cliCommand = readArchonCliCommand();
   if (cliCommand === undefined) {
     refuse([
       {
@@ -253,6 +256,27 @@ async function forgeTarget(
 }
 
 /**
+ * Where the run's repository comes from, for its exec nodes (`ARCHON_RUN_REPOSITORY`): the
+ * repository the inputs it executes with name through the pack's `forge.repository`, else
+ * the project's registered repository URL without its credentials, else none. The
+ * checkout's remotes are not read: the registered URL is the one the run's GitHub App
+ * credential is minted for. Inputs that set only one of the two names name nothing here;
+ * refusing them is the start check's, and a continuation is not checked again.
+ */
+export function runRepositorySource(
+  workflow: Pick<ResolvedWorkflow, 'pack'>,
+  inputs: Readonly<Record<string, JsonValue>> | undefined,
+  repositoryUrl: string | null
+): RunRepositorySource {
+  const named = namedRepository(workflow.pack?.forge?.repository, inputs);
+  if (named !== undefined && 'repo' in named) return { repo: named.repo };
+  // The registered URL can carry a password or token; the run's nodes see it without one.
+  return repositoryUrl === null || repositoryUrl === ''
+    ? null
+    : { remote: remoteWithoutCredentials(repositoryUrl) };
+}
+
+/**
  * The repository the run's inputs name through the pack's `forge.repository`: both inputs
  * set, neither (the checkout's remotes decide), or only one, which names nothing and is
  * refused rather than read as neither.
@@ -307,20 +331,6 @@ async function checkoutRemotes(cwd: string): Promise<{ name: string; url: string
       return { name, url: url.trim() };
     })
   );
-}
-
-function hostCliCommand(): readonly string[] | undefined {
-  let argv: unknown;
-  try {
-    argv = JSON.parse(process.env.ARCHON_CLI_COMMAND ?? '');
-  } catch {
-    return undefined;
-  }
-  return Array.isArray(argv) &&
-    argv.length > 0 &&
-    argv.every((part): part is string => typeof part === 'string')
-    ? argv
-    : undefined;
 }
 
 /**

@@ -153,6 +153,7 @@ CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-xxxxx
 | `DATABASE_URL` | unset (SQLite) | PostgreSQL connection string. |
 | `POSTGRES_PORT` | `5432` | Host port for the PostgreSQL container, bound to `127.0.0.1`. |
 | `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug` or `trace`. |
+| `ARCHON_TRIGGER_HOST` | the container's host name | The [trigger host](/guides/workflow-triggers/) the server starts bindings for. A container's host name changes when it is recreated, which strands starts written for the old one, so set a fixed name when you use trigger bindings. |
 
 For the PostgreSQL container, use the service name as the host:
 

@@ -136,6 +136,7 @@ describe('a usage-limit wait', () => {
       adopted_from_run_id: null,
       output_root: null,
       checkout_baseline: null,
+      files_retired_at: null,
       item_id: null,
     };
     const attention = queuedRunAttention(run);
@@ -219,6 +220,7 @@ describe('owner observations', () => {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   });
 
@@ -302,6 +304,7 @@ describe('a continuation a host gave up on', () => {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   });
   const source = {

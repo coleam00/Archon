@@ -7,6 +7,10 @@ worktree:
   # skipped silently (worktree-copy.ts).
   copyFiles:
     - .env
+    # The factory pack run from a folder (as on the maintainers' Mac mini) reads its settings
+    # under the folder key, not the installed key. The mini keeps an untracked symlink here to
+    # dynamous-community.archon-software-factory.yaml. Remove with issue 6582.
+    - .archon/packs/archon-software-factory.yaml
 
 docs:
   path: packages/docs-web/src/content/docs

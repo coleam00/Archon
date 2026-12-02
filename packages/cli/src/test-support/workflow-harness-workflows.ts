@@ -116,7 +116,6 @@ mock.module('@archon/workflows/run-source', () => ({
       roots: CAPTURED_SOURCE_ROOTS,
     })
   ),
-  recordSelectedWorkflow: mock(() => Promise.resolve()),
   disposeWorkflowSource: mock(() => Promise.resolve()),
   finalizeWorkflowSource: mock((_deps: unknown, prepared: unknown) => Promise.resolve(prepared)),
   preparedWorkflowSourceRecord: (
