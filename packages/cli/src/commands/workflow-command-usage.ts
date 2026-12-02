@@ -19,6 +19,9 @@ export const WORKFLOW_ITEMS_USAGE =
   'Usage: archon workflow items [--since <duration|ISO>] [--until <ISO>] [--limit <n>] [--json]\n' +
   '       archon workflow items --after <cursor> [--limit <n>] [--json]';
 
+export const WORKFLOW_RESULT_USAGE =
+  'Usage: archon workflow result <run-id> --project-of <run-id> [--json]';
+
 export const WORKFLOW_MERGED_USAGE =
   'Usage: archon workflow merged --item <key>|--item-of <run-id> --change <ref> --at <ISO> [--commit <sha>] [--json]';
 

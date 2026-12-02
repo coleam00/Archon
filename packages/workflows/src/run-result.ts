@@ -3,6 +3,7 @@
  * record holds, read from the database only, so it reads the same on every host. The
  * spill file of a text result past the output cap is never read.
  */
+import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { jsonValueSchema, type JsonValue } from './output-ref';
@@ -25,7 +26,12 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-export type RunResultRead = { kind: 'result'; value: JsonValue } | { kind: 'none'; reason: string };
+/** A run's result as a reader reads it: the value its `returns:` node gave, or why it has none. */
+export const runResultReadSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('result'), value: jsonValueSchema }),
+  z.object({ kind: z.literal('none'), reason: z.string() }),
+]);
+export type RunResultRead = z.infer<typeof runResultReadSchema>;
 
 /**
  * The result `run` completed with. A run that did not complete has none, even when its

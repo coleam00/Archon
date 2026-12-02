@@ -22,6 +22,7 @@ export {
   WORKFLOW_MERGED_USAGE,
   WORKFLOW_NOTICE_USAGE,
   WORKFLOW_PRIORITY_USAGE,
+  WORKFLOW_RESULT_USAGE,
   WORKFLOW_RULE_USAGE,
   WORKFLOW_TITLE_USAGE,
 } from './workflow-command-usage';
@@ -39,6 +40,7 @@ type NoticeModule = typeof import('./workflow-notice');
 type RuleModule = typeof import('./workflow-rule');
 type EndModule = typeof import('./workflow-end');
 type ItemsModule = typeof import('./workflow-items');
+type ResultModule = typeof import('./workflow-result');
 type MergedModule = typeof import('./workflow-merged');
 type LandingModule = typeof import('./workflow-landing');
 type TitleModule = typeof import('./workflow-title');
@@ -136,6 +138,11 @@ export async function workflowItemsCommand(
   ...args: Parameters<ItemsModule['workflowItemsCommand']>
 ): ReturnType<ItemsModule['workflowItemsCommand']> {
   return (await import('./workflow-items')).workflowItemsCommand(...args);
+}
+export async function workflowResultCommand(
+  ...args: Parameters<ResultModule['workflowResultCommand']>
+): ReturnType<ResultModule['workflowResultCommand']> {
+  return (await import('./workflow-result')).workflowResultCommand(...args);
 }
 export async function workflowMergedCommand(
   ...args: Parameters<MergedModule['workflowMergedCommand']>
