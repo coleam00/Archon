@@ -128,6 +128,7 @@ export interface DryRunContext
   /** Always a subset of `missingStubs` — see {@link dryRunResultSchema}'s field doc. */
   toleratedMissingStubs: Set<string>;
   halted?: 'paused' | 'cancelled';
+  operationalFailure?: true;
   interactionAdmission?: InteractionAdmission;
   /** Workflow-level provider/model fallbacks, for the per-node resolution report. */
   scope: WorkflowModelScope;
@@ -289,14 +290,17 @@ export function recordFailed(
   ctx: DryRunContext,
   reason: string,
   resolvedText?: string,
-  iteration?: number
+  iteration?: number,
+  kind?: 'operational'
 ): void {
   outputs.set(node.id, { state: 'failed', output: '', error: reason });
+  if (kind === 'operational') ctx.operationalFailure = true;
   ctx.trace.push({
     nodeId: node.id,
     nodeType: nodeType(node),
     state: 'failed',
     reason,
+    ...(kind !== undefined ? { kind } : {}),
     ...(resolvedText !== undefined ? { resolvedText } : {}),
     ...(iteration ? { iteration } : {}),
     // A node that failed for want of a stub is exactly the one an author is inspecting,

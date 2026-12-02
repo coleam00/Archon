@@ -655,6 +655,11 @@ function fixtureOutcomeFailure(
     return `expected ${declaration.expect}, dry-run reported ${result.outcome}`;
   }
   if (declaration.expect === 'failed') {
+    const operational = result.trace.find(
+      entry => entry.state === 'failed' && entry.kind === 'operational'
+    );
+    if (operational !== undefined)
+      return `operational failure at ${operational.nodeId} cannot satisfy expect: failed`;
     const failures = result.trace.filter(entry => entry.state === 'failed');
     const declared = declaration['fail-node'];
     const expected = (typeof declared === 'string' ? [declared] : [...(declared ?? [])]).sort();

@@ -32,6 +32,7 @@ import { getNodeScratchDir } from '@archon/paths/archon-paths';
 import { randomUUID } from 'node:crypto';
 import { releaseNodeScratch } from '../run-scratch';
 import { writeNodeArtifact } from '../artifacts-index';
+import { DryRunProbeOperationalError } from './until-bash';
 
 /** Whether the node runs at all; a node the trigger rule or its `when:` turns away is recorded here. */
 function isReached(
@@ -169,7 +170,15 @@ async function simulateNode(
         });
     }
   } catch (error) {
-    recordFailed(node, outputs, ctx, (error as Error).message, undefined, iteration);
+    recordFailed(
+      node,
+      outputs,
+      ctx,
+      (error as Error).message,
+      undefined,
+      iteration,
+      error instanceof DryRunProbeOperationalError ? 'operational' : undefined
+    );
   }
 }
 
@@ -184,7 +193,7 @@ export async function simulateNodes(
       ? [layer.filter(node => !canSuspend(node)), layer.filter(canSuspend)]
       : [layer];
     for (const phase of phases) {
-      if (ctx.halted || ctx.survivingProbeTree) return;
+      if (ctx.halted || ctx.survivingProbeTree || ctx.operationalFailure) return;
       await simulatePhase(phase, outputs, ctx, iteration);
     }
   }
@@ -212,7 +221,7 @@ async function simulatePhase(
     );
   } else {
     for (const node of phase) {
-      if (ctx.halted || ctx.survivingProbeTree) return;
+      if (ctx.halted || ctx.survivingProbeTree || ctx.operationalFailure) return;
       await simulateLayerNode(node, outputs, ctx, iteration);
     }
   }

@@ -395,15 +395,50 @@ ${ending}`,
                 until_bash: `trap 'printf terminated >> term-handler; exit ${exit}' TERM; printf probe >> invoked; while :; do :; done`,
               },
             },
+            {
+              id: 'later',
+              bash: 'touch later-ran',
+              depends_on: ['review'],
+              trigger_rule: 'all_done',
+            },
           ],
         }),
         stubs: { review: 'continue' },
       });
       expect(result.outcome).toBe('failed');
+      expect(result.trace.find(entry => entry.nodeId === 'review')).toMatchObject({
+        state: 'failed',
+        kind: 'operational',
+      });
       expect(readFileSync(join(cwd, 'invoked'), 'utf8')).toBe('probe');
       expect(readFileSync(join(cwd, 'term-handler'), 'utf8')).toBe('terminated');
+      expect(existsSync(join(cwd, 'later-ran'))).toBe(false);
     }
   );
+
+  test('a probe without an explicit timeout uses the five-minute default', async () => {
+    const execute = spyOn(subprocess, 'execOwnedProcessGroup');
+    try {
+      const result = await dryRunWorkflow({
+        cwd: temporaryDirectory(),
+        execCode: true,
+        workflow: makeTestWorkflow({
+          name: 'default-deadline',
+          nodes: [
+            {
+              id: 'review',
+              loop: { prompt: 'review', max_iterations: 1, until_bash: 'exit 0' },
+            },
+          ],
+        }),
+        stubs: { review: 'continue' },
+      });
+      expect(result.outcome).toBe('completed');
+      expect(execute.mock.calls[0]?.[2].timeout).toBe(300_000);
+    } finally {
+      execute.mockRestore();
+    }
+  });
 
   test.each(['loop', 'loop_group'] as const)(
     'executed %s probes resolve docs in their workspace',

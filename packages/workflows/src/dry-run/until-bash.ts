@@ -28,6 +28,13 @@ import {
   authoredOutputReferences,
 } from './output-provenance';
 
+export class DryRunProbeOperationalError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'DryRunProbeOperationalError';
+  }
+}
+
 export async function evaluateLoopCompletion(
   node: LoopNode | LoopGroupNode,
   hydrated: NodeOutput,
@@ -91,8 +98,9 @@ export async function evaluateLoopCompletion(
     const invocation = bashInvocation(code);
     return await executeProbe(command, invocation, ctx, env, timeout, label, credentialValues);
   } catch (error) {
-    throw new Error(
-      `${label} failed: ${redactCredentialValues(error instanceof Error ? error.message : String(error), credentialValues)}`
+    throw new DryRunProbeOperationalError(
+      `${label} failed: ${redactCredentialValues(error instanceof Error ? error.message : String(error), credentialValues)}`,
+      { cause: error }
     );
   }
 }

@@ -659,6 +659,48 @@ describe('runFixtures', () => {
     expect(report.results[0].failureReason).toBe('required nodes did not complete: node-c');
   });
 
+  it('rejects an operational probe timeout as an expected node failure', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml:
+        'name: test-wf\ndescription: test\nnodes:\n' +
+        '  - id: review\n    timeout: 50\n    loop:\n' +
+        '      prompt: review\n      max_iterations: 1\n' +
+        '      until_bash: "trap \'exit 0\' TERM; while :; do :; done"\n',
+      body: [
+        'fixture:',
+        '  expect: failed',
+        '  fail-node: review',
+        'exec-code: true',
+        'review: continue',
+      ].join('\n'),
+    });
+    await execFileAsync('git', ['init', '-q'], { cwd });
+    await execFileAsync(
+      'git',
+      [
+        '-c',
+        'user.name=fixture',
+        '-c',
+        'user.email=fixture@test',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'init',
+      ],
+      { cwd }
+    );
+    const report = await runFixtures({
+      workflows: [workflowsOnDisk(cwd, ['test-wf'])[0]],
+      cwd,
+    });
+
+    expect(report.results[0]).toMatchObject({ pass: false, outcome: 'failed' });
+    expect(report.results[0].failureReason).toBe(
+      'operational failure at review cannot satisfy expect: failed'
+    );
+  });
+
   it('matches a loop-body failure with a fail-node list naming the exact failed set', async () => {
     const { cwd } = writeTempProject({
       workflowYaml:
