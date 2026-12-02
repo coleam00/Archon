@@ -541,7 +541,10 @@ jobs:
       - name: Prove file store lifecycle and primitives, including a compiled binary
         run: bun run --cwd packages/workflows test src/file-store
       - name: Prove database-free CLI lifecycle
-        run: bun run --cwd packages/cli test src/commands/workflow-file-store.integration.spec.ts
+        run: |
+          bun run --cwd packages/cli test src/commands/workflow-file-store.integration.spec.ts
+          bun run --cwd packages/cli test src/commands/workflow-file-store-admission.integration.spec.ts
+          bun run --cwd packages/cli test src/commands/workflow-file-store-process.integration.spec.ts
 
   static:
     if: ${{ !github.event.pull_request.draft }}
