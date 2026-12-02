@@ -492,6 +492,39 @@ describe('GET /api/codebases/{id}/forge', () => {
 });
 
 /**
+ * A reader whose `resolve` is faked to `acme/archon` on github.com, while every other op goes
+ * through the real `dispatchForge` with `serverEnv` as the server's own environment.
+ */
+const readWith = (
+  discovery: PluginDiscovery,
+  serverEnv: NodeJS.ProcessEnv,
+  credentialEnv: ProjectForgeDeps['credentialEnv']
+) =>
+  createProjectForgeReader({
+    discover: async () => discovery,
+    dispatch: (request, options) =>
+      request.op === 'resolve'
+        ? Promise.resolve({
+            response: {
+              operationId: request.operationId,
+              ok: true,
+              result: {
+                op: 'resolve',
+                value: {
+                  kind: 'resolved',
+                  forge: 'github',
+                  repo: { host: 'github.com', path: 'acme/archon' },
+                  plugin: { name: 'github', version: '1' },
+                },
+              },
+            },
+          })
+        : dispatchForge(request, { ...options, env: serverEnv }),
+    credentialEnv,
+    now: () => new Date(NOW),
+  });
+
+/**
  * The credential through the real per-user resolver and dispatch's real credential
  * selection: only `resolve` is faked, and a refused credential never starts the plugin.
  */
@@ -522,33 +555,13 @@ describe('the credential of a project forge read', () => {
       pluginTokenEnv: new Map([['github', 'ACME_TOKEN']]),
     };
   })();
-  const readWith = (credentialEnv: ProjectForgeDeps['credentialEnv']) =>
-    createProjectForgeReader({
-      discover: async () => discovery,
-      dispatch: (request, options) =>
-        request.op === 'resolve'
-          ? Promise.resolve({
-              response: {
-                operationId: request.operationId,
-                ok: true,
-                result: {
-                  op: 'resolve',
-                  value: {
-                    kind: 'resolved',
-                    forge: 'github',
-                    repo: { host: 'github.com', path: 'acme/archon' },
-                    plugin: { name: 'github', version: '1' },
-                  },
-                },
-              },
-            })
-          : dispatchForge(request, { ...options, env: serverEnv }),
-      credentialEnv,
-      now: () => new Date(NOW),
-    });
 
   test('a user with no token of their own is refused, never handed the configured shared token', async () => {
-    const read = readWith(projectCredentialEnv(workflowDeps(true), serverEnv));
+    const read = readWith(
+      discovery,
+      serverEnv,
+      projectCredentialEnv(workflowDeps(true), serverEnv)
+    );
     const forge = await read(codebases.archon, 'ada');
     expect(forge).toMatchObject({
       kind: 'forge',
@@ -651,29 +664,7 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
       }),
       serverEnv
     );
-    return createProjectForgeReader({
-      discover: async () => discovery,
-      dispatch: (request, options) =>
-        request.op === 'resolve'
-          ? Promise.resolve({
-              response: {
-                operationId: request.operationId,
-                ok: true,
-                result: {
-                  op: 'resolve',
-                  value: {
-                    kind: 'resolved',
-                    forge: 'github',
-                    repo: { host: 'github.com', path: 'acme/archon' },
-                    plugin: { name: 'github', version: '1' },
-                  },
-                },
-              },
-            })
-          : dispatchForge(request, { ...options, env: serverEnv }),
-      credentialEnv,
-      now: () => new Date(NOW),
-    });
+    return readWith(discovery, serverEnv, credentialEnv);
   }
 
   /** The App's loopback port, which the run resolver reads from the server's own environment. */
