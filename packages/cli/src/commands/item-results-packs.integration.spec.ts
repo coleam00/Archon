@@ -60,6 +60,9 @@ function installPack(fixture: Fixture, workflowFiles: Record<string, string>): v
   );
 }
 
+// Seven runs in a row: about 5 s on macOS, past the 20 s default on Windows, where each run's
+// git and file work costs several times more. A test that times out leaves its run going in
+// this process, which then fails the next test, so the budget is set here.
 test("an installed pack's bare result_of reads that pack's own workflow (#6357)", async () => {
   // The project has its own `stage-a`, which the pack's bare `stage-a` must not read.
   const fixture = await makeFixture(track, 'installed', { 'stage-a': STAGE_A });
@@ -90,7 +93,7 @@ test("an installed pack's bare result_of reads that pack's own workflow (#6357)"
   expect(await value(4)).toEqual({ read: { done: true } });
   expect(await value(5)).toEqual({ round: 1 });
   expect(await value(6)).toEqual({ round: 2 });
-});
+}, 60_000);
 
 test('a reader with no item is refused before it starts, unless the value is supplied', async () => {
   const fixture = await makeFixture(track, 'no-item');
