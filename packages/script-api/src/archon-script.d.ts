@@ -2362,11 +2362,11 @@ declare module 'archon:script' {
         readonly key: string;
         readonly workflow: string;
       } | null;
-      readonly observes: boolean;
       readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
       readonly outcome: string | null;
       readonly startedAt: string;
       readonly completedAt: string | null;
+      readonly observes: boolean;
       readonly cause: {
         readonly kind: 'run_ended';
         readonly runId: string;
@@ -3171,11 +3171,11 @@ declare module 'archon:script' {
           readonly key: string;
           readonly workflow: string;
         } | null;
-        readonly observes: boolean;
         readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         readonly outcome: string | null;
         readonly startedAt: string;
         readonly completedAt: string | null;
+        readonly observes: boolean;
         readonly cause: {
           readonly kind: 'run_ended';
           readonly runId: string;

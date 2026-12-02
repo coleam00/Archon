@@ -8973,7 +8973,6 @@ export interface components {
           key: string;
           workflow: string;
         } | null;
-        observes: boolean;
         /** @enum {string} */
         status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
         outcome: string | null;
@@ -8981,6 +8980,7 @@ export interface components {
         startedAt: string;
         /** Format: date-time */
         completedAt: string | null;
+        observes: boolean;
         cause:
           | {
               /** @enum {string} */
@@ -9988,7 +9988,6 @@ export interface components {
             key: string;
             workflow: string;
           } | null;
-          observes: boolean;
           /** @enum {string} */
           status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
           outcome: string | null;
@@ -9996,6 +9995,7 @@ export interface components {
           startedAt: string;
           /** Format: date-time */
           completedAt: string | null;
+          observes: boolean;
           cause:
             | {
                 /** @enum {string} */
