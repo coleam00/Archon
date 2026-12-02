@@ -15,6 +15,7 @@ import {
   hostSpawnFailure,
   execOwnedProcessGroup,
   isSubprocessTimeout,
+  NODE_OUTPUT_MAX_BYTES,
   redactSubprocessError,
   type RawSubprocessRejection,
 } from '../subprocess';
@@ -215,6 +216,7 @@ async function executeProbe(
       cwd: ctx.execWorkspace,
       env,
       timeout,
+      maxBuffer: NODE_OUTPUT_MAX_BYTES,
       // Windows has no POSIX lifeline; retain its existing whole-tree timeout mode.
       node:
         process.platform === 'win32' ? { recorder: undefined, endTreeOnTimeout: true } : undefined,

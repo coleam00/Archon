@@ -2879,6 +2879,35 @@ declare module 'archon:script' {
         readonly hostId: string;
         readonly behind: number;
       };
+    } | {
+      readonly kind: 'no_waker';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly continuations: ReadonlyArray<{
+        readonly runId: string;
+        readonly workflow: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+      }>;
+      readonly lastPass: string | null;
+      readonly wakeWith: ReadonlyArray<string>;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -3687,6 +3716,35 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly behind: number;
         };
+      } | {
+        readonly kind: 'no_waker';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly continuations: ReadonlyArray<{
+          readonly runId: string;
+          readonly workflow: string;
+          readonly project: {
+            readonly key: string;
+            readonly codebaseId: string | null;
+            readonly name: string;
+          } | null;
+        }>;
+        readonly lastPass: string | null;
+        readonly wakeWith: ReadonlyArray<string>;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';
@@ -4080,6 +4138,16 @@ declare module 'archon:script' {
     };
   };
 
+  /** Where the run's repository comes from, as the engine delivers it in `ARCHON_RUN_REPOSITORY`. */
+  export type RunRepositorySource = {
+    readonly repo: {
+      readonly host: string;
+      readonly path: string;
+    };
+  } | {
+    readonly remote: string;
+  } | null;
+
   /**
    * A `with:` binding or workflow input by its declared name, as text; empty when nothing
    * bound it. Pass the name as a string literal: the load-time check that every input a
@@ -4208,6 +4276,21 @@ declare module 'archon:script' {
    * A container run cannot call it, as it cannot call `state`.
    */
   export function item(): ItemRead | null;
+  /**
+   * The repository this run acts on, the one its `forge(...)` calls are for. The pack's `forge.repository` inputs win when the run sets both;
+   * otherwise it is the project's registered repository URL, resolved through the forge
+   * plugin that claims it. Null when the run has neither, or no plugin claims the URL. The
+   * checkout's git remotes are never read. Each call asks again; a remote resolves through
+   * the host every time.
+   *
+   * Throws {@link ForgeError} when the forge fails to resolve the URL and
+   * {@link HostCommandError} when the engine supplied no value: a container run cannot call
+   * it, as it cannot call `item()`. The result passes unchanged as a later forge request's
+   * `repo`.
+   */
+  export function repository(): Extract<ForgeOperations['resolve']['result'], {
+      kind: 'resolved';
+  }>['repo'] | null;
   /** One end of a link: the run's own item is the other. Exactly one of `to` and `from`. */
   export type ItemLinkRequest = {
       readonly kind: ItemLink['kind'];

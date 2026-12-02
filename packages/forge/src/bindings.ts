@@ -71,6 +71,14 @@ const predicateSchema = z.union([
       in: z.array(z.string().min(1)).min(1).optional(),
     })
     .refine(value => (value.equals === undefined) !== (value.in === undefined)),
+  // Who added or removed the label, compared without regard to case.
+  z
+    .object({
+      field: z.literal('label.actor.login'),
+      equals: z.string().min(1).optional(),
+      in: z.array(z.string().min(1)).min(1).optional(),
+    })
+    .refine(value => (value.equals === undefined) !== (value.in === undefined)),
   z
     .object({
       field: z.literal('pr.base.branch'),
@@ -429,10 +437,45 @@ export function matchForgeEvent(selector: ForgeEventSelector, event: ForgeEvent)
     return false;
   return (selector.predicates ?? []).every(predicate => {
     const value = readForgeEventField(event, predicate.field);
+    const same =
+      predicate.field === 'label.actor.login'
+        ? (candidate: string) => typeof value === 'string' && sameForgeLogin(candidate, value)
+        : (candidate: string) => candidate === value;
     return predicate.equals !== undefined
-      ? value === predicate.equals
-      : predicate.in?.some(candidate => candidate === value) === true;
+      ? same(predicate.equals)
+      : predicate.in?.some(candidate => same(candidate)) === true;
   });
+}
+
+/**
+ * Whether two logins name one forge account. A forge treats `Wirasm` and `wirasm` as one, so
+ * a binding must not miss a labeller over spelling. A missing actor matches no login.
+ */
+export function sameForgeLogin(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/** The values each of a selector's predicates on `field` names, one list per predicate. */
+export function predicateValues(selector: ForgeEventSelector, field: ForgeEventField): string[][] {
+  return (selector.predicates ?? []).flatMap(predicate =>
+    predicate.field !== field ? [] : [predicate.in ?? [predicate.equals ?? '']]
+  );
+}
+
+/**
+ * The logins a selector admits as who changed the label: those every `label.actor.login`
+ * predicate admits, as `matchForgeEvent` compares them, once each in the first predicate's
+ * spelling. Undefined when it has no such predicate, so it admits anyone; empty when its
+ * predicates admit no login in common.
+ */
+export function admittedLabellers(selector: ForgeEventSelector): string[] | undefined {
+  const [first, ...rest] = predicateValues(selector, 'label.actor.login');
+  if (first === undefined) return undefined;
+  return first.filter(
+    (login, index) =>
+      first.findIndex(other => sameForgeLogin(other, login)) === index &&
+      rest.every(list => list.some(other => sameForgeLogin(other, login)))
+  );
 }
 
 export type MapForgeInputsResult<T> =

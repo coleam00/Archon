@@ -19,6 +19,7 @@ import {
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
 import { getArchonHome } from '@archon/paths';
+import { WAKE_SCHEDULE_INSTALL_COMMAND } from '@archon/workflows/queue-items-without-run';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { cliProgramArguments } from '../utils/cli-program-arguments';
 import { parseIntervalSeconds, validateFlags } from '../utils/command-flags';
@@ -31,7 +32,8 @@ import {
   type NativeScheduleTarget,
 } from '../triggers/native-schedule';
 
-export const WAKE_SCHEDULE_INSTALL_COMMAND = 'archon workflow wake schedule install';
+// Owned by the engine, whose `no_waker` attention item names it too.
+export { WAKE_SCHEDULE_INSTALL_COMMAND };
 
 /** Task Scheduler repeats a task in whole minutes only, from one minute. */
 export function defaultWakeIntervalSeconds(platform: NodeJS.Platform = process.platform): number {

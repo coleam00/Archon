@@ -23,6 +23,12 @@ import {
 
 const trackTempRoot = trackTempRoots();
 const posixOnly = process.platform === 'win32' ? test.skip : test;
+/** A small output limit, so proving the limit never takes a 64 MiB write. */
+const TEST_OUTPUT_LIMIT = 64 * 1024;
+
+test('a node may write 64 MiB to each stream by default', () => {
+  expect(NODE_OUTPUT_MAX_BYTES).toBe(64 * 1024 * 1024);
+});
 
 posixOnly('an owned probe group reports a surviving tree even after root success', async () => {
   const child = Object.defineProperties(new childProcess.ChildProcess(), {
@@ -37,7 +43,11 @@ posixOnly('an owned probe group reports a surviving tree even after root success
     throw Object.assign(new Error('cannot confirm process group stopped'), { code: 'EIO' });
   });
   try {
-    const pending = execOwnedProcessGroup('mock-probe', [], { cwd: import.meta.dir, env: {} }).then(
+    const pending = execOwnedProcessGroup('mock-probe', [], {
+      cwd: import.meta.dir,
+      env: {},
+      maxBuffer: NODE_OUTPUT_MAX_BYTES,
+    }).then(
       () => undefined,
       (error: unknown) => error as RawSubprocessRejection
     );
@@ -421,39 +431,47 @@ posixOnly.each(['stdout', 'stderr'] as const)(
     const failure = (await runSubprocess(
       { kind: 'host' },
       '/bin/bash',
-      [
-        '-c',
-        `head -c ${NODE_OUTPUT_MAX_BYTES + 1024 * 1024} /dev/zero | tr '\\0' x${redirect}; /bin/sleep 30`,
-      ],
-      { cwd: import.meta.dir, env: {}, ownProcessGroup: true, retention: { standalone: true } }
+      ['-c', `head -c ${TEST_OUTPUT_LIMIT * 4} /dev/zero | tr '\\0' x${redirect}; /bin/sleep 30`],
+      {
+        cwd: import.meta.dir,
+        env: {},
+        ownProcessGroup: true,
+        outputLimitBytes: TEST_OUTPUT_LIMIT,
+        retention: { standalone: true },
+      }
     ).catch((error: unknown) => error)) as RawSubprocessRejection;
 
     expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
-    expect(failure[stream]).toHaveLength(NODE_OUTPUT_MAX_BYTES);
+    expect(failure[stream]).toHaveLength(TEST_OUTPUT_LIMIT);
     const receivedBytes = failure.outputLimit?.receivedBytes ?? 0;
     expect(failure.outputLimit).toEqual({
-      limitBytes: NODE_OUTPUT_MAX_BYTES,
+      limitBytes: TEST_OUTPUT_LIMIT,
       stream,
       receivedBytes,
     });
-    expect(receivedBytes).toBeGreaterThan(NODE_OUTPUT_MAX_BYTES);
+    expect(receivedBytes).toBeGreaterThan(TEST_OUTPUT_LIMIT);
     expect(failure.message).toContain(stream);
-    expect(failure.message).toContain(String(NODE_OUTPUT_MAX_BYTES));
+    expect(failure.message).toContain(String(TEST_OUTPUT_LIMIT));
     expect(failure.message).toContain(String(receivedBytes));
     expect(failure.message).not.toContain('xxxx');
     expect(Date.now() - started).toBeLessThan(10_000);
   }
 );
 
-posixOnly('an owned group keeps output far past 1 MiB whole', async () => {
-  const bytes = 5 * 1000 * 1000;
+posixOnly('an owned group keeps output of exactly the limit whole', async () => {
   const result = await runSubprocess(
     { kind: 'host' },
     '/bin/bash',
-    ['-c', `head -c ${bytes} /dev/zero | tr '\\0' x`],
-    { cwd: import.meta.dir, env: {}, ownProcessGroup: true, retention: { standalone: true } }
+    ['-c', `head -c ${TEST_OUTPUT_LIMIT} /dev/zero | tr '\\0' x`],
+    {
+      cwd: import.meta.dir,
+      env: {},
+      ownProcessGroup: true,
+      outputLimitBytes: TEST_OUTPUT_LIMIT,
+      retention: { standalone: true },
+    }
   );
-  expect(result.stdout).toBe('x'.repeat(bytes));
+  expect(result.stdout).toBe('x'.repeat(TEST_OUTPUT_LIMIT));
 });
 
 posixOnly('evidence keeps no GitHub App token a command obtained after it started', async () => {

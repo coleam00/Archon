@@ -9,6 +9,7 @@ import {
 } from '@archon/plugin-manifest';
 import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
 import type { WorkflowResourceOwner } from '../packaged-workflow';
+import { installedPackKey, splitInstalledPackKey } from '../pack-key';
 import type { WorkflowSource } from '../schemas/workflow';
 import { loadablePackFolder } from './source-pack';
 import { INSTALLED_SCOPE_DIR, type InstalledPacksRoot, type WorkflowSourceRoots } from './roots';
@@ -46,15 +47,7 @@ export interface InstalledPack {
   readonly record?: InstalledPluginRecord;
 }
 
-export function installedPackKey(owner: string, name: string): string {
-  return `${owner}.${name}`;
-}
-
-/** The owner and name an {@link installedPackKey} joins, or null for a key that is not one. */
-export function splitInstalledPackKey(key: string): { owner: string; name: string } | null {
-  const separator = key.indexOf('.');
-  return separator < 1 ? null : { owner: key.slice(0, separator), name: key.slice(separator + 1) };
-}
+export { installedPackKey, splitInstalledPackKey };
 
 /** The public name of a workflow in an installed pack: `owner/plugin:<name>`. */
 export function installedWorkflowName(

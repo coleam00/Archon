@@ -1690,6 +1690,110 @@ describe('GitHub source plugin observing label bindings', () => {
     expect(accepted?.bindings).toEqual(recorded.calls[0]?.bindings ?? []);
   });
 
+  // Issue 8 only, whose add the reader records, so a pass reads nothing else.
+  const limitedTo = (...logins: string[]) =>
+    intake({
+      selector: {
+        kind: 'label.changed',
+        actions: ['added'],
+        repository: repo,
+        subject: { kind: 'issue', number: 8 },
+        predicates: [
+          { field: 'label.name', equals: 'factory' },
+          { field: 'label.actor.login', in: logins },
+        ],
+      },
+    });
+
+  test('a label read names the labellers its binding admits, and none when it admits all', async () => {
+    const plugin = await labelSource([
+      limitedTo('Maintainer', 'other'),
+      intake({ bindingId: 'open' }),
+      intake({
+        bindingId: 'nobody',
+        selector: {
+          kind: 'label.changed',
+          actions: ['added'],
+          repository: repo,
+          predicates: [
+            { field: 'label.name', equals: 'factory' },
+            { field: 'label.actor.login', in: ['a', 'B'] },
+            { field: 'label.actor.login', equals: 'c' },
+          ],
+        },
+      }),
+      intake({
+        bindingId: 'both',
+        selector: {
+          kind: 'label.changed',
+          actions: ['added'],
+          repository: repo,
+          predicates: [
+            { field: 'label.name', equals: 'factory' },
+            { field: 'label.actor.login', in: ['a', 'B', 'b'] },
+            { field: 'label.actor.login', in: ['b', 'c'] },
+          ],
+        },
+      }),
+    ]);
+    expect(plugin.observedLabels?.reads).toEqual([
+      { bindingId: 'factory-intake', repo, label: 'factory', labellers: ['Maintainer', 'other'] },
+      { bindingId: 'open', repo, label: 'factory' },
+      { bindingId: 'nobody', repo, label: 'factory', labellers: [] },
+      { bindingId: 'both', repo, label: 'factory', labellers: ['B'] },
+    ]);
+  });
+
+  test('a label added by someone the binding does not admit starts nothing and leaves no receipt', async () => {
+    const read = {
+      bindingId: 'factory-intake',
+      repo,
+      label: 'factory',
+      seenSince: '2026-11-01T00:00:00Z',
+    };
+    const stranger = await (await labelSource([limitedTo('someone-else')])).observe?.({
+      waits: [],
+      labels: [read],
+      forge: labelReader().forge,
+    });
+    // Not a refusal and not a failure: the add is simply not this binding's.
+    expect(stranger?.labelAcceptances).toEqual([]);
+    expect(stranger?.labelFailures).toEqual([]);
+    // The labeller is `maintainer`; the binding names `MAINTAINER`.
+    const listed = await (await labelSource([limitedTo('MAINTAINER')])).observe?.({
+      waits: [],
+      labels: [read],
+      forge: labelReader().forge,
+    });
+    expect(listed?.labelAcceptances.map(entry => entry.acceptance.outcome)).toEqual(['matched']);
+
+    // By webhook, the same: an add by another sender selects no binding.
+    const recorded = recorder();
+    const github = await adapter(config([limitedTo('MAINTAINER')]), recorded.intake);
+    const labelled = (login: string) =>
+      JSON.stringify({
+        action: 'labeled',
+        repository: { full_name: 'owner/repo' },
+        sender: { id: 4242, login, type: 'User' },
+        issue: { number: 8, state: 'open' },
+        label: { id: 1, name: 'factory' },
+      });
+    for (const [delivery, login] of [
+      ['by-stranger', 'stranger'],
+      ['by-maintainer', 'maintainer'],
+    ] as const) {
+      const payload = labelled(login);
+      await github.receiveWebhook(payload, sign(payload), delivery, 'issues');
+    }
+    expect(recorded.calls.map(call => [call.outcome, call.bindings.length])).toEqual([
+      ['unmatched', 0],
+      ['matched', 1],
+    ]);
+    expect(recorded.calls[0]?.evaluatedBindings).toMatchObject([
+      { bindingId: 'factory-intake', status: 'unmatched' },
+    ]);
+  });
+
   test('a selector that names no kind observes issues and pull requests', async () => {
     const plugin = await labelSource([intake()]);
     const { forge, reads } = labelReader();

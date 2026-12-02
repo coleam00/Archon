@@ -14,6 +14,8 @@ import type { WorkflowConfig } from './deps';
 import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
 import { resolveRunStartInputs, type RunStartInputs } from './pack-settings';
 import { unsuppliedResultInputs } from './run-result';
+import { runRepositorySource } from './run-forge-access';
+import { runWithRunRepository } from './workflow-variables';
 import {
   isExecNode,
   isAgentNode,
@@ -241,7 +243,12 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
   });
   const outputs = new Map<string, NodeOutput>();
   try {
-    await simulateNodes(options.workflow.plan, outputs, ctx);
+    // A simulation belongs to no registered project, so only the inputs can name its
+    // repository; with neither, its scripts are told there is none.
+    const repository = JSON.stringify(runRepositorySource(options.workflow, ctx.inputs, null));
+    await runWithRunRepository(repository, () =>
+      simulateNodes(options.workflow.plan, outputs, ctx)
+    );
   } finally {
     await releaseSimulationScratch(ctx, tempRoot);
   }

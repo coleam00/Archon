@@ -323,6 +323,122 @@ nodes:
   });
 });
 
+describe('a pack run from its own folder', () => {
+  /** `cwd` as the pack's checkout; with `owner` it is published as `<owner>/kit`. */
+  async function writeFolderPack(owner: string | null = 'acme'): Promise<void> {
+    await writeFile(
+      join(cwd, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'kit',
+        ...(owner !== null ? { owner } : {}),
+        description: 'fixture pack',
+        entrypoints: { gated: 'gated/gated.yaml' },
+      })
+    );
+    await mkdir(join(cwd, '.pack'), { recursive: true });
+    await writeFile(join(cwd, '.pack', 'pack.yaml'), 'inputs:\n  tone:\n    default: plain\n');
+    await mkdir(join(cwd, 'gated'), { recursive: true });
+    await writeFile(
+      join(cwd, 'gated', 'gated.yaml'),
+      `
+name: gated
+description: reads a setting after a gate
+nodes:
+  - id: gate
+    approval:
+      message: hold
+  - id: after-gate
+    prompt: "tone is $INPUTS.tone"
+    depends_on: [gate]
+`
+    );
+  }
+
+  const notices = (store: InMemoryStore, runId: string | undefined) =>
+    store.events.filter(e => e.workflow_run_id === runId && e.event_type === 'workflow_notice');
+
+  async function start(
+    store: InMemoryStore,
+    deps: WorkflowDeps,
+    platform = makePlatform()
+  ): Promise<WorkflowRun> {
+    const before = new Set(store.runs.keys());
+    await executeWorkflow(
+      deps,
+      platform,
+      'conv-plat',
+      cwd,
+      await discover('gated'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main' }
+    );
+    const run = [...store.runs.values()].find(r => !before.has(r.id));
+    if (!run) throw new Error('no run started');
+    return run;
+  }
+
+  it("reads the installed pack's settings file when its manifest declares an owner", async () => {
+    await writeFolderPack();
+    await writeProjectSettings('acme.kit', 'settings:\n  tone: from-project\n');
+    const store = new InMemoryStore();
+    const run = await start(store, recordingDeps(store).deps);
+    expect(run.metadata?.inputs).toEqual({ tone: 'from-project' });
+    // The discovery key is unchanged: only the settings file follows the published identity.
+    expect(dispatchOf(run)).toMatchObject({ pack: 'kit', pack_workflow: 'gated' });
+    expect(notices(store, run.id)).toEqual([]);
+  });
+
+  it.each([
+    ['declares an owner', 'acme', 'kit', 'acme.kit'],
+    ['declares none', null, 'acme.kit', 'kit'],
+  ])(
+    'names both files when its manifest %s and the settings sit under another key: in the startup message and a notice, once, not on resume',
+    async (_case, owner, written, expected) => {
+      await writeFolderPack(owner);
+      await writeProjectSettings(written, 'settings:\n  tone: from-project\n');
+      const store = new InMemoryStore();
+      const { deps } = recordingDeps(store);
+      const platform = makePlatform();
+      const run = await start(store, deps, platform);
+      expect(run.metadata?.inputs).toEqual({ tone: 'plain' });
+      const read = join('.archon', 'packs', `${expected}.yaml`);
+      const found = join('.archon', 'packs', `${written}.yaml`);
+      const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(call =>
+        String(call[1])
+      );
+      expect(
+        sent.filter(text => text.includes(`${read} does not exist`) && text.includes(found))
+      ).toHaveLength(1);
+      expect(notices(store, run.id).map(e => e.data)).toEqual([
+        {
+          text: expect.stringContaining(`${read} does not exist`),
+          node: null,
+          labels: { kind: 'pack_settings_misnamed', read, found },
+        },
+      ]);
+      expect(String(notices(store, run.id)[0]?.data?.text)).toContain(`${found} is not read`);
+
+      store.approveGate(run.id);
+      const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run.id))!);
+      await executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        await discover('gated'),
+        run.user_message,
+        { conversationId: 'conv-db' },
+        { ...hydrated! }
+      );
+      expect((await store.getWorkflowRun(run.id))?.status).toBe('completed');
+      expect(notices(store, run.id)).toHaveLength(1);
+    }
+  );
+});
+
 describe('composition: a run reads its own pack, a child run its own', () => {
   beforeEach(async () => {
     await writePackDeclaration('alpha', 'inputs:\n  tone:\n    default: alpha-default\n');
