@@ -27,7 +27,7 @@ import { setLogLevel } from '@archon/paths';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { createFileWorkflowHost } from '@archon/core/workflows/file-host';
-import { stateCommand } from './state';
+import { type StateCommandOptions, stateCommand } from './state';
 import { triggerCommand } from './trigger';
 import { workflowContinuationCommand } from './workflow-continuations';
 import { workflowAttentionCommand } from './workflow-attention';
@@ -452,70 +452,63 @@ nodes:
 test('state commands use files, retain scope and CAS, and cleanup preserves latest tombstones', async () => {
   const f = fixture();
   expect(Bun.spawnSync(['git', 'init', '-q', f.project]).exitCode).toBe(0);
-  const flags = (args: string[]) => ({
-    cwd: f.project,
-    ...(args.includes('--if-revision')
-      ? { ifRevision: args[args.indexOf('--if-revision') + 1] }
-      : {}),
-    ...(args.includes('--project') ? { project: args[args.indexOf('--project') + 1] } : {}),
-    ...(args.includes('--install') ? { install: true } : {}),
-    ...(args.includes('--raw') ? { raw: true } : {}),
-  });
-  /** `archon state <args>` with `input` on stdin, as runState maps its flags. */
-  function state(args: string[], input = '', env?: NodeJS.ProcessEnv) {
-    const [subcommand, ...rest] = args;
-    const positional = rest.filter(
-      (arg, index) =>
-        !arg.startsWith('--') && !['--if-revision', '--project'].includes(rest[index - 1] ?? '')
-    );
+  /** `archon state <subcommand> <name>` with `input` on stdin, given the options it parses to. */
+  function state(
+    subcommand: string,
+    name: string[],
+    options: Omit<StateCommandOptions, 'cwd'>,
+    input = '',
+    env?: NodeJS.ProcessEnv
+  ) {
     return inProcess(host =>
-      stateCommand(host, subcommand, positional, flags(rest), {
-        storeKind: 'files',
-        readInput: async () => input,
-        ...(env ? { env } : {}),
-      })
+      stateCommand(
+        host,
+        subcommand,
+        name,
+        { cwd: f.project, ...options },
+        { storeKind: 'files', readInput: async () => input, ...(env ? { env } : {}) }
+      )
     );
   }
-  const put = await state(
-    ['put', 'notes', '--project', 'owner/repo', '--if-revision', '0'],
-    '{"seen":[]}'
-  );
+  const project = { project: 'owner/repo' };
+  const put = await state('put', ['notes'], { ...project, ifRevision: '0' }, '{"seen":[]}');
   expect(put, put.output + put.error).toMatchObject({ code: 0 });
   expect(JSON.parse(put.output)).toMatchObject({
     revision: 1,
     writer: { kind: 'surface', via: 'cli' },
   });
   const patch = await state(
-    ['patch', 'notes', '--project', 'owner/repo'],
+    'patch',
+    ['notes'],
+    project,
     '{"ops":[{"op":"append","path":"/seen","value":1}]}'
   );
   expect(patch, patch.output + patch.error).toMatchObject({ code: 0 });
-  const get = await state(['get', 'notes', '--project', 'owner/repo']);
+  const get = await state('get', ['notes'], project);
   expect(JSON.parse(get.output)).toMatchObject({ revision: 2, value: { seen: [1] } });
-  const conflict = await state(
-    ['put', 'notes', '--project', 'owner/repo', '--if-revision', '1'],
-    '{}'
-  );
+  const conflict = await state('put', ['notes'], { ...project, ifRevision: '1' }, '{}');
   expect(conflict.code).toBe(3);
   const mismatch = await state(
-    ['patch', 'notes'],
+    'patch',
+    ['notes'],
+    {},
     '{"ops":[{"op":"set","path":"/wrong","value":true}]}',
     { ...process.env, WORKFLOW_ID: 'unknown-run', ARCHON_NODE_EXECUTION: '{}' }
   );
   expect(mismatch.code).toBe(5);
   expect(JSON.parse(mismatch.output).error).toContain('files does not know WORKFLOW_ID');
-  const log = await state(['log', 'notes', '--project', 'owner/repo']);
+  const log = await state('log', ['notes'], project);
   expect(JSON.parse(log.output).revisions.map((row: { revision: number }) => row.revision)).toEqual(
     [2, 1]
   );
   expect(
-    (await state(['put', 'notes', '--install', '--raw', '--if-revision', '0'], 'hello')).code
+    (await state('put', ['notes'], { install: true, raw: true, ifRevision: '0' }, 'hello')).code
   ).toBe(0);
-  const raw = await state(['get', 'notes', '--install', '--raw']);
+  const raw = await state('get', ['notes'], { install: true, raw: true });
   expect(raw.output).toBe('hello');
-  const deleted = await state(['delete', 'notes', '--project', 'owner/repo']);
+  const deleted = await state('delete', ['notes'], project);
   expect(deleted.code).toBe(0);
-  const list = await state(['list', '--project', 'owner/repo']);
+  const list = await state('list', [], project);
   expect(JSON.parse(list.output)).toMatchObject({
     documents: [{ name: 'notes', revision: 3, deleted: true }],
   });

@@ -11,12 +11,13 @@ import {
   readFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { CliTestScope } from '../test-support/cli-test-scope';
 import {
   isolatedCheckout,
   listRuns,
+  until,
   waitingForSlot,
   withoutClaudeLogin,
 } from '../test-support/file-store-scratch';
@@ -406,12 +407,8 @@ description: timer resource
 worktree:
   enabled: false
 nodes:
-  - id: proof
-    bash: echo timer >> timer-count
   - id: hold
-    depends_on: [proof]
-    wait:
-      duration_ms: 600000
+    bash: echo "$PPID" > owner; touch started; for _ in $(seq 600); do [ -f release ] && break; sleep 0.1; done; [ -f release ]
 `
   );
   // A trigger starts only in a registered project; a folder run registers this one.
@@ -449,12 +446,22 @@ nodes:
     bindings: [{ disposition: { status: string; runId?: string } }];
   };
   expect(receipt.bindings[0].disposition.status).toBe('admitted');
-  // The fire returned at admission; the detached owner runs the start until it pauses.
-  expect((await listRuns(f, true)).find(run => run.workflow_name === 'timer')).toMatchObject({
-    id: receipt.bindings[0].disposition.runId,
-    status: 'paused',
-  });
-  expect(readFileSync(join(f.project, 'timer-count'), 'utf8')).toBe('timer\n');
+  const runId = receipt.bindings[0].disposition.runId;
+  // The fire has exited while the start's node still holds at the gate, which only this test
+  // opens: run inline, the fire could not have returned. Its owner is another live process.
+  try {
+    await until(() => existsSync(join(f.project, 'started')));
+    expect(existsSync(join(f.project, 'release'))).toBe(false);
+    const owner = Number(readFileSync(join(f.project, 'owner'), 'utf8').trim());
+    expect(owner).not.toBe(process.pid);
+    expect(() => process.kill(owner, 0)).not.toThrow();
+    expect((await listRuns(f, false)).find(run => run.id === runId)?.status).toBe('running');
+  } finally {
+    writeFileSync(join(f.project, 'release'), '');
+  }
+  await until(async () =>
+    (await listRuns(f, false)).some(run => run.id === runId && run.status === 'completed')
+  );
   expect(existsSync(f.trap)).toBe(false);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
@@ -509,4 +516,32 @@ nodes:
   expect(existsSync(join(f.home, 'store/host/codebases.json'))).toBe(true);
   expect(existsSync(f.trap)).toBe(false);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
+}, 30000);
+test('a refused detached JSON resume prints its refusal and exits 1', async () => {
+  const f = fixture();
+  // A folder run registers the project the resume resolves in.
+  const started = await cli(f, ['workflow', 'run', 'portable', '--folder', '--no-worktree']);
+  expect(started, started.output + started.error).toMatchObject({ code: 0 });
+  const id = randomUUID();
+  const result = await cli(f, ['workflow', 'resume', id, '--detach', '--json']);
+  expect(result.code, result.error).toBe(1);
+  expect(JSON.parse(result.output)).toEqual({
+    ok: false,
+    runId: id,
+    action: 'resume',
+    error: `Workflow run not found: ${id}`,
+  });
+}, 30000);
+test('state put --raw reads stdin as text and state get --raw prints the value alone', async () => {
+  const f = fixture();
+  const put = await cli(
+    f,
+    ['state', 'put', 'notes', '--install', '--raw', '--if-revision', '0'],
+    f.env,
+    'hello'
+  );
+  expect(put, put.output + put.error).toMatchObject({ code: 0 });
+  const got = await cli(f, ['state', 'get', 'notes', '--install', '--raw']);
+  expect(got, got.error).toMatchObject({ code: 0, output: 'hello' });
+  expect(existsSync(f.trap)).toBe(false);
 }, 30000);

@@ -169,7 +169,7 @@ describe('trigger durable execution', () => {
     const fixture = await heldTriggerRun('argv');
     writeFileSync(
       fixture.workflowPath,
-      'name: argv-proof\ndescription: argv proof.\nmutates_checkout: false\ninputs:\n  key:\n    required: true\nnodes:\n  - id: done\n    bash: echo done\n'
+      'name: argv-proof\ndescription: argv proof.\nmutates_checkout: false\ninputs:\n  key:\n    required: true\n  source:\n    required: true\nnodes:\n  - id: done\n    bash: echo done\n'
     );
     const cli = (args: string[], expectSuccess?: boolean) =>
       runProcess(
@@ -191,6 +191,8 @@ describe('trigger durable execution', () => {
       '--priority',
       '--input',
       'key=from-argv',
+      '--input',
+      'source=cli',
       '--delivery-id',
       'argv-1',
     ]);
@@ -202,7 +204,7 @@ describe('trigger durable execution', () => {
       return row?.status === 'completed' ? row : undefined;
     }, 'the detached run to complete');
     activeRuns.delete(run.id);
-    expect(JSON.parse(run.metadata).inputs).toEqual({ key: 'from-argv' });
+    expect(JSON.parse(run.metadata).inputs).toEqual({ key: 'from-argv', source: 'cli' });
     expect(
       readRows<{ key: string }>(
         fixture.databasePath,
