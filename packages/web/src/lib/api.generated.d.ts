@@ -8496,6 +8496,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           continuations: {
             runId: string;
             workflow: string;
@@ -9101,6 +9106,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             continuations: {
               runId: string;
               workflow: string;
@@ -9855,6 +9865,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             continuations: {
               runId: string;
               workflow: string;
@@ -10961,6 +10976,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               continuations: {
                 runId: string;
                 workflow: string;
@@ -11988,6 +12008,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 continuations: {
                   runId: string;
                   workflow: string;
