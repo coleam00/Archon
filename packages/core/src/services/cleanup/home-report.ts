@@ -38,7 +38,7 @@ import {
   type RunFileKind,
 } from './run-files';
 import { runRetentionPass, type RetentionReport } from './run-retention';
-import type { StoreInspection } from './store-inspection';
+import type { StoreInspection, StoreStorage } from './store-inspection';
 
 /** The kinds of file a project holds: the three kinds of run file, worktrees, and the rest. */
 export type HomeCategory = RunFileKind | 'worktrees' | 'other';
@@ -157,29 +157,11 @@ export async function readHomeReport(
   const retention =
     days === false ? undefined : await runRetentionPass(store, { days, apply: false });
   const failed: RetentionReport['failed'] = [...(retention?.failed ?? [])];
-  /** Bytes under `path`, or undefined with the failure recorded. */
-  const measure = async (
-    path: string,
-    walk?: Parameters<typeof pathBytes>[1]
-  ): Promise<number | undefined> => {
-    try {
-      return await pathBytes(path, walk);
-    } catch (error) {
-      failed.push({ path, error: `not measured: ${describeError(error)}` });
-      return undefined;
-    }
-  };
+  const measure = measurer(failed);
 
   const storage = await inspection.measure();
   const workspace = await workspaceProjects();
-  const eventsByRoot = new Map<string, number>();
-  for (const owner of storage.eventsByOwner) {
-    const root = await runStorageRoot(owner, store);
-    if (typeof root === 'string' && isPathInside(getArchonWorkspacesPath(), root))
-      eventsByRoot.set(root, (eventsByRoot.get(root) ?? 0) + owner.events);
-    if (root !== null && typeof root === 'object')
-      failed.push({ path: `codebase ${owner.codebase_id ?? ''}`, error: root.error });
-  }
+  const eventsByRoot = await eventsByProject(storage, store, failed);
 
   // Every project the home has, the pass reached, or event rows name, each decided once by
   // where it is on disk: a root that links elsewhere is listed and never measured.
@@ -188,70 +170,23 @@ export async function readHomeReport(
   const outside = [...workspace.linked];
   const projects: HomeProject[] = [];
   for (const root of [...candidates].sort()) {
-    let where;
-    try {
-      where = await containment(root);
-    } catch (error) {
-      failed.push({ path: root, error: `not checked: ${describeError(error)}` });
-      continue;
-    }
-    if (typeof where === 'object') {
-      if (!outside.some(entry => entry.path === root))
-        outside.push({ path: root, linksTo: where.linksTo });
-      continue;
-    }
-    const project = await measureProject(root, measure, failed);
-    if (project === undefined) continue;
-    const { categories } = project;
-    let orphans: OrphanRunFiles | undefined;
-    try {
-      orphans = await findOrphanRunFiles(store, now, [root]);
-    } catch (error) {
-      failed.push({
-        path: root,
-        error: `files of no recorded run not scanned: ${describeError(error)}`,
-      });
-      for (const kind of ['artifacts', 'logs', 'source'] as const)
-        categories[kind].complete = false;
-    }
-    const eligible = retention?.projects.find(entry => entry.root === root);
-    for (const kind of ['artifacts', 'logs', 'source'] as const)
-      categories[kind].eligible = eligible?.byKind[kind] ?? 0;
-    // The pass's sweep frees a store entry no link names today; the orphan scan lists it
-    // too. It is counted once, as eligible, where the pass frees it.
-    const swept = new Set(eligible?.sourceEntries ?? []);
-    for (const orphan of orphans?.orphans ?? [])
-      if (!swept.has(orphan.path)) categories[orphan.file].orphan += orphan.bytes;
-    for (const recent of orphans?.deferred.paths ?? [])
-      categories[recent.file].recent += recent.bytes;
-    for (const linked of orphans?.linked ?? [])
-      if (!project.outside.some(entry => entry.path === linked.path)) project.outside.push(linked);
-    // Files written between two reads can make the parts exceed the whole.
-    for (const bytes of Object.values(categories))
-      bytes.held = Math.max(0, bytes.total - bytes.eligible - bytes.orphan - bytes.recent);
-    projects.push({
-      root,
-      key: projectKeyForStorageRoot(root),
-      total: project.total,
-      categories,
-      eligibleRuns: eligible?.runs ?? 0,
-      events: eventsByRoot.get(root) ?? 0,
-      outside: project.outside,
+    const found = await reportProject(root, {
+      store,
+      now,
+      retention,
+      eventsByRoot,
+      measure,
+      failed,
     });
+    if (found === undefined) continue;
+    if ('linksTo' in found) {
+      if (!outside.some(entry => entry.path === found.path)) outside.push(found);
+      continue;
+    }
+    projects.push(found);
   }
 
-  const totals = emptyCategories();
-  for (const project of projects)
-    for (const category of HOME_CATEGORIES) {
-      const sum = totals[category];
-      const part = project.categories[category];
-      sum.total += part.total;
-      sum.eligible += part.eligible;
-      sum.orphan += part.orphan;
-      sum.recent += part.recent;
-      sum.held += part.held;
-      sum.complete &&= part.complete;
-    }
+  const totals = sumCategories(projects);
 
   // The home's own walk skips what was measured on its own, so nothing is counted twice.
   const home = getArchonHome();
@@ -287,6 +222,132 @@ export async function readHomeReport(
     failed,
     complete: failed.length === 0,
   };
+}
+
+/** `pathBytes` that records a failure in `failed` and returns undefined, rather than throw. */
+function measurer(
+  failed: RetentionReport['failed']
+): (path: string, walk?: Parameters<typeof pathBytes>[1]) => Promise<number | undefined> {
+  return async (path, walk) => {
+    try {
+      return await pathBytes(path, walk);
+    } catch (error) {
+      failed.push({ path, error: `not measured: ${describeError(error)}` });
+      return undefined;
+    }
+  };
+}
+
+/** What `readHomeReport` hands each project. */
+interface ProjectContext {
+  store: StoreInspection['store'];
+  now: number;
+  retention: RetentionReport | undefined;
+  eventsByRoot: ReadonlyMap<string, number>;
+  measure: (path: string, walk: { links: string[] }) => Promise<number | undefined>;
+  failed: RetentionReport['failed'];
+}
+
+/**
+ * One project's report, or the link its root is (decided by `containment`, never measured),
+ * or nothing when its root could not be checked or read.
+ */
+async function reportProject(
+  root: string,
+  { store, now, retention, eventsByRoot, measure, failed }: ProjectContext
+): Promise<HomeProject | LinkedPath | undefined> {
+  let where;
+  try {
+    where = await containment(root);
+  } catch (error) {
+    failed.push({ path: root, error: `not checked: ${describeError(error)}` });
+    return undefined;
+  }
+  if (typeof where === 'object') return { path: root, linksTo: where.linksTo };
+  const project = await measureProject(root, measure, failed);
+  if (project === undefined) return undefined;
+  const { categories } = project;
+  let orphans: OrphanRunFiles | undefined;
+  try {
+    orphans = await findOrphanRunFiles(store, now, [root]);
+  } catch (error) {
+    failed.push({
+      path: root,
+      error: `files of no recorded run not scanned: ${describeError(error)}`,
+    });
+    for (const kind of ['artifacts', 'logs', 'source'] as const) categories[kind].complete = false;
+  }
+  const eligible = retention?.projects.find(entry => entry.root === root);
+  fillParts(categories, eligible, orphans);
+  for (const linked of orphans?.linked ?? [])
+    if (!project.outside.some(entry => entry.path === linked.path)) project.outside.push(linked);
+  return {
+    root,
+    key: projectKeyForStorageRoot(root),
+    total: project.total,
+    categories,
+    eligibleRuns: eligible?.runs ?? 0,
+    events: eventsByRoot.get(root) ?? 0,
+    outside: project.outside,
+  };
+}
+
+/**
+ * Event rows per project storage root, by the rule that places a run's files
+ * (`runStorageRoot`). Rows of runs no root inside the workspaces root can be found for are
+ * left out, to be counted as unattributed.
+ */
+async function eventsByProject(
+  storage: StoreStorage,
+  store: StoreInspection['store'],
+  failed: RetentionReport['failed']
+): Promise<Map<string, number>> {
+  const eventsByRoot = new Map<string, number>();
+  for (const owner of storage.eventsByOwner) {
+    const root = await runStorageRoot(owner, store);
+    if (typeof root === 'string' && isPathInside(getArchonWorkspacesPath(), root))
+      eventsByRoot.set(root, (eventsByRoot.get(root) ?? 0) + owner.events);
+    if (root !== null && typeof root === 'object')
+      failed.push({ path: `codebase ${owner.codebase_id ?? ''}`, error: root.error });
+  }
+  return eventsByRoot;
+}
+
+/** A project's eligible, orphan, recent and held parts, from the pass and the orphan scan. */
+function fillParts(
+  categories: Record<HomeCategory, CategoryBytes>,
+  eligible: RetentionReport['projects'][number] | undefined,
+  orphans: OrphanRunFiles | undefined
+): void {
+  for (const kind of ['artifacts', 'logs', 'source'] as const)
+    categories[kind].eligible = eligible?.byKind[kind] ?? 0;
+  // The pass's sweep frees a store entry no link names today; the orphan scan lists it too.
+  // It is counted once, as eligible, where the pass frees it.
+  const swept = new Set(eligible?.sourceEntries ?? []);
+  for (const orphan of orphans?.orphans ?? [])
+    if (!swept.has(orphan.path)) categories[orphan.file].orphan += orphan.bytes;
+  for (const recent of orphans?.deferred.paths ?? [])
+    categories[recent.file].recent += recent.bytes;
+  // Files written between two reads can make the parts exceed the whole.
+  for (const bytes of Object.values(categories))
+    bytes.held = Math.max(0, bytes.total - bytes.eligible - bytes.orphan - bytes.recent);
+}
+
+/** Each category summed over the projects. */
+function sumCategories(projects: readonly HomeProject[]): Record<HomeCategory, CategoryBytes> {
+  const totals = emptyCategories();
+  for (const project of projects)
+    for (const category of HOME_CATEGORIES) {
+      const sum = totals[category];
+      const part = project.categories[category];
+      sum.total += part.total;
+      sum.eligible += part.eligible;
+      sum.orphan += part.orphan;
+      sum.recent += part.recent;
+      sum.held += part.held;
+      sum.complete &&= part.complete;
+    }
+  return totals;
 }
 
 /**
