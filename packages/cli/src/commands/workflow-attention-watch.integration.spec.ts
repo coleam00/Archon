@@ -4,7 +4,8 @@
  *
  * Three cases run the watch as its own process, because the process is what they prove:
  * a watch sees runs another process starts and answers from the persisted store alone
- * and exits 0 on SIGTERM; it exits 0 when its reader closes stdout; and a cursor it did
+ * and exits 0 on SIGTERM (the same case runs the quiet watch and an `--after` replay
+ * through the CLI command in this process); it exits 0 when its reader closes stdout; and a cursor it did
  * not issue exits 4. The rest watch through the engine in this process, where the runs
  * also execute.
  */
@@ -16,7 +17,6 @@ import {
   type AttentionQueueScope,
 } from '@archon/workflows/attention-queue';
 import { attentionWatchReader } from '@archon/workflows/attention-needs';
-import { workflowEventCursor } from '@archon/workflows/store';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
@@ -26,7 +26,7 @@ import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureWorkflowCommand } from '../test-support/command';
 import { workflowAnswerCommand, workflowGetCommand, workflowRunCommand } from './workflow';
-import { workflowAttentionCommand } from './workflow-attention';
+import { workflowAttentionCommand, type WorkflowAttentionOptions } from './workflow-attention';
 import { attentionStreamText } from './workflow-attention-text';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
@@ -158,11 +158,8 @@ async function nextLine(
 const ALL: AttentionQueueScope = { kind: 'all' };
 
 /** The protocol stream `--watch --protocol --all` writes, read through the engine here. */
-async function watchInProcess(
-  host: WorkflowHost,
-  after?: string
-): Promise<Watch & { close(): Promise<void> }> {
-  const read = attentionWatchReader('protocol', { resumed: after !== undefined });
+async function watchInProcess(host: WorkflowHost): Promise<Watch & { close(): Promise<void> }> {
+  const read = attentionWatchReader('protocol', { resumed: false });
   const lines: Line[] = [];
   const watch = await host.engine.watchAttention(
     line => {
@@ -170,17 +167,56 @@ async function watchInProcess(
       // The CLI writes the same object with JSON.stringify.
       if (classified) lines.push(JSON.parse(JSON.stringify(classified)) as Line);
     },
-    {
-      scope: ALL,
-      pollIntervalMs: 20,
-      ...(after === undefined ? {} : { after: workflowEventCursor(after) }),
-    }
+    { scope: ALL, pollIntervalMs: 20 }
   );
   return {
     lines,
     next: (what, match, timeoutMs = 15_000) =>
       nextLine(lines, what, match, () => undefined, timeoutMs),
     close: () => watch.close(),
+  };
+}
+
+/**
+ * `workflow attention --watch --json --all`, run by the CLI command in this process so its
+ * option handling and the lines it writes are the subject. It runs until SIGTERM, which
+ * the caller sends only while no run executes here: an owned run listens for it too.
+ */
+function cliWatchInProcess(
+  host: WorkflowHost,
+  fixture: Fixture,
+  stdout: StdoutCapture,
+  opts: Omit<WorkflowAttentionOptions, 'labels'>
+): Watch & { stop(): Promise<number> } {
+  stdout.take();
+  const lines: Line[] = [];
+  let pending = '';
+  let exitCode: number | undefined;
+  const done = workflowAttentionCommand(host, fixture.projectRoot, undefined, {
+    watch: true,
+    json: true,
+    all: true,
+    labels: [],
+    ...opts,
+  }).then(code => {
+    exitCode = code;
+    return code;
+  });
+  const collect = (): string | undefined => {
+    pending += stdout.take();
+    for (let newline = pending.indexOf('\n'); newline !== -1; newline = pending.indexOf('\n')) {
+      lines.push(JSON.parse(pending.slice(0, newline)) as Line);
+      pending = pending.slice(newline + 1);
+    }
+    return exitCode === undefined ? undefined : `exit ${String(exitCode)}`;
+  };
+  return {
+    lines,
+    next: (what, match, timeoutMs = 15_000) => nextLine(lines, what, match, collect, timeoutMs),
+    stop(): Promise<number> {
+      process.emit('SIGTERM');
+      return done;
+    },
   };
 }
 
@@ -345,7 +381,7 @@ test('a run that completes with a failed outcome says why on its watch line and 
   expect(got.stdout).toContain(`Reason: summary: main is red: lint fails on dev`);
 }, 30_000);
 
-test('a run started and answered by another process reaches the watch from the store alone, and --after replays it', async () => {
+test('a run started and answered by another process reaches the watch from the store alone; the quiet watch writes its open ask, and --after replays it', async () => {
   const fixture = makeFixture({ 'watch-ask': ASK });
   const watch = startWatch(fixture);
   await watch.next('ready', line => line.type === 'ready');
@@ -359,6 +395,17 @@ test('a run started and answered by another process reaches the watch from the s
     ).toBe(0);
     expect(opened.item).toEqual((JSON.parse(stdout.take()) as { item: unknown }).item);
     expect(opened.project).toEqual((opened.item as { project: unknown }).project);
+
+    // A quiet watch started while the ask is open writes it from its first read.
+    const quiet = cliWatchInProcess(host, fixture, stdout, {});
+    try {
+      expect(await quiet.next('open ask', ofRun(runId, 'attention'))).toMatchObject({
+        snapshot: true,
+        needs: 'answer',
+      });
+    } finally {
+      expect(await quiet.stop()).toBe(0);
+    }
 
     const occurrence = (opened.item as { run: { occurrence: string } }).run.occurrence;
     expect(await workflowAnswerCommand(host, runId, occurrence, { choose: [] }, 'yes', false)).toBe(
@@ -378,12 +425,15 @@ test('a run started and answered by another process reaches the watch from the s
     await watch.stop();
 
     // Everything after the attention line happened before this watch started.
-    const replay = await watchInProcess(host, String(opened.cursor));
+    const replay = cliWatchInProcess(host, fixture, stdout, {
+      protocol: true,
+      after: String(opened.cursor),
+    });
     try {
       expect(await replay.next('replayed terminal', ofRun(runId, 'terminal'))).toEqual(terminal);
       expect(replay.lines.filter(ofRun(runId, 'attention'))).toEqual([]);
     } finally {
-      await replay.close();
+      expect(await replay.stop()).toBe(0);
     }
   });
 }, 60_000);

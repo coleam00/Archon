@@ -6,7 +6,7 @@
  * The seed pauses a run with its own engine and owner, then rewrites the live workflow
  * file, so a continuation that read the live file instead of the captured source would
  * run `changed` and never write the marker. Every pass runs in this process against real
- * SQLite. Only `wake --watch` keeps a process, because its SIGTERM handling is the proof.
+ * SQLite. Only `wake --watch` keeps a process: its recurring passes and its SIGTERM handling are the proof.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -419,13 +419,11 @@ describe('cold CLI continuation host', () => {
     expect(metadata(f).wait.signaledAt).toBeString();
   }, 30_000);
 
-  test('watch wakes a due run and SIGTERM exits cleanly', async () => {
-    // Due before the watch starts, so its first pass claims the run instead of the test
-    // waiting out the pass interval. A deadline that falls due while the watch idles is
-    // proven in process by workflow-continuations.test.ts ('watch keeps observing at its
-    // interval while a resumed run is still running').
+  test('watch scans again after an empty pass, wakes a deadline that fell due while it idled, and SIGTERM exits cleanly', async () => {
+    // The deadline is ahead at the first pass, so that pass admits nothing; it is made due
+    // only after that report. Admitting it therefore needs a later pass after the idle
+    // sleep, and the SIGTERM afterwards lands while the watch idles again.
     const f = await seed('    wait:\n      duration_ms: 3600000');
-    makeDue(f);
     const child = Bun.spawn([process.execPath, cli, 'workflow', 'wake', '--watch', '--json'], {
       cwd: f.root,
       env: {
@@ -457,8 +455,12 @@ describe('cold CLI continuation host', () => {
       // The watch's run-file retention loop reports beside the wake passes; skip it.
       return parsed.action === 'retention' ? readPass() : parsed;
     };
+    expect(await readPass()).toMatchObject({ accepted: 0 });
+    makeDue(f);
     // Observe the report before SIGTERM, which terminates outright on Windows.
-    expect(await readPass()).toMatchObject({ accepted: 1 });
+    let pass = await readPass();
+    while (pass.accepted === 0) pass = await readPass();
+    expect(pass.accepted).toBe(1);
     expect(row(f).status).toBe('completed');
     child.kill('SIGTERM');
     const exitCode = await child.exited;

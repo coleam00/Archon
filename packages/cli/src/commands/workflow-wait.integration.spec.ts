@@ -24,6 +24,7 @@ import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import { signalWorkflowWait } from '@archon/core/db/workflows';
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
 import { workflowAbandonCommand, workflowCancelCommand } from './workflow-control';
+import { workflowContinuationCommand } from './workflow-continuations';
 import {
   workflowWaitContextSchema,
   type WorkflowWaitContext,
@@ -602,74 +603,98 @@ describe('archon workflow wait against a detached run', () => {
 
   /**
    * #3312: with no `archon serve` anywhere, the process that owns a run enforces its own
-   * durable wait. Here a signal that is only recorded in the store must reach the owner
-   * sleeping in another process, and the waiter attached at the pause must return at the
-   * run's terminal, not at the wait.
+   * durable wait. A signal reaches the owner sleeping in another process two ways: only
+   * recorded in the store, which the owner must notice itself, and through
+   * `workflow signal`, which admits the run while the owner still sleeps. Either way the
+   * run completes once and the owner exits cleanly. The waiter attached to the recorded
+   * run at its pause must return at the run's terminal, not at the wait. The two runs
+   * use separate homes and park concurrently; only the in-process deliveries are serial.
    */
-  test('the sleeping owner resumes a recorded event signal and the wait returns at the terminal', async () => {
-    const fixture = makeFixture(
-      'archon-wait-signaled-',
-      { 'wait-signaled': SIGNALED_EVENT_WAIT },
-      { env: { DATABASE_URL: '' } }
+  test('a sleeping owner resumes a recorded or CLI event signal once, and the wait returns at the terminal', async () => {
+    const [recorded, sent] = await Promise.all(
+      (['recorded', 'cli'] as const).map(async delivery => {
+        const fixture = makeFixture(
+          `archon-wait-signal-${delivery}-`,
+          { 'wait-signaled': SIGNALED_EVENT_WAIT },
+          { env: { DATABASE_URL: '' } }
+        );
+        const { startedPath, exitPath } = captureDetachedOwnerExit(fixture);
+        const { runId } = await launchDetached(fixture, 'wait-signaled');
+        const owner = await waitFor(
+          'the detached owner to start',
+          () =>
+            existsSync(startedPath)
+              ? (JSON.parse(readFileSync(startedPath, 'utf8')) as { pid: number })
+              : undefined,
+          30_000
+        );
+        observedDetachedOwners.add(owner.pid);
+        const wait = await waitFor(
+          'the event-wait run to park',
+          () => readEventWait(fixture.archonHome, runId),
+          30_000
+        );
+        await waitFor(
+          'the paused owner to release its execution endpoint',
+          async () => ((await isRunOwnerAnswering(runId)) ? undefined : true),
+          10_000
+        );
+        expect(existsSync(exitPath)).toBe(false);
+        process.kill(owner.pid, 0);
+        return { fixture, exitPath, runId, owner, wait };
+      })
     );
-    const { startedPath, exitPath } = captureDetachedOwnerExit(fixture);
-    const { runId } = await launchDetached(fixture, 'wait-signaled');
-    const owner = await waitFor(
-      'the detached owner to start',
-      () =>
-        existsSync(startedPath)
-          ? (JSON.parse(readFileSync(startedPath, 'utf8')) as { pid: number })
-          : undefined,
-      30_000
-    );
-    observedDetachedOwners.add(owner.pid);
-    const wait = await waitFor(
-      'the event-wait run to park',
-      () => readEventWait(fixture.archonHome, runId),
-      30_000
-    );
-    await waitFor(
-      'the paused owner to release its execution endpoint',
-      async () => ((await isRunOwnerAnswering(runId)) ? undefined : true),
-      10_000
-    );
-    expect(existsSync(exitPath)).toBe(false);
-    process.kill(owner.pid, 0);
 
     // Attached at the pause, so a wait that returned at the wait node would carry its own
     // kind, not the run's terminal transition.
-    const waiter = startWait(fixture, runId, 30);
+    const waiter = startWait(recorded.fixture, recorded.runId, 30);
     expect(await waiter.attached()).toEqual({ observedStatus: 'paused' });
 
     let signaled: unknown;
-    const recorded = await captureCommand({ ARCHON_HOME: fixture.archonHome }, async () => {
-      signaled = await signalWorkflowWait(runId, wait);
+    const written = await captureCommand({ ARCHON_HOME: recorded.fixture.archonHome }, async () => {
+      signaled = await signalWorkflowWait(recorded.runId, recorded.wait);
     });
-    expect(recorded.status, recorded.output).toBe(0);
+    expect(written.status, written.output).toBe(0);
     expect(signaled).toEqual({ signaled: true });
+
+    await control(sent.fixture, async host => {
+      expect(
+        await workflowContinuationCommand(host, 'signal', [sent.runId], {
+          event: sent.wait.event,
+          occurrence: sent.wait.pauseId,
+        })
+      ).toBe(0);
+    });
 
     const settled = await waiter.settled();
     expectWaitExit(settled, 0);
     expect(settled.payload).toMatchObject({
       result: 'attention',
-      attention: { kind: 'terminal', runId, status: 'completed' },
+      attention: { kind: 'terminal', runId: recorded.runId, status: 'completed' },
     });
-    expect(Date.now()).toBeLessThan(Date.parse(wait.resumeAt));
-    expect(readNodeCompletedOutput(fixture.archonHome, runId, 'checks')).toMatchObject({
-      status: 'satisfied',
-      event: 'checks.complete',
-    });
-    const exit = await waitFor(
-      'the detached owner to exit',
-      () =>
-        existsSync(exitPath)
-          ? (JSON.parse(readFileSync(exitPath, 'utf8')) as { code: number })
-          : undefined,
-      15_000
+    await waitFor(
+      'the CLI-signaled run to complete',
+      () => (readRunStatus(sent.fixture.archonHome, sent.runId) === 'completed' ? true : undefined),
+      20_000
     );
-    observedDetachedOwners.delete(owner.pid);
-    expect(exit).toEqual({ code: 0 });
-    activeRunIds.delete(runId);
-    expect(countNodeCompletions(fixture.archonHome, runId, 'finish')).toBe(1);
+    for (const { fixture, exitPath, runId, owner, wait } of [recorded, sent]) {
+      expect(Date.now()).toBeLessThan(Date.parse(wait.resumeAt));
+      expect(readNodeCompletedOutput(fixture.archonHome, runId, 'checks')).toMatchObject({
+        status: 'satisfied',
+        event: 'checks.complete',
+      });
+      const exit = await waitFor(
+        'the detached owner to exit',
+        () =>
+          existsSync(exitPath)
+            ? (JSON.parse(readFileSync(exitPath, 'utf8')) as { code: number })
+            : undefined,
+        15_000
+      );
+      observedDetachedOwners.delete(owner.pid);
+      expect(exit).toEqual({ code: 0 });
+      activeRunIds.delete(runId);
+      expect(countNodeCompletions(fixture.archonHome, runId, 'finish')).toBe(1);
+    }
   }, 90_000);
 });

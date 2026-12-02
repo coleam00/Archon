@@ -311,8 +311,9 @@ function expectProbe(fixture: Fixture, vintage: string): void {
 // The target always carries a conflicting pack, so the explicit source must win over the
 // adopted lane. The detached case keeps the CLI boundary: the public parser canonicalises
 // the relative source for a child that changes cwd, and a cold resume in a third process
-// executes the frozen capture. The default-source case needs no child: the detach
-// launcher forwards no source when none is given (workflow-detach.test.ts).
+// executes the frozen capture. With no explicit source the invoking checkout and the
+// adopted lane disagree, and the detached child must recapture from the lane itself: the
+// detach launcher forwards no source (workflow-detach.test.ts).
 describe('public CLI adopted workflow source', () => {
   for (const detached of [false, true]) {
     test(`explicit source wins over a conflicting target, detached=${String(detached)}`, async () => {
@@ -390,22 +391,24 @@ describe('public CLI adopted workflow source', () => {
     }, 120_000);
   }
 
-  test('default source follows the adopted lane', async () => {
-    const fixture = await makeFixture();
-    writePack(fixture.repo, 'invoking checkout');
-    writePack(fixture.target, 'adopted lane');
-    const run = await adopt(fixture, false, false);
-    expect(run.status).toBe('failed');
-    expectProbe(fixture, 'adopted lane');
-    const state = readWorkflowSourceState(JSON.parse(run.metadata));
-    if (state.kind !== 'recorded') throw new Error('Adopting run did not record its source');
-    expect(await canonicalizeProjectPath(state.record.origin)).toBe(
-      await canonicalizeProjectPath(fixture.target)
-    );
-    await loadWorkflowSource(state.record.root, state.record.digest, state.record.source_config);
-    // The adopted run's source is published to the shared store under the key it recorded.
-    expect(basename(realpathSync(state.record.root))).toBe(state.record.store_key ?? '');
-  }, 120_000);
+  for (const detached of [false, true]) {
+    test(`default source follows the adopted lane, detached=${String(detached)}`, async () => {
+      const fixture = await makeFixture();
+      writePack(fixture.repo, 'invoking checkout');
+      writePack(fixture.target, 'adopted lane');
+      const run = await adopt(fixture, detached, false);
+      expect(run.status).toBe('failed');
+      expectProbe(fixture, 'adopted lane');
+      const state = readWorkflowSourceState(JSON.parse(run.metadata));
+      if (state.kind !== 'recorded') throw new Error('Adopting run did not record its source');
+      expect(await canonicalizeProjectPath(state.record.origin)).toBe(
+        await canonicalizeProjectPath(fixture.target)
+      );
+      await loadWorkflowSource(state.record.root, state.record.digest, state.record.source_config);
+      // The adopted run's source is published to the shared store under the key it recorded.
+      expect(basename(realpathSync(state.record.root))).toBe(state.record.store_key ?? '');
+    }, 120_000);
+  }
 });
 
 test('CLI adoption refuses a worktree from another clone before lane capture or execution', async () => {

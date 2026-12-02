@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
+import { isRunOwnerAnswering } from '@archon/core/services/run-live-owner';
 import { captureWorkflowCommand } from '../test-support/command';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
 import { workflowResumeCommand } from './workflow-control';
@@ -188,7 +188,7 @@ describe('a durable wait deadline is enforced by the owning command', () => {
     const runId = await runForeground(fixture, 'wait-attention');
     expect(latestRun(fixture).status).toBe('paused');
     await inHost(fixture, async () => {
-      await expect(requestDetachedRunStop(runId)).rejects.toThrow();
+      expect(await isRunOwnerAnswering(runId)).toBe(false);
     });
   }, 30_000);
 });
