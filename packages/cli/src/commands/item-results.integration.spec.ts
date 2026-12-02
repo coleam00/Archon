@@ -4,14 +4,13 @@
  * `result_of` input, and a script reads another run's result by id.
  * Real SQLite, every command in this process through its CLI route.
  */
-import { expect, spyOn, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { route } from '../test-support/cli-route';
 import { detail, itemRuns, makeFixture, run } from '../test-support/item-results-fixture';
-import * as workflowScope from '../workflow-scope';
 
 const track = trackTempRoots();
 
@@ -182,10 +181,10 @@ test("a script reads another run's result and outcome by id, only in its own pro
   );
   expect(elsewhere.exitCode).toBe(0);
   const otherRun = fixture.rows().at(-1);
-  const refused = await fixture.attempt(
-    route.result,
+  // The refusals are read by a spawned CLI: their exit status and JSON on stdout, and the
+  // selected project the CLI takes from its own argv, are the process boundary.
+  const refused = await fixture.spawnCli(
     ['workflow', 'result', String(otherRun?.id), '--project-of', String(given?.id), '--json'],
-    {},
     other
   );
   expect(refused.exitCode).toBe(1);
@@ -204,21 +203,12 @@ test("a script reads another run's result and outcome by id, only in its own pro
     )
     .get(String(given?.id))?.codebase_id;
   database.close();
-  // The CLI reads the selected project from its own argv when it starts.
-  const scope = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(String(ownProject));
-  const selected = await fixture
-    .attempt(route.result, [
-      'workflow',
-      'result',
-      String(otherRun?.id),
-      '--project-of',
-      String(otherRun?.id),
-      '--chat-project-id',
-      String(ownProject),
-      '--json',
-    ])
-    .finally(() => scope.mockRestore());
+  const selected = await fixture.spawnCli([
+    ...['workflow', 'result', String(otherRun?.id), '--project-of', String(otherRun?.id)],
+    ...['--chat-project-id', String(ownProject), '--json'],
+  ]);
   expect(selected.exitCode).toBe(1);
+  expect(JSON.parse(selected.stdout)).toMatchObject({ ok: false, error: expect.any(String) });
   expect(selected.stdout).not.toContain('"kind"');
 
   // A terminal record that does not read fails the read instead of reading as no result.

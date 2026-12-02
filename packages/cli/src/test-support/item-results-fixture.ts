@@ -129,8 +129,8 @@ export interface Fixture {
     extraEnv?: Record<string, string>,
     cwd?: string
   ) => Promise<CommandOutput>;
-  /** Spawn the real CLI, for a test whose subject is the process boundary. */
-  spawnCli: (args: string[]) => Promise<CommandOutput>;
+  /** Spawn the real CLI from `cwd` (the project by default), for a test whose subject is the process boundary. */
+  spawnCli: (args: string[], cwd?: string) => Promise<CommandOutput>;
 }
 
 export const WORKFLOWS: Record<string, string> = {
@@ -180,9 +180,9 @@ export async function makeFixture(
       throw new Error(`archon ${args.join(' ')} failed (${String(exitCode)}): ${stderr || stdout}`);
     return stdout;
   };
-  const spawnCli = async (args: string[]): Promise<CommandOutput> => {
+  const spawnCli = async (args: string[], cwd = projectRoot): Promise<CommandOutput> => {
     const child = Bun.spawn([process.execPath, CLI_PATH, ...args], {
-      cwd: projectRoot,
+      cwd,
       env: { ...process.env, ...env },
       stdin: 'ignore',
       stdout: 'pipe',
