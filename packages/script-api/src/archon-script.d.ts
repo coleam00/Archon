@@ -2900,6 +2900,11 @@ declare module 'archon:script' {
       readonly continuations: ReadonlyArray<{
         readonly runId: string;
         readonly workflow: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
       }>;
       readonly lastPass: string | null;
       readonly wakeWith: ReadonlyArray<string>;
@@ -3732,6 +3737,11 @@ declare module 'archon:script' {
         readonly continuations: ReadonlyArray<{
           readonly runId: string;
           readonly workflow: string;
+          readonly project: {
+            readonly key: string;
+            readonly codebaseId: string | null;
+            readonly name: string;
+          } | null;
         }>;
         readonly lastPass: string | null;
         readonly wakeWith: ReadonlyArray<string>;

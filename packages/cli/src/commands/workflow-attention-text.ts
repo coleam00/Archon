@@ -333,7 +333,8 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
  * holds, its ref as an open ask with the item it belongs to and when it opened.
  */
 function headingLine(item: AttentionQueueItem): string {
-  const project = item.project?.name ?? '(no project)';
+  const project =
+    item.kind === 'no_waker' ? 'this install' : (item.project?.name ?? '(no project)');
   const mark = item.priority ? '  priority' : '';
   if (isHeldByRun(item)) {
     const paused =
@@ -540,10 +541,13 @@ function unreadableStartLines(
 function noWakerLines(item: Extract<AttentionQueueItem, { kind: 'no_waker' }>): string[] {
   const count = item.continuations.length;
   return [
-    `${count === 1 ? '1 continuation is' : `${String(count)} continuations are`} due, and no waker on this install resumes ${count === 1 ? 'it' : 'them'}:`,
-    ...item.continuations.map(({ runId, workflow }) => `  ${runId}  ${workflow}`),
+    `${count === 1 ? '1 continuation is' : `${String(count)} continuations are`} due for the next wake pass, and no waker on this install passes:`,
+    ...item.continuations.map(
+      ({ runId, workflow, project }) =>
+        `  ${runId}  ${workflow}  ${project?.name ?? '(no project)'}`
+    ),
     `start a waker: ${item.wakeWith.join(', or ')}`,
-    `resume them once now: ${command('wake')}`,
+    `pass once now: ${command('wake')}`,
   ];
 }
 

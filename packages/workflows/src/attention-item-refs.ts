@@ -73,15 +73,8 @@ export function unreadableStartRef(requestId: string): string {
   return `${UNREADABLE_START_REF_PREFIX}${requestId}`;
 }
 
-const NO_WAKER_REF = 'no-waker';
-
-/**
- * The ref of a project's due continuations that no waker passes; the install's runs with no
- * project share the bare ref. Nothing reads it back.
- */
-export function noWakerItemRef(projectKey: string | null): string {
-  return projectKey === null ? NO_WAKER_REF : `${NO_WAKER_REF}:${projectKey}`;
-}
+/** The ref of the install's one item of due continuations no waker resumes. */
+export const NO_WAKER_REF = 'no-waker';
 
 /** True when `ref` has the form of an item no run holds, open or closed. */
 export function isItemWithoutRunRef(ref: string): boolean {
@@ -93,7 +86,6 @@ export function isItemWithoutRunRef(ref: string): boolean {
     (ref.startsWith(PREPARING_REF_PREFIX) && ref.length > PREPARING_REF_PREFIX.length) ||
     (ref.startsWith(UNREADABLE_START_REF_PREFIX) &&
       ref.length > UNREADABLE_START_REF_PREFIX.length) ||
-    ref === NO_WAKER_REF ||
-    ref.startsWith(`${NO_WAKER_REF}:`)
+    ref === NO_WAKER_REF
   );
 }

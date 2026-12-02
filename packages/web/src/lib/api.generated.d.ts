@@ -8442,6 +8442,11 @@ export interface components {
           continuations: {
             runId: string;
             workflow: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
           }[];
           lastPass: string | null;
           wakeWith: string[];
@@ -8990,6 +8995,11 @@ export interface components {
             continuations: {
               runId: string;
               workflow: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
             }[];
             lastPass: string | null;
             wakeWith: string[];
@@ -9687,6 +9697,11 @@ export interface components {
             continuations: {
               runId: string;
               workflow: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
             }[];
             lastPass: string | null;
             wakeWith: string[];
@@ -10736,6 +10751,11 @@ export interface components {
               continuations: {
                 runId: string;
                 workflow: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
               }[];
               lastPass: string | null;
               wakeWith: string[];
@@ -11706,6 +11726,11 @@ export interface components {
                 continuations: {
                   runId: string;
                   workflow: string;
+                  project: {
+                    key: string;
+                    codebaseId: string | null;
+                    name: string;
+                  } | null;
                 }[];
                 lastPass: string | null;
                 wakeWith: string[];

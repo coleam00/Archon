@@ -10,7 +10,9 @@ const resume = mock<typeof resumeWorkflowContinuation>(async () => ({ kind: 'not
 mock.module('@archon/core/workflows/continuation-host', () => ({
   resumeWorkflowContinuation: resume,
 }));
-mock.module('@archon/core/workflows/continuation-resume', () => ({
+// Only the pass is replaced; the selection attention reads stays real on purpose.
+mock.module('@archon/core/workflows/continuation-resume', async () => ({
+  ...(await import('@archon/core/workflows/continuation-resume')),
   wakeDueWorkflowContinuations: scan,
 }));
 const recordWakePass = mock(async (_ok: boolean, _errors: readonly string[]) => undefined);

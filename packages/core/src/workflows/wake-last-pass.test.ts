@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   readWakeLastPass,
   recordWakePass,
-  WAKER_STALE_AFTER_MS,
   wakerAbsence,
   writeWakeLastPass,
 } from './wake-last-pass';
@@ -34,37 +33,18 @@ describe('reading the wake last-pass record', () => {
 });
 
 describe('a waker that does not follow the job', () => {
-  test('records its wake part beside what the job watcher recorded, and makes the directory', async () => {
+  test('records a pass in its own record, in the established shape with only a wake part', async () => {
     const directory = track(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
-    const path = join(directory, 'schedules', 'last-pass.json');
-    await recordWakePass(true, [], path);
-    const first = await readWakeLastPass(path);
-    expect(first.kind === 'read' && first.pass).toMatchObject({
-      pid: process.pid,
-      ok: true,
-      parts: { wake: { ok: true, errors: [] } },
-    });
-
-    const watched = {
-      at: '2026-11-24T12:00:00.000Z',
-      pid: 7,
-      ok: true,
-      parts: { observe: { at: '2026-11-24T12:00:00.000Z', ok: true, errors: [] } },
-      lastFailure: { at: '2026-11-24T11:00:00.000Z', errors: ['earlier'] },
-      sources: '/sources.json',
-    };
-    await writeWakeLastPass(path, watched);
+    const path = join(directory, 'schedules', 'waker.last-pass.json');
     await recordWakePass(false, ['a continuation failed'], path);
-    const merged = await readWakeLastPass(path);
-    expect(merged.kind === 'read' && merged.pass).toMatchObject({
+    // Read raw: the reader drops keys it does not know, so it cannot show a new field.
+    const written = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+    expect(Object.keys(written).sort()).toEqual(['at', 'ok', 'parts', 'pid']);
+    expect(written).toEqual({
+      at: expect.any(String),
       pid: process.pid,
       ok: false,
-      parts: {
-        observe: watched.parts.observe,
-        wake: { ok: false, errors: ['a continuation failed'] },
-      },
-      lastFailure: watched.lastFailure,
-      sources: '/sources.json',
+      parts: { wake: { at: written.at, ok: false, errors: ['a continuation failed'] } },
     });
   });
 });
@@ -73,39 +53,82 @@ describe('whether no waker passes', () => {
   const GONE_PID = 424_242;
   const kill = process.kill.bind(process);
   afterEach(() => mock.restore());
-  const goneOnly = (): void => {
+  const gone = (...pids: number[]): void => {
     spyOn(process, 'kill').mockImplementation(((pid: number, signal?: number) => {
-      if (pid !== GONE_PID) return kill(pid, signal);
+      if (!pids.includes(pid)) return kill(pid, signal);
       throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
     }) as typeof process.kill);
   };
   const now = new Date('2026-12-02T12:00:00.000Z');
-  const ago = (ms: number): string => new Date(now.getTime() - ms).toISOString();
-
-  test('no record is absent, and so is a stale pass of a process that is gone', async () => {
-    goneOnly();
+  const scanned = (at: string, pid = GONE_PID) => ({
+    at,
+    pid,
+    ok: true,
+    parts: { wake: { at, ok: true, errors: [] } },
+  });
+  const records = async () => {
     const directory = track(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
-    const path = join(directory, 'last-pass.json');
-    expect(await wakerAbsence(now, path)).toEqual({ lastPass: null });
-    const at = ago(WAKER_STALE_AFTER_MS);
-    await writeWakeLastPass(path, { at, pid: GONE_PID, ok: true, parts: {} });
-    expect(await wakerAbsence(now, path)).toEqual({ lastPass: at });
+    return [join(directory, 'job.json'), join(directory, 'waker.json')] as const;
+  };
+
+  test('no record is absent, and a scan by a gone process counts for exactly 15 minutes', async () => {
+    gone(GONE_PID);
+    const [job, waker] = await records();
+    expect(await wakerAbsence(now, [job, waker])).toEqual({ lastPass: null });
+    // Exactly at the window it still counts; a millisecond older, and at 16 minutes, it does not.
+    await writeWakeLastPass(waker, scanned('2026-12-02T11:45:00.000Z'));
+    expect(await wakerAbsence(now, [job, waker])).toBeUndefined();
+    await writeWakeLastPass(waker, scanned('2026-12-02T11:44:59.999Z'));
+    expect(await wakerAbsence(now, [job, waker])).toEqual({
+      lastPass: '2026-12-02T11:44:59.999Z',
+    });
+    await writeWakeLastPass(waker, scanned('2026-12-02T11:44:00.000Z'));
+    expect(await wakerAbsence(now, [job, waker])).toEqual({
+      lastPass: '2026-12-02T11:44:00.000Z',
+    });
   });
 
-  test('a recent pass, a live recorder and an unreadable record may still pass', async () => {
-    goneOnly();
-    const directory = track(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
-    const path = join(directory, 'last-pass.json');
-    await writeWakeLastPass(path, {
-      at: ago(WAKER_STALE_AFTER_MS - 1000),
-      pid: GONE_PID,
-      ok: true,
-      parts: {},
+  test('a one-shot that exited four minutes ago keeps it fresh, over a stale job record', async () => {
+    gone(GONE_PID, process.pid);
+    const [job, waker] = await records();
+    await writeWakeLastPass(job, scanned('2026-12-02T10:00:00.000Z'));
+    expect(await wakerAbsence(now, [job, waker])).toEqual({
+      lastPass: '2026-12-02T10:00:00.000Z',
     });
-    expect(await wakerAbsence(now, path)).toBeUndefined();
-    await writeWakeLastPass(path, { at: ago(3_600_000), pid: process.pid, ok: true, parts: {} });
-    expect(await wakerAbsence(now, path)).toBeUndefined();
-    await writeFile(path, '{ not json');
-    expect(await wakerAbsence(now, path)).toBeUndefined();
+    // The writer is this process, read as gone: only the pass's age can keep it fresh.
+    await recordWakePass(true, [], waker);
+    expect(await wakerAbsence(new Date(Date.now() + 4 * 60_000), [job, waker])).toBeUndefined();
+  });
+
+  test('a recent record with no continuation scan is no waker', async () => {
+    gone(GONE_PID);
+    const [job, waker] = await records();
+    await writeWakeLastPass(job, {
+      at: '2026-12-02T11:59:00.000Z',
+      pid: GONE_PID,
+      ok: false,
+      parts: { observe: { at: '2026-12-02T11:59:00.000Z', ok: false, errors: ['bad sources'] } },
+    });
+    expect(await wakerAbsence(now, [job, waker])).toEqual({ lastPass: null });
+  });
+
+  test('a live recorder, an unreadable record and a shared database may still pass', async () => {
+    gone(GONE_PID);
+    const [job, waker] = await records();
+    await writeWakeLastPass(job, scanned('2026-12-02T10:00:00.000Z', process.pid));
+    expect(await wakerAbsence(now, [job, waker])).toBeUndefined();
+    await writeFile(job, '{ not json');
+    expect(await wakerAbsence(now, [job, waker])).toBeUndefined();
+    // With no record at all: absent on this home's database, unknown on a shared one.
+    const empty = await records();
+    expect(await wakerAbsence(now, empty)).toEqual({ lastPass: null });
+    const previous = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = 'postgresql://unused.invalid/archon';
+    try {
+      expect(await wakerAbsence(now, empty)).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
   });
 });

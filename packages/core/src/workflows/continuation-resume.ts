@@ -235,16 +235,23 @@ const structuralFailures = new Map<string, { cursor: WorkflowResumeCursor; count
 const warnedRuns = new Set<string>();
 const MAX_SOURCE_FAILURES = 3;
 
-export async function wakeDueWorkflowContinuations(
-  store: ContinuationStore,
-  now: Date,
-  resume: (run: WorkflowRun, cursor: WorkflowResumeCursor) => Promise<ContinuationAdmission>
-): Promise<ContinuationWakeOutcome[]> {
+/** How many due continuations one wake pass takes. */
+const CONTINUATION_PASS_SIZE = 25;
+
+/**
+ * The due continuations a wake pass on this host takes now, in the order it takes them: the
+ * first `CONTINUATION_PASS_SIZE`, past the occurrences this host gave up on. The pass and
+ * the attention queue's `no_waker` item both read it, so they cannot disagree.
+ */
+export async function dueContinuationsForPass(
+  store: Pick<IWorkflowStore, 'listDueWorkflowContinuations'>,
+  now: Date
+): Promise<WorkflowRun[]> {
   const blockedCount = [...structuralFailures.values()].filter(
     state => state.count >= MAX_SOURCE_FAILURES
   ).length;
   // Blocked rows remain due for other hosts; fetch past them so they cannot starve this host.
-  const due = (await store.listDueWorkflowContinuations(now, 25 + blockedCount))
+  return (await store.listDueWorkflowContinuations(now, CONTINUATION_PASS_SIZE + blockedCount))
     .filter(run => {
       const state = structuralFailures.get(run.id);
       if (state && !resumeCursorMatches(run, state.cursor)) {
@@ -253,7 +260,15 @@ export async function wakeDueWorkflowContinuations(
       }
       return (state?.count ?? 0) < MAX_SOURCE_FAILURES;
     })
-    .slice(0, 25);
+    .slice(0, CONTINUATION_PASS_SIZE);
+}
+
+export async function wakeDueWorkflowContinuations(
+  store: ContinuationStore,
+  now: Date,
+  resume: (run: WorkflowRun, cursor: WorkflowResumeCursor) => Promise<ContinuationAdmission>
+): Promise<ContinuationWakeOutcome[]> {
+  const due = await dueContinuationsForPass(store, now);
   return Promise.all(
     due.map(async (run): Promise<ContinuationWakeOutcome> => {
       const cursor = continuationCursor(run);

@@ -1,12 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { join } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
-import {
-  askQueueItem,
-  noWakerItems,
-  NO_WAKER_LIST_LIMIT,
-  type NoWakerItemStore,
-} from './queue-items-without-run';
+import { askQueueItem, noWakerItems } from './queue-items-without-run';
 import type { StoredItemAsk } from './schemas/item-ask';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -75,49 +70,41 @@ describe('due continuations no waker resumes', () => {
     files_retired_at: null,
     item_id: null,
   });
-  const storeOf = (runs: WorkflowRun[]) => {
-    const listDueWorkflowContinuations = mock<NoWakerItemStore['listDueWorkflowContinuations']>(
-      async () => runs
-    );
-    return { listDueWorkflowContinuations, getCodebase: async () => null };
-  };
+  const store = { getCodebase: async () => null };
+  const sourceOf = (runs: WorkflowRun[], lastPass: string | null | undefined) => ({
+    absence: async () => (lastPass === undefined ? undefined : { lastPass }),
+    due: mock(async (_now: Date) => runs),
+  });
 
-  test("are one item per project, naming each run, the last pass and a waker's commands", async () => {
-    const store = storeOf([
-      dueRun('a', 'web'),
-      dueRun('b', 'api'),
-      dueRun('c', 'web'),
-      dueRun('d', null),
-    ]);
-    const items = await noWakerItems(
-      store,
-      async () => ({ lastPass: '2026-12-01T00:00:00.000Z' }),
-      now
+  test("are one item for the install, naming each run with its project, the last pass and a waker's commands", async () => {
+    const source = sourceOf(
+      [dueRun('a', 'web'), dueRun('b', 'api'), dueRun('c', 'web'), dueRun('d', null)],
+      '2026-12-01T00:00:00.000Z'
     );
-    expect(store.listDueWorkflowContinuations).toHaveBeenCalledWith(now, NO_WAKER_LIST_LIMIT);
-    expect(items.map(item => [item.ref, item.project?.key ?? null, item.continuations])).toEqual([
-      [
-        'no-waker:_cwd/web',
-        '_cwd/web',
-        [
-          { runId: 'a', workflow: 'wf-a' },
-          { runId: 'c', workflow: 'wf-c' },
-        ],
-      ],
-      ['no-waker:_cwd/api', '_cwd/api', [{ runId: 'b', workflow: 'wf-b' }]],
-      ['no-waker', null, [{ runId: 'd', workflow: 'wf-d' }]],
-    ]);
+    const items = await noWakerItems(store, source, now);
+    expect(source.due).toHaveBeenCalledWith(now);
+    expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
       kind: 'no_waker',
+      ref: 'no-waker',
+      project: null,
       lastPass: '2026-12-01T00:00:00.000Z',
       wakeWith: ['archon workflow wake schedule install', 'archon serve'],
     });
+    expect(
+      items[0]?.continuations.map(due => [due.runId, due.workflow, due.project?.key ?? null])
+    ).toEqual([
+      ['a', 'wf-a', '_cwd/web'],
+      ['b', 'wf-b', '_cwd/api'],
+      ['c', 'wf-c', '_cwd/web'],
+      ['d', 'wf-d', null],
+    ]);
   });
 
   test('are none while a waker may pass, without reading what is due, or when nothing is due', async () => {
-    const store = storeOf([dueRun('a', 'web')]);
-    expect(await noWakerItems(store, async () => undefined, now)).toEqual([]);
-    expect(store.listDueWorkflowContinuations).not.toHaveBeenCalled();
-    expect(await noWakerItems(storeOf([]), async () => ({ lastPass: null }), now)).toEqual([]);
+    const passing = sourceOf([dueRun('a', 'web')], undefined);
+    expect(await noWakerItems(store, passing, now)).toEqual([]);
+    expect(passing.due).not.toHaveBeenCalled();
+    expect(await noWakerItems(store, sourceOf([], null), now)).toEqual([]);
   });
 });

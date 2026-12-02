@@ -1,14 +1,11 @@
 /**
- * The latest wake pass on this install: the one sign of a watcher that runs but fails, and
- * the one sign that anything passes at all. The watch the installed job runs records every
- * loop of each pass (`archon workflow wake --watch` under the job); every other waker, a
- * one-shot `archon workflow wake`, a watch started without the job, or `archon serve`'s
- * continuation scheduler, records its `wake` part (`recordWakePass`). `trigger check`,
- * `wake schedule status`, the server and the attention queue's `no_waker` items read it.
+ * What the wake watcher an install's job runs recorded about its latest pass: the one sign
+ * of a watcher that runs but fails. The watcher writes it (`archon workflow wake --watch`
+ * under the installed job); `trigger check`, `wake schedule status` and the server read it.
  *
  * Each loop of the watch records its own part; `ok` is false when any part failed.
- * `lastFailure` is the job's watcher's latest failed pass, kept after later passes succeed:
- * a long-running watch reuses what it read of an unchanged issue, so a label start it failed
+ * `lastFailure` is this watcher's latest failed pass, kept after later passes succeed: a
+ * long-running watch reuses what it read of an unchanged issue, so a label start it failed
  * to record fails one pass and then the passes after it report nothing.
  */
 import { createHash } from 'node:crypto';
@@ -62,7 +59,7 @@ export function wakeJobId(archonHome = archonHomeIdentity()): string {
   return `workflow-wake-${createHash('sha256').update(archonHome).digest('hex')}`;
 }
 
-/** Where every waker on the install records its last pass. */
+/** Where a watcher that follows the installed job records its last pass. */
 export function wakeLastPassPath(
   target: { id: string; archonHome: string } = { id: wakeJobId(), archonHome: getArchonHome() }
 ): string {
@@ -109,51 +106,64 @@ export async function writeWakeLastPass(path: string, pass: WakeLastPass): Promi
 }
 
 /**
- * Record a pass of a waker that does not follow the installed job: its `wake` part, the
- * time and its pid. The other parts, `lastFailure` and `sources` stay as the job's watcher
- * wrote them, since only it runs those loops.
+ * Where every waker that does not follow the installed job, a one-shot `archon workflow
+ * wake`, a watch started by hand or `archon serve`'s continuation scheduler, records its
+ * latest wake pass, in the job record's shape with only a `wake` part. It is kept apart from
+ * the job's record, so `wake schedule status` and `trigger check` report the job's watcher
+ * alone and `wake schedule remove` leaves this evidence in place.
  */
+export function wakerPassPath(archonHome = getArchonHome()): string {
+  return join(archonHome, 'schedules', 'waker.last-pass.json');
+}
+
+/** Record a wake pass of a waker that does not follow the installed job. */
 export async function recordWakePass(
   ok: boolean,
   errors: readonly string[],
-  path = wakeLastPassPath()
+  path = wakerPassPath()
 ): Promise<void> {
-  const recorded = await readWakeLastPass(path);
-  const earlier = recorded.kind === 'read' ? recorded.pass : undefined;
   const at = new Date().toISOString();
-  const parts = { ...earlier?.parts, wake: { at, ok, errors: [...errors] } };
   await mkdir(dirname(path), { recursive: true });
   await writeWakeLastPass(path, {
-    ...earlier,
     at,
     pid: process.pid,
-    ok: Object.values(parts).every(part => part?.ok !== false),
-    parts,
+    ok,
+    parts: { wake: { at, ok, errors: [...errors] } },
   });
 }
 
 /**
- * How old the last pass of a waker whose process is gone may be before nothing is read as
- * passing: three passes of a one-minute schedule, the shortest interval cron and Task
- * Scheduler repeat at, so a cron of one-shot wakes keeps it fresh.
+ * How long ago the last continuation scan may have run before no waker is read as passing,
+ * when the process that ran it is gone: three runs of a five-minute schedule, so a cron of
+ * one-shot wakes at that cadence keeps it fresh.
  */
-export const WAKER_STALE_AFTER_MS = 3 * 60_000;
+export const WAKER_STALE_AFTER_MS = 15 * 60_000;
 
 /**
- * Whether no waker passes on this install, by its last-pass record: none was recorded, or
- * the last one was recorded by a process that is provably gone, longer than
- * `WAKER_STALE_AFTER_MS` ago. A record that does not read, a recording process that may
- * still run (a watch or a server settling a long run between passes), and a recent pass
- * are all a waker that may still pass, so they are undefined: unknown is never absent.
+ * Whether no waker passes on this install, from the job's record and every other waker's
+ * (`wakerPassPath`). Only a `wake` part is a continuation scan: a record holding only an
+ * `observe` part, such as a watch that failed at start, shows no scan. Undefined, a waker
+ * that may still pass, when either record does not read, when a recording process is not
+ * provably gone (a watch or a server settling a long run between passes), when a scan ran
+ * within `WAKER_STALE_AFTER_MS`, or on PostgreSQL, where another home may wake the shared
+ * database and nothing here can tell: unknown is never absent.
  */
 export async function wakerAbsence(
   now: Date,
-  path = wakeLastPassPath()
+  paths: readonly string[] = [wakeLastPassPath(), wakerPassPath()]
 ): Promise<WakerAbsence | undefined> {
-  const recorded = await readWakeLastPass(path);
-  if (recorded.kind === 'none') return { lastPass: null };
-  if (recorded.kind === 'unreadable') return undefined;
-  const { at, pid } = recorded.pass;
-  if (!isPidProvablyGone(pid)) return undefined;
-  return now.getTime() - Date.parse(at) >= WAKER_STALE_AFTER_MS ? { lastPass: at } : undefined;
+  // Loaded here so a file-store read does not load the database adapters.
+  if ((await import('../db/connection')).getDatabaseType() === 'postgresql') return undefined;
+  let lastPass: string | null = null;
+  for (const path of paths) {
+    const recorded = await readWakeLastPass(path);
+    if (recorded.kind === 'unreadable') return undefined;
+    if (recorded.kind === 'none') continue;
+    if (!isPidProvablyGone(recorded.pass.pid)) return undefined;
+    const scanned = recorded.pass.parts.wake?.at;
+    if (scanned === undefined) continue;
+    if (!(now.getTime() - Date.parse(scanned) > WAKER_STALE_AFTER_MS)) return undefined;
+    if (lastPass === null || Date.parse(scanned) > Date.parse(lastPass)) lastPass = scanned;
+  }
+  return { lastPass };
 }

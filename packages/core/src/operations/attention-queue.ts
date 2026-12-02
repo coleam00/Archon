@@ -12,7 +12,6 @@ import {
 } from '@archon/workflows/attention-queue';
 import {
   noWakerItems,
-  type NoWakerItemStore,
   overdueWaitItems,
   type WaitItemStore,
   openAskItems,
@@ -51,9 +50,9 @@ function getLog(): ReturnType<typeof createLogger> {
  * the store (`readItem`) takes the same source. A run's branch is the newest isolation record for its
  * checkout path; a paused run holds that path, so no later checkout can have taken it.
  * The items no run holds are the open asks completed runs left, their overdue waits and the
- * items they stopped, and the due continuations when this install's last-pass record shows
- * no waker passing (`wakerAbsence`). A running or paused run's owner is observed by the rule
- * `workflow wait` uses (`observeRunOwner`), and a pending admitted start's executor by
+ * items they stopped, and the due continuations a wake pass would take while the recorded
+ * passes show no waker passing (`wakerAbsence`). A running or paused run's owner is
+ * observed by the rule `workflow wait` uses (`observeRunOwner`), and a pending admitted start's executor by
  * `observeStartExecutor`, so the queue lists every run whose owner is provably gone and an
  * item read tells a start that is starting from one nobody runs; observing never changes
  * the run.
@@ -66,8 +65,10 @@ export function attentionQueueSource<
     PreparingItemStore &
     RefusedStartItemStore &
     UnreadableStartItemStore &
-    NoWakerItemStore &
-    Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest'>,
+    Pick<
+      IWorkflowStore,
+      'listUnfinishedRuns' | 'getResourceStartRequest' | 'listDueWorkflowContinuations'
+    >,
 >(
   store: Store,
   isolation: Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>
@@ -85,7 +86,12 @@ export function attentionQueueSource<
       ...(await refusedStartItems(store)),
       ...(await preparationLostItems(store)),
       ...(await unreadableStartItems(store)),
-      ...(await noWakerItems(store, now => wakerAbsence(now))),
+      ...(await noWakerItems(store, {
+        absence: now => wakerAbsence(now),
+        // Loaded only once no waker passes, so an ordinary read pays nothing for it.
+        due: async now =>
+          (await import('../workflows/continuation-resume')).dueContinuationsForPass(store, now),
+      })),
     ],
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null

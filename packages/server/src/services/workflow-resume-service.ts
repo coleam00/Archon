@@ -304,7 +304,7 @@ export function startWorkflowContinuationScheduler(
             return [error instanceof Error ? error.message : String(error)];
           }
         )
-        // The install's last-pass record is how attention tells that a waker passes.
+        // The record attention reads to tell that a waker passes (`wakerAbsence`).
         .then(errors => recordWakePass(errors.length === 0, errors))
         .catch((error: unknown) => {
           log.warn({ err: error }, 'workflow_continuation_pass_record_failed');

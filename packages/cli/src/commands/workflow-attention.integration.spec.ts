@@ -21,7 +21,7 @@ import { workflowEventCursor } from '@archon/workflows/store';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { recordWakePass } from '@archon/core/workflows/wake-last-pass';
+import { dueContinuationsForPass } from '@archon/core/workflows/continuation-resume';
 import {
   createInMemoryWorkflowHostStore,
   createInMemoryWorkflowStore,
@@ -1463,34 +1463,50 @@ test('runs paused on one provider limit list as one entry until they resume', as
   expect(bothResumed).toContain('codex usage or rate limit, holding 1 run');
 });
 
-test('a due continuation no waker passes is listed with the commands that start one, until one passes', async () => {
+test('due continuations no waker passes are one item in every scope, with the commands that start one, until they resume', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
   const host = createHost();
   const { store } = host.deps;
-  const run = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
-  await store.claimPendingWorkflowRun(run.id);
+  const minutesAgo = (minutes: number): string =>
+    new Date(Date.now() - minutes * 60_000).toISOString();
+  const waiting = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
+  await store.claimPendingWorkflowRun(waiting.id);
   await store.pauseWorkflowRunForWait(
-    run.id,
+    waiting.id,
     {
       owner: 'node',
       nodeId: 'later',
       kind: 'time',
-      pauseId: `time-${run.id}`,
-      waitingSince: new Date(Date.now() - 40 * 60_000).toISOString(),
-      resumeAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+      pauseId: `time-${waiting.id}`,
+      waitingSince: minutesAgo(40),
+      resumeAt: minutesAgo(20),
     },
     { kind: 'started', stepName: 'later' }
   );
+  // A failed run whose quota resume is due, as an older binary scheduled it.
+  const quota = await store.createWorkflowRun({ workflow_name: 'review', user_message: '' });
+  await store.claimPendingWorkflowRun(quota.id);
+  await store.failWorkflowRun(quota.id, 'quota');
+  await store.updateWorkflowRun(quota.id, {
+    metadata: {
+      scheduled_resume: {
+        reason: 'quota',
+        attempt: 1,
+        maxAttempts: 3,
+        resumeAt: minutesAgo(10),
+        deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    },
+  });
+  // The default scope is the working directory's project, which neither run is in.
   const listed = async (): Promise<string> => {
     const lines: string[] = [];
     const log = spyOn(console, 'log').mockImplementation((line: string) => {
       lines.push(line);
     });
     try {
-      expect(await workflowAttentionCommand(host, root, undefined, { all: true, labels: [] })).toBe(
-        0
-      );
+      expect(await workflowAttentionCommand(host, root, undefined, { labels: [] })).toBe(0);
     } finally {
       log.mockRestore();
     }
@@ -1499,23 +1515,33 @@ test('a due continuation no waker passes is listed with the commands that start 
 
   // No waker has recorded a pass on this home.
   const text = await listed();
-  expect(text).toContain('no-waker  no waker  (no project)  no wake pass recorded');
-  expect(text).toContain(`  ${run.id}  deliver`);
+  expect(text).toContain('no-waker  no waker  this install  no wake pass recorded');
+  expect(text).toContain(`  ${waiting.id}  deliver  (no project)`);
+  expect(text).toContain(`  ${quota.id}  review  (no project)`);
   expect(text).toContain('archon workflow wake schedule install, or archon serve');
   const { json } = await captured(() =>
-    workflowAttentionCommand(host, root, undefined, { all: true, labels: [], json: true })
+    workflowAttentionCommand(host, root, undefined, { labels: [], json: true })
   );
-  expect((json as { items: AttentionQueueItem[] }).items).toEqual([
+  const items = (json as { items: AttentionQueueItem[] }).items;
+  expect(items).toEqual([
     expect.objectContaining({
       kind: 'no_waker',
       ref: 'no-waker',
-      continuations: [{ runId: run.id, workflow: 'deliver' }],
       lastPass: null,
       wakeWith: ['archon workflow wake schedule install', 'archon serve'],
     }),
   ]);
+  // Exactly the runs a wake pass would take now.
+  const pass = (await dueContinuationsForPass(store, new Date())).map(run => run.id);
+  expect(pass.sort()).toEqual([quota.id, waiting.id].sort());
+  const item = items[0];
+  expect(item?.kind === 'no_waker' && item.continuations.map(due => due.runId).sort()).toEqual(
+    pass
+  );
 
-  // A waker passing on this home records it, and the item leaves on the next read.
-  await recordWakePass(true, []);
+  // Once the runs move on, nothing is due, and the item leaves with no pass recorded.
+  await store.resumeWorkflowRun(waiting.id);
+  expect(await listed()).toContain(`  ${quota.id}  review`);
+  await store.resumeWorkflowRun(quota.id);
   expect(await listed()).not.toContain('no waker');
 });

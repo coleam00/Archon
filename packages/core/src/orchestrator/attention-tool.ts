@@ -11,7 +11,7 @@ import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded
 import { z } from 'zod';
 import {
   answerAttentionItem,
-  answerPermission,
+  visibleAttentionItem,
   NOTHING_STARTED,
   settledWithNothingStarted,
   type AttentionItemAnswerResult,
@@ -146,8 +146,10 @@ async function listItems(ctx: AttentionToolContext, project: string): Promise<st
   const { values, degraded } = splitAttentionRead(await listAttentionQueue(ctx.queue));
   const open = selectAttentionQueue(values, { scope, labels: {}, order: { by: 'age' } });
   const items = [];
-  for (const item of open)
-    if ((await answerPermission(ctx, item, ctx.actor)).kind === 'allowed') items.push(item);
+  for (const item of open) {
+    const visible = await visibleAttentionItem(ctx, item, ctx.actor);
+    if (visible !== undefined) items.push(visible);
+  }
   const where = scope.kind === 'all' ? 'every project' : `project ${scope.project.name}`;
   log.info({ scope: scope.kind, count: items.length }, 'attention_tool.list_completed');
   const lines = [

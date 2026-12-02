@@ -3,7 +3,7 @@
  * job's definition file it follows, the sources file it loaded, and the record of its passes.
  * The job discards the watch's output, so this record is what `wake schedule status` and
  * `trigger check` read. A `workflow wake` that follows no job, one-shot or a watch started
- * by hand, records only its `wake` part, so the record still says that a waker passes.
+ * by hand, records its wake passes in the record every other waker writes (`recordWakePass`).
  */
 import { statSync } from 'node:fs';
 import { createLogger } from '@archon/paths';
@@ -74,9 +74,9 @@ export function wakeJobChange(
 
 /**
  * Records each loop's latest pass for the installed job. A `wake` that follows no job
- * records only its `wake` part (`recordWakePass`). Nothing is recorded once the followed job
- * was removed or replaced, so a pass that ends after `remove` leaves no record behind. A
- * record that cannot be written never fails the pass.
+ * records only its wake passes, in the other wakers' record (`recordWakePass`). Nothing is
+ * recorded for the job once it was removed or replaced, so a pass that ends after `remove`
+ * leaves no record behind. A record that cannot be written never fails the pass.
  * `write` stores one record; it is a parameter so a test can hold a write and see the queue.
  */
 export function lastPassRecorder(

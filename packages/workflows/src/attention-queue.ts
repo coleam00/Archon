@@ -141,9 +141,10 @@ const itemBase = {
  * unknown, until it is resumed or abandoned;
  * `refused_start` is a start no run caused that was refused and is its item's newest step;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
- * `archon trigger recover-preparation` returns to pending; `no_waker` is a project's due
- * continuations, which only a waker resumes, when no waker passes on this install (see
- * `noWakerItems`): starting one closes it, so it takes no answer.
+ * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
+ * continuations, which only a waker resumes, while no waker passes on this install (see
+ * `noWakerItems`): one item in every scope, which starting a waker closes, so it takes no
+ * answer.
  *
  * `run` is the paused run that holds the item. A gate, a usage-limit wait and an
  * unreadable pause are always a run. A question may have none: then nothing is paused on
@@ -287,12 +288,13 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('no_waker'),
     ...itemBase,
-    /**
-     * The project's continuations a wake pass would resume now, earliest due first; at most
-     * the first `NO_WAKER_LIST_LIMIT` of the install's.
-     */
-    continuations: z.array(z.object({ runId: z.string(), workflow: z.string() })).min(1),
-    /** When a waker last recorded a pass on this install; null when none has. */
+    /** The continuations one wake pass would resume now, in the order it takes them. */
+    continuations: z
+      .array(
+        z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
+      )
+      .min(1),
+    /** When a waker last ran a continuation scan on this install; null when none is recorded. */
     lastPass: z.string().nullable(),
     /** The commands that start a waker on this install. */
     wakeWith: z.array(z.string()).min(1),
@@ -365,7 +367,7 @@ export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused
 export type PreparationLostQueueItem = Extract<AttentionQueueItem, { kind: 'preparation_lost' }>;
 /** An unreadable queued request's queue item. */
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
-/** A project's due continuations no waker passes, as one queue item. */
+/** The install's due continuations no waker passes, as one queue item. */
 export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
 
 const RUN_REF_SEPARATOR = ':';
@@ -963,14 +965,23 @@ export function matchesAttentionLabels(
   );
 }
 
-/** True when an item's project is in the query's scope and it carries the query's labels. */
+/**
+ * True when an item is in `scope`: the install's `no_waker` item is in every scope, since
+ * no waker passing stops every project; any other item by its project.
+ */
+export function isItemInAttentionScope(
+  item: Pick<AttentionQueueItem, 'project'> & { kind?: AttentionQueueItem['kind'] },
+  scope: AttentionQueueScope
+): boolean {
+  return item.kind === 'no_waker' || isInAttentionScope(item.project, scope);
+}
+
+/** True when an item is in the query's scope and it carries the query's labels. */
 export function inQuery(
-  item: Pick<AttentionQueueItem, 'project' | 'labels'>,
+  item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
   query: AttentionQueueQuery
 ): boolean {
-  return (
-    isInAttentionScope(item.project, query.scope) && matchesAttentionLabels(item, query.labels)
-  );
+  return isItemInAttentionScope(item, query.scope) && matchesAttentionLabels(item, query.labels);
 }
 
 export function compareStrings(a: string, b: string): number {

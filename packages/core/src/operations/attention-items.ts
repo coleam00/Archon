@@ -129,28 +129,36 @@ export const NOTHING_STARTED =
 /**
  * Whether `actor` may answer `item`. An item's permission is its run's: whoever started the
  * run, or an admin. For an ask that is the run that left it; once that run is deleted,
- * nobody may answer the ask by this rule. Due continuations no waker resumes are each a
- * run's, so the actor needs the permission of every run the item names.
+ * nobody may answer the ask by this rule.
  */
 export async function answerPermission(
   deps: AttentionItemDeps,
   item: AttentionQueueItem,
   actor: RunActor
 ): Promise<AnswerPermission> {
-  if (item.kind === 'no_waker') {
-    let allowed: AnswerPermission | undefined;
-    for (const { runId } of item.continuations) {
-      const permission = await runPermission(deps, runId, actor);
-      if (permission.kind === 'refused') return permission;
-      allowed ??= permission;
-    }
-    // The schema holds at least one continuation.
-    return allowed ?? { kind: 'refused', reason: 'This item names no run.' };
-  }
   const runId = isHeldByRun(item) ? item.run.id : leftByRun(item)?.runId;
   if (runId === undefined)
     return { kind: 'refused', reason: 'Nothing holds this item, so nobody can answer it.' };
   return runPermission(deps, runId, actor);
+}
+
+/**
+ * `item` as `actor` may see it, or undefined when they may see none of it. The install's
+ * `no_waker` item names other users' runs too, so it keeps only the continuations whose
+ * run the actor may act on; any other item is seen whole by whoever may answer it.
+ */
+export async function visibleAttentionItem(
+  deps: AttentionItemDeps,
+  item: AttentionQueueItem,
+  actor: RunActor
+): Promise<AttentionQueueItem | undefined> {
+  if (item.kind !== 'no_waker')
+    return (await answerPermission(deps, item, actor)).kind === 'allowed' ? item : undefined;
+  const continuations: typeof item.continuations = [];
+  for (const continuation of item.continuations)
+    if ((await runPermission(deps, continuation.runId, actor)).kind === 'allowed')
+      continuations.push(continuation);
+  return continuations.length === 0 ? undefined : { ...item, continuations };
 }
 
 /** Whether `actor` may answer for run `runId`: whoever started it, or an admin. */
@@ -190,12 +198,19 @@ export async function answerAttentionItem(
   if (askId !== undefined) return answerAsk(deps, askId, answer, actor, via);
   const read = await readAttentionQueueItemByRef(deps.queue, ref);
   if (read.kind === 'unknown' || read.kind === 'none') return read;
+  if (read.item.kind === 'no_waker') {
+    // Due continuations are closed by a waker passing; nothing here answers them.
+    const visible = await visibleAttentionItem(deps, read.item, actor);
+    return visible?.kind === 'no_waker'
+      ? { kind: 'takes_no_answer', item: visible }
+      : { kind: 'unknown' };
+  }
   const { item } = read;
   const permission = await answerPermission(deps, item, actor);
   if (permission.kind === 'refused') return { kind: 'unknown' };
   // An overdue wait is closed by its event, a new run of its workflow, or a withdrawal;
-  // a stopped item by any new run on the item; due continuations by a waker.
-  if (item.kind === 'overdue_wait' || item.kind === 'stopped' || item.kind === 'no_waker')
+  // a stopped item by any new run on the item.
+  if (item.kind === 'overdue_wait' || item.kind === 'stopped')
     return { kind: 'takes_no_answer', item };
   if (!isHeldByRun(item)) return { kind: 'unknown' };
   const holder = permission.run;
