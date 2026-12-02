@@ -195,7 +195,16 @@ export async function listDueWorkflowContinuations(
         [now.toISOString(), limit, offset]
       );
       for (const row of result.rows) {
-        const run = normalizeWorkflowRun(row);
+        let run: WorkflowRun;
+        try {
+          run = normalizeWorkflowRun(row);
+        } catch {
+          // One row that does not decode is no candidate, as one whose metadata does not
+          // read; the attention queue's own read reports it. Parser errors can quote stored
+          // data, so only the id is logged.
+          getLog().error({ workflowRunId: row.id }, 'db.workflow_continuation_due_row_unreadable');
+          continue;
+        }
         if (
           run.status !== 'paused' ||
           readSourceRelease(run.metadata) ||

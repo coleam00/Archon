@@ -285,7 +285,7 @@ test('batch attention preserves unexpected descendant read failures', async () =
   }
 });
 
-test('a row whose metadata does not read fails neither the due scan nor the rest of the queue', async () => {
+test('a row that does not read or decode fails neither the due scan nor the rest of the queue', async () => {
   const { listAttentionQueue } = await import('@archon/workflows/attention-queue');
   const { attentionQueueSource, withNoWakerItem } = await import('../operations/attention-queue');
   const { createWorkflowStore } = await import('../workflows/store-adapter');
@@ -311,6 +311,23 @@ test('a row whose metadata does not read fails neither the due scan nor the rest
     })
   );
   const broken = await paused('{ not json');
+  // Due by its metadata, but its row does not decode.
+  const undecodable = await paused(
+    JSON.stringify({
+      wait: {
+        owner: 'node',
+        nodeId: 'later',
+        kind: 'time',
+        pauseId: 'q',
+        waitingSince: '2026-10-01T00:00:00.000Z',
+        resumeAt: '2026-10-02T00:00:00.000Z',
+      },
+    })
+  );
+  await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
+    '[]',
+    undecodable,
+  ]);
   const { getLog } = await import('./workflow-run-shared');
   const log = spyOn(getLog(), 'error').mockImplementation(() => {});
   try {
@@ -330,9 +347,10 @@ test('a row whose metadata does not read fails neither the due scan nor the rest
     const listed = noWaker?.kind === 'no_waker' ? noWaker.continuations.map(r => r.runId) : [];
     expect(listed).toContain(due);
     expect(listed).not.toContain(broken);
+    expect(listed).not.toContain(undecodable);
   } finally {
     log.mockRestore();
-    for (const id of [gate, due, broken])
+    for (const id of [gate, due, broken, undecodable])
       await db.query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [id]);
   }
 });
