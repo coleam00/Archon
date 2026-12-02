@@ -4,7 +4,7 @@
  */
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { lstat, mkdtemp, readdir } from 'node:fs/promises';
+import { lstat, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -41,6 +41,8 @@ test('reads runs, event rows and retention as the store does, under a held lock,
   });
   await store.cancelWorkflowRun(ended.id);
   const live = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  // No run was deleted, so the archive is empty; the snapshot must not create it.
+  await rm(join(root, 'archived-runs'), { recursive: true, force: true });
 
   // Holding the commit lock: a snapshot that took it would wait here. The trees are read
   // inside the lock, whose own file changes the root.
@@ -57,4 +59,32 @@ test('reads runs, event rows and retention as the store does, under a held lock,
     expect(snapshot.events.get(run.id)).toBe((await store.listWorkflowEvents(run.id)).length);
   expect(snapshot.events.get(ended.id)).toBeGreaterThanOrEqual(2);
   expect(await snapshot.listRunFilesRetention(0)).toEqual(await store.listRunFilesRetention(0));
+});
+
+test("counts a deleted run's retained rows as the feed returns them, without making it a run", async () => {
+  const root = roots(await mkdtemp(join(tmpdir(), 'file-snapshot-')));
+  const store = await createFileWorkflowStore({ root });
+  const head = await store.getWorkflowEventHead();
+  const run = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  // Recovery from a fan-out cancellation retracts the cancel from the run's history; the
+  // feed still delivers it, so a deleted run's count must include it.
+  await store.claimPendingWorkflowRun(run.id);
+  await store.cancelFanOutRun(run.id, 'fan_out_orphan');
+  await store.recoverCancelledFanOutRun(run.id);
+  await store.persistWorkflowEvent({ workflow_run_id: run.id, event_type: 'workflow_started' });
+  await store.cancelWorkflowRun(run.id);
+  const history = (await store.listWorkflowEvents(run.id)).length;
+  await store.deleteWorkflowRun(run.id);
+
+  const snapshot = await readFileStoreSnapshot(root, noCodebase);
+  if (snapshot === 'absent') throw new Error('store missing');
+  const fed = (await store.readWorkflowEventsAfter(head, { limit: 1000 })).events.filter(
+    delivery => delivery.event.workflow_run_id === run.id
+  );
+  expect(fed.length).toBeGreaterThan(history);
+  expect(snapshot.events.get(run.id)).toBe(fed.length);
+  expect(snapshot.runs.has(run.id)).toBe(false);
+  const retention = await snapshot.listRunFilesRetention(0);
+  expect(retention).toEqual(await store.listRunFilesRetention(0));
+  expect(JSON.stringify(retention)).not.toContain(run.id);
 });

@@ -99,11 +99,15 @@ async function inspectFileStore(): Promise<StoreInspection | { absent: string }>
       getWorkflowRun: async id => snapshot.runs.get(id) ?? null,
     },
     measure: async () => {
-      const eventsByOwner = [...snapshot.runs.values()].map(run => ({
-        output_root: run.output_root ?? null,
-        codebase_id: run.codebase_id ?? null,
-        events: snapshot.events.get(run.id) ?? 0,
-      }));
+      // A deleted run's rows have no owner, as SQL's LEFT JOIN leaves them.
+      const eventsByOwner = [...snapshot.events].map(([id, events]) => {
+        const run = snapshot.runs.get(id);
+        return {
+          output_root: run?.output_root ?? null,
+          codebase_id: run?.codebase_id ?? null,
+          events,
+        };
+      });
       return {
         paths: [root],
         bytes: await pathBytes(root),
