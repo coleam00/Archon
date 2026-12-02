@@ -3056,7 +3056,14 @@ settings:
 ```
 
 `<pack>` is the pack's folder name; for an installed pack it is `<owner>.<manifest name>`
-(`acme.review-kit`), never its install path. The file is read from the run's own checkout
+(`acme.review-kit`), never its install path. A pack run from its own folder with
+`--workflow-source` uses its manifest `name`, or `<owner>.<manifest name>` when its manifest
+declares [`owner`](/guides/publishing-plugins/#workflow-packs), so it reads the installed
+pack's file. When that file is missing and one under another key for a pack of the same name
+exists, such as `review-kit.yaml` beside a run that reads `acme.review-kit.yaml`,
+`archon validate workflows` warns, and a fresh run names both files in its startup message
+and in a `workflow_notice`. The run still starts without the project's values, unless a
+`required` setting is left unset; then the refusal names both files too. The file is read from the run's own checkout
 (its worktree, for an isolated run) when the run starts. An isolated run sees the file only if
 it is committed or listed under
 [`worktree.copyFiles`](/reference/configuration/#worktree-file-copying-worktreecopyfiles).
