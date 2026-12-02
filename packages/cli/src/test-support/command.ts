@@ -3,9 +3,15 @@ import { format } from 'node:util';
 import { closeDatabase } from '@archon/core/db/connection';
 import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 
+/**
+ * Runs a command in this process the way `cli.ts` would and captures what it printed:
+ * `console.log` and `process.stdout.write` into `stdout`; `console.error`,
+ * `process.stderr.write` and the log sink into `stderr`. A returned number is the exit
+ * status, as a route function's is; a throw is status 1, as `cli.ts` reports it.
+ */
 export async function captureCommand(
   env: NodeJS.ProcessEnv,
-  command: () => Promise<void>
+  command: () => Promise<void | number>
 ): Promise<{ status: number; stdout: string; stderr: string; output: string }> {
   const saved = { ...process.env };
   const level = getLogLevel();
@@ -17,6 +23,12 @@ export async function captureCommand(
   const error = spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     stderr += `${format(...args)}\n`;
   });
+  const write = captureWrites(process.stdout, chunk => {
+    stdout += chunk;
+  });
+  const writeError = captureWrites(process.stderr, chunk => {
+    stderr += chunk;
+  });
   setLogSink(line => {
     stderr += line;
   });
@@ -24,7 +36,7 @@ export async function captureCommand(
   setLogLevel('debug');
   let status = 0;
   try {
-    await command();
+    status = (await command()) ?? 0;
   } catch (error) {
     status = 1;
     stderr += `${error instanceof Error ? error.message : String(error)}\n`;
@@ -34,6 +46,8 @@ export async function captureCommand(
     } finally {
       log.mockRestore();
       error.mockRestore();
+      write.mockRestore();
+      writeError.mockRestore();
       setLogSink(undefined);
       setLogLevel(level);
       for (const key of Object.keys(process.env)) {
@@ -45,9 +59,24 @@ export async function captureCommand(
   return { status, stdout, stderr, output: stdout + stderr };
 }
 
+/** Keeps each chunk written to `stream`, then calls the write callback a writer may await. */
+function captureWrites(stream: NodeJS.WriteStream, keep: (chunk: string) => void) {
+  return spyOn(stream, 'write').mockImplementation(((
+    chunk: string | Uint8Array,
+    encodingOrCallback?: unknown,
+    callback?: () => void
+  ) => {
+    keep(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+    (typeof encodingOrCallback === 'function' ? (encodingOrCallback as () => void) : callback)?.();
+    return true;
+  }) as typeof stream.write);
+}
+
 export async function captureWorkflowCommand(
   archonHome: string,
-  command: (host: import('@archon/core/workflows/host-store').WorkflowHost) => Promise<void>,
+  command: (
+    host: import('@archon/core/workflows/host-store').WorkflowHost
+  ) => Promise<void | number>,
   /** Set before the host is created, so host startup reads it (GitHub App config, node env). */
   env: NodeJS.ProcessEnv = {}
 ): ReturnType<typeof captureCommand> {
@@ -65,7 +94,7 @@ export async function captureWorkflowCommand(
     registerGitHubAppAuthProvider(null);
     try {
       await registerHostProviders();
-      await command(await createCliWorkflowHost({ forgeTrustedEnv: process.env }));
+      return await command(await createCliWorkflowHost({ forgeTrustedEnv: process.env }));
     } finally {
       clearRegistry();
       registerGitHubAppAuthProvider(null);

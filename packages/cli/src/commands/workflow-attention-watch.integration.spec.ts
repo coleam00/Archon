@@ -80,17 +80,22 @@ async function inProcess(
   fixture: Fixture,
   body: (host: WorkflowHost, stdout: StdoutCapture) => Promise<void>
 ): Promise<{ stdout: string }> {
-  const stdout = captureStdout();
-  try {
-    const result = await captureWorkflowCommand(fixture.archonHome, host => body(host, stdout), {
-      WORKFLOW_ID: '',
-      ARCHON_NODE_EXECUTION: '',
-    });
-    expect(result.status, result.output).toBe(0);
-    return result;
-  } finally {
-    stdout.restore();
-  }
+  const result = await captureWorkflowCommand(
+    fixture.archonHome,
+    async host => {
+      // Over captureCommand's own stdout capture, so a step can read what the step before
+      // it wrote; the capture still holds console.log output for the caller.
+      const stdout = captureStdout();
+      try {
+        await body(host, stdout);
+      } finally {
+        stdout.restore();
+      }
+    },
+    { WORKFLOW_ID: '', ARCHON_NODE_EXECUTION: '' }
+  );
+  expect(result.status, result.output).toBe(0);
+  return result;
 }
 
 interface StdoutCapture {

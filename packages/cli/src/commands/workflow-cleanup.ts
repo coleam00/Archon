@@ -11,6 +11,7 @@ import {
   findOrphanRunFiles,
   removeOrphanRunFiles,
   removeRunFiles,
+  type OrphanRunFiles,
   type RunFilesReport,
 } from '@archon/core/services/cleanup/run-files';
 import { loadRetentionDays } from '@archon/core/config/retention-config';
@@ -127,23 +128,39 @@ async function otherStoreHistory(kind: OpenedStoreKind): Promise<string | undefi
 }
 
 /**
+ * Print the paths the orphan scan lists nowhere: links it never follows, and paths it could
+ * not check. 1 when any could not be checked, so the command exits 1; else 0.
+ */
+function reportUnlisted(linked: OrphanRunFiles['linked'], failed: OrphanRunFiles['failed']): 0 | 1 {
+  for (const { path, linksTo } of linked)
+    console.log(`Skipped ${path}: it links to ${linksTo}, and Archon never follows or removes it.`);
+  if (failed.length === 0) return 0;
+  console.error(
+    `Could not check ${String(failed.length)} path(s); nothing is listed or removed for them:`
+  );
+  for (const { path, error } of failed) console.error(`  ${path}: ${error}`);
+  return 1;
+}
+
+/**
  * List run-id paths whose run has no row in the open store, with their sizes. With `yes`,
- * remove them, unless this ARCHON_HOME holds another store's history.
+ * remove them, unless this ARCHON_HOME holds another store's history. Exits 1 when a path
+ * could not be checked or removed.
  */
 export async function workflowOrphanCleanupCommand(
   host: { deps: { store: Pick<IWorkflowStore, 'getWorkflowRun'> } },
   options: { yes: boolean; storeKind?: OpenedStoreKind }
 ): Promise<number> {
-  const { orphans, linked, deferred } = await findOrphanRunFiles(host.deps.store);
-  for (const { path, linksTo } of linked)
-    console.log(`Skipped ${path}: it links to ${linksTo}, and Archon never follows or removes it.`);
+  const { orphans, linked, deferred, failed } = await findOrphanRunFiles(host.deps.store);
+  const unchecked = reportUnlisted(linked, failed);
   if (deferred.paths.length > 0 && deferred.readyAt)
     console.log(
       `Left ${String(deferred.paths.length)} path(s) of runs with no row for now: each changed in the last ${String(ORPHAN_MIN_AGE_MS / 3_600_000)} hours and may belong to a run being created. Run again after ${deferred.readyAt.toISOString()} to list them.`
     );
   if (orphans.length === 0) {
-    if (deferred.paths.length === 0) console.log('No files of deleted runs found.');
-    return 0;
+    if (deferred.paths.length === 0 && unchecked === 0)
+      console.log('No files of deleted runs found.');
+    return unchecked;
   }
   for (const { path, bytes } of orphans) console.log(`${formatBytes(bytes)}\t${path}`);
   const total = orphans.reduce((sum, orphan) => sum + orphan.bytes, 0);
@@ -160,7 +177,7 @@ export async function workflowOrphanCleanupCommand(
     );
   if (!options.yes) {
     console.log('Nothing was removed. Run again with --yes to remove them.');
-    return 0;
+    return unchecked;
   }
   const other = await otherStoreHistory(kind);
   if (other) {
@@ -174,7 +191,7 @@ export async function workflowOrphanCleanupCommand(
   }
   const report = await removeOrphanRunFiles(orphans);
   console.log(`Removed ${formatBytes(report.removedBytes)}${sourceEntriesRemoved(report)}.`);
-  return reportLeftovers(report) ? 1 : 0;
+  return reportLeftovers(report) ? 1 : unchecked;
 }
 
 export const KEPT_REASONS: Record<RetentionKeptReason, string> = {

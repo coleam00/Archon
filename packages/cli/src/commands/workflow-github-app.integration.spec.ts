@@ -37,7 +37,6 @@ import {
   stopDetachedTestOwner,
   waitForDetachedTestOwnerExit,
 } from '../test-support/detached-owner';
-import { firstJsonPayload, spyOnJsonStdout } from '../test-support/workflow-harness-output';
 import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
 import { prepareWorkflowRoute, runWorkflowContinuation } from '../routes/workflow';
 import type { CliRouteContext } from '../routes/context';
@@ -239,7 +238,7 @@ function useFakeClaude(f: Fixture): void {
 async function cli(
   f: Fixture,
   command: (host: WorkflowHost) => Promise<unknown>
-): Promise<{ status: number; output: string }> {
+): ReturnType<typeof captureWorkflowCommand> {
   const result = await captureWorkflowCommand(
     f.home,
     async host => {
@@ -493,25 +492,18 @@ test('no App configuration preserves explicit environment over ambient credentia
 
 test('a detached child bootstraps App auth independently without minting in the parent', async () => {
   const f = await fixture({ ai: false });
-  const stdout = spyOnJsonStdout();
-  let payload = '';
-  try {
-    const args = ['workflow', 'run', 'app', 'verify', '--no-worktree', '--detach', '--json'];
-    const launched = await asCli(f, args, () =>
-      cli(f, host =>
-        workflowRunCommand(host, f.project, 'app', 'verify', {
-          noWorktree: true,
-          detach: true,
-          json: true,
-        })
-      )
-    );
-    payload = firstJsonPayload(stdout);
-    expect(launched.status, launched.output).toBe(0);
-  } finally {
-    stdout.mockRestore();
-  }
-  const ack = JSON.parse(payload) as { runId: string; logPath: string | null };
+  const args = ['workflow', 'run', 'app', 'verify', '--no-worktree', '--detach', '--json'];
+  const launched = await asCli(f, args, () =>
+    cli(f, host =>
+      workflowRunCommand(host, f.project, 'app', 'verify', {
+        noWorktree: true,
+        detach: true,
+        json: true,
+      })
+    )
+  );
+  expect(launched.status, launched.output).toBe(0);
+  const ack = JSON.parse(launched.stdout) as { runId: string; logPath: string | null };
   detachedRuns.push({ id: ack.runId, home: f.home, pidFile: f.ownerPidFile });
   const deadline = Date.now() + 20000;
   while (row(f)?.status !== 'completed' && Date.now() < deadline) await Bun.sleep(25);
@@ -592,19 +584,14 @@ test('cold signal preflights configuration before mutation, then admits with bot
       }),
       'signal'
     );
-  const stdout = spyOnJsonStdout();
-  try {
-    await cliOk(f, async () => {
-      process.env.GITHUB_APP_PRIVATE_KEY = 'invalid';
-      registerGitHubAppAuthProvider(null);
-      await expect(signal()).rejects.toBeInstanceOf(AppPrivateKeyError);
-    });
-    expect(row(f)?.metadata).toBe(paused.metadata);
-    const admitted = await cli(f, signal);
-    expect(admitted.status, admitted.output).toBe(0);
-  } finally {
-    stdout.mockRestore();
-  }
+  await cliOk(f, async () => {
+    process.env.GITHUB_APP_PRIVATE_KEY = 'invalid';
+    registerGitHubAppAuthProvider(null);
+    await expect(signal()).rejects.toBeInstanceOf(AppPrivateKeyError);
+  });
+  expect(row(f)?.metadata).toBe(paused.metadata);
+  const admitted = await cli(f, signal);
+  expect(admitted.status, admitted.output).toBe(0);
   expect(markers(f)).toBe('bash\nscript\nai\n');
 });
 
@@ -629,15 +616,8 @@ test('cold wake initializes credentials before admitting a due workflow', async 
   const paused = await pausedRun(f);
   const { resumeAt } = (JSON.parse(paused.metadata) as { wait: { resumeAt: string } }).wait;
   await Bun.sleep(Math.max(0, Date.parse(resumeAt) - Date.now() + 10));
-  const stdout = spyOnJsonStdout();
-  try {
-    const woken = await cli(f, host =>
-      workflowContinuationCommand(host, 'wake', [], { json: true })
-    );
-    expect(woken.status, woken.output).toBe(0);
-  } finally {
-    stdout.mockRestore();
-  }
+  const woken = await cli(f, host => workflowContinuationCommand(host, 'wake', [], { json: true }));
+  expect(woken.status, woken.output).toBe(0);
   expect(row(f)?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\nai\n');
 });

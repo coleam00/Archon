@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
-import { chmod, lstat, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -170,6 +180,53 @@ test('a run with a directory linked outside the workspace is kept whole and neve
   } finally {
     info.mockRestore();
   }
+});
+
+test('a run holding a link whose target is missing, through a directory relocated outside the workspace, is never eligible and the link survives', async () => {
+  const outside = roots(await mkdtemp(join(tmpdir(), 'run-retention-outside-')));
+  await writeRunFiles(projectRoot, id(1));
+  await writeRunFiles(projectRoot, id(2));
+  // Link targets are spelled through the real home (macOS's tmpdir is itself a link), so
+  // only the relocated directory puts them outside.
+  const realRoot = await realpath(projectRoot);
+  // The operator moved a project directory elsewhere and linked it back; run 1 links to a
+  // file in it that is gone, spelled through the in-workspace link.
+  await mkdir(join(outside, 'shared'));
+  await symlink(join(outside, 'shared'), join(projectRoot, 'shared'));
+  const dangling = join(getRunArtifactsDirForRoot(projectRoot, id(1)), 'dangling');
+  await symlink(join(realRoot, 'shared', 'gone'), dangling);
+  // Run 2 links through an in-workspace link that is itself dangling and points outside.
+  await symlink(join(outside, 'gone'), join(projectRoot, 'dl'));
+  const chained = join(getRunArtifactsDirForRoot(projectRoot, id(2)), 'chained');
+  await symlink(join(realRoot, 'dl', 'x'), chained);
+  // Run 3 steps up out of a directory link: `..` applies to where the link really leads, so
+  // the missing `gone` is outside, though the spelling's `..` would put it back in the repo.
+  await writeRunFiles(projectRoot, id(3));
+  await mkdir(join(outside, 'sub'));
+  await symlink(join(outside, 'sub'), join(projectRoot, 'hop'));
+  const parentRelative = join(getRunArtifactsDirForRoot(projectRoot, id(3)), 'up');
+  await symlink(`${join(realRoot, 'hop')}/../gone`, parentRelative);
+  // Run 4 names a file as a directory: nothing past it exists, so a `..` after it cannot
+  // step back, through `back`, into the repo.
+  await writeRunFiles(projectRoot, id(4));
+  await writeFile(join(outside, 'sub', 'file'), 'not a directory');
+  await symlink(realRoot, join(outside, 'sub', 'back'));
+  const blocked = join(getRunArtifactsDirForRoot(projectRoot, id(4)), 'blocked');
+  await symlink(`${join(realRoot, 'hop', 'file')}/../back/gone`, blocked);
+  const runs = [1, 2, 3, 4];
+  const { store, claims } = storeOf({ eligible: runs.map(n => run(n)), kept: [] });
+
+  const dry = await runRetentionPass(store, { days: 14, apply: false });
+  expect(dry.projects).toEqual([]);
+  expect(dry.kept.map(({ runId, reason }) => ({ runId, reason }))).toEqual(
+    runs.map(n => ({ runId: id(n), reason: 'outside_workspace' }))
+  );
+
+  const applied = await runRetentionPass(store, { days: 14, apply: true });
+  expect(claims).toEqual([]);
+  expect(applied.projects).toEqual([]);
+  for (const link of [dangling, chained, parentRelative, blocked])
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
 });
 
 test('on PostgreSQL every eligible run keeps its files and is reported as a shared database', async () => {

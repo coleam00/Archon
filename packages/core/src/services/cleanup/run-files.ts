@@ -15,8 +15,8 @@
  */
 import type { Dirent } from 'node:fs';
 import { constants } from 'node:fs';
-import { access, lstat, readdir, readlink, realpath, rm } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { access, lstat, readdir, readlink, realpath, rm, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 import {
   RUN_ID_PATTERN,
   getArchonWorkspacesPath,
@@ -91,6 +91,13 @@ function runPaths(root: string, runId: string): RunPath[] {
 
 function isNotFound(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+/** A path that does not exist, or runs through a file where it names a directory. */
+function isMissing(error: unknown): boolean {
+  return (
+    isNotFound(error) || (error instanceof Error && 'code' in error && error.code === 'ENOTDIR')
+  );
 }
 
 function describe(error: unknown): string {
@@ -322,8 +329,8 @@ export interface OrphanRunFiles {
   orphans: OrphanRunFile[];
   /**
    * Paths that are not where their names say (`containment`), never followed or removed:
-   * owner directories, project roots and run directories left unscanned, and run-id
-   * entries that are links other than the engine's own.
+   * owner directories, project roots and run directories left unscanned, and run-id paths,
+   * with or without a row, that are or hold links out of the workspace (`removalCandidate`).
    */
   linked: { path: string; linksTo: string }[];
   /**
@@ -332,6 +339,12 @@ export interface OrphanRunFiles {
    * so its leftovers land here first.
    */
   deferred: { paths: DeferredRunFile[]; readyAt: Date | null };
+  /**
+   * Run-id paths that could not be classified (`removalCandidate` failed, such as a link
+   * cycle), with the error. Nothing is listed for them, so nothing removes them, and the
+   * scan goes on with the other runs, as retention does per run.
+   */
+  failed: { path: string; file: RunFileKind; error: string }[];
 }
 
 /**
@@ -356,7 +369,9 @@ async function children(path: string): Promise<Dirent[]> {
  * Projects sit two levels under the workspaces root (`owner/repo`, `_folder/<slug>`,
  * `@cwd/<name>`); symlinked entries are never followed (a run's source link is listed, and
  * removing it unlinks it), and a project root or run directory that links elsewhere is
- * reported in `linked`, not scanned. A run path that changed within
+ * reported in `linked`, not scanned, as is any run-id path, with or without a row, that is
+ * or holds a link out of the workspace. A run-id path that cannot be classified is in
+ * `failed` and listed nowhere else. A run path that changed within
  * {@link ORPHAN_MIN_AGE_MS} is counted in `deferred`, not listed. `projects` scans only
  * those roots, so a caller can keep the projects whose scan succeeded.
  */
@@ -369,6 +384,7 @@ export async function findOrphanRunFiles(
     orphans: [],
     linked: [],
     deferred: { paths: [], readyAt: null },
+    failed: [],
   };
   let roots = projects;
   if (roots === undefined) {
@@ -482,14 +498,62 @@ export async function removalCandidate(
   return outside.length > 0 ? { outside } : { bytes };
 }
 
-/** Where a link leads: its resolved path, or the path it names when that does not exist. */
+/** Windows takes either separator, so a link's target may mix them. */
+const SEPARATORS = sep === '/' ? '/' : /[\\/]/;
+
+/**
+ * Where a path really leads: its real path or, when it does not exist, as far as it gets,
+ * walked one component at a time on disk, in the order the filesystem would. A `..` steps
+ * up from where the walk really is, never from the spelling, and a dangling link is followed
+ * from where it really sits. The walk ends at the first component that is missing, or at one
+ * that is not a directory when more follow, and names that place: nothing past it exists, so
+ * no later `.` or `..` can bring the target back inside the workspace. A loop of links is
+ * `realpath`'s ELOOP, thrown, so nothing is removed.
+ */
 async function linkTarget(path: string): Promise<string> {
   try {
     return await realpath(path);
   } catch (error) {
-    if (isNotFound(error)) return resolve(dirname(path), await readlink(path));
+    if (!isMissing(error)) throw error;
+  }
+  const root = parse(path).root;
+  let at = root;
+  for (const part of path.slice(root.length).split(SEPARATORS)) {
+    if (part === '') continue;
+    const next = await walkStep(at, part);
+    if (typeof next === 'object') return next.end;
+    at = next;
+  }
+  return at;
+}
+
+/**
+ * One component of `linkTarget`'s walk from `at`, which exists and is real: where the walk
+ * stands after it, or `end`, the place the walk stops.
+ */
+async function walkStep(at: string, part: string): Promise<string | { end: string }> {
+  // A path that is not a directory cannot be entered, not even by `.` or `..`.
+  if (!(await stat(at)).isDirectory()) return { end: at };
+  if (part === '.') return at;
+  if (part === '..') return dirname(at);
+  const next = join(at, part);
+  let info;
+  try {
+    info = await lstat(next);
+  } catch (error) {
+    if (isMissing(error)) return { end: next };
     throw error;
   }
+  if (!info.isSymbolicLink()) return next;
+  try {
+    return await realpath(next);
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+  }
+  // A dangling link: walk its target, joined as spelled, because `join` and `resolve` would
+  // apply its `..` before the walk can.
+  const target = await readlink(next);
+  return { end: await linkTarget(isAbsolute(target) ? target : `${at}${sep}${target}`) };
 }
 
 /** One of a project's run directories, holding one kind of run file. */
@@ -515,7 +579,11 @@ function sourceRunsDir(project: string): string {
   return join(getStoragePathsForRoot(project).workflowSourceRoot, 'runs');
 }
 
-/** Add one run directory's entries with no row to `result`, as orphans or deferred. */
+/**
+ * Add one run directory's entries to `result`: those that are or hold links out of the
+ * workspace as `linked`, those that could not be classified as `failed`, and those with no
+ * row as orphans or deferred.
+ */
 async function scanRunDirectory(
   project: string,
   { parent, kind, idOf }: RunDirectory,
@@ -527,23 +595,22 @@ async function scanRunDirectory(
     const id = idOf(entry.name);
     if (id === null || !RUN_ID_PATTERN.test(id)) continue;
     const path = join(parent, entry.name);
-    // A link that is not the engine's own is shown and never removed, whatever run it is
-    // named for: retention refuses it too (`runPathsOutsideWorkspace`).
-    if (entry.isSymbolicLink()) {
-      const where = await containment(path);
-      if (typeof where === 'object') {
-        result.linked.push({ path, linksTo: where.linksTo });
-        continue;
-      }
+    // A path that is, or holds, a link out of the workspace is shown and never removed,
+    // whether or not its run has a row: the check retention reads too
+    // (`runPathsOutsideWorkspace`). An orphan is listed only when its removal could go ahead.
+    let candidate;
+    try {
+      candidate = await removalCandidate(path);
+    } catch (error) {
+      result.failed.push({ path, file: kind, error: describe(error) });
+      continue;
     }
-    if (await hasRow(id)) continue;
-    // An orphan is listed only when its removal could go ahead; what stops it is shown.
-    const candidate = await removalCandidate(path);
     if (candidate === 'missing') continue;
     if ('outside' in candidate) {
       result.linked.push(...candidate.outside);
       continue;
     }
+    if (await hasRow(id)) continue;
     const changed = (await lstat(path)).mtimeMs;
     const found = { path, project, file: kind, bytes: candidate.bytes };
     if (now - changed >= ORPHAN_MIN_AGE_MS) {
