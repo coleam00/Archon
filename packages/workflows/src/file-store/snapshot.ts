@@ -11,7 +11,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { IWorkflowStore, RunFilesRetention } from '../store';
-import { listArchivedRunIds, readRunState } from './commit';
+import { countArchivedRunEvents, listArchivedRunIds, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
 
 /**
@@ -26,8 +26,9 @@ export const fileStoreEventRetention = async (): Promise<{ kind: 'append_only' }
 export interface FileStoreSnapshot {
   runs: ReadonlyMap<string, WorkflowRun>;
   /**
-   * Committed event rows per run, including deleted runs whose logs the archive keeps for
-   * the feed. A key with no entry in `runs` is a deleted run.
+   * Committed event rows per run: a live run's history, and every row the feed still
+   * delivers from a deleted run's archived log. A key with no entry in `runs` is a deleted
+   * run.
    */
   events: ReadonlyMap<string, number>;
   /** What the store's `listRunFilesRetention` answers for these runs. */
@@ -50,11 +51,12 @@ export async function readFileStoreSnapshot(
     events.set(state.run.id, state.events.length);
   }
   // A deleted run stays out of `runs`, so it is never a retention candidate or readable as
-  // a run. Deletion moves the log out of `runs/<id>/` and ids are never reused, so no run
-  // is counted twice.
+  // a run. Its rows are counted as the feed delivers them. Deletion makes the archive
+  // directory before it moves the log there, so an archive with no rows yet must not
+  // replace the live count; ids are never reused, so no run is counted twice.
   for (const id of await listArchivedRunIds(root)) {
-    const state = await readRunState(root, id, true);
-    if (state) events.set(id, state.events.length);
+    const count = await countArchivedRunEvents(root, id);
+    if (count > 0) events.set(id, count);
   }
   // The same view the store answers through; retention reads no events.
   const view = createTransactionView(runs, [], getCodebase, new Map());

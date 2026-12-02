@@ -249,6 +249,14 @@ async function readFeedLog(root: string, id: string): ReturnType<typeof readLog>
   const live = await readLog(root, id);
   return live.lines.length ? live : readLog(root, id, true);
 }
+/**
+ * Event rows a deleted run's archived log holds: every committed line's events, as the
+ * feed delivers them. Retractions only hide events from a live run's history.
+ */
+export async function countArchivedRunEvents(root: string, id: string): Promise<number> {
+  const { lines } = await readLog(root, id, true);
+  return lines.reduce((sum, line) => sum + line.events.length, 0);
+}
 async function archiveRunLog(root: string, id: string): Promise<void> {
   const source = runPath(root, id);
   const target = archivedRunPath(root, id);
@@ -299,12 +307,8 @@ async function readLastLogLine(root: string, id: string): Promise<RunCommitLine 
     await file.close();
   }
 }
-export async function readRunState(
-  root: string,
-  id: string,
-  archived = false
-): Promise<RunState | null> {
-  const { lines } = await readLog(root, id, archived);
+export async function readRunState(root: string, id: string): Promise<RunState | null> {
+  const { lines } = await readLog(root, id);
   const last = lines.at(-1);
   if (!last) return null;
   const retracted = new Set(lines.flatMap(line => line.retract));

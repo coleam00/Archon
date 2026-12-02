@@ -66,13 +66,14 @@ test("counts a deleted run's retained rows as the feed returns them, without mak
   const store = await createFileWorkflowStore({ root });
   const head = await store.getWorkflowEventHead();
   const run = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
-  await store.createWorkflowEvent({ workflow_run_id: run.id, event_type: 'workflow_started' });
-  await store.createWorkflowEvent({
-    workflow_run_id: run.id,
-    event_type: 'workflow_artifact',
-    step_name: 'a',
-  });
+  // Recovery from a fan-out cancellation retracts the cancel from the run's history; the
+  // feed still delivers it, so a deleted run's count must include it.
+  await store.claimPendingWorkflowRun(run.id);
+  await store.cancelFanOutRun(run.id, 'fan_out_orphan');
+  await store.recoverCancelledFanOutRun(run.id);
+  await store.persistWorkflowEvent({ workflow_run_id: run.id, event_type: 'workflow_started' });
   await store.cancelWorkflowRun(run.id);
+  const history = (await store.listWorkflowEvents(run.id)).length;
   await store.deleteWorkflowRun(run.id);
 
   const snapshot = await readFileStoreSnapshot(root, noCodebase);
@@ -80,7 +81,7 @@ test("counts a deleted run's retained rows as the feed returns them, without mak
   const fed = (await store.readWorkflowEventsAfter(head, { limit: 1000 })).events.filter(
     delivery => delivery.event.workflow_run_id === run.id
   );
-  expect(fed.length).toBeGreaterThanOrEqual(3);
+  expect(fed.length).toBeGreaterThan(history);
   expect(snapshot.events.get(run.id)).toBe(fed.length);
   expect(snapshot.runs.has(run.id)).toBe(false);
   const retention = await snapshot.listRunFilesRetention(0);
