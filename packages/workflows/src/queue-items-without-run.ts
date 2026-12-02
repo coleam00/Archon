@@ -58,7 +58,7 @@ import type { StoredItemAsk } from './schemas/item-ask';
 import type { StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
-import type { IWorkflowStore } from './store';
+import type { IWorkflowStore, WorkflowStoreKind } from './store';
 
 /** The store reads an ask's queue item needs. */
 export type AskItemStore = Pick<
@@ -517,8 +517,15 @@ export async function refusedStartItems(
 /** The command that installs the install's wake watcher job. */
 export const WAKE_SCHEDULE_INSTALL_COMMAND = 'archon workflow wake schedule install';
 
-/** Every command that starts a waker: the wake watcher job, or a server's scheduler. */
-const WAKER_COMMANDS = [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
+/**
+ * The commands that start a waker on a store of `kind`: the wake watcher job, or a server's
+ * scheduler, which runs on the database store only (the server refuses `store: files`).
+ */
+function wakerCommands(kind: WorkflowStoreKind): string[] {
+  return kind === 'files'
+    ? [WAKE_SCHEDULE_INSTALL_COMMAND]
+    : [WAKE_SCHEDULE_INSTALL_COMMAND, 'archon serve'];
+}
 
 /**
  * That no waker passes on this install, as a host judges it from the last passes wakers
@@ -533,15 +540,17 @@ export interface WakerAbsence {
 export interface NoWakerSource {
   /** Undefined while a waker may still pass, which lists nothing. */
   absence(now: Date): Promise<WakerAbsence | undefined>;
-  /** The due continuations one wake pass would take now: the pass's own selection. */
+  /** Every due continuation a wake pass would take, in its order: the pass's own rule. */
   due(now: Date): Promise<WorkflowRun[]>;
+  /** The store this install runs, which decides the commands that start a waker. */
+  storeKind(): Promise<WorkflowStoreKind>;
 }
 
 /**
  * The due continuations no waker resumes, as the install's one queue item, for
- * `AttentionQueueSource.itemsWithoutRun`. Due is what a wake pass would take now
- * (`NoWakerSource.due`), so the two cannot disagree, and it is read only once no waker
- * passes. Once a waker passes, or resumes the runs, the next read lists nothing.
+ * `AttentionQueueSource.itemsWithoutRun`. Due is every continuation a wake pass would take,
+ * by the pass's own rule (`NoWakerSource.due`), so the two cannot disagree; it is read only
+ * once no waker passes. Once a waker passes, or resumes the runs, the next read lists nothing.
  */
 export async function noWakerItems(
   store: Pick<IWorkflowStore, 'getCodebase'>,
@@ -570,7 +579,7 @@ export async function noWakerItems(
       pausedAt: null,
       continuations,
       lastPass: absent.lastPass,
-      wakeWith: [...WAKER_COMMANDS],
+      wakeWith: wakerCommands(await source.storeKind()),
     },
   ];
 }

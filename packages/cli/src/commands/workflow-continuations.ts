@@ -10,6 +10,7 @@ import {
   type ContinuationAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
+import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -23,6 +24,7 @@ import { writeStdout } from '../utils/stdout';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 
 import { startRetentionLoop } from './wake-retention';
+import { getLog } from './workflow-shared';
 import {
   followedWakeJob,
   lastPassRecorder,
@@ -732,9 +734,16 @@ async function wake(
       const errors: string[] = [];
       const passOk = await wakePass(host, json, errors);
       await record('wake', passOk, errors);
+      // A wake no job started records its passes apart, so attention can tell one passes.
+      if (job === undefined)
+        await recordWakePass(values.watch === true ? 'watch' : 'once', passOk, errors).catch(
+          (error: unknown) => {
+            getLog().warn({ err: error }, 'wake.waker_pass_record_failed');
+          }
+        );
       ok = passOk && ok;
       if (!values.watch || control.stopped()) break;
-      await control.sleep(5_000);
+      await control.sleep(WAKE_PASS_INTERVAL_MS);
     } while (!control.stopped());
   } finally {
     // The observation loop ends with this one, after the pass it is in.

@@ -288,7 +288,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('no_waker'),
     ...itemBase,
-    /** The continuations one wake pass would resume now, in the order it takes them. */
+    /** Every due continuation a wake pass would take, in the order it takes them. */
     continuations: z
       .array(
         z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
@@ -296,7 +296,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
       .min(1),
     /** When a waker last ran a continuation scan on this install; null when none is recorded. */
     lastPass: z.string().nullable(),
-    /** The commands that start a waker on this install. */
+    /** The commands that start a waker on this install's store. */
     wakeWith: z.array(z.string()).min(1),
   }),
 ]);

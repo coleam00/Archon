@@ -8,7 +8,7 @@ import {
   type ContinuationAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
-import { recordWakePass } from '@archon/core/workflows/wake-last-pass';
+import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
@@ -16,7 +16,6 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 
 const log = createLogger('workflow-resume-service');
-const CONTINUATION_SCAN_INTERVAL_MS = 5_000;
 let continuationScheduler: ReturnType<typeof setInterval> | undefined;
 let scanInProgress = false;
 
@@ -305,7 +304,7 @@ export function startWorkflowContinuationScheduler(
           }
         )
         // The record attention reads to tell that a waker passes (`wakerAbsence`).
-        .then(errors => recordWakePass(errors.length === 0, errors))
+        .then(errors => recordWakePass('watch', errors.length === 0, errors))
         .catch((error: unknown) => {
           log.warn({ err: error }, 'workflow_continuation_pass_record_failed');
         })
@@ -316,7 +315,7 @@ export function startWorkflowContinuationScheduler(
     onTick?.();
   };
   tick();
-  continuationScheduler = setInterval(tick, CONTINUATION_SCAN_INTERVAL_MS);
+  continuationScheduler = setInterval(tick, WAKE_PASS_INTERVAL_MS);
   continuationScheduler.unref?.();
 }
 

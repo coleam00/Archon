@@ -13365,6 +13365,7 @@ export interface components {
       lastPass: {
         at: string;
         pid: number;
+        host?: string;
         ok: boolean;
         parts: {
           wake?: {

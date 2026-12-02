@@ -21,7 +21,7 @@ import { workflowEventCursor } from '@archon/workflows/store';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { dueContinuationsForPass } from '@archon/core/workflows/continuation-resume';
+import { eligibleDueContinuations } from '@archon/core/workflows/continuation-resume';
 import {
   createInMemoryWorkflowHostStore,
   createInMemoryWorkflowStore,
@@ -1531,8 +1531,10 @@ test('due continuations no waker passes are one item in every scope, with the co
       wakeWith: ['archon workflow wake schedule install', 'archon serve'],
     }),
   ]);
-  // Exactly the runs a wake pass would take now.
-  const pass = (await dueContinuationsForPass(store, new Date())).map(run => run.id);
+  // Exactly the runs a wake pass would take, by its own rule.
+  const pass = (await eligibleDueContinuations(store, new Date(), Number.MAX_SAFE_INTEGER)).map(
+    run => run.id
+  );
   expect(pass.sort()).toEqual([quota.id, waiting.id].sort());
   const item = items[0];
   expect(item?.kind === 'no_waker' && item.continuations.map(due => due.runId).sort()).toEqual(

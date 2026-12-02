@@ -541,7 +541,7 @@ function unreadableStartLines(
 function noWakerLines(item: Extract<AttentionQueueItem, { kind: 'no_waker' }>): string[] {
   const count = item.continuations.length;
   return [
-    `${count === 1 ? '1 continuation is' : `${String(count)} continuations are`} due for the next wake pass, and no waker on this install passes:`,
+    `${count === 1 ? '1 continuation is' : `${String(count)} continuations are`} due, and no waker on this install passes:`,
     ...item.continuations.map(
       ({ runId, workflow, project }) =>
         `  ${runId}  ${workflow}  ${project?.name ?? '(no project)'}`

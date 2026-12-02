@@ -71,9 +71,14 @@ describe('due continuations no waker resumes', () => {
     item_id: null,
   });
   const store = { getCodebase: async () => null };
-  const sourceOf = (runs: WorkflowRun[], lastPass: string | null | undefined) => ({
+  const sourceOf = (
+    runs: WorkflowRun[],
+    lastPass: string | null | undefined,
+    kind: 'database' | 'files' = 'database'
+  ) => ({
     absence: async () => (lastPass === undefined ? undefined : { lastPass }),
     due: mock(async (_now: Date) => runs),
+    storeKind: async () => kind,
   });
 
   test("are one item for the install, naming each run with its project, the last pass and a waker's commands", async () => {
@@ -99,6 +104,11 @@ describe('due continuations no waker resumes', () => {
       ['c', 'wf-c', '_cwd/web'],
       ['d', 'wf-d', null],
     ]);
+  });
+
+  test('offer only the wake job on the file store, which no server serves', async () => {
+    const [item] = await noWakerItems(store, sourceOf([dueRun('a', 'web')], null, 'files'), now);
+    expect(item?.wakeWith).toEqual(['archon workflow wake schedule install']);
   });
 
   test('are none while a waker may pass, without reading what is due, or when nothing is due', async () => {

@@ -2,14 +2,13 @@
  * What a `workflow wake --watch` started by the installed wake job knows about that job: the
  * job's definition file it follows, the sources file it loaded, and the record of its passes.
  * The job discards the watch's output, so this record is what `wake schedule status` and
- * `trigger check` read. A `workflow wake` that follows no job, one-shot or a watch started
- * by hand, records its wake passes in the record every other waker writes (`recordWakePass`).
+ * `trigger check` read. A watch started with no job installed follows nothing and records
+ * nothing.
  */
 import { statSync } from 'node:fs';
-import { createLogger } from '@archon/paths';
+import { currentProcessOwner } from '@archon/paths/process-owner';
 import { nativeScheduleDefinition } from '../triggers/native-schedule';
 import {
-  recordWakePass,
   wakeLastPassPath,
   writeWakeLastPass,
   type WakeLastPass,
@@ -73,10 +72,9 @@ export function wakeJobChange(
 }
 
 /**
- * Records each loop's latest pass for the installed job. A `wake` that follows no job
- * records only its wake passes, in the other wakers' record (`recordWakePass`). Nothing is
- * recorded for the job once it was removed or replaced, so a pass that ends after `remove`
- * leaves no record behind. A record that cannot be written never fails the pass.
+ * Records each loop's latest pass for the installed job. Nothing is recorded by a watch that
+ * follows no job, nor once the job was removed or replaced, so a pass that ends after
+ * `remove` leaves no record behind. A record that cannot be written never fails the pass.
  * `write` stores one record; it is a parameter so a test can hold a write and see the queue.
  */
 export function lastPassRecorder(
@@ -95,20 +93,14 @@ export function lastPassRecorder(
   // path, so writes take turns.
   let writing: Promise<void> = Promise.resolve();
   return async (part, ok, errors, result) => {
-    if (job === undefined) {
-      if (part === 'wake')
-        await recordWakePass(ok, errors).catch((error: unknown) => {
-          createLogger('cli.wake').warn({ err: error }, 'wake.last_pass_record_failed');
-        });
-      return;
-    }
-    if (fileIdentity(job.path) !== job.identity) return;
+    if (job === undefined || fileIdentity(job.path) !== job.identity) return;
     const at = new Date().toISOString();
     parts[part] = { at, ok, errors: [...errors], ...result };
     if (!ok) lastFailure = { at, errors: [...errors] };
     const pass: WakeLastPass = {
       at,
       pid: process.pid,
+      host: currentProcessOwner.host,
       ok: Object.values(parts).every(entry => entry?.ok !== false),
       // A snapshot of which entries this record saw, so a record still queued behind an
       // earlier write keeps the parts its own `ok` was computed from. A record replaces its

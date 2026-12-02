@@ -89,8 +89,12 @@ export function attentionQueueSource<
       ...(await noWakerItems(store, {
         absence: now => wakerAbsence(now),
         // Loaded only once no waker passes, so an ordinary read pays nothing for it.
+        // Every due run, not one pass's batch, so each reader can find their own among them.
         due: async now =>
-          (await import('../workflows/continuation-resume')).dueContinuationsForPass(store, now),
+          (
+            await import('../workflows/continuation-resume')
+          ).eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+        storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
       })),
     ],
     branchOf: async run =>

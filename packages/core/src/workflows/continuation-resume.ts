@@ -239,19 +239,21 @@ const MAX_SOURCE_FAILURES = 3;
 const CONTINUATION_PASS_SIZE = 25;
 
 /**
- * The due continuations a wake pass on this host takes now, in the order it takes them: the
- * first `CONTINUATION_PASS_SIZE`, past the occurrences this host gave up on. The pass and
- * the attention queue's `no_waker` item both read it, so they cannot disagree.
+ * The due continuations a wake pass on this host would take, in the order it takes them,
+ * past the occurrences this host gave up on: the first `limit` of them. A pass takes
+ * `CONTINUATION_PASS_SIZE`; the attention queue's `no_waker` item reads them all. Both use
+ * this one rule, so they cannot disagree.
  */
-export async function dueContinuationsForPass(
+export async function eligibleDueContinuations(
   store: Pick<IWorkflowStore, 'listDueWorkflowContinuations'>,
-  now: Date
+  now: Date,
+  limit: number
 ): Promise<WorkflowRun[]> {
   const blockedCount = [...structuralFailures.values()].filter(
     state => state.count >= MAX_SOURCE_FAILURES
   ).length;
   // Blocked rows remain due for other hosts; fetch past them so they cannot starve this host.
-  return (await store.listDueWorkflowContinuations(now, CONTINUATION_PASS_SIZE + blockedCount))
+  return (await store.listDueWorkflowContinuations(now, limit + blockedCount))
     .filter(run => {
       const state = structuralFailures.get(run.id);
       if (state && !resumeCursorMatches(run, state.cursor)) {
@@ -260,7 +262,7 @@ export async function dueContinuationsForPass(
       }
       return (state?.count ?? 0) < MAX_SOURCE_FAILURES;
     })
-    .slice(0, CONTINUATION_PASS_SIZE);
+    .slice(0, limit);
 }
 
 export async function wakeDueWorkflowContinuations(
@@ -268,7 +270,7 @@ export async function wakeDueWorkflowContinuations(
   now: Date,
   resume: (run: WorkflowRun, cursor: WorkflowResumeCursor) => Promise<ContinuationAdmission>
 ): Promise<ContinuationWakeOutcome[]> {
-  const due = await dueContinuationsForPass(store, now);
+  const due = await eligibleDueContinuations(store, now, CONTINUATION_PASS_SIZE);
   return Promise.all(
     due.map(async (run): Promise<ContinuationWakeOutcome> => {
       const cursor = continuationCursor(run);
