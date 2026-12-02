@@ -161,14 +161,6 @@ function ForgeOverviewView({
           </p>
         )}
       </div>
-      <div>
-        <h2 className="text-xl font-semibold text-text-primary">
-          What's waiting on {forge.forge.name}
-        </h2>
-        <p className="text-console-13 text-text-secondary">
-          The lists that need someone, {you} first. Each card opens that exact list.
-        </p>
-      </div>
       <AttentionCards forgeName={forge.forge.name} stats={overview.stats} you={you} />
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -409,47 +401,56 @@ function AttentionCards({
   you: string;
 }): ReactElement | null {
   const cards = attentionCards(forgeName, stats, you);
+  // The heading promises cards, so it goes with them.
   if (cards.length === 0) return null;
   return (
-    <div className="grid grid-cols-1 gap-2.5 min-[640px]:grid-cols-2 min-[1180px]:grid-cols-4">
-      {cards.map(({ label, Icon, stat, tone, why, cta, note }) => {
-        const style = TONES[tone];
-        return (
-          <a
-            key={label}
-            href={stat.url}
-            {...external}
-            className={`flex flex-col gap-2.5 rounded-console-12 border p-3.5 hover:border-border-bright! ${style.card}`}
-          >
-            <span className="flex items-center gap-2 text-console-12 font-medium text-text-secondary">
-              <span
-                className={`grid size-6.5 shrink-0 place-items-center rounded-md ${style.icon}`}
-              >
-                <Icon aria-hidden className="size-3.5" />
-              </span>
-              {label}
-            </span>
-            <span className="flex items-baseline gap-1.5">
-              <span
-                className={`text-3xl font-semibold leading-none tracking-tight tabular-nums ${style.count}`}
-              >
-                {formatCount(stat.count)}
-              </span>
-              {note === undefined ? null : (
-                <span className="text-console-11 font-medium text-text-tertiary">{note}</span>
-              )}
-            </span>
-            <span className="min-h-8.5 text-console-11 text-text-tertiary">{why}</span>
-            <span
-              className={`mt-auto inline-flex items-center gap-1.25 text-console-12 font-semibold ${style.cta}`}
+    <>
+      <div>
+        <h2 className="text-xl font-semibold text-text-primary">What's waiting on {forgeName}</h2>
+        <p className="text-console-13 text-text-secondary">
+          The lists that need someone, {you} first. Each card opens that exact list.
+        </p>
+      </div>
+      <div className="grid grid-cols-1 gap-2.5 min-[640px]:grid-cols-2 min-[1180px]:grid-cols-4">
+        {cards.map(({ label, Icon, stat, tone, why, cta, note }) => {
+          const style = TONES[tone];
+          return (
+            <a
+              key={label}
+              href={stat.url}
+              {...external}
+              className={`flex flex-col gap-2.5 rounded-console-12 border p-3.5 hover:border-border-bright! ${style.card}`}
             >
-              {cta}
-              <ExternalLink aria-hidden className="size-3" />
-            </span>
-          </a>
-        );
-      })}
-    </div>
+              <span className="flex items-center gap-2 text-console-12 font-medium text-text-secondary">
+                <span
+                  className={`grid size-6.5 shrink-0 place-items-center rounded-md ${style.icon}`}
+                >
+                  <Icon aria-hidden className="size-3.5" />
+                </span>
+                {label}
+              </span>
+              <span className="flex items-baseline gap-1.5">
+                <span
+                  className={`text-3xl font-semibold leading-none tracking-tight tabular-nums ${style.count}`}
+                >
+                  {formatCount(stat.count)}
+                </span>
+                {note === undefined ? null : (
+                  <span className="text-console-11 font-medium text-text-tertiary">{note}</span>
+                )}
+              </span>
+              <span className="min-h-8.5 text-console-11 text-text-tertiary">{why}</span>
+              <span
+                className={`mt-auto inline-flex items-center gap-1.25 text-console-12 font-semibold ${style.cta}`}
+              >
+                {cta}
+                <ExternalLink aria-hidden className="size-3" />
+              </span>
+            </a>
+          );
+        })}
+      </div>
+    </>
   );
 }
 
@@ -473,8 +474,14 @@ function ActivityFeed({
     segments.push({ filter: 'pr', label: 'Pull/merge requests', count: stats.prs_open });
   if (issues !== undefined)
     segments.push({ filter: 'issue', label: 'Issues', count: stats.issues_open });
-  // A refresh can drop the list the chosen segment showed; "None open" would then be false.
+  // A refresh can drop the list the chosen segment showed; its empty line would then be false.
   const shown = segments.some(segment => segment.filter === filter) ? filter : 'all';
+  // "None open" may name only the lists the forge sent: an omitted list is unknown, not empty.
+  const listed = segments.filter(
+    segment => segment.filter !== 'all' && (shown === 'all' || segment.filter === shown)
+  );
+  const omitted =
+    prs === undefined ? 'pull/merge requests' : issues === undefined ? 'issues' : undefined;
   const items = [...(prs ?? []), ...(issues ?? [])]
     .filter(item => shown === 'all' || item.kind === shown)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
@@ -503,8 +510,15 @@ function ActivityFeed({
           ))}
         </div>
       </div>
+      {omitted === undefined || shown !== 'all' ? null : (
+        <p className="text-console-11 text-text-tertiary">
+          The forge did not send its open {omitted}, so they are not listed.
+        </p>
+      )}
       {items.length === 0 ? (
-        <p className="text-console-12 text-text-tertiary">None open.</p>
+        <p className="text-console-12 text-text-tertiary">
+          No open {listed.map(segment => segment.label.toLowerCase()).join(' or ')}.
+        </p>
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-console-12 border border-border bg-surface-elevated">
           {items.map(item => (

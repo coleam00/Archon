@@ -242,6 +242,27 @@ describe('the forge tab', () => {
     expect(html).toContain('>Issues 217</button>');
   });
 
+  test('a list the forge did not send is never read as empty, and no cards means no card heading', () => {
+    const html = render(
+      forge('Gitea', {
+        ...overview(),
+        stats: { issues_open: { count: 4, url: `${WEB}/issues` } },
+        pull_requests: [],
+        issues: undefined,
+      })
+    );
+    expect(html).not.toContain('None open');
+    expect(html).toContain('No open pull/merge requests.');
+    expect(html).toContain('The forge did not send its open issues, so they are not listed.');
+    expect(html).not.toContain('What&#x27;s waiting on');
+    expect(html).not.toContain('Each card opens that exact list');
+
+    const bothEmpty = render(forge('Gitea', { ...overview(), pull_requests: [], issues: [] }));
+    expect(bothEmpty).toContain('No open pull/merge requests or issues.');
+    expect(bothEmpty).not.toContain('did not send');
+    expect(bothEmpty).toContain('What&#x27;s waiting on Gitea');
+  });
+
   test('a project with no forge has no tab, no repository link and no rail counts', () => {
     const tabs = render({ kind: 'none' }, <ProjectViewTabs projectId="p1" active="runs" />);
     expect(tabs).toContain('href="/console/p/p1/chat"');
