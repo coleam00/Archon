@@ -1,6 +1,6 @@
 import { expandComposeInstance } from './dag/nodes/compose-fan-out/compose-fan-out-expansion';
 import { describe, test, expect } from 'bun:test';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import type { WorkflowDefinition } from './schemas';
 import { evaluateCondition } from './condition-evaluator';
 import { describeExecutionNode } from './node-execution';

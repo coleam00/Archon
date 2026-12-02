@@ -7,7 +7,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import { parseWorkflow } from './loader';
 import { qualifyWorkflowResources } from './packaged-workflow';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';

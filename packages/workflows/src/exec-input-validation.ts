@@ -4,6 +4,7 @@ import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
 import { readComposedMeta, type IncludeCommandContent } from './compiled-command';
 import { collectFileBackedCommandNames } from './command-file';
 import { INPUTS_REF } from './output-ref';
+import { sessionInputNames, type DeclaredInputs } from './workflow-inputs';
 import { isInlineScript } from './executor-shared';
 import type { TemplateSlot } from './template-walker';
 import { visitNodeTemplateSlots } from './template-walker';
@@ -109,11 +110,16 @@ function describeUnavailableEnvironmentRead(
   );
 }
 
+function sessionInputEnvironment(inputs: DeclaredInputs): ReadonlyMap<string, string> {
+  return new Map([...sessionInputNames(inputs)].map(name => [inputEnvKey(name), name]));
+}
+
 function validateTargetEnvironmentReads(
   workflow: Pick<WorkflowDefinition, 'inputs' | 'pack'>,
   target: ExecInputValidationTarget,
   source: ExecInputSource,
   declaredInputs: readonly string[],
+  sessionEnv: ReadonlyMap<string, string>,
   configuredEnvNames: ReadonlySet<string>
 ): ExecInputValidationResult {
   const errors: string[] = [];
@@ -123,6 +129,13 @@ function validateTargetEnvironmentReads(
   for (const name of availableNames) availableEnv.add(inputEnvKey(name));
 
   for (const read of scanEnvironmentReads(source.text, source.runtime)) {
+    const session = sessionEnv.get(read.name);
+    if (session !== undefined) {
+      errors.push(
+        `Node '${target.node.id}' reads '${read.name}' in ${source.label}, but '${session}' is a session input and cannot be read as a value`
+      );
+      continue;
+    }
     if (availableEnv.has(read.name)) continue;
     const isInputsRead = read.name.startsWith(INPUT_ENV_PREFIX);
     if (isInputsRead && workflow.inputs === undefined) continue;
@@ -151,12 +164,13 @@ export function validateExecInputTargets(
   // A pack setting reaches every node of the pack's workflows as an input when the
   // workflow runs directly. Included from another pack, the block reads only what its
   // includer passes: `findUnpassedPackSettingReads` checks that at include expansion.
+  const sessionEnv = sessionInputEnvironment(workflow.inputs);
   const declaredInputs = [
     ...new Set([
       ...Object.keys(workflow.inputs ?? {}),
       ...Object.keys(workflow.pack?.settings ?? {}),
     ]),
-  ];
+  ].filter(name => !sessionEnv.has(inputEnvKey(name)));
 
   for (const target of targets) {
     const source = resolveSource(target);
@@ -167,6 +181,7 @@ export function validateExecInputTargets(
       target,
       source,
       declaredInputs,
+      sessionEnv,
       configuredEnvNames
     );
     errors.push(...result.errors);
@@ -180,12 +195,30 @@ export function validateInlineExecInputs(
   workflow: WorkflowDefinition,
   configuredEnvNames?: ReadonlySet<string>
 ): ExecInputValidationResult {
-  return validateExecInputTargets(
+  const result = validateExecInputTargets(
     workflow,
     collectExecInputValidationTargets(workflow),
     inlineExecInputSource,
     configuredEnvNames
   );
+  const sessionsByEnv = sessionInputEnvironment(workflow.inputs);
+  if (sessionsByEnv.size === 0) return result;
+  const errors = [...result.errors];
+  for (const node of workflow.nodes) {
+    if (isIncludeDirective(node)) continue;
+    visitNodeTemplateSlots(node, slot => {
+      if (slot.name !== 'loop.until_bash' && slot.name !== 'loop_group.until_bash') return;
+      for (const read of scanEnvironmentReads(slot.value, 'sh')) {
+        const session = sessionsByEnv.get(read.name);
+        if (session !== undefined) {
+          errors.push(
+            `Node '${slot.owner.id}' reads '${read.name}' in ${slot.path}, but '${session}' is a session input and cannot be read as a value`
+          );
+        }
+      }
+    });
+  }
+  return { ...result, errors };
 }
 
 /** A raw `INPUTS_<NAME>` read of a pack setting that nothing passes to the included node. */

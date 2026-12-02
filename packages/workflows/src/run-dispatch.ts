@@ -32,6 +32,7 @@ import {
 } from './schemas';
 import type { JsonValue } from './output-ref';
 import { resolveRunStartInputs } from './pack-settings';
+import { includeOnlyRefusal } from './workflow-inputs';
 import { isContainerRun, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { executionClaim } from './store';
@@ -221,6 +222,7 @@ function refuseInvalidDispatch(
   opts: ExecuteWorkflowOptions,
   isContinuation: boolean
 ): void {
+  includeOnlyRefusal(workflow.inputs, `Cannot run workflow '${workflow.name}'`);
   const outcomeDeclarationError = validateWorkflowResultContract(workflow);
   if (outcomeDeclarationError !== null) {
     throw new Error(`Invalid workflow '${workflow.name}': ${outcomeDeclarationError}`);

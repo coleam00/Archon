@@ -16,7 +16,7 @@ import {
 import { serializeDeferredNodeUsage } from './node-record-serialization';
 import type { NodeExecutionRecord } from './schemas/node-execution';
 import type { NodeStateEventInput } from './store';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import { mapOf, nodeById, wf } from './include-expander.fixtures';
 
 const completedRecord = (): NodeExecutionRecord => ({

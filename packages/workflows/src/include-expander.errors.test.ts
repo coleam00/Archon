@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import { isSourceReadFailure } from './workflow-source';
 import { COMPOSE_FAN_OUT_STEP_MARKER } from './fan-out-identity';
 import { wf, mapOf } from './include-expander.fixtures';
@@ -17,7 +17,11 @@ describe('missing include discovery errors', () => {
   });
 
   test.each([
-    ['Missing', "Node 'wrapped': invalid definition", 'validation_error'],
+    [
+      'Missing',
+      "Node 'wrapped': include target 'Missing' failed to load from invalid.yaml: invalid definition",
+      'validation_error',
+    ],
     [
       'missing',
       "Node 'wrapped': include target 'Missing' not found; it may be declared in an unreadable source (unreadable.yaml: source unavailable)",

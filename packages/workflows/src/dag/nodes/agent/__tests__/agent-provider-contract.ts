@@ -31,7 +31,7 @@ import {
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../../../../event-emitter';
 import type { DagNode, WorkflowDefinition } from '../../../../schemas';
 import { dagNodeSchema } from '../../../../schemas';
-import { expandWorkflowIncludes } from '../../../../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../../../../test-utils';
 import type { IWorkflowStore } from '../../../../store';
 
 export function registerProviderEventsTests() {

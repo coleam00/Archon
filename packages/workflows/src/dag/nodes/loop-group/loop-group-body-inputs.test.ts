@@ -23,7 +23,7 @@ import {
 import { executeDagWorkflow } from '../../../dag-executor';
 import type { DagNode } from '../../../schemas';
 import { workflowDefinitionSchema } from '../../../schemas';
-import { expandWorkflowIncludes } from '../../../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../../../test-utils';
 import type { IWorkflowStore } from '../../../store';
 
 describe('loop_group body inputs: included blocks, command files and loop variables', () => {
