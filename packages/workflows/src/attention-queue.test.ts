@@ -370,6 +370,7 @@ describe('pause timestamps, domain-agnostic staleness, and option evidence', () 
     output_root: null,
     checkout_baseline: null,
     item_id: 'item-1',
+    files_retired_at: null,
     ...overrides,
   });
 
