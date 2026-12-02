@@ -40,6 +40,12 @@ import type { RunFilesReport } from '../../schemas/run-files';
 
 export type { RunFilesReport };
 
+/** A path that is not where its name says: listed, never followed, measured or removed. */
+export interface LinkedPath {
+  path: string;
+  linksTo: string;
+}
+
 /** Removes one path and everything under it; injected by tests to fail a removal. */
 export type RemovePath = (path: string) => Promise<void>;
 
@@ -409,6 +415,22 @@ export async function workspaceProjects(): Promise<{
   return found;
 }
 
+/**
+ * The links among `paths` that lead out of the workspaces root, with where they lead, as
+ * `containment` resolves a link. Links that stay inside it are left out: a worktree's
+ * dependency links are its own business.
+ */
+export async function linksOutOfWorkspace(paths: readonly string[]): Promise<LinkedPath[]> {
+  if (paths.length === 0) return [];
+  const workspaces = await realpath(getArchonWorkspacesPath());
+  const outside: LinkedPath[] = [];
+  for (const path of paths) {
+    const linksTo = await linkTarget(path);
+    if (!isPathInside(workspaces, linksTo)) outside.push({ path, linksTo });
+  }
+  return outside;
+}
+
 /** Where a link leads: its resolved path, or the path it names when that does not exist. */
 async function linkTarget(path: string): Promise<string> {
   try {
@@ -492,6 +514,7 @@ async function scanSourceStore(project: string, result: OrphanRunFiles): Promise
     result.linked.push({ path: getWorkflowSourceStoreDirForRoot(project), linksTo: freed.linksTo });
     return;
   }
+  result.linked.push(...freed.linked);
   for (const entry of freed.entries)
     result.orphans.push({ ...entry, project, kind: 'source-entry', file: 'source' });
 }
@@ -504,19 +527,39 @@ async function scanSourceStore(project: string, result: OrphanRunFiles): Promise
 export async function sourceEntriesFreedBy(
   project: string,
   leaving: ReadonlySet<string>
-): Promise<'missing' | { linksTo: string } | { entries: { path: string; bytes: number }[] }> {
+): Promise<
+  | 'missing'
+  | { linksTo: string }
+  | { entries: { path: string; bytes: number }[]; linked: LinkedPath[] }
+> {
   const storeDir = getWorkflowSourceStoreDirForRoot(project);
   const where = await containment(storeDir);
   if (where === 'missing') return 'missing';
   if (where !== 'contained') return { linksTo: where.linksTo };
+  const linked = await linkedStoreEntries(storeDir);
   const paths = await unreferencedEntries({
     storeDir,
     runsDir: sourceRunsDir(project),
     ignoring: leaving,
+    keeping: new Set(linked.map(entry => entry.path)),
   });
   const entries: { path: string; bytes: number }[] = [];
   for (const path of paths) entries.push({ path, bytes: await pathBytes(path) });
-  return { entries };
+  return { entries, linked };
+}
+
+/**
+ * The store's entries that are not where their names say (`containment`), such as a
+ * capture moved elsewhere and linked back: listed, never withdrawn or removed.
+ */
+async function linkedStoreEntries(storeDir: string): Promise<LinkedPath[]> {
+  const linked: LinkedPath[] = [];
+  for (const entry of await children(storeDir)) {
+    const path = join(storeDir, entry.name);
+    const where = await containment(path);
+    if (typeof where === 'object') linked.push({ path, linksTo: where.linksTo });
+  }
+  return linked;
 }
 
 /**
@@ -540,7 +583,12 @@ async function sweepSourceStore(
       });
       return;
     }
-    withdrawn = await withdrawUnreferencedEntries({ storeDir, runsDir: sourceRunsDir(project) });
+    const linked = await linkedStoreEntries(storeDir);
+    withdrawn = await withdrawUnreferencedEntries({
+      storeDir,
+      runsDir: sourceRunsDir(project),
+      keeping: new Set(linked.map(entry => entry.path)),
+    });
   } catch (error) {
     report.failed.push({ path: storeDir, error: `not swept: ${describe(error)}` });
     return;

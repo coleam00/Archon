@@ -98,6 +98,9 @@ test('prints each category with its parts, the paths it does not follow, and wha
   const elsewhere = roots(await mkdtemp(join(tmpdir(), 'home-status-elsewhere-')));
   await mkdir(dirname(getRunArtifactsDirForRoot(root, id(1))), { recursive: true });
   await symlink(elsewhere, join(root, 'artifacts', 'runs', id(8)));
+  // An owner directory moved elsewhere and linked back.
+  const relocated = join(getArchonWorkspacesPath(), 'relocated');
+  await symlink(elsewhere, relocated);
 
   // A second project, so the summed table is printed.
   const other = join(getArchonWorkspacesPath(), 'owner', 'other');
@@ -121,6 +124,9 @@ test('prints each category with its parts, the paths it does not follow, and wha
   expect(row('owner/repo', 'source')[0]).toBe('source');
   const text = out.join('\n');
   expect(text).toContain(join(root, 'artifacts', 'runs', id(8)));
+  expect(text).toContain(relocated);
+  // The headline forecast, outside the tables, carries run 1's 1000 eligible bytes.
+  expect(out.some(line => !line.startsWith(' ') && line.includes(formatBytes(1000)))).toBe(true);
   // The store line: its shared size and its 12 event rows; the project owns all 12.
   const storeLine = out.find(line => line.includes(formatBytes(2048))) ?? '';
   expect(storeLine).toMatch(/\b12\b/);

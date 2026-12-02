@@ -151,10 +151,14 @@ Sizes are bytes on disk as `lstat` reports them: a symlink counts as the link it
 never what it names. A path that is not where its name says is printed as not measured,
 with where it points, and nothing behind it is counted: an owner directory or project
 root that is a link (even one whose runs have recorded events), a project's category
-directory that is one, and any run-id link other than a run's frozen-source link into
-its project's source store, whether or not the run has a row. Such a link is never
-eligible: the retention pass keeps that run's files, link included. The report never
-follows such a path, and `--orphans` never lists it to remove. `Other files in the home` is the home's size less its projects, its legacy
+directory that is one, any run-id link other than a run's frozen-source link into its
+project's source store (whether or not the run has a row), and a shared source store entry
+that is a link, such as a capture moved out of the home and linked back. Such a link is
+never eligible and never removed: the retention pass keeps that run's files, link
+included, and the store sweep leaves the entry. Any other link under a project that leads
+out of `$ARCHON_HOME/workspaces`, such as one inside a worktree, or a local project's
+`source` link to its checkout, is listed the same way. The report never follows such a
+path, and `--orphans` never lists it to remove. `Other files in the home` is the home's size less its projects, its legacy
 worktrees and, for SQLite or the file store, its store: configuration, caches, plugins
 and the like. A PostgreSQL database is not in the home, so its size is not part of the
 home's. The home's sizes come from one walk of it, but the retention dry run and the
@@ -2538,7 +2542,8 @@ pass on their own.
 
 `--orphans` deletes no rows. It lists run-id paths under every project whose run has no
 row in the selected store, and shared workflow source entries that no remaining run links
-to, with each size and the total. It leaves a run path that changed in the last 6 hours,
+to, with each size and the total. Like `--retention`, it covers the whole install, so it
+runs from any directory. It leaves a run path that changed in the last 6 hours,
 because a container run's frozen source can exist before its row does.
 It says how many paths it left this way and when to run it again to list them.
 An owner directory, project root or run directory that is a link, and any run-id link

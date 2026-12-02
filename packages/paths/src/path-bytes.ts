@@ -37,9 +37,13 @@ function callLimit(limit: number): <T>(call: () => Promise<T>) => Promise<T> {
 /**
  * Bytes under `path`: every entry's own size, directories included, without following
  * symlinks (a link counts as the link itself). A missing path is 0, and so is an entry
- * removed while it is walked. Paths in `skip`, measured elsewhere, count as 0.
+ * removed while it is walked. Paths in `skip`, measured elsewhere, count as 0. Each symlink
+ * passed is added to `links`, for a caller that must say where they lead.
  */
-export async function pathBytes(path: string, skip?: ReadonlySet<string>): Promise<number> {
+export async function pathBytes(
+  path: string,
+  { skip, links }: { skip?: ReadonlySet<string>; links?: string[] } = {}
+): Promise<number> {
   const limited = callLimit(FS_CALLS);
   const measure = async (at: string): Promise<number> => {
     if (skip?.has(at)) return 0;
@@ -50,6 +54,7 @@ export async function pathBytes(path: string, skip?: ReadonlySet<string>): Promi
       if (isNotFound(error)) return 0;
       throw error;
     }
+    if (info.isSymbolicLink()) links?.push(at);
     if (!info.isDirectory()) return info.size;
     let entries: string[];
     try {

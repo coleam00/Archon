@@ -176,7 +176,15 @@ test('each category of each project splits into eligible, orphan, recent and hel
   const elsewhere = roots(await mkdtemp(join(tmpdir(), 'home-report-elsewhere-')));
   await file(join(elsewhere, 'big.bin'), 100_000);
   await file(join(repo, 'worktrees', 'task', 'file.ts'), 600);
-  await link(join(repo, 'worktrees', 'task', 'big.bin'), join(elsewhere, 'big.bin'));
+  const worktreeLink = await link(
+    join(repo, 'worktrees', 'task', 'big.bin'),
+    join(elsewhere, 'big.bin')
+  );
+  // A shared capture moved out of the home and linked back at its digest entry. No run
+  // links it, so a sweep would take it if it judged entries by name alone.
+  const capture = join(elsewhere, 'capture');
+  await file(join(capture, 'workflow.yaml'), 3000);
+  const relocatedEntry = await link(join(storeDir, 'd'.repeat(64)), capture);
   await file(join(repo, 'state', 'doc.json'), 20);
   // A log with no row that is itself a link, which removal never follows.
   const linkedLog = await link(getRunLogPathForRoot(repo, id(37)), join(elsewhere, 'big.bin'));
@@ -290,6 +298,13 @@ test('each category of each project splits into eligible, orphan, recent and hel
     linksTo: await realpath(join(elsewhere, 'big.bin')),
   });
   expect(r?.categories.source.orphan).toBe(0);
+  // The relocated capture and the worktree's link are listed with where they lead; the
+  // capture's link is in neither the eligible nor the orphan figures above.
+  expect(r?.outside).toContainEqual({ path: relocatedEntry, linksTo: await realpath(capture) });
+  expect(r?.outside).toContainEqual({
+    path: worktreeLink,
+    linksTo: await realpath(join(elsewhere, 'big.bin')),
+  });
   expect(r?.outside).toContainEqual({
     path: linkedLog,
     linksTo: await realpath(join(elsewhere, 'big.bin')),
@@ -322,6 +337,7 @@ test('each category of each project splits into eligible, orphan, recent and hel
       logs: project?.categories.logs.eligible,
     });
   expect((await lstat(outsideSource)).isSymbolicLink()).toBe(true);
+  expect((await lstat(relocatedEntry)).isSymbolicLink()).toBe(true);
 });
 
 test('with retention off nothing is eligible, and orphans are still shown', async () => {

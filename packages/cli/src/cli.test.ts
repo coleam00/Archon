@@ -1881,11 +1881,13 @@ describe('pre-dispatch gates --json error envelope', () => {
     expect(envelope().error).toContain('Not in a git repository');
   });
 
-  it('lets workflow cleanup --retention past the git gate: the pass covers the whole install', () => {
-    const { status } = spawnJsonError(['workflow', 'cleanup', '--retention', '--cwd', tmpdir()], {
-      DATABASE_URL: '',
-    });
-    expect(status).toBe(0);
+  it('lets workflow cleanup --retention and --orphans past the git gate: both cover the whole install', () => {
+    for (const flag of ['--retention', '--orphans']) {
+      const { status } = spawnJsonError(['workflow', 'cleanup', flag, '--cwd', tmpdir()], {
+        DATABASE_URL: '',
+      });
+      expect(status).toBe(0);
+    }
   });
 
   it('home status creates nothing in a home with no store, of either kind, with telemetry on', async () => {

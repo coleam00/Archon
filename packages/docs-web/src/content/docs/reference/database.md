@@ -614,7 +614,8 @@ reports every run past the window as kept. Any other run keeps its files. A run 
 continues from (`--adopt` or `--supersedes`) is not deleted: an adopter reads the source's
 artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the store
 entry it points to. Once no run's link names an entry, the same removal deletes the entry
-and counts it in `files.removedSourceEntries`. Publishing a run's link and removing an
+and counts it in `files.removedSourceEntries`, unless the entry is itself a link (a
+capture moved elsewhere and linked back): that entry is left in place. Publishing a run's link and removing an
 entry take the store's lock, so a starting run never links an entry cleanup is removing.
 When a project's `workflow-source/runs/` exists but cannot be read (a relocated directory
 whose volume is offline), cleanup removes none of its entries and reports why.

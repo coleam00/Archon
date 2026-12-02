@@ -138,8 +138,10 @@ async function linkEntry(runRoot: string, entry: string): Promise<void> {
 
 /**
  * The store's entries that no link under `runsDir` names, ignoring the links in `ignoring`,
- * and any a reclamation withdrew but did not finish removing. Read without the lock: a
- * listing to show, which {@link withdrawUnreferencedEntries} re-checks before removal.
+ * and any a reclamation withdrew but did not finish removing. An entry in `keeping` is never
+ * listed, so never withdrawn: the caller's judgment that it is not the store's own to
+ * remove. Read without the lock: a listing to show, which
+ * {@link withdrawUnreferencedEntries} re-checks before removal.
  *
  * A link is matched by the last segment of its target, not by its resolved path: the same
  * directory can be spelled more than one way (a Windows junction stores an absolute target),
@@ -150,13 +152,15 @@ export async function unreferencedEntries(opts: {
   storeDir: string;
   runsDir: string;
   ignoring?: ReadonlySet<string>;
+  keeping?: ReadonlySet<string>;
 }): Promise<string[]> {
   const referenced = await referencedKeys(opts.runsDir, opts.ignoring ?? new Set());
   return (await names(opts.storeDir))
     .filter(
       name => (ENTRY_NAME.test(name) && !referenced.has(name)) || name.startsWith(WITHDRAWN_PREFIX)
     )
-    .map(name => join(opts.storeDir, name));
+    .map(name => join(opts.storeDir, name))
+    .filter(path => !opts.keeping?.has(path));
 }
 
 /**
@@ -168,6 +172,7 @@ export async function unreferencedEntries(opts: {
 export async function withdrawUnreferencedEntries(opts: {
   storeDir: string;
   runsDir: string;
+  keeping?: ReadonlySet<string>;
 }): Promise<string[]> {
   const { storeDir } = opts;
   return withFileStoreLock(storeDir, async () => {

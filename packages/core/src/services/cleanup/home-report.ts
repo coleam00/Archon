@@ -28,8 +28,10 @@ import type { OpenedStoreKind } from '../../config/store-selection';
 import {
   containment,
   findOrphanRunFiles,
+  linksOutOfWorkspace,
   runStorageRoot,
   workspaceProjects,
+  type LinkedPath,
   type OrphanRunFiles,
   type RunFileKind,
 } from './run-files';
@@ -63,12 +65,6 @@ export interface CategoryBytes {
   held: number;
   /** False when a path in it could not be read; its path and error are in `failed`. */
   complete: boolean;
-}
-
-/** A path that links elsewhere: listed, never followed, measured or removed. */
-export interface LinkedPath {
-  path: string;
-  linksTo: string;
 }
 
 export interface HomeProject {
@@ -160,9 +156,12 @@ export async function readHomeReport(
     days === false ? undefined : await runRetentionPass(store, { days, apply: false });
   const failed: RetentionReport['failed'] = [...(retention?.failed ?? [])];
   /** Bytes under `path`, or undefined with the failure recorded. */
-  const measure = async (path: string, skip?: ReadonlySet<string>): Promise<number | undefined> => {
+  const measure = async (
+    path: string,
+    walk?: Parameters<typeof pathBytes>[1]
+  ): Promise<number | undefined> => {
     try {
-      return await pathBytes(path, skip);
+      return await pathBytes(path, walk);
     } catch (error) {
       failed.push({ path, error: `not measured: ${describeError(error)}` });
       return undefined;
@@ -259,7 +258,8 @@ export async function readHomeReport(
   const globalWorktrees = (await measure(globalWorktreesPath)) ?? 0;
   const measured = projects.map(project => project.root);
   const other =
-    (await measure(home, new Set([...measured, globalWorktreesPath, ...storeInHome]))) ?? 0;
+    (await measure(home, { skip: new Set([...measured, globalWorktreesPath, ...storeInHome]) })) ??
+    0;
   const inHome = storeInHome.length > 0;
   const projectBytes = projects.reduce((sum, project) => sum + project.total, 0);
 
@@ -291,11 +291,12 @@ export async function readHomeReport(
  * A project's categories, from its top-level entries: a category's directory is its
  * total, and every other entry, with the root's own, is `other`, so the categories add up
  * to the project. A category directory that links elsewhere is listed, and counts as
- * the link itself.
+ * the link itself, and so is any link under the project that leads out of the workspaces
+ * root, such as one inside a worktree.
  */
 async function measureProject(
   root: string,
-  measure: (path: string) => Promise<number | undefined>,
+  measure: (path: string, walk: { links: string[] }) => Promise<number | undefined>,
   failed: RetentionReport['failed']
 ): Promise<
   | { total: number; categories: Record<HomeCategory, CategoryBytes>; outside: LinkedPath[] }
@@ -320,6 +321,8 @@ async function measureProject(
     [storage.logsDir, 'logs'],
     [storage.worktreesDir, 'worktrees'],
   ]);
+  // Every link the walk passes, in worktrees and everywhere else under the project.
+  const links: string[] = [];
   for (const name of names) {
     const path = join(root, name);
     const category = dirs.get(path) ?? 'other';
@@ -336,9 +339,15 @@ async function measureProject(
       // Measured all the same: a link counts as the link, never what it names.
       if (where !== 'contained') outside.push({ path, linksTo: where.linksTo });
     }
-    const bytes = await measure(path);
+    const bytes = await measure(path, { links });
     if (bytes === undefined) categories[category].complete = false;
     else categories[category].total += bytes;
+  }
+  try {
+    for (const link of await linksOutOfWorkspace(links))
+      if (!outside.some(entry => entry.path === link.path)) outside.push(link);
+  } catch (error) {
+    failed.push({ path: root, error: `links not checked: ${describeError(error)}` });
   }
   const total = Object.values(categories).reduce((sum, bytes) => sum + bytes.total, 0);
   return { total, categories, outside };
