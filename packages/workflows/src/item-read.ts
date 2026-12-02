@@ -53,7 +53,6 @@ import {
   attentionAnswererSchema,
   attentionAnsweringRunSchema,
   attentionAnswerSchema,
-  displayedRunOutcome,
   workflowItemSchema,
   type WorkflowItem,
   type WorkflowRun,
@@ -82,7 +81,7 @@ import { readCompletedRunResult, resultCommitOf } from './run-result';
 import { getTerminalRecord } from './terminal-record';
 import { changeSizeSchema } from './schemas/change-size';
 import { readChangeSize } from './change-size';
-import { runPack, runPackSchema } from './run-pack';
+import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
 import { readLinked } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
@@ -110,18 +109,7 @@ export const itemHeldBehindSchema = z.object({
 });
 export type ItemHeldBehind = z.infer<typeof itemHeldBehindSchema>;
 
-export const itemRunSchema = z.object({
-  id: z.string(),
-  /** The name the run started under: `owner/plugin:<entrypoint>` for an installed pack's workflow. */
-  workflow: z.string(),
-  /** Match your own pack's runs by `pack.key` and `pack.workflow`; null outside a pack or on older runs. */
-  pack: runPackSchema.nullable(),
-  status: workflowRunStatusSchema,
-  /** The outcome the run completed with, of either form; null until it completes. */
-  outcome: z.string().nullable(),
-  startedAt: z.string().datetime(),
-  /** Null while the run has not ended. */
-  completedAt: z.string().datetime().nullable(),
+export const itemRunSchema = runFieldsSchema.extend({
   /**
    * What started the run, read from the start receipt its start recorded: a run that
    * ended (on this item, or on an item linked to it), a node that fired it, or another
@@ -156,8 +144,8 @@ export const itemRunSchema = z.object({
   /**
    * The run completed with a readable `returns:` value: the value a `result_of` input
    * naming its workflow reads while it is the latest completed run. Read it with
-   * `archon workflow get <id> --json` at `terminal_record.returns.value`, or from the run
-   * detail API.
+   * `runResult(id)` in `archon:script`, `archon workflow get <id> --json` at
+   * `terminal_record.returns.value`, or from the run detail API.
    */
   hasResult: z.boolean(),
   /**
@@ -440,13 +428,7 @@ async function itemRun(
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
   const usage = parseRunUsage(run.metadata);
   return {
-    id: run.id,
-    workflow: run.workflow_name,
-    pack: runPack(run),
-    status: run.status,
-    outcome: displayedRunOutcome(run),
-    startedAt: run.started_at.toISOString(),
-    completedAt: run.completed_at?.toISOString() ?? null,
+    ...runFields(run),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,

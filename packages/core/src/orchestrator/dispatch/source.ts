@@ -5,11 +5,7 @@ import { toRepoPath, toWorktreePath, verifyWorktreeOwnership } from '@archon/git
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
-import {
-  prepareWorkflowSource,
-  recordSelectedWorkflow,
-  type CapturedSourceOwner,
-} from '@archon/workflows/run-source';
+import { prepareWorkflowSource, type CapturedSourceOwner } from '@archon/workflows/run-source';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../../config/config-loader';
 import { resolveRegisteredWorktree } from '../../operations/workflow-adoption';
@@ -234,7 +230,6 @@ export async function captureFreshSource(
       }
       resolvedWorkflow = reResolved;
     }
-    await recordSelectedWorkflow(preparedSource.anchor.root, resolvedWorkflow.name);
     return { preparedSource, workflow: resolvedWorkflow };
   } catch (error) {
     const err = error as Error;

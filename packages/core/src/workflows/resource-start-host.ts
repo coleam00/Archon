@@ -37,7 +37,6 @@ import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import {
   finalizeWorkflowSource,
   preparedWorkflowSourceRecord,
-  recordSelectedWorkflow,
   resolveContinuationWorkflow,
   withCapturedSource,
 } from '@archon/workflows/run-source';
@@ -66,7 +65,7 @@ import {
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import type { WorkflowSourceRoots } from '@archon/workflows/workflow-source';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import {
   itemRunConfig,
@@ -147,8 +146,9 @@ async function selectBindingWorkflow(
   host: WorkflowHost,
   launch: ResourceStartBindingIntent['launch'],
   cwd: string,
-  roots: Parameters<typeof discoverWorkflowsWithConfig>[3]
+  roots: WorkflowSourceRoots | undefined
 ): Promise<ResolvedWorkflow> {
+  const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
   const discovered = await discoverWorkflowsWithConfig(
     cwd,
     host.deps.loadConfig,
@@ -259,7 +259,6 @@ async function prepareBinding(
         await selectBindingWorkflow(host, intent.launch, cwd, source.roots)
       );
     }
-    await recordSelectedWorkflow(source.anchor.root, workflow.name);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
     // Before it takes a slot, so the refusal lands on the item's stop. A start on another

@@ -24,6 +24,8 @@ import type {
   ItemRead,
   ItemWindow,
   NodeOutcomesListing,
+  RunRepositorySource,
+  RunResult,
   StartDisposition,
   StateClaimResult,
   StateConflict,
@@ -360,6 +362,35 @@ export function item(): ItemRead | null {
 }
 
 /**
+ * The repository this run acts on, the one its `forge(...)` calls are for. The pack's `forge.repository` inputs win when the run sets both;
+ * otherwise it is the project's registered repository URL, resolved through the forge
+ * plugin that claims it. Null when the run has neither, or no plugin claims the URL. The
+ * checkout's git remotes are never read. Each call asks again; a remote resolves through
+ * the host every time.
+ *
+ * Throws {@link ForgeError} when the forge fails to resolve the URL and
+ * {@link HostCommandError} when the engine supplied no value: a container run cannot call
+ * it, as it cannot call `item()`. The result passes unchanged as a later forge request's
+ * `repo`.
+ */
+export function repository():
+  | Extract<ForgeOperations['resolve']['result'], { kind: 'resolved' }>['repo']
+  | null {
+  const raw = process.env.ARCHON_RUN_REPOSITORY;
+  if (raw === undefined || raw === '')
+    throw new HostCommandError(
+      'forge resolve',
+      null,
+      'ARCHON_RUN_REPOSITORY is not set; the engine supplies it to script nodes of a host run, and a container run does not receive it'
+    );
+  const source = JSON.parse(raw) as RunRepositorySource;
+  if (source === null) return null;
+  if ('repo' in source) return source.repo;
+  const resolved = forge('resolve', { remote: source.remote });
+  return resolved.kind === 'resolved' ? resolved.repo : null;
+}
+
+/**
  * Write on this run's own item: `--item-of` makes the host resolve the item and its project
  * from the run, so neither the key nor the script's directory can point elsewhere.
  */
@@ -455,6 +486,21 @@ export function items(
   const answer = archon('workflow items', args);
   if (answer.code !== 0 || !isRecord(answer.value)) throw failed('workflow items', answer);
   return answer.value as ItemWindow;
+}
+
+/**
+ * Another run of this project by its full id (`archon workflow result`), such as one an
+ * `items()` read lists with `hasResult`: its status, the outcome it ended with, and
+ * `result`, the value a `result_of` input naming it reads. `result.kind` is `'none'`, with
+ * the reason, for a run still active, one that did not complete, one with no `returns:`,
+ * and one whose result is text past the output cap. Throws `HostCommandError` when the
+ * host refuses (`not_found`, or `other_project` for a run of another project) or gives no
+ * answer. A container run cannot call it, as it cannot call `item()`.
+ */
+export function runResult(id: string): RunResult {
+  const answer = archon('workflow result', [id, '--project-of', runId(), '--json']);
+  if (answer.code === 0 && isRecord(answer.value)) return answer.value as RunResult;
+  throw failed('workflow result', answer);
 }
 
 /**

@@ -1,6 +1,6 @@
 {
   "name": "@archon/paths",
-  "version": "0.17.1",
+  "version": "0.17.2",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -29,6 +29,8 @@
     "./regexp": "./src/regexp.ts",
     "./github-token-env": "./src/github-token-env.ts",
     "./env-path": "./src/env-path.ts",
+    "./home-identity": "./src/home-identity.ts",
+    "./managed-script": "./src/managed-script.ts",
     "./source-commit": "./src/source-commit.ts"
   },
   "scripts": {

@@ -81,7 +81,6 @@ mock.module('@archon/paths', () => ({
   getWorkflowFolderSearchPaths: () => ['.archon/workflows'],
   getBundledWorkflowsPath: () => '/nonexistent/defaults/workflows',
   getHomeWorkflowsPath: () => mockWorkflowHome,
-  getArchonHome: () => '/nonexistent/home',
   // Real semantics, rooted at the mutable fake home above, so the artifact-pointer
   // containment rules are exercised rather than stubbed away.
   isInsideArchonHome: (candidate: string): boolean =>
@@ -150,6 +149,7 @@ export function mockWorkflowRun(id = 'mock-run-id'): WorkflowRun {
     parent_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     adopted_from_run_id: null,
   };
@@ -670,16 +670,6 @@ export function expectLoopGateEvidence(
 
   const sentMessages = platform.sendMessage.mock.calls.map(([, message]) => message);
   expect(sentMessages.some(message => message.includes(approval.message))).toBe(true);
-}
-
-export function loaderBypassingWorkflow(
-  workflow: TestWorkflowDefinition & {
-    modelReasoningEffort: string;
-  }
-): ResolvedWorkflow & { modelReasoningEffort: string } {
-  return Object.assign(resolveTestWorkflow(workflow), {
-    modelReasoningEffort: workflow.modelReasoningEffort,
-  });
 }
 
 /**

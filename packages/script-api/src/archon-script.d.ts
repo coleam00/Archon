@@ -40,6 +40,7 @@ declare module 'archon:script' {
           };
           readonly number: number;
         };
+        readonly revision?: string;
       };
       readonly result: {
         readonly units: ReadonlyArray<{
@@ -107,7 +108,9 @@ declare module 'archon:script' {
             };
           };
         } | null;
+        readonly requiredUnknownReason?: string | null;
         readonly approvalPending?: boolean | null;
+        readonly runsPending?: boolean | null;
       };
     };
     'checks.commit': {
@@ -160,6 +163,7 @@ declare module 'archon:script' {
         readonly branch: string | null;
         readonly revision: string;
         readonly approvalPending?: boolean | null;
+        readonly runsPending?: boolean | null;
       };
     };
     'checks.logs': {
@@ -2875,6 +2879,35 @@ declare module 'archon:script' {
         readonly hostId: string;
         readonly behind: number;
       };
+    } | {
+      readonly kind: 'no_waker';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly continuations: ReadonlyArray<{
+        readonly runId: string;
+        readonly workflow: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+      }>;
+      readonly lastPass: string | null;
+      readonly wakeWith: ReadonlyArray<string>;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -3683,6 +3716,35 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly behind: number;
         };
+      } | {
+        readonly kind: 'no_waker';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly continuations: ReadonlyArray<{
+          readonly runId: string;
+          readonly workflow: string;
+          readonly project: {
+            readonly key: string;
+            readonly codebaseId: string | null;
+            readonly name: string;
+          } | null;
+        }>;
+        readonly lastPass: string | null;
+        readonly wakeWith: ReadonlyArray<string>;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';
@@ -3960,6 +4022,27 @@ declare module 'archon:script' {
     } | null;
   };
 
+  /** A run of this project as `runResult()` reads it: its status, outcome, and returned value or why it has none. */
+  export type RunResult = {
+    readonly id: string;
+    readonly workflow: string;
+    readonly pack: {
+      readonly key: string;
+      readonly workflow: string;
+    } | null;
+    readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+    readonly outcome: string | null;
+    readonly startedAt: string;
+    readonly completedAt: string | null;
+    readonly result: {
+      readonly kind: 'result';
+      readonly value: unknown;
+    } | {
+      readonly kind: 'none';
+      readonly reason: string;
+    };
+  };
+
   /** A link between two items, as the engine records it; `ended` is null while it is active. */
   export type ItemLink = {
     readonly id: string;
@@ -4054,6 +4137,16 @@ declare module 'archon:script' {
       readonly id: string;
     };
   };
+
+  /** Where the run's repository comes from, as the engine delivers it in `ARCHON_RUN_REPOSITORY`. */
+  export type RunRepositorySource = {
+    readonly repo: {
+      readonly host: string;
+      readonly path: string;
+    };
+  } | {
+    readonly remote: string;
+  } | null;
 
   /**
    * A `with:` binding or workflow input by its declared name, as text; empty when nothing
@@ -4183,6 +4276,21 @@ declare module 'archon:script' {
    * A container run cannot call it, as it cannot call `state`.
    */
   export function item(): ItemRead | null;
+  /**
+   * The repository this run acts on, the one its `forge(...)` calls are for. The pack's `forge.repository` inputs win when the run sets both;
+   * otherwise it is the project's registered repository URL, resolved through the forge
+   * plugin that claims it. Null when the run has neither, or no plugin claims the URL. The
+   * checkout's git remotes are never read. Each call asks again; a remote resolves through
+   * the host every time.
+   *
+   * Throws {@link ForgeError} when the forge fails to resolve the URL and
+   * {@link HostCommandError} when the engine supplied no value: a container run cannot call
+   * it, as it cannot call `item()`. The result passes unchanged as a later forge request's
+   * `repo`.
+   */
+  export function repository(): Extract<ForgeOperations['resolve']['result'], {
+      kind: 'resolved';
+  }>['repo'] | null;
   /** One end of a link: the run's own item is the other. Exactly one of `to` and `from`. */
   export type ItemLinkRequest = {
       readonly kind: ItemLink['kind'];
@@ -4251,6 +4359,16 @@ declare module 'archon:script' {
       limit?: number;
       after?: string;
   }): ItemWindow;
+  /**
+   * Another run of this project by its full id (`archon workflow result`), such as one an
+   * `items()` read lists with `hasResult`: its status, the outcome it ended with, and
+   * `result`, the value a `result_of` input naming it reads. `result.kind` is `'none'`, with
+   * the reason, for a run still active, one that did not complete, one with no `returns:`,
+   * and one whose result is text past the output cap. Throws `HostCommandError` when the
+   * host refuses (`not_found`, or `other_project` for a run of another project) or gives no
+   * answer. A container run cannot call it, as it cannot call `item()`.
+   */
+  export function runResult(id: string): RunResult;
   /**
    * Tell whoever watches the attention stream what this run did (`archon workflow notice`):
    * one short line, with labels a reader filters and counts by. It asks nothing of anyone:

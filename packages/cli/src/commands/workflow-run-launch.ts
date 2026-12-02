@@ -365,7 +365,7 @@ function createRunAdapter(
 /**
  * Between-run continuation (#2747): resolve the declared adoption BEFORE any lane
  * decision — it dictates the lane, fail-loud (never a silent fresh start). Supersede
- * validates existence/terminality only; it deliberately inherits nothing.
+ * validates existence/terminality only; it inherits no lane.
  */
 async function bindContinuationLane(
   request: OwnedRunRequest,

@@ -1,13 +1,16 @@
 /**
  * Independently enumerate expected tests so omissions in declarations or discovery fail.
  * Bun module mocks are process-global; execution and inventory share one group resolver.
+ * The inventory counts the files a run without arguments splits between itself and
+ * `bun run test --scheduled`: the scheduled-only files are counted here and the last describe
+ * proves the scheduled run can reach each of them.
  */
-import { describe, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { resolvePackageTestGroups } from './package-test-groups';
-import { PACKAGE_TEST_RUNNER, ROOT_TEST_PLAN } from './repo-tests';
+import { PACKAGE_TEST_RUNNER, ROOT_TEST_PLAN, testSetFiles, testSetRuns } from './repo-tests';
 
 interface InventoryMismatch {
   packageName: string;
@@ -400,4 +403,12 @@ describe('compiler test inventory', () => {
       expectProgramToInclude(packageName, [join(REPO_ROOT, 'packages', packageName, testFile)]);
     });
   }
+});
+
+describe('scheduled-only test inventory', () => {
+  test('every scheduled-only file has an owner whose runner selects it', () => {
+    // Throws for a file outside every owner, or in a package whose test script cannot read
+    // `--scheduled`; a normal run skips such a file and the scheduled run would miss it.
+    expect(() => testSetRuns(testSetFiles('scheduled'), 'scheduled')).not.toThrow();
+  });
 });
