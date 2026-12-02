@@ -295,6 +295,11 @@ async function reportProject(
   }
   const eligible = retention?.projects.find(entry => entry.root === root);
   fillParts(categories, eligible, orphans);
+  // A run path the scan could not classify is listed nowhere, so its bytes stay in `held`.
+  for (const { path, file, error } of orphans?.failed ?? []) {
+    failed.push({ path, error: `not classified: ${error}` });
+    categories[file].complete = false;
+  }
   for (const linked of orphans?.linked ?? [])
     if (!project.outside.some(entry => entry.path === linked.path)) project.outside.push(linked);
   return {
