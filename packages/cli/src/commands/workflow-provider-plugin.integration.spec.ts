@@ -1,5 +1,4 @@
 // @archon-test-isolated
-// @archon-test-scheduled
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import {
   createReleaseRepo,
@@ -24,6 +23,7 @@ import { checkAssistantLogin } from './doctor-assistant-login';
 import { pluginCommand } from './plugin';
 import type { PluginEnvironment } from './plugin-common';
 import { replacePlugin } from './plugin-install';
+import { captureCli } from '../test-support/command';
 
 const tempRoot = trackTempRoots();
 const ID = 'owner/repo';
@@ -141,23 +141,25 @@ async function environment(): Promise<PluginEnvironment> {
   };
 }
 
-async function cli(
+/** The home and provider configuration directories a CLI invocation in `env` uses. */
+function cliEnv(env: PluginEnvironment): NodeJS.ProcessEnv {
+  return {
+    HOME: dirname(env.pluginsDir),
+    USERPROFILE: dirname(env.pluginsDir),
+    CODEX_HOME: join(dirname(env.pluginsDir), '.codex'),
+    CLAUDE_CONFIG_DIR: join(dirname(env.pluginsDir), '.claude'),
+    PI_CODING_AGENT_DIR: join(dirname(env.pluginsDir), '.pi', 'agent'),
+    ARCHON_HOME: dirname(env.pluginsDir),
+  };
+}
+
+/** A real CLI process: the subject is that the process registers its home's providers. */
+async function spawnCli(
   env: PluginEnvironment,
   args: string[]
 ): Promise<{ code: number; output: string }> {
   const child = Bun.spawn([process.execPath, entry, ...args], {
-    env: {
-      ...process.env,
-      HOME: dirname(env.pluginsDir),
-      USERPROFILE: dirname(env.pluginsDir),
-      CODEX_HOME: join(dirname(env.pluginsDir), '.codex'),
-      CLAUDE_CONFIG_DIR: join(dirname(env.pluginsDir), '.claude'),
-      PI_CODING_AGENT_DIR: join(dirname(env.pluginsDir), '.pi', 'agent'),
-      ARCHON_HOME: dirname(env.pluginsDir),
-      ARCHON_TELEMETRY_DISABLED: '1',
-      DATABASE_URL: '',
-      ARCHON_LOG_LEVEL: 'error',
-    },
+    env: { ...process.env, ...cliEnv(env), ARCHON_TELEMETRY_DISABLED: '1', DATABASE_URL: '' },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -167,6 +169,15 @@ async function cli(
     child.exited,
   ]);
   return { code, output: out + err };
+}
+
+/** The same invocation in process. */
+async function cli(
+  env: PluginEnvironment,
+  args: string[]
+): Promise<{ code: number; output: string }> {
+  const { status, output } = await captureCli(args, cliEnv(env));
+  return { code: status, output };
 }
 
 async function plugin(
@@ -232,7 +243,14 @@ test('release install registers a provider, runs a workflow, and removal rejects
     join(workflowDir, 'echo.yaml'),
     'name: echo\ndescription: Provider plugin proof\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: release-provider-echo\n'
   );
-  const run = await cli(env, ['workflow', 'run', 'echo', '--cwd', env.projectDir, '--no-worktree']);
+  const run = await spawnCli(env, [
+    'workflow',
+    'run',
+    'echo',
+    '--cwd',
+    env.projectDir,
+    '--no-worktree',
+  ]);
   expect(run.output).toContain('release-provider-echo');
   expect(run.code).toBe(0);
   const db = new Database(join(dirname(env.pluginsDir), 'archon.db'), { readonly: true });
@@ -559,7 +577,7 @@ test('a process holding the install lock excludes competing install, update and 
   expect((await loadProviderPlugins(env.pluginsDir)).map(provider => provider.id)).toEqual([
     'test-provider',
   ]);
-  const doctor = await cli(env, ['doctor', '--json']);
+  const doctor = await cli(env, ['doctor', '--json', '--cwd', env.projectDir]);
   expect(doctor.output).toContain('✓ Installed providers:');
   expect(doctor.output).toContain('test-provider: Configuration: Configuration inspected');
   expect(doctor.output).not.toContain('opencode:');
