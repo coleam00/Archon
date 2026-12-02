@@ -223,32 +223,40 @@ describe('git utilities', () => {
     // `git worktree add` creates an admin entry's `commondir` before writing it, and a list
     // that reads the empty file exits 128. Emptying it reproduces that state without a race.
     const commondir = join(root, '.git', 'worktrees', 'wt', 'commondir');
-    await writeFile(commondir, '');
 
+    // Each reader on its own: the writer finishes only after that reader's first read has
+    // met the half-written entry, so only that reader's retry can read the whole list.
     const realExec = git.execFileAsync;
-    let failedReads = 0;
-    let bothReadsFailed = (): void => undefined;
-    const readsFailed = new Promise<void>(resolve => {
-      bothReadsFailed = resolve;
-    });
-    const exec = spyOn(git, 'execFileAsync').mockImplementation(async (...args) => {
-      try {
-        return await realExec(...args);
-      } catch (error) {
-        if (++failedReads === 2) bothReadsFailed();
-        throw error;
-      }
-    });
-    try {
-      const listing = git.listWorktrees(repo(root)).catch((error: unknown) => error);
-      const registration = git
-        .readWorktreeRegistration(repo(root), checkout)
-        .catch((error: unknown) => error);
-      // The writer finishes only once both reads have met its half-written entry.
-      await readsFailed;
+    const exec = spyOn(git, 'execFileAsync');
+    async function readAcrossCompletedWrite(read: () => Promise<unknown>): Promise<unknown> {
+      await writeFile(commondir, '');
+      let failedReads = 0;
+      let firstReadFailed = (): void => undefined;
+      const firstFailure = new Promise<void>(resolve => {
+        firstReadFailed = resolve;
+      });
+      exec.mockImplementation(async (...args) => {
+        try {
+          return await realExec(...args);
+        } catch (error) {
+          if (++failedReads === 1) firstReadFailed();
+          throw error;
+        }
+      });
+      const result = read().catch((error: unknown) => error);
+      await Promise.race([firstFailure, result]);
+      expect(failedReads).toBe(1);
       await writeFile(commondir, '../..\n');
-      expect(await listing).toContainEqual({ path: worktree(checkout), branch: branch('topic') });
-      expect(await registration).toEqual({ lockReason: null });
+      return result;
+    }
+    try {
+      expect(await readAcrossCompletedWrite(() => git.listWorktrees(repo(root)))).toContainEqual({
+        path: worktree(checkout),
+        branch: branch('topic'),
+      });
+      expect(
+        await readAcrossCompletedWrite(() => git.readWorktreeRegistration(repo(root), checkout))
+      ).toEqual({ lockReason: null });
     } finally {
       exec.mockRestore();
     }
