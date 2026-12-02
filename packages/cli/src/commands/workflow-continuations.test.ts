@@ -662,6 +662,7 @@ test('a watch runs run-file retention at its start and again after each interval
       kept: [{ runId: 'run-linked', reason: 'shared_database' as const }],
       failed,
       unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' as const }],
+      events: { removed: 7 },
     });
     const stores: unknown[] = [];
     // The first pass fails a path; the second, after the interval, is clean.
@@ -730,6 +731,7 @@ test('a watch runs run-file retention at its start and again after each interval
       bytes: 10,
       kept: [{ runId: 'run-linked', reason: 'shared_database' }],
       unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' }],
+      events: 7,
     });
     expect(recorded.lastFailure.errors).toEqual([expect.stringContaining('/r/logs/x.jsonl')]);
   } finally {

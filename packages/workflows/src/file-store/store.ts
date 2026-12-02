@@ -13,6 +13,7 @@ import {
   pauseCursorMatches,
 } from '../store';
 import { createFileStateDocumentStore } from './state-documents';
+import { fileStoreEventRetention } from './snapshot';
 import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -486,6 +487,8 @@ export async function createFileWorkflowStore(
     listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) =>
       write('all', view => view.retireRunFiles(ids, days), { events: false }),
+    countRunEventsPastRetention: fileStoreEventRetention,
+    deleteRunEventsPastRetention: fileStoreEventRetention,
     deleteWorkflowRun: id =>
       commit(root, 'all', async runs => {
         const run = runs.get(id);

@@ -37,7 +37,12 @@ import * as itemAsksDb from '../db/item-asks';
 import * as itemWaitsDb from '../db/item-waits';
 import * as itemStopsDb from '../db/item-stops';
 import * as workflowDb from '../db/workflows';
-import { listRunFilesRetention, retireRunFiles } from '../db/workflow-run-writes';
+import {
+  countRunEventsPastRetention,
+  deleteRunEventsPastRetention,
+  listRunFilesRetention,
+  retireRunFiles,
+} from '../db/workflow-run-writes';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { acceptStartReceipt } from '../db/start-receipt-writes';
@@ -370,6 +375,8 @@ export function createWorkflowStore(): IWorkflowStore {
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
     listRunFilesRetention,
     retireRunFiles,
+    countRunEventsPastRetention,
+    deleteRunEventsPastRetention,
     getWorkflowEventHead: async () => sqlCursor(await workflowEventDb.getWorkflowEventHead()),
     readWorkflowEventsAfter: async (after, { limit, eventTypes }): Promise<WorkflowEventPage> => {
       const order = sqlCursorOrder(after);

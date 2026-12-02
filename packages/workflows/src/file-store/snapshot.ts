@@ -13,6 +13,15 @@ import type { IWorkflowStore, RunFilesRetention } from '../store';
 import { readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
 
+/**
+ * The store's event log (`runs/<id>/log.jsonl`) never rewrites a committed line, so
+ * retracting events would grow it, not shrink it: retention keeps every event here. It is
+ * not the project transcript under `logs/` that the file pass removes.
+ */
+export const fileStoreEventRetention = async (): Promise<{ kind: 'append_only' }> => ({
+  kind: 'append_only',
+});
+
 export interface FileStoreSnapshot {
   runs: ReadonlyMap<string, WorkflowRun>;
   /** Committed event rows per run. */

@@ -19,6 +19,7 @@ import {
   cliForgeResponseSchema,
   type ForgeAccessRefusalKind,
   isForgeAccessRefusalKind,
+  remoteWithoutCredentials,
 } from '@archon/forge';
 import { execFileAsync, GitFailure } from '@archon/git';
 import { createLogger } from '@archon/paths';
@@ -29,6 +30,7 @@ import type { JsonValue } from './output-ref';
 import { resolveRunStartValues } from './pack-settings';
 import { resolveWorkflowGithubEnvironment, type WorkflowGithubDeps } from './run-credential-env';
 import type { ForgeRefusalFailure } from './schemas/resource-start';
+import type { RunRepositorySource } from './schemas/run-repository';
 import type { ResolvedWorkflow } from './schemas/workflow';
 
 const log = createLogger('workflow.run-forge-access');
@@ -251,6 +253,27 @@ async function forgeTarget(
     return true;
   });
   return { remotes: distinct };
+}
+
+/**
+ * Where the run's repository comes from, for its exec nodes (`ARCHON_RUN_REPOSITORY`): the
+ * repository the inputs it executes with name through the pack's `forge.repository`, else
+ * the project's registered repository URL without its credentials, else none. The
+ * checkout's remotes are not read: the registered URL is the one the run's GitHub App
+ * credential is minted for. Inputs that set only one of the two names name nothing here;
+ * refusing them is the start check's, and a continuation is not checked again.
+ */
+export function runRepositorySource(
+  workflow: Pick<ResolvedWorkflow, 'pack'>,
+  inputs: Readonly<Record<string, JsonValue>> | undefined,
+  repositoryUrl: string | null
+): RunRepositorySource {
+  const named = namedRepository(workflow.pack?.forge?.repository, inputs);
+  if (named !== undefined && 'repo' in named) return { repo: named.repo };
+  // The registered URL can carry a password or token; the run's nodes see it without one.
+  return repositoryUrl === null || repositoryUrl === ''
+    ? null
+    : { remote: remoteWithoutCredentials(repositoryUrl) };
 }
 
 /**

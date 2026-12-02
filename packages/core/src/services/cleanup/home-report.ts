@@ -90,7 +90,7 @@ export interface HomeReport {
   days: number | false;
   /**
    * The store. Its bytes are shared by every project and cannot be split between them;
-   * retention keeps every row and event, so all of it is held.
+   * retention keeps every run's row.
    */
   store: {
     kind: OpenedStoreKind;
@@ -103,6 +103,11 @@ export interface HomeReport {
      * storage root can be found for, and of projects whose root links elsewhere.
      */
     unattributedEvents: number;
+    /**
+     * The event rows the next pass removes (its dry run's own count), or that the store keeps
+     * every event (the file store's logs are append-only); null when retention is off.
+     */
+    nextPass: RetentionReport['events'] | null;
   };
   /** Legacy worktrees under `<home>/worktrees`, outside any project. */
   globalWorktrees: number;
@@ -221,6 +226,7 @@ export async function readHomeReport(
       inHome,
       unattributedEvents:
         storage.events - projects.reduce((sum, project) => sum + project.events, 0),
+      nextPass: retention?.events ?? null,
     },
     globalWorktrees,
     other,

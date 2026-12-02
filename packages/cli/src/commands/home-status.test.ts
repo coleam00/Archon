@@ -66,6 +66,10 @@ function inspection(): StoreInspection {
       retireRunFiles: async () => {
         throw new Error('a report never retires');
       },
+      countRunEventsPastRetention: async () => ({ kind: 'events', events: 7 }),
+      deleteRunEventsPastRetention: async () => {
+        throw new Error('a report never removes events');
+      },
       getCodebase: async () => null,
       getWorkflowRun: async runId =>
         [id(1), id(2), id(3)].includes(runId) ? ({ id: runId } as never) : null,
@@ -130,6 +134,8 @@ test('prints each category with its parts, the paths it does not follow, and wha
   // The store line: its shared size and its 12 event rows; the project owns all 12.
   const storeLine = out.find(line => line.includes(formatBytes(2048))) ?? '';
   expect(storeLine).toMatch(/\b12\b/);
+  // The next pass's event count, from its dry run.
+  expect(storeLine).toMatch(/\b7\b/);
   expect(out.find(line => line.startsWith('owner/repo:'))).toMatch(/\b12\b/);
 });
 

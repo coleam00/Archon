@@ -18,6 +18,7 @@ import { loadOpenedStoreKind, type OpenedStoreKind } from '@archon/core/config/s
 import {
   runRetentionPass,
   type RetentionKeptReason,
+  type RetentionReport,
   type RetentionUnlocatedReason,
 } from '@archon/core/services/cleanup/run-retention';
 import { getArchonConfigPath, getFileStoreRoot } from '@archon/paths/archon-paths';
@@ -192,14 +193,22 @@ export const UNLOCATED_REASONS: Record<RetentionUnlocatedReason, string> = {
 };
 
 /**
- * Run-file retention on demand: list the ended runs past `retention.days` whose snapshot,
- * artifacts and log the pass removes, per project, and with `yes` remove them. Their rows
- * and events stay. Exits 1 when a path could not be removed.
+ * Run retention on demand: list the ended runs past `retention.days` whose snapshot,
+ * artifacts and log the pass removes, per project, and how many of their event rows it
+ * removes, and with `yes` remove them. Their rows, and the events that carry results, asks
+ * and audit records, stay. Exits 1 when a path or the events could not be removed.
  */
 export async function workflowRetentionCommand(
   host: {
     deps: {
-      store: Pick<IWorkflowStore, 'listRunFilesRetention' | 'retireRunFiles' | 'getCodebase'>;
+      store: Pick<
+        IWorkflowStore,
+        | 'listRunFilesRetention'
+        | 'retireRunFiles'
+        | 'countRunEventsPastRetention'
+        | 'deleteRunEventsPastRetention'
+        | 'getCodebase'
+      >;
     };
   },
   options: { yes: boolean }
@@ -220,8 +229,9 @@ export async function workflowRetentionCommand(
   console.log(
     report.projects.length === 0
       ? `No runs that ended more than ${String(days)} days ago have files to remove.`
-      : `${verb} ${formatBytes(bytes)} from runs that ended more than ${String(days)} days ago; ${String(runs)} run(s) ${options.yes ? 'had' : 'would have'} all their files removed. Their rows and events stay.`
+      : `${verb} ${formatBytes(bytes)} from runs that ended more than ${String(days)} days ago; ${String(runs)} run(s) ${options.yes ? 'had' : 'would have'} all their files removed. Their rows stay.`
   );
+  console.log(eventsLine(report.events, options.yes, days));
   for (const { runId, reason, detail } of report.kept)
     console.log(`Kept ${runId}: ${KEPT_REASONS[reason]}${detail ? ` (${detail})` : ''}.`);
   for (const { runId, reason } of report.unlocated)
@@ -231,7 +241,16 @@ export async function workflowRetentionCommand(
     for (const { path, error } of report.failed) console.error(`  ${path}: ${error}`);
     return 1;
   }
-  if (!options.yes && report.projects.length > 0)
+  if (!options.yes && report.projects.length + eventsToRemove(report.events) > 0)
     console.log('Nothing was removed. Run again with --yes to remove them.');
   return 0;
+}
+
+function eventsToRemove(events: RetentionReport['events']): number {
+  return 'removed' in events ? events.removed : 0;
+}
+
+function eventsLine(events: RetentionReport['events'], yes: boolean, days: number): string {
+  if ('kept' in events) return 'The file store keeps every event: its run logs are append-only.';
+  return `${yes ? 'Removed' : 'Would remove'} ${String(events.removed)} streamed provider event row(s) of runs that ended more than ${String(days)} days ago; their other events stay.`;
 }

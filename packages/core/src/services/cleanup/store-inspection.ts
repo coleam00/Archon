@@ -8,7 +8,7 @@
 import { pathBytes } from '@archon/paths/path-bytes';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { readFileStoreSnapshot } from '@archon/workflows/file-store';
+import { fileStoreEventRetention, readFileStoreSnapshot } from '@archon/workflows/file-store';
 import { loadOpenedStoreKind, type OpenedStoreKind } from '../../config/store-selection';
 import { codebaseRowSchema } from '../../schemas/codebase';
 import type { DatabaseStorage } from '../../db/database-storage';
@@ -18,7 +18,12 @@ export type StoreStorage = DatabaseStorage;
 
 export type InspectionStore = Pick<
   IWorkflowStore,
-  'listRunFilesRetention' | 'retireRunFiles' | 'getCodebase' | 'getWorkflowRun'
+  | 'listRunFilesRetention'
+  | 'retireRunFiles'
+  | 'countRunEventsPastRetention'
+  | 'deleteRunEventsPastRetention'
+  | 'getCodebase'
+  | 'getWorkflowRun'
 >;
 
 export interface StoreInspection {
@@ -27,10 +32,13 @@ export interface StoreInspection {
   measure(): Promise<StoreStorage>;
 }
 
-/** The type's `retireRunFiles` exists because the retention pass's store has it. */
-const refuseRetire: IWorkflowStore['retireRunFiles'] = async () => {
-  throw new Error('This store was opened for inspection; it retires no run files');
+/** The writes exist in the type because the retention pass's store has them. */
+const refuse = (write: string) => async (): Promise<never> => {
+  throw new Error(`This store was opened for inspection; it ${write}`);
 };
+const refuseRetire: IWorkflowStore['retireRunFiles'] = refuse('retires no run files');
+const refuseEventDelete: IWorkflowStore['deleteRunEventsPastRetention'] =
+  refuse('removes no event rows');
 
 export async function openStoreForInspection(): Promise<StoreInspection | { absent: string }> {
   const kind = await loadOpenedStoreKind();
@@ -47,7 +55,7 @@ export async function openStoreForInspection(): Promise<StoreInspection | { abse
     throw error;
   }
   const [
-    { listRunFilesRetention },
+    { listRunFilesRetention, countRunEventsPastRetention },
     { getWorkflowRun },
     { getCodebase },
     { measureDatabaseStorage },
@@ -59,7 +67,14 @@ export async function openStoreForInspection(): Promise<StoreInspection | { abse
   ]);
   return {
     kind,
-    store: { listRunFilesRetention, retireRunFiles: refuseRetire, getCodebase, getWorkflowRun },
+    store: {
+      listRunFilesRetention,
+      retireRunFiles: refuseRetire,
+      countRunEventsPastRetention,
+      deleteRunEventsPastRetention: refuseEventDelete,
+      getCodebase,
+      getWorkflowRun,
+    },
     measure: measureDatabaseStorage,
   };
 }
@@ -78,6 +93,8 @@ async function inspectFileStore(): Promise<StoreInspection | { absent: string }>
     store: {
       listRunFilesRetention: days => snapshot.listRunFilesRetention(days),
       retireRunFiles: refuseRetire,
+      countRunEventsPastRetention: fileStoreEventRetention,
+      deleteRunEventsPastRetention: refuseEventDelete,
       getCodebase,
       getWorkflowRun: async id => snapshot.runs.get(id) ?? null,
     },

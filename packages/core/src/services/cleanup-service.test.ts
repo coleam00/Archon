@@ -173,6 +173,7 @@ describe('runScheduledCleanup', () => {
       kept: [],
       failed: [],
       unlocated: [],
+      events: { removed: 0 },
     };
     mockRunConfiguredRetention.mockResolvedValue(retention);
     const report = await runScheduledCleanup();

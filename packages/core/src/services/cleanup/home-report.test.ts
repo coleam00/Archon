@@ -125,6 +125,9 @@ function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) 
         const past = runs.filter(run => run.ended > 14 && !run.keptBy).map(run => id(run.n));
         return { runIds: past.filter(runId => ids.includes(runId)) };
       },
+      // Nine disposable event rows past the window, removed in one batch.
+      countRunEventsPastRetention: async () => ({ kind: 'events', events: 9 }),
+      deleteRunEventsPastRetention: async () => ({ kind: 'events', events: 9, next: null }),
       getCodebase: async () => null,
       getWorkflowRun: async runId =>
         Array.from({ length: 20 }, (_, n) => id(n + 1)).includes(runId)
@@ -258,6 +261,7 @@ test('each category of each project splits into eligible, orphan, recent and hel
     inHome: true,
     // The run with no row, and the moved project's, which is not measured.
     unattributedEvents: 8,
+    nextPass: { removed: 9 },
   });
   // Directory listing order differs by filesystem, so the list is compared as a set.
   const byPath = (a: { path: string }, b: { path: string }) => a.path.localeCompare(b.path);

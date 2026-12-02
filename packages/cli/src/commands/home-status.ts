@@ -42,6 +42,13 @@ function linked(paths: HomeReport['outside']): void {
     console.log(`  Not measured: ${path} links to ${linksTo}.`);
 }
 
+/** What the next pass does to the event rows, from its own dry run. */
+function nextPassEvents(nextPass: HomeReport['store']['nextPass']): string {
+  if (nextPass === null) return '';
+  if ('kept' in nextPass) return ' Retention keeps every event: the file store only appends.';
+  return ` The next pass removes ${nextPass.removed.toLocaleString('en-US')} of them (streamed provider text and heartbeats of runs past the window); every run's row stays.`;
+}
+
 function render(report: HomeReport): void {
   const retention =
     report.days === false
@@ -54,7 +61,7 @@ function render(report: HomeReport): void {
       ? `, ${store.unattributedEvents.toLocaleString('en-US')} of them of runs no project can be found for`
       : '';
   console.log(
-    `${STORE_NAMES[store.kind]}${store.inHome ? '' : ' (not in the home)'}: ${formatBytes(store.bytes)} shared by every project, ${store.events.toLocaleString('en-US')} event rows${unattributed}. All held: retention keeps every run's row and events.`
+    `${STORE_NAMES[store.kind]}${store.inHome ? '' : ' (not in the home)'}: ${formatBytes(store.bytes)} shared by every project, ${store.events.toLocaleString('en-US')} event rows${unattributed}.${nextPassEvents(store.nextPass)}`
   );
   for (const project of report.projects) {
     console.log('');

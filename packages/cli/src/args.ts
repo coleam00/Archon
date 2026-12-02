@@ -70,8 +70,8 @@ export const cliArgOptions: CliArgOptions = {
   yes: { type: 'boolean' },
   // `workflow cleanup --orphans`: list, or with --yes remove, files of runs with no row.
   orphans: { type: 'boolean' },
-  // `workflow cleanup --retention`: list, or with --yes remove, files of ended runs past
-  // retention.days, keeping their rows.
+  // `workflow cleanup --retention`: list, or with --yes remove, files and streamed provider
+  // events of ended runs past retention.days, keeping their rows and other events.
   retention: { type: 'boolean' },
   force: { type: 'boolean' },
   merged: { type: 'boolean' },
@@ -155,11 +155,13 @@ export const cliArgOptions: CliArgOptions = {
   ref: { type: 'string' },
   inputs: { type: 'string' },
   owner: { type: 'string' },
-  // `archon pack bindings`: the operator's choices a pack's binding declaration lacks. It
-  // also reads `--out`, `--config` and `--workflow-source`, declared above.
+  // `archon pack bindings`: the operator's choices a pack's binding declaration lacks, and
+  // `--labellers`, who on this install may start its label bindings. It also reads `--out`,
+  // `--config` and `--workflow-source`, declared above.
   repo: { type: 'string' },
   'run-as': { type: 'string' },
   only: { type: 'string' },
+  labellers: { type: 'string' },
   // Private sealed handoff appended by the parent of a detached workflow run.
   'internal-detached-run-config': { type: 'string' },
   // Private handoff: the run row the detached parent created before forking (#2872).
