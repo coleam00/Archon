@@ -1,5 +1,4 @@
 // @archon-test-isolated
-// @archon-test-scheduled
 import { afterEach, describe, expect, test, mock } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
@@ -309,100 +308,104 @@ function expectProbe(fixture: Fixture, vintage: string): void {
   );
 }
 
+// The target always carries a conflicting pack, so the explicit source must win over the
+// adopted lane. The detached case keeps the CLI boundary: the public parser canonicalises
+// the relative source for a child that changes cwd, and a cold resume in a third process
+// executes the frozen capture. The default-source case needs no child: the detach
+// launcher forwards no source when none is given (workflow-detach.test.ts).
 describe('public CLI adopted workflow source', () => {
   for (const detached of [false, true]) {
-    for (const conflicting of [false, true]) {
-      test(`explicit source, detached=${String(detached)}, conflicting target=${String(conflicting)}`, async () => {
-        const fixture = await makeFixture();
-        if (conflicting) writePack(fixture.target, 'conflicting target');
-        const missingInput = detached
-          ? runCli(fixture, [
-              'workflow',
-              'run',
-              'adopt-source',
-              '--cwd',
-              fixture.repo,
-              '--workflow-source',
-              fixture.source,
-              '--adopt',
-              fixture.priorId,
-              '--detach',
-              '--json',
-            ])
-          : await captureWorkflowCommand(fixture.home, host =>
-              workflowRunCommand(host, fixture.repo, 'adopt-source', '', {
-                discoveryCwd: fixture.source,
-                adoptRunId: fixture.priorId,
-              })
-            );
-        expect(missingInput.status).toBe(1);
-        expect(missingInput.output).toContain("requires input 'token'");
-        const run = await adopt(fixture, detached, true);
-        expect(run.status).toBe('failed');
-        expect(run.working_path).toBe(fixture.target);
-        expect(run.adopted_from_run_id).toBe(fixture.priorId);
-        expectProbe(fixture, 'fresh source');
-        const state = readWorkflowSourceState(JSON.parse(run.metadata));
-        if (state.kind !== 'recorded') throw new Error('Adopting run did not record its source');
-        expect(await canonicalizeProjectPath(state.record.origin)).toBe(
-          await canonicalizeProjectPath(fixture.source)
-        );
-        expect(state.record.source_config?.command_folder).toBe('.archon/prompts');
-        expect(JSON.parse(run.metadata).dispatch?.source).toBe('project');
-        const capture = await loadWorkflowSource(
-          state.record.root,
-          state.record.digest,
-          state.record.source_config
-        );
-        expect(
-          await loadCommandPrompt(
-            {
-              loadConfig: async () => {
-                throw new Error('Command lookup must use the captured source config');
-              },
-            },
-            fixture.target,
-            'source-command',
-            undefined,
-            capturedSourceRoots(capture.anchor)
-          )
-        ).toEqual({ success: true, content: 'fresh source command\n' });
-        expect(
-          readFileSync(
-            join(state.record.root, 'project', '.archon', 'prompts', 'source-command.md'),
-            'utf8'
-          )
-        ).toBe('fresh source command\n');
-
-        // Both live trees now disagree with the frozen run, and the external
-        // condition that failed probe is resolved. Resume must execute its capture.
-        writePack(fixture.source, 'later source');
-        writePack(fixture.target, 'later target');
-        writeFileSync(join(fixture.target, 'allow-finish'), 'ready');
-        const resumed = runCli(fixture, ['workflow', 'resume', run.id, '--cwd', fixture.repo]);
-        expect(resumed.status, resumed.output).toBe(0);
-        expect(readRun(fixture, run.id).status).toBe('completed');
-        expectProbe(fixture, 'fresh source');
-      }, 120_000);
-    }
-
-    test(`default source follows the adopted lane, detached=${String(detached)}`, async () => {
+    test(`explicit source wins over a conflicting target, detached=${String(detached)}`, async () => {
       const fixture = await makeFixture();
-      writePack(fixture.repo, 'invoking checkout');
-      writePack(fixture.target, 'adopted lane');
-      const run = await adopt(fixture, detached, false);
+      writePack(fixture.target, 'conflicting target');
+      const missingInput = detached
+        ? runCli(fixture, [
+            'workflow',
+            'run',
+            'adopt-source',
+            '--cwd',
+            fixture.repo,
+            '--workflow-source',
+            fixture.source,
+            '--adopt',
+            fixture.priorId,
+            '--detach',
+            '--json',
+          ])
+        : await captureWorkflowCommand(fixture.home, host =>
+            workflowRunCommand(host, fixture.repo, 'adopt-source', '', {
+              discoveryCwd: fixture.source,
+              adoptRunId: fixture.priorId,
+            })
+          );
+      expect(missingInput.status).toBe(1);
+      expect(missingInput.output).toContain("requires input 'token'");
+      const run = await adopt(fixture, detached, true);
       expect(run.status).toBe('failed');
-      expectProbe(fixture, 'adopted lane');
+      expect(run.working_path).toBe(fixture.target);
+      expect(run.adopted_from_run_id).toBe(fixture.priorId);
+      expectProbe(fixture, 'fresh source');
       const state = readWorkflowSourceState(JSON.parse(run.metadata));
       if (state.kind !== 'recorded') throw new Error('Adopting run did not record its source');
       expect(await canonicalizeProjectPath(state.record.origin)).toBe(
-        await canonicalizeProjectPath(fixture.target)
+        await canonicalizeProjectPath(fixture.source)
       );
-      await loadWorkflowSource(state.record.root, state.record.digest, state.record.source_config);
-      // The adopted run's source is published to the shared store under the key it recorded.
-      expect(basename(realpathSync(state.record.root))).toBe(state.record.store_key ?? '');
+      expect(state.record.source_config?.command_folder).toBe('.archon/prompts');
+      expect(JSON.parse(run.metadata).dispatch?.source).toBe('project');
+      const capture = await loadWorkflowSource(
+        state.record.root,
+        state.record.digest,
+        state.record.source_config
+      );
+      expect(
+        await loadCommandPrompt(
+          {
+            loadConfig: async () => {
+              throw new Error('Command lookup must use the captured source config');
+            },
+          },
+          fixture.target,
+          'source-command',
+          undefined,
+          capturedSourceRoots(capture.anchor)
+        )
+      ).toEqual({ success: true, content: 'fresh source command\n' });
+      expect(
+        readFileSync(
+          join(state.record.root, 'project', '.archon', 'prompts', 'source-command.md'),
+          'utf8'
+        )
+      ).toBe('fresh source command\n');
+
+      if (!detached) return;
+      // Both live trees now disagree with the frozen run, and the external
+      // condition that failed probe is resolved. Resume must execute its capture.
+      writePack(fixture.source, 'later source');
+      writePack(fixture.target, 'later target');
+      writeFileSync(join(fixture.target, 'allow-finish'), 'ready');
+      const resumed = runCli(fixture, ['workflow', 'resume', run.id, '--cwd', fixture.repo]);
+      expect(resumed.status, resumed.output).toBe(0);
+      expect(readRun(fixture, run.id).status).toBe('completed');
+      expectProbe(fixture, 'fresh source');
     }, 120_000);
   }
+
+  test('default source follows the adopted lane', async () => {
+    const fixture = await makeFixture();
+    writePack(fixture.repo, 'invoking checkout');
+    writePack(fixture.target, 'adopted lane');
+    const run = await adopt(fixture, false, false);
+    expect(run.status).toBe('failed');
+    expectProbe(fixture, 'adopted lane');
+    const state = readWorkflowSourceState(JSON.parse(run.metadata));
+    if (state.kind !== 'recorded') throw new Error('Adopting run did not record its source');
+    expect(await canonicalizeProjectPath(state.record.origin)).toBe(
+      await canonicalizeProjectPath(fixture.target)
+    );
+    await loadWorkflowSource(state.record.root, state.record.digest, state.record.source_config);
+    // The adopted run's source is published to the shared store under the key it recorded.
+    expect(basename(realpathSync(state.record.root))).toBe(state.record.store_key ?? '');
+  }, 120_000);
 });
 
 test('CLI adoption refuses a worktree from another clone before lane capture or execution', async () => {
