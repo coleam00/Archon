@@ -18,6 +18,7 @@ export async function readOpenWorkRuns(
   store: OpenWorkStore,
   options: { codebaseId?: string; limit: number }
 ): Promise<WorkflowRun[]> {
+  const limit = Math.trunc(options.limit);
   const candidates = await store.findOpenWorkRuns({
     codebaseId: options.codebaseId,
     limit: null,
@@ -27,7 +28,7 @@ export async function readOpenWorkRuns(
   const ends = new Map<string, ReturnType<typeof readHoldingItemEnd>>();
   const runs: WorkflowRun[] = [];
   for (const run of candidates) {
-    if (runs.length === options.limit) break;
+    if (runs.length >= limit) break;
     const itemId = await readRunItemId(
       { getWorkflowRun: id => readAncestor(store, id, run.id, ancestors) },
       run
