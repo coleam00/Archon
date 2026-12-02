@@ -64,15 +64,12 @@ describe('RunReturnDetails', () => {
     ).not.toContain('Answered later');
 
     const currentItem = {
-      questions: [{ kind: 'attention', message: 'Still needs an answer' }],
+      questions: [{ message: 'Still needs an answer' }],
       waits: [
         {
           event: 'pr-merged',
           about: 'Wait for merge',
-          subject: null,
           workflow: 'deliver',
-          runId: 'run-1',
-          waitingSince: '2026-11-24T10:00:00Z',
           deadline: '2026-11-24T11:00:00Z',
           overdue: false,
         },

@@ -107,9 +107,7 @@ export function RunReturnDetails({
 
 function currentItemEntries(currentItem: Run['currentItem']): StructuredEntry[] {
   if (currentItem === null || currentItem === undefined) return [];
-  const questions = currentItem.questions
-    .filter(question => question.kind === 'attention' || question.kind === 'awaiting_response')
-    .map(question => question.message);
+  const questions = currentItem.questions.map(question => question.message);
   const waits = currentItem.waits.map(wait => ({
     event: wait.event,
     about: wait.about,

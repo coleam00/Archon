@@ -293,7 +293,20 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           current_item:
             currentItem === null
               ? null
-              : { questions: currentItem.questions, waits: currentItem.waits },
+              : {
+                  questions: currentItem.questions.flatMap(question =>
+                    question.kind === 'attention' || question.kind === 'awaiting_response'
+                      ? [{ message: question.message }]
+                      : []
+                  ),
+                  waits: currentItem.waits.map(wait => ({
+                    event: wait.event,
+                    about: wait.about,
+                    workflow: wait.workflow,
+                    deadline: wait.deadline,
+                    overdue: wait.overdue,
+                  })),
+                },
           ...(adoptedBy.length > 0 ? { adopted_by: adoptedBy } : {}),
           // The console reads node state from here and keeps no fold of its own.
           nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
