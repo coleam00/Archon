@@ -1397,6 +1397,12 @@ without stripping independently configured `INPUTS_*` settings. Generated
 bindings override same-key project settings; removing a generated key does not
 restore the shadowed project value.
 
+Host exec nodes also receive `ARCHON_RUN_REPOSITORY`, the repository the run's forge calls
+act on as JSON: `{"repo":{"host":…,"path":…}}` when the run sets both of its pack's
+`forge.repository` inputs, else `{"remote":"<url>"}` for the project's registered repository
+URL without its credentials, else `null`. It is empty in a container run. A Bun script reads it through
+[`repository()`](/guides/script-nodes/#the-runs-repository). Project env cannot override it.
+
 Bindings carry *values*. For documents (a plan, a findings report, a diff), keep using the
 artifact chain below; a path in a binding plus a file on disk is still the right shape for
 anything big enough to have structure of its own.

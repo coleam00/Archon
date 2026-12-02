@@ -22,6 +22,7 @@ import {
   recordLanding,
   recordTitle,
   recordMerge,
+  repository,
   runResult,
   state,
   trigger,
@@ -31,6 +32,7 @@ import { scriptApiDeclaration } from './text';
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-script-api-')));
 const previous = process.env.ARCHON_CLI_COMMAND;
 const previousRun = process.env.WORKFLOW_ID;
+const previousRepository = process.env.ARCHON_RUN_REPOSITORY;
 
 beforeAll(() => {
   const host = join(root, 'host.ts');
@@ -47,6 +49,11 @@ const answer = (value: unknown, code = 0): void => {
 if (command === 'forge') {
   const request = JSON.parse(readFileSync(args.at(-1)!, 'utf8'));
   if (request.silent) process.exitCode = 1;
+  else if (sub === 'resolve')
+    answer({ operationId: 'x', ok: true, result: { op: sub, value: request.remote.includes('unclaimed')
+      ? { kind: 'none', forge: 'none' }
+      : { kind: 'resolved', forge: 'github', repo: { host: 'github.com:443', path: 'team/repo', hostClaim: true },
+          plugin: { name: 'github', version: '1' } } } });
   else {
     if (request.reason) process.stderr.write(request.reason);
     const itemRecord = request.unrecorded ? { itemRecord: { recorded: false, reason: 'no_merge_time' } } : {};
@@ -96,6 +103,8 @@ afterAll(async () => {
   else process.env.ARCHON_CLI_COMMAND = previous;
   if (previousRun === undefined) delete process.env.WORKFLOW_ID;
   else process.env.WORKFLOW_ID = previousRun;
+  if (previousRepository === undefined) delete process.env.ARCHON_RUN_REPOSITORY;
+  else process.env.ARCHON_RUN_REPOSITORY = previousRepository;
 });
 
 function thrownBy(run: () => unknown): unknown {
@@ -226,6 +235,37 @@ test("item reads this run's item, null when the run is on none, and a host failu
   const failure = thrownBy(() => item());
   expect(failure).toBeInstanceOf(HostCommandError);
   expect((failure as Error).message).toContain('database locked');
+});
+
+test('repository reads the run repository the engine delivered, resolving a registered URL', () => {
+  const read = (value: string | undefined): unknown => {
+    if (value === undefined) delete process.env.ARCHON_RUN_REPOSITORY;
+    else process.env.ARCHON_RUN_REPOSITORY = value;
+    return repository();
+  };
+  // A named repository is the answer as it stands: no host call, so no host is needed.
+  const cli = process.env.ARCHON_CLI_COMMAND;
+  process.env.ARCHON_CLI_COMMAND = '';
+  try {
+    expect(read(JSON.stringify({ repo: { host: 'forge.example', path: 'team/repo' } }))).toEqual({
+      host: 'forge.example',
+      path: 'team/repo',
+    });
+    expect(read('null')).toBeNull();
+  } finally {
+    process.env.ARCHON_CLI_COMMAND = cli;
+  }
+  // The forge's own repo comes back unchanged, with its host claim.
+  expect(read(JSON.stringify({ remote: 'https://github.com:443/team/repo.git' }))).toEqual({
+    host: 'github.com:443',
+    path: 'team/repo',
+    hostClaim: true,
+  });
+  expect(read(JSON.stringify({ remote: 'https://unclaimed.example/team/repo' }))).toBeNull();
+  for (const absent of [undefined, '']) {
+    const failure = thrownBy(() => read(absent));
+    expect(failure).toBeInstanceOf(HostCommandError);
+  }
 });
 
 test('item writes name the run, not an item, and return what the host printed', () => {

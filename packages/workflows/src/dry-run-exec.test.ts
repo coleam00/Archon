@@ -245,6 +245,47 @@ process.exit(9);`,
     expect(result).toMatchObject({ outcome: 'completed', summary: '{"run":"dry-run"}' });
   });
 
+  test.each([
+    [
+      'both inputs name it',
+      { target_host: 'github.com', target_path: 'o/target' },
+      '{"host":"github.com","path":"o/target"}',
+    ],
+    ['neither input is set, so there is none', {}, 'null'],
+  ] as const)(
+    "an executed script is told the run's repository when %s",
+    async (_label, inputs, summary) => {
+      const result = await dryRunWorkflow({
+        workflow: {
+          ...makeTestWorkflow({
+            name: 'named-repository',
+            inputs: { target_host: {}, target_path: {} },
+            nodes: [
+              {
+                id: 'code',
+                runtime: 'bun',
+                script: "import { emit, repository } from 'archon:script';\nemit(repository());",
+              },
+            ],
+          }),
+          // The pack's own names for the inputs that carry its repository.
+          pack: {
+            key: 'factory',
+            workflow: 'named-repository',
+            source: 'project',
+            forge: {
+              operations: ['resolve'],
+              repository: { host: 'target_host', path: 'target_path' },
+            },
+          },
+        },
+        inputs,
+        execCode: true,
+      });
+      expect(result).toMatchObject({ outcome: 'completed', summary });
+    }
+  );
+
   test('reports a missing script runtime as a spawn failure', async () => {
     const result = await dryRunWorkflow({
       workflow: makeTestWorkflow({
