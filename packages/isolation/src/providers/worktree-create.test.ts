@@ -419,6 +419,22 @@ describe('task branches', () => {
     );
   });
 
+  test("refuses an exact existing task branch when Git's worktree list cannot be read for adoption", async () => {
+    // Only the adoption lookup fails; every later list and registration read succeeds.
+    const gitMessage = 'fatal: bad config line 1 in file /test/.gitconfig';
+    listWorktreesSpy.mockRejectedValueOnce(
+      new git.GitFailure(
+        'unclassified',
+        gitMessage,
+        Object.assign(new Error(gitMessage), { code: 128 })
+      )
+    );
+
+    await expect(provider.create(existingLivePr)).rejects.toThrow(gitMessage);
+    expect(listWorktreesSpy).toHaveBeenCalledTimes(1);
+    expect(gitCalls().some(args => args.includes('worktree') && args.includes('add'))).toBe(false);
+  });
+
   test("does not remove another attempt's worktree when add fails", async () => {
     execSpy.mockRejectedValueOnce(new Error('checkout interrupted'));
     mockAccess.mockRejectedValueOnce(errno('ENOENT')).mockResolvedValue(undefined);
