@@ -287,32 +287,85 @@ function routeContext(f: Fixture, positionals: string[], values: Record<string, 
   } satisfies CliRouteContext;
 }
 
-async function fixture(
-  options: {
-    wait?: 'event' | 'timer' | 'attention';
-    fail?: boolean;
-    mintFailure?: boolean;
-    git?: boolean;
-    repositoryUrl?: string;
-    mode?: CredentialMode;
-    /** A child process has no fake AI provider, so its workflow stops before the AI node. */
-    ai?: boolean;
-  } = {}
-): Promise<Fixture> {
+interface FixtureOptions {
+  wait?: 'event' | 'timer' | 'attention';
+  fail?: boolean;
+  mintFailure?: boolean;
+  git?: boolean;
+  repositoryUrl?: string;
+  mode?: CredentialMode;
+  /** A child process has no fake AI provider, so its workflow stops before the AI node. */
+  ai?: boolean;
+}
+
+const WAIT_BODY: Record<NonNullable<FixtureOptions['wait']>, string> = {
+  attention: '      attention: Decide\n      form: message',
+  event: '      event: ready\n      deadline_ms: 60000',
+  timer: '      duration_ms: 1000',
+};
+
+/** The fixture workflow: every node checks the credential it was delivered. */
+function appWorkflow(f: Fixture, options: FixtureOptions): string {
+  const check = bashCredentialCheck(f.deliveryMode);
+  const scriptCheck = scriptCredentialCheck(f.deliveryMode, f.expectedTokenFile);
+  const pause = options.wait
+    ? `  - id: pause\n    depends_on: [bash]\n    wait:\n${WAIT_BODY[options.wait]}\n`
+    : '';
+  const refuse = options.fail
+    ? '  - id: refuse\n    depends_on: [bash]\n    bash: test -f allow\n'
+    : '';
+  let scriptAfter = 'bash';
+  if (options.wait) scriptAfter = 'pause';
+  else if (options.fail) scriptAfter = 'refuse';
+  const ai =
+    options.ai === false
+      ? ''
+      : '  - id: ai\n    depends_on: [script]\n    prompt: Verify delivery.\n';
+  return `name: app
+description: CLI App credential delivery
+provider: claude
+nodes:
+  - id: bash
+    bash: |
+      ${check} || exit 41
+      echo bash >> '${f.marker.replaceAll('\\', '/')}'
+${refuse}${pause}  - id: script
+    depends_on: [${scriptAfter}]
+    runtime: bun
+    script: |
+      if (!(${scriptCheck})) throw new Error('Script credential delivery failed');
+      require('node:fs').appendFileSync(${JSON.stringify(f.marker)}, 'script\\n');
+${ai}`;
+}
+
+function git(args: string[], cwd?: string): void {
+  expect(Bun.spawnSync(['git', ...args], { cwd }).exitCode).toBe(0);
+}
+
+function initGit(project: string): void {
+  git(['init', '-q', '-b', 'main'], project);
+  git(['config', 'user.name', 'Fixture'], project);
+  git(['config', 'user.email', 'fixture@example.test'], project);
+}
+
+/** Commit the fixture and push it to a bare remote, so worktrees have a base to read. */
+function publishGit(root: string, project: string): void {
+  writeFileSync(join(project, '.gitignore'), '.worktrees/\n');
+  git(['add', '.archon', '.gitignore'], project);
+  git(['commit', '-qm', 'Fixture'], project);
+  const remote = join(root, 'remote.git');
+  git(['init', '--bare', '-q', '-b', 'main', remote]);
+  git(['remote', 'add', 'origin', remote], project);
+  git(['push', '-q', '-u', 'origin', 'main'], project);
+}
+
+async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const root = await canonicalizeProjectPath(mkdtempSync(join(tmpdir(), 'archon-cli-app-')));
   roots.push(root);
   let project = join(root, 'project');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
   project = await canonicalizeProjectPath(project);
-  if (options.git) {
-    for (const args of [
-      ['init', '-q', '-b', 'main'],
-      ['config', 'user.name', 'Fixture'],
-      ['config', 'user.email', 'fixture@example.test'],
-    ]) {
-      expect(Bun.spawnSync(['git', ...args], { cwd: project }).exitCode).toBe(0);
-    }
-  }
+  if (options.git) initGit(project);
   const mode = options.mode ?? 'bot';
   const f: Fixture = {
     root,
@@ -338,62 +391,13 @@ if (process.env[${JSON.stringify(DETACHED_RUN_OWNER_ENV)}] === '1') writeFileSyn
 await import(${JSON.stringify(CLI_ENTRY)});
 `
   );
-  const check = bashCredentialCheck(f.deliveryMode);
-  const scriptCheck = scriptCredentialCheck(f.deliveryMode, f.expectedTokenFile);
-  const pause = options.wait
-    ? `  - id: pause
-    depends_on: [bash]
-    wait:
-${
-  options.wait === 'attention'
-    ? '      attention: Decide\n      form: message'
-    : options.wait === 'event'
-      ? '      event: ready\n      deadline_ms: 60000'
-      : '      duration_ms: 1000'
-}
-`
-    : '';
-  writeFileSync(
-    join(project, '.archon/workflows/app.yaml'),
-    `name: app
-description: CLI App credential delivery
-provider: claude
-nodes:
-  - id: bash
-    bash: |
-      ${check} || exit 41
-      echo bash >> '${f.marker.replaceAll('\\', '/')}'
-${options.fail ? '  - id: refuse\n    depends_on: [bash]\n    bash: test -f allow\n' : ''}${pause}  - id: script
-    depends_on: [${options.wait ? 'pause' : options.fail ? 'refuse' : 'bash'}]
-    runtime: bun
-    script: |
-      if (!(${scriptCheck})) throw new Error('Script credential delivery failed');
-      require('node:fs').appendFileSync(${JSON.stringify(f.marker)}, 'script\\n');
-${
-  options.ai === false
-    ? ''
-    : `  - id: ai
-    depends_on: [script]
-    prompt: Verify delivery.
-`
-}`
-  );
+  writeFileSync(join(project, '.archon/workflows/app.yaml'), appWorkflow(f, options));
   writeFileSync(
     join(project, '.archon/config.yaml'),
     'assistant: claude\nenv:\n  GH_TOKEN: explicit-fixture\n  GITHUB_TOKEN: explicit-fixture\n' +
       (options.git ? 'worktree:\n  path: .worktrees\n  baseBranch: main\n' : '')
   );
-  if (options.git) {
-    writeFileSync(join(project, '.gitignore'), '.worktrees/\n');
-    const git = (args: string[], cwd: string | undefined = project) =>
-      expect(Bun.spawnSync(['git', ...args], { cwd }).exitCode).toBe(0);
-    git(['add', '.archon', '.gitignore']);
-    git(['commit', '-qm', 'Fixture']);
-    const remote = join(root, 'remote.git');
-    git(['init', '--bare', '-q', '-b', 'main', remote], undefined);
-    git(['remote', 'add', 'origin', remote]);
-    git(['push', '-q', '-u', 'origin', 'main']);
-  }
+  if (options.git) publishGit(root, project);
   await cliOk(f, async () => {
     const { createCodebase } = await import('@archon/core/db/codebases');
     const users = await import('@archon/core/db/users');

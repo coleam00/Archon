@@ -611,7 +611,9 @@ describe('archon workflow wait against a detached run', () => {
    * use separate homes and park concurrently; only the in-process deliveries are serial.
    */
   test('a sleeping owner resumes a recorded or CLI event signal once, and the wait returns at the terminal', async () => {
-    const [recorded, sent] = await Promise.all(
+    // allSettled, not all: a failing branch must not start cleanup while the other branch
+    // can still launch or register its owner.
+    const parked = await Promise.allSettled(
       (['recorded', 'cli'] as const).map(async delivery => {
         const fixture = makeFixture(
           `archon-wait-signal-${delivery}-`,
@@ -644,6 +646,11 @@ describe('archon workflow wait against a detached run', () => {
         return { fixture, exitPath, runId, owner, wait };
       })
     );
+    const [recorded, sent] = parked.map(branch => {
+      if (branch.status === 'rejected') throw branch.reason;
+      return branch.value;
+    });
+    if (!recorded || !sent) throw new Error('Expected two parked runs');
 
     // Attached at the pause, so a wait that returned at the wait node would carry its own
     // kind, not the run's terminal transition.
