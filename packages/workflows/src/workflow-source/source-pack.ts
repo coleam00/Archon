@@ -20,6 +20,8 @@ import { isDirectory, listTree, type TreeFile, type TreeListing } from './tree';
 export interface SourcePackFolder {
   /** The manifest `name`: the pack's key in the project scope. */
   readonly name: string;
+  /** The manifest `owner`, when it declares the pack's published `<owner>/<name>`. */
+  readonly owner?: string;
   /** The folder itself, holding `archon-plugin.json`. */
   readonly dir: string;
 }
@@ -75,12 +77,12 @@ export async function sourcePackFolder(dir: string): Promise<SourcePackFolder | 
     return null;
   const parsed = workflowPackManifestSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Invalid ${file}: ${describeIssues(parsed.error)}`);
-  const { name } = parsed.data;
+  const { name, owner } = parsed.data;
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
   const nested = join(dir, workflowFolder, name);
   if (!isReservedScopeDirName(name) && (await isDirectory(nested)))
     throw new AmbiguousSourcePackError(name, file, nested);
-  return { name, dir };
+  return { name, dir, ...(owner !== undefined ? { owner } : {}) };
 }
 
 /**

@@ -463,6 +463,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const fanOut = await running(store);
       await store.cancelFanOutRun(fanOut.id, 'fan_out_orphan');
       const stillRunning = await running(store);
+      // A run that has not ended is kept as such, ahead of its own live sub-run.
+      await running(store, { parent_run_id: stillRunning.id });
       const parent = await running(store);
       const child = await running(store, { parent_run_id: parent.id });
       const grandchild = await running(store, { parent_run_id: child.id });
@@ -470,6 +472,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const source = await running(store);
       await store.failWorkflowRun(source.id, 'boom');
       const adopter = await create(store, { adopted_from_run_id: source.id });
+      // `parent` also has a live continuation: the listing names the first guard that keeps it.
+      await create(store, { adopted_from_run_id: parent.id });
       for (const run of [ended, failed, cancelled, fanOut, parent, child, source])
         await age(run.id, true);
       for (const run of [stillRunning, grandchild]) await age(run.id, false);
@@ -508,6 +512,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           cancelled.id,
           fanOut.id,
           parent.id,
+          child.id,
           source.id,
           longRun.id,
           adopter.id,
@@ -515,10 +520,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         ],
         7
       );
-      expect(claimed.runs.map(run => run.id).sort()).toEqual(
-        [ended.id, failed.id, cancelled.id, fanOut.id].sort()
-      );
-      expect((await store.retireRunFiles([ended.id, failed.id], 7)).runs).toEqual([]);
+      expect(claimed.runIds.sort()).toEqual([ended.id, failed.id, cancelled.id, fanOut.id].sort());
+      expect((await store.retireRunFiles([ended.id, failed.id], 7)).runIds).toEqual([]);
       const after = await store.listRunFilesRetention(7);
       expect(after.eligible).toEqual([]);
       expect(after.kept.map(({ run }) => run.id)).not.toContain(ended.id);

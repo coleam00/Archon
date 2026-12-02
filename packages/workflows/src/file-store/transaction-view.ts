@@ -99,6 +99,8 @@ export type TransactionView = Omit<
   | 'recordItemMerge'
   | 'getItemLanding'
   | 'recordItemLanding'
+  | 'getItemChange'
+  | 'recordItemChange'
   | 'recordItemTitle'
   | 'getItemPriority'
   | 'setItemPriority'
@@ -113,6 +115,8 @@ export type TransactionView = Omit<
   | 'withdrawItemAsk'
   | 'listOpenItemWaits'
   | 'withdrawItemWaits'
+  | 'countRunEventsPastRetention'
+  | 'deleteRunEventsPastRetention'
 > & {
   /**
    * The run `resumeWorkflowRun(id, cursor)` would continue; throws what it would throw
@@ -578,14 +582,14 @@ export function createTransactionView(
     },
     retireRunFiles: async (ids, days) => {
       const guard = oldRunGuard(runs, days, endedAt);
-      const retired: DeletedWorkflowRun[] = [];
+      const runIds: string[] = [];
       for (const id of new Set(ids)) {
         const run = runs.get(id);
         if (!run || run.files_retired_at !== null || guard(run) !== null) continue;
         run.files_retired_at = new Date();
-        retired.push(runFilesOwner(run));
+        runIds.push(id);
       }
-      return { runs: retired };
+      return { runIds };
     },
     resolveAndCancelApprovalGate: async (id, gateEvents, cancellation, expected) => {
       const run = structuredClone(runs.get(id));

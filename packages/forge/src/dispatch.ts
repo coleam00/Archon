@@ -27,6 +27,7 @@ import {
 } from './discovery';
 import { normalizeHost, type ForgePluginConfig } from './plugin-config';
 import { runPluginProcess, type PluginProcessResult } from './plugin-process';
+export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { parseRemoteUrl } from './remote-url';

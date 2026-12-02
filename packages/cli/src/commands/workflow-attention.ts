@@ -14,6 +14,7 @@ import {
   attentionProjectForCwd,
   projectRefForCodebase,
   attentionQueueSource,
+  withNoWakerItem,
   resolveAttentionProject,
 } from '@archon/core/operations/attention-queue';
 import {
@@ -219,7 +220,7 @@ export async function workflowAttentionCommand(
   try {
     rejectConflictingAttentionOptions(runId, opts);
     if (opts.watch) return await workflowAttentionWatch(host, cwd, opts);
-    const source = attentionQueueSource(host.deps.store, host.records.isolation);
+    const source = withNoWakerItem(attentionQueueSource(host.deps.store, host.records.isolation));
     if (runId !== undefined) return await attentionRunCommand(host, cwd, source, runId, opts.json);
 
     const { labels, order, countBy } = parseAttentionQueueRequest(opts);

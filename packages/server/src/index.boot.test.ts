@@ -196,6 +196,7 @@ mock.module('@archon/core', () => ({
 }));
 mock.module('@archon/core/config/store-selection', () => ({
   loadStoreSelection: async (): Promise<'database'> => 'database',
+  loadOpenedStoreKind: async (): Promise<'sqlite'> => 'sqlite',
 }));
 
 const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inherited-port-token');
@@ -317,6 +318,7 @@ mock.module('./routes/webhooks', () => ({
 }));
 mock.module('@archon/core/workflows/source-plugins', () => ({
   loadWebhookSourcePlugins: async (): Promise<undefined> => undefined,
+  loadWebhookSourceEntries: async (): Promise<undefined> => undefined,
   createItemWaitObserver: (): undefined => undefined,
 }));
 const servedTriggerHosts: string[] = [];

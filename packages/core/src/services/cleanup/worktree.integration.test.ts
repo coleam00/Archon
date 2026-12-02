@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 /**
  * Real Git and a real SQLite database: abandonment removes the worktree a run
  * created, with force, and keeps its branch unless it never left its start point. Runs in its own `bun test`

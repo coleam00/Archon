@@ -349,6 +349,8 @@ export async function handleGithubPrView(
               merged_at: pull.merged_at,
               closed_at: pull.closed_at,
             },
+            // Before the merge GitHub's `merge_commit_sha` names a test merge, not a landing.
+            merge_commit: pull.merged ? (pull.merge_commit_sha ?? null) : null,
           }
         : null,
     },

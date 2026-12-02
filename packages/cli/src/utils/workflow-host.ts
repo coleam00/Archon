@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { createLogger, getArchonHome } from '@archon/paths';
+import { getFileStoreRoot } from '@archon/paths/archon-paths';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -10,11 +11,6 @@ import { engineChangedSinceLoad, recordLoadedEngine } from './engine-fingerprint
 /** A host that executes workflows: it can start, resume or pause runs. */
 export interface CliWorkflowExecution {
   forgeTrustedEnv: NodeJS.ProcessEnv;
-}
-
-/** Where the file store keeps its history: `<ARCHON_HOME>/store`. */
-export function getFileStoreRoot(): string {
-  return join(getArchonHome(), 'store');
 }
 
 /**

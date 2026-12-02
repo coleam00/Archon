@@ -26,10 +26,9 @@ import { attentionAskRecord } from './attention-writes';
 import type { NodeStateEventInput, ObservabilityEventInput } from './event-types';
 
 /**
- * A run `deleteOldWorkflowRuns` deleted, or whose files `retireRunFiles` claimed: enough
- * to locate its files on disk. The caller removes them; the store owns rows, not the paths
- * a run wrote. A run that left asks or waits open, has a sub-run or adopter that has not
- * ended, is kept and not returned.
+ * Enough of a run to locate its files on disk: one `deleteOldWorkflowRuns` deleted, whose
+ * files the caller removes, or one `listRunFilesRetention` listed, eligible or kept with its
+ * reason. The store owns rows, not the paths a run wrote.
  */
 export type DeletedWorkflowRun = Pick<WorkflowRun, 'id' | 'output_root' | 'codebase_id'>;
 
@@ -51,6 +50,20 @@ export interface RunFilesRetention {
   eligible: DeletedWorkflowRun[];
   kept: { run: DeletedWorkflowRun; reason: RunFilesKeptReason }[];
 }
+
+/**
+ * Event rows a retention pass removes (or would remove) from runs past the window, or that
+ * the store keeps every event because its logs are append-only.
+ */
+export type RunEventRetention = { kind: 'events'; events: number } | { kind: 'append_only' };
+
+/**
+ * One batch of event retention: the rows it deleted, and where the next batch starts. `next`
+ * is opaque and only the issuing store reads it; null means the pass has reached the end.
+ */
+export type RunEventRetentionBatch =
+  | { kind: 'events'; events: number; next: string | null }
+  | { kind: 'append_only' };
 
 /** Durable wait outcome committed atomically with consumption of its active cursor. */
 export interface WorkflowWaitCompletion {

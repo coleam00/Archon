@@ -24,7 +24,6 @@ import type { WorkflowDeps } from '@archon/workflows/deps';
 import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schemas/run-metadata';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import {
   capturedSourceRoots,
   changedPaths,
@@ -477,8 +476,13 @@ export async function discoverBindingWorkflows(
   deps: BindingDefinitionsDeps,
   launchRun?: Pick<WorkflowRun, 'metadata'>
 ): Promise<{ discovered: WorkflowLoadResult } | { refused: string }> {
-  const discover = (root: string, roots?: WorkflowSourceRoots): Promise<WorkflowLoadResult> =>
-    discoverWorkflowsWithConfig(root, deps.loadConfig, deps.providers, roots);
+  const discover = async (
+    root: string,
+    roots?: WorkflowSourceRoots
+  ): Promise<WorkflowLoadResult> => {
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    return discoverWorkflowsWithConfig(root, deps.loadConfig, deps.providers, roots);
+  };
   // A check made as a run starts reads that run's own definitions, never shared ones.
   const shared = launchRun ? { ...deps, definitionsReads: undefined } : deps;
   const discoverOnce = (root: string): Promise<WorkflowLoadResult> =>

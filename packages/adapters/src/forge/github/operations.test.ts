@@ -1,7 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
-import { dispatchForge } from '@archon/forge/dispatch';
+import { dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import { readRequiredContexts } from './required-checks';
@@ -668,24 +668,53 @@ describe('checks a pull request’s base requires', () => {
     }
   );
 
-  test('a policy read that stalls is cut off as unknown, and its requests are aborted', async () => {
-    const signals: (AbortSignal | null | undefined)[] = [];
-    // A forge that never answers the policy reads, and ignores the abort.
-    const stalled = async (_input: string | URL | Request, init?: RequestInit) => {
-      signals.push(init?.signal);
-      return new Promise<Response>(() => {});
-    };
-    const read = await readRequiredContexts(
-      stalled,
-      'token',
-      { host: 'github.com', path: 'archon/test' },
-      'main',
-      10
+  /** A request that never answers and, like fetch, rejects once its signal aborts. */
+  const untilCancelled = (init?: RequestInit) =>
+    new Promise<Response>((_, reject) =>
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
     );
-    expect(read.contexts).toBeNull();
-    expect(read.reason).toContain('did not answer within 10 ms');
-    expect(signals.length).toBeGreaterThan(0);
-    expect(signals.every(signal => signal?.aborted)).toBe(true);
+
+  test('a policy read that stalls is cut off as unknown inside the plugin deadline, keeping the check facts', async () => {
+    const deadlines: number[] = [];
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    // The shipped deadline is asked for, then answered at once so the test does not wait it out.
+    const shortened = spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      deadlines.push(ms);
+      return timeout(1);
+    });
+    const reads: { url: string; signal: AbortSignal | null | undefined }[] = [];
+    const answered = policy([], {});
+    try {
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: async (input, init) => {
+          const url = String(input);
+          if (!url.includes('/branches/')) return answered(input);
+          // A forge that never answers the policy reads: like fetch, it only rejects once cancelled.
+          reads.push({ url, signal: init?.signal });
+          return untilCancelled(init);
+        },
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.requiredUnknownReason).toBeString();
+      // Every caller keeps the checks themselves; only settlement reads `required`.
+      expect(
+        response.result.value.units.map(unit => [unit.unit.kind, unit.unit.name, unit.state])
+      ).toEqual([
+        ['check', 'build', 'green'],
+        ['commit_status', 'Lint', 'green'],
+      ]);
+    } finally {
+      shortened.mockRestore();
+    }
+    expect(deadlines).toHaveLength(1);
+    expect(deadlines[0]).toBeLessThan(FORGE_PLUGIN_TIMEOUT_MS);
+    // Both policy reads ran under the one deadline, and it cancelled them.
+    expect(reads.map(read => read.url.includes('/rules/branches/')).sort()).toEqual([false, true]);
+    const [signal] = reads.map(read => read.signal);
+    expect(signal?.aborted).toBe(true);
+    expect(reads.every(read => read.signal === signal)).toBe(true);
   });
 
   test('a failing policy read aborts its sibling instead of waiting out the timeout', async () => {
@@ -694,7 +723,7 @@ describe('checks a pull request’s base requires', () => {
     const fetchImpl: Fetch = async (input, init) => {
       signals.push(init?.signal);
       return String(input).includes('/rules/branches/')
-        ? new Promise<Response>(() => {})
+        ? untilCancelled(init)
         : json({ message: 'refused' }, 403);
     };
     const started = Date.now();

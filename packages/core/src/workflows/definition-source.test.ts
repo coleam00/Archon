@@ -88,9 +88,11 @@ function project(): { checkout: string; upstream: string } {
   }
   const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));
   cpSync(template, root, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+  // Point each copied clone at the copied remote. Git writes the URL into its config in its
+  // own spelling (on Windows, with escaped backslashes), so set it through Git rather than
+  // editing the file.
   for (const clone of ['upstream', 'checkout']) {
-    const config = join(root, clone, '.git', 'config');
-    writeFileSync(config, readFileSync(config, 'utf8').replaceAll(template, root));
+    git(join(root, clone), 'remote', 'set-url', 'origin', join(root, 'remote.git'));
   }
   return { checkout: join(root, 'checkout'), upstream: join(root, 'upstream') };
 }

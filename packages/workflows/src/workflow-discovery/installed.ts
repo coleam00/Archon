@@ -80,7 +80,13 @@ async function loadInstalledPack(
 ): Promise<LoadedInstalledPack> {
   const label = `${pack.owner}/${pack.name}`;
   const loaded = await loadPackWorkflows(
-    { ...context, pack: pack.key, source: 'installed', label },
+    {
+      ...context,
+      pack: pack.key,
+      source: 'installed',
+      label,
+      published: { owner: pack.owner, name: pack.name },
+    },
     pack.dir
   );
   const entrypointByPath = new Map(

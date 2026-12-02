@@ -391,7 +391,7 @@ test('item and pull request views accept an author and still parse without one',
   }
 });
 
-test('pull request timestamps must agree with its state, and a view may omit them', () => {
+test('pull request timestamps and merge commit must agree with its state, and a view may omit them', () => {
   const pr = {
     schemaVersion: 1,
     ...ref,
@@ -406,13 +406,19 @@ test('pull request timestamps must agree with its state, and a view may omit the
   };
   const created = '2026-11-01T09:00:00Z';
   const later = '2026-11-02T09:00:00Z';
-  const parses = (state: string, timestamps?: object): boolean =>
+  const parses = (state: string, timestamps?: object, mergeCommit?: string | null): boolean =>
     forgeResponseSchema.safeParse({
       operationId: 'view',
       ok: true,
       result: {
         op: 'pr.view',
-        value: { pr: { ...pr, state }, title: '', body: '', timestamps },
+        value: {
+          pr: { ...pr, state },
+          title: '',
+          body: '',
+          timestamps,
+          ...(mergeCommit === undefined ? {} : { merge_commit: mergeCommit }),
+        },
       },
     }).success;
   expect(parses('open')).toBe(true);
@@ -423,6 +429,11 @@ test('pull request timestamps must agree with its state, and a view may omit the
   expect(parses('merged', { created_at: created, merged_at: null, closed_at: later })).toBe(false);
   expect(parses('closed', { created_at: created, merged_at: null, closed_at: null })).toBe(false);
   expect(parses('open', { created_at: created, merged_at: null, closed_at: later })).toBe(false);
+  // Only a merged pull request has a merge commit; a plugin released before the field omits it.
+  expect(parses('merged', undefined, 'a'.repeat(40))).toBe(true);
+  expect(parses('merged', undefined, null)).toBe(true);
+  expect(parses('open', undefined, null)).toBe(true);
+  expect(parses('open', undefined, 'a'.repeat(40))).toBe(false);
 });
 
 test('close proof verifies the issue, its closed state and the requested reason', () => {
