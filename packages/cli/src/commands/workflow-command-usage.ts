@@ -28,6 +28,9 @@ export const WORKFLOW_MERGED_USAGE =
 export const WORKFLOW_LANDING_USAGE =
   'Usage: archon workflow landing --item <key>|--item-of <run-id> --branch <name> [--from <start-point>] [--json]';
 
+export const WORKFLOW_CHANGE_USAGE =
+  'Usage: archon workflow change --item <key>|--item-of <run-id> --change <ref> [--json]';
+
 export const WORKFLOW_TITLE_USAGE =
   'Usage: archon workflow title --item <key>|--item-of <run-id> --text <title> [--json]';
 

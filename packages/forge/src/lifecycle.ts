@@ -574,9 +574,21 @@ export const prViewSchema = z.object({
   author: authorSchema,
   // Absent means the plugin does not report timestamps, as an older protocol-1 plugin does not.
   timestamps: prTimestampsSchema.optional(),
+  /**
+   * The commit a merged pull request landed as, read from the pull request's own record,
+   * so it stays readable after its base branch is gone; null until it is merged. Absent
+   * means the plugin does not report it, as one released before the field does not.
+   */
+  merge_commit: gitObjectIdSchema.nullable().optional(),
 });
-/** Timestamps that contradict the pull request's state are a malformed answer, not a fact. */
-const prViewResultSchema = prViewSchema.superRefine(({ pr, timestamps }, ctx) => {
+/** Timestamps or a merge commit that contradict the pull request's state are a malformed answer, not a fact. */
+const prViewResultSchema = prViewSchema.superRefine(({ pr, timestamps, merge_commit }, ctx) => {
+  if (merge_commit && pr.state !== 'merged')
+    ctx.addIssue({
+      code: 'custom',
+      message: `A ${pr.state} pull request has no merge commit`,
+      path: ['merge_commit'],
+    });
   if (!timestamps) return;
   const consistent =
     pr.state === 'open'

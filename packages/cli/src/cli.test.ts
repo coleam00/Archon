@@ -1861,6 +1861,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
         [['link', '--kind', 'part_of', '--to', 'parent'], 'no_item'],
         [['merged', '--change', 'pr', '--at', '2026-11-02T10:00:00Z'], 'no_item'],
         [['landing', '--branch', 'feat/x'], 'no_item'],
+        [['change', '--change', 'pr'], 'no_item'],
       ];
       for (const [[subcommand, ...rest], error] of forms) {
         const { envelope } = await jsonError([

@@ -301,6 +301,7 @@ declare module 'archon:script' {
           readonly merged_at: string | null;
           readonly closed_at: string | null;
         };
+        readonly merge_commit?: string | null;
       } | null;
     };
     'repo.labels.list': {
@@ -4111,6 +4112,16 @@ declare module 'archon:script' {
     } | null;
   };
 
+  /** The change proposed for an item, such as its pull request URL. */
+  export type ItemChange = {
+    readonly change: string;
+    readonly recordedAt: string;
+    readonly fromRun: {
+      readonly runId: string;
+      readonly nodePath: string;
+    } | null;
+  };
+
   /** The admission a fired trigger binding got. */
   export type StartDisposition = {
     readonly status: 'admitted';
@@ -4321,6 +4332,8 @@ declare module 'archon:script' {
    * may not have been recorded. A container run cannot call it, as it has no host CLI.
    * A `pr.merge` through {@link forge} on a run with an item records the merge by itself
    * when the forge plugin reports its merge time; calling this afterwards keeps that record.
+   * A merge made any other way, such as `gh pr merge`, is recorded by the end of a run on the
+   * item once the item has a change ({@link recordChange}).
    */
   export function recordMerge(merge: {
       readonly change: string;
@@ -4335,9 +4348,21 @@ declare module 'archon:script' {
    * A container run cannot call it, as it has no host CLI.
    * A `pr.merge` through {@link forge} on a run with an item records the merged pull
    * request's base branch by itself, with the merge, when the forge plugin reports its merge
-   * time; recording the same branch afterwards changes nothing.
+   * time, and so does a run's end that finds the item's change merged ({@link recordChange});
+   * recording the same branch afterwards changes nothing.
    */
   export function recordLanding(branch: string): ItemLanding;
+  /**
+   * Record the change proposed for this run's own item, such as its pull request URL
+   * (`archon workflow change`); recording again replaces it. When a run on the item ends and
+   * the item has no merge on record, the engine reads the forge through the change and
+   * records a merge it reports, with its landing branch, however the change was merged.
+   * A `pr.create` through {@link forge} on a run with an item records the pull request by
+   * itself. Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item),
+   * and {@link HostCommandError} when the host gives no answer, in which case the change may
+   * or may not have been recorded. A container run cannot call it, as it has no host CLI.
+   */
+  export function recordChange(change: string): ItemChange;
   /**
    * Set what this run's own item is called (`archon workflow title`); setting it again
    * replaces it. Every read of the item returns it beside the key. Throws
