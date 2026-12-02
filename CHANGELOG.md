@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A script node reads another run's returned result with `runResult(id)` from `archon:script`: the run's status, its outcome, and the value its `returns:` node gave, or why it has none (still active, did not complete, no `returns:`). It reads only runs of the script's own project, through the new `archon workflow result <run-id> --project-of <run-id>`, so a pack no longer needs to spawn `archon workflow get` and parse its terminal record. (#6560)
+
+### Fixed
+
+- `archon trigger schedule`, `archon workflow wake schedule` and `archon isolation cleanup schedule` name one job per install whatever the spelling of `ARCHON_HOME` (a trailing slash, a symlink), so `status` and `remove` find it and an `install` under another spelling is refused instead of adding a second job, naming the spelling the job was installed with and the remove and install commands that replace it once; `archon trigger check` sees the wake watcher under any spelling. A job an earlier version installed under a spelling that is not the home's real path is not found by this version under any spelling: remove it with the earlier version before upgrading, or afterwards through the scheduler as the CLI reference's trigger schedules section describes, then install it again. (#6264)
+
+## [0.17.2] - 2026-11-30
+
+A release install can be set up by a coding agent end to end: the installer needs no `sudo`, `pack bindings` needs only the repository, and label intake needs no source checkout.
+
+### Added
+
+- A stage can wait for a pull request's checks to settle and is woken once, when every required and visible check on its head has finished. The new `checks.settled` forge event carries the result (`green`, `red`, `gated` or `unknown`), and Archon observes it on every install by default. When the base branch's required checks cannot be read, the commit does not settle and the wait says why, and ordinary `checks.state` reads keep working. (#6445)
+- A webhook sources entry can name `"module": "archon:github"` or `"module": "archon:standard-webhooks"`. The binary carries both plugins, so label intake works on a release or Homebrew install without cloning Archon or installing Bun, and the plugin always matches the Archon that loads it. A `module` given as an absolute path loads as before. (#6507)
+
+### Changed
+
+- `archon pack bindings <pack> --repo <repo>` fills in the rest and prints each value it chose: `--host` from `ARCHON_TRIGGER_HOST` or the machine's host name, `--run-as` from the user `archon trigger whoami` reports, `--cwd` from the checkout you run it in when one of its remotes is the repository, and `--out` as `~/.archon/bindings/<owner>/<name>`. A flag you pass always wins. Run outside such a checkout without `--cwd`, it now refuses instead of using the current folder. (#6509)
+- The `archon-cli` skill's setup guide works from an agent's shell: it asks which providers to install and passes `--providers`, covers the `sudo` case, installing and logging in to the agent CLIs, the default provider, the forge plugin and installing skills for the user with `archon skill add ~`, and drops wrong flags, dead links and engine internals. (#6508)
+
+### Fixed
+
+- The curl installer no longer stops at a `sudo` prompt it cannot answer. When `/usr/local/bin` would need `sudo`, it installs into `~/.local/bin` or `~/bin` when that folder is on the PATH and says so. When neither works it prints both choices before any password prompt, and with no terminal it stops before downloading. An `archon` already in `/usr/local/bin` is upgraded in place, and an explicit `INSTALL_DIR` is used exactly. (#6506)
+
 ## [0.17.1] - 2026-11-28
 
 The Console's project map loads, and `archon trigger check` finishes in about a minute, on a project with a pack's bindings installed.

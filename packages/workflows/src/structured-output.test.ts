@@ -1,5 +1,6 @@
 // @archon-test-isolated
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import Ajv from 'ajv';
 import { compileOutputSchema, validateStructuredOutput } from './structured-output';
 
 describe('validateStructuredOutput', () => {
@@ -234,6 +235,37 @@ describe('compileOutputSchema', () => {
     expect(compileOutputSchema(first)).toBeNull();
     expect(compileOutputSchema(second)).toBeNull();
     expect(validateStructuredOutput({ any: true }, second).valid).toBe(true);
+  });
+});
+
+describe('compileOutputSchema compile cache', () => {
+  test('equal schemas that are distinct objects compile once', () => {
+    // Include expansion and re-discovery hand the loader and the executor equal
+    // schemas as new objects; the cache keys on content so ajv compiles once.
+    const compile = spyOn(Ajv.prototype, 'compile');
+    try {
+      const shape = () => ({
+        type: 'object',
+        properties: { clone: { type: 'string' } },
+        required: ['clone'],
+      });
+      expect(compileOutputSchema(shape())).toBeNull();
+      expect(compileOutputSchema(shape())).toBeNull();
+      expect(validateStructuredOutput({ clone: 1 }, shape()).valid).toBe(false);
+      expect(compile).toHaveBeenCalledTimes(1);
+    } finally {
+      compile.mockRestore();
+    }
+  });
+
+  test('a broken schema reports its error on every call', () => {
+    const broken = () => ({ type: 'object', properties: { a: { $ref: '#/$defs/gone' } } });
+    const first = compileOutputSchema(broken());
+    expect(first).not.toBeNull();
+    expect(compileOutputSchema(broken())).toBe(first);
+    const errors: string[] = [];
+    validateStructuredOutput({ a: 1 }, broken(), message => errors.push(message));
+    expect(errors).toEqual([first as string]);
   });
 });
 

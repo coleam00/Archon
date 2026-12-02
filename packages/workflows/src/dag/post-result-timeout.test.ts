@@ -227,7 +227,8 @@ describe('post-result turn settlement timeout', () => {
     }
 
     for (const [work, chunks] of Object.entries(liveWork)) {
-      for (const wake of ['running', 'work start', 'running and work start'] as const) {
+      // One wake of each kind; awaitingTurnSettlement's own conformance table covers combinations.
+      for (const wake of ['running', 'work start'] as const) {
         it(`${kind}: rejects settlement using a result before the latest wake (${work}, ${wake})`, async () => {
           const store = await run(
             kind,

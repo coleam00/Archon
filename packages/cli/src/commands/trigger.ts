@@ -34,7 +34,6 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { releaseQueuedLaunchSource } from '@archon/core/workflows/queued-launch-source';
-import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { drainFailureReasons } from '../utils/install-hosts';
 import { writeJsonLine } from '../utils/stdout';
@@ -46,7 +45,7 @@ import { registerOwnedRunTermination } from '../utils/owned-run-termination';
 import { addTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { fireConfig } from '../triggers/fire-binding-check';
-import { resolveCliUserId } from './auth';
+import { cliRunAsUser } from '../utils/cli-run-as';
 import { readCallingNode } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
@@ -106,12 +105,7 @@ export type TriggerDispatch = (
 ) => Promise<StartedExecutor | null>;
 
 async function triggerWhoami(host: WorkflowHost): Promise<void> {
-  const cliId = resolveCliUserId();
-  if (!cliId)
-    throw new Error('Could not determine your CLI identity. Set ARCHON_USER_ID or $USER.');
-  const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
-  if (!user) throw new FileStoreUnsupportedError('trigger identities');
-  await writeJsonLine({ runAsUserId: user.id, cliIdentity: cliId });
+  await writeJsonLine(await cliRunAsUser(host.records.users));
 }
 
 /**

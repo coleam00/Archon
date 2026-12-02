@@ -1132,7 +1132,7 @@ Plain `archon workflow run` never resumes implicitly.
 
 > Not to be confused with `archon workflow cleanup [days]`, which **deletes** old terminal runs (`completed`/`failed`/`cancelled`) from the database for disk hygiene. It does not transition `running` rows.
 
-**Session context on resume**: Handles required by an explicit `context: { resume: node-id }` selector are restored for completed nodes. The ambient sequential cursor is not reconstructed; a downstream node that relies on implicit inherited context should use an explicit selector or re-read durable artifacts.
+**Session context on resume**: Handles required by an explicit `context: { resume: node-id }` selector are restored for completed nodes. The ambient sequential cursor is not reconstructed; a downstream node that relies on implicit inherited context should use an explicit selector or re-read durable artifacts. A failed AI node starts a new provider session when resume runs it again, so the reading and tool calls it had already made before the failure are repeated; resume does not replay its in-progress conversation. A node that must not repeat that work has to leave what it learned in durable artifacts and re-read them.
 
 **Fresh start**: If zero nodes completed in the prior run, Archon starts fresh (no nodes to skip).
 
@@ -1590,6 +1590,8 @@ Properties worth knowing:
 
 Successful bash stdout is retained by default on the completed run as a bounded audit preview in `node_completed.data.node_output`. Output over 32 KiB (32,768 UTF-8 bytes) ends with a truncation marker, and the event also includes `node_output_truncated: true` plus `node_output_original_bytes`. Because stdout is persisted, never print secrets or credentials from bash nodes. This preview is separate from `output_type`: declaring `output_type` opts into a best-effort file sidecar that may contain the full output and is not required for ordinary bash audit retention.
 
+Each of a bash or script node's stdout and stderr is limited to 64 MiB (67,108,864 bytes), in a container as on the host. Output past it ends the process and fails the node with a message naming the limit, not a slice of the output; output cut short at the limit is never passed on as the node's output.
+
 ### Reading what other nodes did: `$NODE_OUTCOMES_FILE`
 
 A node joined past a failure with `trigger_rule: all_done` can run, but a binding to the
@@ -2020,6 +2022,33 @@ the last 30 days; `after` is passed alone. A figure over the items, such as a me
 no script: a pack [declares it as data](/guides/metrics/#item-metrics-a-pack-declares) and
 `archon metrics --project` evaluates it. Like `item()`, it runs on the host.
 
+## Reading another run's result
+
+`runResult(id)` reads one run of the run's own project by its full id: the run's `status`,
+the `outcome` it ended with, and `result`, the value a [`result_of` input](#reading-an-earlier-runs-result)
+naming it would read. It is [`archon workflow result`](/reference/cli/#workflow-result). A
+run that is still active, did not complete, declares no `returns:`, or returned text past
+the output cap comes back with its status and `result: { kind: 'none', reason }`, never as
+an empty value. Read the runs an `item()` or `items()` read marks `hasResult`:
+
+```yaml
+nodes:
+  - id: judged
+    runtime: bun
+    script: |
+      import { emit, items, runResult } from 'archon:script';
+      const judgments = [];
+      for (const read of items({ since: '7d', limit: 100 }).items)
+        for (const run of read.runs.filter(run => run.hasResult)) {
+          const { result } = runResult(run.id);
+          if (result.kind === 'result') judgments.push({ item: read.item.key, value: result.value });
+        }
+      emit({ judgments });
+```
+
+A run of another project is refused (`HostCommandError` carrying `other_project`), as is an
+id no run has (`not_found`). Each call is one host CLI start. Like `item()`, it runs on the host.
+
 ## Durable state documents
 
 Use `archon state` for a standing agent's small JSON ledger, cursor or index when updates
@@ -2109,18 +2138,21 @@ Commit state in a host-side step. `$STATE_DIR` remains available for free-form f
 the host, but it also is not mounted into container runs.
 
 Bash/script nodes already receive `WORKFLOW_ID` and `ARCHON_NODE_EXECUTION`; writes
-record their run ID and node path. Invoke the JSON argv in `ARCHON_CLI_COMMAND` instead
-of assuming `archon` is on PATH. If the nested CLI opens a store that does not know the
+record their run ID and node path. On the host, `archon` on their PATH is an engine-written
+shim that runs the JSON argv in `ARCHON_CLI_COMMAND`, so `archon state …` reaches the engine
+running the run (see [workflow host integration](/reference/forge/#workflow-host-integration-and-audit)). If the nested CLI opens a store that does not know the
 run, it refuses the write (exit `5`) instead of writing to another project. Operators can inspect
 `archon state log review/ledger` and correct a value using `put --if-revision` or `patch --if-revision`.
 
 An AI node's agent can also write state itself, by running `archon state` from its shell.
 On Claude, Codex, Pi and Copilot the agent's shell receives the same `WORKFLOW_ID` and
 `ARCHON_NODE_EXECUTION`, and `ARCHON_CLI_COMMAND` on the host (empty in a container run),
-so the write records the run and the AI node's path. Configured project env cannot override
-these keys. OpenCode runs every node in one shared server that receives no per-node
-environment: an OpenCode agent's shell carries whatever identity the process hosting that
-server had. Its write is recorded as a CLI write from outside any run when Archon was started
+so the write records the run and the AI node's path. On the host the shell's PATH also starts
+with the `archon` shim for that command; a Codex shell keeps Codex's own PATH, so invoke the
+argv there. Configured project env cannot override these keys. OpenCode runs every node in one
+shared server that receives no per-node environment: an OpenCode agent's shell finds the
+engine's `archon` shim first on the server's PATH, but carries whatever identity the process
+hosting that server had. Its write is recorded as a CLI write from outside any run when Archon was started
 outside a run, and as the launching node when the run was started from another run's node. Commit
 through a script node when the run must be recorded. Any process that sets a run's `WORKFLOW_ID` and matching
 `ARCHON_NODE_EXECUTION` is recorded as that run: the writer is provenance, not access control.
@@ -3134,9 +3166,10 @@ bindings:
     resource: host
     overlap: queue
     event:
-      kind: check.changed
-      actions: [changed]
-    wake: { workflow: review-host, wait: checks, about: check.revision, checkout: waiting-run }  # meets an open wait
+      kind: checks.settled            # once the pull request's checks at the waited commit have finished
+      actions: [settled]
+    item: { field: subject.number, prefix: pr- }
+    wake: { workflow: review-host, wait: checks, about: checks.revision, checkout: waiting-run }  # meets an open wait
     inputs:
       waited: { wait: true }          # the met wait; event bindings with wake only
       change: { input: change }       # an input of the run that left the wait; wake bindings too

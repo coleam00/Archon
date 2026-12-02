@@ -161,12 +161,29 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       // Imported here, after the harness has pointed the connection at its database.
       const { deleteWorkflowRun } = await import('./workflow-run-writes');
       await expect(deleteWorkflowRun(runId)).rejects.toThrow('open ask(s)');
-      await harness.backdate(runId, { started_at: new Date('2020-01-01T00:00:00Z') });
+      await harness.backdate(runId, {
+        started_at: new Date('2020-01-01T00:00:00Z'),
+        completed_at: new Date('2020-01-01T00:00:00Z'),
+      });
       await harness.db.query(
         'UPDATE remote_agent_workflow_runs SET active_phase_started_at = NULL WHERE id = $1',
         [runId]
       );
       expect((await harness.store.deleteOldWorkflowRuns(1)).runs).toEqual([]);
+      // Run-file retention keeps its files for the same reason, and names it first, ahead of
+      // a sub-run that has not ended.
+      const child = await harness.store.createWorkflowRun({
+        workflow_name: 'child',
+        user_message: '',
+        parent_run_id: runId,
+      });
+      expect(await harness.store.listRunFilesRetention(1)).toEqual({
+        eligible: [],
+        kept: [{ run: expect.objectContaining({ id: runId }), reason: 'open_asks_or_waits' }],
+      });
+      // With the sub-run ended, the open ask is all that keeps the claim from the run.
+      await harness.store.cancelWorkflowRun(child.id);
+      expect((await harness.store.retireRunFiles([runId], 1)).runIds).toEqual([]);
       // Still answerable by its run's rule, and once closed the run deletes as before.
       const [ref] = await openRefs(harness);
       expect(

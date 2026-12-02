@@ -13,23 +13,47 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import { getArchonHome } from '@archon/paths';
+import { archonHomeIdentity } from '@archon/paths/home-identity';
 
 const partSchema = z.object({ at: z.string(), ok: z.boolean(), errors: z.array(z.string()) });
+
+/**
+ * What the watcher's latest retention pass did, beside its errors: the runs it cleared
+ * whole, the bytes it freed, each run it kept with why, and each run whose files it could
+ * not locate. The installed
+ * job discards the watcher's output, so this record is where an operator sees it.
+ */
+const retentionPartSchema = partSchema.extend({
+  runs: z.number().optional(),
+  bytes: z.number().optional(),
+  kept: z
+    .array(z.object({ runId: z.string(), reason: z.string(), detail: z.string().optional() }))
+    .optional(),
+  unlocated: z.array(z.object({ runId: z.string(), reason: z.string() })).optional(),
+});
+export type WakeRetentionResult = Required<
+  Pick<z.infer<typeof retentionPartSchema>, 'runs' | 'bytes' | 'kept' | 'unlocated'>
+>;
 
 // A persisted document older and newer binaries both read: unknown keys are dropped, not refused.
 export const wakeLastPassSchema = z.object({
   at: z.string(),
   pid: z.number(),
   ok: z.boolean(),
-  parts: z.object({ wake: partSchema.optional(), observe: partSchema.optional() }),
+  parts: z.object({
+    wake: partSchema.optional(),
+    observe: partSchema.optional(),
+    /** The run-file retention pass the watch runs every cleanup interval. */
+    retention: retentionPartSchema.optional(),
+  }),
   lastFailure: z.object({ at: z.string(), errors: z.array(z.string()) }).optional(),
   /** The sources file the watcher loaded, so a reader can tell what the job observes. */
   sources: z.string().optional(),
 });
 export type WakeLastPass = z.infer<typeof wakeLastPassSchema>;
 
-/** One wake job per install: its id is keyed on the Archon home. */
-export function wakeJobId(archonHome = getArchonHome()): string {
+/** One wake job per install: its id is keyed on the home's identity (`archonHomeIdentity`). */
+export function wakeJobId(archonHome = archonHomeIdentity()): string {
   return `workflow-wake-${createHash('sha256').update(archonHome).digest('hex')}`;
 }
 

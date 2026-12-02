@@ -7,8 +7,9 @@ description: Design and write an Archon workflow: outcome-first decomposition, g
 
 Design and write an Archon workflow — for code work, business operations, or any
 governed process. The method is outcome-first; the mechanics follow from it.
-Exemplars: the bundled sdlc pack in any Archon checkout under
-`.archon/workflows/sdlc/<primitive>/` — read a pack YAML before writing your own.
+Exemplars: the bundled SDLC pack
+(https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc) — read a pack
+YAML before writing your own.
 Archon is not code-only: triage an inbox of tickets, reconcile accounts,
 screen applicants, keep CRM records honest — the same node types, gates, and
 discipline apply. What changes per domain is where the gates come from (below).
@@ -187,9 +188,7 @@ once, reads back a pushed head, merges only what was approved. Agent judgment is
 checked by outcome, through dry-run fixtures (`archon workflow test`) and real runs,
 never by a test that pins a prompt's wording, the YAML's shape or the route a run
 takes. Do not retest what the engine owns (`when:`, includes, loops, output
-validation). In an Archon checkout, `.archon/workflow-language-constitution.md` and
-`.archon/workflows/sdlc/CONSTITUTION.md` (its sections on agents, scripts and tests) state these rules
-in full.
+validation).
 
 ## Start simple, then adapt to what runs teach
 
