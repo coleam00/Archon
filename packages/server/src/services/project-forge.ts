@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
+import { GH_DOTCOM_TOKEN_KEYS, GH_ENTERPRISE_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import type { Codebase } from '@archon/core';
 import type { ForgeError, ForgeRequest } from '@archon/forge/operations';
 import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
@@ -23,7 +24,8 @@ export interface ProjectForgeDeps {
   /** The environment the forge credential is read from for this project and user. */
   credentialEnv: (
     codebase: ProjectCodebase,
-    userId: string | undefined
+    userId: string | undefined,
+    read: CredentialRead
   ) => Promise<NodeJS.ProcessEnv>;
   now: () => Date;
 }
@@ -53,27 +55,52 @@ export function hostForgeAccess(
   };
 }
 
+/** What the reader knows of the read a credential is for, once a plugin has claimed it. */
+export interface CredentialRead {
+  /** The claiming plugin's forge family, from its metadata. */
+  forge: string;
+  /** The repository's host. */
+  host: string;
+  /** Every variable a credential can be read from: the plugin's own and each configured `token_env`. */
+  tokenEnv: readonly string[];
+}
+
+/** The token variables the per-user GitHub resolver sets itself, to the user's token or empty. */
+const RESOLVER_TOKEN_KEYS: readonly string[] = [
+  ...GH_DOTCOM_TOKEN_KEYS,
+  ...GH_ENTERPRISE_TOKEN_KEYS,
+];
+
 /**
- * The credential a run for this user on this project would get: the App installation
- * token, the user's own token, or the per-user scrub.
+ * The credential for a project's forge read: the App installation token, the user's own
+ * token, or the per-user scrub, from the same resolver a run uses.
  *
- * Where a per-user GitHub identity applies to the caller, the environment is that identity
- * alone. A `token_env` configured for a plugin names a shared secret the per-user scrub
- * does not clear, so spreading the shared environment would hand it to a user who has no
- * token of their own. Without a per-user identity (per-user GitHub off, no user, or the
- * opted-in org fallback) the shared environment is the credential, as it is for a run.
+ * Where a per-user GitHub identity applies to the caller of a GitHub-family read, the
+ * environment is that identity alone. The resolver clears only the standard GitHub token
+ * names, and a configured `token_env` (or a plugin's own custom name) holds a shared
+ * secret, so spreading the shared environment would hand it to a user with no token of
+ * their own. Each such name gets the user's own token instead, for github.com, where that
+ * token is valid, and is empty otherwise, so the read is refused rather than borrowed.
+ *
+ * Per-user GitHub governs GitHub only: a read on another forge, or with no per-user
+ * identity (per-user GitHub off, no user, or the opted-in org fallback), takes its
+ * credential from the shared environment.
  */
 export function projectCredentialEnv(
   deps: () => WorkflowGithubDeps,
   env: NodeJS.ProcessEnv = process.env
 ): ProjectForgeDeps['credentialEnv'] {
-  return async (codebase, userId) => {
+  return async (codebase, userId, read) => {
     const host = deps();
-    const identity = await resolveUserGithubIdentityEnv(host, userId);
     const { envVars = {} } = await resolveWorkflowGithubEnvironment(host, codebase, userId, {
       envVars: {},
     });
-    return Object.keys(identity).length > 0 ? envVars : { ...env, ...envVars };
+    if (read.forge !== 'github') return { ...env, ...envVars };
+    const identity = await resolveUserGithubIdentityEnv(host, userId);
+    if (Object.keys(identity).length === 0) return { ...env, ...envVars };
+    const own = read.host === 'github.com' ? (identity.GH_TOKEN ?? '') : '';
+    const named = read.tokenEnv.filter(name => !RESOLVER_TOKEN_KEYS.includes(name));
+    return { ...envVars, ...Object.fromEntries(named.map(name => [name, own])) };
   };
 }
 
@@ -153,7 +180,17 @@ async function readProjectForge(
 
   let credentialEnv: NodeJS.ProcessEnv;
   try {
-    credentialEnv = await deps.credentialEnv(codebase, userId);
+    credentialEnv = await deps.credentialEnv(codebase, userId, {
+      forge: metadata.forge,
+      host: forge.repo.host,
+      tokenEnv: [
+        ...metadata.token_env,
+        ...[...discovery.hostConfig.values()].flatMap(config =>
+          config.token_env === undefined ? [] : [config.token_env]
+        ),
+        ...discovery.pluginTokenEnv.values(),
+      ],
+    });
   } catch (error) {
     log.warn({ err: error, codebaseId: codebase.id }, 'project_forge.credential_failed');
     // No plugin remedy: the plugin's is about its own token, and this credential is Archon's
