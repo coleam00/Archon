@@ -2939,6 +2939,10 @@ declare module 'archon:script' {
       readonly revision: number;
       readonly labels: Readonly<Record<string, string>>;
       readonly pausedAt: string | null;
+      readonly stale?: {
+        readonly reasons: ReadonlyArray<string>;
+        readonly detectedAt?: string;
+      };
       readonly continuations: ReadonlyArray<{
         readonly runId: string;
         readonly workflow: string;
@@ -3818,6 +3822,10 @@ declare module 'archon:script' {
         readonly revision: number;
         readonly labels: Readonly<Record<string, string>>;
         readonly pausedAt: string | null;
+        readonly stale?: {
+          readonly reasons: ReadonlyArray<string>;
+          readonly detectedAt?: string;
+        };
         readonly continuations: ReadonlyArray<{
           readonly runId: string;
           readonly workflow: string;
