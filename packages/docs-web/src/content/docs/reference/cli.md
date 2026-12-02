@@ -2588,6 +2588,8 @@ An owner directory, project root or run directory that is a link, any run-id lin
 other than a frozen-source link into the project's source store, and any link inside a
 run-id path that leads out of `$ARCHON_HOME/workspaces`, are printed as skipped, with where
 they lead, and are never followed or removed, whether or not a run has a row.
+A run-id path it cannot check, such as one holding a link cycle, is printed with the error
+and never listed or removed; the other paths are listed as usual, and the command exits 1.
 A frozen-source link into the project's source store is the engine's own: with no row it
 is listed like any other path. Only
 `--yes` removes the listed paths. It removes a listed source entry only if no run linked

@@ -251,6 +251,24 @@ test('a recorded run whose link runs through a file is not outside, and the scan
   expect(orphans.map(entry => entry.path).sort()).toEqual([...orphan].sort());
 });
 
+test('a recorded run whose link cannot be resolved is reported, and the scan goes on', async () => {
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  const live = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  const [withRow] = await writeRunFiles(projectRoot, live.id);
+  // A project link that names itself: resolving through it fails with ELOOP.
+  const realRoot = await realpath(projectRoot);
+  await symlink(join(realRoot, 'loop'), join(projectRoot, 'loop'));
+  await symlink(join(realRoot, 'loop', 'x'), join(withRow ?? '', 'nested', 'cycle'));
+  const orphan = await writeRunFiles(projectRoot, id(1));
+  await age([...orphan, withRow ?? ''], DAY);
+
+  const { orphans, failed } = await findOrphanRunFiles(host.deps.store);
+  expect(failed).toEqual([
+    { path: withRow, file: 'artifacts', error: expect.stringContaining('ELOOP') },
+  ]);
+  expect(orphans.map(entry => entry.path).sort()).toEqual([...orphan].sort());
+});
+
 test('a link out of the workspace placed in an orphan after it was listed is not removed', async () => {
   const outside = roots(await mkdtemp(join(tmpdir(), 'run-files-outside-')));
   const external = join(outside, 'kept.txt');

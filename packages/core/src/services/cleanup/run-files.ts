@@ -339,6 +339,12 @@ export interface OrphanRunFiles {
    * so its leftovers land here first.
    */
   deferred: { paths: DeferredRunFile[]; readyAt: Date | null };
+  /**
+   * Run-id paths that could not be classified (`removalCandidate` failed, such as a link
+   * cycle), with the error. Nothing is listed for them, so nothing removes them, and the
+   * scan goes on with the other runs, as retention does per run.
+   */
+  failed: { path: string; file: RunFileKind; error: string }[];
 }
 
 /**
@@ -364,7 +370,8 @@ async function children(path: string): Promise<Dirent[]> {
  * `@cwd/<name>`); symlinked entries are never followed (a run's source link is listed, and
  * removing it unlinks it), and a project root or run directory that links elsewhere is
  * reported in `linked`, not scanned, as is any run-id path, with or without a row, that is
- * or holds a link out of the workspace. A run path that changed within
+ * or holds a link out of the workspace. A run-id path that cannot be classified is in
+ * `failed` and listed nowhere else. A run path that changed within
  * {@link ORPHAN_MIN_AGE_MS} is counted in `deferred`, not listed. `projects` scans only
  * those roots, so a caller can keep the projects whose scan succeeded.
  */
@@ -377,6 +384,7 @@ export async function findOrphanRunFiles(
     orphans: [],
     linked: [],
     deferred: { paths: [], readyAt: null },
+    failed: [],
   };
   let roots = projects;
   if (roots === undefined) {
@@ -566,7 +574,8 @@ function sourceRunsDir(project: string): string {
 
 /**
  * Add one run directory's entries to `result`: those that are or hold links out of the
- * workspace as `linked`, and those with no row as orphans or deferred.
+ * workspace as `linked`, those that could not be classified as `failed`, and those with no
+ * row as orphans or deferred.
  */
 async function scanRunDirectory(
   project: string,
@@ -582,7 +591,13 @@ async function scanRunDirectory(
     // A path that is, or holds, a link out of the workspace is shown and never removed,
     // whether or not its run has a row: the check retention reads too
     // (`runPathsOutsideWorkspace`). An orphan is listed only when its removal could go ahead.
-    const candidate = await removalCandidate(path);
+    let candidate;
+    try {
+      candidate = await removalCandidate(path);
+    } catch (error) {
+      result.failed.push({ path, file: kind, error: describe(error) });
+      continue;
+    }
     if (candidate === 'missing') continue;
     if ('outside' in candidate) {
       result.linked.push(...candidate.outside);
