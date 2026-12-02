@@ -432,7 +432,7 @@ const NO_GIT_COMMANDS = [
 ];
 
 /** Item reads and writes that take their item and project from `--item-of <run-id>`. */
-const ITEM_OF_SUBCOMMANDS = ['runs', 'link', 'merged', 'landing', 'title', 'priority'];
+const ITEM_OF_SUBCOMMANDS = ['runs', 'link', 'merged', 'landing', 'change', 'title', 'priority'];
 
 /**
  * Reads of one run by id. A full run id names one run in the whole store, and
@@ -620,6 +620,8 @@ async function dispatchGatedCommand(ctx: CliRouteContext): Promise<number> {
           return await workflowRoutes.runWorkflowMerged(route);
         case 'landing':
           return await workflowRoutes.runWorkflowLanding(route);
+        case 'change':
+          return await workflowRoutes.runWorkflowChange(route);
         case 'title':
           return await workflowRoutes.runWorkflowTitle(route);
         case 'priority':

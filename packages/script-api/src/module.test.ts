@@ -19,6 +19,7 @@ import {
   items,
   linkItem,
   notice,
+  recordChange,
   recordLanding,
   recordTitle,
   recordMerge,
@@ -83,7 +84,7 @@ if (command === 'forge') {
 } else if (command === 'workflow' && sub === 'result') {
   if (args[2] === 'elsewhere') answer({ ok: false, runId: args[2], error: 'other_project' }, 1);
   else answer({ id: args[2], result: { kind: 'none', reason: 'it is running' }, args: args.slice(3) });
-} else if (command === 'workflow' && ['link', 'merged', 'landing', 'title'].includes(sub)) {
+} else if (command === 'workflow' && ['link', 'merged', 'landing', 'change', 'title'].includes(sub)) {
   writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args.slice(1)));
   if (args.includes('missing')) answer({ ok: false, error: 'not_found' }, 1);
   else answer({ answered: sub });
@@ -320,6 +321,13 @@ test('item writes name the run, not an item, and return what the host printed', 
     'feature/x',
     '--json',
   ]);
+  expect(sent(() => recordChange('https://forge/pr/7'))).toEqual([
+    'change',
+    ...own,
+    '--change',
+    'https://forge/pr/7',
+    '--json',
+  ]);
 });
 
 test("a refused item write is the typed error with the host's reason", () => {
@@ -375,7 +383,7 @@ test('the declaration alone type-checks a script against the forge and state con
   writeFileSync(declaration, scriptApiDeclaration);
   writeFileSync(
     script,
-    `import { ForgeError, ItemWriteError, forge, input, item, linkItem, outcomes, recordLanding, recordMerge, recordTitle, runResult, state, trigger } from 'archon:script';
+    `import { ForgeError, ItemWriteError, forge, input, item, linkItem, outcomes, recordChange, recordLanding, recordMerge, recordTitle, runResult, state, trigger } from 'archon:script';
 const repo = { host: 'forge.example', path: 'team/repo' };
 const view = forge('pr.view', { selector: { kind: 'number', ref: { repo, number: 7 } } });
 export const head: string | undefined = view?.pr.head;
@@ -402,6 +410,7 @@ export const created: boolean = linkItem({ kind: 'part_of', to: 'parent' }).crea
 linkItem({ kind: 'part_of', to: 'a', from: 'b' });
 export const first: string = recordMerge({ change: 'pr', at: 'now' }).merge.change;
 export const lands: string = recordLanding('feature/x').branch;
+export const proposed: string = recordChange('pr').change;
 export const titled: string | null | undefined = recordTitle('Ship the order').title;
 export function refusal(error: unknown): string | undefined {
   return error instanceof ItemWriteError ? error.reason : undefined;

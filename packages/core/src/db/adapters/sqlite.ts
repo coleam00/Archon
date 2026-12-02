@@ -656,6 +656,14 @@ export class SqliteAdapter implements IDatabase {
         from_node_path TEXT,
         recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
+      -- An item's change, such as its pull request URL; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_item_changes (
+        item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id),
+        change TEXT NOT NULL,
+        from_run_id TEXT,
+        from_node_path TEXT,
+        recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
       -- An item's own priority; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_item_priorities (
         item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id)

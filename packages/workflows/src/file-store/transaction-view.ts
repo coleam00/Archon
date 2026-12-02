@@ -99,6 +99,8 @@ export type TransactionView = Omit<
   | 'recordItemMerge'
   | 'getItemLanding'
   | 'recordItemLanding'
+  | 'getItemChange'
+  | 'recordItemChange'
   | 'recordItemTitle'
   | 'getItemPriority'
   | 'setItemPriority'

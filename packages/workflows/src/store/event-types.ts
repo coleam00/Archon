@@ -131,6 +131,11 @@ export const WORKFLOW_EVENT_TYPES = [
   'operator_paused',
   'workflow_artifact',
   'integration_operation',
+  // A run on an item ended while the item's change had no merge on record, and the engine
+  // read the forge for its merge (`observeItemMerge`). `data` carries the `change` and the
+  // `outcome`: what `recordForgeMerge` wrote, or `unobserved` with the `reason` nothing
+  // was. A change the forge reports open or closed unmerged writes no event.
+  'item_merge_observed',
   'node_session_resumed',
   // A persisted session the node did not continue because its provider cannot fork it;
   // continuing in place could put two runs into one provider conversation (#2667).

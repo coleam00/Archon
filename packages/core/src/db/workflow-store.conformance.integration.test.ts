@@ -10,6 +10,7 @@ import {
   describeSqlStatusReadConformance,
 } from './workflow-store.conformance-harness';
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
+import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
 import { describeLinkedStartConformance } from './linked-starts.conformance-harness';
@@ -47,6 +48,7 @@ describeWorkflowStoreConformance('SQLite', makeHarness);
 describeSqlStatusReadConformance(makeHarness);
 describeItemLinkConformance(makeHarness);
 describeItemLandingConformance(makeHarness);
+describeItemChangeConformance(makeHarness);
 describeItemPriorityConformance(makeHarness);
 describeLinkedStartConformance(makeHarness);
 describeSqlItemAskConformance(makeHarness);
