@@ -199,19 +199,27 @@ test('a run holding a link whose target is missing, through a directory relocate
   await symlink(join(outside, 'gone'), join(projectRoot, 'dl'));
   const chained = join(getRunArtifactsDirForRoot(projectRoot, id(2)), 'chained');
   await symlink(join(realRoot, 'dl', 'x'), chained);
-  const { store, claims } = storeOf({ eligible: [run(1), run(2)], kept: [] });
+  // Run 3 steps up out of a directory link: `..` applies to where the link really leads, so
+  // the missing `gone` is outside, though the spelling's `..` would put it back in the repo.
+  await writeRunFiles(projectRoot, id(3));
+  await mkdir(join(outside, 'sub'));
+  await symlink(join(outside, 'sub'), join(projectRoot, 'hop'));
+  const parentRelative = join(getRunArtifactsDirForRoot(projectRoot, id(3)), 'up');
+  await symlink(`${join(realRoot, 'hop')}/../gone`, parentRelative);
+  const runs = [1, 2, 3];
+  const { store, claims } = storeOf({ eligible: runs.map(n => run(n)), kept: [] });
 
   const dry = await runRetentionPass(store, { days: 14, apply: false });
   expect(dry.projects).toEqual([]);
-  expect(dry.kept.map(({ runId, reason }) => ({ runId, reason }))).toEqual([
-    { runId: id(1), reason: 'outside_workspace' },
-    { runId: id(2), reason: 'outside_workspace' },
-  ]);
+  expect(dry.kept.map(({ runId, reason }) => ({ runId, reason }))).toEqual(
+    runs.map(n => ({ runId: id(n), reason: 'outside_workspace' }))
+  );
 
   const applied = await runRetentionPass(store, { days: 14, apply: true });
   expect(claims).toEqual([]);
   expect(applied.projects).toEqual([]);
-  for (const link of [dangling, chained]) expect((await lstat(link)).isSymbolicLink()).toBe(true);
+  for (const link of [dangling, chained, parentRelative])
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
 });
 
 test('on PostgreSQL every eligible run keeps its files and is reported as a shared database', async () => {

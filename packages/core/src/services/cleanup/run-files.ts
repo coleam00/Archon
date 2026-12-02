@@ -16,7 +16,7 @@
 import type { Dirent } from 'node:fs';
 import { constants } from 'node:fs';
 import { access, lstat, readdir, readlink, realpath, rm } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 import {
   RUN_ID_PATTERN,
   getArchonWorkspacesPath,
@@ -91,6 +91,13 @@ function runPaths(root: string, runId: string): RunPath[] {
 
 function isNotFound(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+/** A path that does not exist, or runs through a file where it names a directory. */
+function isMissing(error: unknown): boolean {
+  return (
+    isNotFound(error) || (error instanceof Error && 'code' in error && error.code === 'ENOTDIR')
+  );
 }
 
 function describe(error: unknown): string {
@@ -484,27 +491,50 @@ export async function removalCandidate(
 }
 
 /**
- * Where a path really leads: its real path or, when its target is missing, that target
- * resolved through every part of it that exists, links included. Never the link's own
- * spelling, which can name a place inside the workspace that a directory link above it puts
- * outside. A loop of links is `realpath`'s ELOOP, thrown, so nothing is removed.
+ * Where a path really leads: its real path or, when it does not exist, as far as it gets,
+ * walked one component at a time on disk. A `..` steps up from where the walk really is,
+ * never from the spelling, and a dangling link is followed from where it really sits. The
+ * walk ends at the first component that is missing, or that cannot be entered because a
+ * file stands where a directory is named, and names that place: nothing past it exists, so
+ * a later `..` cannot bring the target back inside the workspace. A loop of links is
+ * `realpath`'s ELOOP, thrown, so nothing is removed.
  */
 async function linkTarget(path: string): Promise<string> {
   try {
     return await realpath(path);
   } catch (error) {
-    if (!isNotFound(error)) throw error;
+    if (!isMissing(error)) throw error;
   }
-  const parent = await linkTarget(dirname(path));
-  const here = join(parent, basename(path));
-  let info;
-  try {
-    info = await lstat(here);
-  } catch (error) {
-    if (isNotFound(error)) return here;
-    throw error;
+  const root = parse(path).root;
+  let at = root;
+  for (const part of path.slice(root.length).split(sep)) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, part);
+    let info;
+    try {
+      info = await lstat(next);
+    } catch (error) {
+      if (isMissing(error)) return next;
+      throw error;
+    }
+    if (!info.isSymbolicLink()) {
+      at = next;
+      continue;
+    }
+    try {
+      at = await realpath(next);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+      // Joined as spelled: `join` and `resolve` would apply its `..` before the walk can.
+      const target = await readlink(next);
+      return linkTarget(isAbsolute(target) ? target : `${at}${sep}${target}`);
+    }
   }
-  return info.isSymbolicLink() ? linkTarget(resolve(parent, await readlink(here))) : here;
+  return at;
 }
 
 /** One of a project's run directories, holding one kind of run file. */
