@@ -115,11 +115,18 @@ export async function observeItemMerge(
     // The change is left out: a caller may have recorded anything there, and a log is not
     // where its contents belong.
     getLog().warn({ err: error, workflowRunId: run.id }, 'item_merge_observe_failed');
+    // The event write is what failed when the store is down; the log line above is then the
+    // only evidence, and the run's end goes on to release what it holds.
     await report(store, run.id, {
       ...(change === undefined ? {} : { change }),
       outcome: 'unobserved',
       reason: 'error',
       message: error instanceof Error ? error.message : String(error),
+    }).catch((reportError: unknown) => {
+      getLog().warn(
+        { err: reportError, workflowRunId: run.id },
+        'item_merge_observe_report_failed'
+      );
     });
   }
 }

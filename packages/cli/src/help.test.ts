@@ -574,6 +574,11 @@ Examples:
 
 `;
 
+  it("lists --item and --change in 'workflow change --help'", () => {
+    expect(scopedHelpOptions(['workflow', 'change'])).toContain('--item <key>');
+    expect(scopedHelpOptions(['workflow', 'change'])).toContain('--change <ref>');
+  });
+
   it('advertises throughput on the two run-history views', () => {
     expect(scopedHelpOptions(['workflow', 'get'])).toContain('--throughput');
     expect(scopedHelpOptions(['workflow', 'get'])).toContain('per recorded agent attempt and run');

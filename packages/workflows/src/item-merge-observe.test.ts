@@ -242,5 +242,14 @@ describe('observeItemMerge', () => {
         data: { change: url, outcome: 'unobserved', reason: 'error', message: 'database locked' },
       }),
     ]);
+    // With the store down, writing the event fails too; the run's end still goes on.
+    const down = fakeStore();
+    down.store.recordItemMerge = failing.store.recordItemMerge;
+    down.store.createWorkflowEvent = async () => {
+      throw new Error('database down');
+    };
+    await expect(observeItemMerge(down.store, run, forge, fakeForge().call)).resolves.toBe(
+      undefined
+    );
   });
 });

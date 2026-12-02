@@ -256,6 +256,7 @@ export const orderedFlags: FlagHelp[] = [
       { command: 'workflow', subcommand: 'end' },
       { command: 'workflow', subcommand: 'merged' },
       { command: 'workflow', subcommand: 'landing' },
+      { command: 'workflow', subcommand: 'change' },
       { command: 'workflow', subcommand: 'title' },
       { command: 'workflow', subcommand: 'priority' },
       { command: 'workflow', subcommand: 'link' },
