@@ -50,17 +50,20 @@ async function readGhCredential(
   hostEnv: NodeJS.ProcessEnv,
   refreshApp: boolean
 ): Promise<ResolvedForgeCredential | undefined> {
+  // An App credential comes from the shim the credential environment puts first on PATH,
+  // with the App markers the shim reads. The host's PATH would reach the host's own login
+  // wherever the two environments differ, as they do for the Console's forge read. Any
+  // other `gh` read is the host's login, with every token key cleared.
+  const ghEnv = refreshApp ? credentialEnv : hostEnv;
   try {
     const { stdout } = await execFileAsync('gh', ['auth', 'token', '--hostname', host], {
       env: {
-        ...hostEnv,
+        ...ghEnv,
         // Written as `PATH`: POSIX execFile resolves `gh` only from that key, and on
         // Windows a spread `Path` holds the same value.
-        PATH: envPath(hostEnv) ?? '',
+        PATH: envPath(ghEnv) ?? '',
         ...Object.fromEntries(GH_ENTERPRISE_TOKEN_KEYS.map(key => [key, ''])),
-        ...Object.fromEntries(
-          GH_DOTCOM_TOKEN_KEYS.map(key => [key, refreshApp ? credentialEnv[key] : ''])
-        ),
+        ...(refreshApp ? {} : Object.fromEntries(GH_DOTCOM_TOKEN_KEYS.map(key => [key, '']))),
       },
       timeout: 30_000,
       maxBuffer: 1024 * 1024,

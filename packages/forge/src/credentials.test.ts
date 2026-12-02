@@ -174,15 +174,19 @@ test('redacts a CLI token echoed by the plugin from responses and audit', async 
   expect(JSON.stringify(result)).not.toContain('cli-secret');
 });
 
-test('App-owned installation credentials refresh through the run gh shim on every operation', async () => {
+test('App-owned installation credentials refresh through the credential environment gh shim on every operation', async () => {
   const env = {
     GH_TOKEN: 'ghs_expired',
     GITHUB_TOKEN: 'ghs_expired',
     ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
     ARCHON_PORT: '3090',
+    PATH: root,
+    HOME: root,
+    GH_CONFIG_DIR: root,
   };
   for (let operation = 0; operation < 2; operation++) {
-    const result = await read(env, 'cli-secret', 'app');
+    // The host's PATH has no gh: the shim is found only through the credential environment.
+    const result = await read(env, 'cli-secret', 'app', undefined, join(root, 'missing-bin'));
     expect(result.response.ok).toBe(true);
     expect(result.credentialSource).toBe('gh auth token');
     expect(readFileSync(join(root, 'calls'), 'utf8')).toContain('auth');
