@@ -534,10 +534,7 @@ function unreadableStartLines(
   ];
 }
 
-/**
- * The due continuations no waker resumes: each run, and the commands that start a waker or
- * pass once now.
- */
+/** The due continuations no waker resumes: each run, and the commands that start a waker. */
 function noWakerLines(item: Extract<AttentionQueueItem, { kind: 'no_waker' }>): string[] {
   const count = item.continuations.length;
   return [
@@ -547,7 +544,6 @@ function noWakerLines(item: Extract<AttentionQueueItem, { kind: 'no_waker' }>): 
         `  ${runId}  ${workflow}  ${project?.name ?? '(no project)'}`
     ),
     `start a waker: ${item.wakeWith.join(', or ')}`,
-    `pass once now: ${command('wake')}`,
   ];
 }
 

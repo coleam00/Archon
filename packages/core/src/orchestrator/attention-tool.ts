@@ -277,7 +277,7 @@ function notAnswered(
         case 'stopped':
           return stoppedText(ref, result.item);
         case 'no_waker':
-          return `attention: item '${ref}' is ${String(result.item.continuations.length)} due continuation(s) (${result.item.continuations.map(due => `run ${due.runId}`).join(', ')}) that no waker on this install resumes. It takes no answer: start a waker with ${result.item.wakeWith.join(' or ')}, or resume them once with archon workflow wake.`;
+          return `attention: item '${ref}' is ${String(result.item.continuations.length)} due continuation(s) (${result.item.continuations.map(due => `run ${due.runId}`).join(', ')}) that no waker on this install resumes. It takes no answer: start a waker with ${result.item.wakeWith.join(' or ')}.`;
       }
       return result.item satisfies never;
     case 'refused':
