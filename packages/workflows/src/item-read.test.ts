@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { readItem, readItemOfRun, readOpenItemWorkOfRun, type ItemReadSource } from './item-read';
 import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
@@ -1338,32 +1338,38 @@ describe("reading the open work of a run's item", () => {
     listItemStarts: async () => [],
   });
 
-  test('lists only asks still open, with the item waits into the future', async () => {
-    const open = await readOpenItemWorkOfRun(
-      store({
-        asks: [
-          stored('a1', 'Answered already?', {
-            as: 'answered',
-            answer: { decision: 'keep', text: '' },
-            act: { at: '2026-11-01T12:05:00.000Z', via: 'cli', by: null, fromRun: null },
-          }),
-          stored('a2', 'Still waiting?', null),
+  test('lists only asks still open, with the item waits that have not fallen due', async () => {
+    // Frozen before the fixture's 12:30 deadline, so the verdict does not depend on today.
+    const clock = spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-01T12:15:00.000Z'));
+    try {
+      const open = await readOpenItemWorkOfRun(
+        store({
+          asks: [
+            stored('a1', 'Answered already?', {
+              as: 'answered',
+              answer: { decision: 'keep', text: '' },
+              act: { at: '2026-11-01T12:05:00.000Z', via: 'cli', by: null, fromRun: null },
+            }),
+            stored('a2', 'Still waiting?', null),
+          ],
+        }),
+        'child'
+      );
+      expect(open).toEqual({
+        questions: [{ message: 'Still waiting?' }],
+        waits: [
+          {
+            event: 'pr-merged',
+            about: 'the pull request',
+            workflow: 'deliver',
+            deadline: '2026-11-01T12:30:00.000Z',
+            overdue: false,
+          },
         ],
-      }),
-      'child'
-    );
-    expect(open).toEqual({
-      questions: [{ message: 'Still waiting?' }],
-      waits: [
-        {
-          event: 'pr-merged',
-          about: 'the pull request',
-          workflow: 'deliver',
-          deadline: '2026-11-01T12:30:00.000Z',
-          overdue: true,
-        },
-      ],
-    });
+      });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test('lists no ask while an end holds the item', async () => {

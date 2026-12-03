@@ -248,8 +248,16 @@ async function effectiveWorktreeEnabled(
     ((readLane, workflowName) =>
       defaultReadEffectiveWorkflow(readLane, workflowName, args.codebasePath));
   const effective = await read(lane, requested.name);
-  // A source without the workflow is left to the dispatch's capture, which refuses it there.
-  return effective === undefined ? requested.worktree?.enabled : effective.worktree?.enabled;
+  // The lane's checkout is the run's executable source, so a workflow it does not hold
+  // cannot run there: refuse at admission instead of letting dispatch's capture fail after
+  // the message is persisted and the estate is prepared.
+  if (effective === undefined)
+    throw new WorkflowAdoptionError(
+      `Cannot adopt run '${args.adoptedRunId}': the adopted branch does not contain ` +
+        `workflow '${requested.name}'. Adopt a run from a branch that has it, or start ` +
+        'a fresh run.'
+    );
+  return effective.worktree?.enabled;
 }
 
 /** Step 1: the adopted run exists, is terminal, and shares the new run's codebase. */

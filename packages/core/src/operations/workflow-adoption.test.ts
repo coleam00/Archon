@@ -461,7 +461,7 @@ describe('resolveWorkflowAdoption', () => {
     expect(lane.kind).toBe('checkout-branch');
   });
 
-  test('falls back to the registered checkout copy when the lane source has no such workflow', async () => {
+  test('refuses when the adopted branch does not contain the selected workflow', async () => {
     await expect(
       resolveWorkflowAdoption({
         ...baseArgs,
@@ -479,7 +479,7 @@ describe('resolveWorkflowAdoption', () => {
           readEffectiveWorkflow: async () => undefined,
         },
       })
-    ).rejects.toThrow(/target workflow disables worktrees/);
+    ).rejects.toThrow(/does not contain workflow 'implement'/);
   });
 
   test('still refuses missing branch when worktree_disposition is retained rather than release', async () => {
