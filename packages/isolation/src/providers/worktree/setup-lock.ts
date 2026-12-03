@@ -7,6 +7,7 @@ import { join } from 'node:path';
 
 import {
   execFileAsync,
+  GitFailure,
   addSafeDirectory,
   getGitCheckoutIdentity,
   readWorktreeLock,
@@ -96,13 +97,33 @@ export async function postCheckoutHookExists(
   repoPath: string,
   platform = process.platform
 ): Promise<boolean> {
-  const { stdout } = await execFileAsync(
-    'git',
-    ['-C', repoPath, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/post-checkout'],
-    { timeout: GIT_OPERATION_TIMEOUT_MS }
-  );
-  const hook = stdout.trim();
-  return (await pathExists(hook)) || (platform === 'win32' && pathExists(`${hook}.exe`));
+  try {
+    await execFileAsync('git', ['-C', repoPath, 'hook', 'list', '-z', 'post-checkout'], {
+      timeout: GIT_OPERATION_TIMEOUT_MS,
+    });
+    // Successful selection means at least one hook. Unexpected output still fails safe.
+    return true;
+  } catch (error) {
+    if (!(error instanceof GitFailure) || error.code !== 1 || error.stdout) {
+      getLog().warn({ repoPath, err: error }, 'worktree.hook_probe_inconclusive');
+      return true;
+    }
+    // No selected hooks and an unknown subcommand on older Git both exit 1.
+    // Confirm the legacy hook path before allowing the missing-index shortcut.
+  }
+
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-C', repoPath, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/post-checkout'],
+      { timeout: GIT_OPERATION_TIMEOUT_MS }
+    );
+    const hook = stdout.trim();
+    return (await pathExists(hook)) || (platform === 'win32' && pathExists(`${hook}.exe`));
+  } catch (error) {
+    getLog().warn({ repoPath, err: error }, 'worktree.hook_probe_inconclusive');
+    return true;
+  }
 }
 
 /**
