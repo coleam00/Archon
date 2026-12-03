@@ -78,7 +78,7 @@ export function ToolCallAttentionSection({
           {confirming ? (
             <div className="flex flex-wrap items-center gap-2">
               <span>
-                Record a request to end the stalled turn and its command? The run itself keeps
+                Record a request to end all stalled turns and their commands? The run itself keeps
                 running.
               </span>
               <button
