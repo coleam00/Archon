@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import {
   contentDigest,
+  type ForgeError,
   type ForgeWorkItemRecord,
   type ForgeSubjectRecord,
   type ForgeLabelRecord,
@@ -161,19 +162,42 @@ async function markedCandidates(
 }
 
 /**
- * The names among `wanted` the repository does not have. GitHub keeps no label it is asked
- * for on a create and reports nothing, so a name has to be checked before the write to be
- * refused for it.
+ * Why GitHub would create the issue without the labels it was asked for, checked before the
+ * write so the create is refused rather than left unlabelled. GitHub drops every label from a
+ * token without push access, and any name the repository lacks, and reports neither; a
+ * retry would then recover the unlabelled issue and answer applied.
  */
-async function missingRepositoryLabels(
+async function labelledCreateRefusal(
   fetchImpl: Fetch,
   token: string,
   repo: RepoRef,
   wanted: readonly string[]
-): Promise<string[]> {
-  if (wanted.length === 0) return [];
+): Promise<ForgeError | undefined> {
+  if (wanted.length === 0) return undefined;
+  if ((await readRepository(fetchImpl, token, repo)).permissions?.push === false)
+    return {
+      kind: 'authorization',
+      message: `the token cannot push to ${repo.path}; GitHub creates the issue without its labels for such a token`,
+    };
   const known = new Set((await repositoryLabels(fetchImpl, token, repo)).map(label => label.name));
-  return wanted.filter(name => !known.has(name));
+  const missing = wanted.filter(name => !known.has(name));
+  return missing.length > 0
+    ? { kind: 'not_found', message: `No such repository label: ${missing.join(', ')}` }
+    : undefined;
+}
+
+/** A freshly created issue read back as requested: open, with its title, body and every label. */
+function createdAsRequested(
+  request: Extract<ForgeMutationRequest, { op: 'workitem.create' }>,
+  after: Issue,
+  labels: readonly string[]
+): boolean {
+  return (
+    after.title === request.title &&
+    after.body === request.body &&
+    after.state === 'open' &&
+    (request.labels ?? []).every(name => labels.includes(name))
+  );
 }
 
 export async function createWorkItem(
@@ -202,24 +226,9 @@ export async function createWorkItem(
   if (changed) {
     // The labels ride in the create request itself. Added one call each afterwards, the issue
     // is visible without them in between, and a create that fails in that window leaves it
-    // unlabelled for good. Every name is checked first: GitHub drops one it does not have, and
-    // the create would then be answered as unverified rather than refused.
-    // GitHub also drops every label from a token without push access and still creates the
-    // issue, which a retry would then recover unlabelled and report applied.
-    if (
-      wanted.length > 0 &&
-      (await readRepository(fetchImpl, token, request.repo)).permissions?.push === false
-    )
-      return refused(request, {
-        kind: 'authorization',
-        message: `the token cannot push to ${request.repo.path}; GitHub creates the issue without its labels for such a token`,
-      });
-    const missing = await missingRepositoryLabels(fetchImpl, token, request.repo, wanted);
-    if (missing.length > 0)
-      return refused(request, {
-        kind: 'not_found',
-        message: `No such repository label: ${missing.join(', ')}`,
-      });
+    // unlabelled for good.
+    const refusal = await labelledCreateRefusal(fetchImpl, token, request.repo, wanted);
+    if (refusal) return refused(request, refusal);
     submit('submitted');
     const raw = await githubRequest(
       fetchImpl,
@@ -246,11 +255,7 @@ export async function createWorkItem(
   const labels = labelNames(after);
   if (
     firstLine(after.body) !== request.marker ||
-    (changed &&
-      (after.title !== request.title ||
-        after.body !== request.body ||
-        after.state !== 'open' ||
-        wanted.some(name => !labels.includes(name))))
+    (changed && !createdAsRequested(request, after, labels))
   ) {
     return changed
       ? unverified(

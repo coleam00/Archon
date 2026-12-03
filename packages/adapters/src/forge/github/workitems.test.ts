@@ -166,15 +166,17 @@ test('closed recovery preserves edited content, ambiguous and failed lookups nev
   expect(failed.writes()).toBe(0);
 });
 
-const labelled = forgeRequestSchema.parse({
-  operationId: 'create-labelled',
-  op: 'workitem.create',
-  repo,
-  title: 'Title',
-  body: `${marker}\nBody`,
-  marker,
-  labels: ['other', 'ready'],
-});
+const createWith = (labels: string[]) =>
+  forgeRequestSchema.parse({
+    operationId: 'create-labelled',
+    op: 'workitem.create',
+    repo,
+    title: 'Title',
+    body: `${marker}\nBody`,
+    marker,
+    labels,
+  });
+const labelled = createWith(['other', 'ready']);
 const posts = (fake: ReturnType<typeof fixture>) =>
   fake.calls.filter(call => call.startsWith('POST '));
 
@@ -205,7 +207,7 @@ test('a create whose labels do not read back is unverified after its one write',
 
 test('a labelled create refuses before writing when the repository lacks a name or the token cannot push', async () => {
   const fake = fixture();
-  expect(await run({ ...labelled, labels: ['other', 'engine'] }, fake)).toMatchObject({
+  expect(await run(createWith(['other', 'engine']), fake)).toMatchObject({
     ok: false,
     error: { kind: 'not_found' },
     mutation: { outcome: 'refused' },
@@ -223,7 +225,7 @@ test('a labelled create refuses before writing when the repository lacks a name 
 test('recovery leaves the issue labels as they are, whatever the request names', async () => {
   const fake = fixture();
   fake.seed([{ ...fake.issue, labels: [{ name: 'triaged' }] }]);
-  expect(await run({ ...labelled, labels: ['engine'] }, fake)).toMatchObject({
+  expect(await run(createWith(['engine']), fake)).toMatchObject({
     ok: true,
     result: { value: { changed: false, labels: ['triaged'] } },
   });
