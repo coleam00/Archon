@@ -248,10 +248,11 @@ async function holdPool({ store, codebaseId }: Setup): Promise<() => Promise<voi
 async function queueB(
   setupped: Setup,
   metadata: Record<string, unknown> = {},
-  issue = 'Fix the login page'
+  issue = 'Fix the login page',
+  isolation: Record<string, unknown> = { kind: 'in-place' }
 ) {
   await stage(['issue']);
-  await trigger(afterA({ issue: { input: 'issue' } }), 1);
+  await trigger(afterA({ issue: { input: 'issue' } }), 1, 'stage-b', { isolation });
   const release = await holdPool(setupped);
   const receiptId = await endA(setupped, issue, metadata);
   await setupped.pass();
@@ -389,8 +390,9 @@ test('a queued start whose file changed is prepared again, even when its inputs 
 
 test('a queued start whose file newly takes a checkout without a hand-off is refused on its item', async () => {
   const setupped = await setup();
-  const { receiptId, release } = await queueB(setupped);
-  await unrevised(receiptId);
+  const { receiptId, release } = await queueB(setupped, {}, 'Fix the login page', {
+    kind: 'default',
+  });
   await trigger(
     {
       runEnded: {
@@ -487,18 +489,12 @@ const askOf = (question: string): ItemAsk => ({
   artifacts: [],
 });
 
-test('a pending start of settled asks is rebuilt from the answers when its file changed', async () => {
-  const setupped = await setup();
-  const { store, runs } = setupped;
-  await stage(['notes']);
-  const settled = (inputs: Record<string, unknown>) => ({
-    asksSettled: { workflowName: 'plan', settled: 'any', inputs },
-  });
-  await trigger(settled({ notes: { answers: true } }));
+/** Close the one ask a new `plan` run leaves on its item, and return the receipt it starts. */
+async function settleAsk({ store, runs }: Setup, question = 'Keep the flag?'): Promise<string> {
   const run = await store.createWorkflowRun({ ...runs, workflow_name: 'plan' });
   await store.claimPendingWorkflowRun(run.id);
   await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
-    asks: [askOf('Keep the flag?')],
+    asks: [askOf(question)],
   });
   const [ask] = await store.listItemAsks(String(run.item_id));
   if (!ask || !('id' in ask)) throw new Error('no ask');
@@ -511,6 +507,17 @@ test('a pending start of settled asks is rebuilt from the answers when its file 
   });
   const receiptId = closed.kind === 'closed' ? closed.startReceipts[0]?.receipt.id : undefined;
   if (!receiptId) throw new Error(`the settlement started nothing: ${JSON.stringify(closed)}`);
+  return receiptId;
+}
+
+test('a pending start of settled asks is rebuilt from the answers when its file changed', async () => {
+  const setupped = await setup();
+  await stage(['notes']);
+  const settled = (inputs: Record<string, unknown>) => ({
+    asksSettled: { workflowName: 'plan', settled: 'any', inputs },
+  });
+  await trigger(settled({ notes: { answers: true } }));
+  const receiptId = await settleAsk(setupped);
 
   await stage(['decision']);
   await trigger(settled({ decision: { answers: true } }));
@@ -519,4 +526,34 @@ test('a pending start of settled asks is rebuilt from the answers when its file 
   const { status, inputs } = await startedInputs(setupped, receiptId);
   expect(status).toBe('admitted');
   expect(inputs).toMatchObject({ decision: expect.stringContaining('Keep the flag?') });
+});
+
+test('a pending start of settled asks whose file newly takes a checkout without a hand-off is refused', async () => {
+  const setupped = await setup();
+  const { store } = setupped;
+  await stage(['notes']);
+  const settled = (checkout?: 'asking-run') => ({
+    asksSettled: {
+      workflowName: 'plan',
+      settled: 'any',
+      inputs: { notes: { answers: true } },
+      ...(checkout === undefined ? {} : { checkout }),
+    },
+  });
+  await trigger(settled(), 5, 'stage-b', { isolation: { kind: 'default' } });
+  const receiptId = await settleAsk(setupped);
+  // Only the checkout changes: the receipt keeps its revision and its revisioned file's mapping.
+  await trigger(settled('asking-run'), 5, 'stage-b', { isolation: { kind: 'default' } });
+  await setupped.pass();
+
+  expect(await stageRuns()).toEqual([]);
+  expect(setupped.started).toEqual([]);
+  expect((await store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: expect.stringContaining('takes a checkout the waiting start recorded no hand-off for'),
+  });
+  const stopped = await store.listStoppedItemRuns();
+  expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
+    refused: [expect.objectContaining({ reason: 'checkout_refused' })],
+  });
 });

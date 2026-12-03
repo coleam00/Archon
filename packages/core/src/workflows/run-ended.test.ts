@@ -9,8 +9,8 @@ import { providerRegistry } from '@archon/providers';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type {
   ResourceStartBindingIntent,
-  RunEndedTrigger,
   SourceReceiptInput,
+  TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
@@ -92,7 +92,7 @@ function trigger(fields: { cwd?: string; on?: unknown; sourceInstanceId?: string
         inputs: {},
         isolation: { kind: 'default' },
       },
-    },
+    } satisfies TriggerConfig['binding'],
     on: fields.on ?? {
       runEnded: {
         workflowName: 'plan',
@@ -104,26 +104,21 @@ function trigger(fields: { cwd?: string; on?: unknown; sourceInstanceId?: string
 }
 
 describe('rebuilt waiting starts', () => {
-  const stored = (checkoutFrom?: ResourceStartBindingIntent['checkoutFrom']) => {
-    const config = trigger({
-      on: { runEnded: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' } },
-    });
-    const file = {
-      file: 'build.json',
-      sourceInstanceId: config.sourceInstanceId,
-      binding: config.binding,
-      runEnded: (config.on as { runEnded: RunEndedTrigger }).runEnded,
-    } as OnBinding;
-    return {
-      file,
-      intent: {
-        ...config.binding,
-        bindingRevision: '1',
-        ...(checkoutFrom ? { checkoutFrom } : {}),
-      } as ResourceStartBindingIntent,
-    };
+  const config = trigger();
+  const intent: ResourceStartBindingIntent = { ...config.binding, bindingRevision: '1' };
+  const runEnded: OnBinding = {
+    file: 'build.json',
+    sourceInstanceId: config.sourceInstanceId,
+    binding: config.binding,
+    runEnded: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' },
   };
-  const receipt = {
+  const asksSettled: OnBinding = {
+    file: 'build-after-answers.json',
+    sourceInstanceId: config.sourceInstanceId,
+    binding: config.binding,
+    asksSettled: { workflowName: 'plan', settled: 'answered', checkout: 'asking-run' },
+  };
+  const endedReceipt = {
     sourceActor: {
       source: 'archon-run-ended',
       id: 'ended-run',
@@ -131,68 +126,42 @@ describe('rebuilt waiting starts', () => {
     } satisfies NonNullable<SourceReceiptInput['sourceActor']>,
     itemKey: ITEM.key,
   };
+  const settledReceipt = {
+    sourceActor: {
+      source: 'archon-asks-settled',
+      id: 'asking-run',
+      display: 'answered',
+    } satisfies NonNullable<SourceReceiptInput['sourceActor']>,
+    itemKey: ITEM.key,
+  };
+  const handoff = {
+    runId: 'ended-run',
+    branch: 'archon/build-1',
+    commit: 'a'.repeat(40),
+  };
+  const stored: ResourceStartBindingIntent = { ...intent, checkoutFrom: handoff };
 
   test('a file that newly takes a checkout is refused when the start recorded no hand-off', () => {
-    const { file, intent } = stored();
-    expect(rebuiltStart(file, receipt, { inputs: {} }, intent, new Date())).toEqual({
-      refused: {
-        reason: 'checkout_refused',
-        detail: 'build.json takes a checkout the waiting start recorded no hand-off for',
-      },
+    expect(rebuiltStart(runEnded, endedReceipt, { inputs: {} }, intent, new Date())).toMatchObject({
+      refused: { reason: 'checkout_refused' },
     });
   });
 
   test('an asks-settled file that newly takes a checkout is refused the same way', () => {
-    const base = trigger();
-    const file = {
-      file: 'build-after-answers.json',
-      sourceInstanceId: base.sourceInstanceId,
-      binding: base.binding,
-      asksSettled: {
-        workflowName: 'plan',
-        settled: 'answered',
-        checkout: 'asking-run',
-      },
-    };
     expect(
-      rebuiltStart(
-        file as OnBinding,
-        {
-          ...receipt,
-          sourceActor: {
-            source: 'archon-asks-settled',
-            id: 'asking-run',
-            display: 'answered',
-          },
-        },
-        { inputs: {} },
-        base.binding as ResourceStartBindingIntent,
-        new Date()
-      )
-    ).toEqual({
-      refused: {
-        reason: 'checkout_refused',
-        detail:
-          'build-after-answers.json takes a checkout the waiting start recorded no hand-off for',
-      },
+      rebuiltStart(asksSettled, settledReceipt, { inputs: {} }, intent, new Date())
+    ).toMatchObject({
+      refused: { reason: 'checkout_refused' },
     });
   });
 
-  test('a recorded hand-off still rebuilds on the ended run branch', () => {
-    const handoff = {
-      runId: 'ended-run',
-      branch: 'archon/build-1',
-      commit: 'a'.repeat(40),
-    };
-    const { file, intent } = stored(handoff);
-    const rebuilt = rebuiltStart(
-      file,
-      receipt,
-      { inputs: {} },
-      intent,
-      new Date('2026-12-03T00:00:00.000Z')
-    );
-    expect(rebuilt).toMatchObject({
+  test.each([
+    ['ended', runEnded, endedReceipt],
+    ['asking', asksSettled, settledReceipt],
+  ] as const)('a recorded hand-off still rebuilds on the %s run branch', (_case, file, cause) => {
+    expect(
+      rebuiltStart(file, cause, { inputs: {} }, stored, new Date('2026-12-03T00:00:00.000Z'))
+    ).toMatchObject({
       intent: {
         checkoutFrom: handoff,
         launch: { isolation: { kind: 'worktree', branch: 'archon/build-1' } },
@@ -609,10 +578,16 @@ describe('run-ended starts', () => {
   });
 
   test('a fixed isolation beside checkout: ended-run is refused when the file is read', async () => {
-    const file = trigger({
+    const base = trigger({
       on: { runEnded: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' } },
     });
-    file.binding.launch.isolation = { kind: 'in-place' };
+    const file = {
+      ...base,
+      binding: {
+        ...base.binding,
+        launch: { ...base.binding.launch, isolation: { kind: 'in-place' as const } },
+      },
+    };
     const starts = await triggersWith({ 'build.json': file });
     await expect(starts(facts())).rejects.toThrow('binding.launch.isolation');
   });
