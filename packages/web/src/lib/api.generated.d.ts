@@ -13479,13 +13479,6 @@ export interface components {
           errors: string[];
         };
         sources?: string;
-        writers?: {
-          [key: string]: {
-            at: string;
-            pid: number;
-            host: string;
-          };
-        };
       } | null;
       lastPassUnreadable: string | null;
     };
