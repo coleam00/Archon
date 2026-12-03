@@ -620,13 +620,15 @@ describe("a run's own source versus a child's discovery root", () => {
     const { source, target, runArtifacts } = await createSandbox();
     const pack = join(source, '.archon', 'workflows', 'pack');
     const shared = join(pack, '.shared', 'commands', 'repair.md');
+    const schema = join(pack, '.shared', 'schemas', 'check.yaml');
     const own = join(pack, 'flow', 'commands', 'local.md');
     const files = {
       [shared]: 'original command',
+      [schema]: 'type: object\nproperties:\n  yes: { type: boolean }\nrequired: [yes]\n',
       [join(pack, '.shared', 'commands', 'local.md')]: 'must not fall back',
       [own]: 'captured local command',
       [join(pack, 'flow', 'flow.yaml')]:
-        'name: flow\ndescription: Captured flow\nnodes:\n  - id: work\n    command: repair\n  - id: local\n    command: local\n    depends_on: [work]\n',
+        'name: flow\ndescription: Captured flow\nnodes:\n  - id: work\n    command: repair\n    output_format: check\n  - id: local\n    command: local\n    depends_on: [work]\n',
       [join(pack, 'caller', 'caller.yaml')]:
         'name: caller\ndescription: Captures a block\nnodes:\n  - id: block\n    include: flow\n',
     };
@@ -644,11 +646,12 @@ describe("a run's own source versus a child's discovery root", () => {
     const continuation = () =>
       resolveContinuationWorkflow(
         { ...deps, providers: providerRegistry },
-        { workflow_name: 'caller', metadata },
+        { id: 'run-1', workflow_name: 'caller', metadata, files_retired_at: null },
         target
       );
     return {
       shared,
+      schema,
       continuation,
       target,
       capture,
@@ -665,14 +668,20 @@ describe("a run's own source versus a child's discovery root", () => {
     };
   }
 
-  test('CHECK-23 INTEG-7 continuation rediscovery uses the captured shared prompt', async () => {
+  test('CHECK-23 INTEG-7 continuation rediscovery uses the captured shared prompt and schema', async () => {
     const fixture = await captureSharedCommand();
     await writeFile(fixture.shared, 'edited command');
+    await writeFile(fixture.schema, 'type: boolean');
     const continuation = await fixture.continuation();
     expect(continuation?.errors).toEqual([]);
     expect(continuation?.workflow.nodes[0]).toMatchObject({
       id: 'block__work',
       source: { kind: 'inline', prompt: 'original command' },
+      output_format: {
+        type: 'object',
+        required: ['yes'],
+        properties: { yes: { type: 'boolean' } },
+      },
     });
   });
 

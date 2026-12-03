@@ -21,7 +21,7 @@ import { collectFileBackedCommandNames } from './command-file';
 import { bundledPackagedCommand } from './packaged-command';
 import { commandContent } from './workflow-discovery/command-scan';
 import type { IncludeCommandContent } from './compiled-command';
-import { parseWorkflow } from './loader';
+import { parseBundledWorkflow } from './workflow-discovery/scopes';
 import {
   parsePackagedResourceReference,
   qualifyWorkflowResources,
@@ -131,7 +131,12 @@ function getBundledSignatures(providers: ProviderRegistry): readonly BundledSign
   for (const [key, content] of Object.entries(BUNDLED_WORKFLOWS)) {
     const path = BUNDLED_WORKFLOW_PATHS[key];
     const owner = BUNDLED_WORKFLOW_OWNERS[key];
-    const { workflow } = parseWorkflow(content, path ? basename(path) : `${key}.yaml`, providers);
+    const { workflow } = parseBundledWorkflow(
+      { providers },
+      content,
+      path ? basename(path) : `${key}.yaml`,
+      owner
+    );
     if (!workflow || rawByName.has(workflow.name)) continue;
     if (owner) qualifyWorkflowResources(workflow, { source: 'bundled', ...owner });
     rawByName.set(workflow.name, workflow);

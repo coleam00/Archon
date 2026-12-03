@@ -702,15 +702,23 @@ nodes:
     expect(run?.metadata?.inputs).toEqual({ style: 'strict' });
   });
 
-  it('CHECK-23 INTEG-7 a paused run sends the captured shared prompt to the provider', async () => {
+  it('CHECK-23 INTEG-7 a paused run sends the captured shared prompt and schema to the provider', async () => {
     const { dirname } = await import('path');
     const { prepareWorkflowSource, resolveContinuationWorkflow } = await import('./run-source');
     const pack = join(cwd, '.archon', 'workflows', 'command-pack');
     const command = join(pack, '.shared', 'commands', 'repair.md');
+    const schemaPath = join(pack, '.shared', 'schemas', 'check.yaml');
+    const schema = {
+      type: 'object',
+      properties: { ok: { type: 'boolean' } },
+      required: ['ok'],
+      additionalProperties: false,
+    };
     for (const [file, text] of Object.entries({
       [command]: 'original shared prompt',
+      [schemaPath]: JSON.stringify(schema),
       [join(pack, 'block', 'block.yaml')]:
-        'name: shared-block\ndescription: Block\nnodes:\n  - id: work\n    command: repair\n',
+        'name: shared-block\ndescription: Block\nnodes:\n  - id: work\n    command: repair\n    output_format: check\n',
       [join(pack, 'caller', 'caller.yaml')]:
         'name: caller\ndescription: Parent\nnodes:\n  - id: gate\n    approval: { message: Continue? }\n  - id: compose\n    include: shared-block\n    depends_on: [gate]\n',
     })) {
@@ -721,8 +729,8 @@ nodes:
     const deps = makeDeps(store);
     const agent = deps.getAgentProvider('claude');
     const sendQuery = mock<typeof agent.sendQuery>(async function* () {
-      yield { type: 'agent_message_chunk', text: 'done' };
-      yield { type: 'result', sessionId: 'shared-session' };
+      yield { type: 'agent_message_chunk', text: '{"ok":true}' };
+      yield { type: 'result', sessionId: 'shared-session', structuredOutput: { ok: true } };
       yield { type: 'settled' };
     });
     deps.getAgentProvider = () => ({ ...agent, sendQuery });
@@ -750,6 +758,7 @@ nodes:
     expect(sendQuery).not.toHaveBeenCalled();
 
     await writeFile(command, 'edited shared prompt');
+    await writeFile(schemaPath, 'type: string');
     store.approveGate(run!.id);
     const approved = (await store.getWorkflowRun(run!.id))!;
     const continuation = await resolveContinuationWorkflow(deps, approved, cwd);
@@ -769,6 +778,7 @@ nodes:
     expect((await store.getWorkflowRun(run!.id))?.status).toBe('completed');
     expect(sendQuery).toHaveBeenCalledTimes(1);
     expect(sendQuery.mock.calls[0]?.[0]).toContain('original shared prompt');
+    expect(sendQuery.mock.calls[0]?.[3]?.outputFormat).toEqual({ type: 'json_schema', schema });
   });
 
   it('reconstitutes directly-supplied inputs on a COLD resume of a top-level run', async () => {

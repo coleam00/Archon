@@ -6,8 +6,14 @@ import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../s
 import { isIncludeDirective } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
 import { PACK_DIR_REFERENCE } from '../workflow-variables';
-import type { PublishedPackIdentity, WorkflowPack } from '../schemas/pack-settings';
-import { loadPackDeclaration, PackSettingsError } from '../pack-settings';
+import type { PublishedPackIdentity } from '../schemas/pack-settings';
+import { PackSettingsError } from '../pack-settings';
+import {
+  loadPackParseContext,
+  PackSchemaReadError,
+  unusedSchemaWarnings,
+  type PackParseContext,
+} from '../pack-schemas';
 import { MAX_DISCOVERY_DEPTH } from '../command-validation';
 import { parseWorkflow } from '../loader';
 import { qualifyWorkflowResources } from '../packaged-workflow';
@@ -234,49 +240,94 @@ export async function loadPackWorkflows(
   const errors: WorkflowLoadError[] = [];
   const listing = await readPackWorkflowFolders(packPath, pack.label);
   if ('error' in listing) return { files, errors: [listing.error] };
-  let workflowPack: WorkflowPack | PackSettingsError;
-  let declarationWarnings: readonly string[] = [];
-  try {
-    const { warnings, ...declared } = await loadPackDeclaration(packPath, pack.label);
-    declarationWarnings = warnings ?? [];
-    workflowPack = {
-      key: pack.pack,
-      source: pack.source,
-      ...(pack.published ? { published: pack.published } : {}),
-      ...declared,
-    };
-  } catch (error) {
-    if (!(error instanceof PackSettingsError)) throw error;
-    getLog().warn({ err: error, packPath }, 'pack_declaration_invalid');
-    workflowPack = error;
-  }
+  const packContext = await packWorkflowParseContext(pack, packPath);
   for (const entry of listing.folders) {
     if (entry.kind === 'empty') continue;
     if (entry.kind === 'error') {
       errors.push(entry.error);
       continue;
     }
-    const loaded = await loadPackWorkflowFile(pack, workflowPack, declarationWarnings, entry);
+    const loaded = await loadPackWorkflowFile(pack, packContext, entry);
     if ('parsed' in loaded) files.push(loaded);
     else errors.push(loaded);
   }
 
+  if (!(packContext instanceof Error)) {
+    const warnings = unusedSchemaWarnings(packContext.schemas, packContext.namedSchemas);
+    for (const file of files)
+      file.parsed = {
+        ...file.parsed,
+        parseWarnings: [...file.parsed.parseWarnings, ...warnings],
+      };
+  }
   return { files, errors };
+}
+
+interface PackWorkflowParseContext extends PackParseContext {
+  readonly namedSchemas: Set<string>;
+  readonly declarationWarnings: readonly string[];
+}
+
+async function packWorkflowParseContext(
+  pack: PackLoad,
+  packPath: string
+): Promise<PackWorkflowParseContext | PackSettingsError | PackSchemaReadError> {
+  try {
+    const { context, warnings } = await loadPackParseContext(
+      packPath,
+      {
+        key: pack.pack,
+        source: pack.source,
+        ...(pack.published ? { published: pack.published } : {}),
+      },
+      pack.label
+    );
+    return { ...context, namedSchemas: new Set(), declarationWarnings: warnings };
+  } catch (error) {
+    if (!(error instanceof PackSettingsError || error instanceof PackSchemaReadError)) throw error;
+    getLog().warn(
+      { err: error, packPath },
+      error instanceof PackSchemaReadError ? 'pack_schemas_unreadable' : 'pack_declaration_invalid'
+    );
+    return error;
+  }
+}
+
+/** Load the workflow at an explicit path, where sibling workflow folders may reuse its filename. */
+export async function loadPackWorkflowAt(
+  pack: PackLoad,
+  packPath: string,
+  folder: string,
+  filename: string
+): Promise<PackWorkflowFile | WorkflowLoadError | undefined> {
+  const listing = await readPackWorkflowFolders(packPath, pack.label);
+  if ('error' in listing) return listing.error;
+  const entry = listing.folders.find(entry => entry.folder === folder);
+  if (entry?.kind === 'error') return entry.error;
+  if (entry?.kind !== 'workflow' || entry.filename !== filename) return undefined;
+  return loadPackWorkflowFile(pack, await packWorkflowParseContext(pack, packPath), entry);
 }
 
 /** The one workflow file of a pack's `<workflow>/` folder: its workflow or its load error. */
 async function loadPackWorkflowFile(
   pack: PackLoad,
-  workflowPack: WorkflowPack | PackSettingsError,
-  declarationWarnings: readonly string[],
+  packContext: PackWorkflowParseContext | PackSettingsError | PackSchemaReadError,
   { folder, path, filename }: PackWorkflowLocation
 ): Promise<PackWorkflowFile | WorkflowLoadError> {
   const folderLabel = `${pack.label}/${folder}`;
   // A scope file's error keeps its bare filename, which resume matches against a
   // run's workflow name. An installed pack's error names the pack and folder.
   const errorFilename = pack.source === 'installed' ? `${folderLabel}/${filename}` : filename;
-  if (workflowPack instanceof PackSettingsError) {
-    return { filename: errorFilename, error: workflowPack.message, errorType: 'validation_error' };
+  if (packContext instanceof PackSchemaReadError) {
+    return {
+      filename: errorFilename,
+      error: packContext.message,
+      errorType: 'read_error',
+      cause: packContext.cause,
+    };
+  }
+  if (packContext instanceof PackSettingsError) {
+    return { filename: errorFilename, error: packContext.message, errorType: 'validation_error' };
   }
   let content: string;
   try {
@@ -289,7 +340,7 @@ async function loadPackWorkflowFile(
     filename,
     pack.providers,
     pack.configuredEnvNames,
-    workflowPack
+    packContext
   );
   if (!parsed.workflow) return { ...parsed.error, filename: errorFilename };
   qualifyWorkflowResources(parsed.workflow, {
@@ -303,7 +354,7 @@ async function loadPackWorkflowFile(
     filename,
     parsed: {
       workflow: parsed.workflow,
-      parseWarnings: [...parsed.warnings, ...declarationWarnings],
+      parseWarnings: [...parsed.warnings, ...packContext.declarationWarnings],
       filePath: resolve(path, filename),
     },
   };

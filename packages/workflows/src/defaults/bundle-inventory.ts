@@ -8,6 +8,7 @@ import {
   PACK_DECLARATION_PATH,
   PACK_SHARED_DIRECTORY,
   PACK_SHARED_SCRIPTS_PATH,
+  PACK_SHARED_SCHEMAS_PATH,
   type WorkflowResourceOwner,
 } from '../packaged-workflow';
 import {
@@ -17,6 +18,7 @@ import {
   yamlCountError,
 } from '../workflow-discovery/pack-layout';
 import { getRuntimeForExtension } from '../script-runtime';
+import { packSchemaName } from '../pack-schemas';
 import { ITEM_METRICS_FILE } from '../schemas/item-metric';
 import { METRIC_VIEWS_FILE } from '../schemas/metric-view';
 import type { BundledScriptPack } from './bundled-script-pack';
@@ -80,10 +82,11 @@ async function isDirectory(path: string): Promise<boolean> {
 /** SDK consumers may have no installed source tree. Once the root exists, the complete
  * indexed selection must be valid; a partial installation is an error. */
 export async function collectInstalledBundleSources(
-  workflowsRoot: string
+  workflowsRoot: string,
+  options?: BundleInventoryOptions
 ): Promise<BundleSourceFile[] | undefined> {
   if (!(await installedRootExists(workflowsRoot))) return undefined;
-  return collectBundleSources(workflowsRoot, await readBundleIndex());
+  return collectBundleSources(workflowsRoot, await readBundleIndex(), options);
 }
 
 async function installedRootExists(path: string): Promise<boolean> {
@@ -112,29 +115,37 @@ async function entryType(
   return entry.isSymbolicLink() ? await stat(join(directory, entry.name)) : entry;
 }
 
-// `.shared/` holds a pack's runtime modules, its markdown documents, its metric views and
-// its item metrics. Other files stay out: untracked strays such as `__pycache__/*.pyc` would
-// otherwise be selected and fail generation.
-function isSharedFile(name: string): boolean {
+// The bundle holds shared runtime modules, Markdown, named schemas, and metric declarations.
+// Generated files such as `__pycache__/*.pyc` would otherwise be selected and fail generation.
+function isSharedFile(packPath: string): boolean {
+  const name = basename(packPath);
   const extension = extname(name);
   return (
     getRuntimeForExtension(extension) !== undefined ||
     extension === '.md' ||
+    packSchemaName(packPath) !== undefined ||
     name === METRIC_VIEWS_FILE ||
     name === ITEM_METRICS_FILE
   );
 }
 
-async function sharedFiles(directory: string): Promise<string[]> {
+async function sharedFiles(
+  packRoot: string,
+  directory: string,
+  options: BundleInventoryOptions
+): Promise<string[]> {
   if ((await lstat(directory)).isSymbolicLink()) {
     throw new Error(`Shared file symlinks are not supported: ${directory}`);
   }
   const files: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
+    if (options.loadSchemasSeparately && path === join(packRoot, PACK_SHARED_SCHEMAS_PATH))
+      continue;
     if (entry.isSymbolicLink()) throw new Error(`Shared file symlinks are not supported: ${path}`);
-    if (entry.isDirectory()) files.push(...(await sharedFiles(path)));
-    else if (entry.isFile() && isSharedFile(entry.name)) files.push(path);
+    if (entry.isDirectory()) files.push(...(await sharedFiles(packRoot, path, options)));
+    else if (entry.isFile() && isSharedFile(relative(packRoot, path).replaceAll('\\', '/')))
+      files.push(path);
   }
   return files;
 }
@@ -142,13 +153,19 @@ async function sharedFiles(directory: string): Promise<string[]> {
 /** Only the indexed packs are inspected. Fixtures, prose and unrelated directories never
  * enter the bundle merely because they live beside a workflow; prose enters only as a
  * command or a `.shared/` document. A named missing pack fails. */
+interface BundleInventoryOptions {
+  /** Live readers leave schema diagnostics to the workflow loader. */
+  readonly loadSchemasSeparately?: boolean;
+}
+
 export async function collectBundleSources(
   workflowsRoot: string,
-  packs: readonly string[]
+  packs: readonly string[],
+  options: BundleInventoryOptions = {}
 ): Promise<BundleSourceFile[]> {
   const files: BundleSourceFile[] = [];
   const add = uniqueNameAdder(files);
-  for (const pack of [...packs].sort()) await collectPack(workflowsRoot, pack, add);
+  for (const pack of [...packs].sort()) await collectPack(workflowsRoot, pack, add, options);
   return files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 }
 
@@ -175,7 +192,12 @@ function uniqueNameAdder(files: BundleSourceFile[]): AddSource {
   };
 }
 
-async function collectPack(workflowsRoot: string, pack: string, add: AddSource): Promise<void> {
+async function collectPack(
+  workflowsRoot: string,
+  pack: string,
+  add: AddSource,
+  options: BundleInventoryOptions
+): Promise<void> {
   validateName(pack, pack);
   const packRoot = join(workflowsRoot, pack);
   if (!(await isDirectory(packRoot)))
@@ -193,7 +215,7 @@ async function collectPack(workflowsRoot: string, pack: string, add: AddSource):
       throw loadErrorToError(yamlCountError(`${pack}/${entry.folder}`, 0));
     ownScripts.set(entry.folder, await collectWorkflow(scope, entry));
   }
-  await collectSharedFiles(scope, ownScripts);
+  await collectSharedFiles(scope, ownScripts, options);
 }
 
 /**
@@ -212,12 +234,13 @@ function sharedScript(packPath: string): { name: string; runtime: Script['runtim
 /** @param ownScripts each workflow folder's own script names, which win over shared ones. */
 async function collectSharedFiles(
   { pack, packRoot, add }: PackScope,
-  ownScripts: ReadonlyMap<string, ReadonlySet<string>>
+  ownScripts: ReadonlyMap<string, ReadonlySet<string>>,
+  options: BundleInventoryOptions
 ): Promise<void> {
   const shared = join(packRoot, PACK_SHARED_DIRECTORY);
   if (!(await isDirectory(shared))) return;
   const seen = new Set<string>();
-  for (const path of await sharedFiles(shared)) {
+  for (const path of await sharedFiles(packRoot, shared, options)) {
     const packPath = relative(packRoot, path).replaceAll('\\', '/');
     const script = sharedScript(packPath);
     if (script !== undefined) {

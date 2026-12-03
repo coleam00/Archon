@@ -15,6 +15,7 @@ import { resolveWorkflowName } from './router';
 export const PACK_SHARED_DIRECTORY = '.shared';
 
 export const PACK_SHARED_COMMANDS_PATH = `${PACK_SHARED_DIRECTORY}/commands`;
+export const PACK_SHARED_SCHEMAS_PATH = `${PACK_SHARED_DIRECTORY}/schemas`;
 
 /**
  * A pack's shared scripts, relative to the pack root. A workflow's named script that its
