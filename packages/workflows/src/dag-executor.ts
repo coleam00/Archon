@@ -105,6 +105,8 @@ export interface ExecuteDagWorkflowOptions extends RunInputs {
    * normalizes it to live roots ONCE so nothing downstream has to.
    */
   workflowSourceRoots?: WorkflowSourceRoots;
+  /** Observe the merge of the run's item's change; the completing run awaits it before its write. */
+  observeItemMerge?: () => Promise<void>;
 }
 
 /**
@@ -414,7 +416,13 @@ export async function executeDagWorkflow(
   // A run that ended during the pass (a failure whose outcome is unknown ends it at once) is
   // not suspended for a pause a sibling staged: the tally sees it ended.
   if (boundary?.publish !== undefined && (await runEnded(deps.store, workflowRun.id)))
-    return finishRun({ ...runCtx, workflow, containerCtx, startedAt: dagStartTime });
+    return finishRun({
+      ...runCtx,
+      workflow,
+      containerCtx,
+      observeItemMerge: options.observeItemMerge,
+      startedAt: dagStartTime,
+    });
   if (boundary?.publish !== undefined && execContext.kind === 'container' && containerCtx) {
     // Active Docker execs and required pass writes have settled; publication hands off ownership.
     const outcome = await suspendContainerForPause(containerCtx);
@@ -437,7 +445,13 @@ export async function executeDagWorkflow(
     return undefined;
   }
 
-  return finishRun({ ...runCtx, workflow, containerCtx, startedAt: dagStartTime });
+  return finishRun({
+    ...runCtx,
+    workflow,
+    containerCtx,
+    observeItemMerge: options.observeItemMerge,
+    startedAt: dagStartTime,
+  });
 }
 
 async function runEnded(

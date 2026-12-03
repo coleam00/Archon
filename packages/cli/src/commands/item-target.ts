@@ -6,6 +6,7 @@
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import { readRunItemId } from '@archon/workflows/item-of-run';
 import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import { inheritedWorkflowCodebase } from './workflow-shared';
@@ -38,10 +39,9 @@ export async function resolveItemTarget(
 /** The item the run's root is on, as `--item-of` names it. */
 export async function resolveRunItem(host: WorkflowHost, runId: string): Promise<WorkflowItem> {
   const { store } = host.deps;
-  // The root's item, as `workflow runs --item-of` reads it: a `workflow:` child has none.
-  let run = await store.getWorkflowRun(runId);
-  while (run?.parent_run_id) run = await store.getWorkflowRun(run.parent_run_id);
-  const item = run?.item_id ? await store.getItem(run.item_id) : null;
+  // The root's item, the same walk `readItemOfRun` and the open-work inbox use.
+  const itemId = await readRunItemId(store, runId);
+  const item = itemId === null ? null : await store.getItem(itemId);
   if (!item) throw new NoRunItemError(runId);
   const selected = await inheritedWorkflowCodebase(host);
   if (selected && projectRefForCodebase(selected).key !== item.projectKey)

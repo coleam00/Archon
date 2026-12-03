@@ -11,6 +11,7 @@ import {
   resolveRepoProjectIdentity,
 } from '@archon/paths';
 import { execFileAsync } from './exec';
+import { waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
 import { toRepoPath, toBranchName, toWorktreePath } from './types';
 
@@ -165,6 +166,27 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
 }
 
 /**
+ * How long a worktree list waits out another `git worktree add` on the same clone.
+ * That add writes its admin entry's files one at a time, and a list that reads the
+ * entry in between exits nonzero. Git completes the entry within milliseconds, while a
+ * failure that never clears should still be reported quickly.
+ */
+const WORKTREE_LIST_WAIT_MS = 1_000;
+
+/** Git's porcelain worktree listing for `repoPath`, read once no other writer is mid-entry. */
+async function readWorktreeListing(repoPath: RepoPath): Promise<string> {
+  const { stdout } = await waitOutGitLocks(
+    () =>
+      execFileAsync('git', ['-C', repoPath, 'worktree', 'list', '--porcelain', '-z'], {
+        timeout: 10000,
+      }),
+    { event: 'worktree_list', path: repoPath },
+    WORKTREE_LIST_WAIT_MS
+  );
+  return stdout;
+}
+
+/**
  * List worktrees on local branches for a repository.
  * Detached checkouts and symbolic HEAD refs outside refs/heads/ are excluded.
  * Returns array of {path, branch} objects parsed from git worktree list --porcelain
@@ -174,11 +196,7 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
  */
 export async function listWorktrees(repoPath: RepoPath): Promise<WorktreeInfo[]> {
   try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'worktree', 'list', '--porcelain', '-z'],
-      { timeout: 10000 }
-    );
+    const stdout = await readWorktreeListing(repoPath);
 
     const worktrees: WorktreeInfo[] = [];
     let currentPath = '';
@@ -196,6 +214,7 @@ export async function listWorktrees(repoPath: RepoPath): Promise<WorktreeInfo[]>
 
     return worktrees;
   } catch (error) {
+    // A not_repository failure is never retried, so it arrives here unwrapped.
     if (error instanceof GitFailure && error.kind === 'not_repository') return [];
     getLog().error({ repoPath, err: error }, 'worktree.list_failed');
     throw error;
@@ -584,11 +603,7 @@ export async function readWorktreeRegistration(
   repoPath: RepoPath,
   worktreePath: string
 ): Promise<{ lockReason: string | null } | null> {
-  const { stdout } = await execFileAsync(
-    'git',
-    ['-C', repoPath, 'worktree', 'list', '--porcelain', '-z'],
-    { timeout: 10000 }
-  );
+  const stdout = await readWorktreeListing(repoPath);
   const target = await resolveThroughExistingAncestor(worktreePath);
   // -z ends each field with NUL and each record with an extra NUL.
   for (const record of stdout.split('\0\0')) {

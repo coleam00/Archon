@@ -1182,3 +1182,95 @@ test('an already-merged refusal whose item write fails says so and exits 2', asy
   });
   expect(result.stderr).toHaveLength(1);
 });
+
+async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws', changed = true) {
+  const recorded: unknown[] = [];
+  const output: unknown[] = [];
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    const code = await forgeCommand(
+      'pr.create',
+      {
+        data: JSON.stringify({
+          repo: mergeRef.repo,
+          headRepo: mergeRef.repo,
+          head: 'feat/x',
+          headRevision: 'b'.repeat(40),
+          base: 'dev',
+          title: 'Ship it',
+          body: '',
+          draft: false,
+        }),
+      },
+      {
+        readConfig: async () => ({}),
+        env,
+        dispatch: async request => {
+          const response: ForgeResponse = {
+            operationId: request.operationId,
+            ok: true,
+            result: {
+              op: 'pr.create',
+              value: {
+                target: mergeRef.repo,
+                outcome: 'applied',
+                changed,
+                pr: { ...mergedPr, state: 'open' },
+              },
+            },
+          };
+          const plugin = { name: 'test', version: '1' };
+          return {
+            response,
+            plugin,
+            audit: {
+              operationId: request.operationId,
+              operation: request.op,
+              target: mergeRef.repo,
+              plugin,
+              result: forgeAuditResponse(response),
+              retries: 0,
+              durationMs: 1,
+            },
+          };
+        },
+        audit: async () => undefined,
+        recordChange: async (runId, change) => {
+          if (record === 'throws') throw new Error('store unavailable');
+          recorded.push({ runId, change });
+          return 'recorded';
+        },
+        write: async value => {
+          output.push(value);
+        },
+      }
+    );
+    const lines = stderr.mock.calls.map(([line]) => String(line));
+    return { code, recorded, output, stderr: lines };
+  } finally {
+    stderr.mockRestore();
+  }
+}
+
+test("a pull request a run opens or finds open is recorded as its item's change; outside a run it is not", async () => {
+  const inRun = await runCreate({ WORKFLOW_ID: 'run-1' });
+  expect(inRun.code).toBe(0);
+  expect(inRun.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
+  expect(inRun.output).toEqual([expect.objectContaining({ ok: true })]);
+  // A run that finds its pull request already open gets `changed: false`; it is the same change.
+  const found = await runCreate({ WORKFLOW_ID: 'run-1' }, undefined, false);
+  expect(found.code).toBe(0);
+  expect(found.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
+  const outside = await runCreate({});
+  expect(outside.code).toBe(0);
+  expect(outside.recorded).toEqual([]);
+});
+
+test('a change that cannot be recorded keeps the opened pull request on stdout and exits 2', async () => {
+  const result = await runCreate({ WORKFLOW_ID: 'run-1' }, 'throws');
+  expect(result.code).toBe(2);
+  expect(result.output).toEqual([
+    expect.objectContaining({ ok: true, result: expect.objectContaining({ op: 'pr.create' }) }),
+  ]);
+  expect(result.stderr.join('')).toContain('store unavailable');
+});

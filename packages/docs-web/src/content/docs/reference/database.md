@@ -244,12 +244,12 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 
 - **`remote_agent_workflow_events`** - Step-level workflow event log; see [node execution records](/reference/node-execution/) for payloads and resume compatibility
   - Records step transitions, artifacts, and errors per workflow run
-  - Every provider event a workflow node streams, as `provider_event` rows: the engine envelope (`attemptId`, `seq`, `observedAt`, `event`) in `data`, the node in `step_name`. The same envelope is a `provider_event` line in the run's JSONL log. `GET /api/workflows/runs/{runId}/provider-events` serves them; the run-detail route leaves them out
+  - Every provider event a workflow node streams, as `provider_event` rows: the engine envelope (`attemptId`, `seq`, `observedAt`, `event`) in `data`, the node in `step_name`. The same envelope is a `provider_event` line in the run's JSONL log. `GET /api/workflows/runs/{runId}/provider-events` serves them; the run-detail route leaves them out. [Run retention](/reference/configuration/#run-file-retention) deletes the streamed text and heartbeats among them except each attempt's first event (`seq` 0), so a cursor `after` an attempt keeps its place
   - Enables workflow run detail views and debugging
   - On PostgreSQL, `event_order` follows commit order: a row committed later always has a higher value. A deferred constraint trigger (`archon_workflow_event_order`) assigns it at commit while holding an advisory lock, so committing event writers draw values one at a time. Both SQL dialects retain the committed head in `remote_agent_workflow_event_sequence`, so event or run deletion never moves it backwards. PostgreSQL draws from its non-reusing sequence; SQLite increments the high-water row under its single writer
   - Within one process, a run's standalone event writes (those not part of a larger transaction) go to the database one at a time, in the order they are issued, so they commit and read back in that order. Writes for the same run from two processes (for example the CLI and the server) are not ordered against each other
   - The dashboard event poller follows the store's commit-ordered event feed (`event_order`) across all runs. On PostgreSQL an `AFTER INSERT` trigger (`archon_workflow_event_notify`) calls `pg_notify('archon_dashboard_event', …)` so runs started out of process (the `archon` CLI / `--detach`) stream live to the console; on SQLite the poller picks them up within its interval. The trigger is Postgres-only and best-effort (a role without `CREATE TRIGGER` degrades to poll-only, not a boot failure).
-  - A `BEFORE DELETE` trigger copies each deleted row into `remote_agent_workflow_event_archive`, which has the same columns and no run foreign keys, so cursors saved before a deletion can still read the payload. Schema apply adds any column the events table gains to the archive as well
+  - A `BEFORE DELETE` trigger copies each deleted row into `remote_agent_workflow_event_archive`, which has the same columns and no run foreign keys, so cursors saved before a deletion can still read the payload. Run retention is the exception: it deletes the streamed provider events (reply and reasoning text, heartbeats) of the runs it covers, and their archive copies with them, so the space becomes reusable (see [Store event feed](#store-event-feed) for which runs). Schema apply adds any column the events table gains to the archive as well
   - The partial index `idx_workflow_events_metrics` covers only `node_completed` rows whose `structured_output` has a `metrics` key, so [metric](/guides/metrics/) queries skip every other completion. Its predicate is textually the same as the metric records query's, which SQLite needs to use a partial index; SQLite also names it with `INDEXED BY`, because without `ANALYZE` statistics it prefers the `event_type` index
   - `idx_workflow_events_run_type` on `(workflow_run_id, event_type)` serves reads of chosen event types for a list of runs, such as run listings and the steps a metrics report reads. It reads only the requested types of each run, skipping its high-volume `provider_event` rows, and gives SQLite a better choice than walking the `event_type` index across every run
 
@@ -340,12 +340,16 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_item_end_runs`** - The runs an end saw on its item's steps and below them, copied in the transaction that records the end; an end a finishing outcome records copies only the steps that started no later than its run
   - One row per run: `end_id`, `run_id` (no foreign key) and `execution_claim`, the run's metadata claim, which every resume writes fresh
   - An end holds while every step on its item, and every run below one, is one it saw and not resumed since, none of them is live, and no start of a step is queued on the item. A run that records `observes_item` is not a step and is not read, and a queued start whose prepared launch records it counts for nothing; a binding not yet prepared has no role and does not open the end. A new step or a resume, even from a transaction that overlapped the end's, opens the item while that run exists. The rule reads only the runs that exist, so deleting runs the end saw leaves it holding, and deleting the run that opened the item makes it hold again
-- **`remote_agent_item_merges`** - The merge of an item's change, as the forge reported it (`archon workflow merged`)
+- **`remote_agent_item_merges`** - The merge of an item's change, as the forge reported it (`archon workflow merged`, a run's `pr.merge`, or a run's end that reads the forge for the item's change, `via` `engine`)
   - Append-only, one row per item: `item_id` is the primary key, so the fact is recorded once and a second report keeps the first
   - `change` (the forge's identity of the merged change, never parsed), `merge_commit` (nullable), `merged_at` (the forge's merge time), `via`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at`
 - **`remote_agent_item_landings`** - The branch an item's change lands on (`archon workflow landing`)
   - One row per item: `item_id` is the primary key, and recording again replaces the row
   - `branch`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`
+- **`remote_agent_item_changes`** - The change proposed for an item, such as its pull request URL (`archon workflow change`, or an applied `archon forge pr.create` on a run with the item)
+  - One row per item: `item_id` is the primary key, and recording again replaces the row
+  - `change` (the forge's identity of the change, never parsed), `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`
+  - When a run on the item ends and the item has no merge, the engine reads the change's merge from the forge and records one it reports in `remote_agent_item_merges`. A binary that predates the table never reads it
 - **`remote_agent_item_priorities`** - An item's own priority (`archon workflow priority`)
   - One row per item: `item_id` is the primary key, and the row existing means priority. Clearing deletes the row. An item `part_of` one with a row, through active links at any depth, has priority too; that is resolved on each read, never stored
   - `item_id` is its only column
@@ -547,7 +551,7 @@ These records stay strict, each for the invariant it protects:
 
 Every workflow store exposes `getWorkflowEventHead()` and `readWorkflowEventsAfter(cursor, { limit, eventTypes? })`. The feed covers all runs in commit order. A page carries each event with its opaque cursor and a `next` cursor that also advances past rows excluded by the type filter. Pass cursors back unchanged; only the issuing store interprets them. A malformed cursor or one from a different store kind throws `WorkflowEventCursorError`.
 
-Start at the head to follow new commits, or resume from a cursor saved by an earlier read. This feed observes committed events; it does not report retractions or undo deliveries when fan-out recovery or cleanup removes events. Earlier cursors can still read those payloads: SQL deletion triggers retain them in a feed archive without run foreign keys, and the file store retains deleted run logs. Feed history has no expiry and is retained for the store's lifetime. `getWorkflowRun` and `listWorkflowEvents` remain the current state of record. File-store reads at the head are cheap; reads with new commits use the derived feed index to select run logs.
+Start at the head to follow new commits, or resume from a cursor saved by an earlier read. This feed observes committed events; it does not report retractions or undo deliveries when fan-out recovery or cleanup removes events. Earlier cursors can still read those payloads: SQL deletion triggers retain them in a feed archive without run foreign keys, and the file store retains deleted run logs. The one exception is [run retention](/reference/configuration/#run-file-retention) on a SQL store. When retention is on (`retention.days` is not `false`), a pass deletes the streamed provider events (reply and reasoning text, heartbeats) of each run that ended more than `retention.days` days ago and that its guards do not keep: no asks or waits left open, no sub-run and no continuation that has not ended. They go from both the events table and the archive. The file store, runs inside the window, guarded runs and runs already deleted keep theirs. A cursor saved before a pass stays valid and reads the events that remain, in order, with no error. It never misses any other event of a run (node state, results, waits, asks, tool calls, hooks and audit records), but it may miss the streamed provider events of a run that pass covered. `getWorkflowRun` and `listWorkflowEvents` remain the current state of record. File-store reads at the head are cheap; reads with new commits use the derived feed index to select run logs.
 
 ## Workflow run timestamps
 
@@ -614,21 +618,41 @@ reports every run past the window as kept. Any other run keeps its files. A run 
 continues from (`--adopt` or `--supersedes`) is not deleted: an adopter reads the source's
 artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the store
 entry it points to. Once no run's link names an entry, the same removal deletes the entry
-and counts it in `files.removedSourceEntries`. Publishing a run's link and removing an
+and counts it in `files.removedSourceEntries`, unless the entry is itself a link (a
+capture moved elsewhere and linked back): that entry is left in place. Publishing a run's link and removing an
 entry take the store's lock, so a starting run never links an entry cleanup is removing.
 When a project's `workflow-source/runs/` exists but cannot be read (a relocated directory
 whose volume is offline), cleanup removes none of its entries and reports why.
 When `cleanup <days>` cannot remove a path it reports it
 with its error, and the run's row stays deleted. Archon removes a path only where it sits on disk under
-`$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the path
-is reported and left in place.
+`$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the
+path is itself a link other than a run's frozen-source link into its project's source
+store, or it holds a link leading out of `$ARCHON_HOME/workspaces`, the path is reported
+and left in place.
 
 `archon workflow cleanup --orphans` finds what earlier deletions left: run-id paths whose
 run has no row in the selected store. It lists them with their sizes and removes them only
 with `--yes`. A path that changed in the last 6 hours is left and counted, with the time
-after which a rerun lists it; a removal that failed part way has just changed its path. A run directory that links outside the workspace is
-named as skipped and not scanned. Switching stores keeps the other store's history, and
+after which a rerun lists it; a removal that failed part way has just changed its path. An owner directory, project root or run directory that is a link is
+named as skipped and not scanned, and so is a run-id link other than a frozen-source link
+into the project's source store. Switching stores keeps the other store's history, and
 its runs would look like orphans here. So `--yes` is refused while this `ARCHON_HOME` holds
 that history: `archon.db` when files are selected, `store/` when a database is selected.
 A PostgreSQL database that is not currently selected cannot be detected. Do not run
 `--orphans --yes` on a home whose runs also live in such a database.
+
+## Reclaiming space
+
+Run retention deletes the streamed provider events of the runs it covers, on SQLite and
+PostgreSQL alike. The freed space is reused by new rows. The database still grows with the
+events retention keeps and with the archive rows of runs deleted earlier.
+
+On SQLite the file keeps its size until it is rewritten. To shrink it once, stop every
+Archon process on the home, back up `archon.db`, and run `sqlite3 ~/.archon/archon.db
+'VACUUM;'`. `VACUUM` rewrites the whole file and needs free disk of about its size.
+
+On PostgreSQL, autovacuum makes the space reusable, and a plain `VACUUM` of
+`remote_agent_workflow_events` and `remote_agent_workflow_event_archive` can also return
+empty pages at the end of a table to the operating system. Only when that does not reclaim
+enough is `VACUUM FULL` needed: it rewrites the tables and holds an exclusive lock on them
+while it runs. Archon runs none of these.

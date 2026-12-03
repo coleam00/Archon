@@ -16,7 +16,8 @@ Technical reference for understanding CLI internals.
 ```
 packages/cli/
 ├── src/
-│   ├── cli.ts              # Entry point, argument parsing, routing
+│   ├── cli.ts              # Entry point: process boot (env loading, console, exit)
+│   ├── run-cli.ts          # Argument parsing, project gate, routing, exit codes
 │   ├── commands/
 │   │   ├── workflow.ts     # workflow route module: loads each subcommand's module on first call; reset-sessions/event
 │   │   ├── workflow-control.ts # workflow resume/abandon/cancel/answer/approve/reject/respond (delegate to @archon/core/operations)
@@ -60,30 +61,30 @@ packages/cli/
                                   │
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│ cli.ts  Parse arguments                                         │
+│ run-cli.ts  Parse arguments                                     │
 │                 --cwd, --branch, --no-worktree, --help          │
 └─────────────────────────────────┬───────────────────────────────┘
                                   │
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│ cli.ts  Project resolution                                      │
+│ run-cli.ts  Project resolution                                  │
 │                 Honor folder selection and registered folders;  │
 │                 otherwise resolve the nearest Git checkout      │
 └─────────────────────────────────┬───────────────────────────────┘
                                   │
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│ cli.ts  Route to command handler                                │
+│ run-cli.ts  Route to command handler                            │
 │                 switch(command) → workflow | isolation | version│
 └─────────────────────────────────┬───────────────────────────────┘
                                   │
                                   ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│ cli.ts  Exit with code, always closeDatabase()                  │
+│ run-cli.ts  Return the exit code, always closeDatabase()        │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-**Code:** `packages/cli/src/cli.ts`
+**Code:** `packages/cli/src/cli.ts` (boot), `packages/cli/src/run-cli.ts` (dispatch)
 
 Repository env normally overrides home env. The CLI preserves the user-scope `GH_CONFIG_DIR` (including its absence), so repository env cannot redirect the stored gh login. Inside a workflow, and in the start-time forge check of a pack that declares `forge:` (the check spawns the CLI with `ARCHON_RUN_GITHUB_IDENTITY=1`), inherited GitHub identity values take precedence over both env files, including empty values that disable host credentials. See [forge plugin configuration](/reference/forge/#plugin-configuration).
 
@@ -203,7 +204,7 @@ Repository env normally overrides home env. The CLI preserves the user-scope `GH
                                │
                                ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│ cli.ts  Validate --run-id, --type (required)                     │
+│ run-cli.ts  Validate --run-id, --type (required)                 │
 │         Validate --type against WORKFLOW_EVENT_TYPES              │
 │         Parse --data as JSON (warn + skip if invalid)            │
 └──────────────────────────────┬───────────────────────────────────┘
@@ -218,7 +219,7 @@ Repository env normally overrides home env. The CLI preserves the user-scope `GH
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-**Code:** `packages/cli/src/cli.ts` (case 'event'), `packages/cli/src/commands/workflow.ts:workflowEventEmitCommand`
+**Code:** `packages/cli/src/run-cli.ts` (case 'event'), `packages/cli/src/commands/workflow.ts:workflowEventEmitCommand`
 
 **Contract:** The shared `isNodeStateEventType` predicate routes node-state events through
 `persistWorkflowEvent`, which propagates storage failures. The CLI prints `Event persisted`
@@ -433,4 +434,4 @@ Check `ok` when consuming those acknowledgments.
 - **Default: SQLite** at `~/.archon/archon.db` (zero setup, auto-initialized)
 - **Optional: PostgreSQL** when `DATABASE_URL` is set (for cloud/advanced deployments)
 
-**Code:** `packages/cli/src/cli.ts`
+**Code:** `packages/cli/src/run-cli.ts`

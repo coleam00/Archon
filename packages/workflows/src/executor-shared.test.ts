@@ -2,12 +2,7 @@
 import { providerFailureClassSchema } from '@archon/provider-contract';
 import { describe, it, expect } from 'bun:test';
 
-import {
-  NODE_OUTPUT_MAX_BYTES,
-  redactSubprocessError,
-  runSubprocess,
-  type RawSubprocessRejection,
-} from './subprocess';
+import { redactSubprocessError, runSubprocess, type RawSubprocessRejection } from './subprocess';
 import type { NodeOutput } from './schemas';
 import { nodeFailureKindSchema } from './schemas/node-execution';
 import {
@@ -207,15 +202,22 @@ describe('formatSubprocessFailure', () => {
   it.each(['stdout', 'stderr'] as const)(
     'names the output limit, not a slice of the output, for a real %s overflow',
     async stream => {
+      const limitBytes = 64 * 1024;
       const error = await runSubprocess(
         { kind: 'host' },
         process.execPath,
         [
           '--no-env-file',
           '-e',
-          `// private-body-marker\nprocess.${stream}.write(Buffer.alloc(${NODE_OUTPUT_MAX_BYTES + 1}, 'x'));`,
+          `// private-body-marker\nprocess.${stream}.write(Buffer.alloc(${limitBytes + 1}, 'x'));`,
         ],
-        { cwd: import.meta.dir, env: {}, timeout: 5000, retention: { standalone: true } }
+        {
+          cwd: import.meta.dir,
+          env: {},
+          timeout: 5000,
+          outputLimitBytes: limitBytes,
+          retention: { standalone: true },
+        }
       ).then(
         () => undefined,
         (error: unknown) => error as RawSubprocessRejection
@@ -226,13 +228,13 @@ describe('formatSubprocessFailure', () => {
       expect(userMessage).toStartWith(
         "Script node 'big' failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: "
       );
-      expect(userMessage).toContain(String(NODE_OUTPUT_MAX_BYTES));
+      expect(userMessage).toContain(String(limitBytes));
       // The cut-short stream and the script body are never the diagnostic.
       expect(userMessage).not.toContain('xxxx');
       expect(userMessage).not.toContain('private-body-marker');
       expect(logFields.errorCode).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
       expect(logFields.exitCode).toBeUndefined();
-      expect(logFields.outputLimit).toEqual({ limitBytes: NODE_OUTPUT_MAX_BYTES });
+      expect(logFields.outputLimit).toEqual({ limitBytes });
     }
   );
 
