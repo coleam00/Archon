@@ -95,89 +95,22 @@ test('the rendered free text reads as written after removing the separator', () 
   );
 });
 
-test('a code span stays runnable while the prose around it cannot mention', () => {
-  const withCommand: StoredItemAsk = {
-    ...ask,
-    ask: {
-      ...ask.ask,
-      question: 'Run `npm install @scope/pkg` and ask @reviewer.',
-    },
-  };
-  const body = renderAsk(withCommand).body;
-  expect(body).toContain('`npm install @scope/pkg`');
-  expect(body).toContain('@\u200breviewer');
-});
-
-test('an unclosed code span does not leave the rest of the text able to mention', () => {
-  const unclosed: StoredItemAsk = {
-    ...ask,
-    ask: { ...ask.ask, question: 'An open `tick and ask @unclosed-mention.' },
-  };
-  expect(renderAsk(unclosed).body).toContain('@\u200bunclosed-mention');
-});
-
-test('a code span that crosses a paragraph break does not exempt a mention', () => {
-  const acrossParagraphs: StoredItemAsk = {
-    ...ask,
-    ask: { ...ask.ask, context: '`start\n\n@paragraph-mention end`' },
-  };
-  expect(renderAsk(acrossParagraphs).body).toContain('> @\u200bparagraph-mention end');
-});
-
-test('a code span does not cross a CRLF paragraph break', () => {
-  const acrossCrlf: StoredItemAsk = {
-    ...ask,
-    ask: { ...ask.ask, context: '`start\r\n\r\n@crlf-mention end`' },
-  };
-  expect(renderAsk(acrossCrlf).body).toContain('@\u200bcrlf-mention');
-});
-
-test.each(['# Heading', '> ## Heading', '***', '- item'])(
-  'a block line ends a code span, so a later mention is separated: %s',
-  block => {
-    const acrossBlock: StoredItemAsk = {
-      ...ask,
-      ask: { ...ask.ask, context: `\`start\n${block}\n@block-mention end\`` },
-    };
-    expect(renderAsk(acrossBlock).body).toContain('@\u200bblock-mention');
-  }
-);
-
-test('a fenced code block keeps its bytes so a command stays runnable', () => {
-  const fenced: StoredItemAsk = {
-    ...ask,
-    ask: {
-      ...ask.ask,
-      context: 'Run:\n\n~~~\nnpm install @scope/pkg\n~~~\n\nThen ask @reviewer.',
-    },
-  };
-  const body = renderAsk(fenced).body;
-  expect(body).toContain('> npm install @scope/pkg');
-  expect(body).toContain('@\u200breviewer');
-});
-
-test('a link destination keeps its bytes while its text cannot mention', () => {
-  const link: StoredItemAsk = {
-    ...ask,
-    ask: {
-      ...ask.ask,
-      context: 'See [@scope/pkg](https://www.npmjs.com/package/@scope/pkg).',
-    },
-  };
-  const body = renderAsk(link).body;
-  expect(body).toContain('(https://www.npmjs.com/package/@scope/pkg)');
-  expect(body).toContain('[@\u200bscope/pkg]');
-});
-
-test('a bare autolink keeps its bytes, so it still resolves', () => {
-  const url: StoredItemAsk = {
-    ...ask,
-    ask: {
-      ...ask.ask,
-      context: 'See https://www.npmjs.com/package/@scope/pkg for details.',
-    },
-  };
-  expect(renderAsk(url).body).toContain('https://www.npmjs.com/package/@scope/pkg for details.');
+test.each([
+  ['inline code', 'Run `npm install @scope/pkg` and ask @reviewer.'],
+  ['CRLF', '`start\r\n\r\n@crlf-mention end`'],
+  ['heading', '`start\n# Heading\n@heading-mention end`'],
+  ['fenced code', '~~~\nnpm install @scope/pkg\n~~~'],
+  ['link', 'See [@scope/pkg](https://www.npmjs.com/package/@scope/pkg).'],
+  ['autolink', 'See https://www.npmjs.com/package/@scope/pkg for details.'],
+])('every @ is separated without a Markdown exception: %s', (_name, context) => {
+  const rendered = renderAsk({ ...ask, ask: { ...ask.ask, context } });
+  const quoted = rendered.body
+    .split('\n')
+    .filter(textLine => textLine.startsWith('> '))
+    .map(textLine => textLine.slice(2))
+    .join('\n');
+  expect(quoted).not.toMatch(/@(?!\u200b)/);
+  expect(withoutSeparators(quoted)).toBe(context);
 });
 
 test('an outcome that names an account is separated in both outputs', () => {
@@ -212,36 +145,4 @@ test('a structured workflow name keeps its bytes in question and result headings
       false
     ).body
   ).toContain(`\`${named}\``);
-});
-
-test('an escaped backtick does not open a code span', () => {
-  const escaped: StoredItemAsk = {
-    ...ask,
-    ask: { ...ask.ask, question: '\\` @escaped-opener `' },
-  };
-  expect(renderAsk(escaped).body).toContain('@\u200bescaped-opener');
-});
-
-test('a longer closing run does not close a shorter opening run', () => {
-  const uneven: StoredItemAsk = {
-    ...ask,
-    ask: { ...ask.ask, question: '` @uneven-closer ``' },
-  };
-  expect(renderAsk(uneven).body).toContain('@\u200buneven-closer');
-});
-
-test('a backtick inside an autolink opens no code span', () => {
-  const autolink: StoredItemAsk = {
-    ...ask,
-    ask: { ...ask.ask, context: '<https://example.com/`> @autolink-mention `' },
-  };
-  expect(renderAsk(autolink).body).toContain('@\u200bautolink-mention');
-});
-
-test('arbitrary angle-bracketed prose is not exempt from mention separation', () => {
-  const prose: StoredItemAsk = {
-    ...ask,
-    ask: { ...ask.ask, question: '<x @angle-prose-mention>' },
-  };
-  expect(renderAsk(prose).body).toContain('@\u200bangle-prose-mention');
 });
