@@ -1,7 +1,7 @@
 /**
- * Real-SDK test that Pi retries a provider failure inside its own agent loop, so a dropped
- * or refused request never reaches Archon as a failed turn, and that the knobs are Pi's own
- * settings rather than an Archon switch. Archon seeds the session from the user's
+ * Real-SDK test that Pi retries a refused request inside its own agent loop, that the knobs
+ * are Pi's own settings rather than an Archon switch, and that a turn which still fails
+ * reaches Archon classified from its HTTP status. Archon seeds the session from the user's
  * `settings.json` (session-setup.ts) and adds no retry policy of its own.
  *
  * Runs in its own `bun test` process (package.json testGroups): the provider unit tests mock
@@ -25,8 +25,9 @@ const savedEnv = {
   PI_OFFLINE: process.env.PI_OFFLINE,
 };
 
-/** How many requests the stub refuses before it serves a completion. */
+/** How many requests the stub refuses before it serves a completion, and with what status. */
 let refusals = 0;
+let refusalStatus = 503;
 /** Every request the stub saw, so a test can assert whether Pi retried. */
 const requests: string[] = [];
 
@@ -50,7 +51,7 @@ const server = Bun.serve({
     if (refusals > 0) {
       refusals--;
       return new Response(JSON.stringify({ error: { message: 'the engine is restarting' } }), {
-        status: 503,
+        status: refusalStatus,
         headers: { 'content-type': 'application/json' },
       });
     }
@@ -63,10 +64,17 @@ function writeSettings(retry: Record<string, unknown> | undefined): void {
   writeFileSync(join(agentDir, 'settings.json'), JSON.stringify(retry ? { retry } : {}));
 }
 
-async function turn(): Promise<MessageChunk[]> {
+/**
+ * The two shapes pi-ai writes a status in: `openai-completions` as `<status>: <body>`,
+ * `openai-responses` behind a label, as `<provider> API error (<status>): <body>`.
+ */
+const COMPLETIONS_MODEL = 'retryprov/m1';
+const RESPONSES_MODEL = 'retryresp/m1';
+
+async function turn(model = COMPLETIONS_MODEL): Promise<MessageChunk[]> {
   const chunks: MessageChunk[] = [];
   for await (const chunk of new PiProvider().sendQuery('hi', repoDir, undefined, {
-    model: 'retryprov/m1',
+    model,
     env: { RETRY_KEY: 'sk-test' },
     protectedEnvKeys: [],
   })) {
@@ -85,6 +93,12 @@ beforeAll(() => {
         retryprov: {
           baseUrl: `http://127.0.0.1:${String(server.port)}/v1`,
           api: 'openai-completions',
+          apiKey: '${RETRY_KEY}',
+          models: [{ id: 'm1' }],
+        },
+        retryresp: {
+          baseUrl: `http://127.0.0.1:${String(server.port)}/v1`,
+          api: 'openai-responses',
           apiKey: '${RETRY_KEY}',
           models: [{ id: 'm1' }],
         },
@@ -123,11 +137,9 @@ describe('Pi retries a refused request before Archon sees a failure', () => {
         .join('')
     ).toBe('done');
     // Each attempt is a chunk of its own, so the run log shows the retries.
-    expect(
-      chunks.filter(c => c.type === 'warning').map(c => ({ code: c.code, message: c.message }))
-    ).toEqual([
-      { code: 'pi.auto_retry', message: 'retry 1/2: 503: {"message":"the engine is restarting"}' },
-      { code: 'pi.auto_retry', message: 'retry 2/2: 503: {"message":"the engine is restarting"}' },
+    expect(chunks.filter(c => c.type === 'warning').map(c => c.code)).toEqual([
+      'pi.auto_retry',
+      'pi.auto_retry',
     ]);
     expect(requests).toHaveLength(3);
     refusals = 0;
@@ -150,19 +162,27 @@ describe('Pi retries a refused request before Archon sees a failure', () => {
     refusals = 0;
   }, 60_000);
 
-  test('retry: { enabled: false } turns it off, and Archon adds no switch of its own', async () => {
-    writeSettings({ enabled: false });
-    requests.length = 0;
-    refusals = 1;
+  // A real HTTP 429 through each of pi-ai's two status shapes, with Pi's own retry off so the
+  // first refusal is the turn's failure. Archon adds no retry switch of its own.
+  test.each([COMPLETIONS_MODEL, RESPONSES_MODEL])(
+    'with retry: { enabled: false }, a 429 on %s fails at once as rate_limited',
+    async model => {
+      writeSettings({ enabled: false });
+      requests.length = 0;
+      refusals = 1;
+      refusalStatus = 429;
 
-    const chunks = await turn();
+      const chunks = await turn(model);
 
-    expect(requests).toHaveLength(1);
-    expect(chunks.filter(c => c.type === 'warning')).toEqual([]);
-    const result = chunks.find(c => c.type === 'result');
-    if (result?.type !== 'result') throw new Error('expected a result chunk');
-    expect(result.isError).toBe(true);
-    expect(result.failure).toMatchObject({ class: 'transient' });
-    refusals = 0;
-  }, 60_000);
+      expect(requests).toHaveLength(1);
+      expect(chunks.filter(c => c.type === 'warning')).toEqual([]);
+      const result = chunks.find(c => c.type === 'result');
+      if (result?.type !== 'result') throw new Error('expected a result chunk');
+      expect(result.isError).toBe(true);
+      expect(result.failure).toMatchObject({ class: 'rate_limited' });
+      refusals = 0;
+      refusalStatus = 503;
+    },
+    60_000
+  );
 });

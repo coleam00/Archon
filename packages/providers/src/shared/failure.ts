@@ -6,10 +6,10 @@ import type { ResultChunk } from '../types';
  * kept as evidence (or the subtype when the vendor said nothing). The caller derives
  * `failureClass` from structured SDK signals only, never from that text.
  *
- * The one carve-out is a vendor SDK that normalizes a *status code* into the text and
- * exposes nothing else: it is read at a fixed position (the first token) and never read
- * when absent, so this stays a status-code class rather than prose classification. Pi is
- * the case — see `failureClassFromMessage` in `community/pi/failure-class.ts`.
+ * The one carve-out is a vendor SDK that writes a *status code* into the text in a fixed
+ * format and exposes nothing else: the status is read only where that format puts it, at
+ * the start, so this stays a status-code class rather than prose classification. Pi is the
+ * case — see `failureClassFromMessage` in `community/pi/failure-class.ts`.
  */
 export function failureResult(
   failureClass: ProviderFailureClass,
@@ -51,8 +51,8 @@ export class ClassifiedProviderError extends Error {
 }
 
 /**
- * The class an HTTP status alone can justify; anything else is `unknown`. Shared so every
- * provider that reads a status applies the same table rather than its own copy.
+ * The class an HTTP status alone can justify; anything else is `unknown`. Claude and Pi both
+ * classify from it, so a status means the same class for each.
  *
  * `429` is a rate limit, `401`/`403` are `auth`, and every `5xx` is `transient` — a generic
  * server error, including `503`, does not establish *capacity*, so it never becomes
