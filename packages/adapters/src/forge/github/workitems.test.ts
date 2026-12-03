@@ -80,6 +80,12 @@ function fixture(mode = 'ok') {
     );
     return label ? Response.json(label) : Response.json({}, { status: 404 });
   };
+  // Some tokens read the repository without `permissions`; 'drop-labels' models one.
+  const repository = () =>
+    Response.json({
+      html_url: 'https://github.com/owner/repo',
+      ...(mode === 'drop-labels' ? {} : { permissions: { push: mode !== 'no-push' } }),
+    });
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const path = url.origin + url.pathname;
@@ -99,11 +105,7 @@ function fixture(mode = 'ok') {
       });
     }
     if (path === root) {
-      // Some tokens read the repository without `permissions`; 'drop-labels' models one.
-      return Response.json({
-        html_url: 'https://github.com/owner/repo',
-        ...(mode === 'drop-labels' ? {} : { permissions: { push: mode !== 'no-push' } }),
-      });
+      return repository();
     }
     if (path === `${root}/issues`) {
       return issueList(method, init);
