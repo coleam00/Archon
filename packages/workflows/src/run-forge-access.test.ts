@@ -7,8 +7,10 @@ import {
   assertRunForgeAccess,
   ForgeRequirementError,
   forgeCheckFailure,
+  readForgeAnswer,
   type ForgeCheck,
   type RunForgeAccessSite,
+  runRepositorySource,
 } from './run-forge-access';
 import type { WorkflowPackMember } from './schemas/pack-settings';
 
@@ -321,14 +323,35 @@ describe('assertRunForgeAccess', () => {
   });
 });
 
+describe('runRepositorySource', () => {
+  const naming = {
+    pack: {
+      ...declaring.pack,
+      forge: { operations: ['pr.view'], repository: { host: 'repo_host', path: 'repo_path' } },
+    },
+  };
+
+  test('inputs that set only one of the names name nothing, so the registered repository stands', () => {
+    // The start check refuses them; a continuation reaching here is not refused again.
+    expect(runRepositorySource(naming, { repo_path: 'o/target' }, 'https://x/o/r')).toEqual({
+      remote: 'https://x/o/r',
+    });
+  });
+});
+
 describe('forgeCheckFailure', () => {
+  const checked = (
+    stdout: string,
+    ended: { exitCode: number | null; signalCode: string | null },
+    request: { remote: string; operations: string[] }
+  ) => forgeCheckFailure(readForgeAnswer('check', stdout, ended), request);
   const answer = (value: object): string => JSON.stringify({ operationId: 'op', ...value });
   const exited = (exitCode: number) => ({ exitCode, signalCode: null });
   const request = { remote: 'git@github.com:o/r.git', operations: ['pr.view'] };
 
   test('a passing answer lets the run start', () => {
     expect(
-      forgeCheckFailure(
+      checked(
         answer({
           ok: true,
           result: {
@@ -354,7 +377,7 @@ describe('forgeCheckFailure', () => {
     'not_found',
   ] as const)('the forge refusal %s keeps its kind and remedy', kind => {
     expect(
-      forgeCheckFailure(
+      checked(
         answer({ ok: false, error: { kind, message: 'm' }, remedy: 'do this' }),
         exited(1),
         request
@@ -364,7 +387,7 @@ describe('forgeCheckFailure', () => {
 
   test('any other failure, or no answer at all, is a check that failed', () => {
     expect(
-      forgeCheckFailure(
+      checked(
         answer({ ok: false, error: { kind: 'process_failed', message: 'discovery failed' } }),
         exited(1),
         request
@@ -373,11 +396,11 @@ describe('forgeCheckFailure', () => {
   });
 
   test('a check with no answer names how it ended and how to rerun it, never its output', () => {
-    const stopped = forgeCheckFailure('', { exitCode: null, signalCode: 'SIGTERM' }, request);
+    const stopped = checked('', { exitCode: null, signalCode: 'SIGTERM' }, request);
     expect(stopped).toMatchObject({ reason: 'check_failed' });
     expect(stopped?.message).toContain('SIGTERM');
-    expect(forgeCheckFailure('', exited(3), request)).toMatchObject({ reason: 'check_failed' });
-    const garbled = forgeCheckFailure('token=ghp_secret not json', exited(3), request);
+    expect(checked('', exited(3), request)).toMatchObject({ reason: 'check_failed' });
+    const garbled = checked('token=ghp_secret not json', exited(3), request);
     expect(garbled?.message).toContain('3');
     expect(JSON.stringify(garbled)).not.toContain('ghp_secret');
     expect(garbled).toMatchObject({ reason: 'check_failed' });

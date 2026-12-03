@@ -17,10 +17,6 @@ import { cliActor } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
 import { inheritedWorkflowCodebase } from './workflow-shared';
 
-export const WORKFLOW_RULE_USAGE =
-  'Usage: archon workflow rule --item <key> [--as <name>] [--json] -- <text>\n' +
-  '       archon workflow rule --withdraw <ruling-id> [--as <name>] [--json]';
-
 export type WorkflowRuleRequest =
   | { item: string; text: string; as?: string }
   | { withdraw: string; as?: string };

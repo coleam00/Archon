@@ -1,10 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
-import { dispatchForge } from '@archon/forge/dispatch';
+import { dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import { readRequiredContexts } from './required-checks';
+import type { Fetch } from './api';
 
 const invalidRemotePaths = [
   'team',
@@ -103,7 +104,9 @@ describe('GitHub outbound producer', () => {
         'pr.review.submit',
         'attachment.put',
         'actor.self',
+        'repo.overview',
       ],
+      display: { name: 'GitHub', icon: expect.stringMatching(/^[A-Za-z0-9+/]+=*$/) },
       mutationConditions: { 'pr.merge': ['head'] },
       token_env: ['GH_TOKEN', 'GITHUB_TOKEN'],
       remedies: {
@@ -659,26 +662,81 @@ describe('checks a pull request’s base requires', () => {
       if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
       // Classic protection may require checks the rulesets do not; unread, the set is unknown.
       expect(response.result.value.required).toBeNull();
+      // The operator can tell this from a wait that is merely pending.
+      expect(response.result.value.requiredUnknownReason).toContain(`HTTP ${String(status)}`);
       expect(response.result.value.summary.counts.total).toBe(2);
     }
   );
 
-  test('a policy read that stalls is cut off as unknown, and its requests are aborted', async () => {
+  /** A request that never answers and, like fetch, rejects once its signal aborts. */
+  const untilCancelled = (init?: RequestInit) =>
+    new Promise<Response>((_, reject) =>
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+    );
+
+  test('a policy read that stalls is cut off as unknown inside the plugin deadline, keeping the check facts', async () => {
+    const deadlines: number[] = [];
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    // The shipped deadline is asked for, then answered at once so the test does not wait it out.
+    const shortened = spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      deadlines.push(ms);
+      return timeout(1);
+    });
+    const reads: { url: string; signal: AbortSignal | null | undefined }[] = [];
+    const answered = policy([], {});
+    try {
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: async (input, init) => {
+          const url = String(input);
+          if (!url.includes('/branches/')) return answered(input);
+          // A forge that never answers the policy reads: like fetch, it only rejects once cancelled.
+          reads.push({ url, signal: init?.signal });
+          return untilCancelled(init);
+        },
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.requiredUnknownReason).toBeString();
+      // Every caller keeps the checks themselves; only settlement reads `required`.
+      expect(
+        response.result.value.units.map(unit => [unit.unit.kind, unit.unit.name, unit.state])
+      ).toEqual([
+        ['check', 'build', 'green'],
+        ['commit_status', 'Lint', 'green'],
+      ]);
+    } finally {
+      shortened.mockRestore();
+    }
+    expect(deadlines).toHaveLength(1);
+    expect(deadlines[0]).toBeLessThan(FORGE_PLUGIN_TIMEOUT_MS);
+    // Both policy reads ran under the one deadline, and it cancelled them.
+    expect(reads.map(read => read.url.includes('/rules/branches/')).sort()).toEqual([false, true]);
+    const [signal] = reads.map(read => read.signal);
+    expect(signal?.aborted).toBe(true);
+    expect(reads.every(read => read.signal === signal)).toBe(true);
+  });
+
+  test('a failing policy read aborts its sibling instead of waiting out the timeout', async () => {
     const signals: (AbortSignal | null | undefined)[] = [];
-    // A forge that never answers the policy reads, and ignores the abort.
-    const stalled = async (_input: string | URL | Request, init?: RequestInit) => {
+    // The rulesets read never answers; the classic protection read is refused at once.
+    const fetchImpl: Fetch = async (input, init) => {
       signals.push(init?.signal);
-      return new Promise<Response>(() => {});
+      return String(input).includes('/rules/branches/')
+        ? untilCancelled(init)
+        : json({ message: 'refused' }, 403);
     };
-    const contexts = await readRequiredContexts(
-      stalled,
+    const started = Date.now();
+    const read = await readRequiredContexts(
+      fetchImpl,
       'token',
       { host: 'github.com', path: 'archon/test' },
       'main',
-      10
+      30_000
     );
-    expect(contexts).toBeNull();
-    expect(signals.length).toBeGreaterThan(0);
+    expect(read.contexts).toBeNull();
+    expect(read.reason).toContain('HTTP 403');
+    expect(Date.now() - started).toBeLessThan(2_000);
     expect(signals.every(signal => signal?.aborted)).toBe(true);
   });
 });

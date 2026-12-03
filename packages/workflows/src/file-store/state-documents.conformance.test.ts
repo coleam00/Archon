@@ -6,6 +6,9 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { describeStateDocumentConformance } from '../state-document-conformance';
 import type { WorkflowRunStatus } from '../schemas/run-status';
 import { createFileWorkflowStore } from './store';
+import { skipFsyncInThisFile } from './test-utils';
+
+skipFsyncInThisFile();
 
 type FileStore = Awaited<ReturnType<typeof createFileWorkflowStore>>;
 function fileStoreLeaseRuns(store: FileStore) {

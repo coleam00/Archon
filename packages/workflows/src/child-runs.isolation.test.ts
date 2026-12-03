@@ -1007,7 +1007,7 @@ describe('an isolated sub-run whose pack names its repository by settings', () =
       'name: parent\ndescription: d\nnodes:\n  - id: sub\n    workflow: deliver\n    isolation: worktree\n'
     );
     process.env.ARCHON_HOME = join(cwd, 'home');
-    process.env.ARCHON_CLI_COMMAND = JSON.stringify(['archon']);
+    process.env.ARCHON_CLI_COMMAND = JSON.stringify(['/opt/archon/bin/archon']);
   });
 
   afterEach(async () => {

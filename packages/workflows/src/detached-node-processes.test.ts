@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-scheduled
 import { expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -66,8 +67,9 @@ posixOnly(
   async () => {
     const dir = fixtureDir();
     const ready = join(dir, 'ready');
-    const marker = join(dir, 'marker');
-    const grandchild = `require('fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'leaked'), 2200)`;
+    // The grandchild outlives the deadline unless the timeout ends it; the PID checks below
+    // prove that it did, so no wait for a leaked write is needed.
+    const grandchild = `require('fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setTimeout(() => {}, 30000)`;
     const child = `const c = Bun.spawn([process.execPath, '-e', ${JSON.stringify(grandchild)}], {stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(join(dir, 'child'))}, String(process.pid)); await c.exited;`;
     const wrapper = `const c = Bun.spawn([process.execPath, '-e', ${JSON.stringify(child)}], {stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(join(dir, 'root'))}, String(process.pid)); await c.exited;`;
     const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
@@ -78,8 +80,6 @@ posixOnly(
       expect(existsSync(ready)).toBe(true);
       for (const file of ['root', 'child', 'ready'])
         expect(alive(Number(readFileSync(join(dir, file), 'utf8')))).toBe(false);
-      await Bun.sleep(2300);
-      expect(existsSync(marker)).toBe(false);
     } finally {
       trees.release();
       for (const file of ['root', 'child', 'ready']) {
@@ -274,6 +274,50 @@ posixOnly.each(['end', 'timeout', 'abort'] as const)(
   10000
 );
 
+posixOnly(
+  'an escaped holder of a reaped root is reported and neither group is signalled',
+  async () => {
+    const dir = fixtureDir();
+    const ready = join(dir, 'pids');
+    // The root starts a holder in its own process group that keeps the node's output open,
+    // then exits: the root's group is reaped and the holder is outside it.
+    const wrapper = `const c = Bun.spawn(['/bin/sleep', '30'], {detached: true, stdio: ['ignore', 'inherit', 'inherit']}); require('fs').writeFileSync(${JSON.stringify(ready)}, process.pid + ' ' + c.pid); process.exit(0);`;
+    const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
+    const node = body(process.execPath, ['-e', wrapper]).catch(
+      (error: RawSubprocessRejection) => error
+    );
+    let holder: number | undefined;
+    try {
+      await waitUntil(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
+      const [root, escaped] = readFileSync(ready, 'utf8').trim().split(' ').map(Number);
+      holder = escaped;
+      await waitUntil(() => !alive(root));
+      const signals = spyOn(process, 'kill');
+      try {
+        const prepared = trees.prepareTermination();
+        expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: true }]);
+        expect(await prepared.ready).toEqual([
+          expect.stringContaining("outside the run's process group still holds the node's output"),
+          expect.stringContaining('may have left untracked background work'),
+        ]);
+        expect(
+          signals.mock.calls.filter(([pid]) => pid === -root || Math.abs(pid) === escaped)
+        ).toEqual([]);
+        expect(alive(escaped)).toBe(true);
+        prepared.release();
+      } finally {
+        signals.mockRestore();
+      }
+    } finally {
+      trees.prepareTermination().release();
+      trees.release();
+      if (holder !== undefined) killFixture(holder);
+      await node;
+    }
+  },
+  10000
+);
+
 posixOnly('failed inspection makes a detached timeout an ordinary cleanup failure', async () => {
   const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
   const inspection = spyOn(processTools, 'inspectProcessGroups').mockRejectedValue(
@@ -408,6 +452,8 @@ posixOnly.each(['timeout', 'abort', 'maxBuffer'] as const)(
         endTreeOnTimeout: true,
         timeout: mode === 'timeout' ? 200 : undefined,
         abortSignal: controller.signal,
+        // A small limit, so the maxBuffer mode does not take a 64 MiB write.
+        outputLimitBytes: 64 * 1024,
         retention: { standalone: true },
       })
     );

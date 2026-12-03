@@ -84,7 +84,7 @@ Compiled-binary builds of Archon no longer embed Claude Code / Codex — you ins
 - Install: `curl -fsSL https://claude.ai/install.sh | bash` (or `npm install -g @anthropic-ai/claude-code`)
 - Set `CLAUDE_BIN_PATH=/path/to/claude` in `~/.archon/.env`, OR
 - Set `assistants.claude.claudeBinaryPath: /absolute/path` in `.archon/config.yaml`
-- Autodetect covers `$HOME/.local/bin/claude` (native installer) — no config needed if you used that path
+- Autodetect covers `$HOME/.local/bin/claude` (native installer), then `claude` on PATH (Homebrew, npm global) — no config needed for either
 
 **Fix (Codex):**
 - Install: `npm install -g @openai/codex` (or platform-specific instructions)

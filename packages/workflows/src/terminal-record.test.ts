@@ -43,6 +43,7 @@ const run = {
   completed_outcome: null,
   output_root: null,
   checkout_baseline: null,
+  files_retired_at: null,
   metadata: {
     [RUN_GRAPH_METADATA_KEY]: {
       node_ids: ['discover', 'build', 'report', 'untouched'],

@@ -455,6 +455,9 @@ export const attachmentContentTypeSchema = z.enum([
   'image/gif',
   'image/webp',
 ]);
+// A pattern rather than `z.base64()`: its JSON Schema `contentEncoding` keyword is
+// one the script API type generator cannot state.
+export const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /** The most decoded bytes one `attachment.put` stores. */
 export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
 /**
@@ -468,14 +471,9 @@ export const attachmentPutRequestSchema = requestBase.extend({
   op: z.literal('attachment.put'),
   repo: repoRefSchema,
   contentType: attachmentContentTypeSchema,
-  // A pattern rather than `z.base64()`: its JSON Schema `contentEncoding` keyword is
-  // one the script API type generator cannot state.
   content: z
     .string()
-    .regex(
-      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/,
-      'content must be base64'
-    )
+    .regex(BASE64_PATTERN, 'content must be base64')
     .refine(
       value => {
         const bytes = Buffer.byteLength(value, 'base64');
@@ -579,9 +577,21 @@ export const prViewSchema = z.object({
   author: authorSchema,
   // Absent means the plugin does not report timestamps, as an older protocol-1 plugin does not.
   timestamps: prTimestampsSchema.optional(),
+  /**
+   * The commit a merged pull request landed as, read from the pull request's own record,
+   * so it stays readable after its base branch is gone; null until it is merged. Absent
+   * means the plugin does not report it, as one released before the field does not.
+   */
+  merge_commit: gitObjectIdSchema.nullable().optional(),
 });
-/** Timestamps that contradict the pull request's state are a malformed answer, not a fact. */
-const prViewResultSchema = prViewSchema.superRefine(({ pr, timestamps }, ctx) => {
+/** Timestamps or a merge commit that contradict the pull request's state are a malformed answer, not a fact. */
+const prViewResultSchema = prViewSchema.superRefine(({ pr, timestamps, merge_commit }, ctx) => {
+  if (merge_commit && pr.state !== 'merged')
+    ctx.addIssue({
+      code: 'custom',
+      message: `A ${pr.state} pull request has no merge commit`,
+      path: ['merge_commit'],
+    });
   if (!timestamps) return;
   const consistent =
     pr.state === 'open'

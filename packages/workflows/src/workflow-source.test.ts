@@ -31,7 +31,6 @@ import {
   capturedSourceRoots,
   assertWorkflowSourceIntegrity,
   loadWorkflowSource,
-  recordSelectedWorkflow,
   resolveChildDiscoveryRoot,
   resolveRunSourceCapture,
   WorkflowSourceIntegrityError,
@@ -883,22 +882,6 @@ describe('the capture is authoritative, not advisory', () => {
     const roots = capturedSourceRoots(capture.anchor);
     expect(roots.globalWorkflows.startsWith(capture.anchor.root)).toBe(true);
     expect(roots.globalCommands.startsWith(capture.anchor.root)).toBe(true);
-  });
-
-  test('records the selected workflow without disturbing what was frozen', async () => {
-    const { source, runArtifacts } = await createSandbox();
-    await writeFile(join(source, '.archon', 'commands', 'review.md'), 'x');
-    const capture = await captureWorkflowSource({
-      sourceRoot: source,
-      captureRoot: captureRootIn(runArtifacts),
-    });
-
-    await recordSelectedWorkflow(capture.anchor.root, 'chosen-flow');
-
-    // The manifest is outside the digest, so naming the selection cannot invalidate it.
-    const reloaded = await loadWorkflowSource(capture.anchor.root);
-    expect(reloaded.manifest.workflow_name).toBe('chosen-flow');
-    expect(reloaded.manifest.digest).toBe(capture.manifest.digest);
   });
 });
 

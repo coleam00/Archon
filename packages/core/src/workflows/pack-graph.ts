@@ -201,7 +201,11 @@ async function packSettings(
       default: spec.default ?? null,
       value: values[name] ?? null,
     })),
-    settingsFile: { path: relative(cwd, projectPackSettingsPath(cwd, packKey)), problems },
+    settingsFile: {
+      // With no workflow of the pack loaded, its published identity is unknown: name the key.
+      path: relative(cwd, projectPackSettingsPath(cwd, pack ?? { key: packKey })),
+      problems,
+    },
   };
 }
 
