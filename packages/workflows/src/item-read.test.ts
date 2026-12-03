@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readItem, readItemOfRun, type ItemReadSource } from './item-read';
+import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
 import type { ResourceStartRequestInspection } from './resource-start-store';
 import type { ItemMerge } from './schemas/item-merge';
@@ -818,6 +819,62 @@ describe('reading an item', () => {
     expect((await readItemOfRun(deeper, 'grandchild'))?.item).toEqual(item);
     expect(await readItemOfRun(source, 'unrelated')).toBeNull();
     expect(await readItemOfRun(source, 'missing')).toBeNull();
+    expect(
+      await readItemOfRun(
+        { ...source, store: { ...source.store, getItem: async () => null } },
+        'child'
+      )
+    ).toBeNull();
+    expect(
+      await readItemOfRun(
+        {
+          ...source,
+          store: {
+            ...source.store,
+            getWorkflowRun: async id => (id === 'child' ? child : null),
+          },
+        },
+        'child'
+      )
+    ).toBeNull();
+  });
+
+  test("a run reads its root's item, not the item a descendant recorded", async () => {
+    const rootWithItem = run('root-with-item', { item_id: 'root-item' });
+    const parentWithItem = run('parent-with-item', {
+      parent_run_id: rootWithItem.id,
+      item_id: 'parent-item',
+    });
+    const childWithItem = run('child-with-item', {
+      parent_run_id: parentWithItem.id,
+      item_id: 'own-item',
+    });
+    const itemless = run('itemless', { parent_run_id: parentWithItem.id, item_id: null });
+    const ancestry = new Map(
+      [rootWithItem, parentWithItem, childWithItem, itemless].map(row => [row.id, row])
+    );
+    const store = { getWorkflowRun: async (id: string) => ancestry.get(id) ?? null };
+    expect(await readRunItemId(store, childWithItem)).toBe('root-item');
+    expect(await readRunItemId(store, itemless)).toBe('root-item');
+  });
+
+  test('an explicit item read rejects an unreadable ancestor', async () => {
+    const unreadable = new Error('Unreadable ancestor');
+    await expect(
+      readItemOfRun(
+        {
+          ...source,
+          store: {
+            ...source.store,
+            getWorkflowRun: async id => {
+              if (id === 'child') return child;
+              throw unreadable;
+            },
+          },
+        },
+        'child'
+      )
+    ).rejects.toBe(unreadable);
   });
 
   test('a run the store could not read is reported, and the rest of the item still reads', async () => {
