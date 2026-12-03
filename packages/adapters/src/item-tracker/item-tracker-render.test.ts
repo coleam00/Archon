@@ -6,6 +6,7 @@ import {
   renderAsk,
   renderItemStatus,
   renderQuestion,
+  renderResult,
   renderRuling,
   type StatusRun,
 } from './item-tracker-render';
@@ -86,6 +87,7 @@ test('the rendered free text reads as written after removing the separator', () 
   const askBody = withoutSeparators(renderAsk(ask).body);
   expect(askBody).toContain('Ping @reviewer about this?');
   expect(askBody).toContain('The owner is @types/node in dev@example.com.');
+  expect(askBody).toContain('- `keep`: Ask @reviewer. Cost: Pings @maintainer.');
   expect(askBody).toContain('Recommended: `keep`. @reviewer knows the history.');
   expect(withoutSeparators(renderRuling(ruling).body)).toContain('Ship it; ask @reviewer first.');
   expect(withoutSeparators(renderItemStatus([statusRun], 0, undefined, false))).toContain(
@@ -120,6 +122,96 @@ test('a code span that crosses a paragraph break does not exempt a mention', () 
     ask: { ...ask.ask, context: '`start\n\n@paragraph-mention end`' },
   };
   expect(renderAsk(acrossParagraphs).body).toContain('> @\u200bparagraph-mention end');
+});
+
+test('a code span does not cross a CRLF paragraph break', () => {
+  const acrossCrlf: StoredItemAsk = {
+    ...ask,
+    ask: { ...ask.ask, context: '`start\r\n\r\n@crlf-mention end`' },
+  };
+  expect(renderAsk(acrossCrlf).body).toContain('@\u200bcrlf-mention');
+});
+
+test.each(['# Heading', '> ## Heading', '***', '- item'])(
+  'a block line ends a code span, so a later mention is separated: %s',
+  block => {
+    const acrossBlock: StoredItemAsk = {
+      ...ask,
+      ask: { ...ask.ask, context: `\`start\n${block}\n@block-mention end\`` },
+    };
+    expect(renderAsk(acrossBlock).body).toContain('@\u200bblock-mention');
+  }
+);
+
+test('a fenced code block keeps its bytes so a command stays runnable', () => {
+  const fenced: StoredItemAsk = {
+    ...ask,
+    ask: {
+      ...ask.ask,
+      context: 'Run:\n\n~~~\nnpm install @scope/pkg\n~~~\n\nThen ask @reviewer.',
+    },
+  };
+  const body = renderAsk(fenced).body;
+  expect(body).toContain('> npm install @scope/pkg');
+  expect(body).toContain('@\u200breviewer');
+});
+
+test('a link destination keeps its bytes while its text cannot mention', () => {
+  const link: StoredItemAsk = {
+    ...ask,
+    ask: {
+      ...ask.ask,
+      context: 'See [@scope/pkg](https://www.npmjs.com/package/@scope/pkg).',
+    },
+  };
+  const body = renderAsk(link).body;
+  expect(body).toContain('(https://www.npmjs.com/package/@scope/pkg)');
+  expect(body).toContain('[@\u200bscope/pkg]');
+});
+
+test('a bare autolink keeps its bytes, so it still resolves', () => {
+  const url: StoredItemAsk = {
+    ...ask,
+    ask: {
+      ...ask.ask,
+      context: 'See https://www.npmjs.com/package/@scope/pkg for details.',
+    },
+  };
+  expect(renderAsk(url).body).toContain('https://www.npmjs.com/package/@scope/pkg for details.');
+});
+
+test('an outcome that names an account is separated in both outputs', () => {
+  const outcomeRun: StatusRun = {
+    ...statusRun,
+    workflow_name: 'plan',
+    outcome: null,
+    completed_outcome: '@reviewer',
+  };
+  expect(renderItemStatus([outcomeRun], 0, undefined, false)).toContain('@\u200breviewer');
+  expect(renderResult({ ...outcomeRun, id: 'run-1' }, undefined, false).body).toContain(
+    '`@\u200breviewer`'
+  );
+});
+
+test('a structured workflow name keeps its bytes in question and result headings', () => {
+  const named = '@scope/build';
+  expect(renderQuestion({ id: 'run-1', workflow_name: named, metadata: {} }, wait).body).toContain(
+    `\`${named}\``
+  );
+  expect(
+    renderResult(
+      {
+        id: 'run-1',
+        workflow_name: named,
+        status: 'failed',
+        outcome: null,
+        completed_outcome: null,
+        metadata: {},
+      },
+      undefined,
+      false
+    ).body
+  ).toContain(`\`${named}\``);
 });
 
 test('an escaped backtick does not open a code span', () => {

@@ -246,12 +246,8 @@ export function renderResult(
 
 /** Free text as a Markdown quote, so its own lines cannot become structure. */
 function quote(text: string): string {
-  // A code span cannot cross a blank line, so paragraphs are escaped apart.
-  return text
-    .split(/(\n[ \t]*\n)/)
-    .map((part, index) => (index % 2 === 1 ? part : withoutMentions(part)))
-    .join('')
-    .split(/\r?\n/)
+  return escapeBlocks(text)
+    .split('\n')
     .map(textLine => `> ${textLine}`)
     .join('\n');
 }
@@ -260,10 +256,93 @@ function line(text: string): string {
   return withoutMentions(text.replace(/\s+/g, ' ').trim());
 }
 
+interface CodeFence {
+  /** A fence closes only with its own marker character. */
+  marker: '`' | '~';
+  length: number;
+}
+
 /**
- * A forge-neutral separator after every `@` outside a code span, so free text that names an
- * account or a package reads as written without becoming a notification. A code span is left
- * alone: a forge does not resolve mentions there, and a copied command must stay runnable.
+ * Separate mentions block by block, the way the forge parses the posted comment: a code
+ * span cannot cross a paragraph, heading, list or fence boundary, and a fenced code block
+ * is copied byte for byte so a command stays runnable.
+ */
+function escapeBlocks(text: string): string {
+  const out: string[] = [];
+  let paragraph: string[] = [];
+  let fence: CodeFence | null = null;
+  const flush = (): void => {
+    if (paragraph.length === 0) return;
+    out.push(...withoutMentions(paragraph.join('\n')).split('\n'));
+    paragraph = [];
+  };
+  // Split lines rather than paragraphs: `\r?\n` makes a CRLF blank line a boundary too.
+  for (const textLine of text.split(/\r?\n/)) {
+    if (fence !== null) {
+      out.push(textLine);
+      if (closesFence(textLine, fence)) fence = null;
+      continue;
+    }
+    const opened = openingFence(textLine);
+    if (opened !== null) {
+      flush();
+      out.push(textLine);
+      fence = opened;
+      continue;
+    }
+    if (textLine.trim() === '') {
+      flush();
+      out.push(textLine);
+      continue;
+    }
+    if (startsBlock(textLine)) {
+      flush();
+      out.push(withoutMentions(textLine));
+      continue;
+    }
+    paragraph.push(textLine);
+  }
+  flush();
+  return out.join('\n');
+}
+
+/** The fence a line opens, or null. A backtick fence's info string can hold no backtick. */
+function openingFence(textLine: string): CodeFence | null {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(textLine);
+  if (match === null) return null;
+  const run = match[1] ?? '';
+  if (run.startsWith('`') && (match[2] ?? '').includes('`')) return null;
+  return { marker: run.startsWith('`') ? '`' : '~', length: run.length };
+}
+
+/** Whether `textLine` closes `fence`: the same marker, at least as long, and nothing after. */
+function closesFence(textLine: string, fence: CodeFence): boolean {
+  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(textLine);
+  const run = match?.[1];
+  return run !== undefined && run[0] === fence.marker && run.length >= fence.length;
+}
+
+/**
+ * A line whose block ends any paragraph above it, so a code span cannot cross it: an ATX
+ * heading, a setext underline, a thematic break, or a list item, which may interrupt a
+ * paragraph. Block-quote markers still leave the line a heading or rule inside the quote.
+ */
+function startsBlock(textLine: string): boolean {
+  const text = textLine.replace(/^(?: {0,3}> ?)+/, '');
+  return (
+    /^ {0,3}#{1,6}(?:[ \t]|$)/.test(text) ||
+    /^ {0,3}(?:=+|-+)[ \t]*$/.test(text) ||
+    /^ {0,3}(?:\*[ \t]*){3,}$/.test(text) ||
+    /^ {0,3}(?:_[ \t]*){3,}$/.test(text) ||
+    /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(text)
+  );
+}
+
+/**
+ * A forge-neutral separator after every `@` in prose, so free text that names an account or
+ * a package reads as written without becoming a notification. A context where a forge does
+ * not resolve mentions keeps its bytes: a code span, a fenced code block, a link destination
+ * or an autolink, so a copied command or a followed link stays exactly as written.
  */
 function withoutMentions(text: string): string {
   const escaped = (span: string): string => span.replaceAll('@', '@\u200b');
@@ -271,6 +350,16 @@ function withoutMentions(text: string): string {
   let index = 0;
   while (index < text.length) {
     const character = text[index];
+    // A link destination is an address, not prose: it keeps its bytes so the link still
+    // points where it was written.
+    if (character === ']' && text[index + 1] === '(' && !isEscaped(text, index)) {
+      const end = linkDestinationEnd(text, index + 1);
+      if (end !== -1) {
+        out += text.slice(index, end + 1);
+        index = end + 1;
+        continue;
+      }
+    }
     // An autolink or HTML tag is not prose: a backtick inside it opens no code span.
     if (character === '<' && !isEscaped(text, index)) {
       const end = text.indexOf('>', index + 1);
@@ -279,6 +368,13 @@ function withoutMentions(text: string): string {
         index = end + 1;
         continue;
       }
+    }
+    // A bare URL is a link too: its address keeps its bytes and notifies no one.
+    const bareUrlEnd = autolinkEnd(text, index);
+    if (bareUrlEnd !== -1) {
+      out += text.slice(index, bareUrlEnd);
+      index = bareUrlEnd;
+      continue;
     }
     if (character !== '`') {
       out += escaped(character ?? '');
@@ -301,6 +397,46 @@ function withoutMentions(text: string): string {
     index = close + length;
   }
   return out;
+}
+
+/**
+ * The `)` closing the link destination opened at `open`, or -1. Parentheses nest, angle
+ * brackets hold a destination verbatim, and a backslash keeps the next character literal.
+ */
+function linkDestinationEnd(text: string, open: number): number {
+  let depth = 0;
+  for (let index = open; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '\\') {
+      index += 1;
+      continue;
+    }
+    if (character === '\n') return -1;
+    if (character === '<') {
+      const close = text.indexOf('>', index + 1);
+      if (close === -1) return -1;
+      index = close;
+      continue;
+    }
+    if (character === '(') depth += 1;
+    if (character === ')') {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The end of the GitHub autolink starting at `index`, or -1. An autolink begins at a word
+ * boundary with `http://`, `https://` or `www.` and runs to the next whitespace or `<`.
+ */
+function autolinkEnd(text: string, index: number): number {
+  if (index > 0 && !/[\s([<]/.test(text[index - 1] ?? '')) return -1;
+  if (!/^(?:https?:\/\/|www\.)/i.test(text.slice(index, index + 8))) return -1;
+  let end = index;
+  while (end < text.length && !/[\s<]/.test(text[end] ?? '')) end += 1;
+  return end;
 }
 
 /** The length of the run of backticks starting at `index`. */
