@@ -86,12 +86,13 @@ describe('findUnsafeContent', () => {
   });
 
   test(
-    "scans clean index output larger than execFile's 1 MiB cap",
+    'scans index and tracked-deletion listings larger than the old 1 MiB cap',
     async () => {
       const root = await repository();
-      // ~1.16 MB of ls-files output: over the 1 MiB cap execFile used to apply.
+      // ~1.2 MB of `ls-files` output, then ~1.2 MB of ` D` status records: both were past
+      // the 1 MiB cap execFile used to apply.
       const names = Array.from(
-        { length: 9000 },
+        { length: 16000 },
         (_, index) => `${String(index).padStart(5, '0')}-${'x'.repeat(70)}`
       );
       for (let index = 0; index < names.length; index += 500) {
@@ -109,29 +110,10 @@ describe('findUnsafeContent', () => {
       );
       expect(Buffer.byteLength(listing)).toBeGreaterThan(1024 * 1024);
       expect(await findUnsafeContent(root)).toBeNull();
-    },
-    testTimeout(60_000)
-  );
 
-  test(
-    'scans tracked-deletion status output larger than the old 1 MiB cap',
-    async () => {
-      const root = await repository();
-      const names = Array.from(
-        { length: 16000 },
-        (_, index) => `${String(index).padStart(5, '0')}-${'x'.repeat(70)}`
-      );
-      for (let index = 0; index < names.length; index += 500) {
-        await Promise.all(
-          names.slice(index, index + 500).map(name => writeFile(join(root, name), ''))
-        );
-      }
-      await git(root, 'add', '-A');
-      await git(root, 'commit', '-qm', 'bulk');
       for (let index = 0; index < names.length; index += 500) {
         await Promise.all(names.slice(index, index + 500).map(name => rm(join(root, name))));
       }
-
       const { stdout: status } = await execFileAsync(
         'git',
         ['-C', root, 'status', '--porcelain', '-z', '--untracked-files=all', '--ignored'],
@@ -140,6 +122,6 @@ describe('findUnsafeContent', () => {
       expect(Buffer.byteLength(status)).toBeGreaterThan(1024 * 1024);
       expect(await findUnsafeContent(root)).toBeNull();
     },
-    testTimeout(60_000)
+    testTimeout(120_000)
   );
 });
