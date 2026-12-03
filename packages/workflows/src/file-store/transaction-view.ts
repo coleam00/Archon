@@ -99,6 +99,8 @@ export type TransactionView = Omit<
   | 'recordItemMerge'
   | 'getItemLanding'
   | 'recordItemLanding'
+  | 'getItemChange'
+  | 'recordItemChange'
   | 'recordItemTitle'
   | 'getItemPriority'
   | 'setItemPriority'
@@ -113,6 +115,8 @@ export type TransactionView = Omit<
   | 'withdrawItemAsk'
   | 'listOpenItemWaits'
   | 'withdrawItemWaits'
+  | 'countRunEventsPastRetention'
+  | 'deleteRunEventsPastRetention'
 > & {
   /**
    * The run `resumeWorkflowRun(id, cursor)` would continue; throws what it would throw
