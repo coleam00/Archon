@@ -9,7 +9,6 @@ import {
   assertAdoptionWorktreePolicy,
   judgeAdoptionLaneWorkflow,
 } from '@archon/core/operations/adoption-lane-workflow';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import {
   isTierName,
@@ -137,6 +136,7 @@ async function judgeAdoptedWorkflow(
     return;
   }
   await judgeAdoptionLaneWorkflow(adoption, codebase.default_cwd, workflow, async cwd => {
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     const { workflows } = await discoverWorkflowsWithConfig(
       cwd,
       host.deps.loadConfig,

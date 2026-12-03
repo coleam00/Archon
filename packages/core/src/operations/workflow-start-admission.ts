@@ -1,6 +1,5 @@
 import { providerRegistry } from '@archon/providers';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { loadConfig } from '../config/config-loader';
 import * as codebaseDb from '../db/codebases';
 import * as sqlIsolation from '../db/isolation-environments';
@@ -31,6 +30,8 @@ type Codebase = Awaited<ReturnType<typeof codebaseDb.getCodebase>>;
 
 /** The workflows defined at `cwd`, read live as the dispatch's capture of it would read them. */
 async function discoverAt(cwd: string): Promise<readonly ResolvedWorkflow[]> {
+  // Definition-free workflow commands must not load discovery into their CLI graph.
+  const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
   const { workflows } = await discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
   return workflows.map(entry => entry.workflow);
 }
