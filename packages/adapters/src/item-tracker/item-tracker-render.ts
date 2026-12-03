@@ -345,58 +345,49 @@ function startsBlock(textLine: string): boolean {
  * or an autolink, so a copied command or a followed link stays exactly as written.
  */
 function withoutMentions(text: string): string {
-  const escaped = (span: string): string => span.replaceAll('@', '@\u200b');
   let out = '';
   let index = 0;
   while (index < text.length) {
-    const character = text[index];
-    // A link destination is an address, not prose: it keeps its bytes so the link still
-    // points where it was written.
-    if (character === ']' && text[index + 1] === '(' && !isEscaped(text, index)) {
-      const end = linkDestinationEnd(text, index + 1);
-      if (end !== -1) {
-        out += text.slice(index, end + 1);
-        index = end + 1;
-        continue;
-      }
-    }
-    // An autolink or HTML tag is not prose: a backtick inside it opens no code span.
-    if (character === '<' && !isEscaped(text, index)) {
-      const end = text.indexOf('>', index + 1);
-      if (end !== -1 && isAutolinkOrTag(text.slice(index + 1, end))) {
-        out += text.slice(index, end + 1);
-        index = end + 1;
-        continue;
-      }
-    }
-    // A bare URL is a link too: its address keeps its bytes and notifies no one.
-    const bareUrlEnd = autolinkEnd(text, index);
-    if (bareUrlEnd !== -1) {
-      out += text.slice(index, bareUrlEnd);
-      index = bareUrlEnd;
-      continue;
-    }
-    if (character !== '`') {
-      out += escaped(character ?? '');
+    const opaque = opaqueEnd(text, index);
+    const end = opaque === -1 ? codeSpanEnd(text, index) : opaque;
+    if (end === -1) {
+      out += (text[index] ?? '').replaceAll('@', '@\u200b');
       index += 1;
       continue;
     }
-    const length = backtickRun(text, index);
-    if (isEscaped(text, index)) {
-      out += text.slice(index, index + length);
-      index += length;
-      continue;
-    }
-    const close = closingRun(text, index + length, length);
-    if (close === -1) {
-      out += text.slice(index, index + length);
-      index += length;
-      continue;
-    }
-    out += text.slice(index, close + length);
-    index = close + length;
+    out += text.slice(index, end);
+    index = end;
   }
   return out;
+}
+
+/**
+ * The exclusive end of the non-prose text starting at `index` that keeps its bytes, or -1:
+ * a link destination, an autolink or HTML tag, or a bare URL. None of these notifies anyone.
+ */
+function opaqueEnd(text: string, index: number): number {
+  const character = text[index];
+  const escaped = isEscaped(text, index);
+  if (character === ']' && text[index + 1] === '(' && !escaped) {
+    const close = linkDestinationEnd(text, index + 1);
+    if (close !== -1) return close + 1;
+  }
+  // A backtick inside an autolink or tag opens no code span.
+  if (character === '<' && !escaped) {
+    const close = text.indexOf('>', index + 1);
+    if (close !== -1 && isAutolinkOrTag(text.slice(index + 1, close))) return close + 1;
+  }
+  return autolinkEnd(text, index);
+}
+
+/** The exclusive end of the code span starting at `index`, or -1 when no run closes it. */
+function codeSpanEnd(text: string, index: number): number {
+  if (text[index] !== '`') return -1;
+  const length = backtickRun(text, index);
+  const openEnd = index + length;
+  if (isEscaped(text, index)) return openEnd;
+  const close = closingRun(text, openEnd, length);
+  return close === -1 ? openEnd : close + length;
 }
 
 /**
@@ -406,23 +397,16 @@ function withoutMentions(text: string): string {
 function linkDestinationEnd(text: string, open: number): number {
   let depth = 0;
   for (let index = open; index < text.length; index += 1) {
-    const character = text[index];
-    if (character === '\\') {
+    if (text[index] === '\\') {
       index += 1;
-      continue;
-    }
-    if (character === '\n') return -1;
-    if (character === '<') {
+    } else if (text[index] === '\n') {
+      return -1;
+    } else if (text[index] === '<') {
       const close = text.indexOf('>', index + 1);
-      if (close === -1) return -1;
+      if (close === -1 || text.slice(index, close).includes('\n')) return -1;
       index = close;
-      continue;
-    }
-    if (character === '(') depth += 1;
-    if (character === ')') {
-      depth -= 1;
-      if (depth === 0) return index;
-    }
+    } else if (text[index] === '(') depth += 1;
+    else if (text[index] === ')' && --depth === 0) return index;
   }
   return -1;
 }
