@@ -75,9 +75,13 @@ export async function cancelRun(id: string): Promise<void> {
 }
 
 /** Records a request to end stalled tool turns; resolves to the server's account of it. */
-export async function endTurnRequest(id: string): Promise<string> {
+export async function endTurnRequest(
+  id: string,
+  stalls: { streamId: string; toolCallId: string; raisedAt: string }[]
+): Promise<string> {
   const res = await requestJson('/api/workflows/runs/{runId}/end-turn', 'post', {
     params: { runId: id },
+    body: { stalls },
   });
   return res.message;
 }

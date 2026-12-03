@@ -3095,7 +3095,18 @@ export interface paths {
         };
         cookie?: never;
       };
-      requestBody?: never;
+      requestBody: {
+        content: {
+          'application/json': {
+            stalls: {
+              streamId: string;
+              toolCallId: string;
+              /** Format: date-time */
+              raisedAt: string;
+            }[];
+          };
+        };
+      };
       responses: {
         /** @description End-turn request recorded */
         200: {

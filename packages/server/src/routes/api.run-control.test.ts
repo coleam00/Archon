@@ -53,6 +53,7 @@ describe('POST /api/workflows/runs/:runId/end-turn', () => {
     mockGetWorkflowRun.mockReset();
     mockUpdateWorkflowRunMetadataIfRunning.mockReset();
     mockUpdateWorkflowRunMetadataIfRunning.mockResolvedValue(true);
+    mockCancelWorkflowRun.mockReset();
   });
 
   test('records a request without cancelling the run', async () => {
@@ -63,6 +64,8 @@ describe('POST /api/workflows/runs/:runId/end-turn', () => {
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
@@ -71,6 +74,7 @@ describe('POST /api/workflows/runs/:runId/end-turn', () => {
         'Recorded an end-turn request for review. A live owner ends the observed stall if it is still active.',
     });
     expect(mockUpdateWorkflowRunMetadataIfRunning).toHaveBeenCalledTimes(1);
+    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
   test('returns 400 when nothing is stalled', async () => {
@@ -78,8 +82,26 @@ describe('POST /api/workflows/runs/:runId/end-turn', () => {
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
     });
     expect(response.status).toBe(400);
+    expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
+  });
+
+  test('returns 409 when the stalled tools changed after the operator looked', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_RUNNING_RUN,
+      metadata: { tool_call_attention: [STALLED_CALL, { ...STALLED_CALL, toolCallId: 'tool-2' }] },
+    });
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.text()).toContain('changed since this request was prepared');
     expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
   });
 
@@ -92,6 +114,8 @@ describe('POST /api/workflows/runs/:runId/end-turn', () => {
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
     });
     expect(response.status).toBe(409);
   });
@@ -101,8 +125,31 @@ describe('POST /api/workflows/runs/:runId/end-turn', () => {
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/unknown/end-turn', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stalls: [STALLED_CALL] }),
     });
     expect(response.status).toBe(404);
+  });
+
+  test('returns 403 for a member who did not start the run', async () => {
+    setSessionUserId('member-b');
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_RUNNING_RUN,
+      user_id: 'starter-a',
+      metadata: { tool_call_attention: [STALLED_CALL] },
+    });
+    try {
+      const { app } = makeApp();
+      const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stalls: [STALLED_CALL] }),
+      });
+      expect(response.status).toBe(403);
+      expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
+    } finally {
+      setSessionUserId(undefined);
+    }
   });
 });
 
@@ -1185,7 +1232,8 @@ describe('starter or admin authorization on every HTTP run action', () => {
     }
   });
   // `pause` has no HTTP route; its authorization is tested at the operation.
-  const httpRunActions = RUN_ACTIONS.filter(action => action !== 'pause');
+  // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
+  const httpRunActions = [...RUN_ACTIONS.filter(action => action !== 'pause'), 'end-turn'];
   for (const identity of ['another member', 'failed proxy identity'] as const) {
     for (const action of httpRunActions) {
       test(`${action} returns 403 and performs no mutation for ${identity}`, async () => {
@@ -1210,7 +1258,9 @@ describe('starter or admin authorization on every HTTP run action', () => {
               }
             : action === 'respond'
               ? { decision: 'custom', text: 'contents' }
-              : {};
+              : action === 'end-turn'
+                ? { stalls: [STALLED_CALL] }
+                : {};
         const response = await app.request(
           `/api/workflows/runs/${run.id}${action === 'delete' ? '' : `/${action}`}`,
           {

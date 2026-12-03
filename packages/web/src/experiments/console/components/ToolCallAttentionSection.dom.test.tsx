@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { act } from 'react';
+import { act, useState, type ReactElement } from 'react';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { toRun } from '../primitives/run';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
@@ -50,7 +50,8 @@ test('recent run activity downgrades the notice without calling the run hung', a
   try {
     expect(mounted.container.textContent).toContain('recorded activity more recently');
     expect(mounted.container.textContent).toContain('not in Needs you');
-    expect(mounted.container.textContent).toContain('run last active');
+    expect(mounted.container.textContent).toContain('Run last active');
+    expect(mounted.container.firstElementChild?.className).toContain('text-text-secondary');
     expect(mounted.container.textContent).not.toContain('hung');
     expect(button(mounted.container, 'End stalled turn…').disabled).toBe(false);
   } finally {
@@ -58,14 +59,28 @@ test('recent run activity downgrades the notice without calling the run hung', a
   }
 });
 
+test('a silent stall stays a warning, and the run activity is stated once', async () => {
+  const mounted = await mount(
+    <ToolCallAttentionSection run={stalledRun(null)} allowEndTurn={false} />
+  );
+  try {
+    expect(mounted.container.firstElementChild?.className).toContain('text-warning');
+    const text = mounted.container.textContent ?? '';
+    expect(text).toContain('No run activity recorded.');
+    expect(text.match(/Run last active|No run activity recorded/g)).toHaveLength(1);
+  } finally {
+    await mounted.unmount();
+  }
+});
+
 test('keep waiting records nothing, and the confirmed action sends one request', async () => {
-  const requests: { path: string; method: string | undefined }[] = [];
+  const requests: { path: string; method: string | undefined; body: unknown }[] = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const path =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      requests.push({ path, method: init?.method });
+      requests.push({ path, method: init?.method, body: init?.body });
       return Response.json({
         success: true,
         message: 'Recorded an end-turn request for implement.',
@@ -85,7 +100,52 @@ test('keep waiting records nothing, and the confirmed action sends one request',
     await act(async () => button(mounted.container, 'End stalled turn…').click());
     await act(async () => button(mounted.container, 'Record end-turn request').click());
     await settle();
-    expect(requests).toEqual([{ path: '/api/workflows/runs/run-1/end-turn', method: 'POST' }]);
+    expect(requests).toEqual([
+      {
+        path: '/api/workflows/runs/run-1/end-turn',
+        method: 'POST',
+        body: JSON.stringify({
+          stalls: [{ streamId: 'stream', toolCallId: 'tool', raisedAt: stalledCall.raisedAt }],
+        }),
+      },
+    ]);
+    expect(mounted.container.textContent).toContain('Recorded an end-turn request for implement.');
+  } finally {
+    globalThis.fetch = originalFetch;
+    await mounted.unmount();
+  }
+});
+
+test('the recorded notice survives the refetch that clears the stall list', async () => {
+  let showEmpty: () => void = () => {};
+  function Harness(): ReactElement {
+    const [run, setRun] = useState(stalledRun(now.toISOString()));
+    showEmpty = () =>
+      setRun(
+        toRun({
+          id: 'run-1',
+          workflow_name: 'build',
+          codebase_id: null,
+          status: 'running',
+          started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
+          last_activity_at: null,
+          metadata: { tool_call_attention: [] },
+        })
+      );
+    return <ToolCallAttentionSection run={run} allowEndTurn />;
+  }
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async () =>
+      Response.json({ success: true, message: 'Recorded an end-turn request for implement.' }),
+    { preconnect: originalFetch.preconnect }
+  );
+  const mounted = await mount(<Harness />);
+  try {
+    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    await act(async () => button(mounted.container, 'Record end-turn request').click());
+    await settle();
+    await act(async () => showEmpty());
     expect(mounted.container.textContent).toContain('Recorded an end-turn request for implement.');
   } finally {
     globalThis.fetch = originalFetch;

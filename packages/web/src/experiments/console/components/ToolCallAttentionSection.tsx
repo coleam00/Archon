@@ -19,8 +19,11 @@ export function ToolCallAttentionSection({
   const [, tick] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  // Kept per run so a stale notice never appears on another run, and so the
+  // server's account survives the refetch that clears the stall list.
+  const [notice, setNotice] = useState<{ runId: string; text: string } | null>(null);
   const calls = run.status === 'running' ? (run.toolCallAttention ?? []) : [];
+  const shown = notice?.runId === run.id ? notice.text : null;
   useEffect(() => {
     if (calls.length === 0) return;
     const timer = setInterval(() => {
@@ -30,7 +33,12 @@ export function ToolCallAttentionSection({
       clearInterval(timer);
     };
   }, [calls.length]);
-  if (calls.length === 0) return null;
+  if (calls.length === 0)
+    return shown === null ? null : (
+      <div className="w-full px-4 py-2 text-xs text-text-secondary">
+        <p>{shown}</p>
+      </div>
+    );
   const progressAt = latestProgress(calls);
   const activityAfterProgress =
     progressAt !== undefined &&
@@ -40,12 +48,21 @@ export function ToolCallAttentionSection({
     setBusy(true);
     setNotice(null);
     try {
-      setNotice(await skill.endTurnRequest(run.id));
+      setNotice({
+        runId: run.id,
+        text: await skill.endTurnRequest(
+          run.id,
+          calls.map(({ streamId, toolCallId, raisedAt }) => ({ streamId, toolCallId, raisedAt }))
+        ),
+      });
       setConfirming(false);
       invalidate('runs');
       invalidate(K.run(run.id));
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not record the request.');
+      setNotice({
+        runId: run.id,
+        text: error instanceof Error ? error.message : 'Could not record the request.',
+      });
     } finally {
       setBusy(false);
     }
@@ -62,15 +79,16 @@ export function ToolCallAttentionSection({
           ? 'Tool calls are silent, but the run recorded activity more recently. This notice is informational and is not in Needs you.'
           : 'Tool calls have not reported progress. This is not proof the run is hung; it is informational and is not in Needs you.'}
       </p>
+      <p className="text-text-secondary">
+        {run.lastActivityAt == null
+          ? 'No run activity recorded.'
+          : `Run last active ${formatElapsed(elapsedSince(run.lastActivityAt))} ago.`}
+      </p>
       {calls.map(call => (
         <p key={JSON.stringify([call.streamId, call.toolCallId])} className="break-words font-mono">
           {call.nodeId} · {call.provider} · {call.name}: {call.title || call.name} (running{' '}
           {formatElapsed(elapsedSince(call.startedAt))}; no progress{' '}
-          {formatElapsed(elapsedSince(call.lastProgressAt))}
-          {run.lastActivityAt == null
-            ? '; no run activity recorded'
-            : `; run last active ${formatElapsed(elapsedSince(run.lastActivityAt))} ago`}
-          )
+          {formatElapsed(elapsedSince(call.lastProgressAt))})
         </p>
       ))}
       {allowEndTurn ? (
@@ -107,7 +125,7 @@ export function ToolCallAttentionSection({
               End stalled turn…
             </button>
           )}
-          {notice === null ? null : <p className="mt-1">{notice}</p>}
+          {shown === null ? null : <p className="mt-1">{shown}</p>}
         </div>
       ) : null}
     </div>

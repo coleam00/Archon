@@ -10,6 +10,8 @@ const REFUSALS = {
   unreadable_attention: 'Run attention is unreadable. Inspect it with archon workflow get',
   nothing_stalled:
     'Run has no stalled tools or background work to end. Inspect it with archon workflow get',
+  stalls_changed:
+    'The stalled tools changed since this request was prepared. Inspect them with archon workflow get and retry',
 } as const;
 
 export async function workflowEndTurnCommand(

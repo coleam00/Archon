@@ -18,6 +18,7 @@ import { signalWorkflowWaitRequestSchema } from '@archon/core/schemas/workflow-r
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
+import { endTurnRequestSchema } from '@archon/workflows/end-turn-request';
 import { WorkflowRunDeleteRefusedError, checkedResumeCursor } from '@archon/workflows/store';
 import { isConversationOwnershipEnforced } from '../auth';
 import { resumeWorkflowRunFromServer } from '../services/workflow-resume-service';
@@ -113,7 +114,13 @@ const requestEndTurnRoute = createRoute({
   path: '/api/workflows/runs/{runId}/end-turn',
   tags: ['Workflows'],
   summary: 'Record a request to end stalled tool turns without cancelling the run',
-  request: { params: z.object({ runId: z.string() }) },
+  request: {
+    params: z.object({ runId: z.string() }),
+    body: {
+      content: { 'application/json': { schema: endTurnRequestSchema } },
+      required: true,
+    },
+  },
   responses: {
     200: {
       content: { 'application/json': { schema: workflowRunActionResponseSchema } },
@@ -318,17 +325,24 @@ export function registerRunControlRoutes(
   registerOpenApiRoute(requestEndTurnRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
+      const request = getValidatedBody(c, endTurnRequestSchema);
       const store = createWorkflowStore();
       const run = await store.getWorkflowRun(runId);
       if (!run) return apiError(c, 404, 'Workflow run not found');
       await assertRunActionAllowed(run, await resolveRunActor(c), 'cancel');
-      const result = await requestEndTurn(store, runId);
+      const result = await requestEndTurn(store, runId, request.stalls);
       if (result.kind === 'refused') {
         if (result.reason === 'not_found') return apiError(c, 404, 'Workflow run not found');
         if (result.reason === 'nothing_stalled')
           return apiError(c, 400, 'Run has no stalled tools or background work to end');
         if (result.reason === 'unreadable_attention')
           return apiError(c, 409, 'Run attention is unreadable');
+        if (result.reason === 'stalls_changed')
+          return apiError(
+            c,
+            409,
+            'The stalled tools changed since this request was prepared; review them and confirm again'
+          );
         return apiError(c, 409, 'Run is no longer running; no end-turn request was recorded');
       }
       return c.json({

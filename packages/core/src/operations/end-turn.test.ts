@@ -41,24 +41,55 @@ function store(found: WorkflowRun | null, written = true) {
 
 describe('requestEndTurn', () => {
   test('records the observed stall and names the nodes once', async () => {
+    const observed = [
+      stalled,
+      { ...stalled, toolCallId: 'tool-2' },
+      { ...stalled, nodeId: 'build', toolCallId: 'tool-3' },
+    ];
     const h = store(
       run({
-        metadata: {
-          tool_call_attention: [
-            stalled,
-            { ...stalled, toolCallId: 'tool-2' },
-            { ...stalled, nodeId: 'build', toolCallId: 'tool-3' },
-          ],
+        metadata: { tool_call_attention: observed },
+      })
+    );
+    expect(
+      await requestEndTurn(
+        h.store,
+        'run',
+        observed.map(({ streamId, toolCallId, raisedAt }) => ({ streamId, toolCallId, raisedAt }))
+      )
+    ).toEqual({ kind: 'recorded', nodes: ['review', 'build'] });
+    expect(h.updates).toEqual([
+      {
+        end_turn_request: {
+          stalls: observed.map(({ streamId, toolCallId, raisedAt }) => ({
+            streamId,
+            toolCallId,
+            raisedAt,
+          })),
         },
+      },
+    ]);
+  });
+
+  test('refuses a confirmation that no longer matches the recorded stalls', async () => {
+    const h = store(run({ metadata: { tool_call_attention: [stalled] } }));
+    expect(
+      await requestEndTurn(h.store, 'run', [{ ...stalled, raisedAt: '2026-12-03T00:31:00.000Z' }])
+    ).toEqual({ kind: 'refused', reason: 'stalls_changed' });
+    expect(h.updates).toHaveLength(0);
+  });
+
+  test('refuses a confirmation that omits a stall the run now records', async () => {
+    const h = store(
+      run({
+        metadata: { tool_call_attention: [stalled, { ...stalled, toolCallId: 'tool-2' }] },
       })
     );
-    expect(await requestEndTurn(h.store, 'run')).toEqual(
-      expect.objectContaining({
-        kind: 'recorded',
-        nodes: expect.arrayContaining(['review', 'build']),
-      })
-    );
-    expect(h.updates).toHaveLength(1);
+    expect(await requestEndTurn(h.store, 'run', [stalled])).toEqual({
+      kind: 'refused',
+      reason: 'stalls_changed',
+    });
+    expect(h.updates).toHaveLength(0);
   });
 
   test.each([
