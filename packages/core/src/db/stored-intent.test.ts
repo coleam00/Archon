@@ -58,3 +58,20 @@ test('one dropped key set is named once, not per receipt', () => {
     'db.resource_start_intent_unknown_keys_stripped'
   );
 });
+
+test('an unknown key inside a declared object is dropped at its own path', () => {
+  const nested = {
+    ...intent,
+    launch: { ...intent.launch, futureField: 1, isolation: { kind: 'in-place', deeper: 2 } },
+  };
+  expect(parseStoredResourceStartIntent(nested)).toMatchObject({ launch: intent.launch });
+  expect(warn).toHaveBeenCalledWith(
+    { keys: ['launch.futureField', 'launch.isolation.deeper'] },
+    'db.resource_start_intent_unknown_keys_stripped'
+  );
+});
+
+test('a malformed declared field inside a declared object still fails', () => {
+  const malformed = { ...intent, launch: { ...intent.launch, workflowName: 42 } };
+  expect(() => parseStoredResourceStartIntent(malformed)).toThrow();
+});
