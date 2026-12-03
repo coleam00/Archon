@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { PI_SHELL_TIMEOUT_MAX_MS } from './config';
 import { resolvePiSkills, resolvePiThinkingLevel, resolvePiTools } from './options-translator';
 
 // ─── resolvePiThinkingLevel ─────────────────────────────────────────────
@@ -148,6 +149,18 @@ describe('resolvePiTools', () => {
       /Command timed out after 1 seconds/
     );
     expect(Date.now() - started).toBeLessThan(4_000);
+  });
+
+  // The bound in `config.ts` is a copy of one Pi does not export. Pi refuses a timeout above its
+  // maximum before spawning, so a deadline at exactly that value running a command is the check
+  // that the copy and the SDK still agree; both a smaller SDK bound and a larger copy fail here.
+  test('the largest configured deadline is one Pi itself accepts', async () => {
+    const bash = resolvePiTools(tmpdir(), undefined, undefined, {
+      timeoutMs: PI_SHELL_TIMEOUT_MAX_MS,
+    }).tools?.find(t => t.name === 'bash');
+    if (!bash) throw new Error('expected a bash tool');
+    const result = await bash.execute('call-1', { command: 'printf "ran"' });
+    expect(result.content).toEqual([{ type: 'text', text: 'ran' }]);
   });
 
   test('a command that names its own timeout keeps it', async () => {
