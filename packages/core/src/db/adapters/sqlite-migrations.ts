@@ -547,9 +547,14 @@ function addItemColumns(db: Database): void {
   if (!columnNames(db, 'remote_agent_items').has('moved_on_tie')) {
     db.run('ALTER TABLE remote_agent_items ADD COLUMN moved_on_tie INTEGER');
   }
+  // An item's runs, in start order. `(item_id)` alone left the stopped-item read visiting every
+  // run of the item to answer "is a later step run still owed", parsing each one's metadata; the
+  // start time is the key it compares, so the same seek answers from the index. It replaces the
+  // single-column index rather than joining it, so the table keeps one.
   db.run(
-    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item ON remote_agent_workflow_runs(item_id) WHERE item_id IS NOT NULL'
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL'
   );
+  db.run('DROP INDEX IF EXISTS idx_workflow_runs_item');
   // The item read finds an item's starts by status and a receipt binding's start.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_resource_start_item ON remote_agent_resource_start_requests(item_id, status)'

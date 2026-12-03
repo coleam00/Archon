@@ -44,9 +44,32 @@ import { getLog } from './workflow-run-shared';
  * and runs with no item included: only resuming or abandoning it ends that.
  */
 export async function listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[]> {
+  const result = await pool.query<WorkflowRunRow>(stoppedItemRunsSql());
+  const runs: AttentionRead<WorkflowRun>[] = [];
+  for (const row of result.rows) {
+    try {
+      runs.push(normalizeWorkflowRun(row));
+    } catch {
+      // Parser errors can quote stored data, including message text.
+      getLog().error({ workflowRunId: row.id }, 'attention_run_normalization_failed');
+      runs.push({ type: 'degraded', reason: 'run_unreadable', runId: row.id });
+    }
+  }
+  return runs;
+}
+
+/**
+ * The read behind `listStoppedItemRuns`, named so a test can explain it.
+ *
+ * Every candidate is answered by two seeks: the item's runs, which one index carries in start
+ * order, and the item row. Reading the item's runs is what an index on `item_id` alone left
+ * expensive — the "is a later step run of this item still owed" check visited every run of the
+ * item and parsed each one's metadata, so the stopped-item read cost the attention sweep ~100 ms
+ * per pass on an install with 6 000 runs.
+ */
+export function stoppedItemRunsSql(): string {
   const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
-  const result = await pool.query<WorkflowRunRow>(
-    `SELECT r.*, CAST(r.origin AS TEXT) AS origin
+  return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
      FROM remote_agent_workflow_runs r
      WHERE (r.status = 'failed'
             AND ${getDialect().jsonText('r.metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'outcome_unknown')
@@ -72,19 +95,7 @@ export async function listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[
        AND (${getDialect().jsonText('r.metadata', `${ITEM_STOPPED_METADATA_KEY}.refused`)} IS NOT NULL
          OR NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
                          WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL)))
-     ORDER BY r.started_at, r.${tie}`
-  );
-  const runs: AttentionRead<WorkflowRun>[] = [];
-  for (const row of result.rows) {
-    try {
-      runs.push(normalizeWorkflowRun(row));
-    } catch {
-      // Parser errors can quote stored data, including message text.
-      getLog().error({ workflowRunId: row.id }, 'attention_run_normalization_failed');
-      runs.push({ type: 'degraded', reason: 'run_unreadable', runId: row.id });
-    }
-  }
-  return runs;
+     ORDER BY r.started_at, r.${tie}`;
 }
 
 /**

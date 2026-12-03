@@ -1179,8 +1179,12 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id
   ON remote_agent_workflow_runs(user_id) WHERE user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_run
   ON remote_agent_workflow_runs(parent_run_id) WHERE parent_run_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_workflow_runs_item
-  ON remote_agent_workflow_runs(item_id) WHERE item_id IS NOT NULL;
+-- An item's runs, in start order: the stopped-item read compares start times, so the key
+-- carries one. It replaces the single-column index, which could not answer that comparison
+-- without visiting every run of the item.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started
+  ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL;
+DROP INDEX IF EXISTS idx_workflow_runs_item;
 -- Open-work inbox (#2747): adopter lookup by adopted run.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_adopted_from
   ON remote_agent_workflow_runs(adopted_from_run_id) WHERE adopted_from_run_id IS NOT NULL;
