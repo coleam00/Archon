@@ -63,8 +63,7 @@ test('a running card displays overdue tools without offering resume', () => {
       />
     </MemoryRouter>
   );
-  expect(html).toContain('not proof the run is hung');
-  expect(html).toContain('not in Needs you');
+  expect(html).toContain('tool call needs attention');
   expect(html).toContain('bun test [REDACTED]');
   expect(html).toContain('no progress');
   expect(html).not.toContain('Resume');
