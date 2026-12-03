@@ -121,6 +121,54 @@ test('keep waiting records nothing, and the confirmed action sends one request',
   }
 });
 
+test('a confirmation sends the stalls it opened on, not the ones a refetch brings', async () => {
+  let swap: () => void = () => {};
+  function Harness(): ReactElement {
+    const [run, setRun] = useState(stalledRun(now.toISOString()));
+    swap = () =>
+      setRun(
+        toRun({
+          id: 'run-1',
+          workflow_name: 'build',
+          codebase_id: null,
+          status: 'running',
+          started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
+          last_activity_at: null,
+          metadata: { tool_call_attention: [{ ...stalledCall, toolCallId: 'tool-2' }] },
+        })
+      );
+    return <ToolCallAttentionSection run={run} allowEndTurn />;
+  }
+  const bodies: unknown[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(init?.body);
+      return Response.json({
+        success: true,
+        message: 'Recorded an end-turn request for implement.',
+      });
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  const mounted = await mount(<Harness />);
+  try {
+    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    // The refetch replaces the stall while the confirmation is open.
+    await act(async () => swap());
+    await act(async () => button(mounted.container, 'Record end-turn request').click());
+    await settle();
+    expect(bodies).toEqual([
+      JSON.stringify({
+        stalls: [{ streamId: 'stream', toolCallId: 'tool', raisedAt: stalledCall.raisedAt }],
+      }),
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await mounted.unmount();
+  }
+});
+
 test('the recorded notice survives the refetch that clears the stall list', async () => {
   let showEmpty: () => void = () => {};
   function Harness(): ReactElement {

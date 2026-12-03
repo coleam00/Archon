@@ -15,6 +15,11 @@ export function ToolCallAttentionSection({
 }): ReactElement | null {
   const [, tick] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  // The identities the operator saw when confirmation opened. A refetch that swaps them goes
+  // to the server as a changed confirmation, not as a request for whatever is there now.
+  const [confirmed, setConfirmed] = useState<
+    { streamId: string; toolCallId: string; raisedAt: string }[]
+  >([]);
   const [busy, setBusy] = useState(false);
   // Kept per run so a stale notice never appears on another run, and so the
   // server's account survives the refetch that clears the stall list.
@@ -44,10 +49,7 @@ export function ToolCallAttentionSection({
     try {
       setNotice({
         runId: run.id,
-        text: await skill.endTurnRequest(
-          run.id,
-          calls.map(({ streamId, toolCallId, raisedAt }) => ({ streamId, toolCallId, raisedAt }))
-        ),
+        text: await skill.endTurnRequest(run.id, confirmed),
       });
       setConfirming(false);
       invalidate('runs');
@@ -67,7 +69,7 @@ export function ToolCallAttentionSection({
         activityAfterProgress ? 'text-text-secondary' : 'text-warning'
       }`}
     >
-      {/* Only the static notice is live; the ticking rows would re-announce every second. */}
+      {/* The static notice is live; the ticking rows are not, so they never re-announce. */}
       <p role="status">
         {activityAfterProgress
           ? 'Tool calls are silent, but the run recorded activity more recently. This notice is informational and is not in Needs you.'
@@ -113,7 +115,16 @@ export function ToolCallAttentionSection({
           ) : (
             <button
               type="button"
-              onClick={() => setConfirming(true)}
+              onClick={() => {
+                setConfirmed(
+                  calls.map(({ streamId, toolCallId, raisedAt }) => ({
+                    streamId,
+                    toolCallId,
+                    raisedAt,
+                  }))
+                );
+                setConfirming(true);
+              }}
               className="rounded border border-border px-2 py-0.5 hover:bg-surface-hover"
             >
               End stalled turn…
