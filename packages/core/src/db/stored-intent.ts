@@ -13,36 +13,26 @@ export function parseStoredJson(value: unknown): unknown {
   return typeof value === 'string' ? JSON.parse(value) : value;
 }
 
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('db.resource_starts');
-  return cachedLog;
-}
-
 /** A list reads thousands of receipts; one dropped key set is named once, not per row. */
 const loggedKeySets = new Set<string>();
 
 type UnknownKeyIssue = { path: readonly PropertyKey[]; keys: readonly string[] };
 
 export function parseStoredResourceStartIntent(value: unknown): ResourceStartBindingIntent {
-  let candidate = value;
-  const dropped = new Set<string>();
-  for (let pass = 0; pass < 20; pass += 1) {
-    const parsed = resourceStartBindingIntentSchema.safeParse(candidate);
-    if (parsed.success) {
-      logDropped([...dropped]);
-      return parsed.data;
-    }
-    if (!parsed.error.issues.every(issue => issue.code === 'unrecognized_keys')) throw parsed.error;
-    const issues: UnknownKeyIssue[] = parsed.error.issues.flatMap(issue =>
-      issue.code === 'unrecognized_keys' ? [{ path: issue.path, keys: issue.keys }] : []
-    );
-    for (const issue of issues)
-      for (const key of issue.keys)
-        dropped.add([...issue.path.map(String), key].filter(Boolean).join('.'));
-    candidate = dropUnknownKeys(candidate, issues);
-  }
-  throw new Error('a stored start intent still had unknown keys after stripping them');
+  const strict = resourceStartBindingIntentSchema.safeParse(value);
+  if (strict.success) return strict.data;
+  const issues: UnknownKeyIssue[] = strict.error.issues.flatMap(issue =>
+    issue.code === 'unrecognized_keys' ? [{ path: issue.path, keys: issue.keys }] : []
+  );
+  if (issues.length !== strict.error.issues.length) throw strict.error;
+  const stripped = resourceStartBindingIntentSchema.safeParse(dropUnknownKeys(value, issues));
+  if (!stripped.success) throw stripped.error;
+  logDropped(
+    issues.flatMap(({ path, keys }) =>
+      keys.map(key => [...path.map(String), key].filter(Boolean).join('.'))
+    )
+  );
+  return stripped.data;
 }
 
 /** The same value without the unknown keys each issue names at its own path. */
@@ -71,6 +61,9 @@ function logDropped(dropped: readonly string[]): void {
   const signature = keys.join('\u0000');
   if (!loggedKeySets.has(signature)) {
     loggedKeySets.add(signature);
-    getLog().warn({ keys }, 'db.resource_start_intent_unknown_keys_stripped');
+    createLogger('db.resource_starts').warn(
+      { keys },
+      'db.resource_start_intent_unknown_keys_stripped'
+    );
   }
 }
