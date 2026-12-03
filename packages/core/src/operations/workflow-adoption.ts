@@ -14,16 +14,22 @@
 import { sameWorktreeRegistration, type IsolationEnvironmentRow } from '@archon/isolation/types';
 import { existsSync } from 'fs';
 import { getCurrentBranchStrict, localBranchExists, toBranchName, toRepoPath } from '@archon/git';
+import { providerRegistry } from '@archon/providers';
 import {
   recordWorktreeAdoption,
   type IIsolationStore,
   type TaskBranchSelection,
 } from '@archon/isolation';
+import { resolveWorkflowName } from '@archon/workflows/router';
+import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { readWorktreeDisposition } from '@archon/workflows/terminal-record';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { loadConfig } from '../config/config-loader';
 import type { IWorkflowHostStore } from '../workflows/host-store';
+import { withBranchLaunchSource } from '../workflows/branch-launch-source';
 
 /** Refusal reasons carry the operator's next action, not just the failure. */
 export class WorkflowAdoptionError extends Error {
@@ -100,6 +106,14 @@ export interface ResolveWorkflowAdoptionArgs {
     getRun: IWorkflowStore['getWorkflowRun'];
     getActiveRunByPath: IWorkflowStore['getActiveWorkflowRunByPath'];
     findEnvironmentByPath: IWorkflowHostStore['isolation']['findLatestByCodebaseAndWorkingPath'];
+    /**
+     * The definition `workflowName` resolves to in the source a lane executes from, or
+     * `undefined` when that source holds none. Defaults to discovery there.
+     */
+    readEffectiveWorkflow?: (
+      lane: AdoptionLane,
+      workflowName: string
+    ) => Promise<Pick<ResolvedWorkflow, 'worktree'> | undefined>;
   };
   /** Codebase of the NEW run; cross-workflow is fine, cross-codebase is not. */
   codebaseId: string | null | undefined;
@@ -108,8 +122,13 @@ export interface ResolveWorkflowAdoptionArgs {
   codebaseKind?: 'repo' | 'folder' | null;
   /** A container-backend run cannot adopt in v1. */
   containerRequested?: boolean;
-  /** The target workflow's worktree setting; false refuses every inherited checkout lane. */
-  worktreeEnabled?: boolean;
+  /**
+   * The definition this start resolved from the registered checkout. A lane that inherits
+   * another run's estate executes that estate's copy instead, so its `worktree.enabled` is
+   * read from there; judging the registered checkout's copy refused or admitted runs the
+   * dispatch then executed under the other pin. Omit only after judging the policy itself.
+   */
+  requested?: Pick<ResolvedWorkflow, 'name' | 'worktree'>;
 }
 
 async function defaultBranchExists(repoPath: string, branch: string): Promise<boolean> {
@@ -118,6 +137,32 @@ async function defaultBranchExists(repoPath: string, branch: string): Promise<bo
 
 async function defaultCurrentBranch(workingPath: string): Promise<string | null> {
   return getCurrentBranchStrict(toRepoPath(workingPath));
+}
+
+async function readWorkflowAt(
+  root: string,
+  workflowName: string
+): Promise<Pick<ResolvedWorkflow, 'worktree'> | undefined> {
+  const { workflows } = await discoverWorkflowsWithConfig(root, loadConfig, providerRegistry);
+  return resolveWorkflowName(
+    workflowName,
+    workflows.map(entry => entry.workflow)
+  );
+}
+
+/** The copy a lane executes: the surviving worktree's, or the branch's own snapshot. */
+function defaultReadEffectiveWorkflow(
+  lane: AdoptionLane,
+  workflowName: string,
+  codebasePath: string | undefined
+): Promise<Pick<ResolvedWorkflow, 'worktree'> | undefined> {
+  if (lane.kind === 'reuse-worktree')
+    return readWorkflowAt(lane.environment.working_path, workflowName);
+  if (lane.kind === 'checkout-branch' && codebasePath !== undefined)
+    return withBranchLaunchSource(codebasePath, lane.taskBranch.branch, root =>
+      readWorkflowAt(root, workflowName)
+    );
+  return Promise.resolve(undefined);
 }
 
 /**
@@ -165,11 +210,12 @@ export async function resolveWorkflowAdoption(
   });
 }
 
-function adoptionResult(
+async function adoptionResult(
   args: ResolveWorkflowAdoptionArgs,
   result: ResolvedWorkflowAdoption
-): ResolvedWorkflowAdoption {
-  if (args.worktreeEnabled === false && result.lane.kind !== 'in-place') {
+): Promise<ResolvedWorkflowAdoption> {
+  const worktreeEnabled = await effectiveWorktreeEnabled(args, result.lane);
+  if (worktreeEnabled === false && result.lane.kind !== 'in-place') {
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${result.adoptedRun.id}': the target workflow disables worktrees, ` +
         'so there is no worktree or branch estate to inherit. Drop the adoption or run a ' +
@@ -177,6 +223,27 @@ function adoptionResult(
     );
   }
   return result;
+}
+
+/**
+ * The `worktree.enabled` pin the run will execute under. An inheriting lane reads the
+ * definition from its own source; the other lanes execute the registered checkout's.
+ */
+async function effectiveWorktreeEnabled(
+  args: ResolveWorkflowAdoptionArgs,
+  lane: AdoptionLane
+): Promise<boolean | undefined> {
+  const requested = args.requested;
+  if (requested === undefined) return undefined;
+  if (lane.kind !== 'checkout-branch' && lane.kind !== 'reuse-worktree')
+    return requested.worktree?.enabled;
+  const read =
+    args.deps.readEffectiveWorkflow ??
+    ((readLane, workflowName) =>
+      defaultReadEffectiveWorkflow(readLane, workflowName, args.codebasePath));
+  const effective = await read(lane, requested.name);
+  // A source without the workflow is left to the dispatch's capture, which refuses it there.
+  return effective === undefined ? requested.worktree?.enabled : effective.worktree?.enabled;
 }
 
 /** Step 1: the adopted run exists, is terminal, and shares the new run's codebase. */

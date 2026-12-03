@@ -113,8 +113,9 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
   });
 
   // Admission and dispatch make one adoption decision: the shared resolver, given the run,
-  // the project and the target definition's worktree setting. A worktree conversation is
-  // judged here too, on the canonical definition `startWorkflow` resolves for the dispatch.
+  // the project and the definition the start resolved (it reads the lane's own copy of the
+  // pin). A worktree conversation is judged here too, on the canonical definition
+  // `startWorkflow` resolves for the dispatch.
   test.each([
     ['the registered checkout', undefined],
     ['a worktree conversation', '/repos/test-repo'],
@@ -128,7 +129,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
           Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled }))
         );
         mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
-          if (input.worktreeEnabled === false) {
+          if (input.requested?.worktree?.enabled === false) {
             throw new WorkflowAdoptionError('The target workflow disables worktrees.');
           }
           return {
@@ -151,7 +152,10 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         expect.objectContaining({
           adoptedRunId: 'run-to-adopt',
           codebaseId: makeCodebase().id,
-          worktreeEnabled: false,
+          requested: expect.objectContaining({
+            name: 'test-workflow',
+            worktree: { enabled: false },
+          }),
         })
       );
       expect(await adopt(true)).toBeUndefined();

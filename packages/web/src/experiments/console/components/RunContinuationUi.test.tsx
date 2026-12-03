@@ -57,15 +57,15 @@ describe('Run continuation UI and lineage', () => {
     expect(html).toContain('/console/p/p1/r/run-next-333');
   });
 
-  test('RunDetailHeader does not turn a superseded_from id into adoption lineage', () => {
+  test('RunDetailHeader renders no lineage for a run the server linked to neither side', () => {
     const run = toRun({
       id: 'run-child-222',
       workflow_name: 'archon-plan',
       codebase_id: 'p1',
       status: 'completed',
       started_at: '2026-11-24T10:10:00Z',
-      adopted_from_run_id: 'run-superseded-111',
       continued_from_run_id: null,
+      adopted_by: [],
     });
     const html = renderToStaticMarkup(
       <MemoryRouter>
@@ -73,7 +73,7 @@ describe('Run continuation UI and lineage', () => {
       </MemoryRouter>
     );
     expect(html).not.toContain('Continued from');
-    expect(html).not.toContain('run-superseded-111');
+    expect(html).not.toContain('Continued by');
   });
 
   test('a failed run with no outcome still emphasizes Continue with note', () => {

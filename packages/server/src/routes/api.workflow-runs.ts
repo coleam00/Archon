@@ -2,12 +2,10 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
-import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
-import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { readItemOfRun } from '@archon/workflows/item-read';
+import { readOpenItemWorkOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
@@ -275,10 +273,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
       const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
-      const currentItem = await readItemOfRun(
-        attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
-        run
-      );
+      const currentItem = await readOpenItemWorkOfRun(createWorkflowStore(), run);
       const adoptedBy = adoptingRuns
         .filter(
           adopter =>
@@ -297,23 +292,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           owner_observation: await observeRunOwner(createWorkflowStore(), run),
           terminal_record: terminalRecord,
           continued_from_run_id: await readContinuedFromRunId(run),
-          current_item:
-            currentItem === null
-              ? null
-              : {
-                  questions: currentItem.questions.flatMap(question =>
-                    question.kind === 'attention' || question.kind === 'awaiting_response'
-                      ? [{ message: question.message }]
-                      : []
-                  ),
-                  waits: currentItem.waits.map(wait => ({
-                    event: wait.event,
-                    about: wait.about,
-                    workflow: wait.workflow,
-                    deadline: wait.deadline,
-                    overdue: wait.overdue,
-                  })),
-                },
+          current_item: currentItem,
           adopted_by: adoptedBy,
           // The console reads node state from here and keeps no fold of its own.
           nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),

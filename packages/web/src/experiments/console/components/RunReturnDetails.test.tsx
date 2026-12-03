@@ -53,7 +53,7 @@ describe('RunReturnDetails', () => {
     }
   });
 
-  test('replaces terminal history only with current attention that exists', () => {
+  test("shows the item's live state instead of terminal history when a run is on an item", () => {
     const record = terminalRecord({
       availability: 'available',
       node_id: 'plan',
@@ -62,23 +62,53 @@ describe('RunReturnDetails', () => {
         open_waits: [{ event: 'historical-wait' }],
       },
     });
-    expect(
-      renderToStaticMarkup(<RunReturnDetails terminalRecord={record} currentItem={noCurrentWork} />)
-    ).toContain('Answered later');
-    expect(
-      renderToStaticMarkup(<RunReturnDetails terminalRecord={record} currentItem={noCurrentWork} />)
-    ).toContain('historical-wait');
+    // The item lists neither, so the return's question was answered and its wait met or
+    // withdrawn: neither may read as still open.
+    const settled = renderToStaticMarkup(
+      <RunReturnDetails terminalRecord={record} currentItem={noCurrentWork} />
+    );
+    expect(settled).not.toContain('Answered later');
+    expect(settled).not.toContain('historical-wait');
 
     const currentItem = {
       questions: [{ message: 'Still needs an answer' }],
-      waits: [],
+      waits: [
+        {
+          event: 'still-open',
+          about: 'the pull request',
+          workflow: 'deliver',
+          deadline: '2026-11-02T00:00:00.000Z',
+          overdue: false,
+        },
+      ],
     } as NonNullable<Run['currentItem']>;
     const html = renderToStaticMarkup(
       <RunReturnDetails terminalRecord={record} currentItem={currentItem} />
     );
     expect(html).toContain('Still needs an answer');
+    expect(html).toContain('still-open');
     expect(html).not.toContain('Answered later');
-    expect(html).toContain('historical-wait');
+    expect(html).not.toContain('historical-wait');
+  });
+
+  test('keeps a historical field the live state has no channel for', () => {
+    const record = terminalRecord({
+      availability: 'available',
+      node_id: 'plan',
+      value: {
+        findings: { count: 3 },
+        open_questions: ['Answered later'],
+      },
+    });
+    const html = renderToStaticMarkup(
+      <RunReturnDetails
+        terminalRecord={record}
+        currentItem={{ questions: [], waits: [] } as NonNullable<Run['currentItem']>}
+      />
+    );
+    expect(html).toContain('findings');
+    expect(html).toContain('count');
+    expect(html).not.toContain('Answered later');
   });
 
   test.each([undefined, null])(

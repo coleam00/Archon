@@ -3,6 +3,10 @@ import type { Run } from '../primitives/run';
 
 type StructuredEntry = [string, readonly unknown[] | Record<string, unknown>];
 
+/** The terminal return fields the item's live read owns while a run is on an item. */
+const OPEN_QUESTIONS = 'open_questions';
+const OPEN_WAITS = 'open_waits';
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -56,11 +60,12 @@ export function RunReturnDetails({
 }): ReactElement | null {
   const historical = extractStructuredReturnEntries(terminalRecord);
   const current = currentItemEntries(currentItem);
-  const replaced = new Set(current.map(([key]) => key));
+  // A run on an item shows that item's live state: a historical question or wait the item
+  // no longer lists was answered or withdrawn, and must not read as still open.
   const entries =
     currentItem === null || currentItem === undefined
       ? historical
-      : [...historical.filter(([key]) => !replaced.has(key)), ...current];
+      : [...historical.filter(([key]) => key !== OPEN_QUESTIONS && key !== OPEN_WAITS), ...current];
   if (entries.length === 0) return null;
 
   return (
@@ -115,7 +120,7 @@ function currentItemEntries(currentItem: Run['currentItem']): StructuredEntry[] 
     overdue: wait.overdue,
   }));
   return [
-    ...(questions.length > 0 ? ([['open_questions', questions]] as StructuredEntry[]) : []),
-    ...(waits.length > 0 ? ([['open_waits', waits]] as StructuredEntry[]) : []),
+    ...(questions.length > 0 ? ([[OPEN_QUESTIONS, questions]] as StructuredEntry[]) : []),
+    ...(waits.length > 0 ? ([[OPEN_WAITS, waits]] as StructuredEntry[]) : []),
   ];
 }

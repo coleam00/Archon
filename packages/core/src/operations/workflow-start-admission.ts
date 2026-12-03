@@ -4,6 +4,7 @@ import { startWorkflow } from '../handlers/command-handler';
 import { judgeSignatureGates } from '../orchestrator/dispatch/gates';
 import { dispatchAnswersContinuation, readContinuation } from '../orchestrator/dispatch/request';
 import type { Conversation } from '../types';
+import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { createWorkflowDeps } from '../workflows/store-adapter';
 import type { RunActor } from './run-authorization';
@@ -25,15 +26,15 @@ export interface WorkflowStart {
 type Codebase = Awaited<ReturnType<typeof codebaseDb.getCodebase>>;
 
 /**
- * The shared adoption resolver, judged against the worktree setting of the definition the
- * dispatch will run. Both read that definition through `startWorkflow`, which discovers a
- * worktree conversation's workflows from its canonical repository, so admission and
- * dispatch cannot judge different definitions.
+ * The shared adoption resolver, given the project and the definition this start resolved
+ * through `startWorkflow`, which discovers a worktree conversation's workflows from its
+ * canonical repository, as dispatch does. The resolver reads `worktree.enabled` from the
+ * copy the adoption lane executes, so admission refuses exactly what dispatch refuses.
  */
 async function adoptionRefusal(
   adoptedRunId: string,
   codebase: Codebase,
-  worktreeEnabled: boolean | undefined
+  requested: Pick<ResolvedWorkflow, 'name' | 'worktree'>
 ): Promise<string | undefined> {
   try {
     const { store } = createWorkflowDeps();
@@ -48,7 +49,7 @@ async function adoptionRefusal(
       codebaseId: codebase?.id ?? null,
       codebasePath: codebase?.default_cwd,
       codebaseKind: codebase?.kind ?? null,
-      worktreeEnabled,
+      requested,
     });
     return undefined;
   } catch (error) {
@@ -63,8 +64,8 @@ async function adoptionRefusal(
  * never a later chat message.
  *
  * A start that adopts a run is always judged here, wherever its conversation sits: the
- * shared adoption resolver gets the run, the project and the target definition's worktree
- * setting, exactly as the dispatch passes them. Other starts get the dispatch's own
+ * shared adoption resolver gets the run, the project and the target definition, exactly as
+ * the dispatch passes them. Other starts get the dispatch's own
  * signature gates on the workflow this conversation resolves, with three left to the
  * dispatch: one whose conversation sits in a worktree, one that continues a paused run
  * (which runs the definition frozen on that run), and one with more than one run it could
@@ -97,7 +98,7 @@ export async function workflowStartRefusal(start: WorkflowStart): Promise<string
   const request = command.workflow;
   if (request?.kind !== 'start') return command.message;
   if (start.adoptRunId !== undefined) {
-    return adoptionRefusal(start.adoptRunId, codebase, request.definition.worktree?.enabled);
+    return adoptionRefusal(start.adoptRunId, codebase, request.definition);
   }
 
   if (conversation && codebase) {

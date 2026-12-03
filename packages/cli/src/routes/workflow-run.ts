@@ -300,7 +300,8 @@ async function supersededRun(route: WorkflowRoute, codebaseId: string | undefine
   const declaration = await resolveContinuationDeclaration(
     route.host,
     { supersedesRunId: route.values.supersedes as string },
-    codebase
+    codebase,
+    undefined
   );
   if (!declaration || !('superseded' in declaration)) {
     throw new Error('Expected --supersedes to resolve the run it supersedes.');

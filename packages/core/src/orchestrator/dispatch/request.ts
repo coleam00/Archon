@@ -69,7 +69,7 @@ export async function resolveDispatchAdoption(
           codebaseId: codebase.id,
           codebasePath: codebase.default_cwd,
           codebaseKind: codebase.kind,
-          worktreeEnabled: workflow.worktree?.enabled,
+          requested: workflow,
         })
       : undefined;
 

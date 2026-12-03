@@ -201,7 +201,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     noWorktreeResult.workflow.definition.worktree = { enabled: false };
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(noWorktreeResult));
     mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
-      expect(input.worktreeEnabled).toBe(false);
+      expect(input.requested?.worktree?.enabled).toBe(false);
       throw new WorkflowAdoptionError('The target workflow disables worktrees.');
     });
 
@@ -224,7 +224,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     const noWorktreeResult = fixture.makeWorkflowResult({ worktreeEnabled: false });
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(noWorktreeResult));
     mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
-      expect(input.worktreeEnabled).toBe(false);
+      expect(input.requested?.worktree?.enabled).toBe(false);
       throw new WorkflowAdoptionError('The target workflow disables worktrees.');
     });
 

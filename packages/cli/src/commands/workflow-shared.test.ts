@@ -175,16 +175,21 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       );
       for (const options of [{ adoptRunId: FULL_ID }, { supersedesRunId: FULL_ID }]) {
         await expect(
-          resolveContinuationDeclaration(host, options, {
-            ...CODEBASE,
-            kind: 'repo',
-            repository_url: null,
-            default_branch: null,
-            commands: {},
-            ai_assistant_type: 'claude',
-            created_at: new Date(),
-            updated_at: new Date(),
-          })
+          resolveContinuationDeclaration(
+            host,
+            options,
+            {
+              ...CODEBASE,
+              kind: 'repo',
+              repository_url: null,
+              default_branch: null,
+              commands: {},
+              ai_assistant_type: 'claude',
+              created_at: new Date(),
+              updated_at: new Date(),
+            },
+            undefined
+          )
         ).rejects.toThrow('selected project');
       }
       expect(host.deps.store.getWorkflowRun).not.toHaveBeenCalled();

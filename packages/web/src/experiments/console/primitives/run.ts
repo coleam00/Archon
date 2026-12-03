@@ -156,7 +156,6 @@ type RawWorkflowRun = Pick<
       | 'attention'
       | 'operator_pause'
       | 'parent_run_id'
-      | 'adopted_from_run_id'
     >
   > &
   Partial<

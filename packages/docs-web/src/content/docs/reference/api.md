@@ -396,7 +396,9 @@ non-terminal targets return HTTP 400 before uploads, history writes or queuing. 
 list candidate IDs. An adoption the dispatch would refuse also returns HTTP 400 before uploads,
 history writes or queuing: one whose worktree and branch are both gone (unless the prior run
 recorded releasing a clean worktree, which continues on a fresh worktree), or one whose target
-workflow disables worktrees while the run left a worktree or branch to inherit. Targets are checked again when execution begins, since their status can change while queued.
+workflow disables worktrees while the run left a worktree or branch to inherit — the copy the
+adoption lane executes (the adopted branch's or the surviving worktree's), not the registered
+checkout's. Targets are checked again when execution begins, since their status can change while queued.
 If the conversation would continue an existing run, either declaration
 is refused before continuation or its fresh fallback. The refusal names the existing run: resume
 it with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or

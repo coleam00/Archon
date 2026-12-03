@@ -495,7 +495,7 @@ describe('workflowRunCommand — supersedes run-id prefix resolution (#2990)', (
         async input => {
           expect(input.adoptedRunId).toBe(adoptedRunId);
           expect(input.codebaseId).toBe(codebase.id);
-          expect(input.worktreeEnabled).toBe(false);
+          expect(input.requested).toMatchObject({ name: 'assist', worktree: { enabled: false } });
           throw new Error('disabled policy reached the shared resolver');
         }
       );

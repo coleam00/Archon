@@ -1374,7 +1374,9 @@ describe('POST /api/workflows/:name/run', () => {
     setMockArchonHome(home);
     const write = spyOn(fsPromises, 'writeFile');
     mockFindConversationByPlatformId.mockResolvedValue({ ...MOCK_CONV, codebase_id: 'cb-uuid-1' });
-    mockFindWorkflowRunsByIdPrefix.mockResolvedValue([{ ...MOCK_COMPLETED_RUN, id: 'run-1-full' }]);
+    mockFindWorkflowRunsByIdPrefix.mockImplementation(async ref => [
+      { ...MOCK_COMPLETED_RUN, id: `${ref}-full` },
+    ]);
     const { app } = makeApp();
 
     try {
@@ -1387,6 +1389,24 @@ describe('POST /api/workflows/:name/run', () => {
       expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({
         workflowAdoptRunId: 'run-1-full',
       });
+
+      // A supersession rides the same multipart field and never reaches the adoption
+      // branch of admission.
+      const supersedeForm = new FormData();
+      supersedeForm.set('conversationId', 'web-test-abc');
+      supersedeForm.set('message', 'Fresh lane');
+      supersedeForm.set('supersedes_run_id', 'run-2');
+      const supersedeRes = await app.request('/api/workflows/deploy/run', {
+        method: 'POST',
+        body: supersedeForm,
+      });
+      expect(supersedeRes.status).toBe(200);
+      expect(mockHandleMessage.mock.calls[1]?.[3]).toMatchObject({
+        workflowSupersedesRunId: 'run-2-full',
+      });
+      expect(mockWorkflowStartRefusal).toHaveBeenLastCalledWith(
+        expect.objectContaining({ adoptRunId: undefined })
+      );
 
       mockHandleMessage.mockClear();
       mockAddMessage.mockClear();
