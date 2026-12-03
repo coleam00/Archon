@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -147,6 +147,51 @@ test('a command path that live lookup cannot read fails generation instead of le
     'is not a file'
   );
 });
+
+test.each([
+  [
+    'a directory at a shared command path',
+    '.shared/commands/check.md/stray.txt',
+    'stray',
+    'is not a file',
+  ],
+  ['an empty shared command', '.shared/commands/check.md', ' \n', 'is empty'],
+  [
+    'a named schema that is no JSON Schema',
+    '.shared/schemas/bad.yaml',
+    'type: nonsense\n',
+    'not a usable JSON Schema',
+  ],
+])('generation refuses %s, as live lookup does', async (_case, path, content, message) => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-shared-')));
+  await writeTree(root, {
+    'workflows/selected/flow/main.yaml': 'name: main\n',
+    [`workflows/selected/${path}`]: content,
+  });
+  await expect(collectBundleSources(join(root, 'workflows'), ['selected'])).rejects.toThrow(
+    message
+  );
+});
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'generation refuses a shared file it cannot read instead of shipping other bytes',
+  async () => {
+    const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-unreadable-')));
+    await writeTree(root, {
+      'workflows/selected/flow/main.yaml': 'name: main\n',
+      'workflows/selected/.shared/commands/check.md': 'shared prompt\n',
+    });
+    const file = join(root, 'workflows/selected/.shared/commands/check.md');
+    await chmod(file, 0o000);
+    try {
+      await expect(collectBundleSources(join(root, 'workflows'), ['selected'])).rejects.toThrow(
+        'check.md'
+      );
+    } finally {
+      await chmod(file, 0o644);
+    }
+  }
+);
 
 test('discovery and bundle entry points infer the same runtimes', async () => {
   const root = track(await mkdtemp(join(tmpdir(), 'archon-script-runtimes-')));

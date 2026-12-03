@@ -24,7 +24,7 @@ import {
   type InstalledPacksRoot,
 } from './roots';
 import { copyListing, isDirectory, listTree, projectSourceDirs, type TreeListing } from './tree';
-import { sourcePackFiles } from './source-pack';
+import { loadablePackFolder, sourcePackFiles } from './source-pack';
 import { getLog } from './log';
 import { packLookupGaps } from '../pack-files';
 import { readScopePacks } from '../workflow-discovery/pack-layout';
@@ -46,8 +46,6 @@ interface CaptureJob {
   scope: Exclude<CapturedScope, 'bundled'>;
   /** The files to copy, when not the whole tree under `from`. */
   listing?: TreeListing;
-  /** Where the packs are: `from` itself, each pack folder of a workflows root, or none. */
-  packs: 'root' | 'workflows-root' | 'none';
 }
 
 /** The installed packs a capture copies, and what its manifest records about them. */
@@ -101,16 +99,17 @@ export async function captureWorkflowSource(opts: {
 
   // The bundled scope is not among the jobs: it is this build's own, read once into a
   // {@link BundledScope} and written from there.
-  const jobs = await mutableScopeJobs(sourceRoot, commandFolder);
-  const installed = await installedCapture(
-    opts.installedFrom ?? liveSourceRoots(sourceRoot).installed
-  );
+  const installedFrom = opts.installedFrom ?? liveSourceRoots(sourceRoot).installed;
+  // Decided before any job lists a file, so no walk reads what the pack lookup refuses.
+  const gaps = await packGaps(sourceRoot, installedFrom);
+  const jobs = await mutableScopeJobs(sourceRoot, commandFolder, new Set(gaps.keys()));
+  const installed = await installedCapture(installedFrom);
   jobs.push(...installed.jobs);
 
   const staging = `${captureRoot}.partial`;
   await rm(staging, { recursive: true, force: true });
   try {
-    const manifest = await stageCapture(staging, jobs, installed, {
+    const manifest = await stageCapture(staging, jobs, installed, gaps, {
       origin,
       sourceConfig,
       projectConfig: opts.includeProjectConfig ? join(sourceRoot, PROJECT_CONFIG_FILE) : undefined,
@@ -155,30 +154,18 @@ async function isFile(path: string): Promise<boolean> {
  */
 async function mutableScopeJobs(
   sourceRoot: string,
-  commandFolder: string | undefined
+  commandFolder: string | undefined,
+  skip: ReadonlySet<string>
 ): Promise<CaptureJob[]> {
   const jobs: CaptureJob[] = [];
-  // projectSourceDirs spells paths with the platform separator; join does the same here.
-  const workflowFolder = join(archonPaths.getWorkflowFolderSearchPaths()[0] ?? '');
   for (const dir of projectSourceDirs(commandFolder)) {
     const from = join(sourceRoot, dir);
     if (await isDirectory(from))
-      jobs.push({
-        dest: join(PROJECT_SCOPE_DIR, dir),
-        from,
-        scope: 'project',
-        packs: join(dir) === workflowFolder ? 'workflows-root' : 'none',
-      });
+      jobs.push({ dest: join(PROJECT_SCOPE_DIR, dir), from, scope: 'project' });
   }
-  const packFiles = await sourcePackFiles(sourceRoot);
+  const packFiles = await sourcePackFiles(sourceRoot, skip);
   if (packFiles !== null) {
-    jobs.push({
-      dest: PROJECT_SCOPE_DIR,
-      from: sourceRoot,
-      scope: 'project',
-      listing: packFiles,
-      packs: 'root',
-    });
+    jobs.push({ dest: PROJECT_SCOPE_DIR, from: sourceRoot, scope: 'project', listing: packFiles });
   }
   for (const [name, from] of [
     ['workflows', archonPaths.getHomeWorkflowsPath()],
@@ -186,12 +173,7 @@ async function mutableScopeJobs(
     ['scripts', archonPaths.getHomeScriptsPath()],
   ] as const) {
     if (await isDirectory(from))
-      jobs.push({
-        dest: join(GLOBAL_SCOPE_DIR, name),
-        from,
-        scope: 'global',
-        packs: name === 'workflows' ? 'workflows-root' : 'none',
-      });
+      jobs.push({ dest: join(GLOBAL_SCOPE_DIR, name), from, scope: 'global' });
   }
   return jobs;
 }
@@ -202,7 +184,6 @@ async function installedCapture(installedFrom: InstalledPacksRoot): Promise<Inst
     dest: join(INSTALLED_SCOPE_DIR, pack.key),
     from: pack.dir,
     scope: 'installed',
-    packs: 'root',
   }));
   if (installedFrom.kind === 'receipts') {
     return {
@@ -239,18 +220,28 @@ async function installedCapture(installedFrom: InstalledPacksRoot): Promise<Inst
 }
 
 /**
- * The pack lookup files under `job.from` the copy must leave out, by absolute path, with
- * the reason (`packLookupGaps`). Copying them would freeze bytes from outside a pack, drop
- * a broken own command so the captured pack falls back to the shared one, or stop the
- * whole capture on one unreadable file.
+ * The pack lookup files the copy must leave out, by absolute path, with the reason
+ * (`packLookupGaps`), for every pack a capture freezes from live folders: the project's,
+ * the source pack folder, the home scope's and each installed pack. Whichever job's folder
+ * holds a pack, its walk skips these, so a capture never holds bytes from outside a pack,
+ * never drops a broken own command so the captured pack falls back to the shared one, and
+ * never stops on one unreadable file.
  */
-async function jobPackGaps(job: CaptureJob): Promise<Map<string, string>> {
-  const roots =
-    job.packs === 'root'
-      ? [job.from]
-      : job.packs === 'workflows-root'
-        ? (await readScopePacks(job.from)).packs.map(pack => pack.path)
-        : [];
+async function packGaps(
+  sourceRoot: string,
+  installedFrom: InstalledPacksRoot
+): Promise<Map<string, string>> {
+  const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
+  const roots = [
+    ...(await readScopePacks(join(sourceRoot, workflowFolder ?? ''))).packs.map(p => p.path),
+    ...(await readScopePacks(archonPaths.getHomeWorkflowsPath())).packs.map(p => p.path),
+  ];
+  const sourcePack = await loadablePackFolder(sourceRoot);
+  if (sourcePack !== null) roots.push(sourcePack.dir);
+  // A child copying its parent's packs inherits the parent's record instead.
+  if (installedFrom.kind === 'receipts') {
+    roots.push(...(await listInstalledPacks(installedFrom)).packs.map(pack => pack.dir));
+  }
   const gaps = new Map<string, string>();
   for (const root of roots) {
     for (const [packPath, error] of await packLookupGaps(root)) {
@@ -260,47 +251,35 @@ async function jobPackGaps(job: CaptureJob): Promise<Map<string, string>> {
   return gaps;
 }
 
-/** `listing` without the files and directories at or below `skip`. */
-function withoutPaths(listing: TreeListing, from: string, skip: ReadonlySet<string>): TreeListing {
-  const skipped = (relPath: string): boolean => {
-    for (let path = join(from, relPath); path !== from; path = dirname(path)) {
-      if (skip.has(path)) return true;
-      if (dirname(path) === path) break;
-    }
-    return false;
-  };
-  return {
-    dirs: listing.dirs.filter(dir => dir === '' || !skipped(dir)),
-    files: listing.files.filter(file => !skipped(file.relPath)),
-  };
-}
-
 /** Populate `staging` and write its manifest. */
 async function stageCapture(
   staging: string,
   jobs: readonly CaptureJob[],
   installed: InstalledCapture,
+  gaps: ReadonlyMap<string, string>,
   source: { origin: string; sourceConfig: WorkflowSourceConfig; projectConfig?: string }
 ): Promise<WorkflowSourceManifest> {
   let fileCount = 0;
   let byteCount = 0;
   const scopesCaptured = new Set<CapturedScope>(jobs.map(j => j.scope));
   const unavailablePackFiles = [...installed.unavailablePackFiles];
+  const skip = new Set(gaps.keys());
+  for (const [path, error] of gaps) {
+    // Recorded under the job whose folder holds it most closely: the one that copies it.
+    const job = jobs
+      .filter(candidate => archonPaths.isPathInside(candidate.from, path))
+      .sort((a, b) => b.from.length - a.from.length)[0];
+    if (job === undefined) continue;
+    unavailablePackFiles.push({
+      path: join(job.dest, relative(job.from, path)).split(sep).join('/'),
+      error,
+    });
+  }
   await mkdir(staging, { recursive: true });
   for (const job of jobs) {
     const target = join(staging, job.dest);
     await mkdir(dirname(target), { recursive: true });
-    const gaps = await jobPackGaps(job);
-    const skip = new Set(gaps.keys());
-    const listing = job.listing
-      ? withoutPaths(job.listing, job.from, skip)
-      : await listTree(job.from, skip);
-    for (const [path, error] of gaps) {
-      unavailablePackFiles.push({
-        path: join(job.dest, relative(job.from, path)).split(sep).join('/'),
-        error,
-      });
-    }
+    const listing = job.listing ?? (await listTree(job.from, skip));
     const copied = await copyListing(listing, target);
     fileCount += copied.files;
     byteCount += copied.bytes;

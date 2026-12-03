@@ -27,8 +27,6 @@ const records = await writeFakeBundle(
     'fake/.shared/commands/check.md': 'Run the shared check.\r\n',
     'fake/.shared/commands/both.md': 'Shared loses.\n',
     'fake/shared-block/commands/both.md': 'Own wins.\n',
-    // Named by no workflow: it warns, and fails nothing, in source and binary builds alike.
-    'fake/.shared/schemas/unused.yaml': 'type: nonsense\n',
     'fake/.shared/schemas/result.yaml':
       'type: object\nproperties:\n  ok: { type: boolean }\nrequired: [ok]\n',
     'fake/shared-block/fake-shared-block.yaml':
@@ -181,6 +179,7 @@ test('a captured bundled workflow rediscovers its shared command and schema in b
   const { providerRegistry } = await import('@archon/providers');
   const project = join(root, 'captured-project');
   await mkdir(project, { recursive: true });
+  const frozenFiles = { ...records.BUNDLED_SCRIPT_PACKS.fake!.files };
   for (const build of ['source', 'binary'] as const) {
     binary = build === 'binary';
     try {
@@ -188,6 +187,12 @@ test('a captured bundled workflow rediscovers its shared command and schema in b
         sourceRoot: project,
         captureRoot: join(root, `captured-${build}`),
       });
+      // What this build embeds now differs from what the run froze; the frozen bytes win.
+      // The records are test data here; the build embeds them as constants.
+      const files = records.BUNDLED_SCRIPT_PACKS.fake!.files as Record<string, string>;
+      files['.shared/commands/check.md'] = 'An upgraded prompt.\n';
+      files['.shared/schemas/result.yaml'] = 'type: object\nproperties:\n  ok: { type: string }\n';
+      binary = true;
       const { workflows, errors } = await discoverWorkflows(project, {
         providers: providerRegistry,
         sourceRoots: capturedSourceRoots(capture.anchor),
@@ -201,6 +206,7 @@ test('a captured bundled workflow rediscovers its shared command and schema in b
       });
     } finally {
       binary = false;
+      Object.assign(records.BUNDLED_SCRIPT_PACKS.fake!.files, frozenFiles);
     }
   }
 });

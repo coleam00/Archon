@@ -59,6 +59,11 @@ const manifestFields = {
    * read. Each `path` is capture-relative with `/`. The captured pack reports each one with
    * its `error`, as the live pack did, so a broken own command never reads as absent and
    * falls back to the shared one, and the capture never holds bytes from outside a pack.
+   *
+   * Written only when a capture left a file out. An older Archon drops the field when it
+   * parses the manifest, so it computes a different `entryKey` for such a capture and
+   * refuses to resume a run stored with one; a capture that left nothing out keeps the key
+   * every version computes.
    */
   unavailable_pack_files: z.array(z.object({ path: z.string(), error: z.string() })).optional(),
 };

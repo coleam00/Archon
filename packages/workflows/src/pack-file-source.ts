@@ -1,4 +1,5 @@
-import { isAbsolute, relative, sep } from 'path';
+import { relative, sep } from 'path';
+import { isPathInside } from '@archon/paths';
 import { BUNDLED_COMMANDS, BUNDLED_SCRIPT_PACKS, isBinaryBuild } from './defaults/bundled-defaults';
 import { bundlesPackagedResources } from './defaults/bundle-inventory';
 import {
@@ -59,7 +60,7 @@ export async function packFilesAt(
   const captureRoot = [
     roots?.kind === 'captured' ? roots.anchor.root : undefined,
     roots?.installed.kind === 'captured' ? roots.installed.captureRoot : undefined,
-  ].find(root => root !== undefined && isInside(root, dir));
+  ].find(root => root !== undefined && isPathInside(root, dir));
   if (captureRoot === undefined) return directoryPackFiles(dir);
   const manifest = await readManifest(captureRoot);
   const prefix = `${relative(captureRoot, dir).split(sep).join('/')}/`;
@@ -68,9 +69,4 @@ export async function packFilesAt(
     if (path.startsWith(prefix)) gaps.set(path.slice(prefix.length), error);
   }
   return directoryPackFiles(dir, gaps);
-}
-
-function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel !== '' && !isAbsolute(rel) && rel.split(sep)[0] !== '..';
 }

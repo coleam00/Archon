@@ -364,6 +364,30 @@ nodes:
   );
 });
 
+test.skipIf(process.platform === 'win32')(
+  'single-file types keep the pack of a workflow folder linked in from elsewhere',
+  async () => {
+    const pack = join(cwd, '.archon', 'workflows', 'kit');
+    await mkdir(join(pack, '.shared', 'schemas'), { recursive: true });
+    await writeFile(
+      join(pack, '.shared', 'schemas', 'check.yaml'),
+      'type: object\nproperties:\n  ok: { type: boolean }\nrequired: [ok]\n'
+    );
+    const elsewhere = join(cwd, 'elsewhere', 'ext');
+    await mkdir(elsewhere, { recursive: true });
+    await writeFile(
+      join(elsewhere, 'ext.yaml'),
+      'name: ext\ndescription: d\nnodes:\n  - id: check\n    prompt: Check.\n    output_format: check\n'
+    );
+    await symlink(elsewhere, join(pack, 'ext'), 'dir');
+    const result = await generate({
+      target: join('.archon', 'workflows', 'kit', 'ext', 'ext.yaml'),
+      out: 'linked.ts',
+    });
+    expect(result).toMatchObject({ status: 'written', workflows: 1, nodes: 1 });
+  }
+);
+
 test('single-file types refuse a folder that pack discovery refuses, even beside a schema folder', async () => {
   const external = join(cwd, 'external');
   const folder = join(external, 'flow');

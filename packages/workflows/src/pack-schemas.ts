@@ -1,4 +1,4 @@
-import { locateYamlError, parseYaml } from './loader/yaml';
+import { isMapping, parsePackSchema, type PackSchemaEntry } from './pack-schema-entry';
 import { isValidWorkflowFolderSegment, PACK_SHARED_SCHEMAS_PATH } from './packaged-workflow';
 export { packSchemaName } from './pack-files';
 import {
@@ -15,7 +15,6 @@ import {
 } from './pack-files';
 import type { WorkflowPack } from './schemas/pack-settings';
 import { loadPackDeclaration } from './pack-settings';
-import { compileOutputSchema } from './structured-output';
 import { createLogger } from '@archon/paths';
 
 /** Lazy logger, under the discovery name pack warnings have always carried. */
@@ -24,8 +23,6 @@ function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('workflow.discovery');
   return cachedLog;
 }
-
-type PackSchemaEntry = { readonly schema: Record<string, unknown> } | { readonly error: string };
 
 /**
  * A pack's named output schemas, read once per pack through the pack-file lookup. Each
@@ -43,30 +40,6 @@ export interface PackSchemaCatalog {
 export interface PackParseContext {
   readonly pack: WorkflowPack;
   readonly schemas: PackSchemaCatalog;
-}
-
-function isMapping(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-/** One schema file's text as a usable schema, or the reason it is not one, naming `path`. */
-function parsePackSchema(text: string, path: string): PackSchemaEntry {
-  let schema: unknown;
-  try {
-    schema = parseYaml(text);
-  } catch (error) {
-    const position = locateYamlError(text);
-    const diagnostic = position
-      ? `:${position.line}:${position.col}: ${position.reason}`
-      : `: ${(error as Error).message}`;
-    return { error: `Invalid YAML in schema '${path}'${diagnostic}` };
-  }
-  if (!isMapping(schema)) return { error: `Schema '${path}' must hold a mapping` };
-  const compileError = compileOutputSchema(schema);
-  if (compileError !== null) {
-    return { error: `Schema '${path}' is not a usable JSON Schema: ${compileError}` };
-  }
-  return { schema };
 }
 
 function catalogEntry(file: PackFile): PackSchemaEntry | undefined {

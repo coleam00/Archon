@@ -291,8 +291,11 @@ async function selectFile(
   filePath: string,
   target: string
 ): Promise<Selection> {
+  // Pack membership follows the path as written: discovery reads a workflow folder that
+  // links elsewhere as part of the pack it sits in, so the file's real path would lose it.
   const folder = dirname(filePath);
-  const pack = await packHolding(workflowsRoot, dirname(folder));
+  const packPath = (await existingRealPath(dirname(folder))) ?? dirname(folder);
+  const pack = await packHolding(workflowsRoot, packPath);
   if (pack !== undefined) {
     const loaded = await loadPackWorkflowAt(
       { ...context, pack: pack.name, source: 'project', label: pack.name },
@@ -406,6 +409,15 @@ async function stablePath(path: string): Promise<string> {
 }
 
 /** A path target's real path: read from the invoking directory, then from the project. */
+/** The path target as written, resolved but not through its links, where it exists. */
+async function authoredPath(options: OutputTypesOptions, cwd: string): Promise<string | undefined> {
+  for (const base of [options.targetCwd ?? cwd, cwd]) {
+    const path = resolve(base, options.target);
+    if ((await existingRealPath(path)) !== undefined) return path;
+  }
+  return undefined;
+}
+
 async function resolveTargetPath(
   options: OutputTypesOptions,
   cwd: string
@@ -433,10 +445,16 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
   };
   // A bare word is a pack of the project before it is a workflow name.
   const targetPath = await resolveTargetPath(options, cwd);
+  const writtenPath = targetPath === undefined ? undefined : await authoredPath(options, cwd);
   const packPath = targetPath ?? (await existingRealPath(join(workflowsRoot, target)));
   const isDirectory = packPath !== undefined && (await stat(packPath)).isDirectory();
   if (targetPath !== undefined && !isDirectory) {
-    return await selectFile(context, workflowsRoot, targetPath, pathTarget(cwd, targetPath));
+    return await selectFile(
+      context,
+      workflowsRoot,
+      writtenPath ?? targetPath,
+      pathTarget(cwd, targetPath)
+    );
   }
   if (packPath !== undefined && isDirectory) {
     // A pack of the project reruns by its name; any other pack directory by its path.

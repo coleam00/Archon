@@ -1,5 +1,6 @@
 import { lstat, readFile, readdir, realpath, stat } from 'fs/promises';
-import { isAbsolute, join, relative, sep } from 'path';
+import { dirname, join } from 'path';
+import { isPathInside } from '@archon/paths';
 import {
   isValidWorkflowFolderSegment,
   PACK_SHARED_COMMANDS_PATH,
@@ -139,9 +140,45 @@ function isShared(packPath: string): boolean {
   return packPath === PACK_SHARED_DIRECTORY || packPath.startsWith(`${PACK_SHARED_DIRECTORY}/`);
 }
 
-function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === '' || (!isAbsolute(rel) && rel.split(sep)[0] !== '..');
+/** The first folder on the way to `packPath` that is a symlink to nothing, if any. */
+async function brokenAncestor(
+  files: DirectoryPackFiles,
+  packPath: string
+): Promise<UnreadablePackFile | undefined> {
+  const segments = packPath.split('/');
+  for (let end = 1; end < segments.length; end++) {
+    const path = packFilePath(files, segments.slice(0, end).join('/'));
+    try {
+      if (!(await lstat(path)).isSymbolicLink()) continue;
+    } catch {
+      return undefined;
+    }
+    try {
+      await realpath(path);
+    } catch (error) {
+      return {
+        kind: 'unreadable',
+        path,
+        message: `${path} is a symlink whose target does not exist`,
+        cause: error,
+      };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether every segment of `packPath` is spelled on disk exactly as asked. A
+ * case-insensitive volume answers `Check.md` for `check.md`; the embedded records, keyed
+ * by the names on disk, would not, so the folder lookup refuses the mismatch too.
+ */
+async function spelledExactly(files: DirectoryPackFiles, packPath: string): Promise<boolean> {
+  const segments = packPath.split('/');
+  for (let end = 1; end <= segments.length; end++) {
+    const parent = dirname(packFilePath(files, segments.slice(0, end).join('/')));
+    if (!(await readdir(parent)).includes(segments[end - 1] ?? '')) return false;
+  }
+  return true;
 }
 
 /**
@@ -156,8 +193,11 @@ async function locate(
   try {
     await lstat(path);
   } catch (error) {
-    if (isAbsence(error)) return undefined;
-    return { problem: unreadable(path, error) };
+    if (!isAbsence(error)) return { problem: unreadable(path, error) };
+    // Absent only when no folder on the way is a broken link: a dangling `commands/` link
+    // must not read as "no own command" and hand the lookup to the shared one.
+    const broken = await brokenAncestor(files, packPath);
+    return broken === undefined ? undefined : { problem: broken };
   }
   let real: string;
   try {
@@ -182,7 +222,7 @@ async function locate(
   } catch (error) {
     return { problem: unreadable(files.root, error) };
   }
-  if (!isInside(root, real)) {
+  if (!isPathInside(root, real, { includeRoot: true })) {
     return {
       problem: {
         kind: 'unreadable',
@@ -203,6 +243,7 @@ export async function readPackFile(files: PackFiles, packPath: string): Promise<
   if (located === undefined) return { kind: 'missing', path };
   if ('problem' in located) return located.problem;
   try {
+    if (!(await spelledExactly(files, packPath))) return { kind: 'missing', path };
     if (!(await stat(located.real)).isFile()) {
       return { kind: 'unreadable', path, message: `${path} is not a file` };
     }
@@ -227,26 +268,23 @@ export function readEmbeddedPackFile(files: EmbeddedPackFiles, packPath: string)
  * with its path, for the caller to scope to the lookups that needed it.
  */
 export async function listPackDirectory(
-  files: PackFiles,
+  files: DirectoryPackFiles,
   packDir: string
 ): Promise<{ names: readonly string[] } | { problem: UnreadablePackFile }> {
-  if (files.kind === 'embedded') {
-    const prefix = `${packDir}/`;
-    const names = new Set<string>();
-    // Embedded records hold files only; the first segment below the directory names one.
-    for (const path of Object.keys(files.files)) {
-      if (path.startsWith(prefix)) names.add(path.slice(prefix.length).split('/')[0] ?? '');
-    }
-    return { names: [...names].filter(Boolean).sort() };
-  }
   const path = packFilePath(files, packDir);
   const gap = recordedGap(files.gaps, packDir);
   if (gap !== undefined) return { problem: { kind: 'unreadable', path, message: gap } };
+  // A file a capture left out is still listed, so a lookup reports why, not "not found".
+  const recorded = [...files.gaps.keys()].flatMap(key =>
+    key.startsWith(`${packDir}/`) && !key.slice(packDir.length + 1).includes('/')
+      ? [key.slice(packDir.length + 1)]
+      : []
+  );
   const located = await locate(files, packDir);
-  if (located === undefined) return { names: [] };
+  if (located === undefined) return { names: recorded.sort() };
   if ('problem' in located) return located;
   try {
-    return { names: (await readdir(path)).sort() };
+    return { names: [...new Set([...(await readdir(path)), ...recorded])].sort() };
   } catch (error) {
     if (errnoCode(error) === 'ENOTDIR') return { names: [] };
     return { problem: unreadable(path, error) };
