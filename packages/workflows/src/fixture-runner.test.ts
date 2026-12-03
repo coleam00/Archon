@@ -697,7 +697,88 @@ describe('runFixtures', () => {
 
     expect(report.results[0]).toMatchObject({ pass: false, outcome: 'failed' });
     expect(report.results[0].failureReason).toBe(
-      'operational failure at review cannot satisfy expect: failed'
+      'operational failure at review cannot satisfy the fixture'
+    );
+  });
+
+  it.each([
+    {
+      name: 'a parallel interactive deadline under expect: cancelled',
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: rounds',
+        '    loop_group:',
+        '      max_iterations: 1',
+        '      until_bash: "exit 0"',
+        '      nodes:',
+        ...['first', 'second'].flatMap(id => [
+          `        - id: ${id}`,
+          '          timeout: 250',
+          '          loop:',
+          '            prompt: review',
+          '            interactive: true',
+          '            gate_message: Review required',
+          '            max_iterations: 1',
+          '            until_bash: "trap \'exit 0\' TERM; while :; do :; done"',
+        ]),
+        '  - id: stop',
+        '    cancel: stop',
+        '    depends_on: [rounds]',
+        '    trigger_rule: all_done',
+        '',
+      ].join('\n'),
+      body: [
+        'fixture:',
+        '  expect: cancelled',
+        'exec-code: true',
+        'first: continue',
+        'second: continue',
+      ],
+      failedAt: 'first',
+    },
+    {
+      name: 'a generated completion signal under expect: failed',
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: review',
+        '    trigger_rule: all_done',
+        '    loop:',
+        '      prompt: review',
+        '      until: DONE',
+        '      max_iterations: 2',
+        '      until_bash: "true"',
+        '',
+      ].join('\n'),
+      body: ['fixture:', '  expect: failed', '  fail-node: review', 'exec-code: true'],
+      failedAt: 'review',
+    },
+  ])('rejects $name', async ({ workflowYaml, body, failedAt }) => {
+    const { cwd } = writeTempProject({ workflowYaml, body: body.join('\n') });
+    await execFileAsync('git', ['init', '-q'], { cwd });
+    await execFileAsync(
+      'git',
+      [
+        '-c',
+        'user.name=fixture',
+        '-c',
+        'user.email=fixture@test',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'init',
+      ],
+      { cwd }
+    );
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+
+    expect(report.results[0]).toMatchObject({ pass: false, outcome: 'failed' });
+    expect(report.results[0].failureReason).toBe(
+      `operational failure at ${failedAt} cannot satisfy the fixture`
     );
   });
 

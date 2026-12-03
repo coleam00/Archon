@@ -18,7 +18,13 @@ import {
   type GraphPlan,
   type NodeOutput,
 } from '../schemas';
-import { hasAuthoredStub, recordFailed, recordSkipped, type DryRunContext } from './context';
+import {
+  firstOperationalFailure,
+  hasAuthoredStub,
+  recordFailed,
+  recordSkipped,
+  type DryRunContext,
+} from './context';
 import { simulateAgentOrExec } from './nodes/agent-exec';
 import { simulateGate } from './nodes/gate';
 import { simulateHalt } from './nodes/halt';
@@ -193,7 +199,7 @@ export async function simulateNodes(
       ? [layer.filter(node => !canSuspend(node)), layer.filter(canSuspend)]
       : [layer];
     for (const phase of phases) {
-      if (ctx.halted || ctx.survivingProbeTree || ctx.operationalFailure) return;
+      if (ctx.halted || ctx.survivingProbeTree || firstOperationalFailure(ctx.trace)) return;
       await simulatePhase(phase, outputs, ctx, iteration);
     }
   }
@@ -221,7 +227,7 @@ async function simulatePhase(
     );
   } else {
     for (const node of phase) {
-      if (ctx.halted || ctx.survivingProbeTree || ctx.operationalFailure) return;
+      if (ctx.halted || ctx.survivingProbeTree || firstOperationalFailure(ctx.trace)) return;
       await simulateLayerNode(node, outputs, ctx, iteration);
     }
   }

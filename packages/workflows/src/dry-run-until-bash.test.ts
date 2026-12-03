@@ -416,6 +416,58 @@ ${ending}`,
     }
   );
 
+  test.skipIf(process.platform === 'win32')(
+    'a deadline in one parallel interactive peer stops the whole run',
+    async () => {
+      const cwd = temporaryDirectory();
+      const peer = (id: string) => ({
+        id,
+        timeout: 250,
+        loop: {
+          prompt: 'review',
+          interactive: true,
+          gate_message: 'Review required',
+          max_iterations: 1,
+          until_bash: `trap 'exit 0' TERM; printf ${id} >> invoked; while :; do :; done`,
+        },
+      });
+      const result = await dryRunWorkflow({
+        cwd,
+        execCode: true,
+        stubs: { first: 'continue', second: 'continue' },
+        workflow: makeTestWorkflow({
+          name: 'parallel-deadline',
+          nodes: [
+            {
+              id: 'rounds',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'exit 0',
+                nodes: [
+                  peer('first'),
+                  peer('second'),
+                  {
+                    id: 'later',
+                    bash: 'touch later-ran',
+                    depends_on: ['first', 'second'],
+                    trigger_rule: 'all_done',
+                  },
+                ],
+              },
+            },
+            { id: 'stop', cancel: 'stop', depends_on: ['rounds'], trigger_rule: 'all_done' },
+          ],
+        }),
+      });
+      expect(result.outcome).toBe('failed');
+      expect(
+        result.trace.filter(entry => entry.state === 'failed' && entry.kind === 'operational')
+      ).toHaveLength(2);
+      expect(existsSync(join(cwd, 'later-ran'))).toBe(false);
+      expect(result.trace.some(entry => entry.nodeId === 'stop')).toBe(false);
+    }
+  );
+
   test('a probe without an explicit timeout uses the five-minute default', async () => {
     const execute = spyOn(subprocess, 'execOwnedProcessGroup');
     try {
@@ -621,6 +673,38 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
     expect(result.outcome).toBe('failed');
     expect(readFileSync(join(cwd, 'invoked'), 'utf8')).toBe('probe');
   });
+
+  test.each(['generated', 'authored empty'] as const)(
+    'a %s previous output reaches the probe as such',
+    async previous => {
+      const cwd = temporaryDirectory();
+      // Indirect expansion reads the variable without a template token, so only the
+      // environment itself can tell an absent previous output from an empty one.
+      const until_bash = [
+        'printf probe >> invoked',
+        'if [ ! -e round ]; then touch round; exit 7; fi',
+        'name=LOOP_PREV_OUTPUT',
+        'test "${!name+set}" = set && test -z "${!name}"',
+      ].join('; ');
+      const result = await dryRunWorkflow({
+        cwd,
+        execCode: true,
+        workflow: makeTestWorkflow({
+          name: 'previous-presence',
+          nodes: [
+            {
+              id: 'review',
+              trigger_rule: 'all_done',
+              loop: { prompt: 'review', max_iterations: 2, until_bash },
+            },
+          ],
+        }),
+        ...(previous === 'authored empty' ? { stubs: { review: '' } } : {}),
+      });
+      expect(result.outcome).toBe(previous === 'generated' ? 'failed' : 'completed');
+      expect(readFileSync(join(cwd, 'invoked'), 'utf8')).toBe('probeprobe');
+    }
+  );
 
   test.each(['field', 'signal'] as const)(
     'generated completion %s cannot bypass an enabled probe',

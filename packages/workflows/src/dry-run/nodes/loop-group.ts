@@ -70,18 +70,6 @@ export async function simulateLoopGroup(
       ctx.loopBodyScopes = outerLoopBodyScopes;
       ctx.loopGroupPath = outerLoopGroupPath;
     }
-    if (ctx.operationalFailure) {
-      recordFailed(
-        node,
-        outputs,
-        ctx,
-        `Operational probe failure in loop group body at iteration ${String(current)}`,
-        undefined,
-        iteration,
-        'operational'
-      );
-      return;
-    }
     loopPrevOutputs = bodyOutputs;
     const iterationResult: NodeOutput = loopGroupIterationOutput(bodyNodes, bodyOutputs) ?? {
       state: 'completed',

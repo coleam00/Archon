@@ -66,6 +66,7 @@ import { parseYaml } from './loader';
 import { attentionLabelsSchema } from './schemas/wait-node';
 import { fixtureResolvedTextFailure, fixtureWaitLabelsFailure } from './fixture-expectations';
 import { assertDisjointStubs } from './dry-run/stubs';
+import { firstOperationalFailure } from './dry-run/context';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -651,15 +652,15 @@ function fixtureOutcomeFailure(
   result: DryRunResult,
   declaration: FixtureDeclaration
 ): string | undefined {
+  // A deadline, a probe that cannot start or a missing verdict means the fixture never
+  // exercised what it declares, so no expectation, `failed` included, can match it.
+  const operational = firstOperationalFailure(result.trace);
+  if (operational !== undefined)
+    return `operational failure at ${operational.nodeId} cannot satisfy the fixture`;
   if (result.outcome !== declaration.expect) {
     return `expected ${declaration.expect}, dry-run reported ${result.outcome}`;
   }
   if (declaration.expect === 'failed') {
-    const operational = result.trace.find(
-      entry => entry.state === 'failed' && entry.kind === 'operational'
-    );
-    if (operational !== undefined)
-      return `operational failure at ${operational.nodeId} cannot satisfy expect: failed`;
     const failures = result.trace.filter(entry => entry.state === 'failed');
     const declared = declaration['fail-node'];
     const expected = (typeof declared === 'string' ? [declared] : [...(declared ?? [])]).sort();

@@ -128,7 +128,6 @@ export interface DryRunContext
   /** Always a subset of `missingStubs` — see {@link dryRunResultSchema}'s field doc. */
   toleratedMissingStubs: Set<string>;
   halted?: 'paused' | 'cancelled';
-  operationalFailure?: true;
   interactionAdmission?: InteractionAdmission;
   /** Workflow-level provider/model fallbacks, for the per-node resolution report. */
   scope: WorkflowModelScope;
@@ -294,7 +293,6 @@ export function recordFailed(
   kind?: 'operational'
 ): void {
   outputs.set(node.id, { state: 'failed', output: '', error: reason });
-  if (kind === 'operational') ctx.operationalFailure = true;
   ctx.trace.push({
     nodeId: node.id,
     nodeType: nodeType(node),
@@ -307,6 +305,18 @@ export function recordFailed(
     // so it keeps its resolution report.
     ...withResolution(node, ctx),
   });
+}
+
+/**
+ * The run's first operational failure: a probe that timed out, could not start or could
+ * not be trusted. Every context copy, including each interactive peer's, shares one
+ * trace, so this is the run-wide record the scheduler, the outcome and fixture matching
+ * all read. A per-context flag would be lost on a peer's copy.
+ */
+export function firstOperationalFailure(
+  trace: readonly DryRunTraceEntry[]
+): DryRunTraceEntry | undefined {
+  return trace.find(entry => entry.state === 'failed' && entry.kind === 'operational');
 }
 
 /**

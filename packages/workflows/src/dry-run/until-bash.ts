@@ -50,13 +50,15 @@ export async function evaluateLoopCompletion(
     hydrated,
     ctx.execCode ? 'incomplete' : 'assumed'
   );
+  // Operational, like a probe that cannot run: no authored expectation may count a
+  // missing verdict as the failure it exercised.
   if (
     ctx.execCode &&
     control.until_bash !== undefined &&
     ctx.generatedOutputs.has(hydrated) &&
     (completion.kind === 'field' || completion.kind === 'signal')
   )
-    throw new Error(
+    throw new DryRunProbeOperationalError(
       `Node '${node.id}' completion requires an authored or executed output, not a generated placeholder`
     );
   if (completion.kind !== 'incomplete' || !ctx.execCode || control.until_bash === undefined)
@@ -132,9 +134,11 @@ async function prepareProbeData(
     requiredContext,
     observationsAvailable
   );
-  // Shell and child-process environment reads are independent of template spelling.
+  // Shell and child-process environment reads are independent of template spelling, so a
+  // generated previous output is absent (`undefined` omits LOOP_PREV_OUTPUT), never empty:
+  // an empty value is what an authored empty stub delivers.
   const previousText =
-    previous !== undefined && !ctx.generatedOutputs.has(previous) ? previous.output : '';
+    previous === undefined ? '' : ctx.generatedOutputs.has(previous) ? undefined : previous.output;
   const listings = observationsAvailable
     ? await writeDryRunInvocationListings(ctx, {
         nodeId: node.id,

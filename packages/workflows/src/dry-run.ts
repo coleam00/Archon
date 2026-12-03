@@ -25,7 +25,7 @@ import {
   type ResolvedWorkflow,
   type RunCompletedOutcome,
 } from './schemas';
-import type { DryRunContext } from './dry-run/context';
+import { firstOperationalFailure, type DryRunContext } from './dry-run/context';
 import {
   dryRunResultSchema,
   type DryRunResult,
@@ -257,14 +257,17 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
     .map(nodeId => outputs.get(nodeId))
     .find(output => output?.state === 'completed' && output.output.trim())?.output;
   const anyFailed = [...outputs.values()].some(output => output.state === 'failed');
+  // An operational failure fails the run even when a peer paused or cancelled it.
   const outcome =
-    ctx.halted === 'paused'
-      ? 'paused'
-      : ctx.halted === 'cancelled'
-        ? 'cancelled'
-        : anyFailed
-          ? 'failed'
-          : 'completed';
+    firstOperationalFailure(ctx.trace) !== undefined
+      ? 'failed'
+      : ctx.halted === 'paused'
+        ? 'paused'
+        : ctx.halted === 'cancelled'
+          ? 'cancelled'
+          : anyFailed
+            ? 'failed'
+            : 'completed';
   const completedOutcome =
     outcome === 'completed'
       ? resolveDryRunOutcome(options.workflow, outputs, ctx.consumedStubs, ctx.execCode)
