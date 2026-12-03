@@ -87,12 +87,13 @@ export async function refreshBrowserPush(): Promise<void> {
   if (reason || state.busy) return;
   update({ busy: true });
   try {
-    await forgetEnclosingSubscriptions();
+    // A failed cleanup is reported but must not stop this UI's own refresh.
+    const cleanupError = await forgetEnclosingSubscriptions().then(() => null, errorDetail);
     const registration = await ownRegistration();
     const subscription = await registration?.pushManager.getSubscription();
     update({ enabled: subscription !== null && subscription !== undefined });
     if (subscription) await subscribeWebPush(subscriptionBody(subscription));
-    update({ error: null });
+    update({ error: cleanupError });
   } catch (err) {
     update({ error: errorDetail(err) });
   } finally {

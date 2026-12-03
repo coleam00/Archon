@@ -87,3 +87,48 @@ test('under a base path, enclosing and foreign workers are not this UI’s subsc
   expect(stale.unsubscribe).not.toHaveBeenCalled();
   expect(foreign.unsubscribe).not.toHaveBeenCalled();
 });
+
+test('a failed enclosing cleanup still refreshes this UI’s subscription', async () => {
+  const stale = pushRegistration(
+    'http://localhost/',
+    'http://localhost/attention-sw.js',
+    'https://push.example/stale'
+  );
+  const own = pushRegistration(
+    'http://localhost/tools/archon/',
+    'http://localhost/tools/archon/attention-sw.js',
+    'https://push.example/own'
+  );
+  const fetcher = mock(
+    async (_url: string, options?: RequestInit) =>
+      new Response(
+        JSON.stringify(
+          options?.method === 'DELETE' ? { error: 'cleanup failed' } : { success: true }
+        ),
+        {
+          status: options?.method === 'DELETE' ? 500 : 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      )
+  );
+  setGlobal('window', {
+    isSecureContext: true,
+    location: { origin: 'http://localhost', href: 'http://localhost/tools/archon/runs' },
+  });
+  setGlobal('PushManager', function () {});
+  setGlobal('Notification', {});
+  setGlobal('navigator', {
+    serviceWorker: {
+      getRegistration: async () => own,
+      getRegistrations: async () => [stale, own],
+    },
+  });
+  setGlobal('fetch', fetcher);
+  await refreshBrowserPush();
+  expect(getBrowserPushState().enabled).toBe(true);
+  expect(getBrowserPushState().error).toContain('cleanup failed');
+  expect(fetcher.mock.calls.map(call => call[1]?.method)).toEqual(['DELETE', 'POST']);
+  expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)).endpoint).toBe(
+    'https://push.example/own'
+  );
+});
