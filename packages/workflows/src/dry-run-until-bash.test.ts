@@ -480,6 +480,99 @@ ${ending}`,
     }
   );
 
+  test.each(process.platform === 'win32' ? [] : (['loop', 'loop_group'] as const))(
+    'a %s probe does not start after a peer recorded an operational failure',
+    async kind => {
+      const cwd = temporaryDirectory();
+      const peer = (
+        form: 'loop' | 'loop_group',
+        id: string,
+        until_bash: string,
+        timeout: number
+      ) =>
+        form === 'loop'
+          ? {
+              id,
+              timeout,
+              loop: {
+                prompt: 'review',
+                interactive: true,
+                gate_message: 'Review required',
+                max_iterations: 1,
+                until_bash,
+              },
+            }
+          : {
+              id,
+              timeout,
+              loop_group: {
+                interactive: true,
+                gate_message: 'Review required',
+                max_iterations: 1,
+                until_bash,
+                nodes: [{ id: `${id}-body`, prompt: 'review' }],
+              },
+            };
+      const readWrite = dryRunListings.writeDryRunInvocationListings;
+      // Hold the second peer at the listing boundary until the first peer's deadline
+      // has been recorded, which is where the previous round still spawned a probe.
+      const writer = spyOn(dryRunListings, 'writeDryRunInvocationListings').mockImplementation(
+        async (ctx, running) => {
+          if (running?.nodeId === 'held') {
+            for (let waited = 0; waited < 200 && !existsSync(join(cwd, 'term-handler')); waited++)
+              await Bun.sleep(5);
+            await Bun.sleep(20);
+          }
+          return readWrite(ctx, running);
+        }
+      );
+      const other = kind === 'loop' ? 'loop_group' : 'loop';
+      const stubs: Record<string, string> = { failing: 'continue', held: 'continue' };
+      if (other === 'loop_group') stubs['failing-body'] = 'continue';
+      if (kind === 'loop_group') stubs['held-body'] = 'continue';
+      try {
+        const result = await dryRunWorkflow({
+          cwd,
+          execCode: true,
+          stubs,
+          workflow: makeTestWorkflow({
+            name: 'held-peer',
+            nodes: [
+              {
+                id: 'rounds',
+                loop_group: {
+                  max_iterations: 1,
+                  until_bash: 'exit 0',
+                  nodes: [
+                    peer(
+                      other,
+                      'failing',
+                      "trap 'printf terminated >> term-handler; exit 0' TERM; while :; do :; done",
+                      100
+                    ),
+                    peer(kind, 'held', 'printf held >> invoked', 5_000),
+                  ],
+                },
+              },
+            ],
+          }),
+        });
+        expect(result.outcome).toBe('failed');
+        expect(result.trace.find(entry => entry.nodeId === 'failing')).toMatchObject({
+          state: 'failed',
+          kind: 'operational',
+        });
+        expect(result.trace.find(entry => entry.nodeId === 'held')).toMatchObject({
+          state: 'failed',
+          kind: 'operational',
+        });
+        expect(existsSync(join(cwd, 'invoked'))).toBe(false);
+      } finally {
+        writer.mockRestore();
+      }
+    }
+  );
+
   test('a probe without an explicit timeout uses the five-minute default', async () => {
     const execute = spyOn(subprocess, 'execOwnedProcessGroup');
     try {
@@ -1126,10 +1219,15 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
     const cwd = temporaryDirectory();
     const artifacts: string[] = [];
     const scratch: string[] = [];
+    // Both probes must spawn before either fails, as they do when a deadline fires
+    // after both are running; the run-wide stop is re-read only before a spawn.
+    const bothSpawned = Promise.withResolvers<void>();
     const execute = spyOn(subprocess, 'execOwnedProcessGroup').mockImplementation(
       async (_command, _args, options) => {
         if (options.env?.ARTIFACTS_DIR) artifacts.push(options.env.ARTIFACTS_DIR);
         if (options.env?.NODE_SCRATCH_DIR) scratch.push(options.env.NODE_SCRATCH_DIR);
+        if (artifacts.length === 2) bothSpawned.resolve();
+        else await bothSpawned.promise;
         throw Object.assign(new Error('process group still alive'), {
           code: 0,
           treeSurvived: true,
