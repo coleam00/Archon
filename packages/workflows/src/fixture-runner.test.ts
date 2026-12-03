@@ -736,7 +736,8 @@ describe('runFixtures', () => {
         'first: continue',
         'second: continue',
       ],
-      failedAt: 'first',
+      // The peers race to their deadline, so either may record the run's first failure.
+      failedAt: '(first|second)',
     },
     {
       name: 'a generated completion signal under expect: failed',
@@ -777,8 +778,8 @@ describe('runFixtures', () => {
     const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
 
     expect(report.results[0]).toMatchObject({ pass: false, outcome: 'failed' });
-    expect(report.results[0].failureReason).toBe(
-      `operational failure at ${failedAt} cannot satisfy the fixture`
+    expect(report.results[0].failureReason).toMatch(
+      new RegExp(`^operational failure at ${failedAt} cannot satisfy the fixture$`)
     );
   });
 
