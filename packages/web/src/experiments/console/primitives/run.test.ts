@@ -641,6 +641,11 @@ test('running advisories are normalized through API metadata and disappear for t
   const live = toRun(raw({ id: 'live', workflow_name: 'work', status: 'running', metadata }));
   expect(live.toolCallAttention).toEqual([call]);
   expect(runStatusLabel(live)).toBe('Running · tool call needs attention');
+  // Run activity after the tool's last progress makes the same stall informational, and the
+  // label says what is observed rather than what to act on.
+  expect(runStatusLabel({ ...live, lastActivityAt: '2026-10-01T00:10:00Z' })).toBe(
+    'Running · tool calls silent'
+  );
   // A stalled tool call keeps naming its cause when the owner is also gone or unobservable.
   for (const observation of ['unreachable', 'unknown'] as const)
     expect(runStatusLabel({ ...live, ownerObservation: observation })).toBe(

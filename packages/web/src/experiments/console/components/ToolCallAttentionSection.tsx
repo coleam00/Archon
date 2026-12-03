@@ -1,13 +1,10 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import type { Run } from '../primitives/run';
 import { elapsedSince, formatElapsed } from '../lib/format';
+import { toolCallSilenceIsInformational } from '../lib/run-status';
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
-
-function latestProgress(calls: NonNullable<Run['toolCallAttention']>): string | undefined {
-  return calls.map(call => call.lastProgressAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-}
 
 export function ToolCallAttentionSection({
   run,
@@ -39,11 +36,7 @@ export function ToolCallAttentionSection({
         <p>{shown}</p>
       </div>
     );
-  const progressAt = latestProgress(calls);
-  const activityAfterProgress =
-    progressAt !== undefined &&
-    run.lastActivityAt != null &&
-    Date.parse(run.lastActivityAt) > Date.parse(progressAt);
+  const activityAfterProgress = toolCallSilenceIsInformational(run);
   const endTurn = async (): Promise<void> => {
     setBusy(true);
     setNotice(null);

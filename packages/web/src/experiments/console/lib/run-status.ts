@@ -53,9 +53,40 @@ export function runStatusLabel(run: Run): string {
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
 
-// A stalled tool call outranks the owner state: it is the one the operator can act on.
+/** The newest progress any of a run's stalled calls recorded, if it has any. */
+export function latestToolProgress(
+  calls: NonNullable<Run['toolCallAttention']>
+): string | undefined {
+  return calls.map(call => call.lastProgressAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+}
+
+/**
+ * Whether a stalled call is only informational: the run recorded activity after the tool's
+ * last progress. `last_activity_at` is a throttled heartbeat, so it says the run is alive,
+ * not that the command is fine — the section's notice says exactly that, and the label
+ * must not claim more.
+ */
+export function toolCallSilenceIsInformational(
+  run: Pick<Run, 'toolCallAttention' | 'lastActivityAt'>
+): boolean {
+  const calls = run.toolCallAttention;
+  if (calls === null || calls === undefined || calls.length === 0) return false;
+  const progressAt = latestToolProgress(calls);
+  return (
+    progressAt !== undefined &&
+    run.lastActivityAt != null &&
+    Date.parse(run.lastActivityAt) > Date.parse(progressAt)
+  );
+}
+
+// A stalled tool call outranks the owner state: it is the one the operator can act on —
+// except when the run's own activity explains the silence, which the section calls
+// informational. The label then says what is observed instead of what to act on.
 function runningStatusLabel(run: Run): string {
-  if (run.toolCallAttention?.length) return 'Running · tool call needs attention';
+  if (run.toolCallAttention?.length)
+    return toolCallSilenceIsInformational(run)
+      ? 'Running · tool calls silent'
+      : 'Running · tool call needs attention';
   if (run.operatorPause?.state === 'requested') return 'Running · pause requested';
   if (run.ownerObservation === 'unreachable') return 'Running · owner not answering';
   if (run.ownerObservation === 'unknown') return 'Running · owner unknown';
