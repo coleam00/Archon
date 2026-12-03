@@ -167,7 +167,9 @@ test('the embedded pack prefers a workflow own command over the shared one, as l
   expect(await resolvePackagedCommand(roots, both)).toMatchObject({ content: 'Own wins.\n' });
   binary = true;
   try {
-    expect(await resolvePackagedCommand(roots, both)).toMatchObject({ content: 'Own wins.\n' });
+    // A binary reads its embedded records, never a folder at the bundled path.
+    const noFolder = { ...roots, bundledWorkflows: join(root, 'no-bundled-folder') };
+    expect(await resolvePackagedCommand(noFolder, both)).toMatchObject({ content: 'Own wins.\n' });
   } finally {
     binary = false;
   }

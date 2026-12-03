@@ -136,6 +136,18 @@ test('a workflow folder with two YAML files fails with the discovery error', asy
   );
 });
 
+test('a command path that live lookup cannot read fails generation instead of leaving the shared prompt to answer', async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-command-dir-')));
+  await writeTree(root, {
+    'workflows/selected/flow/main.yaml': 'name: main\n',
+    'workflows/selected/flow/commands/check.md/stray.txt': 'a directory, not a prompt',
+    'workflows/selected/.shared/commands/check.md': 'shared prompt\n',
+  });
+  await expect(collectBundleSources(join(root, 'workflows'), ['selected'])).rejects.toThrow(
+    'is not a file'
+  );
+});
+
 test('discovery and bundle entry points infer the same runtimes', async () => {
   const root = track(await mkdtemp(join(tmpdir(), 'archon-script-runtimes-')));
   await writeTree(root, {
