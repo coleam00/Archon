@@ -19,7 +19,12 @@ import {
   redactSubprocessError,
   type RawSubprocessRejection,
 } from '../subprocess';
-import { bindingShellContext, resolveText, type DryRunContext } from './context';
+import {
+  bindingShellContext,
+  firstOperationalFailure,
+  resolveText,
+  type DryRunContext,
+} from './context';
 import { writeDryRunInvocationListings } from './invocation-listings';
 import { loopIterationCompletes, type SimulatedCompletion } from './loop-completion';
 import { prepareCodeExecution } from './nodes/exec';
@@ -36,6 +41,12 @@ export class DryRunProbeOperationalError extends Error {
   }
 }
 
+/**
+ * `stopped`: another peer failed the run while this probe was being set up, so it never
+ * spawned. The caller records nothing; the run's first operational failure owns the verdict.
+ */
+export type ProbeCompletion = SimulatedCompletion | { kind: 'stopped' };
+
 export async function evaluateLoopCompletion(
   node: LoopNode | LoopGroupNode,
   hydrated: NodeOutput,
@@ -43,7 +54,7 @@ export async function evaluateLoopCompletion(
   ctx: DryRunContext,
   previous?: NodeOutput,
   loopBodyScopes: readonly LoopBodyScope[] = ctx.loopBodyScopes
-): Promise<SimulatedCompletion> {
+): Promise<ProbeCompletion> {
   const control = node.kind === 'loop' ? node.loop : node.loop_group;
   const completion = loopIterationCompletes(
     control,
@@ -99,6 +110,9 @@ export async function evaluateLoopCompletion(
     });
     const command = resolveBashPath();
     const invocation = bashInvocation(code);
+    // The last synchronous point before spawn: setup above awaits, and a peer may have
+    // failed the run meanwhile.
+    if (firstOperationalFailure(ctx.trace)) return { kind: 'stopped' };
     return await executeProbe(command, invocation, ctx, env, timeout, label, credentialValues);
   } catch (error) {
     throw new DryRunProbeOperationalError(

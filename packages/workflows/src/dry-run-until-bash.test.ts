@@ -431,10 +431,38 @@ ${ending}`,
           until_bash: `trap 'exit 0' TERM; printf ${id} >> invoked; while :; do :; done`,
         },
       });
+      // The held peers are still in probe setup when the others time out; releasing setup
+      // only once the shared trace records that failure must not spawn their probes.
+      const prepare = dryRunListings.writeDryRunInvocationListings;
+      const listings = spyOn(dryRunListings, 'writeDryRunInvocationListings').mockImplementation(
+        async (ctx, running) => {
+          if (running?.nodeId.startsWith('held_')) {
+            const deadline = Date.now() + 5_000;
+            while (
+              Date.now() < deadline &&
+              !ctx.trace.some(entry => entry.state === 'failed' && entry.kind === 'operational')
+            )
+              await Bun.sleep(10);
+          }
+          return prepare(ctx, running);
+        }
+      );
+      const held = {
+        interactive: true,
+        gate_message: 'Review required',
+        max_iterations: 1,
+        on_exhausted: 'complete',
+      } as const;
       const result = await dryRunWorkflow({
         cwd,
         execCode: true,
-        stubs: { first: 'continue', second: 'continue', slow: 'continue' },
+        stubs: {
+          first: 'continue',
+          second: 'continue',
+          slow: 'continue',
+          held_loop: 'continue',
+          held_body: 'continue',
+        },
         workflow: makeTestWorkflow({
           name: 'parallel-deadline',
           nodes: [
@@ -458,9 +486,21 @@ ${ending}`,
                     },
                   },
                   {
+                    id: 'held_loop',
+                    loop: { ...held, prompt: 'review', until_bash: 'touch held-loop-ran' },
+                  },
+                  {
+                    id: 'held_group',
+                    loop_group: {
+                      ...held,
+                      until_bash: 'touch held-group-ran',
+                      nodes: [{ id: 'held_body', prompt: 'review' }],
+                    },
+                  },
+                  {
                     id: 'later',
                     bash: 'touch later-ran',
-                    depends_on: ['first', 'second', 'slow'],
+                    depends_on: ['first', 'second', 'slow', 'held_loop', 'held_group'],
                     trigger_rule: 'all_done',
                   },
                 ],
@@ -469,12 +509,16 @@ ${ending}`,
             { id: 'stop', cancel: 'stop', depends_on: ['rounds'], trigger_rule: 'all_done' },
           ],
         }),
-      });
+      }).finally(() => listings.mockRestore());
       expect(result.outcome).toBe('failed');
       expect(
         result.trace.filter(entry => entry.state === 'failed' && entry.kind === 'operational')
       ).toHaveLength(2);
       expect(readFileSync(join(cwd, 'slow-probes'), 'utf8')).toBe('slow');
+      expect(existsSync(join(cwd, 'held-loop-ran'))).toBe(false);
+      expect(existsSync(join(cwd, 'held-group-ran'))).toBe(false);
+      expect(result.trace.some(entry => entry.nodeId.startsWith('held_g'))).toBe(false);
+      expect(result.trace.some(entry => entry.nodeId === 'held_loop')).toBe(false);
       expect(existsSync(join(cwd, 'later-ran'))).toBe(false);
       expect(result.trace.some(entry => entry.nodeId === 'stop')).toBe(false);
     }
@@ -1173,9 +1217,11 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
           }),
         })
       ).rejects.toBeInstanceOf(DryRunProbeTreeSurvivedError);
-      expect(execute).toHaveBeenCalledTimes(2);
-      expect(artifacts).toHaveLength(2);
-      expect(scratch).toHaveLength(2);
+      // A peer still in probe setup when the first tree survives spawns nothing, so the
+      // count depends on timing; every probe that did launch keeps its storage.
+      expect(execute).toHaveBeenCalled();
+      expect(artifacts).toHaveLength(execute.mock.calls.length);
+      expect(scratch).toHaveLength(execute.mock.calls.length);
       for (const path of [...artifacts, ...scratch]) expect(existsSync(path)).toBe(true);
     } finally {
       execute.mockRestore();
