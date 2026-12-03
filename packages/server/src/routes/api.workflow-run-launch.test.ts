@@ -1440,7 +1440,7 @@ describe('POST /api/workflows/:name/run', () => {
       expect(await response.json()).toMatchObject({
         error: expect.stringContaining("does not define workflow 'deploy'"),
       });
-      expect(resolve).toHaveBeenCalledOnce();
+      expect(resolve).toHaveBeenCalledTimes(1);
       expect(mockAddMessage).not.toHaveBeenCalled();
       expect(mockHandleMessage).not.toHaveBeenCalled();
     } finally {

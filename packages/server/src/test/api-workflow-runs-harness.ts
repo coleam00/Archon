@@ -128,6 +128,7 @@ export const mockFindConversationByPlatformId = mock(
       platform_type: string;
       deleted_at: Date | null;
       codebase_id: string | null;
+      cwd?: string;
     }
 );
 export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
