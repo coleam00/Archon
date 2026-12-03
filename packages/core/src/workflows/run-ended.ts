@@ -516,7 +516,8 @@ export type RebuiltStart =
 /**
  * A waiting start as `file` builds it now (`bindingReceipt`), keeping the item it was
  * matched for and its recorded checkout hand-off: the intent, or the refusal the receipt
- * would record (an input that does not map).
+ * would record — an input that does not map, or a checkout `file` newly takes that the
+ * stored intent recorded no hand-off for.
  */
 export function rebuiltStart(
   file: OnBinding,
