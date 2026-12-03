@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
+import { requestEndTurn } from '@archon/core/operations/end-turn';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import {
   AbandonOwnerNotStoppedError,
@@ -103,6 +104,25 @@ const signalWorkflowWaitRoute = createRoute({
     400: jsonError('Run is not waiting on this event'),
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
+    500: jsonError('Server error'),
+  },
+});
+
+const requestEndTurnRoute = createRoute({
+  method: 'post',
+  path: '/api/workflows/runs/{runId}/end-turn',
+  tags: ['Workflows'],
+  summary: 'Record a request to end stalled tool turns without cancelling the run',
+  request: { params: z.object({ runId: z.string() }) },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: workflowRunActionResponseSchema } },
+      description: 'End-turn request recorded',
+    },
+    400: jsonError('Run has no stalled tools or background work to end'),
+    403: jsonError('Run action forbidden'),
+    404: jsonError('Not found'),
+    409: jsonError('The run stopped or its attention became unreadable'),
     500: jsonError('Server error'),
   },
 });
@@ -292,6 +312,33 @@ export function registerRunControlRoutes(
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
       getLog().error({ err: error, runId, event }, 'signal_workflow_wait_api_failed');
       return apiError(c, 500, 'Failed to signal workflow wait');
+    }
+  });
+
+  registerOpenApiRoute(requestEndTurnRoute, async c => {
+    const runId = c.req.param('runId') ?? '';
+    try {
+      const store = createWorkflowStore();
+      const run = await store.getWorkflowRun(runId);
+      if (!run) return apiError(c, 404, 'Workflow run not found');
+      await assertRunActionAllowed(run, await resolveRunActor(c), 'cancel');
+      const result = await requestEndTurn(store, runId);
+      if (result.kind === 'refused') {
+        if (result.reason === 'not_found') return apiError(c, 404, 'Workflow run not found');
+        if (result.reason === 'nothing_stalled')
+          return apiError(c, 400, 'Run has no stalled tools or background work to end');
+        if (result.reason === 'unreadable_attention')
+          return apiError(c, 409, 'Run attention is unreadable');
+        return apiError(c, 409, 'Run is no longer running; no end-turn request was recorded');
+      }
+      return c.json({
+        success: true,
+        message: `Recorded an end-turn request for ${result.nodes.join(', ')}. A live owner ends the observed stall if it is still active.`,
+      });
+    } catch (error) {
+      if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
+      getLog().error({ err: error, runId }, 'api.workflow_run_end_turn_failed');
+      return apiError(c, 500, 'Failed to record end-turn request');
     }
   });
 

@@ -84,6 +84,7 @@ export const mockFindWorkflowRunsByIdPrefix = mock<IWorkflowStore['findWorkflowR
   async () => []
 );
 export const mockGetWorkflowRun = mock(async (_id: string) => null as null | MockWorkflowRun);
+export const mockUpdateWorkflowRunMetadataIfRunning = mock(async () => true);
 export const mockListDueWorkflowContinuations = mock<
   IWorkflowStore['listDueWorkflowContinuations']
 >(async () => []);
@@ -418,6 +419,7 @@ mock.module('@archon/core/db/workflows', () => ({
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
   getWorkflowRunForAttention: mockGetWorkflowRun,
+  updateWorkflowRunMetadataIfRunning: mockUpdateWorkflowRunMetadataIfRunning,
   findChildRuns: mockFindChildRuns,
   cancelWorkflowRun: mockCancelWorkflowRun,
   deleteWorkflowRun: mockDeleteWorkflowRun,

@@ -101,7 +101,7 @@ export function RunDetailHeader({
         </span>
       </div>
 
-      <ToolCallAttentionSection run={run} />
+      <ToolCallAttentionSection run={run} allowEndTurn />
       <RunOutcomeBadge outcome={run.outcome} terminalRecord={run.terminalRecord} />
 
       {/* Workflow name */}

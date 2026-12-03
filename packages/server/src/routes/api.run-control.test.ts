@@ -7,6 +7,7 @@ import {
   realGetUserById,
   mockGetUserById,
   mockGetWorkflowRun,
+  mockUpdateWorkflowRunMetadataIfRunning,
   mockCancelWorkflowRun,
   mockGetConversationById,
   mockHandleMessage,
@@ -34,6 +35,76 @@ import { WorkflowRunDeleteRefusedError } from '@archon/workflows/store';
 import type { RunActor } from '@archon/core';
 import * as sqlHost from '@archon/core/workflows/sql-host';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
+
+const STALLED_CALL = {
+  streamId: 'stream',
+  nodeId: 'review',
+  provider: 'codex',
+  toolCallId: 'tool',
+  name: 'bash',
+  startedAt: '2026-12-03T00:00:00.000Z',
+  lastProgressAt: '2026-12-03T00:00:00.000Z',
+  raisedAt: '2026-12-03T00:30:00.000Z',
+  thresholdMs: 1_800_000,
+};
+
+describe('POST /api/workflows/runs/:runId/end-turn', () => {
+  beforeEach(() => {
+    mockGetWorkflowRun.mockReset();
+    mockUpdateWorkflowRunMetadataIfRunning.mockReset();
+    mockUpdateWorkflowRunMetadataIfRunning.mockResolvedValue(true);
+  });
+
+  test('records a request without cancelling the run', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_RUNNING_RUN,
+      metadata: { tool_call_attention: [STALLED_CALL] },
+    });
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
+      method: 'POST',
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true,
+      message:
+        'Recorded an end-turn request for review. A live owner ends the observed stall if it is still active.',
+    });
+    expect(mockUpdateWorkflowRunMetadataIfRunning).toHaveBeenCalledTimes(1);
+  });
+
+  test('returns 400 when nothing is stalled', async () => {
+    mockGetWorkflowRun.mockResolvedValue({ ...MOCK_RUNNING_RUN, metadata: {} });
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
+      method: 'POST',
+    });
+    expect(response.status).toBe(400);
+    expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
+  });
+
+  test('returns 409 when the run stops before the conditional write', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_RUNNING_RUN,
+      metadata: { tool_call_attention: [STALLED_CALL] },
+    });
+    mockUpdateWorkflowRunMetadataIfRunning.mockResolvedValue(false);
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
+      method: 'POST',
+    });
+    expect(response.status).toBe(409);
+  });
+
+  test('returns 404 for an unknown run', async () => {
+    mockGetWorkflowRun.mockResolvedValue(null);
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/unknown/end-turn', {
+      method: 'POST',
+    });
+    expect(response.status).toBe(404);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Tests: POST /api/workflows/runs/:runId/cancel

@@ -30,10 +30,11 @@ test('the shared detail header shows succeeded terminal output', () => {
   expect(html).toContain('The change is delivered.');
 });
 
-test('the detail header displays live tool attention', () => {
+test('the detail header explains live tool attention and offers the end-turn action', () => {
   const run = toRun({
     ...detailFixture.run,
     status: 'running',
+    last_activity_at: new Date().toISOString(),
     metadata: {
       tool_call_attention: [
         {
@@ -56,10 +57,13 @@ test('the detail header displays live tool attention', () => {
       <RunDetailHeader run={run} projectName="Archon" projectId={undefined} />
     </MemoryRouter>
   );
-  expect(html).toContain('Work remains running');
+  expect(html).toContain('recorded activity more recently');
+  expect(html).toContain('not in Needs you');
   expect(html).toContain('implement');
   expect(html).toContain('bun test [REDACTED]');
   expect(html).toContain('no progress');
+  expect(html).toContain('End stalled turn');
+  expect(html).not.toContain('hung');
 });
 
 test('the detail header names an unreachable owner and stops the live dot', () => {
