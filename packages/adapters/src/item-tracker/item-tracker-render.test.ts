@@ -92,3 +92,24 @@ test('the rendered free text reads as written after removing the separator', () 
     'plan @reviewer'
   );
 });
+
+test('a code span stays runnable while the prose around it cannot mention', () => {
+  const withCommand: StoredItemAsk = {
+    ...ask,
+    ask: {
+      ...ask.ask,
+      question: 'Run `npm install @scope/pkg` and ask @reviewer.',
+    },
+  };
+  const body = renderAsk(withCommand).body;
+  expect(body).toContain('`npm install @scope/pkg`');
+  expect(body).toContain('@\u200breviewer');
+});
+
+test('an unclosed code span does not leave the rest of the text able to mention', () => {
+  const unclosed: StoredItemAsk = {
+    ...ask,
+    ask: { ...ask.ask, question: 'An open `tick and ask @reviewer.' },
+  };
+  expect(renderAsk(unclosed).body).toContain('@\u200breviewer');
+});

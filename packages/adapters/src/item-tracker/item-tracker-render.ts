@@ -246,9 +246,9 @@ export function renderResult(
 
 /** Free text as a Markdown quote, so its own lines cannot become structure. */
 function quote(text: string): string {
-  return text
+  return withoutMentions(text)
     .split(/\r?\n/)
-    .map(textLine => `> ${withoutMentions(textLine)}`)
+    .map(textLine => `> ${textLine}`)
     .join('\n');
 }
 
@@ -257,9 +257,25 @@ function line(text: string): string {
 }
 
 /**
- * A forge-neutral separator after every `@`, so free text that names an account or a
- * package reads as written without becoming a notification.
+ * A forge-neutral separator after every `@` outside a code span, so free text that names an
+ * account or a package reads as written without becoming a notification. A code span is left
+ * alone: a forge does not resolve mentions there, and a copied command must stay runnable.
  */
 function withoutMentions(text: string): string {
-  return text.replaceAll('@', '@\u200b');
+  const escaped = (span: string): string => span.replaceAll('@', '@\u200b');
+  let out = '';
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] !== '`') {
+      out += escaped(text[index] ?? '');
+      index += 1;
+      continue;
+    }
+    const fence = /^`+/.exec(text.slice(index))?.[0] ?? '`';
+    const close = text.indexOf(fence, index + fence.length);
+    if (close === -1) return out + escaped(text.slice(index));
+    out += text.slice(index, close + fence.length);
+    index = close + fence.length;
+  }
+  return out;
 }
