@@ -69,7 +69,6 @@ const listWorkflowRunsRoute = createRoute({
       content: { 'application/json': { schema: workflowRunListResponseSchema } },
       description: 'OK',
     },
-    400: jsonError('Invalid limit'),
     500: jsonError('Server error'),
   },
 });

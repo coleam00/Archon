@@ -468,6 +468,8 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     const harness = await makeHarness();
     try {
       await stopOnItem(harness);
+      const failed = await startOnItem(harness);
+      await harness.store.failWorkflowRun(failed, 'failed candidate');
       const recorded = await recordItemEnd(harness.store, end, operator, 'cli');
       // A start on another item holds the resource, so the starts on this item queue.
       const { start, claimed } = starts(harness);
@@ -483,12 +485,14 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       });
       expect(observing?.status).toBe('queued');
       expect(await holding(harness)).toEqual(recorded);
+      expect(await openWorkIds(harness)).toEqual([]);
       // Nor does it keep the item from being ended again.
       await recordItemEnd(harness.store, end, operator, 'cli');
 
       const step = (await start('pr-7', {})).result;
       expect(step?.status).toBe('queued');
       expect(await holding(harness)).toBeNull();
+      expect(await openWorkIds(harness)).toEqual([failed]);
     } finally {
       await harness.close();
     }
