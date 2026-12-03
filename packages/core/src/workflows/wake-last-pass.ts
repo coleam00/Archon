@@ -39,6 +39,17 @@ export type WakeRetentionResult = Required<
 > &
   Pick<z.infer<typeof retentionPartSchema>, 'events'>;
 
+/**
+ * One process that wrote this record. Two wakers can share a record (a hand `--watch` and
+ * serve's scheduler), and the last writer alone proves nothing about the other.
+ */
+const wakeWriterSchema = z.object({
+  at: z.string(),
+  pid: z.number(),
+  /** Absent from a record an older binary wrote: this process cannot tell whose it was. */
+  host: z.string().optional(),
+});
+
 // A persisted document older and newer binaries both read: unknown keys are dropped, not refused.
 export const wakeLastPassSchema = z.object({
   at: z.string(),
@@ -58,6 +69,12 @@ export const wakeLastPassSchema = z.object({
   lastFailure: z.object({ at: z.string(), errors: z.array(z.string()) }).optional(),
   /** The sources file the watcher loaded, so a reader can tell what the job observes. */
   sources: z.string().optional(),
+  /**
+   * Every writer whose pass is still evidence, keyed by `host:pid`, kept in step with the
+   * top-level fields the record has always carried. A reader that does not know the field
+   * reads the top-level pass, which is what an older binary wrote and still writes.
+   */
+  writers: z.record(z.string(), wakeWriterSchema).optional(),
 });
 export type WakeLastPass = z.infer<typeof wakeLastPassSchema>;
 
@@ -142,13 +159,52 @@ export async function recordWakePass(
 ): Promise<void> {
   const at = new Date().toISOString();
   await mkdir(dirname(path), { recursive: true });
+  const own = { at, pid: process.pid, host: currentProcessOwner.host };
+  const writers = await writersToKeep(path, own, at);
   await writeWakeLastPass(path, {
-    at,
-    pid: process.pid,
-    host: currentProcessOwner.host,
+    ...own,
     ok,
     parts: { wake: { at, ok, errors: [...errors] } },
+    writers,
   });
+}
+
+/**
+ * The writers this pass keeps: the one before it, once named by an older binary, and every
+ * entry a newer one left, less the writers provably gone long enough to drop. Merging is
+ * what stops a waker that exits from erasing a peer still mid-pass; a lost race only costs
+ * freshness, and the writer that lost it is alive to write again.
+ */
+async function writersToKeep(
+  path: string,
+  own: { at: string; pid: number; host: string },
+  at: string
+): Promise<Record<string, { at: string; pid: number; host?: string }>> {
+  const previous = await readWakeLastPass(path);
+  if (previous.kind !== 'read') return { [writerKey(own)]: own };
+  const writers: Record<string, { at: string; pid: number; host?: string }> = {
+    ...previous.pass.writers,
+  };
+  const { at: before, pid, host } = previous.pass;
+  // A record an older binary wrote names no host: it cannot be attributed, so it is not kept.
+  if (host !== undefined) writers[writerKey({ host, pid })] ??= { at: before, pid, host };
+  for (const [key, writer] of Object.entries(writers))
+    if (
+      writer.host === currentProcessOwner.host &&
+      isOlderThanGrace(writer.at, at) &&
+      isPidProvablyGone(writer.pid)
+    )
+      delete writers[key];
+  writers[writerKey(own)] = own;
+  return writers;
+}
+
+function writerKey(writer: { host?: string; pid: number }): string {
+  return `${writer.host ?? 'unknown'}:${String(writer.pid)}`;
+}
+
+function isOlderThanGrace(then: string, now: string): boolean {
+  return Date.parse(now) - Date.parse(then) > CO_WRITER_GRACE_MS;
 }
 
 /**
@@ -167,8 +223,9 @@ export const CO_WRITER_GRACE_MS = 2 * WAKE_PASS_INTERVAL_MS;
  *   deletes the record;
  * - no one-shot record exists: a cron or a person may run it again, and nothing here can know
  *   when;
- * - the watch/serve record is missing, or names this host, is older than
- *   `CO_WRITER_GRACE_MS`, and its pid is provably gone.
+ * - the watch/serve record is missing, or every writer it names is on this host, older than
+ *   `CO_WRITER_GRACE_MS`, and provably gone. The writers are the processes that wrote it,
+ *   so a peer still mid-pass is not erased by one that exits.
  * A record that does not read, or one an older Archon wrote with no host, is unknown. Whether
  * a pass succeeded is the record's diagnostic, not evidence either way.
  */
@@ -186,10 +243,20 @@ export async function wakerAbsence(
   const watch = await readWakeLastPass(wakerPassPath('watch', archonHome));
   if (watch.kind === 'none') return { lastPass: null };
   if (watch.kind === 'unreadable') return undefined;
-  const { at, host, pid } = watch.pass;
-  return host === currentProcessOwner.host &&
-    now.getTime() - Date.parse(at) > CO_WRITER_GRACE_MS &&
-    isPidProvablyGone(pid)
-    ? { lastPass: at }
-    : undefined;
+  return everyWriterGone(now, watch.pass) ? { lastPass: watch.pass.at } : undefined;
+}
+
+/** Whether every writer this record names is provably gone; a record naming none reads itself. */
+function everyWriterGone(now: Date, pass: WakeLastPass): boolean {
+  const writers = Object.values(pass.writers ?? {});
+  if (writers.length === 0) return writerGone(now, pass);
+  return writers.every(writer => writerGone(now, writer));
+}
+
+function writerGone(now: Date, writer: { at: string; pid: number; host?: string }): boolean {
+  return (
+    writer.host === currentProcessOwner.host &&
+    now.getTime() - Date.parse(writer.at) > CO_WRITER_GRACE_MS &&
+    isPidProvablyGone(writer.pid)
+  );
 }
