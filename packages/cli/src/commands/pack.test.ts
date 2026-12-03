@@ -504,6 +504,20 @@ describe('archon pack bindings', () => {
       warnSpy.mockRestore();
     }
   });
+  it('accepts a repository on a host named with a port', async () => {
+    await writePack(DECLARATION);
+    git(cwd, 'init', '-q');
+    git(cwd, 'remote', 'add', 'origin', 'git@nas.example:3864/acme/widgets.git');
+    await packCommand(
+      'bindings',
+      ['fixture'],
+      options({ repo: 'nas.example:3864/acme/widgets', only: 'sweep', cwd, out })
+    );
+    // The port is part of the host key `forge.hosts` carries, so it must survive into the file.
+    const written = await readJson(await fileFor('sweep'));
+    expect(JSON.stringify(written)).toContain('nas.example:3864');
+  });
+
   it.each([
     [{ only: 'nope' }, "--only names 'nope'"],
     [{ repo: 'acme/widgets' }, '--repo must be <host>/<owner>/<name>'],
