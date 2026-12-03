@@ -300,6 +300,7 @@ describe('project-paths', () => {
         logsDir: join(root, 'logs'),
         stateRoot: join(root, 'state'),
         workflowSourceRoot: join(root, 'workflow-source'),
+        worktreesDir: join(root, 'worktrees'),
       });
     });
 
@@ -311,6 +312,7 @@ describe('project-paths', () => {
         logsDir: join(root, 'logs'),
         stateRoot: join(root, 'state'),
         workflowSourceRoot: join(root, 'workflow-source'),
+        worktreesDir: join(root, 'worktrees'),
       });
     });
 
@@ -328,6 +330,7 @@ describe('project-paths', () => {
         logsDir: join(root, 'logs'),
         stateRoot: join(root, 'state'),
         workflowSourceRoot: join(root, 'workflow-source'),
+        worktreesDir: join(root, 'worktrees'),
       });
       // Build both expectations with join() — on Windows the separators differ
       // from the POSIX literals and a hard-coded '/custom/archon' never matches.

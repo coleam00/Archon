@@ -15,6 +15,7 @@ import { getLog, resolveRunIdArg } from './workflow-shared';
 
 export {
   WORKFLOW_ANSWER_REF_USAGE,
+  WORKFLOW_CHANGE_USAGE,
   WORKFLOW_END_USAGE,
   WORKFLOW_ITEMS_USAGE,
   WORKFLOW_LANDING_USAGE,
@@ -43,6 +44,7 @@ type ItemsModule = typeof import('./workflow-items');
 type ResultModule = typeof import('./workflow-result');
 type MergedModule = typeof import('./workflow-merged');
 type LandingModule = typeof import('./workflow-landing');
+type ChangeModule = typeof import('./workflow-change');
 type TitleModule = typeof import('./workflow-title');
 type PriorityModule = typeof import('./workflow-priority');
 type LinkModule = typeof import('./workflow-link');
@@ -153,6 +155,11 @@ export async function workflowLandingCommand(
   ...args: Parameters<LandingModule['workflowLandingCommand']>
 ): ReturnType<LandingModule['workflowLandingCommand']> {
   return (await import('./workflow-landing')).workflowLandingCommand(...args);
+}
+export async function workflowChangeCommand(
+  ...args: Parameters<ChangeModule['workflowChangeCommand']>
+): ReturnType<ChangeModule['workflowChangeCommand']> {
+  return (await import('./workflow-change')).workflowChangeCommand(...args);
 }
 export async function workflowTitleCommand(
   ...args: Parameters<TitleModule['workflowTitleCommand']>

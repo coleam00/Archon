@@ -15,7 +15,7 @@ import {
   startWorkflow,
 } from './executor/test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { beforeEach, describe, expect, it, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'path';
@@ -23,6 +23,7 @@ import type { StoredProviderCredential, WorkflowDeps } from './deps';
 import { StoredCredentialDeliveryError } from './run-preflight';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { currentRunRepository } from './workflow-variables';
+import * as forgeAccess from './run-forge-access';
 
 /** The environment a run's nodes see: DB env vars, per-user credentials and credential preflight. */
 
@@ -261,6 +262,79 @@ describe('GitHub credentials', () => {
     expect(config?.protectedCredentialValues).toEqual(['provider-token']);
     expect(getUserGithubAuthor).toHaveBeenCalledTimes(1);
     expect(getUserGithubAuthor).toHaveBeenCalledWith('u-1');
+  });
+
+  /** The env of every forge call the run's end makes, with a host token beside the run's. */
+  async function forgeEnvsAtRunEnd(
+    deps: (store: ReturnType<typeof makeStore>) => WorkflowDeps,
+    options: NonNullable<Parameters<typeof startWorkflow>[0]>['options'] = {}
+  ): Promise<NodeJS.ProcessEnv[]> {
+    const forgeEnvs: NodeJS.ProcessEnv[] = [];
+    const forgeCall = spyOn(forgeAccess, 'forgeThroughCli').mockImplementation(
+      async (_op, _request, { env }) => {
+        forgeEnvs.push(env);
+        return { unanswered: 'not asked' };
+      }
+    );
+    const saved = { cli: process.env.ARCHON_CLI_COMMAND, token: process.env.GH_TOKEN };
+    process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath]);
+    process.env.GH_TOKEN = 'host-token';
+    try {
+      const store = makeStore({
+        createWorkflowRun: mock(async () => makeRun({ item_id: 'item-1', user_id: 'u-1' })),
+        getWorkflowRunStatus: mock(async () => 'failed' as const),
+        getCodebase: demoCodebase('https://github.com/acme/demo'),
+        getItem: mock(async () => ({ id: 'item-1', projectKey: 'p', key: 'order' })),
+        getItemChange: mock(async () => ({
+          change: 'https://github.com/acme/demo/pull/7',
+          recordedAt: '2026-11-30T12:00:00.000Z',
+          fromRun: null,
+        })),
+        getItemMerge: mock(async () => null),
+      });
+      await startWorkflow({ deps: deps(store), origin: asUser, options });
+    } finally {
+      forgeCall.mockRestore();
+      for (const [key, value] of [
+        ['ARCHON_CLI_COMMAND', saved.cli],
+        ['GH_TOKEN', saved.token],
+      ] as const) {
+        if (value === undefined) Reflect.deleteProperty(process.env, key);
+        else process.env[key] = value;
+      }
+    }
+    return forgeEnvs;
+  }
+
+  it("reads the item's merge at the run's end with the run's GitHub credential, not the host's", async () => {
+    mockExecuteDagWorkflow.mockImplementationOnce(async options => {
+      await options.observeItemMerge?.();
+      return undefined;
+    });
+    const forgeEnvs = await forgeEnvsAtRunEnd(store => ({
+      ...makeDeps(store),
+      isPerUserGitHubEnabled: () => true,
+      getUserGithubToken: mock(async () => 'user-token'),
+    }));
+    expect(forgeEnvs.length).toBeGreaterThan(0);
+    expect(forgeEnvs.every(env => env.GH_TOKEN === 'user-token')).toBe(true);
+  });
+
+  it('reads nothing at the end of a run whose GitHub credential could not be prepared', async () => {
+    const resolveInstallationToken = mock(async (): Promise<string> => {
+      throw new Error('installation token unavailable');
+    });
+    const forgeEnvs = await forgeEnvsAtRunEnd(
+      store => ({
+        ...makeDeps(store),
+        githubApp: { resolveInstallationToken, installCliShim: () => '/archon/bin/gh-shim' },
+      }),
+      { codebaseId: 'codebase-1' }
+    );
+    expect(resolveInstallationToken).toHaveBeenCalled();
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+    // Not even with the host's token: the run's own credential never existed.
+    expect(forgeEnvs).toEqual([]);
   });
 
   for (const [repositoryUrl, expected] of [

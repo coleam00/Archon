@@ -27,6 +27,7 @@ mock.module('./connection', () => ({
 import {
   getWorkflowRun,
   getWorkflowRunsByIds,
+  getWorkflowRunForAttention,
   getWorkflowRunStatus,
   getRunByIsolationEnvId,
   getRunIdsByIsolationEnvId,
@@ -84,6 +85,12 @@ describe('workflow run reads', () => {
       { errorName: 'SyntaxError', count: 1 },
     ]);
     expect(JSON.stringify(loggedErrors)).not.toContain('PRIVATE_ORIGIN');
+  });
+
+  test('attention point reads preserve query failures', async () => {
+    const failure = new Error('offline');
+    mockQuery.mockRejectedValueOnce(failure);
+    await expect(getWorkflowRunForAttention('run')).rejects.toBe(failure);
   });
 
   test.each([

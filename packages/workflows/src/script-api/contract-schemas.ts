@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { itemReadSchema } from '../item-read';
 import { itemWindowSchema } from '../item-window';
 import { runResultSchema } from '../run-result-document';
+import { itemChangeSchema } from '../schemas/item-change';
 import { itemLandingSchema } from '../schemas/item-landing';
 import { itemLinkSchema } from '../schemas/item-link';
 import { itemMergeRecordedSchema } from '../schemas/item-merge';
@@ -93,6 +94,12 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
     'output',
   ],
   ['ItemLanding', "The branch an item's change lands on.", itemLandingSchema, 'output'],
+  [
+    'ItemChange',
+    'The change proposed for an item, such as its pull request URL.',
+    itemChangeSchema,
+    'output',
+  ],
   [
     'StartDisposition',
     'The admission a fired trigger binding got.',
