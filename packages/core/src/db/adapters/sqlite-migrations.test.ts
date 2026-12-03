@@ -382,6 +382,13 @@ describe('migrateColumns on an existing database', () => {
       const indexes = raw_indexes(dbPath);
       expect(indexes).toContain('idx_conversations_user_id');
       expect(indexes).toContain('idx_workflow_runs_user_id');
+      // A failed migration step is logged, not thrown: this is what proves the step completed.
+      expect(indexes).toEqual(
+        expect.arrayContaining([
+          'idx_workflow_runs_codebase_started',
+          'idx_workflow_runs_codebase_status',
+        ])
+      );
 
       // Sanity: querying the table that previously errored at init now works.
       const probe = raw_query(
@@ -456,6 +463,13 @@ describe('migrateColumns on an existing database', () => {
       expect(indexes).toContain('idx_conversations_hidden');
       expect(indexes).toContain('idx_conversations_codebase');
       expect(indexes).toContain('idx_workflow_runs_parent_conv');
+      // A failed migration step is logged, not thrown: this is what proves the step completed.
+      expect(indexes).toEqual(
+        expect.arrayContaining([
+          'idx_workflow_runs_codebase_started',
+          'idx_workflow_runs_codebase_status',
+        ])
+      );
 
       const probe = raw_query(
         dbPath,
