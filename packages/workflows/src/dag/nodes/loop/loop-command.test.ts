@@ -229,10 +229,10 @@ describe('loop.command (command-file-backed loop nodes)', () => {
         await mkdir(dirname(shared), { recursive: true });
         await writeFile(shared, 'must never reach a provider');
       }
-      if (scenario === 'empty') {
+      if (scenario !== 'missing') {
         for (const path of ownPaths) {
           await mkdir(dirname(path), { recursive: true });
-          await writeFile(path, '  \n');
+          await writeFile(path, scenario === 'empty' ? '  \n' : 'own prompt');
         }
       }
       const read = fs.readFile;

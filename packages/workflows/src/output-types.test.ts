@@ -364,6 +364,21 @@ nodes:
   );
 });
 
+test('single-file types refuse a folder that pack discovery refuses, even beside a schema folder', async () => {
+  const external = join(cwd, 'external');
+  const folder = join(external, 'flow');
+  await mkdir(folder, { recursive: true });
+  await mkdir(join(external, '.shared', 'schemas'), { recursive: true });
+  await writeFile(join(external, '.shared', 'schemas', 'check.yaml'), 'type: object');
+  const workflow = (name: string) =>
+    `name: ${name}\ndescription: d\nnodes:\n  - id: check\n    prompt: Check.\n    output_format: check\n`;
+  await writeFile(join(folder, 'one.yaml'), workflow('one'));
+  await writeFile(join(folder, 'two.yaml'), workflow('two'));
+  await expect(generate({ target: join(folder, 'one.yaml'), out: 'bad.ts' })).rejects.toThrow(
+    'must contain exactly one .yaml or .yml file'
+  );
+});
+
 test('CHECK-21 INTEG-5 single-file types distinguish failed workflows with the same filename in one pack', async () => {
   const content = (name: string) => `name: ${name}
 description: Distinct load failure.

@@ -18,7 +18,7 @@ import {
 } from './defaults/bundled-defaults';
 import { expandWorkflowIncludes } from './include-expander';
 import { collectFileBackedCommandNames } from './command-file';
-import { bundledPackagedCommand } from './packaged-command';
+import { resolveEmbeddedPackagedCommand } from './packaged-command';
 import { commandContent } from './workflow-discovery/command-scan';
 import type { IncludeCommandContent } from './compiled-command';
 import { parseBundledWorkflow } from './workflow-discovery/scopes';
@@ -162,11 +162,14 @@ function collectBundledCommands(
     for (const name of collectFileBackedCommandNames(workflow.nodes)) {
       if (commands.has(name)) continue;
       const packaged = parsePackagedResourceReference(name);
+      const flat = BUNDLED_COMMANDS[name];
       commands.set(
         name,
-        packaged === null
-          ? (BUNDLED_COMMANDS[name] ?? null)
-          : commandContent(bundledPackagedCommand(packaged), packaged)
+        packaged !== null
+          ? commandContent(resolveEmbeddedPackagedCommand(packaged), packaged)
+          : flat === undefined
+            ? null
+            : { kind: 'found', path: `${name}.md`, content: flat }
       );
     }
   }

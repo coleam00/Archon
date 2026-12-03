@@ -50,7 +50,7 @@ Workflows live in `.archon/workflows/` relative to the working directory:
 │               └── publish.ts
 ```
 
-The two directories form a fixed package boundary: `.archon/workflows/<pack>/<workflow>/`. A packaged workflow contains exactly one YAML definition. A `command:` or `loop.command:` first resolves from the workflow's own `commands/` directory, then from the pack's flat `.shared/commands/` directory if the workflow's file is absent. An empty or unreadable file reports an error at its own path. Named scripts resolve from the workflow's own `scripts/` directory, then from the pack's [shared scripts](/guides/script-nodes/#share-a-script-between-workflows-of-a-pack) in `.shared/scripts/`. Both lookups stay within the pack. Included workflows retain their own resource folder, so two workflows may reuse names such as `review.md` without collisions.
+The two directories form a fixed package boundary: `.archon/workflows/<pack>/<workflow>/`. A packaged workflow contains exactly one YAML definition. A `command:` or `loop.command:` first resolves from the workflow's own `commands/` directory, then from the pack's flat `.shared/commands/` directory if the workflow's file is absent. Only absence falls through: an own file that is empty, unreadable, a directory or a dangling link is an error at its own path. Named scripts resolve from the workflow's own `scripts/` directory, then from the pack's [shared scripts](/guides/script-nodes/#share-a-script-between-workflows-of-a-pack) in `.shared/scripts/`. Neither lookup reaches another pack or scope, and a shared command or schema whose real path is outside the pack, through a symlink, is refused. Included workflows retain their own resource folder, so two workflows may reuse names such as `review.md` without collisions.
 
 Scripts from different workflows in one pack can import modules from `<pack>/.shared/`. That directory is reserved for modules, `.md` documents, the pack's `metric-views.json` and [`item-metrics.json`](/guides/metrics/#item-metrics-a-pack-declares), its shared scripts in `.shared/scripts/`, its shared commands in `.shared/commands/` and its named output schemas in `.shared/schemas/`; it holds no workflow definitions. The Web UI's workflow builder cannot open a workflow that names a shared schema yet; edit its YAML file instead. A node reads a document the pack ships through [`$PACK_DIR`](/reference/variables/#pack_dir-the-workflows-own-pack), for example `$PACK_DIR/.shared/policy/triage.md`. Bun and Python use the same pack-relative layout in source checkouts and binary builds. See [Share code within a pack](/guides/script-nodes/#share-code-within-a-pack) for import examples.
 
@@ -646,8 +646,10 @@ Assignments suppress word splitting and glob expansion in both regimes. `export 
 In a packaged workflow, `output_format: review-result` loads the schema mapping from
 `<pack>/.shared/schemas/review-result.yaml`. A named schema follows the same validation,
 provider behavior, and type generation as an inline mapping. Use a flat resource name and
-the `.yaml` extension on disk. Pack discovery reports a warning for an invalid schema file
-that no workflow names. A run captures the pack's shared schemas with its source.
+the `.yaml` extension on disk. A schema file that is missing, unreadable, not a mapping or
+not a usable JSON Schema fails only the workflows that name it, with the file's path;
+discovery logs a warning for one that no workflow names. A run captures the pack's shared
+schemas with its source.
 
 Use `output_format` to enforce JSON output from an AI node. For Claude, the schema is passed via the SDK's `outputFormat` option and `structured_output` is used directly. For Codex, the schema is sent as the turn's `outputSchema` and the agent's final JSON message is used. Both ensure clean JSON for `when:` conditions and `$nodeId.output` substitution:
 

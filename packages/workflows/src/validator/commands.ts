@@ -3,18 +3,14 @@ import { readFile } from 'fs/promises';
 import { getCommandFolderSearchPaths, getHomeCommandsPath, findCommandFiles } from '@archon/paths';
 import type { DagNode } from '../schemas';
 import { isAgentNode, isLoopNode } from '../schemas';
-import { isBinaryBuild } from '../defaults/bundled-defaults';
-import { bundlesPackagedResources } from '../defaults/bundle-inventory';
 import { isValidCommandName } from '../command-validation';
 import { findSimilar } from '../utils/fuzzy-match';
 import { parsePackagedResourceReference } from '../packaged-workflow';
 import { liveSourceRoots } from '../workflow-source';
 import {
-  bundledPackagedCommand,
-  packagedCommandPaths,
   packagedCommandProblem,
-  resolvePackagedCommandFile,
-  type PackagedCommandFile,
+  resolvePackagedCommand,
+  type PackagedCommand,
 } from '../packaged-command';
 import type { PackagedResourceReference } from '../packaged-workflow';
 import type { ResourceValidation } from './context';
@@ -115,26 +111,19 @@ async function resolveCommand(
   return null;
 }
 
-async function resolvePackagedCommand(
+function validatePackagedCommand(
   packaged: PackagedResourceReference,
   cwd: string,
   config: ValidationConfig | undefined
-): Promise<PackagedCommandFile> {
-  const missing = {
-    kind: 'not_found',
-    tried: packagedCommandPaths(packaged, packaged.owner.pack),
-  } as const;
-  if (packaged.owner.source === 'bundled') {
-    if (config?.loadDefaultCommands === false) return missing;
-    if (isBinaryBuild()) return bundledPackagedCommand(packaged);
-    if (!(await bundlesPackagedResources(packaged.owner.pack))) return missing;
-  }
-  return (await resolvePackagedCommandFile(liveSourceRoots(cwd), packaged)) ?? missing;
+): Promise<PackagedCommand> {
+  return resolvePackagedCommand(liveSourceRoots(cwd), packaged, {
+    loadDefaultCommands: config?.loadDefaultCommands,
+  });
 }
 
 function packagedCommandIssue(
   name: string,
-  resolved: PackagedCommandFile
+  resolved: PackagedCommand
 ): Pick<ValidationIssue, 'level' | 'message' | 'hint'> | undefined {
   if (resolved.kind === 'found') return undefined;
   return {
@@ -181,7 +170,7 @@ async function validateCommandReference(
 
   const packaged = parsePackagedResourceReference(commandName);
   if (packaged !== null) {
-    const resolved = await resolvePackagedCommand(
+    const resolved = await validatePackagedCommand(
       packaged,
       validation.sourceRoot,
       validation.config
@@ -231,7 +220,7 @@ export async function validateCommand(
 
   const packaged = parsePackagedResourceReference(commandName);
   if (packaged !== null) {
-    const resolved = await resolvePackagedCommand(packaged, cwd, config);
+    const resolved = await validatePackagedCommand(packaged, cwd, config);
     const issue = packagedCommandIssue(packaged.name, resolved);
     if (issue !== undefined) issues.push({ ...issue, field: 'file' });
     return { commandName, valid: issues.length === 0, issues };

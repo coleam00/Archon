@@ -1,87 +1,93 @@
-import { readFile } from 'fs/promises';
-import { join, relative, sep } from 'path';
-import { BUNDLED_COMMANDS, BUNDLED_SCRIPT_PACKS } from './defaults/bundled-defaults';
+import { embeddedPackFiles, packFiles } from './pack-file-source';
 import {
-  formatPackagedResourceReference,
-  PACK_SHARED_COMMANDS_PATH,
-  type PackagedResourceReference,
-} from './packaged-workflow';
-import { packDirectory, type WorkflowSourceRoots } from './workflow-source';
+  ownCommandPath,
+  readEmbeddedPackFile,
+  readPackFile,
+  sharedCommandPath,
+  type PackFile,
+} from './pack-files';
+import type { PackagedResourceReference } from './packaged-workflow';
+import type { WorkflowSourceRoots } from './workflow-source/roots';
 
-export type PackagedCommandFile =
-  | { kind: 'found'; path: string; packRelativePath: string; content: string }
+/**
+ * What a packaged `command:` resolves to. The workflow's own `commands/<name>.md` wins;
+ * only when it is absent does the pack's `.shared/commands/<name>.md` answer. An own file
+ * that is empty or cannot be read is reported at its path and stops the lookup there.
+ */
+export type PackagedCommand =
+  | { kind: 'found'; path: string; packPath: string; content: string }
   | { kind: 'empty'; path: string }
-  | { kind: 'unreadable'; path: string; cause: NodeJS.ErrnoException }
-  | { kind: 'not_found'; tried: readonly [own: string, shared: string] };
+  | { kind: 'unreadable'; path: string; message: string; cause?: unknown }
+  | { kind: 'not_found'; tried: readonly string[] };
 
-function classify(pack: string, path: string, content: string): PackagedCommandFile {
-  if (!content.trim()) return { kind: 'empty', path };
-  const packRelativePath = relative(pack, path).split(sep).join('/');
-  return { kind: 'found', path, packRelativePath, content };
+/** The precedence rule, in one place for every source: own first, shared only on absence. */
+function choose(own: PackFile, shared: PackFile | undefined): PackagedCommand {
+  const file = own.kind === 'missing' && shared !== undefined ? shared : own;
+  switch (file.kind) {
+    case 'found':
+      return file.content.trim() ? file : { kind: 'empty', path: file.path };
+    case 'unreadable':
+      return file;
+    case 'missing':
+      return { kind: 'not_found', tried: shared ? [own.path, shared.path] : [own.path] };
+  }
 }
 
-export function packagedCommandPaths(
-  { owner, name }: PackagedResourceReference,
-  pack: string
-): readonly [string, string] {
-  return [
-    join(pack, owner.workflow, 'commands', `${name}.md`),
-    join(pack, PACK_SHARED_COMMANDS_PATH, `${name}.md`),
-  ];
+function notFound({ owner, name }: PackagedResourceReference): PackagedCommand {
+  return {
+    kind: 'not_found',
+    tried: [
+      `${owner.pack}/${ownCommandPath(owner.workflow, name)}`,
+      `${owner.pack}/${sharedCommandPath(name)}`,
+    ],
+  };
 }
 
-export async function resolvePackagedCommandFile(
+/**
+ * Resolve a packaged command under `roots`: the one lookup discovery, the include compiler,
+ * the executor and the validator share. `loadDefaultCommands: false` turns bundled commands
+ * off, as the project config's `defaults.loadDefaultCommands` does.
+ */
+export async function resolvePackagedCommand(
   roots: WorkflowSourceRoots,
   packaged: PackagedResourceReference,
-  verifiedFiles?: ReadonlySet<string>
-): Promise<PackagedCommandFile | null> {
-  const pack = await packDirectory(roots, {
-    source: packaged.owner.source,
-    key: packaged.owner.pack,
-  });
-  if (pack === null) return null;
-  const tried = packagedCommandPaths(packaged, pack);
-  for (const path of tried) {
-    try {
-      const content = await readFile(path, 'utf-8');
-      // The bundled inventory normalizes CRLF before embedding or capturing shared files.
-      const normalizeShared =
-        packaged.owner.source === 'bundled' && roots.kind === 'live' && path === tried[1];
-      return classify(pack, path, normalizeShared ? content.replaceAll('\r\n', '\n') : content);
-    } catch (error) {
-      const cause = error as NodeJS.ErrnoException;
-      if (cause.code !== 'ENOENT' || verifiedFiles?.has(path)) {
-        return { kind: 'unreadable', path, cause };
-      }
-    }
+  options: { loadDefaultCommands?: boolean } = {}
+): Promise<PackagedCommand> {
+  const { owner, name } = packaged;
+  if (owner.source === 'bundled' && options.loadDefaultCommands === false) {
+    return notFound(packaged);
   }
-  return { kind: 'not_found', tried };
+  const files = await packFiles(roots, { source: owner.source, key: owner.pack });
+  if (files === null) return notFound(packaged);
+  const own = await readPackFile(files, ownCommandPath(owner.workflow, name));
+  const shared =
+    own.kind === 'missing' ? await readPackFile(files, sharedCommandPath(name)) : undefined;
+  return choose(own, shared);
 }
 
-export function bundledPackagedCommand(packaged: PackagedResourceReference): PackagedCommandFile {
-  const { owner, name } = packaged;
-  const tried = packagedCommandPaths(packaged, owner.pack);
-  const reference = formatPackagedResourceReference(owner, name);
-  if (Object.hasOwn(BUNDLED_COMMANDS, reference)) {
-    return classify(owner.pack, tried[0], BUNDLED_COMMANDS[reference]);
-  }
-  const files = BUNDLED_SCRIPT_PACKS[owner.pack]?.files;
-  const sharedPath = `${PACK_SHARED_COMMANDS_PATH}/${name}.md`;
-  return files !== undefined && Object.hasOwn(files, sharedPath)
-    ? classify(owner.pack, tried[1], files[sharedPath])
-    : { kind: 'not_found', tried };
+/** A bundled packaged command from this build's embedded records, synchronously. */
+export function resolveEmbeddedPackagedCommand(
+  packaged: PackagedResourceReference
+): PackagedCommand {
+  const files = embeddedPackFiles(packaged.owner.pack);
+  const own = readEmbeddedPackFile(files, ownCommandPath(packaged.owner.workflow, packaged.name));
+  const shared =
+    own.kind === 'missing'
+      ? readEmbeddedPackFile(files, sharedCommandPath(packaged.name))
+      : undefined;
+  return choose(own, shared);
 }
 
 export function packagedCommandProblem(
   name: string,
-  file: Exclude<PackagedCommandFile, { kind: 'found' }>
+  command: Exclude<PackagedCommand, { kind: 'found' }>
 ): string {
-  switch (file.kind) {
+  switch (command.kind) {
     case 'empty':
-      return `Command file is empty: ${file.path}`;
+      return `Command file is empty: ${command.path}`;
     case 'unreadable':
-      return `Error reading packaged command ${file.path}: ${file.cause.message}`;
+      return `Packaged command '${name}' cannot be read: ${command.message}`;
     case 'not_found':
-      return `Packaged command '${name}' not found (searched: ${file.tried.join(', ')})`;
+      return `Packaged command '${name}' not found (searched: ${command.tried.join(', ')})`;
   }
 }

@@ -10,20 +10,13 @@ import {
   workflowSourceConfigForRoots,
   type WorkflowSourceRoots,
 } from './workflow-source';
-import { isBinaryBuild } from './defaults/bundled-defaults';
-import { bundlesPackagedResources } from './defaults/bundle-inventory';
 import { isValidCommandName } from './command-validation';
 import type { LoadCommandResult } from './schemas';
 import {
   parsePackagedResourceReference,
   type PackagedResourceReference,
 } from './packaged-workflow';
-import {
-  bundledPackagedCommand,
-  packagedCommandPaths,
-  packagedCommandProblem,
-  resolvePackagedCommandFile,
-} from './packaged-command';
+import { packagedCommandProblem, resolvePackagedCommand } from './packaged-command';
 
 /** Lazy-initialized logger, under the executor-shared name these events have always carried. */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -150,39 +143,21 @@ async function loadPackagedCommand(
   loadDefaultCommands: boolean,
   verifiedFiles: ReadonlySet<string> | undefined
 ): Promise<LoadCommandResult> {
-  const bundled = packaged.owner.source === 'bundled';
-  if (
-    bundled &&
-    (!loadDefaultCommands ||
-      (roots.kind === 'live' &&
-        !isBinaryBuild() &&
-        !(await bundlesPackagedResources(packaged.owner.pack))))
-  ) {
-    return {
-      success: false,
-      reason: 'not_found',
-      message: `Packaged command not found: ${packaged.name}.md`,
-    };
-  }
-
-  const file = (bundled && isBinaryBuild() && roots.kind === 'live'
-    ? bundledPackagedCommand(packaged)
-    : await resolvePackagedCommandFile(roots, packaged, verifiedFiles)) ?? {
-    kind: 'not_found',
-    tried: packagedCommandPaths(packaged, packaged.owner.pack),
-  };
+  const command = await resolvePackagedCommand(roots, packaged, { loadDefaultCommands });
+  // A verified captured file that vanished reads as absent; this refuses the run instead.
   await assertCapturedFilesPresent(verifiedFiles);
-  if (file.kind === 'found') return { success: true, content: file.content };
-  const message = packagedCommandProblem(packaged.name, file);
-  if (file.kind === 'unreadable') {
+  if (command.kind === 'found') return { success: true, content: command.content };
+  const message = packagedCommandProblem(packaged.name, command);
+  if (command.kind === 'unreadable') {
+    const code = (command.cause as NodeJS.ErrnoException | undefined)?.code;
     return {
       success: false,
-      reason: file.cause.code === 'EACCES' ? 'permission_denied' : 'read_error',
-      cause: file.cause,
+      reason: code === 'EACCES' ? 'permission_denied' : 'read_error',
+      ...(command.cause !== undefined ? { cause: command.cause } : {}),
       message,
     };
   }
-  return { success: false, reason: file.kind === 'empty' ? 'empty_file' : 'not_found', message };
+  return { success: false, reason: command.kind === 'empty' ? 'empty_file' : 'not_found', message };
 }
 
 /** The first search directory holding the command decides; undefined when none holds it. */

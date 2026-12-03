@@ -12,6 +12,7 @@ import { describe, it, expect } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { validateDagStructure } from './dag-structure';
+import { commandBodies } from '../test-utils';
 
 describe('DAG output ref validation', () => {
   // One keyword is enough here: output-ref.test.ts proves the contract each composition
@@ -782,7 +783,7 @@ nodes:
 ${nodes}`;
   const check = (yaml: string, contents: Record<string, string | null>) =>
     validateDagStructure(parseWorkflowYaml(yaml).workflow.nodes, {
-      commandContents: new Map(Object.entries(contents)),
+      commandContents: commandBodies(Object.entries(contents)),
     });
   const loopBody = (bodyNodes: string) =>
     body(`  - id: rounds

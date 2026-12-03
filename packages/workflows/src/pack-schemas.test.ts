@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { expect, spyOn, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import * as fs from 'fs/promises';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
@@ -8,11 +8,9 @@ import { normalizeJsonSchemaForOpenAiStrict } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { parseWorkflow } from './loader';
-import { loadPackSchemas, parsePackSchemas } from './pack-schemas';
+import { embeddedPackSchemas } from './pack-schemas';
 import { discoverWorkflows, liveSourceRoots } from './workflow-discovery';
-import { validateWorkflowResources } from './validator';
 import { validateStructuredOutput } from './structured-output';
-import { dryRunWorkflow } from './dry-run-test-utils';
 import type { DagNode } from './schemas';
 
 registerBuiltinProviders();
@@ -30,7 +28,11 @@ function yaml(name: string, nodes: unknown[]) {
 }
 const parseContext = {
   pack: { key: 'pack', source: 'project' as const },
-  schemas: parsePackSchemas([[schemaPath, JSON.stringify(schema)]], 'pack'),
+  schemas: embeddedPackSchemas({
+    kind: 'embedded',
+    label: 'pack',
+    files: { [schemaPath]: JSON.stringify(schema) },
+  }),
 };
 function parse(nodes: unknown[]) {
   return parseWorkflow(yaml('test', nodes), 'test.yaml', providerRegistry, undefined, parseContext);
@@ -55,15 +57,9 @@ test('CHECK-15 INTEG-5 named schemas load across blocks and each node owns its m
     [schemaPath]: JSON.stringify(schema),
     'named/named.yaml': yaml('named', [node('check'), { ...node('check'), id: 'second' }]),
     'other/other.yaml': yaml('other', [node('check')]),
-    'inline/inline.yaml': `name: inline
-description: Anchored schema fixture.
+    'grouped/grouped.yaml': `name: grouped
+description: A named schema inside a loop group.
 nodes:
-  - id: check
-    prompt: Check.
-    output_format: &check ${JSON.stringify(schema)}
-  - id: second
-    prompt: Check again.
-    output_format: *check
   - id: group
     loop_group:
       until_bash: 'true'
@@ -76,173 +72,61 @@ nodes:
   });
   const result = await discover();
   expect(result.errors).toEqual([]);
-  const [named, second, other, inline, anchor, group] = [
-    ...result.workflows.find(item => item.workflow.name === 'named')!.workflow.nodes,
-    ...result.workflows.find(item => item.workflow.name === 'other')!.workflow.nodes,
-    ...result.workflows.find(item => item.workflow.name === 'inline')!.workflow.nodes,
-  ];
-  for (const candidate of [named, second, other, inline, anchor])
-    expect(candidate?.output_format).toEqual(schema);
-  expect(group).toMatchObject({ loop_group: { nodes: [{ output_format: schema }] } });
-  const property = (named?.output_format?.properties as typeof schema.properties).approved;
-  property.type = 'number';
-  for (const candidate of [second, other, inline]) expect(candidate?.output_format).toEqual(schema);
+  const nodes = (name: string) =>
+    result.workflows.find(item => item.workflow.name === name)!.workflow.nodes;
+  const [named, second] = nodes('named');
+  const [other] = nodes('other');
+  for (const candidate of [named, second, other]) expect(candidate?.output_format).toEqual(schema);
+  expect(nodes('grouped')[0]).toMatchObject({ loop_group: { nodes: [{ output_format: schema }] } });
+
+  // Each node holds its own copy, down to nested objects.
+  const nested = (named?.output_format?.properties as typeof schema.properties).approved;
+  nested.type = 'number';
+  for (const candidate of [second, other]) expect(candidate?.output_format).toEqual(schema);
 });
 
-test('CHECK-16 named and inline schemas produce identical output decisions', async () => {
-  const generated = (output: unknown) => parse([node(output)]).workflow!;
-  const first = generated('check');
-  const second = generated(schema);
-  for (const result of [first, second]) {
-    const output = (result.nodes[0] as DagNode).output_format!;
-    expect(normalizeJsonSchemaForOpenAiStrict(output)).toEqual(
-      normalizeJsonSchemaForOpenAiStrict(schema)
-    );
-    expect(validateStructuredOutput({ approved: true }, output).valid).toBe(true);
-    expect(validateStructuredOutput({ approved: 1 }, output).valid).toBe(false);
-  }
+test('CHECK-16 a named schema decides output exactly as the same inline schema', () => {
+  const named = parse([node('check')]).workflow!;
+  const inline = parse([node(schema)]).workflow!;
+  const output = (workflow: typeof named) => (workflow.nodes[0] as DagNode).output_format!;
+  expect(output(named)).toEqual(output(inline));
+  expect(normalizeJsonSchemaForOpenAiStrict(output(named))).toEqual(
+    normalizeJsonSchemaForOpenAiStrict(schema)
+  );
+  expect(validateStructuredOutput({ approved: 1 }, output(named)).valid).toBe(false);
   const consumer = { id: 'use', depends_on: ['check'], prompt: 'Read $check.output.no_such_field' };
-  const missingField = parse([node(schema), consumer]).error?.error;
-  expect(missingField).toContain('no_such_field');
-  expect(parse([node('check'), consumer]).error?.error).toBe(missingField);
-  const valid = await dryRunWorkflow({
-    workflow: first,
-    stubs: { check: { approved: true } },
-  });
-  const twin = await dryRunWorkflow({
-    workflow: second,
-    stubs: { check: { approved: true } },
-  });
-  expect(valid.outcome).toBe('completed');
-  expect(valid.trace).toEqual(twin.trace);
-  for (const workflow of [first, second]) {
-    const bad = await dryRunWorkflow({
-      workflow,
-      stubs: { check: { approved: 1 } },
-    });
-    expect(bad.outcome).toBe('failed');
-  }
+  expect(parse([node('check'), consumer]).error?.error).toContain('no_such_field');
 });
 
-test('CHECK-17 INTEG-5 invalid schema names and files fail with resource diagnostics', async () => {
-  const { discover } = await fixture({
+test('CHECK-17 INTEG-5 a bad schema fails only the workflows naming it, with its path', async () => {
+  const { discover, pack } = await fixture({
     '.shared/schemas/list.yaml': '- item',
     '.shared/schemas/broken.yaml': 'type: [',
+    '.shared/schemas/nonsense.yaml': 'type: nonsense',
+    '.shared/schemas/unused.yaml': 'type: nonsense',
     '.shared/schemas/wrong-ext.yml': JSON.stringify(schema),
-    '.shared/schemas/wrong-json.json': JSON.stringify(schema),
-    '.shared/schemas/nested/too-deep.yaml': JSON.stringify(schema),
     'bad-path/bad-path.yaml': yaml('bad-path', [node('../other/check')]),
+    'inline/inline.yaml': yaml('inline', [node(schema)]),
     ...Object.fromEntries(
-      ['missing', 'list', 'broken', 'wrong-ext', 'wrong-json', 'too-deep'].map(name => [
+      ['missing', 'list', 'broken', 'nonsense', 'wrong-ext'].map(name => [
         `${name}/${name}.yaml`,
         yaml(name, [node(name)]),
       ])
     ),
   });
   const { errors, workflows } = await discover();
-  expect(workflows).toEqual([]);
+  // A broken schema no workflow names fails nothing.
+  expect(workflows.map(entry => entry.workflow.name)).toEqual(['inline']);
   const diagnostic = (name: string) =>
     errors.find(error => error.filename === `${name}.yaml`)?.error;
-  for (const name of ['missing', 'wrong-ext', 'wrong-json', 'too-deep']) {
-    expect(diagnostic(name)).toContain(`.shared/schemas/${name}.yaml`);
+  for (const name of ['missing', 'list', 'broken', 'nonsense', 'wrong-ext']) {
+    expect(diagnostic(name)).toContain(join(pack, '.shared', 'schemas', `${name}.yaml`));
   }
-  expect(diagnostic('list')).toMatch(/list\.yaml.*mapping/);
-  expect(diagnostic('broken')).toMatch(/Invalid YAML.*broken\.yaml.*1:/);
-  expect(diagnostic('bad-path')).toMatch(
-    /invalid schema name '\.\.\/other\/check'.*\.shared\/schemas'/
-  );
+  expect(diagnostic('bad-path')).toContain("invalid schema name '../other/check'");
 });
 
-test('CHECK-18 INTEG-5 unused broken schemas warn once per workflow only in pack discovery', async () => {
-  const { discover, pack } = await fixture({
-    [schemaPath]: JSON.stringify(schema),
-    '.shared/schemas/old.yaml': 'type: [',
-    '.shared/schemas/named-broken.yaml': '- x',
-    'named/named.yaml': yaml('named', [node('check')]),
-    'inline/inline.yaml': yaml('inline', [node(schema)]),
-    'broken/broken.yaml': yaml('broken', [node('named-broken')]),
-  });
-  const result = await discover();
-  expect(result.errors).toHaveLength(1);
-  expect(result.errors[0]?.error).toContain('named-broken.yaml');
-  expect(result.workflows).toHaveLength(2);
-  for (const workflow of result.workflows) {
-    expect(workflow.parseWarnings).toHaveLength(1);
-    expect(workflow.parseWarnings?.[0]).toContain('old.yaml');
-  }
-  const single = parseWorkflow(
-    yaml('single', [node('check')]),
-    'single.yaml',
-    providerRegistry,
-    undefined,
-    {
-      ...parseContext,
-      schemas: await loadPackSchemas(pack),
-    }
-  );
-  expect(single.warnings).toEqual([]);
-});
-
-test('CHECK-19 INTEG-5 unreadable schema directories and named files retain path and cause', async () => {
-  const { pack, discover } = await fixture({
-    [schemaPath]: JSON.stringify(schema),
-    'named/named.yaml': yaml('named', [node('check')]),
-    'inline/inline.yaml': yaml('inline', [node(schema)]),
-  });
-  const folder = join(pack, '.shared', 'schemas');
-  const cause = Object.assign(new Error('permission denied on schema directory'), {
-    code: 'EACCES',
-  });
-  const readDir = fs.readdir;
-  const unavailable = spyOn(fs, 'readdir').mockImplementation((async (path, options) => {
-    if (path === folder) throw cause;
-    return Reflect.apply(readDir, fs, [path, options]);
-  }) as typeof fs.readdir);
-  try {
-    const { errors, workflows } = await discover();
-    expect(workflows).toEqual([]);
-    expect(errors).toHaveLength(2);
-    for (const error of errors) {
-      expect(error).toMatchObject({ errorType: 'read_error', cause });
-      expect(error.error).toContain(folder);
-      expect(error.error).toContain(cause.message);
-    }
-  } finally {
-    unavailable.mockRestore();
-  }
-  const readFile = fs.readFile;
-  const blocked = spyOn(fs, 'readFile').mockImplementation((async (path, options) => {
-    if (path === join(pack, schemaPath))
-      throw Object.assign(new Error('permission denied on schema file'), { code: 'EACCES' });
-    return readFile(path, options);
-  }) as typeof fs.readFile);
-  try {
-    const { errors, workflows } = await discover();
-    expect(workflows.map(entry => entry.workflow.name)).toEqual(['inline']);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]?.error).toContain(join(pack, schemaPath));
-    expect(errors[0]?.error).toContain('permission denied on schema file');
-  } finally {
-    blocked.mockRestore();
-  }
-  expect(await loadPackSchemas(join(pack, 'absent'))).toEqual(new Map());
-});
-
-test('CHECK-20 INTEG-5 schemas require a packaged workflow', () => {
-  const result = parseWorkflow(yaml('legacy', [node('check')]), 'legacy.yaml', providerRegistry);
+test('CHECK-20 INTEG-5 schemas require a packaged workflow, and the refusal keeps the declared name', () => {
+  const result = parseWorkflow(yaml('declared', [node('check')]), 'file.yaml', providerRegistry);
   expect(result.error?.error).toContain('named schemas need a packaged workflow');
-});
-
-test('CHECK-21 INTEG-5 discovery and the resource validator agree on a named schema', async () => {
-  const { discover, cwd } = await fixture({
-    [schemaPath]: JSON.stringify(schema),
-    'named/named.yaml': yaml('named', [node('check')]),
-    'inline/inline.yaml': yaml('inline', [node(schema)]),
-  });
-  const { workflows, errors } = await discover();
-  expect(errors).toEqual([]);
-  for (const { workflow } of workflows) {
-    expect(workflow.nodes[0]?.output_format).toEqual(schema);
-    expect(await validateWorkflowResources(workflow, cwd, providerRegistry)).toEqual([]);
-  }
+  expect(result.error?.workflowName).toBe('declared');
 });

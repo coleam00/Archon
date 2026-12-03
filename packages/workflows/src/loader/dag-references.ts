@@ -323,12 +323,10 @@ function commandBodySource(node: DagNode, scope: DagScope): TemplateReferenceSou
     return undefined;
   }
   const command = scope.commandContents?.get(name);
-  const found = typeof command === 'object' && command?.kind === 'found' ? command : undefined;
-  const body = typeof command === 'string' ? command : found?.content;
-  if (body === undefined || body.trim().length === 0) return undefined;
+  if (command?.kind !== 'found' || command.content.trim().length === 0) return undefined;
   return {
-    field: `${field} ${found?.path ?? `${name}.md`}`,
-    text: resolveIncludeOutputAliases(node, body),
+    field: `${field} ${command.path}`,
+    text: resolveIncludeOutputAliases(node, command.content),
     surface: 'prompt',
   };
 }

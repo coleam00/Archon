@@ -174,7 +174,19 @@ function parseWorkflowDocument(
   if (typeof header === 'string') return reject(header);
 
   const schemaError = resolveNamedSchemas(header.nodes, pack);
-  if (schemaError !== null) return reject(schemaError);
+  if (schemaError !== null) {
+    // Named for its declared name too: a surface that refuses the workflow (the Web UI
+    // builder has no pack to resolve names in) finds it by that name.
+    return {
+      workflow: null,
+      error: {
+        filename,
+        workflowName: header.name,
+        error: schemaError,
+        errorType: 'validation_error',
+      },
+    };
+  }
   const parsedNodes = parseDagNodes(header.nodes, filename);
   if (typeof parsedNodes === 'string') return reject(parsedNodes);
   const { nodes: dagNodes, warnings: parseWarnings } = parsedNodes;

@@ -145,8 +145,9 @@ whose body is loaded as the iteration prompt. **Exactly one of `prompt` or
 load time with a clear error.
 
 The named command resolves exactly like a [`command:` node](/guides/authoring-commands/).
-In a packaged workflow it resolves only from that workflow's `commands/`
-directory, including after `include:` expansion. In a legacy workflow it uses
+In a packaged workflow it resolves from that workflow's `commands/`
+directory, then from the pack's `.shared/commands/`, including after `include:`
+expansion. In a legacy workflow it uses
 repo → home → bundled precedence. The same command-name safety
 rules apply — no path separators, no `..`, no leading `.` — and unsafe names
 are rejected at parse time. Static workflow validation also flags a

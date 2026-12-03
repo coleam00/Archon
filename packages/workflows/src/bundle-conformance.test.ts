@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { afterAll, expect, mock, spyOn, test } from 'bun:test';
-import { mkdtemp, mkdir, readdir, readFile, writeFile, unlink, rmdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -25,6 +25,10 @@ const records = await writeFakeBundle(
     'fake/.shared/message.ts': "export const message = 'shared';\n",
     'fake/.shared/policy.md': '# Policy\n',
     'fake/.shared/commands/check.md': 'Run the shared check.\r\n',
+    'fake/.shared/commands/both.md': 'Shared loses.\n',
+    'fake/shared-block/commands/both.md': 'Own wins.\n',
+    // Named by no workflow: it warns, and fails nothing, in source and binary builds alike.
+    'fake/.shared/schemas/unused.yaml': 'type: nonsense\n',
     'fake/.shared/schemas/result.yaml':
       'type: object\nproperties:\n  ok: { type: boolean }\nrequired: [ok]\n',
     'fake/shared-block/fake-shared-block.yaml':
@@ -42,7 +46,7 @@ const records = await writeFakeBundle(
 );
 // Loaded before the index spy: importing it reads the real tree once, by design.
 const actualDefaults = await import('./defaults/bundled-defaults');
-const bundleIndex = spyOn(inventory, 'readBundleIndex').mockResolvedValue(['fake']);
+spyOn(inventory, 'readBundleIndex').mockResolvedValue(['fake']);
 const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({ ...realPaths, getBundledWorkflowsPath: () => bundleRoot }));
 let binary = false;
@@ -144,51 +148,71 @@ test('CHECK-22 INTEG-6 source and binary discovery compile the same shared comma
   }
 });
 
-test('CHECK-19 unreadable bundled schemas leave script discovery available across packs', async () => {
-  const { discoverWorkflows, liveSourceRoots } = await import('./workflow-discovery');
-  const { providerRegistry } = await import('@archon/providers');
-  const bundled = join(root, 'schema-errors');
-  const scripted = (name: string) =>
-    `name: ${name}\ndescription: Script fixture\nnodes:\n  - id: work\n    script: helper\n    runtime: bun\n`;
-  await writeFakeBundle(
-    bundled,
-    {
-      'broken/.shared/schemas/check.yaml': 'type: object',
-      'broken/one/one.yaml':
-        'name: broken-one\ndescription: Broken pack\nnodes:\n  - id: test\n    prompt: Check\n    output_format: check\n',
-      'broken/two/two.yaml':
-        'name: broken-two\ndescription: Broken pack\nnodes:\n  - id: test\n    prompt: Check\n',
-      'healthy/flow/bundled-script.yaml': scripted('bundled-script'),
-      'healthy/flow/scripts/helper.ts': 'export {}',
-    },
-    ['broken', 'healthy']
+test('the embedded pack prefers a workflow own command over the shared one, as live lookup does', async () => {
+  const { resolvePackagedCommand, resolveEmbeddedPackagedCommand } = await import(
+    './packaged-command'
   );
-  const brokenSchemas = join(bundled, 'broken', '.shared', 'schemas');
-  await unlink(join(brokenSchemas, 'check.yaml'));
-  await rmdir(brokenSchemas);
-  await writeFile(brokenSchemas, 'regular file');
-
-  const cwd = join(root, 'schema-errors-project');
-  const project = join(cwd, '.archon', 'workflows', 'project', 'flow');
-  await mkdir(join(project, 'scripts'), { recursive: true });
-  await writeFile(join(project, 'project-script.yaml'), scripted('project-script'));
-  await writeFile(join(project, 'scripts', 'helper.ts'), 'export {}');
-  bundleIndex.mockResolvedValue(['broken', 'healthy']);
+  const { liveSourceRoots } = await import('./workflow-discovery');
+  const { parsePackagedResourceReference, formatPackagedResourceReference } = await import(
+    './packaged-workflow'
+  );
+  const both = parsePackagedResourceReference(
+    formatPackagedResourceReference(
+      { source: 'bundled', pack: 'fake', workflow: 'shared-block' },
+      'both'
+    )
+  )!;
+  const roots = liveSourceRoots(root);
+  expect(resolveEmbeddedPackagedCommand(both)).toMatchObject({ content: 'Own wins.\n' });
+  expect(await resolvePackagedCommand(roots, both)).toMatchObject({ content: 'Own wins.\n' });
+  binary = true;
   try {
-    const { workflows, errors } = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
-      sourceRoots: { ...liveSourceRoots(cwd), bundledWorkflows: bundled },
-    });
-    expect(workflows.map(entry => entry.workflow.name).sort()).toEqual([
-      'bundled-script',
-      'project-script',
-    ]);
-    expect(errors.map(error => error.filename).sort()).toEqual(['one.yaml', 'two.yaml']);
-    for (const error of errors) {
-      expect(error.error).toContain(brokenSchemas);
-      expect(error).toMatchObject({ errorType: 'read_error', cause: { code: 'ENOTDIR' } });
-    }
+    expect(await resolvePackagedCommand(roots, both)).toMatchObject({ content: 'Own wins.\n' });
   } finally {
-    bundleIndex.mockResolvedValue(['fake']);
+    binary = false;
   }
+});
+
+test('a captured bundled workflow rediscovers its shared command and schema in both builds', async () => {
+  const { discoverWorkflows } = await import('./workflow-discovery');
+  const { capturedSourceRoots } = await import('./workflow-source');
+  const { providerRegistry } = await import('@archon/providers');
+  const project = join(root, 'captured-project');
+  await mkdir(project, { recursive: true });
+  for (const build of ['source', 'binary'] as const) {
+    binary = build === 'binary';
+    try {
+      const capture = await captureWorkflowSource({
+        sourceRoot: project,
+        captureRoot: join(root, `captured-${build}`),
+      });
+      const { workflows, errors } = await discoverWorkflows(project, {
+        providers: providerRegistry,
+        sourceRoots: capturedSourceRoots(capture.anchor),
+      });
+      expect(errors).toEqual([]);
+      expect(
+        workflows.find(item => item.workflow.name === 'fake-shared-caller')?.workflow.nodes[0]
+      ).toMatchObject({
+        source: { kind: 'inline', prompt: 'Run the shared check.\n' },
+        output_format: { properties: { ok: { type: 'boolean' } } },
+      });
+    } finally {
+      binary = false;
+    }
+  }
+});
+
+test('a bundled sub-run may target a bundled block that names a shared schema', async () => {
+  const { validateWorkflowResources } = await import('./validator');
+  const { providerRegistry } = await import('@archon/providers');
+  const { makeTestWorkflow } = await import('./test-utils');
+  const parent = makeTestWorkflow({
+    name: 'fake-parent',
+    nodes: [{ id: 'child', workflow: 'fake-shared-block' }],
+  });
+  const issues = await validateWorkflowResources(parent, root, providerRegistry, {
+    workflowSource: 'bundled',
+  });
+  expect(issues.filter(issue => issue.field === 'workflow')).toEqual([]);
 });

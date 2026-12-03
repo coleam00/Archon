@@ -1,0 +1,206 @@
+// @archon-test-isolated
+/**
+ * The shared `.shared/*` lookup at its boundary: what live discovery reports for a pack
+ * file, a run's capture reports the same way, and neither reads past the pack.
+ */
+import { afterAll, describe, expect, mock, test } from 'bun:test';
+import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { dirname, join } from 'path';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
+import { readBundleIndex } from './defaults/bundle-inventory';
+import { providerRegistry } from '@archon/providers';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
+
+registerBuiltinProviders();
+const tempRoot = trackTempRoots();
+// Captures freeze the home scope and this build's bundled packs; keep both empty here.
+const shared = await mkdtemp(join(tmpdir(), 'archon-pack-files-'));
+const originalHome = process.env.ARCHON_HOME;
+process.env.ARCHON_HOME = join(shared, 'home');
+const bundledRoot = join(shared, 'bundled');
+for (const pack of await readBundleIndex())
+  await mkdir(join(bundledRoot, pack), { recursive: true });
+afterAll(async () => {
+  if (originalHome === undefined) delete process.env.ARCHON_HOME;
+  else process.env.ARCHON_HOME = originalHome;
+  await removeTempTree(shared);
+});
+const realPaths = await import('@archon/paths');
+mock.module('@archon/paths', () => ({ ...realPaths, getBundledWorkflowsPath: () => bundledRoot }));
+
+const { discoverWorkflows, liveSourceRoots } = await import('./workflow-discovery');
+type WorkflowSourceRoots = import('./workflow-source').WorkflowSourceRoots;
+const { captureWorkflowSource, capturedSourceRoots } = await import('./workflow-source');
+const { resolvePackagedCommand } = await import('./packaged-command');
+const { formatPackagedResourceReference, parsePackagedResourceReference } = await import(
+  './packaged-workflow'
+);
+
+// Symlinks need privileges on Windows, and chmod has no effect there or as root.
+const posixPermissions = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+const flow = (name: string, node: Record<string, unknown>) =>
+  JSON.stringify({ name, description: 'Pack file fixture', nodes: [{ id: 'work', ...node }] });
+
+/** A project with one pack, built from pack-relative files, plus a file outside it. */
+async function project(files: Record<string, string>) {
+  const cwd = tempRoot(await mkdtemp(join(tmpdir(), 'archon-pack-files-')));
+  const pack = join(cwd, '.archon', 'workflows', 'pack');
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(pack, path)), { recursive: true });
+    await writeFile(join(pack, path), text);
+  }
+  const outside = join(cwd, 'outside');
+  await mkdir(outside, { recursive: true });
+  const command = (workflow: string, name = 'check') =>
+    parsePackagedResourceReference(
+      formatPackagedResourceReference({ source: 'project', pack: 'pack', workflow }, name)
+    )!;
+  const live = liveSourceRoots(cwd);
+  const capture = async () => {
+    const captured = await captureWorkflowSource({
+      sourceRoot: cwd,
+      captureRoot: join(cwd, 'capture'),
+    });
+    return { captured, roots: capturedSourceRoots(captured.anchor) };
+  };
+  const discover = (roots: WorkflowSourceRoots = live) =>
+    discoverWorkflows(cwd, {
+      providers: providerRegistry,
+      loadDefaults: false,
+      sourceRoots: roots,
+    });
+  return { cwd, pack, outside, command, live, capture, discover };
+}
+
+describe('the pack-file lookup never leaves the pack', () => {
+  test.skipIf(!posixPermissions)(
+    'a shared command or schema linked outside is refused live and left out of the capture',
+    async () => {
+      const fixture = await project({
+        'commands-flow/commands-flow.yaml': flow('commands-flow', { command: 'check' }),
+        'schema-flow/schema-flow.yaml': flow('schema-flow', {
+          prompt: 'p',
+          output_format: 'check',
+        }),
+        'inline/inline.yaml': flow('inline', { prompt: 'p' }),
+      });
+      const { pack, outside } = fixture;
+      await writeFile(join(outside, 'check.md'), 'outside prompt');
+      await mkdir(join(outside, 'schemas'));
+      await writeFile(join(outside, 'schemas', 'check.yaml'), 'type: object');
+      await mkdir(join(pack, '.shared', 'commands'), { recursive: true });
+      await symlink(join(outside, 'check.md'), join(pack, '.shared', 'commands', 'check.md'));
+      await symlink(join(outside, 'schemas'), join(pack, '.shared', 'schemas'), 'dir');
+
+      const live = await resolvePackagedCommand(fixture.live, fixture.command('commands-flow'));
+      expect(live).toMatchObject({
+        kind: 'unreadable',
+        message: expect.stringContaining('outside its pack'),
+      });
+      const liveDiscovery = await fixture.discover();
+      expect(liveDiscovery.workflows.map(entry => entry.workflow.name).sort()).toEqual([
+        'commands-flow',
+        'inline',
+      ]);
+      expect(liveDiscovery.errors).toEqual([
+        expect.objectContaining({
+          filename: 'schema-flow.yaml',
+          error: expect.stringContaining('outside its pack'),
+        }),
+      ]);
+
+      const { captured, roots } = await fixture.capture();
+      const capturedPack = join(captured.anchor.root, 'project', '.archon', 'workflows', 'pack');
+      await expect(
+        readFile(join(capturedPack, '.shared', 'commands', 'check.md'))
+      ).rejects.toThrow();
+      await expect(
+        readFile(join(capturedPack, '.shared', 'schemas', 'check.yaml'))
+      ).rejects.toThrow();
+      expect(await resolvePackagedCommand(roots, fixture.command('commands-flow'))).toMatchObject({
+        kind: 'unreadable',
+        message: expect.stringContaining('outside its pack'),
+      });
+      const capturedDiscovery = await fixture.discover(roots);
+      expect(capturedDiscovery.errors).toEqual([
+        expect.objectContaining({
+          filename: 'schema-flow.yaml',
+          error: expect.stringContaining('outside its pack'),
+        }),
+      ]);
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'a symlinked pack folder still reads its own files',
+    async () => {
+      const cwd = tempRoot(await mkdtemp(join(tmpdir(), 'archon-pack-files-')));
+      const real = join(cwd, 'real-pack');
+      await mkdir(join(real, 'flow'), { recursive: true });
+      await mkdir(join(real, '.shared', 'commands'), { recursive: true });
+      await writeFile(join(real, 'flow', 'flow.yaml'), flow('flow', { command: 'check' }));
+      await writeFile(join(real, '.shared', 'commands', 'check.md'), 'shared prompt\r\n');
+      await mkdir(join(cwd, '.archon', 'workflows'), { recursive: true });
+      await symlink(real, join(cwd, '.archon', 'workflows', 'pack'), 'dir');
+      const reference = parsePackagedResourceReference(
+        formatPackagedResourceReference(
+          { source: 'project', pack: 'pack', workflow: 'flow' },
+          'check'
+        )
+      )!;
+      expect(await resolvePackagedCommand(liveSourceRoots(cwd), reference)).toMatchObject({
+        kind: 'found',
+        content: 'shared prompt\n',
+      });
+    }
+  );
+});
+
+describe('a broken pack file fails only what names it, live and captured', () => {
+  test.skipIf(!posixPermissions)(
+    'an unreadable schema folder, an unreadable or dangling own command, and the capture',
+    async () => {
+      const fixture = await project({
+        'named/named.yaml': flow('named', { prompt: 'p', output_format: 'check' }),
+        'inline/inline.yaml': flow('inline', { prompt: 'p' }),
+        'blocked/blocked.yaml': flow('blocked', { command: 'check' }),
+        'blocked/commands/check.md': 'own prompt',
+        'dangling/dangling.yaml': flow('dangling', { command: 'check' }),
+        '.shared/commands/check.md': 'shared prompt',
+        '.shared/schemas/check.yaml': 'type: object',
+      });
+      const { pack } = fixture;
+      await mkdir(join(pack, 'dangling', 'commands'));
+      await symlink(join(pack, 'gone.md'), join(pack, 'dangling', 'commands', 'check.md'));
+      await chmod(join(pack, 'blocked', 'commands', 'check.md'), 0o000);
+      await chmod(join(pack, '.shared', 'schemas'), 0o000);
+      try {
+        const expectScoped = async (roots: WorkflowSourceRoots) => {
+          const { workflows, errors } = await fixture.discover(roots);
+          expect(workflows.map(entry => entry.workflow.name).sort()).toEqual([
+            'blocked',
+            'dangling',
+            'inline',
+          ]);
+          expect(errors.map(error => error.filename)).toEqual(['named.yaml']);
+          // An own command that cannot be read stops the lookup; the shared prompt never answers.
+          for (const workflow of ['blocked', 'dangling']) {
+            expect(await resolvePackagedCommand(roots, fixture.command(workflow))).toMatchObject({
+              kind: 'unreadable',
+              path: expect.stringContaining(join(workflow, 'commands', 'check.md')),
+            });
+          }
+        };
+        await expectScoped(fixture.live);
+        // One unreadable file no longer stops the capture for the pack's other workflows.
+        const { roots } = await fixture.capture();
+        await expectScoped(roots);
+      } finally {
+        await chmod(join(pack, '.shared', 'schemas'), 0o755);
+        await chmod(join(pack, 'blocked', 'commands', 'check.md'), 0o644);
+      }
+    }
+  );
+});

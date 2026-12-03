@@ -224,17 +224,21 @@ export interface IncludeCommandReadError {
   cause?: unknown;
 }
 
+/**
+ * A command body as include expansion reads it. `found` carries the body and the path it is
+ * reported at (`<name>.md` for a flat command); `null` is a flat command no scope holds; a
+ * packaged command that cannot be used carries the lookup's diagnostic.
+ */
 export type IncludeCommandContent =
-  | string
-  | null
   | { kind: 'found'; path: string; content: string }
   | IncludeCommandReadError
-  | { kind: 'empty' | 'not_found'; message: string };
+  | { kind: 'empty' | 'not_found'; message: string }
+  | null;
 
 export function isIncludeCommandReadError(
   value: IncludeCommandContent | undefined
 ): value is IncludeCommandReadError {
-  return typeof value === 'object' && value?.kind === 'read_error';
+  return value?.kind === 'read_error';
 }
 
 /** `structuredClone` a node and re-attach every engine-private payload declared above,

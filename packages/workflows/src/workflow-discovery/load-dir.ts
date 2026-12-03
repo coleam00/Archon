@@ -8,12 +8,9 @@ import { visitNodeTemplateSlots } from '../template-walker';
 import { PACK_DIR_REFERENCE } from '../workflow-variables';
 import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PackSettingsError } from '../pack-settings';
-import {
-  loadPackParseContext,
-  PackSchemaReadError,
-  unusedSchemaWarnings,
-  type PackParseContext,
-} from '../pack-schemas';
+import { loadPackParseContext, type PackParseContext } from '../pack-schemas';
+import { packFilesAt } from '../pack-file-source';
+import type { WorkflowSourceRoots } from '../workflow-source/roots';
 import { MAX_DISCOVERY_DEPTH } from '../command-validation';
 import { parseWorkflow } from '../loader';
 import { qualifyWorkflowResources } from '../packaged-workflow';
@@ -32,6 +29,11 @@ export interface WorkflowParseContext {
   providers: ProviderRegistry;
   /** Env names the exec env-read checker treats as supplied. */
   configuredEnvNames: ReadonlySet<string>;
+  /**
+   * The roots discovery reads, when it has them. A pack inside a run's capture reads the
+   * capture's record of the pack files it could not freeze (`packFilesAt`).
+   */
+  roots?: WorkflowSourceRoots;
 }
 
 /**
@@ -251,30 +253,20 @@ export async function loadPackWorkflows(
     if ('parsed' in loaded) files.push(loaded);
     else errors.push(loaded);
   }
-
-  if (!(packContext instanceof Error)) {
-    const warnings = unusedSchemaWarnings(packContext.schemas, packContext.namedSchemas);
-    for (const file of files)
-      file.parsed = {
-        ...file.parsed,
-        parseWarnings: [...file.parsed.parseWarnings, ...warnings],
-      };
-  }
   return { files, errors };
 }
 
 interface PackWorkflowParseContext extends PackParseContext {
-  readonly namedSchemas: Set<string>;
   readonly declarationWarnings: readonly string[];
 }
 
 async function packWorkflowParseContext(
   pack: PackLoad,
   packPath: string
-): Promise<PackWorkflowParseContext | PackSettingsError | PackSchemaReadError> {
+): Promise<PackWorkflowParseContext | PackSettingsError> {
   try {
     const { context, warnings } = await loadPackParseContext(
-      packPath,
+      await packFilesAt(pack.roots, packPath),
       {
         key: pack.pack,
         source: pack.source,
@@ -282,13 +274,10 @@ async function packWorkflowParseContext(
       },
       pack.label
     );
-    return { ...context, namedSchemas: new Set(), declarationWarnings: warnings };
+    return { ...context, declarationWarnings: warnings };
   } catch (error) {
-    if (!(error instanceof PackSettingsError || error instanceof PackSchemaReadError)) throw error;
-    getLog().warn(
-      { err: error, packPath },
-      error instanceof PackSchemaReadError ? 'pack_schemas_unreadable' : 'pack_declaration_invalid'
-    );
+    if (!(error instanceof PackSettingsError)) throw error;
+    getLog().warn({ err: error, packPath }, 'pack_declaration_invalid');
     return error;
   }
 }
@@ -311,21 +300,13 @@ export async function loadPackWorkflowAt(
 /** The one workflow file of a pack's `<workflow>/` folder: its workflow or its load error. */
 async function loadPackWorkflowFile(
   pack: PackLoad,
-  packContext: PackWorkflowParseContext | PackSettingsError | PackSchemaReadError,
+  packContext: PackWorkflowParseContext | PackSettingsError,
   { folder, path, filename }: PackWorkflowLocation
 ): Promise<PackWorkflowFile | WorkflowLoadError> {
   const folderLabel = `${pack.label}/${folder}`;
   // A scope file's error keeps its bare filename, which resume matches against a
   // run's workflow name. An installed pack's error names the pack and folder.
   const errorFilename = pack.source === 'installed' ? `${folderLabel}/${filename}` : filename;
-  if (packContext instanceof PackSchemaReadError) {
-    return {
-      filename: errorFilename,
-      error: packContext.message,
-      errorType: 'read_error',
-      cause: packContext.cause,
-    };
-  }
   if (packContext instanceof PackSettingsError) {
     return { filename: errorFilename, error: packContext.message, errorType: 'validation_error' };
   }

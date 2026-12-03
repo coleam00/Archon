@@ -538,7 +538,10 @@ describe('INTEG-8 packaged command resolution', () => {
         for (const target of ['block', 'loop', 'loop-caller']) {
           const entry = workflows.find(item => item.workflow.name === target);
           expect(entry).toBeDefined();
-          expect((await validate(entry!.workflow))[0]?.message).toMatch(pattern);
+          expect((await validate(entry!.workflow))[0]).toMatchObject({
+            level: 'error',
+            message: expect.stringMatching(pattern),
+          });
         }
         for (const folder of ['block', 'loop']) {
           expect(await load(name(folder))).toMatchObject({
@@ -602,7 +605,11 @@ describe('INTEG-8 packaged command resolution', () => {
           success: true,
           content,
         });
-        expect(await resolveCommandContentForScan(source, 'check', {})).toBe(content);
+        expect(await resolveCommandContentForScan(source, 'check', {})).toEqual({
+          kind: 'found',
+          path: 'check.md',
+          content,
+        });
       };
       await write(shared, 'never a legacy command');
       await write(legacy, 'repository');

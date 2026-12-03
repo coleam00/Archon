@@ -8,7 +8,6 @@ import {
   PACK_DECLARATION_PATH,
   PACK_SHARED_DIRECTORY,
   PACK_SHARED_SCRIPTS_PATH,
-  PACK_SHARED_SCHEMAS_PATH,
   type WorkflowResourceOwner,
 } from '../packaged-workflow';
 import {
@@ -18,7 +17,7 @@ import {
   yamlCountError,
 } from '../workflow-discovery/pack-layout';
 import { getRuntimeForExtension } from '../script-runtime';
-import { packSchemaName } from '../pack-schemas';
+import { directoryPackFiles, packSchemaName, readPackFile } from '../pack-files';
 import { ITEM_METRICS_FILE } from '../schemas/item-metric';
 import { METRIC_VIEWS_FILE } from '../schemas/metric-view';
 import type { BundledScriptPack } from './bundled-script-pack';
@@ -82,11 +81,10 @@ async function isDirectory(path: string): Promise<boolean> {
 /** SDK consumers may have no installed source tree. Once the root exists, the complete
  * indexed selection must be valid; a partial installation is an error. */
 export async function collectInstalledBundleSources(
-  workflowsRoot: string,
-  options?: BundleInventoryOptions
+  workflowsRoot: string
 ): Promise<BundleSourceFile[] | undefined> {
   if (!(await installedRootExists(workflowsRoot))) return undefined;
-  return collectBundleSources(workflowsRoot, await readBundleIndex(), options);
+  return collectBundleSources(workflowsRoot, await readBundleIndex());
 }
 
 async function installedRootExists(path: string): Promise<boolean> {
@@ -129,21 +127,15 @@ function isSharedFile(packPath: string): boolean {
   );
 }
 
-async function sharedFiles(
-  packRoot: string,
-  directory: string,
-  options: BundleInventoryOptions
-): Promise<string[]> {
+async function sharedFiles(packRoot: string, directory: string): Promise<string[]> {
   if ((await lstat(directory)).isSymbolicLink()) {
     throw new Error(`Shared file symlinks are not supported: ${directory}`);
   }
   const files: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    if (options.loadSchemasSeparately && path === join(packRoot, PACK_SHARED_SCHEMAS_PATH))
-      continue;
     if (entry.isSymbolicLink()) throw new Error(`Shared file symlinks are not supported: ${path}`);
-    if (entry.isDirectory()) files.push(...(await sharedFiles(packRoot, path, options)));
+    if (entry.isDirectory()) files.push(...(await sharedFiles(packRoot, path)));
     else if (entry.isFile() && isSharedFile(relative(packRoot, path).replaceAll('\\', '/')))
       files.push(path);
   }
@@ -153,19 +145,13 @@ async function sharedFiles(
 /** Only the indexed packs are inspected. Fixtures, prose and unrelated directories never
  * enter the bundle merely because they live beside a workflow; prose enters only as a
  * command or a `.shared/` document. A named missing pack fails. */
-interface BundleInventoryOptions {
-  /** Live readers leave schema diagnostics to the workflow loader. */
-  readonly loadSchemasSeparately?: boolean;
-}
-
 export async function collectBundleSources(
   workflowsRoot: string,
-  packs: readonly string[],
-  options: BundleInventoryOptions = {}
+  packs: readonly string[]
 ): Promise<BundleSourceFile[]> {
   const files: BundleSourceFile[] = [];
   const add = uniqueNameAdder(files);
-  for (const pack of [...packs].sort()) await collectPack(workflowsRoot, pack, add, options);
+  for (const pack of [...packs].sort()) await collectPack(workflowsRoot, pack, add);
   return files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 }
 
@@ -192,12 +178,7 @@ function uniqueNameAdder(files: BundleSourceFile[]): AddSource {
   };
 }
 
-async function collectPack(
-  workflowsRoot: string,
-  pack: string,
-  add: AddSource,
-  options: BundleInventoryOptions
-): Promise<void> {
+async function collectPack(workflowsRoot: string, pack: string, add: AddSource): Promise<void> {
   validateName(pack, pack);
   const packRoot = join(workflowsRoot, pack);
   if (!(await isDirectory(packRoot)))
@@ -215,7 +196,7 @@ async function collectPack(
       throw loadErrorToError(yamlCountError(`${pack}/${entry.folder}`, 0));
     ownScripts.set(entry.folder, await collectWorkflow(scope, entry));
   }
-  await collectSharedFiles(scope, ownScripts, options);
+  await collectSharedFiles(scope, ownScripts);
 }
 
 /**
@@ -234,13 +215,12 @@ function sharedScript(packPath: string): { name: string; runtime: Script['runtim
 /** @param ownScripts each workflow folder's own script names, which win over shared ones. */
 async function collectSharedFiles(
   { pack, packRoot, add }: PackScope,
-  ownScripts: ReadonlyMap<string, ReadonlySet<string>>,
-  options: BundleInventoryOptions
+  ownScripts: ReadonlyMap<string, ReadonlySet<string>>
 ): Promise<void> {
   const shared = join(packRoot, PACK_SHARED_DIRECTORY);
   if (!(await isDirectory(shared))) return;
   const seen = new Set<string>();
-  for (const path of await sharedFiles(packRoot, shared, options)) {
+  for (const path of await sharedFiles(packRoot, shared)) {
     const packPath = relative(packRoot, path).replaceAll('\\', '/');
     const script = sharedScript(packPath);
     if (script !== undefined) {
@@ -317,15 +297,20 @@ async function collectCommands(
 ): Promise<void> {
   const commands = join(packRoot, workflow, 'commands');
   if (!(await isDirectory(commands))) return;
-  for (const entry of await readdir(commands, { withFileTypes: true })) {
-    if (!(await entryType(commands, entry)).isFile() || !entry.name.endsWith('.md')) continue;
-    const name = basename(entry.name, '.md');
-    validateName(name, entry.name);
+  for (const entry of await readdir(commands)) {
+    if (!entry.endsWith('.md')) continue;
+    // The pack lookup judges each command as live discovery does, so the binary cannot
+    // drop one that live lookup reports, and fall back to a shared prompt in its place.
+    const file = await readPackFile(directoryPackFiles(packRoot), `${workflow}/commands/${entry}`);
+    if (file.kind === 'unreadable') throw new Error(file.message);
+    if (file.kind === 'missing') continue;
+    const name = basename(entry, '.md');
+    validateName(name, entry);
     add({
       kind: 'command',
       name: formatPackagedResourceReference(bundledOwner(pack, workflow), name),
-      sourcePath: join(commands, entry.name),
-      relativePath: `workflows/${pack}/${workflow}/commands/${entry.name}`,
+      sourcePath: join(commands, entry),
+      relativePath: `workflows/${pack}/${workflow}/commands/${entry}`,
     });
   }
 }
