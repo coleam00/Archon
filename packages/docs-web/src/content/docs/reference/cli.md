@@ -1425,7 +1425,10 @@ that failed with stop reason
 unknown, offers `resume` and `abandon`, and closes only when the run is resumed or abandoned.
 `no_waker` (not in `--watch`) is one item for the whole install, in every scope: the due continuations a wake
 pass would take while no waker passes, with the commands that start one; it takes no answer
-and closes once a waker passes ([kinds](/getting-started/operate/)).
+and closes once a waker passes ([kinds](/getting-started/operate/)). A waker records a pass
+only when it settles, so while one waker is in a pass longer than the grace and a second has
+recorded and exited, `no_waker` can be listed even though the first is alive; it clears when
+that pass settles and the live waker records again.
 Read-only.
 
 ```bash
