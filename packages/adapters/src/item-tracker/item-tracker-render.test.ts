@@ -109,31 +109,39 @@ test('a code span stays runnable while the prose around it cannot mention', () =
 test('an unclosed code span does not leave the rest of the text able to mention', () => {
   const unclosed: StoredItemAsk = {
     ...ask,
-    ask: { ...ask.ask, question: 'An open `tick and ask @reviewer.' },
+    ask: { ...ask.ask, question: 'An open `tick and ask @unclosed-mention.' },
   };
-  expect(renderAsk(unclosed).body).toContain('@\u200breviewer');
+  expect(renderAsk(unclosed).body).toContain('@\u200bunclosed-mention');
 });
 
 test('a code span that crosses a paragraph break does not exempt a mention', () => {
   const acrossParagraphs: StoredItemAsk = {
     ...ask,
-    ask: { ...ask.ask, question: '`start\n\n@reviewer end`' },
+    ask: { ...ask.ask, context: '`start\n\n@paragraph-mention end`' },
   };
-  expect(renderAsk(acrossParagraphs).body).toContain('@\u200breviewer');
+  expect(renderAsk(acrossParagraphs).body).toContain('> @\u200bparagraph-mention end');
 });
 
 test('an escaped backtick does not open a code span', () => {
   const escaped: StoredItemAsk = {
     ...ask,
-    ask: { ...ask.ask, question: '\\` @reviewer `' },
+    ask: { ...ask.ask, question: '\\` @escaped-opener `' },
   };
-  expect(renderAsk(escaped).body).toContain('@\u200breviewer');
+  expect(renderAsk(escaped).body).toContain('@\u200bescaped-opener');
 });
 
 test('a longer closing run does not close a shorter opening run', () => {
   const uneven: StoredItemAsk = {
     ...ask,
-    ask: { ...ask.ask, question: '` @reviewer ``' },
+    ask: { ...ask.ask, question: '` @uneven-closer ``' },
   };
-  expect(renderAsk(uneven).body).toContain('@\u200breviewer');
+  expect(renderAsk(uneven).body).toContain('@\u200buneven-closer');
+});
+
+test('a backtick inside an autolink opens no code span', () => {
+  const autolink: StoredItemAsk = {
+    ...ask,
+    ask: { ...ask.ask, context: '<https://example.com/`> @autolink-mention `' },
+  };
+  expect(renderAsk(autolink).body).toContain('@\u200bautolink-mention');
 });

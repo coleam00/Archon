@@ -271,6 +271,15 @@ function withoutMentions(text: string): string {
   let index = 0;
   while (index < text.length) {
     const character = text[index];
+    // An autolink or HTML tag is not prose: a backtick inside it opens no code span.
+    if (character === '<' && !isEscaped(text, index)) {
+      const end = text.indexOf('>', index + 1);
+      if (end !== -1) {
+        out += text.slice(index, end + 1);
+        index = end + 1;
+        continue;
+      }
+    }
     if (character !== '`') {
       out += escaped(character ?? '');
       index += 1;
