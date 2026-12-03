@@ -359,18 +359,6 @@ export const itemReadSchema = z.object({
 });
 export type ItemRead = z.infer<typeof itemReadSchema>;
 
-/** What a run's item still needs: the open asks and waits, without the item's history. */
-export interface OpenItemWork {
-  questions: { message: string }[];
-  waits: {
-    event: string;
-    about: string;
-    workflow: string;
-    deadline: string;
-    overdue: boolean;
-  }[];
-}
-
 export interface ItemReadSource extends AttentionQueueSource {
   store: AttentionQueueSource['store'] &
     Pick<
@@ -836,47 +824,15 @@ export async function placeItem(
 }
 
 /**
- * Read the item the run `runId` belongs to: the item of its root run, since a `workflow:`
+ * Read the item a run belongs to: the item of its root run, since a `workflow:`
  * child carries no item of its own. Null when the run is unknown or its root names no item.
  */
 export async function readItemOfRun(
   source: ItemReadSource,
-  runOrId: string | WorkflowRun
+  runId: string
 ): Promise<ItemRead | null> {
-  const itemId = await readRunItemId(source.store, runOrId);
+  const itemId = await readRunItemId(source.store, runId);
   if (itemId === null) return null;
   const item = await source.store.getItem(itemId);
   return item === null ? null : readItem(source, item.projectKey, item.key);
-}
-
-/**
- * The open asks and waits of the item `runOrId` belongs to, read without the item's runs,
- * starts or the install-wide attention queue. Answers and withdrawals drop an ask because
- * `listItemAsks` reports the close, so a terminal return's history cannot label one open.
- */
-export async function readOpenItemWorkOfRun(
-  store: Pick<
-    ItemReadSource['store'],
-    'getWorkflowRun' | 'listItemAsks' | 'listOpenItemWaits' | 'getHoldingItemEnd' | 'listItemStarts'
-  >,
-  runOrId: string | WorkflowRun
-): Promise<OpenItemWork | null> {
-  const itemId = await readRunItemId(store, runOrId);
-  if (itemId === null) return null;
-  // An end holding the item lists no ask, the rule `openAskItems` applies for the queue.
-  const end = await readHoldingItemEnd(store, itemId);
-  const held = end !== null && !('type' in end);
-  const questions = held
-    ? []
-    : splitAttentionRead(await store.listItemAsks(itemId))
-        .values.filter(ask => ask.closed === null)
-        .map(ask => ({ message: ask.ask.question }));
-  const waits = (await store.listOpenItemWaits(itemId)).map(wait => ({
-    event: wait.event,
-    about: wait.about,
-    workflow: wait.workflowName,
-    deadline: wait.deadlineAt,
-    overdue: Date.parse(wait.deadlineAt) <= Date.now(),
-  }));
-  return { questions, waits };
 }

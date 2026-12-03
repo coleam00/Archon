@@ -2519,7 +2519,6 @@
       "workflowOperations"
     ],
     "packages/core/src/operations/workflow-adoption.ts": [
-      "WorkflowAdoptionError",
       "adoptRegisteredWorktree",
       "resolveRegisteredWorktree"
     ],

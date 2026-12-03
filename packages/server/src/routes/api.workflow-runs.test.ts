@@ -430,6 +430,7 @@ describe('GET /api/workflows/runs/:runId/provider-events', () => {
 describe('GET /api/workflows/runs/:runId', () => {
   beforeEach(() => {
     mockGetWorkflowRun.mockReset();
+    mockGetWorkflowRun.mockImplementation(async () => null);
     mockListWorkflowEvents.mockReset();
     mockGetConversationById.mockReset();
   });
@@ -464,7 +465,7 @@ describe('GET /api/workflows/runs/:runId', () => {
   );
 
   test('returns run with events for a known runId', async () => {
-    mockGetWorkflowRun.mockImplementationOnce(async () => MOCK_RUNNING_RUN);
+    mockGetWorkflowRun.mockImplementation(async () => MOCK_RUNNING_RUN);
     mockListWorkflowEvents.mockImplementationOnce(async () => MOCK_EVENTS);
     mockGetConversationById.mockImplementationOnce(async () => ({
       id: 'conv-uuid-1',
@@ -1120,6 +1121,11 @@ describe('GET /api/workflows/runs/by-worker/:platformId', () => {
 });
 
 describe('GET /api/workflows/runs/:runId adoption lineage', () => {
+  beforeEach(() => {
+    mockGetWorkflowRun.mockReset();
+    mockGetWorkflowRun.mockImplementation(async () => null);
+  });
+
   test('includes adopted_by forward links oldest-first when later runs adopted this run', async () => {
     const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
     mockGetWorkflowRun.mockResolvedValueOnce({

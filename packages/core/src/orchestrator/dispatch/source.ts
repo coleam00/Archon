@@ -8,6 +8,7 @@ import { prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { prepareWorkflowSource, type CapturedSourceOwner } from '@archon/workflows/run-source';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../../config/config-loader';
+import { assertAdoptionWorktreePolicy } from '../../operations/adoption-lane-workflow';
 import { resolveRegisteredWorktree } from '../../operations/workflow-adoption';
 import type { IPlatformAdapter, WorkflowRequest } from '../../types';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
@@ -55,7 +56,7 @@ export async function prepareExecutableSource(
   adoption: DispatchAdoption | undefined,
   { resumableRun, willContinueExistingRun }: Continuation
 ): Promise<ExecutableSource | undefined> {
-  const { platform, conversationId, runCwd, owner } = scope;
+  const { platform, conversationId, runCwd } = scope;
   let workflow = requested;
   if (request.kind === 'start' && willContinueExistingRun && resumableRun) {
     const resolved = await resolveRunWorkflow(createWorkflowDeps(), resumableRun, runCwd, platform);
@@ -71,11 +72,30 @@ export async function prepareExecutableSource(
   }
 
   const lane = adoption?.lane;
-  const adoptedEnvironment = await inheritAdoptedWorktree(scope, lane);
-  if (willContinueExistingRun)
+  const adoptedEnvironment = await verifyAdoptedWorktree(scope, lane);
+  if (willContinueExistingRun) {
+    await recordAdoptedWorktree(scope, adoptedEnvironment);
     return { workflow, freshCaptured: undefined, adoptedEnvironment, branchPrepared: undefined };
+  }
+  return captureFreshRunSource(scope, workflow, adoption, adoptedEnvironment);
+}
+
+/**
+ * Capture a fresh run's source from where its lane executes, then judge an adoption's
+ * worktree policy on the captured definition: the adopted lane's own decides. A refusal
+ * comes before the reused worktree is recorded as adopted.
+ */
+async function captureFreshRunSource(
+  scope: DispatchScope,
+  workflow: ResolvedWorkflow,
+  adoption: DispatchAdoption | undefined,
+  adoptedEnvironment: AdoptedEnvironment | undefined
+): Promise<ExecutableSource | undefined> {
+  const { platform, conversationId, runCwd, owner } = scope;
+  const lane = adoption?.lane;
   if (lane?.kind === 'checkout-branch') {
     const branch = await captureFromTaskBranch(scope, lane, workflow, adoption);
+    if (branch && adoption) assertAdoptionWorktreePolicy(adoption, branch.workflow);
     return branch && { ...branch, adoptedEnvironment };
   }
   const captureCwd =
@@ -90,6 +110,8 @@ export async function prepareExecutableSource(
     lane?.kind === 'reuse-worktree' ? captureCwd : undefined
   );
   if (!freshCaptured) return undefined; // capture failed, message already sent
+  if (adoption) assertAdoptionWorktreePolicy(adoption, freshCaptured.workflow);
+  await recordAdoptedWorktree(scope, adoptedEnvironment);
   return {
     workflow: freshCaptured.workflow,
     freshCaptured,
@@ -102,23 +124,28 @@ export async function prepareExecutableSource(
  * A reuse-worktree lane inherits the adopted run's worktree; its `.archon` belongs to
  * whatever branch that worktree carries, so the frozen source must come from THERE —
  * capturing from the parent checkout would mix vintages exactly as #2660 describes.
+ * The registration and ownership are checked before anything is read from it.
  */
-async function inheritAdoptedWorktree(
-  { platform, codebase }: DispatchScope,
+async function verifyAdoptedWorktree(
+  { codebase }: DispatchScope,
   lane: AdoptionLane | undefined
 ): Promise<AdoptedEnvironment | undefined> {
   if (lane?.kind !== 'reuse-worktree') return undefined;
   const adoptedEnvironment = await resolveRegisteredWorktree(sqlIsolation, lane);
-  if (!adoptedEnvironment) return undefined;
-  if (platform.capabilities.defaultWorkflowDispatch === 'background') {
-    await verifyWorktreeOwnership(
-      toWorktreePath(adoptedEnvironment.working_path),
-      toRepoPath(codebase.default_cwd)
-    );
-  } else {
-    await recordWorktreeAdoption(sqlIsolation, adoptedEnvironment, codebase.default_cwd);
-  }
+  await verifyWorktreeOwnership(
+    toWorktreePath(adoptedEnvironment.working_path),
+    toRepoPath(codebase.default_cwd)
+  );
   return adoptedEnvironment;
+}
+
+/** A foreground run takes the verified worktree over; a background worker does that itself. */
+async function recordAdoptedWorktree(
+  { platform, codebase }: DispatchScope,
+  adoptedEnvironment: AdoptedEnvironment | undefined
+): Promise<void> {
+  if (!adoptedEnvironment || platform.capabilities.defaultWorkflowDispatch === 'background') return;
+  await recordWorktreeAdoption(sqlIsolation, adoptedEnvironment, codebase.default_cwd);
 }
 
 /** A checkout-branch lane captures a read-only snapshot of its branch before isolation exists. */

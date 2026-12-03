@@ -42,7 +42,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
 
   const requested = await resolveRequestedWorkflow(scope, target.request);
   if (requested === undefined) return;
-  const adoption = await resolveDispatchAdoption(scope, requested);
+  const adoption = await resolveDispatchAdoption(scope);
   const adoptionLane = adoption?.lane;
   const continuation = await detectContinuation(scope, target.request, requested);
   if (continuation === undefined) return;

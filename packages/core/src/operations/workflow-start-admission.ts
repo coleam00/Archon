@@ -1,13 +1,17 @@
+import { providerRegistry } from '@archon/providers';
+import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { loadConfig } from '../config/config-loader';
 import * as codebaseDb from '../db/codebases';
 import * as sqlIsolation from '../db/isolation-environments';
 import { startWorkflow } from '../handlers/command-handler';
 import { judgeSignatureGates } from '../orchestrator/dispatch/gates';
 import { dispatchAnswersContinuation, readContinuation } from '../orchestrator/dispatch/request';
 import type { Conversation } from '../types';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { createWorkflowDeps } from '../workflows/store-adapter';
 import type { RunActor } from './run-authorization';
+import { judgeAdoptionLaneWorkflow } from './adoption-lane-workflow';
 import { resolveWorkflowAdoption, WorkflowAdoptionError } from './workflow-adoption';
 
 /** One start by workflow name, as the run route receives it. */
@@ -25,20 +29,25 @@ export interface WorkflowStart {
 
 type Codebase = Awaited<ReturnType<typeof codebaseDb.getCodebase>>;
 
+/** The workflows defined at `cwd`, read live as the dispatch's capture of it would read them. */
+async function discoverAt(cwd: string): Promise<readonly ResolvedWorkflow[]> {
+  const { workflows } = await discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
+  return workflows.map(entry => entry.workflow);
+}
+
 /**
- * The shared adoption resolver, given the project and the definition this start resolved
- * through `startWorkflow`, which discovers a worktree conversation's workflows from its
- * canonical repository, as dispatch does. The resolver reads `worktree.enabled` from the
- * copy the adoption lane executes, so admission refuses exactly what dispatch refuses.
+ * The shared adoption resolver, then the worktree policy judged on the definition the
+ * adopted lane executes: the reused worktree's or the adopted branch's own, or for a lane
+ * with no source of its own, `workflow` as `startWorkflow` resolved it for the dispatch.
  */
 async function adoptionRefusal(
   adoptedRunId: string,
   codebase: Codebase,
-  requested: Pick<ResolvedWorkflow, 'name' | 'worktree'>
+  workflow: ResolvedWorkflow
 ): Promise<string | undefined> {
   try {
     const { store } = createWorkflowDeps();
-    await resolveWorkflowAdoption({
+    const adoption = await resolveWorkflowAdoption({
       deps: {
         getRun: id => store.getWorkflowRun(id),
         getActiveRunByPath: (...args) => store.getActiveWorkflowRunByPath(...args),
@@ -49,8 +58,8 @@ async function adoptionRefusal(
       codebaseId: codebase?.id ?? null,
       codebasePath: codebase?.default_cwd,
       codebaseKind: codebase?.kind ?? null,
-      requested,
     });
+    await judgeAdoptionLaneWorkflow(adoption, codebase?.default_cwd, workflow, discoverAt);
     return undefined;
   } catch (error) {
     if (error instanceof WorkflowAdoptionError) return error.message;
@@ -64,8 +73,8 @@ async function adoptionRefusal(
  * never a later chat message.
  *
  * A start that adopts a run is always judged here, wherever its conversation sits: the
- * shared adoption resolver gets the run, the project and the target definition, exactly as
- * the dispatch passes them. Other starts get the dispatch's own
+ * shared adoption resolver picks the lane, and the worktree policy is judged on the
+ * definition that lane executes, as the dispatch judges it. Other starts get the dispatch's own
  * signature gates on the workflow this conversation resolves, with three left to the
  * dispatch: one whose conversation sits in a worktree, one that continues a paused run
  * (which runs the definition frozen on that run), and one with more than one run it could

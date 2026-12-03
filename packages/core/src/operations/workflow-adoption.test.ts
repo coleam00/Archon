@@ -7,15 +7,10 @@
  * is mocked and the filesystem/git seams are injected; the lane decision logic
  * is what is under test.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, expect, test } from 'bun:test';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { execFileAsync, toBranchName } from '@archon/git';
-import { removeTempTree } from '@archon/paths/test-utils';
-import { setPlatformPolicies } from '../platforms/registry';
+import { toBranchName } from '@archon/git';
 import {
   resolveRegisteredWorktree,
   resolveWorkflowAdoption,
@@ -388,100 +383,6 @@ describe('resolveWorkflowAdoption', () => {
     expect(lane).toEqual({ kind: 'fresh-worktree' });
   });
 
-  test('refuses a fresh-worktree lane when the definition it will run disables worktrees', async () => {
-    const releasedDeps = makeDeps({
-      run: runRow({
-        status: 'completed',
-        working_path: '/ws/repo/.worktrees/released',
-        metadata: {
-          owned_worktree: {
-            envId: 'env-released',
-            creationId: '00000000-0000-4000-8000-000000000001',
-          },
-          worktree_disposition: { disposition: 'release' },
-        },
-      }),
-      environment: envRow({
-        id: 'env-released',
-        working_path: '/ws/repo/.worktrees/released',
-        branch_name: 'deleted-branch',
-        status: 'destroyed',
-      }),
-    });
-    await expect(
-      resolveWorkflowAdoption({
-        ...baseArgs,
-        adoptedRunId: 'run-1',
-        requested: { name: 'implement', worktree: { enabled: false } },
-        deps: releasedDeps,
-      })
-    ).rejects.toThrow(/target workflow disables worktrees/);
-  });
-
-  test('judges a surviving-branch lane by the branch copy, not the registered checkout copy', async () => {
-    const branchLaneDeps = () =>
-      makeDeps({
-        run: runRow({ working_path: '/ws/repo/.worktrees/vanished' }),
-        environment: envRow({
-          working_path: '/ws/repo/.worktrees/vanished',
-          branch_name: 'alive-branch',
-          status: 'destroyed',
-        }),
-      });
-    // The registered checkout enables worktrees, the branch the run executes disables them:
-    // admitting this lane would leave the run in the parent checkout.
-    await expect(
-      resolveWorkflowAdoption({
-        ...baseArgs,
-        adoptedRunId: 'run-1',
-        requested: { name: 'implement', worktree: { enabled: true } },
-        deps: {
-          ...branchLaneDeps(),
-          readEffectiveWorkflow: async lane => {
-            expect(lane.kind).toBe('checkout-branch');
-            return { worktree: { enabled: false } };
-          },
-        },
-      })
-    ).rejects.toThrow(/target workflow disables worktrees/);
-
-    // The reverse: the registered checkout disables them but the branch enables them, so
-    // the run does get worktree isolation and the adoption is honoured.
-    const lane = (
-      await resolveWorkflowAdoption({
-        ...baseArgs,
-        adoptedRunId: 'run-1',
-        requested: { name: 'implement', worktree: { enabled: false } },
-        deps: {
-          ...branchLaneDeps(),
-          readEffectiveWorkflow: async () => ({ worktree: { enabled: true } }),
-        },
-      })
-    ).lane;
-    expect(lane.kind).toBe('checkout-branch');
-  });
-
-  test('refuses when the adopted branch does not contain the selected workflow', async () => {
-    await expect(
-      resolveWorkflowAdoption({
-        ...baseArgs,
-        adoptedRunId: 'run-1',
-        requested: { name: 'implement', worktree: { enabled: false } },
-        deps: {
-          ...makeDeps({
-            run: runRow({ working_path: '/ws/repo/.worktrees/vanished' }),
-            environment: envRow({
-              working_path: '/ws/repo/.worktrees/vanished',
-              branch_name: 'alive-branch',
-              status: 'destroyed',
-            }),
-          }),
-          readEffectiveWorkflow: async () => undefined,
-        },
-      })
-    ).rejects.toThrow(/does not contain workflow 'implement'/);
-  });
-
   test('still refuses missing branch when worktree_disposition is retained rather than release', async () => {
     const err = await resolveWorkflowAdoption({
       ...baseArgs,
@@ -520,15 +421,6 @@ describe('resolveWorkflowAdoption', () => {
       })
     ).lane;
     expect(lane).toEqual({ kind: 'in-place' });
-    await expect(
-      resolveWorkflowAdoption({
-        ...baseArgs,
-        adoptedRunId: 'run-1',
-        requested: { name: 'implement', worktree: { enabled: false } },
-        codebaseKind: 'folder',
-        deps: makeDeps({ run: runRow() }),
-      })
-    ).resolves.toMatchObject({ lane: { kind: 'in-place' } });
   });
 });
 
@@ -564,87 +456,3 @@ test.each(['token', 'legacy', 'destroyed'] as const)(
     ).rejects.toThrow('changed during adoption');
   }
 );
-
-/**
- * Two real source versions with opposite pins: the registered checkout's copy must not
- * decide a lane that executes the branch's, or admission accepts an adoption the run then
- * silently drops for the parent checkout.
- */
-describe('effective worktree policy of a real branch', () => {
-  const previousHome = process.env.ARCHON_HOME;
-  let base: string;
-
-  afterEach(async () => {
-    if (previousHome === undefined) delete process.env.ARCHON_HOME;
-    else process.env.ARCHON_HOME = previousHome;
-    await removeTempTree(base);
-  });
-
-  async function seedRepo(mainPin: boolean, branchPin: boolean) {
-    base = await mkdtemp(join(tmpdir(), 'archon-adoption-pin-'));
-    process.env.ARCHON_HOME = join(base, 'home');
-    setPlatformPolicies([]);
-    const repo = join(base, 'repo');
-    const workflows = join(repo, '.archon', 'workflows');
-    await mkdir(workflows, { recursive: true });
-    const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
-    const commit = async (pin: boolean) => {
-      await writeFile(
-        join(workflows, 'implement.yaml'),
-        `name: implement\ndescription: Adoption pin fixture\nworktree:\n  enabled: ${pin}\nnodes:\n  - id: do\n    bash: echo hi\n`
-      );
-      await git('add', '-A');
-      await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'pin');
-    };
-    await git('init', '-q', '-b', 'main');
-    await commit(mainPin);
-    await git('checkout', '-qb', 'impl-branch');
-    await commit(branchPin);
-    await git('checkout', '-q', 'main');
-    return {
-      repo,
-      deps: {
-        getRun: async () => runRow(),
-        getActiveRunByPath: async () => null,
-        findEnvironmentByPath: async () =>
-          envRow({
-            working_path: '/ws/repo/.worktrees/run-1',
-            branch_name: 'impl-branch',
-            status: 'destroyed',
-          }),
-      },
-    };
-  }
-
-  test('refuses when only the branch copy disables worktrees', async () => {
-    const { repo, deps } = await seedRepo(true, false);
-    await expect(
-      resolveWorkflowAdoption({
-        adoptedRunId: 'run-1',
-        codebaseId: 'cb-1',
-        codebasePath: repo,
-        codebaseKind: 'repo',
-        requested: { name: 'implement', worktree: { enabled: true } },
-        deps,
-      })
-    ).rejects.toThrow(/target workflow disables worktrees/);
-  });
-
-  test('admits when the branch copy enables worktrees though the checkout copy declines', async () => {
-    const { repo, deps } = await seedRepo(false, true);
-    const lane = (
-      await resolveWorkflowAdoption({
-        adoptedRunId: 'run-1',
-        codebaseId: 'cb-1',
-        codebasePath: repo,
-        codebaseKind: 'repo',
-        requested: { name: 'implement', worktree: { enabled: false } },
-        deps,
-      })
-    ).lane;
-    expect(lane).toEqual({
-      kind: 'checkout-branch',
-      taskBranch: { kind: 'existing', branch: toBranchName('impl-branch') },
-    });
-  });
-});

@@ -137,6 +137,9 @@ export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessa
 export const mockWorkflowStartRefusal = mock<
   typeof import('@archon/core/operations/workflow-start-admission')['workflowStartRefusal']
 >(async () => undefined);
+export const realWorkflowStartRefusal = (
+  await import('@archon/core/operations/workflow-start-admission')
+).workflowStartRefusal;
 mock.module('@archon/core/operations/workflow-start-admission', () => ({
   workflowStartRefusal: mockWorkflowStartRefusal,
 }));
@@ -375,10 +378,12 @@ mock.module('@archon/core/db/codebases', () => ({
 export const mockFindLatestEnvironment = mock(
   async (): Promise<{ branch_name: string } | null> => null
 );
+const { createIsolationStore } = await import('@archon/core/db/isolation-environments');
 mock.module('@archon/core/db/isolation-environments', () => ({
   listByCodebase: mock(async () => []),
   updateStatus: mock(async () => {}),
   findLatestByCodebaseAndWorkingPath: mockFindLatestEnvironment,
+  createIsolationStore,
 }));
 
 export const mockDeleteWorkflowRun = mock(async (_id: string) => {});

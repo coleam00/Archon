@@ -130,4 +130,5 @@ mock.module('@archon/core/operations/workflow-adoption', () => ({
   // No test adopts unless it opts in; a loud default keeps an unexpected lane from
   // silently falling through to a fresh run.
   resolveWorkflowAdoption: mock(() => Promise.reject(new Error('adoption not expected'))),
+  WorkflowAdoptionError: class WorkflowAdoptionError extends Error {},
 }));
