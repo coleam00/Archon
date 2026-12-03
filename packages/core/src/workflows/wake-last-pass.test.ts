@@ -68,14 +68,34 @@ describe('a waker that does not follow the job', () => {
       host: hostname(),
       ok: false,
       parts: { wake: { at: written.at, ok: false, errors: ['a continuation failed'] } },
-      writers: {
-        [`${hostname()}:${String(process.pid)}`]: {
-          at: written.at,
-          pid: process.pid,
-          host: hostname(),
-        },
-      },
+      writers: {},
     });
+  });
+
+  test('overlapping passes keep every writer', async () => {
+    const module = new URL('./wake-last-pass.ts', import.meta.url).href;
+    for (let round = 0; round < 3; round++) {
+      const directory = track(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
+      const path = join(directory, 'waker-watch.last-pass.json');
+      const script = `
+        import { recordWakePass } from ${JSON.stringify(module)};
+        await recordWakePass('watch', true, [], ${JSON.stringify(path)});
+      `;
+      const children = [0, 1].map(() =>
+        Bun.spawn([process.execPath, '--eval', script], { stdout: 'pipe', stderr: 'pipe' })
+      );
+      for (const child of children) {
+        expect(await child.exited).toBe(0);
+        expect(await new Response(child.stderr).text()).toBe('');
+      }
+      const written = JSON.parse(await readFile(path, 'utf8')) as {
+        pid: number;
+        writers: Record<string, { pid: number }>;
+      };
+      expect(new Set([written.pid, ...Object.values(written.writers).map(w => w.pid)])).toEqual(
+        new Set(children.map(child => child.pid))
+      );
+    }
   });
 });
 
@@ -170,9 +190,26 @@ describe('whether no waker can pass', () => {
     });
     await recordWakePass('watch', true, [], path);
     const written = JSON.parse(await readFile(path, 'utf8')) as {
+      pid: number;
       writers: Record<string, unknown>;
     };
-    expect(Object.keys(written.writers)).toContain(`${peer.host}:${String(peer.pid)}`);
+    expect(Object.keys(written.writers)).toEqual([`${peer.host}:${String(peer.pid)}`]);
+    // The latest writer is the top-level pass, not a second entry in the peers.
+    expect(written.pid).toBe(process.pid);
+  });
+
+  test('a hostless legacy pass is carried as unknown evidence', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
+    const path = join(directory, 'waker-watch.last-pass.json');
+    const legacyAt = '2026-12-02T11:00:00.000Z';
+    await writeWakeLastPass(path, pass(legacyAt, 424_242, null));
+    await recordWakePass('watch', true, [], path);
+    const written = JSON.parse(await readFile(path, 'utf8')) as {
+      writers: Record<string, unknown>;
+    };
+    expect(written.writers).toEqual({
+      'unknown:424242': { at: legacyAt, pid: 424_242, host: 'unknown' },
+    });
   });
 
   test('whether a pass succeeded is not evidence either way', async () => {
@@ -206,5 +243,16 @@ describe('whether no waker can pass', () => {
       if (previous === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previous;
     }
+  });
+
+  test('a carried hostless writer keeps a gone latest pass unknown', async () => {
+    gone(GONE_PID);
+    const { archonHome, watch } = await home();
+    const stale = '2026-12-02T11:00:00.000Z';
+    await writeWakeLastPass(watch, {
+      ...pass(stale, GONE_PID),
+      writers: { 'unknown:434343': { at: stale, pid: 434_343, host: 'unknown' } },
+    });
+    expect(await wakerAbsence(now, archonHome)).toBeUndefined();
   });
 });

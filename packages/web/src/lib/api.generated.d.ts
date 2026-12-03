@@ -13483,7 +13483,7 @@ export interface components {
           [key: string]: {
             at: string;
             pid: number;
-            host?: string;
+            host: string;
           };
         };
       } | null;
