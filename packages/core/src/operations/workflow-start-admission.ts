@@ -22,22 +22,17 @@ export interface WorkflowStart {
   actor: RunActor;
 }
 
+type Codebase = Awaited<ReturnType<typeof codebaseDb.getCodebase>>;
+
 /**
- * Why this start cannot run, or `undefined` when the dispatch should take it. The run route
- * asks before it writes or dispatches anything, so a refusal is the request's response and
- * never a later chat message.
- *
- * Adoption and fresh starts resolve the target workflow before admission, so a disabled
- * worktree setting refuses the same request here and in dispatch. A paused continuation
- * keeps the definition frozen on its run. A start with more than one run it could continue
- * is left to dispatch, which lists them.
- *
- * A conversation with no project resolves workflows as the dispatch does for it, and has no
- * run to continue.
+ * The shared adoption resolver, judged against the worktree setting of the definition the
+ * dispatch will run. Both read that definition through `startWorkflow`, which discovers a
+ * worktree conversation's workflows from its canonical repository, so admission and
+ * dispatch cannot judge different definitions.
  */
-async function resolveAdoptionRefusal(
+async function adoptionRefusal(
   adoptedRunId: string,
-  codebase: Awaited<ReturnType<typeof codebaseDb.getCodebase>>,
+  codebase: Codebase,
   worktreeEnabled: boolean | undefined
 ): Promise<string | undefined> {
   try {
@@ -62,27 +57,28 @@ async function resolveAdoptionRefusal(
   }
 }
 
-async function resolveAdoptionStartRefusal(
-  start: WorkflowStart,
-  adoptedRunId: string,
-  codebase: Awaited<ReturnType<typeof codebaseDb.getCodebase>>
-): Promise<string | undefined> {
-  const { conversation } = start;
-  if (conversation === null) return resolveAdoptionRefusal(adoptedRunId, codebase, undefined);
-  const command = await startWorkflow(conversation, start.workflowName, '', false, {});
-  const request = command.workflow;
-  if (request?.kind !== 'start') return command.message;
-  return resolveAdoptionRefusal(adoptedRunId, codebase, request.definition.worktree?.enabled);
-}
-
+/**
+ * Why this start cannot run, or `undefined` when the dispatch should take it. The run route
+ * asks before it writes or dispatches anything, so a refusal is the request's response and
+ * never a later chat message.
+ *
+ * A start that adopts a run is always judged here, wherever its conversation sits: the
+ * shared adoption resolver gets the run, the project and the target definition's worktree
+ * setting, exactly as the dispatch passes them. Other starts get the dispatch's own
+ * signature gates on the workflow this conversation resolves, with three left to the
+ * dispatch: one whose conversation sits in a worktree, one that continues a paused run
+ * (which runs the definition frozen on that run), and one with more than one run it could
+ * continue, which the dispatch lists.
+ *
+ * A conversation with no project resolves workflows as the dispatch does for it, and has no
+ * run to continue.
+ */
 export async function workflowStartRefusal(start: WorkflowStart): Promise<string | undefined> {
   const { conversation, workflowName, actor } = start;
   const codebase = conversation?.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;
-  const adoptedRunId = start.adoptRunId;
-  if (adoptedRunId !== undefined) return resolveAdoptionStartRefusal(start, adoptedRunId, codebase);
-  if (conversation && codebase) {
+  if (start.adoptRunId === undefined && conversation && codebase) {
     // When git cannot say where this checkout's workflows come from, the dispatch owns that
     // failure too: it re-resolves the conversation's checkout before it reads the source.
     const sourceRoot = await resolveWorkflowSourceRoot(
@@ -100,6 +96,9 @@ export async function workflowStartRefusal(start: WorkflowStart): Promise<string
   );
   const request = command.workflow;
   if (request?.kind !== 'start') return command.message;
+  if (start.adoptRunId !== undefined) {
+    return adoptionRefusal(start.adoptRunId, codebase, request.definition.worktree?.enabled);
+  }
 
   if (conversation && codebase) {
     const read = await readContinuation({ conversation, codebase }, request, request.definition);

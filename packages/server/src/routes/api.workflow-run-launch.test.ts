@@ -1390,10 +1390,13 @@ describe('POST /api/workflows/:name/run', () => {
 
       mockHandleMessage.mockClear();
       mockAddMessage.mockClear();
-      mockWorkflowStartRefusal.mockImplementationOnce(async start => {
-        expect(start.adoptRunId).toBe('run-1-full');
-        return "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists.";
-      });
+      // Refuses only the resolved full id, so a form whose adoption never reaches admission
+      // is admitted and fails this test.
+      mockWorkflowStartRefusal.mockImplementationOnce(async start =>
+        start.adoptRunId === 'run-1-full'
+          ? "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists."
+          : undefined
+      );
       const refusedForm = new FormData();
       refusedForm.set('conversationId', 'web-test-abc');
       refusedForm.set('message', 'Decision note');

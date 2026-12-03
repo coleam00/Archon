@@ -107,73 +107,66 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockResolveWorkflowSourceRoot.mockResolvedValueOnce('/repos/test-repo');
     expect(await workflowStartRefusal(start)).toBeUndefined();
-    // An adopting start is refused at admission when the conversation has no project.
-    mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
-      expect(input.codebaseId).toBeNull();
-      throw new WorkflowAdoptionError(
-        'Can only continue a run from the same project, not a different project.'
-      );
-    });
-    expect(
-      await workflowStartRefusal({
-        ...start,
-        conversation: null,
-        adoptRunId: 'run-to-adopt',
-      })
-    ).toContain('different project');
-    // An adopting start is admitted when the project matches and adoption resolves.
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockStartWorkflow.mockReturnValueOnce(
-      Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled: false }))
-    );
-    mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
-      expect(input.codebaseId).toBe(makeCodebase().id);
-      expect(input.worktreeEnabled).toBe(false);
-      return {
-        adoptedRun: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
-        lane: { kind: 'in-place' },
-      };
-    });
-    expect(await workflowStartRefusal({ ...start, adoptRunId: 'run-to-adopt' })).toBeUndefined();
     // Asking changes nothing: no run is resumed, started or queued.
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
   });
 
-  test('run-route adoption judges the canonical workflow before dispatch', async () => {
-    mockStartWorkflow.mockClear();
-    mockResolveWorkflowAdoption.mockClear();
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockResolveWorkflowSourceRoot.mockResolvedValueOnce('/repos/test-repo');
-    mockStartWorkflow.mockReturnValueOnce(
-      Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled: false }))
-    );
-    mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
-      expect(input.adoptedRunId).toBe('run-to-adopt');
-      expect(input.codebaseId).toBe(makeCodebase().id);
-      expect(input.worktreeEnabled).toBe(false);
-      throw new WorkflowAdoptionError('The target workflow disables worktrees.');
-    });
+  // Admission and dispatch make one adoption decision: the shared resolver, given the run,
+  // the project and the target definition's worktree setting. A worktree conversation is
+  // judged here too, on the canonical definition `startWorkflow` resolves for the dispatch.
+  test.each([
+    ['the registered checkout', undefined],
+    ['a worktree conversation', '/repos/test-repo'],
+  ])(
+    'run-route admission refuses an adoption from %s as the dispatch would',
+    async (_where, sourceRoot) => {
+      mockResolveWorkflowSourceRoot.mockResolvedValue(sourceRoot);
+      const adopt = async (worktreeEnabled: boolean): Promise<string | undefined> => {
+        mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+        mockStartWorkflow.mockReturnValueOnce(
+          Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled }))
+        );
+        mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
+          if (input.worktreeEnabled === false) {
+            throw new WorkflowAdoptionError('The target workflow disables worktrees.');
+          }
+          return {
+            adoptedRun: makeResumableRun({ id: input.adoptedRunId, status: 'completed' }),
+            lane: { kind: 'in-place' },
+          };
+        });
+        return workflowStartRefusal({
+          conversationId: 'conv-1',
+          conversation: makeDispatchConversation(),
+          workflowName: 'test-workflow',
+          inputs: undefined,
+          adoptRunId: 'run-to-adopt',
+          actor: operator,
+        });
+      };
 
-    expect(
-      await workflowStartRefusal({
-        conversationId: 'conv-1',
-        conversation: makeDispatchConversation(),
-        workflowName: 'test-workflow',
-        inputs: undefined,
-        adoptRunId: 'run-to-adopt',
-        actor: operator,
-      })
-    ).toContain('disables worktrees');
-    expect(mockStartWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'conv-1-db' }),
-      'test-workflow',
-      '',
-      false,
-      {}
-    );
-    expect(mockResolveWorkflowAdoption).toHaveBeenCalledTimes(1);
-  });
+      expect(await adopt(false)).toContain('disables worktrees');
+      expect(mockResolveWorkflowAdoption).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          adoptedRunId: 'run-to-adopt',
+          codebaseId: makeCodebase().id,
+          worktreeEnabled: false,
+        })
+      );
+      expect(await adopt(true)).toBeUndefined();
+      expect(mockResolveWorkflowAdoption).toHaveBeenCalledTimes(2);
+      expect(mockStartWorkflow).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 'conv-1-db' }),
+        'test-workflow',
+        '',
+        false,
+        {}
+      );
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    }
+  );
 
   test('tells the caller when supplied inputs could not be applied to an auto-resumed run', async () => {
     // The resume replays its own row's inputs; values supplied on this call cannot
