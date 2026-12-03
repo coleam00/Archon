@@ -264,6 +264,13 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
       const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
+      const adoptedFrom =
+        run.adopted_from_run_id !== null &&
+        readContinuationMode(run.metadata) !== CONTINUATION_MODES.supersede
+          ? await workflowDb.getWorkflowRun(run.adopted_from_run_id)
+          : null;
+      const continuedFromRunId =
+        adoptedFrom?.codebase_id === run.codebase_id ? adoptedFrom.id : null;
       const currentItem = await readItemOfRun(
         attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
         runId
@@ -290,6 +297,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           conversation_platform_id: conversationPlatformId ?? null,
           owner_observation: await observeRunOwner(createWorkflowStore(), run),
           terminal_record: terminalRecord,
+          continued_from_run_id: continuedFromRunId,
           current_item:
             currentItem === null
               ? null

@@ -28,10 +28,9 @@ export interface WorkflowStart {
  * never a later chat message.
  *
  * Adoption and fresh starts resolve the target workflow before admission, so a disabled
- * worktree setting refuses the same request here and in dispatch. A start whose conversation
- * sits in a worktree is left to dispatch, which resolves the canonical repository's workflow;
- * a paused continuation likewise keeps the definition frozen on its run. A start with more
- * than one run it could continue is left to the dispatch too, which lists them.
+ * worktree setting refuses the same request here and in dispatch. A paused continuation
+ * keeps the definition frozen on its run. A start with more than one run it could continue
+ * is left to dispatch, which lists them.
  *
  * A conversation with no project resolves workflows as the dispatch does for it, and has no
  * run to continue.
@@ -70,15 +69,16 @@ async function resolveAdoptionStartRefusal(
 ): Promise<string | undefined> {
   const { conversation } = start;
   if (conversation === null) return resolveAdoptionRefusal(adoptedRunId, codebase, undefined);
+  let effectiveConversation = conversation;
   if (codebase) {
-    // A worktree conversation resolves the canonical repository's workflow in dispatch.
-    // Resolving it here would apply this checkout's worktree.enabled to a different source.
+    // Judge the same canonical source dispatch will execute, not the linked checkout's YAML.
     const sourceRoot = await resolveWorkflowSourceRoot(
       conversation.cwd ?? codebase.default_cwd
     ).catch(() => 'unknown');
-    if (sourceRoot !== undefined) return undefined;
+    if (sourceRoot === 'unknown') return undefined;
+    if (sourceRoot !== undefined) effectiveConversation = { ...conversation, cwd: sourceRoot };
   }
-  const command = await startWorkflow(conversation, start.workflowName, '', false, {});
+  const command = await startWorkflow(effectiveConversation, start.workflowName, '', false, {});
   const request = command.workflow;
   if (request?.kind !== 'start') return command.message;
   return resolveAdoptionRefusal(adoptedRunId, codebase, request.definition.worktree?.enabled);

@@ -140,11 +140,20 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
   });
 
-  test('run-route adoption defers a worktree conversation to dispatch', async () => {
+  test('run-route adoption judges the canonical workflow before dispatch', async () => {
     mockStartWorkflow.mockClear();
     mockResolveWorkflowAdoption.mockClear();
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockResolveWorkflowSourceRoot.mockResolvedValueOnce('/repos/test-repo');
+    mockStartWorkflow.mockReturnValueOnce(
+      Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled: false }))
+    );
+    mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
+      expect(input.adoptedRunId).toBe('run-to-adopt');
+      expect(input.codebaseId).toBe(makeCodebase().id);
+      expect(input.worktreeEnabled).toBe(false);
+      throw new WorkflowAdoptionError('The target workflow disables worktrees.');
+    });
 
     expect(
       await workflowStartRefusal({
@@ -155,9 +164,15 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         adoptRunId: 'run-to-adopt',
         actor: operator,
       })
-    ).toBeUndefined();
-    expect(mockStartWorkflow).not.toHaveBeenCalled();
-    expect(mockResolveWorkflowAdoption).not.toHaveBeenCalled();
+    ).toContain('disables worktrees');
+    expect(mockStartWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: '/repos/test-repo' }),
+      'test-workflow',
+      '',
+      false,
+      {}
+    );
+    expect(mockResolveWorkflowAdoption).toHaveBeenCalledTimes(1);
   });
 
   test('tells the caller when supplied inputs could not be applied to an auto-resumed run', async () => {

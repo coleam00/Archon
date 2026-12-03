@@ -53,34 +53,32 @@ describe('RunReturnDetails', () => {
     }
   });
 
-  test('reads open questions from the item instead of terminal history', () => {
+  test('replaces terminal history only with current attention that exists', () => {
     const record = terminalRecord({
       availability: 'available',
       node_id: 'plan',
-      value: { open_questions: ['Answered later'] },
+      value: {
+        open_questions: ['Answered later'],
+        open_waits: [{ event: 'historical-wait' }],
+      },
     });
     expect(
       renderToStaticMarkup(<RunReturnDetails terminalRecord={record} currentItem={noCurrentWork} />)
-    ).not.toContain('Answered later');
+    ).toContain('Answered later');
+    expect(
+      renderToStaticMarkup(<RunReturnDetails terminalRecord={record} currentItem={noCurrentWork} />)
+    ).toContain('historical-wait');
 
     const currentItem = {
       questions: [{ message: 'Still needs an answer' }],
-      waits: [
-        {
-          event: 'pr-merged',
-          about: 'Wait for merge',
-          workflow: 'deliver',
-          deadline: '2026-11-24T11:00:00Z',
-          overdue: false,
-        },
-      ],
+      waits: [],
     } as NonNullable<Run['currentItem']>;
     const html = renderToStaticMarkup(
       <RunReturnDetails terminalRecord={record} currentItem={currentItem} />
     );
     expect(html).toContain('Still needs an answer');
-    expect(html).toContain('pr-merged');
     expect(html).not.toContain('Answered later');
+    expect(html).toContain('historical-wait');
   });
 
   test.each([undefined, null])(

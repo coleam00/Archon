@@ -73,17 +73,6 @@ export async function resolveDispatchAdoption(
         })
       : undefined;
 
-  if (
-    adoption !== undefined &&
-    adoption.lane.kind !== 'in-place' &&
-    workflow.worktree?.enabled === false
-  ) {
-    throw new WorkflowAdoptionError(
-      `Cannot adopt run '${adoption.adoptedRun.id}': workflow '${workflow.name}' disables ` +
-        'worktrees, so there is no worktree or branch estate to inherit. ' +
-        'Drop the adoption or run a worktree-isolated workflow.'
-    );
-  }
   return adoption;
 }
 

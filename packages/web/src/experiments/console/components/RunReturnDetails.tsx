@@ -55,13 +55,12 @@ export function RunReturnDetails({
   currentItem?: Run['currentItem'];
 }): ReactElement | null {
   const historical = extractStructuredReturnEntries(terminalRecord);
+  const current = currentItemEntries(currentItem);
+  const replaced = new Set(current.map(([key]) => key));
   const entries =
     currentItem === null || currentItem === undefined
       ? historical
-      : [
-          ...historical.filter(([key]) => key !== 'open_questions' && key !== 'open_waits'),
-          ...currentItemEntries(currentItem),
-        ];
+      : [...historical.filter(([key]) => !replaced.has(key)), ...current];
   if (entries.length === 0) return null;
 
   return (

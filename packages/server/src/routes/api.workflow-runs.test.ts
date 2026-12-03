@@ -1124,4 +1124,60 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
     const body = (await response.json()) as { run: { adopted_by?: Array<{ id: string }> } };
     expect(body.run.adopted_by?.map(run => run.id)).toEqual(['run-adopted']);
   });
+
+  test('projects a same-project adoption predecessor as continued_from_run_id', async () => {
+    const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+    const current = {
+      ...MOCK_COMPLETED_RUN,
+      id: 'run-child',
+      codebase_id: 'project-1',
+      adopted_from_run_id: 'run-parent',
+      metadata: { continuation: { mode: 'adopt' } },
+    };
+    mockGetWorkflowRun.mockImplementation(async id =>
+      id === 'run-child'
+        ? current
+        : { ...MOCK_COMPLETED_RUN, id: 'run-parent', codebase_id: 'project-1' }
+    );
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    mockFindAdoptingRuns.mockResolvedValueOnce([]);
+
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-child');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { run: { continued_from_run_id: string | null } };
+    expect(body.run.continued_from_run_id).toBe('run-parent');
+  });
+
+  test.each(['supersede', 'other-project'] as const)(
+    'does not project %s as a same-project adoption predecessor',
+    async kind => {
+      const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+      const current = {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-child',
+        codebase_id: 'project-1',
+        adopted_from_run_id: 'run-parent',
+        metadata: { continuation: { mode: kind === 'supersede' ? 'supersede' : 'adopt' } },
+      };
+      mockGetWorkflowRun.mockImplementation(async id =>
+        id === 'run-child'
+          ? current
+          : { ...MOCK_COMPLETED_RUN, id: 'run-parent', codebase_id: 'project-2' }
+      );
+      mockListWorkflowEvents.mockResolvedValueOnce([]);
+      mockFindAdoptingRuns.mockResolvedValueOnce([]);
+      mockGetWorkflowRun.mockClear();
+
+      const { app } = makeApp();
+      const response = await app.request('/api/workflows/runs/run-child');
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { run: { continued_from_run_id: string | null } };
+      expect(body.run.continued_from_run_id).toBeNull();
+      if (kind === 'supersede') {
+        expect(mockGetWorkflowRun).toHaveBeenCalledWith('run-child');
+        expect(mockGetWorkflowRun).not.toHaveBeenCalledWith('run-parent');
+      }
+    }
+  );
 });

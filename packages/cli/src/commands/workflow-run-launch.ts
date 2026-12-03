@@ -111,7 +111,12 @@ export async function launchDetachedOwnedRun(
   assertNoWorktreeOptionsForFolder(detachIsFolder, options);
 
   // Adoption resolution is read-only; the child re-resolves against the live checkout.
-  const declaration = await resolveContinuationDeclaration(host, options, detachCodebase);
+  const declaration = await resolveContinuationDeclaration(
+    host,
+    options,
+    detachCodebase,
+    admission.workflow.worktree?.enabled
+  );
   if (declaration && 'lane' in declaration) admission.aiConfigurationRun = declaration.adoptedRun;
   // The item's landing branch is checked here so a missing one refuses before `Started`;
   // the child resolves it again when it cuts the worktree.
@@ -374,7 +379,12 @@ async function bindContinuationLane(
   workspace: RunWorkspace
 ): Promise<LaunchContinuation> {
   const { host, options } = request;
-  const declaration = await resolveContinuationDeclaration(host, options, codebase);
+  const declaration = await resolveContinuationDeclaration(
+    host,
+    options,
+    codebase,
+    admission.workflow.worktree?.enabled
+  );
   const continuation: LaunchContinuation = {
     declaration,
     adoptedTaskBranch: undefined,
@@ -423,7 +433,6 @@ async function bindAdoptionLane(
       `Adopting run ${adoptedRun.id} — its worktree is gone; checking out its existing branch '${lane.taskBranch.branch}'.`
     );
   } else if (lane.kind === 'fresh-worktree') {
-    admission.wantsIsolation = true;
     console.log(
       `Adopting run ${adoptedRun.id} — its read-only worktree was released; starting a fresh worktree with provenance and $ADOPTED_RUN_DIR access.`
     );

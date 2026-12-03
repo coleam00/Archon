@@ -309,6 +309,10 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
+      continued_from_run_id: z.string().nullable().optional().openapi({
+        description:
+          'The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project.',
+      }),
       adopted_by: z.array(adoptedByRunSummarySchema).optional().openapi({
         description: 'Runs that adopted this run via `adopt_run_id`, oldest first.',
       }),

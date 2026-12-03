@@ -179,7 +179,7 @@ export function RunDetailHeader({
 }
 
 function RunAdoptionLineage({ run }: { run: Run }): ReactElement | null {
-  const fromRunId = run.adoptedFromRunId ?? null;
+  const fromRunId = run.continuedFromRunId ?? null;
   const adopters = run.adoptedBy ?? [];
   if (fromRunId === null && adopters.length === 0) return null;
   return (
