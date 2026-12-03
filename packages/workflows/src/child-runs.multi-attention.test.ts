@@ -13,6 +13,9 @@ import { discoverWorkflows } from './workflow-discovery';
 import { createFileWorkflowStore } from './file-store';
 import { heldRunOf, isHeldByRun, listAttentionQueue } from './attention-queue';
 import { runAttention } from './schemas/workflow-run';
+import { skipFsyncInThisFile } from './file-store/test-utils';
+
+skipFsyncInThisFile();
 
 const roots = trackTempRoots();
 const originalHome = process.env.ARCHON_HOME;

@@ -16,6 +16,7 @@ import type { DashboardWorkflowRun } from '../schemas/workflow-run-listing';
 import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { readProviderEventRows } from '../provider-event-reader';
 import type { TransactionView } from './transaction-view';
+import { isOutcomeUnknownRun } from '../unknown-outcome';
 
 type TransactionReads = Pick<
   TransactionView,
@@ -38,6 +39,7 @@ type TransactionReads = Pick<
   | 'listAttentionQueueRows'
   | 'listUnfinishedRuns'
   | 'findOpenWorkRuns'
+  | 'listStoppedItemRuns'
   | 'listWorkflowRuns'
   | 'getCodebase'
   | 'getCodebaseEnvVars'
@@ -268,17 +270,27 @@ export function createTransactionReads(
           )
         ).reverse()
       ),
-    findOpenWorkRuns: async options =>
+    // This store holds no items, so the only runs that stop one are those whose outcome is
+    // unknown, which are listed with no item until resumed or abandoned.
+    listStoppedItemRuns: async () =>
       structuredClone(
-        newestFirst(
-          [...runs.values()].filter(
-            run =>
-              (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
-              run.status === 'failed' &&
-              ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
-          )
-        ).slice(0, options?.limit ?? 50)
+        [...runs.values()]
+          .filter(isOutcomeUnknownRun)
+          .sort((a, b) => a.started_at.getTime() - b.started_at.getTime())
       ),
+    findOpenWorkRuns: async options => {
+      const candidates = newestFirst(
+        [...runs.values()].filter(
+          run =>
+            (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
+            run.status === 'failed' &&
+            ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
+        )
+      );
+      return structuredClone(
+        options?.limit === null ? candidates : candidates.slice(0, options?.limit ?? 50)
+      );
+    },
     listWorkflowRuns: async (options): ReturnType<IWorkflowStore['listWorkflowRuns']> => {
       const parents =
         options?.parentRunIds === undefined ? undefined : new Set(options.parentRunIds);

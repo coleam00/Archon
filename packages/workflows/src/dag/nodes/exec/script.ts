@@ -24,6 +24,7 @@ import {
   isInlineScript,
   formatHostSpawnFailure,
   formatSubprocessFailure,
+  retainStreamTail,
 } from '../../../executor-shared';
 import { safeSendMessage, type SendMessageContext } from '../../../platform-messages';
 import { getLog } from '../../log';
@@ -42,7 +43,7 @@ import {
 /**
  * Execute a script (TypeScript via bun or Python via uv) DAG node.
  * Supports both inline code snippets and named scripts discovered from .archon/scripts/.
- * stdout is captured and trimmed as the node output; stderr is logged as a warning.
+ * stdout is captured and trimmed as the node output; stderr's bounded tail is logged as a warning.
  */
 export async function executeScriptNode(
   ctx: RunLayersContext,
@@ -350,12 +351,15 @@ export async function runScript(
   // Trim trailing newline from stdout (common shell behavior)
   const trimmedStdout = stdout.replace(/\n$/, '');
 
-  if (stderr.trim()) {
-    getLog().warn({ nodeId: node.id, stderr: stderr.trim() }, 'script_node_stderr');
+  // The node may write up to the output limit to stderr; relay only the bounded tail
+  // the retained evidence keeps, so a verbose success cannot flood a chat or the log.
+  const stderrTail = retainStreamTail(stderr);
+  if (stderrTail) {
+    getLog().warn({ nodeId: node.id, stderr: stderrTail }, 'script_node_stderr');
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `Script node '${node.id}' stderr:\n\`\`\`\n${stderr.trim()}\n\`\`\``,
+      `Script node '${node.id}' stderr:\n\`\`\`\n${stderrTail}\n\`\`\``,
       scriptMessageContext(ctx, node)
     );
   }

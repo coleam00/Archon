@@ -57,11 +57,19 @@ import {
   type TransactionQuery as Query,
 } from './resource-slots';
 import { drainAdmits, runLimitBlocker } from './run-room';
+import {
+  isQueuedAhead,
+  PRIORITY_ITEMS_CTE,
+  queuedAheadSql,
+  queueOrderSql,
+  queueRankSql,
+} from './item-priorities';
 import { loadResourceCapacities } from '../config/concurrency-config';
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
+import { storableIntent } from './start-receipt-writes';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toHydratedTimestamp } from './timestamps';
@@ -141,7 +149,7 @@ async function admitResourceStartWithQuery(
   // whichever blocker holds it, as it does on a resource blocker.
   const blocker =
     resourceStartBlocker(slot, launch, intent.hostId, itemId) ??
-    (await runLimitBlocker(query, intent.hostId, intent.resource));
+    (await runLimitBlocker(query, intent.hostId, intent.resource, slot, itemId));
   const status = blocker && intent.overlap === 'skip' ? 'skipped' : 'queued';
   await query(
     `INSERT INTO remote_agent_resource_start_requests
@@ -573,9 +581,10 @@ export async function listQueuedResourceStartsForHost(
   hostId: string
 ): Promise<QueuedResourceStartInspection[]> {
   const result = await getDatabase().query<RequestInspectionRow>(
-    `${requestInspectionSelect}
+    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+     ${requestInspectionSelect}
       WHERE r.host_id = $1 AND r.status = 'queued'
-      ORDER BY r.resource_key, r.queue_position`,
+      ORDER BY r.resource_key, ${queueOrderSql('r')}`,
     [hostId]
   );
   return result.rows.map(row => {
@@ -606,13 +615,15 @@ export function storedWorkflowName(launch: unknown): string | null {
   }
 }
 
-export const queuedItemStartsSql = `SELECT r.id, r.resource_key, r.host_id, r.launch, r.created_at, r.queue_position,
+export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+     SELECT r.id, r.resource_key, r.host_id, r.launch, r.created_at, r.queue_position,
+       ${queueRankSql('r')} AS queue_rank,
        (SELECT COUNT(*) FROM remote_agent_resource_start_requests q
          WHERE q.resource_key = r.resource_key AND q.host_id = r.host_id
-           AND q.status = 'queued' AND q.queue_position < r.queue_position) AS ahead
+           AND q.status = 'queued' AND ${queuedAheadSql('q', 'r')}) AS ahead
        FROM remote_agent_resource_start_requests r
       WHERE r.item_id = $1 AND r.status = 'queued'
-      ORDER BY r.queue_position`;
+      ORDER BY ${queueOrderSql('r')}`;
 
 export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemStart[]> {
   const result = await getDatabase().query<{
@@ -622,9 +633,10 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
     launch: unknown;
     created_at: string | Date;
     queue_position: number | string;
+    queue_rank: number | string;
     ahead: number | string;
   }>(queuedItemStartsSql, [itemId]);
-  const unreadable = await unreadableQueued();
+  const unreadable = result.rows.length === 0 ? [] : await unreadableQueued();
   return result.rows.map(row => ({
     requestId: row.id,
     workflow: storedWorkflowName(row.launch),
@@ -638,7 +650,10 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
         head =>
           head.resource === row.resource_key &&
           head.hostId === row.host_id &&
-          head.position < Number(row.queue_position)
+          isQueuedAhead(head, {
+            rank: Number(row.queue_rank),
+            position: Number(row.queue_position),
+          })
       )?.requestId ?? null,
   }));
 }
@@ -762,6 +777,80 @@ async function namedItem(
 }
 
 export { failStartBindingPreparation } from './refused-preparation';
+
+/** See `IResourceStartStore.replaceStartBindingIntent`. */
+export async function replaceStartBindingIntent(input: {
+  receiptId: string;
+  bindingId: string;
+  ownerId: string;
+  intent: ResourceStartBindingIntent;
+}): Promise<boolean> {
+  const { intent } = input;
+  // The hand-off column is kept: a rebuilt intent carries the hand-off it was recorded with.
+  const [stored, eventInputNames] = storableIntent(intent);
+  const result = await getDatabase().query(
+    `UPDATE remote_agent_start_receipt_bindings
+        SET intent = $4, event_input_names = $5, item_key = $6, start_limit = $7, grants_limit = $8,
+            binding_revision = $9, host_id = $10, updated_at = ${getDialect().now()}
+      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3`,
+    [
+      input.receiptId,
+      input.bindingId,
+      input.ownerId,
+      stored,
+      eventInputNames,
+      intent.itemKey ?? null,
+      intent.limit ? JSON.stringify(intent.limit) : null,
+      intent.grants ?? null,
+      intent.bindingRevision,
+      intent.hostId,
+    ]
+  );
+  return result.rowCount === 1;
+}
+
+/** See `IResourceStartStore.returnQueuedStartToPreparation`. */
+export async function returnQueuedStartToPreparation(input: {
+  requestId: string;
+  receiptId: string;
+  bindingId: string;
+}): Promise<PreparedWorkflowLaunch | null> {
+  return getDatabase().withTransaction(async query => {
+    // See withdrawQueuedResourceStart: acquire SQLite's writer lock before the read.
+    if (getDatabase().dialect === 'sqlite')
+      await query('UPDATE remote_agent_resource_start_requests SET id = id WHERE id = $1', [
+        input.requestId,
+      ]);
+    await lockAdmission(query);
+    const selected = await query<{ launch: unknown }>(
+      `SELECT launch FROM remote_agent_resource_start_requests
+        WHERE id = $1 AND status = 'queued' AND receipt_id = $2 AND binding_id = $3${getDialect().rowLock()}`,
+      [input.requestId, input.receiptId, input.bindingId]
+    );
+    const launch = selected.rows[0] && readableLaunch(selected.rows[0].launch);
+    if (!launch) return null;
+    // Withdrawn, so `trigger inspect <request>` still finds it, and detached from its
+    // binding: a binding's requests are joined on its receipt and binding, and the request
+    // its next preparation writes is its one disposition.
+    await query(
+      `UPDATE remote_agent_resource_start_requests SET status = 'withdrawn', receipt_id = NULL, binding_id = NULL
+        WHERE id = $1 AND status = 'queued'`,
+      [input.requestId]
+    );
+    const reset = await query(
+      `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, updated_at = ${getDialect().now()}
+        WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'complete'`,
+      [input.receiptId, input.bindingId]
+    );
+    // Thrown, so the request stays queued rather than vanish beside a binding that cannot
+    // be prepared again.
+    if (reset.rowCount !== 1)
+      throw new Error(
+        `Binding '${input.bindingId}' of receipt '${input.receiptId}' is not complete; request '${input.requestId}' stays queued`
+      );
+    return launch;
+  });
+}
 
 export async function resetStartBindingPreparation(
   input: { receiptId: string; bindingId: string; ownerId: string },

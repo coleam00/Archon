@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   CHECKS_LOGS_DEFAULT_BYTES,
+  REPO_OVERVIEW_DEFAULT_LIMIT,
   WORKITEM_SEARCH_DEFAULT_LIMIT,
   contentDigest,
   isMutationRequest,
@@ -179,6 +180,8 @@ const workitemEvidenceMatchers: { [Op in MutationOp]?: WorkitemEvidenceMatcher<O
   'workitem.labels.set': issueByRef,
   'workitem.close': issueByRef,
   'workitem.edit-body': issueByRef,
+  'workitem.assignee.add': issueByRef,
+  'workitem.assignee.remove': issueByRef,
   'workitem.label.add': bySubject,
   'workitem.label.remove': bySubject,
   'workitem.comment.upsert': bySubject,
@@ -237,6 +240,22 @@ function labelChange(
     sameTarget(value.target, request.subject.ref) &&
     sameSubject(value.workitem, request.subject) &&
     value.labels.includes(request.name) === (request.op === 'workitem.label.add')
+  );
+}
+
+/** Logins are case-insensitive; the forge echoes the case it has registered. */
+function hasLogin(logins: readonly string[], login: string): boolean {
+  return logins.some(observed => observed.toLowerCase() === login.toLowerCase());
+}
+
+function assigneeChange(
+  request: OpRequest<'workitem.assignee.add' | 'workitem.assignee.remove'>,
+  value: OpValue<'workitem.assignee.add' | 'workitem.assignee.remove'>
+): boolean {
+  return (
+    sameTarget(value.target, request.ref) &&
+    sameRef(value.workitem.ref, request.ref) &&
+    hasLogin(value.assignees, request.login) === (request.op === 'workitem.assignee.add')
   );
 }
 
@@ -316,6 +335,25 @@ function matchesSearch(
   );
 }
 
+function matchesOverview(
+  request: OpRequest<'repo.overview'>,
+  value: OpValue<'repo.overview'>
+): boolean {
+  const limit = request.limit ?? REPO_OVERVIEW_DEFAULT_LIMIT;
+  const listed = (items: OpValue<'repo.overview'>['issues'], kind: 'issue' | 'pr'): boolean =>
+    items === undefined ||
+    (items.length <= limit &&
+      items.every(
+        item => item.kind === kind && item.state === 'open' && sameRepo(item.ref.repo, request.repo)
+      ));
+  return (
+    sameRepo(value.repo, request.repo) &&
+    value.since === request.since &&
+    listed(value.pull_requests, 'pr') &&
+    listed(value.issues, 'issue')
+  );
+}
+
 function matchesLogs(request: OpRequest<'checks.logs'>, value: OpValue<'checks.logs'>): boolean {
   return (
     sameRepo(value.repo, request.repo) &&
@@ -337,7 +375,9 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
       value.plugin.version === metadata.version),
   'pr.reviews': byRef,
   'pr.threads': byRef,
-  'checks.state': byRef,
+  'checks.state': (request, value) =>
+    byRef(request, value) &&
+    (request.revision === undefined || value.revision === request.revision),
   'checks.commit': (request, value) =>
     sameRepo(value.repo, request.repo) &&
     (request.at.kind === 'revision'
@@ -345,6 +385,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
       : value.branch !== null),
   'checks.logs': matchesLogs,
   'workitem.search': matchesSearch,
+  'repo.overview': matchesOverview,
   'pr.merge-state': byRef,
   'pr.files': byRef,
   'repo.file': (request, value) =>
@@ -385,6 +426,11 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     request.labels.every(name => value.labels.includes(name)),
   'workitem.label.add': labelChange,
   'workitem.label.remove': labelChange,
+  'workitem.assignee.add': assigneeChange,
+  'workitem.assignee.remove': assigneeChange,
+  'actor.self': (request, value) =>
+    sameRepo(value.repo, request.repo) &&
+    normalizeHost(value.actor.host) === normalizeHost(request.repo.host),
   'workitem.close': (request, value) =>
     sameTarget(value.target, request.ref) &&
     sameRef(value.workitem.ref, request.ref) &&

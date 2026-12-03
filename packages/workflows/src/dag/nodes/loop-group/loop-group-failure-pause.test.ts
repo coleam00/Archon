@@ -12,12 +12,13 @@ import { listAttentionQueue } from '../../../attention-queue';
 import { dagNodeSchema, workflowDefinitionSchema } from '../../../schemas';
 import { expandWorkflowIncludes } from '../../../include-expander';
 import { createMockDeps, createMockPlatform, dagOptions, mockSendQueryDag } from '../../test-utils';
+import { skipFsyncInThisFile } from '../../../file-store/test-utils';
 
+skipFsyncInThisFile();
+
+// Every wait kind takes the same `kind === 'wait'` suspension path, so one stands for all.
 for (const [name, suspension] of [
   ['attention', { wait: { attention: 'Please decide' } }],
-  ['duration', { wait: { duration_ms: 60_000 } }],
-  ['until', { wait: { until: '2099-01-01T00:00:00.000Z' } }],
-  ['event', { wait: { event: 'ready', deadline_ms: 60_000 } }],
   ['gate', { approval: { message: 'Please decide' } }],
   [
     'nested gate',

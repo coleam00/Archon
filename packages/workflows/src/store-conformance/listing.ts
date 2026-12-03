@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { IWorkflowStore } from '../store';
-import type { WorkflowRun } from '../schemas/workflow-run';
+import { RunFilesRetiredError, type WorkflowRun } from '../schemas/workflow-run';
 import { workflowNodeSessionSchema } from '../schemas/workflow-node-session';
 import { workflowRunNodeSessionSchema } from '../schemas/workflow-run-node-session';
 import type { WorkflowStoreHarness } from '../store-conformance';
@@ -302,6 +302,9 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect(
         (await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).map(run => run.id)
       ).toEqual([failed.id]);
+      expect((await store.findOpenWorkRuns({ limit: null })).map(run => run.id)).toEqual([
+        failed.id,
+      ]);
       const first = await create(store, { adopted_from_run_id: failed.id });
       await harness.backdate(first.id, { started_at: old });
       const second = await create(store, { adopted_from_run_id: failed.id });
@@ -310,6 +313,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         first.id,
       ]);
       expect(await store.findOpenWorkRuns()).toEqual([]);
+      expect(await store.findOpenWorkRuns({ limit: null })).toEqual([]);
       const scope = { workflow_name: 'conformance', scope_key: 'cleanup' };
       await store.upsertWorkflowNodeSession({
         ...scope,
@@ -343,6 +347,25 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         adopted_from_run_id: null,
       });
       expect(await rejection(store.deleteOldWorkflowRuns(-1))).toBeInstanceOf(Error);
+    });
+    test('open work with a null limit returns every candidate beyond the numeric default', async () => {
+      const expected: string[] = [];
+      for (let index = 0; index < 51; index++) {
+        const run = await create(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
+        await store.failWorkflowRun(run.id, 'failed');
+        expected.push(run.id);
+      }
+      const runs = await store.findOpenWorkRuns({
+        codebaseId: CONFORMANCE_CODEBASE_ID,
+        limit: null,
+      });
+      expect(runs.map(run => run.id).sort()).toEqual(expected.sort());
+      expect(await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).toHaveLength(
+        50
+      );
+      expect(
+        await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, limit: 3 })
+      ).toHaveLength(3);
     });
     test('cleanup keeps an old tree while a run in it is live and removes it once it ends', async () => {
       const old = new Date(Date.now() - 10 * 86_400_000);
@@ -440,6 +463,119 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         }
       }
     );
+    test('run-file retention keeps what cleanup keeps, retires the rest once, and keeps their rows', async () => {
+      const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+      // Started three weeks ago; ended ten days ago when it has ended.
+      const age = (id: string, ended: boolean) =>
+        harness.backdate(id, {
+          started_at: daysAgo(21),
+          active_phase_started_at: daysAgo(21),
+          ...(ended ? { completed_at: daysAgo(10) } : {}),
+        });
+      const finish = (id: string) => store.completeWorkflowRun(id, { duration_ms: 1 });
+      // Its results must survive retirement.
+      const ended = await running(store);
+      await store.completeWorkflowRun(ended.id, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'boolean', value: 'succeeded' },
+      });
+      const failed = await running(store);
+      await store.failWorkflowRun(failed.id, 'boom');
+      const cancelled = await running(store);
+      await store.cancelWorkflowRun(cancelled.id);
+      // A fan-out child the engine cancelled, which its parent could otherwise recover.
+      const fanOut = await running(store);
+      await store.cancelFanOutRun(fanOut.id, 'fan_out_orphan');
+      const stillRunning = await running(store);
+      // A run that has not ended is kept as such, ahead of its own live sub-run.
+      await running(store, { parent_run_id: stillRunning.id });
+      const parent = await running(store);
+      const child = await running(store, { parent_run_id: parent.id });
+      const grandchild = await running(store, { parent_run_id: child.id });
+      for (const run of [child, parent]) await finish(run.id);
+      const source = await running(store);
+      await store.failWorkflowRun(source.id, 'boom');
+      const adopter = await create(store, { adopted_from_run_id: source.id });
+      // `parent` also has a live continuation: the listing names the first guard that keeps it.
+      await create(store, { adopted_from_run_id: parent.id });
+      for (const run of [ended, failed, cancelled, fanOut, parent, child, source])
+        await age(run.id, true);
+      for (const run of [stillRunning, grandchild]) await age(run.id, false);
+      // A long run that ended just now keeps its files for the whole window after it ends.
+      const longRun = await running(store);
+      await finish(longRun.id);
+      await harness.backdate(longRun.id, {
+        started_at: daysAgo(21),
+        active_phase_started_at: daysAgo(21),
+      });
+      const eventsBefore = await store.listWorkflowEvents(ended.id);
+
+      const listed = await store.listRunFilesRetention(7);
+      expect(listed.eligible.map(run => run.id).sort()).toEqual(
+        [ended.id, failed.id, cancelled.id, fanOut.id].sort()
+      );
+      expect(listed.eligible.find(run => run.id === ended.id)).toEqual({
+        id: ended.id,
+        output_root: null,
+        codebase_id: null,
+      });
+      const kept = Object.fromEntries(listed.kept.map(({ run, reason }) => [run.id, reason]));
+      expect(kept).toEqual({
+        [stillRunning.id]: 'not_ended',
+        [grandchild.id]: 'not_ended',
+        [parent.id]: 'live_sub_run',
+        [child.id]: 'live_sub_run',
+        [source.id]: 'live_continuation',
+      });
+
+      // The claim re-checks every guard: only runs still eligible are retired.
+      const claimed = await store.retireRunFiles(
+        [
+          ended.id,
+          failed.id,
+          cancelled.id,
+          fanOut.id,
+          parent.id,
+          child.id,
+          source.id,
+          longRun.id,
+          adopter.id,
+          stillRunning.id,
+        ],
+        7
+      );
+      expect(claimed.runIds.sort()).toEqual([ended.id, failed.id, cancelled.id, fanOut.id].sort());
+      expect((await store.retireRunFiles([ended.id, failed.id], 7)).runIds).toEqual([]);
+      const after = await store.listRunFilesRetention(7);
+      expect(after.eligible).toEqual([]);
+      expect(after.kept.map(({ run }) => run.id)).not.toContain(ended.id);
+      for (const run of [source, parent, longRun])
+        expect((await store.getWorkflowRun(run.id))?.files_retired_at).toBeNull();
+
+      // The row and its events stay; only the retirement is new.
+      const retired = await store.getWorkflowRun(ended.id);
+      expect(retired).toMatchObject({
+        status: 'completed',
+        outcome: 'succeeded',
+        completed_outcome: 'succeeded',
+      });
+      expect(retired?.files_retired_at).toBeInstanceOf(Date);
+      expect(await store.listWorkflowEvents(ended.id)).toEqual(eventsBefore);
+      expect((await store.listWorkflowRuns()).runs.find(run => run.id === ended.id)).toMatchObject({
+        status: 'completed',
+        outcome: 'succeeded',
+      });
+
+      // A retired run cannot be resumed or recovered, and the refusal names retention.
+      expect(await rejection(store.resumeWorkflowRun(failed.id))).toBeInstanceOf(
+        RunFilesRetiredError
+      );
+      expect(await store.getWorkflowRunStatus(failed.id)).toBe('failed');
+      expect(await rejection(store.recoverCancelledFanOutRun(fanOut.id))).toBeInstanceOf(
+        RunFilesRetiredError
+      );
+      expect(await store.getWorkflowRunStatus(fanOut.id)).toBe('cancelled');
+      expect(await rejection(store.listRunFilesRetention(-1))).toBeInstanceOf(Error);
+    });
     test('origin-free and chat runs round-trip the supplied provenance', async () => {
       const free = await create(store);
       expect(await store.getWorkflowRun(free.id)).toMatchObject({

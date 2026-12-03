@@ -2,6 +2,7 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
+import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
@@ -11,6 +12,7 @@ import {
   getTerminalRecord,
 } from '@archon/workflows/terminal-record';
 import { resolveAuthContext } from './api-request-auth';
+import { registerRunRecordsRoute } from './api.run-records';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 import {
@@ -176,11 +178,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const mine = c.req.query('mine') === 'true';
       const userId = mine ? (await resolveAuthContext(c))?.userId : undefined;
 
-      // Open-work inbox (#2747): a status-derived query, not a stored flag —
-      // terminal failed runs with no adopter/successor. Mutually exclusive with
-      // the other filters by contract; the inbox wins when combined.
+      // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
+      // Mutually exclusive with the other filters by contract; the inbox wins when combined.
       if (c.req.query('open') === 'true') {
-        const openRuns = await workflowDb.findOpenWorkRuns({ codebaseId, limit });
+        const openRuns = await readOpenWorkRuns(createWorkflowStore(), { codebaseId, limit });
         return c.json({ runs: openRuns.map(toApiWorkflowRun) });
       }
 
@@ -213,6 +214,9 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       return apiError(c, 500, 'Failed to look up workflow run');
     }
   });
+
+  // Before :runId, so "records" does not match as a runId.
+  registerRunRecordsRoute(app);
 
   // GET /api/workflows/runs/:runId - Get run details with events
   registerOpenApiRoute(getWorkflowRunRoute, async c => {

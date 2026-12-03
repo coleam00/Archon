@@ -1,11 +1,12 @@
-import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Fragment, useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router';
-import { ChartLine, Settings, PenTool, type LucideIcon } from 'lucide-react';
+import { ChartLine, Factory, Inbox, Settings, PenTool, type LucideIcon } from 'lucide-react';
 import { SessionMenu } from '@/components/auth/SessionMenu';
 import { ProjectRow } from './ProjectRow';
 import { EnvVarsDialog } from './EnvVarsDialog';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
+import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
 
@@ -111,6 +112,57 @@ function RailNavLink({
         </span>
       ) : null}
     </NavLink>
+  );
+}
+
+/**
+ * The selected project's open issues and pull/merge requests, each linking to that list on its
+ * forge. Only the project in view is read, so the rail never reads every project's forge.
+ * A sibling of the row, not a child: the row is itself a button.
+ */
+export function RailForgeCounts({ projectId }: { projectId: string }): ReactElement | null {
+  const stats = forgeOverview(useProjectForge(projectId).data)?.stats;
+  const counts = [
+    { noun: 'issues', stat: stats?.issues_open },
+    { noun: 'PRs/MRs', stat: stats?.prs_open },
+  ].flatMap(({ noun, stat }) => (stat === undefined ? [] : [{ noun, stat }]));
+  if (counts.length === 0) return null;
+  return (
+    <div className="flex gap-3 px-2 pb-1.5 pl-9 font-mono text-console-11 text-text-tertiary">
+      {counts.map(({ noun, stat }) => (
+        <a
+          key={noun}
+          href={stat.url}
+          target="_blank"
+          rel="noreferrer"
+          className="hover:text-text-primary"
+        >
+          {stat.count.toLocaleString('en-US')} {noun}
+        </a>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The Needs you link with how many things wait: the paused runs, lost owners and asks the
+ * Needs you page lists, counted from the same read. It is its own cache entry, outside the
+ * `runs` keys every run event refetches, and only the attention stream refreshes it. So the
+ * count costs one attention list request when the Console opens and one each time something
+ * starts or stops waiting, whatever page is open.
+ */
+function NeedsYouLink(): ReactElement {
+  const { data: count = 0 } = useEntity<number>(K.needsYouCount, async () => {
+    const waiting = await skill.listRunsNeedingAttention();
+    return waiting.runs.length + waiting.ownerLost.length + waiting.asks.length;
+  });
+  return (
+    <RailNavLink
+      to="/console/needs-you"
+      icon={Inbox}
+      label="Needs you"
+      badge={count === 0 ? undefined : String(count)}
+    />
   );
 }
 
@@ -319,19 +371,21 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
               <span aria-hidden className="h-px flex-1 bg-border/60" />
             </div>
             {g.items.map(p => (
-              <ProjectRow
-                key={p.id}
-                project={p}
-                selected={scope === p.id}
-                onClick={() => {
-                  navigate(`/console/p/${p.id}`);
-                }}
-                onRemove={() => removeProject(p.id)}
-                onRename={name => renameProject(p.id, name)}
-                onEditEnv={() => {
-                  setEnvProject(p);
-                }}
-              />
+              <Fragment key={p.id}>
+                <ProjectRow
+                  project={p}
+                  selected={scope === p.id}
+                  onClick={() => {
+                    navigate(`/console/p/${p.id}`);
+                  }}
+                  onRemove={() => removeProject(p.id)}
+                  onRename={name => renameProject(p.id, name)}
+                  onEditEnv={() => {
+                    setEnvProject(p);
+                  }}
+                />
+                {scope === p.id ? <RailForgeCounts projectId={p.id} /> : null}
+              </Fragment>
             ))}
           </div>
         ))}
@@ -362,6 +416,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
 
       {/* Console navigation */}
       <div className="flex flex-col gap-0.5 border-t border-border px-2.5 py-2">
+        <NeedsYouLink />
         <RailNavLink to="/console/metrics" icon={ChartLine} label="Metrics" />
         <RailNavLink
           to="/console/builder"
@@ -370,6 +425,10 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
           title="Visual workflow builder (beta)"
           badge="beta"
         />
+        {/* How it works of the packs projects stage: shown once a project stages one. */}
+        {(projects ?? []).some(project => project.itemPacks.length > 0) ? (
+          <RailNavLink to="/console/factory" icon={Factory} label="Factory" />
+        ) : null}
         <RailNavLink
           to="/console/settings"
           icon={Settings}

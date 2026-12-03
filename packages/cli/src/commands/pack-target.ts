@@ -1,0 +1,208 @@
+/**
+ * What `archon pack bindings` writes for: the flags as given, and a default on this
+ * machine for each of `--host`, `--run-as`, `--cwd` and `--out` the operator left out.
+ */
+import { join, resolve } from 'node:path';
+import {
+  assertCheckoutRemote,
+  ProjectRegistrationError,
+} from '@archon/core/services/registration-remote';
+import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import { sameForgeLogin } from '@archon/forge';
+import { findRepoRoot } from '@archon/git';
+import { getArchonHome } from '@archon/paths';
+import { cliRunAsUser } from '../utils/cli-run-as';
+import { createCliWorkflowHost } from '../utils/workflow-host';
+
+export interface PackBindingsOptions {
+  /**
+   * `--cwd`: the checkout the bindings launch in, and where the pack is discovered from.
+   * Omitted, `pack graph` reads the current directory and `pack bindings` the checkout
+   * that holds it, when one of its remotes is `--repo`.
+   */
+  cwd?: string;
+  repo?: string;
+  host?: string;
+  runAs?: string;
+  out?: string;
+  /**
+   * The default run config of the written bindings' starts (`launch.configSource`). A start
+   * on an item whose latest run recorded a config carries that one instead.
+   */
+  config?: string;
+  /** Where the pack's workflows are discovered when it does not live in the checkout. */
+  workflowSource?: string;
+  only?: string;
+  /**
+   * `--labellers <login,...>`: the forge logins that alone may start the written label
+   * bindings by adding their label. The install's own list, written into this machine's
+   * binding files, not the repository's.
+   */
+  labellers?: string;
+  force?: boolean;
+  json?: boolean;
+}
+
+export const USAGE =
+  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force]';
+
+export interface Target {
+  packKey: string;
+  repo: { host: string; path: string };
+  hostId: string;
+  runAsUserId: string;
+  cwd: string;
+  outDir: string;
+  configSource?: string;
+  discoveryCwd?: string;
+  /** Who alone may start a label binding written, by forge login; every labeller when absent. */
+  labellers?: string[];
+}
+
+/**
+ * The logins `--labellers` names, in the operator's spelling and once each by forge account.
+ */
+function parseLabellers(labellers: string): string[] {
+  const logins = labellers.split(',').map(login => login.trim());
+  if (logins.some(login => login === ''))
+    throw new Error(`--labellers must name forge logins separated by commas, such as Wirasm,octo`);
+  return logins.filter(
+    (login, index) => logins.findIndex(other => sameForgeLogin(other, login)) === index
+  );
+}
+
+/**
+ * The selector an event binding is written with: the pack's `event` on `--repo`, and for a
+ * label binding under `--labellers` the operator's logins ANDed with the pack's own
+ * predicates, with those logins. Predicates that are not a list are left for the loader's
+ * check to refuse.
+ */
+export function eventSelector(
+  event: Readonly<Record<string, unknown>>,
+  target: Target
+): { selector: Record<string, unknown>; labellers?: string[] } {
+  const selector = { ...event, repository: target.repo };
+  const own = event.predicates ?? [];
+  const { labellers } = target;
+  if (labellers === undefined || event.kind !== 'label.changed' || !Array.isArray(own))
+    return { selector };
+  const actor = { field: 'label.actor.login', in: labellers };
+  return { selector: { ...selector, predicates: [...own, actor] }, labellers };
+}
+
+function parseRepo(repo: string): Target['repo'] {
+  const match = /^([A-Za-z0-9.-]+)\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo);
+  if (!match?.[1] || !match[2])
+    throw new Error(`--repo must be <host>/<owner>/<name>, such as github.com/acme/widgets`);
+  return { host: match[1], path: match[2] };
+}
+
+/** A flag `pack bindings` left out: the value chosen for it and where it came from. */
+interface Default {
+  value: string;
+  from: string;
+}
+type Defaulted = Partial<Record<'host' | 'runAs' | 'cwd' | 'out', Default>>;
+
+/**
+ * The checkout that holds the current directory, when one of its remotes is `repo`. The
+ * bindings launch there, so any other checkout is refused rather than guessed at.
+ */
+async function currentCheckout(repo: Target['repo']): Promise<string> {
+  const here = process.cwd();
+  const named = `${repo.host}/${repo.path}`;
+  const root = await findRepoRoot(here);
+  if (root === null)
+    throw new Error(
+      `Pass --cwd <checkout of ${named}>: ${here} is not in a git checkout, so the checkout the bindings launch in cannot be chosen for you.`
+    );
+  try {
+    await assertCheckoutRemote(root, `https://${named}`);
+  } catch (error) {
+    if (!(error instanceof ProjectRegistrationError)) throw error;
+    throw new Error(
+      `Pass --cwd <checkout of ${named}>: no remote of ${root} points at ${named}, so the checkout the bindings launch in cannot be chosen for you.`,
+      { cause: error }
+    );
+  }
+  // Git prints forward slashes on Windows; a launch cwd is written as a native path.
+  return resolve(root);
+}
+
+/**
+ * The target from the flags, with every omitted one defaulted for this machine: the
+ * trigger host the server drains (`defaultTriggerHost`), the user `trigger whoami` reports, the
+ * checkout of `--repo` around the current directory, and a folder under the Archon home,
+ * never in the repository, because the files name this machine's paths and user. An
+ * explicit flag always wins.
+ */
+export async function targetFrom(
+  packKey: string,
+  options: PackBindingsOptions
+): Promise<{ target: Target; defaulted: Defaulted }> {
+  if (!options.repo) throw new Error(USAGE);
+  const repo = parseRepo(options.repo);
+  const labellers = options.labellers === undefined ? undefined : parseLabellers(options.labellers);
+  const defaulted: Defaulted = {};
+  const absolute = (path: string | undefined): string | undefined =>
+    path === undefined ? undefined : resolve(path);
+  const choose = (flag: keyof Defaulted, value: string, from: string): string => {
+    defaulted[flag] = { value, from };
+    return value;
+  };
+
+  let hostId = options.host;
+  if (hostId === undefined) {
+    // The host this machine's server drains, so its starts run there. `trigger fire` and
+    // a run end drain the host the files themselves name, so it also matches this
+    // machine's other starts.
+    const host = defaultTriggerHost();
+    hostId = choose('host', host.hostId, host.from);
+  }
+  const cwd =
+    absolute(options.cwd) ??
+    choose('cwd', await currentCheckout(repo), 'the checkout of --repo you are in');
+  const outDir =
+    absolute(options.out) ??
+    choose(
+      'out',
+      join(getArchonHome(), 'bindings', ...repo.path.split('/')),
+      'under the Archon home'
+    );
+  const runAsUserId =
+    options.runAs ??
+    choose(
+      'runAs',
+      (await cliRunAsUser((await createCliWorkflowHost()).records.users)).runAsUserId,
+      'your user, as trigger whoami reports'
+    );
+  return {
+    target: {
+      packKey,
+      repo,
+      hostId,
+      runAsUserId,
+      cwd,
+      outDir,
+      configSource: absolute(options.config),
+      discoveryCwd: absolute(options.workflowSource),
+      ...(labellers === undefined ? {} : { labellers }),
+    },
+    defaulted,
+  };
+}
+
+const FLAGS = [
+  ['host', '--host'],
+  ['runAs', '--run-as'],
+  ['cwd', '--cwd'],
+  ['out', '--out'],
+] as const;
+
+/** One line per defaulted flag, with where its value came from. */
+export function defaultedLines(defaulted: Defaulted): string[] {
+  return FLAGS.flatMap(([key, flag]) => {
+    const chosen = defaulted[key];
+    return chosen === undefined ? [] : [`${flag} defaulted to ${chosen.value} (${chosen.from}).`];
+  });
+}

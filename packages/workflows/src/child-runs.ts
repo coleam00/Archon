@@ -17,6 +17,7 @@ import {
 } from './run-preflight';
 import { assertRunForgeAccess } from './run-forge-access';
 import { hydrateResumableRun, inspectResumableRun } from './run-resume';
+import { readLiveUnknownOutcomes } from './unknown-outcome';
 import {
   prepareWorkflowSource,
   withCapturedSource,
@@ -30,6 +31,7 @@ import type {
   WorkflowSource,
   WorkflowWithSource,
 } from './schemas';
+import { runFilesRetiredMessage } from './schemas/workflow-run';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { SUBRUN_METADATA_KEYS, runInputsMetadata } from './schemas';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
@@ -40,7 +42,6 @@ import {
   WorkflowSourceUnavailableError,
   isSourceReadFailure,
   isSystemError,
-  recordSelectedWorkflow,
   resolveChildBaseDefinitions,
   resolveChildDiscoveryRoot,
   resolveChildInstalledPacks,
@@ -141,6 +142,8 @@ interface ChildLaunch {
   readonly resolvedModelOverrides: ResolvedRunModelOverrides;
   readonly runConfig: WorkflowRunConfigInput | undefined;
   readonly parentBaseBranch: string;
+  /** The parent's pass was claimed by an operator's resume by hand. */
+  readonly parentClaimedByHand: boolean;
   readonly resolveChildIsolation: ChildIsolationResolver | undefined;
 }
 
@@ -170,6 +173,7 @@ export async function runChildWorkflow(
   resolvedModelOverrides: ResolvedRunModelOverrides,
   runConfig: WorkflowRunConfigInput | undefined,
   parentBaseBranch: string,
+  parentClaimedByHand: boolean,
   resolveChildIsolation?: ChildIsolationResolver
 ): Promise<ChildWorkflowOutcome> {
   const launch: ChildLaunch = {
@@ -179,8 +183,15 @@ export async function runChildWorkflow(
     resolvedModelOverrides,
     runConfig,
     parentBaseBranch,
+    parentClaimedByHand,
     resolveChildIsolation,
   };
+  const held = await heldByUnknownOutcome(launch);
+  if (held !== undefined) return held;
+  // A child whose files retention retired has no source to run again from; say so before
+  // preparing it from its recorded configuration.
+  const retired = args.resumeChild && runFilesRetiredMessage(args.resumeChild.run);
+  if (retired) return failedOutcome(retired, args.resumeChild?.run.id);
   const parentSource = await readParentSource(launch);
   // Refusals and recursive execution share one owner until adoption or disposal.
   return withCapturedSource(async owner => {
@@ -218,6 +229,24 @@ export async function runChildWorkflow(
       start: start.value,
     });
   });
+}
+
+/**
+ * A child that holds a live unknown outcome is re-driven only by a parent pass an operator
+ * resumed by hand; a parent continued by itself gets the child's settled outcome back, as
+ * for any terminal child, so its `trigger_rule` or `join` decides. This read settles the
+ * common case; the failed child's claim (`resumeFailedChildRun`) refuses one that came to
+ * hold an unknown outcome after it.
+ */
+async function heldByUnknownOutcome({
+  deps,
+  args,
+  parentClaimedByHand,
+}: ChildLaunch): Promise<ChildWorkflowOutcome | undefined> {
+  const child = args.resumeChild?.run;
+  if (child === undefined || parentClaimedByHand) return undefined;
+  const live = await readLiveUnknownOutcomes(deps.store, child);
+  return live.length === 0 ? undefined : childOutcomeFromRun(child);
 }
 
 interface ParentSource {
@@ -344,9 +373,6 @@ async function resolveChildWorkflow(
     );
     childWorkflow = workflows.find(w => w.workflow === resolved);
     if (!childWorkflow) loadError = findWorkflowLoadError(errors, childWorkflowName);
-    if (childWorkflow) {
-      await recordSelectedWorkflow(childSource.anchor.root, childWorkflow.workflow.name);
-    }
   } catch (err) {
     if (isSourceReadFailure(err)) throw parentSourceUnreadable(childSource.anchor.root, err);
     return refuse(`Failed to resolve sub-run '${childWorkflowName}': ${(err as Error).message}`);
@@ -591,7 +617,13 @@ async function resumeFailedChildRun(
   childRun: WorkflowRun,
   childSource: PreparedWorkflowSource
 ): Promise<ChildRunStart> {
-  const hydrated = await hydrateResumableRun(launch.deps, childRun);
+  // A parent continued by itself claims the child as an automatic continuation, so the
+  // store refuses it if the child holds an unknown outcome by the time of the claim.
+  const hydrated = await hydrateResumableRun(
+    launch.deps,
+    childRun,
+    launch.parentClaimedByHand ? undefined : { kind: 'redrive' }
+  );
   return {
     opts: { ...hydrated, ...inheritedChildOptions(launch, childSource) },
     runId: hydrated.preCreatedRun.id,
@@ -616,6 +648,7 @@ async function recoverCancelledChildRun(
       priorCompletedNodes: inspection.priorCompletedNodes,
       priorUsage: inspection.priorUsage,
       priorNodeSessions,
+      claimedByHand: launch.parentClaimedByHand,
       ...inheritedChildOptions(launch, childSource),
     },
     runId: preCreatedRun.id,

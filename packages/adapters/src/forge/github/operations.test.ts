@@ -1,9 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
-import { dispatchForge } from '@archon/forge/dispatch';
+import { dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
+import { readRequiredContexts } from './required-checks';
+import type { Fetch } from './api';
 
 const invalidRemotePaths = [
   'team',
@@ -71,6 +73,8 @@ describe('GitHub outbound producer', () => {
         'workitem.labels.set',
         'workitem.label.add',
         'workitem.label.remove',
+        'workitem.assignee.add',
+        'workitem.assignee.remove',
         'workitem.comment.upsert',
         'workitem.close',
         'workitem.edit-body',
@@ -99,7 +103,10 @@ describe('GitHub outbound producer', () => {
         'pr.thread.resolve',
         'pr.review.submit',
         'attachment.put',
+        'actor.self',
+        'repo.overview',
       ],
+      display: { name: 'GitHub', icon: expect.stringMatching(/^[A-Za-z0-9+/]+=*$/) },
       mutationConditions: { 'pr.merge': ['head'] },
       token_env: ['GH_TOKEN', 'GITHUB_TOKEN'],
       remedies: {
@@ -259,7 +266,10 @@ describe('GitHub outbound producer', () => {
     const fetch = async (input: string | URL | Request) => {
       const url = String(input);
       urls.push(url);
-      if (url.endsWith('/pulls/42')) return json({ head: { sha: 'exact-head-revision' } });
+      if (url.endsWith('/pulls/42'))
+        return json({ head: { sha: 'exact-head-revision' }, base: { ref: 'main' } });
+      if (url.endsWith('/branches/main')) return json({});
+      if (url.includes('/rules/branches/')) return json([]);
       if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
       if (url.includes('/check-runs')) {
         return json({
@@ -289,7 +299,8 @@ describe('GitHub outbound producer', () => {
         value: {
           ref: checksRequest.ref,
           revision: 'exact-head-revision',
-          required: null,
+          // The base requires nothing: a known empty set, not an unknown one.
+          required: { units: [], summary: { state: 'none' } },
           summary: {
             state: 'red',
             counts: { total: 6, green: 2, red: 1, pending: 1, gated: 1, unknown: 1 },
@@ -323,7 +334,9 @@ describe('GitHub outbound producer', () => {
     const fetch = async (input: string | URL | Request) => {
       const url = String(input);
       seen.push(url);
-      if (url.endsWith('/pulls/7')) return json({ head: { sha: 'abc123' } });
+      if (url.endsWith('/pulls/7')) return json({ head: { sha: 'abc123' }, base: { ref: 'main' } });
+      if (url.endsWith('/branches/main')) return json({});
+      if (url.includes('/rules/branches/')) return json([]);
       if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
       if (url.includes('/check-runs')) return json({ check_runs: [] });
       if (url.endsWith('page=1')) return json(firstPage);
@@ -425,7 +438,10 @@ test('passes the public read conformance kit for an external-status-only reposit
         token: 'fixture',
         fetch: async input => {
           const url = String(input);
-          if (url.includes('/pulls/')) return json({ head: { sha: 'fixture-revision' } });
+          if (url.includes('/pulls/'))
+            return json({ head: { sha: 'fixture-revision' }, base: { ref: 'main' } });
+          if (url.endsWith('/branches/main')) return json({});
+          if (url.includes('/rules/branches/')) return json([]);
           if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
           if (url.includes('/check-runs')) return json({ check_runs: [] });
           return json([{ id: 55, context: 'external/status', state: 'success' }]);
@@ -447,18 +463,21 @@ test('passes the public read conformance kit for an external-status-only reposit
 });
 
 test.each([
-  ['action_required', 'head', true],
-  ['action_required', 'old-head', false],
-  [null, 'head', false],
-  ['success', 'head', false],
+  ['action_required', 'head', true, true],
+  ['action_required', 'old-head', false, false],
+  [null, 'head', false, true],
+  [null, 'old-head', false, false],
+  ['success', 'head', false, false],
 ] as const)(
-  'approval evidence uses explicit workflow conclusions at the current head: %s %s',
-  async (conclusion, head, approvalPending) => {
+  'approval and unfinished-run evidence come from workflow runs at the current head: %s %s',
+  async (conclusion, head, approvalPending, runsPending) => {
     const response = await handleGithubOperation(checksRequest, {
       token: 'token',
       fetch: async input => {
         const url = String(input);
-        if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
         if (url.includes('/actions/runs'))
           return json({
             total_count: 1,
@@ -480,10 +499,269 @@ test.each([
     });
     expect(response).toMatchObject({
       ok: true,
-      result: { value: { approvalPending, units: [], summary: { state: 'none' } } },
+      result: { value: { approvalPending, runsPending, units: [], summary: { state: 'none' } } },
     });
   }
 );
+
+describe('checks a pull request’s base requires', () => {
+  const policy = (rules: unknown, branch: unknown) => async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'release/1' } });
+    if (url.includes('/rules/branches/release%2F1'))
+      return rules instanceof Response ? rules : json(rules);
+    if (url.endsWith('/branches/release%2F1'))
+      return branch instanceof Response ? branch : json(branch);
+    if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
+    if (url.includes('/check-runs'))
+      return json({
+        check_runs: [{ id: 7, name: 'build', status: 'completed', conclusion: 'success' }],
+      });
+    if (url.includes('/statuses')) return json([{ id: 9, context: 'Lint', state: 'success' }]);
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  test('rulesets and classic protection are merged; a context not reported is expected', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: policy(
+        [
+          { type: 'deletion' },
+          {
+            type: 'required_status_checks',
+            parameters: { required_status_checks: [{ context: 'build' }, { context: 'deploy' }] },
+          },
+        ],
+        {
+          protection: {
+            required_status_checks: {
+              enforcement_level: 'non_admins',
+              contexts: ['lint'],
+              // Only in the classic `checks` array: required, and not reported yet.
+              checks: [{ context: 'build' }, { context: 'e2e' }],
+            },
+          },
+        }
+      ),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    const { required } = response.result.value;
+    // A check run by exact name, a commit status by case-folded context, and one missing.
+    expect(required?.units.map(unit => [unit.unit.kind, unit.unit.name, unit.nativeState])).toEqual(
+      [
+        ['check', 'build', 'completed'],
+        ['check', 'deploy', 'expected'],
+        ['commit_status', 'Lint', 'success'],
+        ['check', 'e2e', 'expected'],
+      ]
+    );
+    expect(required?.summary.counts.pending).toBe(2);
+  });
+
+  test('reads the checks at a given commit, with the base the pull request names', async () => {
+    const urls: string[] = [];
+    const read = policy([], {});
+    const response = await handleGithubOperation(
+      { ...checksRequest, revision: 'pinned' },
+      {
+        token: 'token',
+        fetch: async input => {
+          urls.push(String(input));
+          return read(input);
+        },
+      }
+    );
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.revision).toBe('pinned');
+    expect(urls.some(url => url.includes('/commits/pinned/check-runs'))).toBe(true);
+    expect(urls.some(url => url.includes('/commits/head/'))).toBe(false);
+  });
+
+  test('a run that completes between the reads cannot leave its last job out of a finished read', async () => {
+    // GitHub's state moves on while the observation reads: the Actions run completes, and
+    // its last job, which failed, registers, as the Actions answer arrives. A check read made
+    // before that answer, in either order, sees only the earlier green job; one made after
+    // it sees the failure too.
+    let actionsAnswered = false;
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: async input => {
+        const url = String(input);
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
+        if (url.includes('/actions/runs')) {
+          // Every request already started gets to GitHub before this answer comes back.
+          await new Promise(resolve => setTimeout(resolve, 0));
+          actionsAnswered = true;
+          const run = {
+            id: 1,
+            head_sha: 'head',
+            check_suite_id: 10,
+            workflow_id: 1,
+            run_attempt: 1,
+          };
+          return json({
+            total_count: 1,
+            workflow_runs: [{ ...run, status: 'completed', conclusion: 'failure' }],
+          });
+        }
+        if (url.includes('/check-runs')) {
+          const lint = { id: 7, name: 'lint', status: 'completed', conclusion: 'success' };
+          const e2e = { id: 8, name: 'e2e', status: 'completed', conclusion: 'failure' };
+          return json({ check_runs: actionsAnswered ? [lint, e2e] : [lint] });
+        }
+        return json([]);
+      },
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.runsPending).toBe(false);
+    expect(response.result.value.summary.state).toBe('red');
+  });
+
+  test('classic protection that is off requires nothing', async () => {
+    const response = await handleGithubOperation(checksRequest, {
+      token: 'token',
+      fetch: policy([], {
+        protection: { required_status_checks: { enforcement_level: 'off', contexts: ['deploy'] } },
+      }),
+    });
+    if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+    expect(response.result.value.required?.units).toEqual([]);
+  });
+
+  test.each([403, 429, 503])(
+    'a rules read that fails (%p) keeps the check facts and leaves the required set unknown',
+    async status => {
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: policy(json({ message: 'refused' }, status), {}),
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      // Nothing can settle on an unknown set; every other reader keeps its check facts.
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.summary.counts.total).toBe(2);
+    }
+  );
+
+  test.each([403, 503])(
+    'a classic protection read that fails (%p) leaves the required set unknown, even beside readable rulesets',
+    async status => {
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: policy(
+          [
+            {
+              type: 'required_status_checks',
+              parameters: { required_status_checks: [{ context: 'build' }] },
+            },
+          ],
+          json({ message: 'refused' }, status)
+        ),
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      // Classic protection may require checks the rulesets do not; unread, the set is unknown.
+      expect(response.result.value.required).toBeNull();
+      // The operator can tell this from a wait that is merely pending.
+      expect(response.result.value.requiredUnknownReason).toContain(`HTTP ${String(status)}`);
+      expect(response.result.value.summary.counts.total).toBe(2);
+    }
+  );
+
+  /** A request that never answers and, like fetch, rejects once its signal aborts. */
+  const untilCancelled = (init?: RequestInit) =>
+    new Promise<Response>((_, reject) =>
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+    );
+
+  test('a policy read that stalls is cut off as unknown inside the plugin deadline, keeping the check facts', async () => {
+    const deadlines: number[] = [];
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    // The shipped deadline is asked for, then answered at once so the test does not wait it out.
+    const shortened = spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      deadlines.push(ms);
+      return timeout(1);
+    });
+    const reads: { url: string; signal: AbortSignal | null | undefined }[] = [];
+    const answered = policy([], {});
+    try {
+      const response = await handleGithubOperation(checksRequest, {
+        token: 'token',
+        fetch: async (input, init) => {
+          const url = String(input);
+          if (!url.includes('/branches/')) return answered(input);
+          // A forge that never answers the policy reads: like fetch, it only rejects once cancelled.
+          reads.push({ url, signal: init?.signal });
+          return untilCancelled(init);
+        },
+      });
+      if (!response.ok || response.result.op !== 'checks.state') throw new Error('expected checks');
+      expect(response.result.value.required).toBeNull();
+      expect(response.result.value.requiredUnknownReason).toBeString();
+      // Every caller keeps the checks themselves; only settlement reads `required`.
+      expect(
+        response.result.value.units.map(unit => [unit.unit.kind, unit.unit.name, unit.state])
+      ).toEqual([
+        ['check', 'build', 'green'],
+        ['commit_status', 'Lint', 'green'],
+      ]);
+    } finally {
+      shortened.mockRestore();
+    }
+    expect(deadlines).toHaveLength(1);
+    expect(deadlines[0]).toBeLessThan(FORGE_PLUGIN_TIMEOUT_MS);
+    // Both policy reads ran under the one deadline, and it cancelled them.
+    expect(reads.map(read => read.url.includes('/rules/branches/')).sort()).toEqual([false, true]);
+    const [signal] = reads.map(read => read.signal);
+    expect(signal?.aborted).toBe(true);
+    expect(reads.every(read => read.signal === signal)).toBe(true);
+  });
+
+  test('a failing policy read aborts its sibling instead of waiting out the timeout', async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    // The rulesets read never answers; the classic protection read is refused at once.
+    const fetchImpl: Fetch = async (input, init) => {
+      signals.push(init?.signal);
+      return String(input).includes('/rules/branches/')
+        ? untilCancelled(init)
+        : json({ message: 'refused' }, 403);
+    };
+    const started = Date.now();
+    const read = await readRequiredContexts(
+      fetchImpl,
+      'token',
+      { host: 'github.com', path: 'archon/test' },
+      'main',
+      30_000
+    );
+    expect(read.contexts).toBeNull();
+    expect(read.reason).toContain('HTTP 403');
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(signals.every(signal => signal?.aborted)).toBe(true);
+  });
+});
+
+test('a requested check run is pending, not unknown', async () => {
+  const response = await handleGithubOperation(checksRequest, {
+    token: 'token',
+    fetch: async input => {
+      const url = String(input);
+      if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+      if (url.endsWith('/branches/main')) return json({});
+      if (url.includes('/rules/branches/')) return json([]);
+      if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
+      if (url.includes('/check-runs'))
+        return json({
+          check_runs: [{ id: 7, name: 'build', status: 'requested', conclusion: null }],
+        });
+      return json([]);
+    },
+  });
+  expect(response).toMatchObject({
+    ok: true,
+    result: { value: { units: [{ state: 'pending', phase: 'pending' }] } },
+  });
+});
 
 test('failed or truncated Actions enumeration cannot certify absence of approval', async () => {
   for (const reply of [json({}, 403), json({ total_count: 1001, workflow_runs: [] })]) {
@@ -491,7 +769,9 @@ test('failed or truncated Actions enumeration cannot certify absence of approval
       token: 'token',
       fetch: async input => {
         const url = String(input);
-        if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
         if (url.includes('/actions/runs')) return reply;
         if (url.includes('/check-runs')) return json({ check_runs: [] });
         return json([]);
@@ -506,7 +786,9 @@ test('check suites resolve opaque rerun groups, preserving distinct same-name ch
     token: 'token',
     fetch: async input => {
       const url = String(input);
-      if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+      if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+      if (url.endsWith('/branches/main')) return json({});
+      if (url.includes('/rules/branches/')) return json([]);
       if (url.includes('/actions/runs'))
         return json({
           total_count: 1,
@@ -555,7 +837,9 @@ describe('a check is its newest run across suites of one workflow', () => {
       token: 'token',
       fetch: async input => {
         const url = String(input);
-        if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
         if (url.includes('/actions/runs'))
           return json({
             total_count: workflows.length,
@@ -688,7 +972,9 @@ test('workflow-run approval enumeration includes later enterprise pages', async 
       fetch: async input => {
         const url = String(input);
         seen.push(url);
-        if (url.includes('/pulls/')) return json({ head: { sha: 'head' } });
+        if (url.includes('/pulls/')) return json({ head: { sha: 'head' }, base: { ref: 'main' } });
+        if (url.endsWith('/branches/main')) return json({});
+        if (url.includes('/rules/branches/')) return json([]);
         if (url.includes('/check-runs')) return json({ check_runs: [] });
         if (url.includes('/statuses')) return json([]);
         const run = {

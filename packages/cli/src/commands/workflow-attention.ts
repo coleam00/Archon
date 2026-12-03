@@ -14,6 +14,7 @@ import {
   attentionProjectForCwd,
   projectRefForCodebase,
   attentionQueueSource,
+  withNoWakerItem,
   resolveAttentionProject,
 } from '@archon/core/operations/attention-queue';
 import {
@@ -34,7 +35,12 @@ import {
 import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
 import { countWorkflowNotices, listWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
-import { attentionItemLines, attentionStreamText, noticeText } from './workflow-attention-text';
+import {
+  attentionItemLines,
+  attentionListBlocks,
+  attentionStreamText,
+  noticeText,
+} from './workflow-attention-text';
 import {
   getLog,
   inheritedWorkflowCodebase,
@@ -214,7 +220,7 @@ export async function workflowAttentionCommand(
   try {
     rejectConflictingAttentionOptions(runId, opts);
     if (opts.watch) return await workflowAttentionWatch(host, cwd, opts);
-    const source = attentionQueueSource(host.deps.store, host.records.isolation);
+    const source = withNoWakerItem(attentionQueueSource(host.deps.store, host.records.isolation));
     if (runId !== undefined) return await attentionRunCommand(host, cwd, source, runId, opts.json);
 
     const { labels, order, countBy } = parseAttentionQueueRequest(opts);
@@ -473,9 +479,10 @@ async function renderAttentionItems(
     );
     return 0;
   }
-  console.log(`\n${String(selected.length)} item(s) need attention in ${where}:\n`);
-  for (const item of selected) {
-    for (const line of attentionItemLines(item, 'brief')) console.log(line);
+  const blocks = attentionListBlocks(selected);
+  console.log(`\n${String(blocks.length)} item(s) need attention in ${where}:\n`);
+  for (const block of blocks) {
+    for (const line of block) console.log(line);
     console.log('');
   }
   return 0;

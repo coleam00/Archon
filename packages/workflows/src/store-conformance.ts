@@ -25,6 +25,7 @@ import { describeRunsAndClaimsConformance } from './store-conformance/runs-and-c
 import { describeSourceReleaseConformance } from './store-conformance/source-release';
 import { describeOperatorPauseConformance } from './store-conformance/operator-pause';
 import { describeStartReceiptConformance } from './store-conformance/start-receipts';
+import { describeUnknownOutcomeConformance } from './store-conformance/unknown-outcome';
 
 export interface WorkflowStoreHarness {
   store: IWorkflowStore;
@@ -37,6 +38,7 @@ export interface WorkflowStoreHarness {
       started_at?: Date;
       active_phase_started_at?: Date | null;
       last_activity_at?: Date | null;
+      completed_at?: Date | null;
     }
   ): Promise<void>;
   /** A snapshot: tests compare it with a later call to prove no report was emitted. */
@@ -76,5 +78,6 @@ export function describeWorkflowStoreConformance(
     describeResumeReductionConformance(current);
     describeListingConformance(current);
     describeMetricRecordsConformance(current);
+    describeUnknownOutcomeConformance(current);
   });
 }

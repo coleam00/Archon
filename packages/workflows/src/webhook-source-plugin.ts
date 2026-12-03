@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type {
+  ChecksObservation,
   CommitChecksObservation,
   ForgeSubjectRef,
   PrReviewsObservation,
@@ -7,6 +8,7 @@ import type {
   WorkItemList,
   WorkItemOpened,
 } from '@archon/forge';
+import type { ItemWaitSubject } from './schemas/item-wait';
 import { sourceReceiptAcceptanceSchema } from './schemas/resource-start';
 
 export interface WebhookSourceRequest {
@@ -26,10 +28,18 @@ export interface ObservedItemWait {
   workflowName: string;
   event: string;
   about: string;
+  /** The issue or pull request the wait names, or null when it names none. */
+  subject: ItemWaitSubject | null;
   /** The key of the item the wait is on. */
   itemKey: string;
   /** The repository URL of the project of the run that left the wait, when it has one. */
   remote: string | null;
+  /**
+   * The wait's deadline has passed; it is still read because its wake is in the source's
+   * `pastDeadlineWakes`. A plugin reads it only for a binding whose event no webhook carries,
+   * such as settled checks; the others keep their cutoff at the deadline.
+   */
+  pastDeadline?: true;
 }
 
 const observedLabelReadSchema = z
@@ -37,6 +47,12 @@ const observedLabelReadSchema = z
     bindingId: z.string().min(1),
     repo: z.object({ host: z.string().min(1), path: z.string().min(1) }).strict(),
     label: z.string().min(1),
+    /**
+     * The logins the binding's selector admits as the label's adder, when it admits only
+     * some (none, when empty), for reports. The plugin's match decides; the engine never
+     * filters by it.
+     */
+    labellers: z.array(z.string().min(1)).optional(),
   })
   .strict();
 /** One label a binding of a source starts on: the open issues and pull requests carrying it are listed. */
@@ -56,6 +72,15 @@ export const observedLabelsSchema = z
   })
   .strict();
 export type ObservedLabels = z.input<typeof observedLabelsSchema>;
+
+/**
+ * The wakes (a workflow and its wait) whose waits a source keeps reading after their
+ * deadline, for as long as they stay open: no webhook delivers their event, so a late event
+ * can only be read. Every other wait stops being read at its deadline.
+ */
+export const pastDeadlineWakesSchema = z.array(
+  z.object({ workflow: z.string().min(1), wait: z.string().min(1) }).strict()
+);
 
 const unservedBindingSchema = z
   .object({ bindingId: z.string().min(1), reason: z.string().min(1) })
@@ -89,14 +114,17 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
 
 /**
  * The forge reads a source may make while it observes. Each refuses what nothing passed to
- * the same call names: a commit a wait is about; a pull request whose number ends the key
- * of an item a wait is on; the open items of a repository with a label a declared read
+ * the same call names: a commit a wait is about; a pull request (its reviews, or its checks
+ * with the checks its base requires) a wait names as its subject, or whose number ends the
+ * key of an item a wait is on; the open items of a repository with a label a declared read
  * names; and when a label was added to an issue or pull request that list returned in the
  * same call, as the kind it was listed as.
  */
 export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;
   prReviews(input: { remote: string; number: number }): Promise<PrReviewsObservation>;
+  /** A commit's checks, with the checks the base of the pull request `number` requires. */
+  prChecks(input: { remote: string; number: number; revision: string }): Promise<ChecksObservation>;
   /** The open items with the label: issues and pull requests both. */
   issuesWithLabel(input: { repo: ObservedLabelRead['repo']; label: string }): Promise<WorkItemList>;
   labelAdded(input: {
@@ -176,6 +204,8 @@ export interface WebhookSourcePlugin {
   readonly observedLabels?: ObservedLabels;
   /** The opened-issue reads this source's bindings name, for `observe`; none when absent. */
   readonly observedOpenedIssues?: ObservedOpenedIssues;
+  /** See `pastDeadlineWakesSchema`; none when absent. */
+  readonly pastDeadlineWakes?: z.input<typeof pastDeadlineWakesSchema>;
   /**
    * The bindings of this source that no observe read serves, with why, so an install with
    * no webhooks is told instead of the binding never starting.

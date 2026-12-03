@@ -209,6 +209,8 @@ test.each(
           getWorkflowRunForAttention: workflows.getWorkflowRunForAttention,
           getCodebase: async () => null,
           getItem: async () => null,
+          getItemPriority: async () => null,
+          listEventsForRuns: async () => new Map(),
         },
         branchOf: async () => null,
       })
@@ -271,6 +273,8 @@ test('batch attention preserves unexpected descendant read failures', async () =
           getWorkflowRunForAttention: workflows.getWorkflowRunForAttention,
           getCodebase: async () => null,
           getItem: async () => null,
+          getItemPriority: async () => null,
+          listEventsForRuns: async () => new Map(),
         },
         branchOf: async () => null,
       })
@@ -278,5 +282,75 @@ test('batch attention preserves unexpected descendant read failures', async () =
   } finally {
     query.mockRestore();
     await db.query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [run.id]);
+  }
+});
+
+test('a row that does not read or decode fails neither the due scan nor the rest of the queue', async () => {
+  const { listAttentionQueue } = await import('@archon/workflows/attention-queue');
+  const { attentionQueueSource, withNoWakerItem } = await import('../operations/attention-queue');
+  const { createWorkflowStore } = await import('../workflows/store-adapter');
+  const paused = async (metadata: string): Promise<string> => {
+    const run = await workflows.createWorkflowRun({ workflow_name: 'mixed', user_message: '' });
+    await db.query(
+      "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
+      [metadata, run.id]
+    );
+    return run.id;
+  };
+  const gate = await paused(JSON.stringify({ approval: { nodeId: 'review', message: 'Ship?' } }));
+  const due = await paused(
+    JSON.stringify({
+      wait: {
+        owner: 'node',
+        nodeId: 'later',
+        kind: 'time',
+        pauseId: 'p',
+        waitingSince: '2026-10-01T00:00:00.000Z',
+        resumeAt: '2026-10-02T00:00:00.000Z',
+      },
+    })
+  );
+  const broken = await paused('{ not json');
+  // Due by its metadata, but its row does not decode.
+  const undecodable = await paused(
+    JSON.stringify({
+      wait: {
+        owner: 'node',
+        nodeId: 'later',
+        kind: 'time',
+        pauseId: 'q',
+        waitingSince: '2026-10-01T00:00:00.000Z',
+        resumeAt: '2026-10-02T00:00:00.000Z',
+      },
+    })
+  );
+  await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
+    '[]',
+    undecodable,
+  ]);
+  const { getLog } = await import('./workflow-run-shared');
+  const log = spyOn(getLog(), 'error').mockImplementation(() => {});
+  try {
+    const plain = attentionQueueSource(createWorkflowStore(), {
+      findLatestByCodebaseAndWorkingPath: async () => null,
+    });
+    // The source a server's routes and the attention stream read never carries the item.
+    const served = splitAttentionRead(await listAttentionQueue(plain)).values;
+    expect(served.map(item => item.kind)).not.toContain('no_waker');
+    expect(served.map(item => heldRunOf(item)?.id)).toContain(gate);
+    // The CLI's list and the chat tool add it; no waker record exists in this home.
+    const { values } = splitAttentionRead(await listAttentionQueue(withNoWakerItem(plain)));
+    expect(values.map(item => heldRunOf(item)?.id)).toContain(gate);
+    // The due scan skips the unreadable row and still finds the due wait. Earlier tests in
+    // this file leave due runs of their own in the shared database.
+    const noWaker = values.find(item => item.kind === 'no_waker');
+    const listed = noWaker?.kind === 'no_waker' ? noWaker.continuations.map(r => r.runId) : [];
+    expect(listed).toContain(due);
+    expect(listed).not.toContain(broken);
+    expect(listed).not.toContain(undecodable);
+  } finally {
+    log.mockRestore();
+    for (const id of [gate, due, broken, undecodable])
+      await db.query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [id]);
   }
 });

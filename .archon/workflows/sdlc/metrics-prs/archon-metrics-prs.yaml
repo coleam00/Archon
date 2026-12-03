@@ -33,6 +33,9 @@ worktree:
   enabled: false
 mutates_checkout: false
 
+# It records metrics about many items and is a step of none.
+observes: true
+
 inputs:
   since:
     required: false
@@ -40,7 +43,7 @@ inputs:
       An ISO date or time, or a number of days back from now such as 7d (the
       default). The run records the pull requests opened, merged or closed and
       the issues built or merged at or after it. A node's output is capped at
-      1 MiB, so a busy window may not fit: record a long history in several
+      64 MiB, so a busy window may not fit: record a long history in several
       runs, each a slice from `since` up to `until`.
   until:
     required: false

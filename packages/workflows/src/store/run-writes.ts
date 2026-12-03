@@ -12,6 +12,8 @@ import {
   type OperatorPauseRecord,
 } from '../schemas/operator-pause';
 import type { WorkflowRun } from '../schemas/workflow-run';
+import type { WorkflowRunStatus } from '../schemas/run-status';
+import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
 import {
   SOURCE_RELEASE_METADATA_KEY,
   workflowWaitStepName,
@@ -24,11 +26,44 @@ import { attentionAskRecord } from './attention-writes';
 import type { NodeStateEventInput, ObservabilityEventInput } from './event-types';
 
 /**
- * A run `deleteOldWorkflowRuns` deleted: enough to locate its files on disk. The caller
- * removes them; the store owns rows, not the paths a run wrote. A run that left asks or
- * waits open, has a sub-run or adopter that has not ended, is kept and not returned.
+ * Enough of a run to locate its files on disk: one `deleteOldWorkflowRuns` deleted, whose
+ * files the caller removes, or one `listRunFilesRetention` listed, eligible or kept with its
+ * reason. The store owns rows, not the paths a run wrote.
  */
 export type DeletedWorkflowRun = Pick<WorkflowRun, 'id' | 'output_root' | 'codebase_id'>;
+
+/**
+ * Why an old run keeps its files: the guards `deleteOldWorkflowRuns` applies, named. A
+ * store without items never keeps a run for `open_asks_or_waits`.
+ */
+export type RunFilesKeptReason =
+  | 'not_ended'
+  | 'open_asks_or_waits'
+  | 'live_sub_run'
+  | 'live_continuation';
+
+/**
+ * The runs past a retention window whose files were never retired: those whose files may
+ * go, and those kept, each with the first guard that keeps it.
+ */
+export interface RunFilesRetention {
+  eligible: DeletedWorkflowRun[];
+  kept: { run: DeletedWorkflowRun; reason: RunFilesKeptReason }[];
+}
+
+/**
+ * Event rows a retention pass removes (or would remove) from runs past the window, or that
+ * the store keeps every event because its logs are append-only.
+ */
+export type RunEventRetention = { kind: 'events'; events: number } | { kind: 'append_only' };
+
+/**
+ * One batch of event retention: the rows it deleted, and where the next batch starts. `next`
+ * is opaque and only the issuing store reads it; null means the pass has reached the end.
+ */
+export type RunEventRetentionBatch =
+  | { kind: 'events'; events: number; next: string | null }
+  | { kind: 'append_only' };
 
 /** Durable wait outcome committed atomically with consumption of its active cursor. */
 export interface WorkflowWaitCompletion {
@@ -86,6 +121,15 @@ export const EXECUTION_CLAIM_METADATA_KEY = 'execution_claim';
 export function executionClaim(metadata: Record<string, unknown>): string | null {
   const claim = metadata[EXECUTION_CLAIM_METADATA_KEY];
   return typeof claim === 'string' ? claim : null;
+}
+
+/** The statuses a failure under `expectedExecutionClaim` ends: `paused` only with `pausedUnderClaim`. */
+export function claimedFailureStatuses(
+  options?: Pick<WorkflowRunFailureOptions, 'expectedExecutionClaim' | 'pausedUnderClaim'>
+): WorkflowRunStatus[] {
+  return options?.pausedUnderClaim && options.expectedExecutionClaim !== undefined
+    ? ['running', 'paused']
+    : ['running'];
 }
 
 /**

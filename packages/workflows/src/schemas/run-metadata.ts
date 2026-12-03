@@ -222,10 +222,10 @@ export function readAsksResult(metadata: Record<string, unknown>): JsonValue | u
 }
 
 /**
- * Set by the completing write of a top-level run on an item that stopped the item: it
- * completed with a declared outcome that is not final (`returns.final`), its end started
- * nothing, and it left no ask or wait. The attention queue lists the item as `stopped`
- * while this run is the newest on it. `summary` is the declared `returns.summary` value,
+ * Set by the completing write of a top-level run on an item that stopped the item: its
+ * ending left no ask or wait and ended nothing (`itemFate` is `stops`), whatever it started.
+ * The attention queue lists it while this run is the newest step on its item and no start
+ * the run caused is still unprepared or queued. `summary` is the declared `returns.summary` value,
  * or null. Older binaries read metadata as an open record and ignore the key.
  *
  * Admission also sets it, with `limit`, on the completed run whose end or settled asks
@@ -727,6 +727,8 @@ export const workflowSourceMetadataSchema = z.object({
    * Optional only for runs created before this field shipped.
    */
   source_config: workflowSourceConfigSchema.optional(),
+  /** Key of the store entry `root` links to, checked on resume; absent before the store. */
+  store_key: z.string().optional(),
   file_count: z.number(),
   byte_count: z.number(),
   /**
@@ -781,12 +783,10 @@ export function isContainerRun(run: { metadata?: Record<string, unknown> }): boo
   return run.metadata?.[CONTAINER_ISOLATION_MARKER.key] === CONTAINER_ISOLATION_MARKER.value;
 }
 
-export const ownedWorktreeSchema = z
-  .object({
-    envId: z.string().min(1),
-    creationId: z.string().uuid(),
-  })
-  .strict();
+export const ownedWorktreeSchema = z.object({
+  envId: z.string().min(1),
+  creationId: z.string().uuid(),
+});
 export type OwnedWorktree = z.infer<typeof ownedWorktreeSchema>;
 
 export function readOwnedWorktree(

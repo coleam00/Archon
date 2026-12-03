@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { MetricsPage } from './MetricsPage';
 import {
+  buildCard,
   calibrationSentence,
   costPerCard,
   countCard,
@@ -200,6 +201,64 @@ describe('overview', () => {
     expect(html).toContain('href="/console/metrics/details?window=7d#metric-demo.items_flagged"');
     expect(html).toContain('no records of Checked items');
     expect(html).not.toContain('not recorded');
+  });
+});
+
+describe('score cards', () => {
+  const timing = {
+    shape: 'score',
+    title: 'Time per item',
+    metric: 'demo.time',
+    statistic: 'median',
+    unit: 'minutes',
+  } as const;
+  type ScoreView = Extract<MetricViews['packs'][number]['cards'][number], { shape: 'score' }>;
+  function renderCard(view: ScoreView, metrics: Metric[]): string {
+    return render('/console/metrics', {
+      views: { packs: [{ pack: 'demo', source: 'project', names: {}, cards: [view] }], errors: [] },
+      report: report({ metrics }),
+    });
+  }
+
+  test('shows the selected statistic of the headline instrument in hours and minutes', () => {
+    const old = { ...instrument(5, NONE), median: 1 };
+    const headline = { ...instrument(520, JUDGE, 3), median: 120 };
+    const time = metric(timing.metric, [headline, old], { kind: 'score', unit: 'minutes' });
+    time.instruments.reverse();
+
+    const median = renderCard(timing, [time]);
+    expect(median).toContain('2 h</div>');
+    expect(median).toMatch(/\bmedian\b/);
+    expect(median).toMatch(/\b3 records\b/);
+    const mean = renderCard({ ...timing, statistic: 'mean' }, [time]);
+    expect(mean).toContain('8 h 40 min</div>');
+    expect(mean).toMatch(/\bmean\b/);
+    expect(mean).toMatch(/\b3 records\b/);
+
+    const nearTwoHours = metric(timing.metric, [instrument(119.999, NONE)], {
+      kind: 'score',
+      unit: 'minutes',
+    });
+    expect(renderCard({ ...timing, statistic: 'mean' }, [nearTwoHours])).toContain('2 h</div>');
+  });
+
+  test('distinguishes an empty window, a measured zero and a mismatched unit', () => {
+    const view = { ...timing, metric: 'demo.rounds', unit: 'rounds' } as const;
+    const rounds = metric(view.metric, [{ ...instrument(0, NONE, 1), median: 0 }], {
+      kind: 'score',
+      unit: 'rounds',
+    });
+    const card = (v: ScoreView, metrics: Metric[]) =>
+      buildCard(v, report({ metrics }), loaded(report()));
+    expect(card(view, []).state).toBe('not_recorded');
+    expect(card(view, [rounds])).toMatchObject({ state: 'value', statistic: 'median', n: 1 });
+    expect(card({ ...view, unit: 'minutes' }, [rounds]).state).toBe('unavailable');
+
+    expect(renderCard(view, [rounds])).toContain('0 rounds</div>');
+    expect(renderCard(view, [])).toMatch(/no records/i);
+    const mismatch = renderCard({ ...view, unit: 'minutes' }, [rounds]);
+    expect(mismatch).toMatch(/expected/i);
+    expect(mismatch).toMatch(/minutes/i);
   });
 });
 
@@ -403,11 +462,27 @@ describe('details', () => {
   });
 
   test('a metric a card reads with no records in the window is a row saying so', () => {
-    const html = details({ report: report({ metrics: [shipped] }) });
+    const [pack] = VIEWS.packs;
+    if (pack === undefined) throw new Error('fixture');
+    const costOf = {
+      shape: 'cost_per',
+      title: 'Cost per started item',
+      metric: 'demo.items_shipped',
+      cost_of: 'demo.items_started',
+    } as const;
+    const views = { ...VIEWS, packs: [{ ...pack, cards: [...pack.cards, costOf] }] };
+    const html = details({ report: report({ metrics: [shipped] }), views });
     const rows = [...html.matchAll(/data-metric="([^"]*)"/g)].map(match => match[1]);
-    expect(rows).toEqual(['demo.items_checked', 'demo.items_flagged', 'demo.items_shipped']);
-    const empty = html.slice(html.indexOf('data-metric="demo.items_checked"'));
-    expect(empty.slice(0, empty.indexOf('</tr>'))).toContain('no records in this window');
+    expect(rows).toEqual([
+      'demo.items_checked',
+      'demo.items_flagged',
+      'demo.items_shipped',
+      'demo.items_started',
+    ]);
+    for (const name of ['demo.items_checked', 'demo.items_started']) {
+      const empty = html.slice(html.indexOf(`data-metric="${name}"`));
+      expect(empty.slice(0, empty.indexOf('</tr>'))).toContain('no records in this window');
+    }
     // The calibration a ratio declares is explained in its box, never a row.
     expect(html).not.toContain('data-metric="demo.items_flagged_catch_rate"');
   });

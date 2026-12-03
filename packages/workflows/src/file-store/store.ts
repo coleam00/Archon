@@ -13,6 +13,7 @@ import {
   pauseCursorMatches,
 } from '../store';
 import { createFileStateDocumentStore } from './state-documents';
+import { fileStoreEventRetention } from './snapshot';
 import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -401,6 +402,24 @@ export async function createFileWorkflowStore(
     recordItemLanding: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    getItemChange: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    recordItemChange: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    recordItemTitle: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    getItemPriority: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    setItemPriority: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    clearItemPriority: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     listItemLinks: async () => {
       throw new FileStoreUnsupportedError('items');
     },
@@ -424,8 +443,7 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
-    // Only a run on an item stops one.
-    listStoppedItemRuns: async () => [],
+    listStoppedItemRuns: () => query('all', view => view.listStoppedItemRuns()),
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
       result.runs = await Promise.all(
@@ -472,6 +490,11 @@ export async function createFileWorkflowStore(
     // Cleanup archives logs without hydrating current-state events.
     deleteOldWorkflowRuns: days =>
       write('all', view => view.deleteOldWorkflowRuns(days), { events: false }),
+    listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
+    retireRunFiles: (ids, days) =>
+      write('all', view => view.retireRunFiles(ids, days), { events: false }),
+    countRunEventsPastRetention: fileStoreEventRetention,
+    deleteRunEventsPastRetention: fileStoreEventRetention,
     deleteWorkflowRun: id =>
       commit(root, 'all', async runs => {
         const run = runs.get(id);

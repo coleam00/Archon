@@ -1,3 +1,4 @@
+import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
 import { recordWorktreeAdoption } from '@archon/isolation';
 import type {
@@ -364,7 +365,7 @@ function createRunAdapter(
 /**
  * Between-run continuation (#2747): resolve the declared adoption BEFORE any lane
  * decision — it dictates the lane, fail-loud (never a silent fresh start). Supersede
- * validates existence/terminality only; it deliberately inherits nothing.
+ * validates existence/terminality only; it inherits no lane.
  */
 async function bindContinuationLane(
   request: OwnedRunRequest,
@@ -734,6 +735,7 @@ function createSetupRun(
       ...(admission.resolvedInputs && { [SUBRUN_METADATA_KEYS.inputs]: admission.resolvedInputs }),
       ...(declaration ? { [CONTINUATION_METADATA_KEY]: declaration.stamp } : {}),
       ...(handoff && { [CHECKOUT_HANDOFF_METADATA_KEY]: handoff }),
+      ...observesItemMetadata(admission.workflow),
     },
     ...(declaration ? { adopted_from_run_id: declaration.runId } : {}),
     ...(request.options.item === undefined ? {} : { item_key: request.options.item }),

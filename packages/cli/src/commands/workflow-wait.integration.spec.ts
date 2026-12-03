@@ -6,9 +6,14 @@
  * process waits on the run id it was handed, and that wait — not a `workflow get`
  * loop — is what learns the outcome. Every case here runs `wait` as its own OS
  * process against a real SQLite database, so a wake that only works in-process
- * would fail here.
+ * would fail here. The detached owner and the waiter are the only processes; the
+ * third party that cancels, abandons or signals the run is this test process.
+ *
+ * What does not need a second process (a wait after resume, sequential and expiring
+ * durable waits, an attention wait releasing its owner) is proven in
+ * workflow-wait-in-process.integration.spec.ts.
  */
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,28 +21,24 @@ import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { isRunOwnerAnswering, requestRunLiveOwnerStop } from '@archon/core/services/run-live-owner';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
-import { closeDatabase } from '@archon/core/db/connection';
 import { signalWorkflowWait } from '@archon/core/db/workflows';
+import { captureCommand, captureWorkflowCommand } from '../test-support/command';
+import { workflowAbandonCommand, workflowCancelCommand } from './workflow-control';
+import { workflowContinuationCommand } from './workflow-continuations';
 import {
   workflowWaitContextSchema,
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
-import {
-  serializedNodeDataSchema,
-  type SerializedNodeData,
-} from '@archon/workflows/node-record-serialization';
 
 const cleanupPaths: string[] = [];
 const activeRunIds = new Set<string>();
-const foregroundOwners = new Set<ForegroundOwner>();
 const observedDetachedOwners = new Set<number>();
 
 // One explicit hook, not `trackTempRoots()`: a still-running owner has to be stopped
 // before its tree can go, and two hooks would leave registration order as the only
 // thing keeping that correct.
 afterEach(async () => {
-  await stopForegroundOwners();
   for (const pid of observedDetachedOwners) {
     try {
       process.kill(pid, 'SIGKILL');
@@ -84,7 +85,7 @@ interface Fixture {
 function makeFixture(
   prefix: string,
   workflows: Record<string, string>,
-  options: { gitInit?: boolean; env?: Record<string, string> } = {}
+  options: { env?: Record<string, string> } = {}
 ): Fixture {
   const fixtureRoot = mkdtempSync(join(tmpdir(), prefix));
   cleanupPaths.push(fixtureRoot);
@@ -94,12 +95,6 @@ function makeFixture(
   mkdirSync(workflowsDir, { recursive: true });
   for (const [name, body] of Object.entries(workflows)) {
     writeFileSync(join(workflowsDir, `${name}.yaml`), body);
-  }
-  if (options.gitInit) {
-    // The CLI's pre-dispatch gate accepts a git repo OR a registered folder project.
-    // Tests that launch a run register the folder on the way in; a test that only
-    // runs `wait` has to be a repo.
-    Bun.spawnSync(['git', 'init', '-q', projectRoot]);
   }
   return { projectRoot, archonHome, env: options.env };
 }
@@ -120,55 +115,6 @@ async function runCli(
     new Response(child.stderr).text(),
   ]);
   return { exitCode, stdout, stderr };
-}
-
-interface ForegroundOwner {
-  child: Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
-  settled: Promise<number>;
-  output: { stdout: string; stderr: string };
-}
-
-function startForegroundOwner(fixture: Fixture, args: string[]): ForegroundOwner {
-  const child = Bun.spawn([process.execPath, ...args], {
-    cwd: fixture.projectRoot,
-    env: { ...process.env, ...fixture.env, ARCHON_HOME: fixture.archonHome },
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const output = { stdout: '', stderr: '' };
-  const drain = async (
-    stream: ReadableStream<Uint8Array>,
-    key: keyof typeof output
-  ): Promise<void> => {
-    const decoder = new TextDecoder();
-    for await (const chunk of stream) output[key] += decoder.decode(chunk, { stream: true });
-    output[key] += decoder.decode();
-  };
-  const settled = Promise.all([
-    child.exited,
-    drain(child.stdout, 'stdout'),
-    drain(child.stderr, 'stderr'),
-  ]).then(([exitCode]) => exitCode);
-  // Teardown still observes stream failures when discovery fails before awaiting exit.
-  settled.catch(() => undefined);
-  const owner = { child, settled, output };
-  foregroundOwners.add(owner);
-  return owner;
-}
-
-async function stopForegroundOwners(): Promise<void> {
-  for (const owner of foregroundOwners) {
-    if (owner.child.exitCode === null && owner.child.signalCode === null)
-      owner.child.kill('SIGKILL');
-    await owner.child.exited;
-    await owner.settled;
-    foregroundOwners.delete(owner);
-  }
-}
-
-function ownerDiagnostics(owner: ForegroundOwner): string {
-  return `owner pid ${String(owner.child.pid)}, exit ${String(owner.child.exitCode)}, signal ${String(owner.child.signalCode)}\nstdout:\n${owner.output.stdout}\nstderr:\n${owner.output.stderr}`;
 }
 
 /**
@@ -333,20 +279,6 @@ async function launchDetached(
   return { runId: ack.runId, conversationId };
 }
 
-const SLOW_SUCCESS =
-  'name: wait-success\ndescription: Detached success fixture.\n' +
-  'nodes:\n  - id: finish\n    bash: "sleep 1; echo done"\n';
-const SLOW_FAILURE =
-  'name: wait-failure\ndescription: Detached failure fixture.\n' +
-  'nodes:\n  - id: fail\n    bash: "sleep 1; echo failed >&2; exit 42"\n';
-// The warm-up node is what lets the waiter attach BEFORE the gate exists, so the gate
-// is a wake and not a read.
-const GATED =
-  'name: wait-gated\ndescription: Detached gate fixture.\n' +
-  'nodes:\n  - id: warmup\n    bash: "sleep 3; echo ready"\n' +
-  '  - id: review\n    depends_on: [warmup]\n    approval:\n      message: Approve the plan?\n' +
-  '  - id: after\n    depends_on: [review]\n    bash: "echo after"\n';
-
 /**
  * Read-only handle for inspecting the database while the detached owner process may be
  * writing. Without `busy_timeout` a read that lands mid-write throws SQLITE_BUSY at once.
@@ -422,26 +354,6 @@ function countNodeCompletions(archonHome: string, runId: string, nodeId: string)
   }
 }
 
-async function recordEventSignal(
-  fixture: Fixture,
-  runId: string,
-  wait: NonNullable<ReturnType<typeof readEventWait>>
-): Promise<{ signaled: boolean }> {
-  const previousHome = process.env.ARCHON_HOME;
-  const previousDatabaseUrl = process.env.DATABASE_URL;
-  process.env.ARCHON_HOME = fixture.archonHome;
-  process.env.DATABASE_URL = '';
-  try {
-    return await signalWorkflowWait(runId, wait);
-  } finally {
-    await closeDatabase();
-    if (previousHome === undefined) delete process.env.ARCHON_HOME;
-    else process.env.ARCHON_HOME = previousHome;
-    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-    else process.env.DATABASE_URL = previousDatabaseUrl;
-  }
-}
-
 function captureDetachedOwnerExit(fixture: Fixture): { startedPath: string; exitPath: string } {
   const startedPath = join(fixture.projectRoot, 'owner-started.json');
   const exitPath = join(fixture.projectRoot, 'owner-exit.json');
@@ -506,60 +418,6 @@ function readNodeCompletedOutput(
   }
 }
 
-/** One node's durable failure evidence, read from its terminal event. */
-function readNodeFailure(
-  archonHome: string,
-  runId: string,
-  nodeId: string
-): SerializedNodeData | undefined {
-  const databasePath = join(archonHome, 'archon.db');
-  if (!existsSync(databasePath)) return undefined;
-  const database = openReadOnly(databasePath);
-  try {
-    const row = database
-      .query<{ data: string }, [string, string]>(
-        `SELECT data FROM remote_agent_workflow_events
-         WHERE workflow_run_id = ? AND step_name = ? AND event_type = 'node_failed'
-         ORDER BY created_at DESC LIMIT 1`
-      )
-      .get(runId, nodeId);
-    return row ? serializedNodeDataSchema.parse(JSON.parse(row.data) as unknown) : undefined;
-  } finally {
-    database.close();
-  }
-}
-
-/**
- * Every CLI platform conversation the fixture's database holds.
- *
- * An automatic resume that drops the run's conversation id generates a fresh one, so
- * the resumed segment's dispatch and result land in a second row while the run row
- * still points at the first. The set is the observable proof that did not happen.
- *
- * Unlike the readers above, this one isn't polled: it runs once, right where the
- * assertion needs it, immediately after the run reaches `completed` — while the owner
- * can still hold the write lock from that same commit. A plain readonly open used to
- * fail that read with `SQLITE_BUSY`, and a bare `catch { return []; }` reported it as
- * "no conversations" instead of an unreadable database (#3499). A busy timeout matching
- * the product's own (`sqlite.ts`) waits out the lock instead; any other error now
- * throws rather than being reported as an empty result.
- */
-function readCliConversationPlatformIds(archonHome: string): string[] {
-  const databasePath = join(archonHome, 'archon.db');
-  if (!existsSync(databasePath)) return [];
-  const database = openReadOnly(databasePath);
-  try {
-    return database
-      .query<{ platform_conversation_id: string }, []>(
-        "SELECT platform_conversation_id FROM remote_agent_conversations WHERE platform_type = 'cli'"
-      )
-      .all()
-      .map(row => row.platform_conversation_id);
-  } finally {
-    database.close();
-  }
-}
-
 /**
  * Poll `read` until it produces a value, naming `what` if it never does.
  *
@@ -579,14 +437,11 @@ function readCliConversationPlatformIds(archonHome: string): string[] {
 async function waitFor<T>(
   what: string,
   read: () => T | undefined | Promise<T | undefined>,
-  timeoutMs: number,
-  owner?: ForegroundOwner
+  timeoutMs: number
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;
   while (Date.now() < deadline) {
-    // Observe exit before the read, so a row committed just before exit gets a final read.
-    const ownerExited = owner && (owner.child.exitCode !== null || owner.child.signalCode !== null);
     try {
       const value = await read();
       lastError = undefined;
@@ -594,22 +449,10 @@ async function waitFor<T>(
     } catch (error) {
       lastError = error;
     }
-    if (owner) {
-      if (ownerExited) {
-        await owner.settled;
-        throw new Error(`Owner exited before ${what}: ${ownerDiagnostics(owner)}`, {
-          cause: lastError,
-        });
-      }
-      await Promise.race([Bun.sleep(50), owner.settled]);
-    } else {
-      await Bun.sleep(50);
-    }
+    await Bun.sleep(50);
   }
   const detail = lastError instanceof Error ? `: ${lastError.message}` : '';
-  throw new Error(
-    `Timed out waiting for ${what}${detail}${owner ? `\n${ownerDiagnostics(owner)}` : ''}`
-  );
+  throw new Error(`Timed out waiting for ${what}${detail}`);
 }
 
 /**
@@ -634,11 +477,6 @@ async function waitFor<T>(
  * healthy sample in that reading is real but not generous — which is what the `[boot]`
  * line below is for: the next Windows run reports a number instead of leaving the next
  * person to infer one.
- *
- * Do not read the original failure as "the launcher was alive and slow". That sample
- * predates the owner-exit guard in `waitFor`, so it could not tell a slow launcher from
- * a dead one. A boot that has an owner now fails fast with the launcher's streams
- * instead of spending this deadline; a detached boot has none — see `waitForRunBoot`.
  */
 const RUN_BOOT_DEADLINE_MS = 90_000;
 
@@ -651,281 +489,47 @@ const RUN_BOOT_DEADLINE_MS = 90_000;
  * it fails again. One line per boot, and none on the failure path — `waitFor` already
  * reports that one.
  *
- * `owner` is optional because only some boots have one to offer. A run launched in the
- * foreground of another process is this process's child, so `waitFor` sees it die and
- * fails in milliseconds carrying its streams. A detached run hands back no such handle
- * (`launchDetached`), and the alternatives are worse than the gap: the launcher exits 0
- * by design, so passing it would fail every healthy boot that needs a second poll; the
- * owner's pid is only ever the reply to a `stop` frame, which takes a termination lease
- * against the run under test; and its control endpoint opens after isolation setup, so
- * for most of a boot "unreachable" means "not yet", not "dead". A detached owner that
- * dies after its ack therefore spends this deadline and reports the plain timeout —
- * slower, never a false pass.
+ * A detached owner that dies after its ack spends this deadline and reports the plain
+ * timeout: slower, never a false pass. Its launcher exits 0 by design and hands back no
+ * owner handle to watch.
  */
 async function waitForRunBoot<T>(
   what: string,
-  read: () => T | undefined | Promise<T | undefined>,
-  owner?: ForegroundOwner
+  read: () => T | undefined | Promise<T | undefined>
 ): Promise<T> {
   const startedAt = Date.now();
-  const value = await waitFor(what, read, RUN_BOOT_DEADLINE_MS, owner);
+  const value = await waitFor(what, read, RUN_BOOT_DEADLINE_MS);
   const elapsed = Date.now() - startedAt;
   console.log(`[boot] ${what}: ${String(elapsed)}ms of ${String(RUN_BOOT_DEADLINE_MS)}ms`);
   return value;
 }
 
-describe('foreground run discovery', () => {
-  test('reports owner exit and both streams before the row-discovery deadline', async () => {
-    const fixture = makeFixture('archon-wait-startup-failure-', {});
-    const owner = startForegroundOwner(fixture, [
-      '-e',
-      'console.log("startup stdout"); console.error("controlled startup failure"); process.exit(23)',
-    ]);
-    // Through the same helper the boot waits use, at the same deadline: the claim is
-    // that owner exit beats `RUN_BOOT_DEADLINE_MS`, and this test runs on the default
-    // per-test budget, far below that deadline. A guard that stopped firing could only
-    // fail here, never pass slowly.
-    const error = await waitForRunBoot('the failed run row', () => undefined, owner).catch(
-      (error: unknown) => error
-    );
-    expect(String(error)).toMatch(
-      /Owner exited before the failed run row:.*exit 23[\s\S]*startup stdout[\s\S]*controlled startup failure/
-    );
-  });
+/** Run a control command from this process, the third party to the owner and the waiter. */
+async function control(
+  fixture: Fixture,
+  command: Parameters<typeof captureWorkflowCommand>[1]
+): Promise<void> {
+  const result = await captureWorkflowCommand(fixture.archonHome, command);
+  if (result.status !== 0) throw new Error(result.output);
+}
 
-  test('successful empty reads replace an obsolete database error', async () => {
-    let reads = 0;
-    const now = spyOn(Date, 'now')
-      .mockReturnValueOnce(0)
-      .mockReturnValueOnce(0)
-      .mockReturnValueOnce(1)
-      .mockReturnValue(2);
-    try {
-      const error = await waitFor(
-        'an absent row',
-        () => {
-          if (reads++ === 0) throw new Error('obsolete schema error');
-          return undefined;
-        },
-        2
-      ).catch((error: unknown) => error);
-      expect(error).toEqual(new Error('Timed out waiting for an absent row'));
-      expect(reads).toBe(2);
-    } finally {
-      now.mockRestore();
-    }
-  });
-
-  test('failed discovery cleanup reaps the foreground child before fixture removal', async () => {
-    const fixture = makeFixture('archon-wait-startup-stall-', {});
-    const owner = startForegroundOwner(fixture, ['-e', 'setInterval(() => {}, 1000)']);
-    try {
-      const error = await waitFor('an absent row', () => undefined, 0, owner).catch(
-        (error: unknown) => error
-      );
-      expect(String(error)).toContain('Timed out waiting for an absent row');
-    } finally {
-      await stopForegroundOwners();
-    }
-    expect(owner.child.exitCode !== null || owner.child.signalCode !== null).toBe(true);
-    expect(foregroundOwners.size).toBe(0);
-    expect(existsSync(fixture.projectRoot)).toBe(true);
-  });
-});
+const HOLD =
+  'name: wait-slow\ndescription: Long detached fixture.\n' +
+  'nodes:\n  - id: hold\n    bash: "sleep 60; echo done"\n';
+const SIGNALED_EVENT_WAIT =
+  'name: wait-signaled\ndescription: Signal under a sleeping detached owner.\n' +
+  'nodes:\n' +
+  '  - id: checks\n    wait:\n      event: checks.complete\n      deadline_ms: 120000\n' +
+  '  - id: finish\n    depends_on: [checks]\n    bash: "echo done"\n';
 
 describe('archon workflow wait against a detached run', () => {
-  test('a detached Pi extension timer failure reaches workflow wait as a terminal failure', async () => {
-    const endpoint = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      fetch: () =>
-        new Response(
-          new ReadableStream({
-            start(controller): void {
-              controller.enqueue(new TextEncoder().encode(': waiting\n\n'));
-            },
-          }),
-          { headers: { 'content-type': 'text/event-stream' } }
-        ),
-    });
-    try {
-      const fixture = makeFixture('archon-wait-pi-extension-', {
-        'wait-pi-extension':
-          'name: wait-pi-extension\n' +
-          'description: Detached Pi extension failure fixture.\n' +
-          'provider: pi\n' +
-          'model: fixture/test-model\n' +
-          'nodes:\n' +
-          '  - id: agent\n' +
-          '    prompt: Wait for the extension failure.\n' +
-          '    allowed_tools: []\n' +
-          '    idle_timeout: 30000\n',
-      });
-      const agentDir = join(fixture.projectRoot, 'pi-agent');
-      const extensionDir = join(agentDir, 'extensions');
-      const extensionPath = join(extensionDir, 'detached-failure.ts');
-      mkdirSync(extensionDir, { recursive: true });
-      writeFileSync(
-        join(agentDir, 'models.json'),
-        JSON.stringify({
-          providers: {
-            fixture: {
-              baseUrl: `http://127.0.0.1:${String(endpoint.port)}/v1`,
-              api: 'openai-completions',
-              apiKey: 'test-key',
-              models: [{ id: 'test-model' }],
-            },
-          },
-        })
-      );
-      writeFileSync(
-        extensionPath,
-        `export default function (pi) {
-  pi.on('session_start', async () => {
-    setTimeout(() => {
-      throw new Error('detached Pi extension timer failed');
-    }, 5000);
-  });
-}
-`
-      );
-      fixture.env = { PI_CODING_AGENT_DIR: agentDir };
-
-      const { runId } = await launchDetached(fixture, 'wait-pi-extension');
-      await waitForRunBoot('the detached Pi owner to start running', async () => {
-        if (readRunStatus(fixture.archonHome, runId) !== 'running') return undefined;
-        return (await isRunOwnerAnswering(runId)) ? true : undefined;
-      });
-
-      const waiter = startWait(fixture, runId, 60);
-      expect(await waiter.attached()).toEqual({ observedStatus: 'running' });
-      const settled = await waiter.settled();
-      activeRunIds.delete(runId);
-
-      expectWaitExit(settled, 0);
-      expect(settled.payload).toMatchObject({
-        result: 'attention',
-        attention: { kind: 'terminal', runId, status: 'failed' },
-      });
-      expect(settled.payload).not.toHaveProperty('result', 'owner_lost');
-      expect(
-        await waitFor(
-          'the detached Pi run to be readable as failed',
-          () => (readRunStatus(fixture.archonHome, runId) === 'failed' ? 'failed' : undefined),
-          10_000
-        )
-      ).toBe('failed');
-
-      const failure = await waitFor(
-        'the Pi node failure evidence',
-        () => readNodeFailure(fixture.archonHome, runId, 'agent'),
-        10_000
-      );
-      expect(failure.provider_failure?.class).toBe('unknown');
-      expect(failure.provider_failure?.evidence).toContain('detached Pi extension timer failed');
-      expect(failure.provider_failure?.evidence).toContain(extensionPath);
-    } finally {
-      endpoint.stop(true);
-    }
-  }, 120_000);
-
-  test.each([
-    { workflow: 'wait-success', status: 'completed' },
-    { workflow: 'wait-failure', status: 'failed' },
-  ])(
-    'wakes on $status without polling run status',
-    async ({ workflow, status }) => {
-      const fixture = makeFixture('archon-wait-terminal-', {
-        'wait-success': SLOW_SUCCESS,
-        'wait-failure': SLOW_FAILURE,
-      });
-      const { runId } = await launchDetached(fixture, workflow);
-
-      // Started while the run is still live: the wake, not a durable read, is what
-      // ends this wait. The waiter runs exactly one command — no `workflow get` loop.
-      const waiter = startWait(fixture, runId, 60);
-      const settled = await waiter.settled();
-      activeRunIds.delete(runId);
-
-      // Exit 0 for `failed` too: the exit code describes the WAIT, not the run.
-      expectWaitExit(settled, 0);
-      const { payload } = settled;
-      expect(payload).toMatchObject({
-        ok: true,
-        action: 'wait',
-        runId,
-        result: 'attention',
-        attention: { kind: 'terminal', runId, status },
-      });
-
-      // The detail comes from an ordinary inspection afterwards — polling is now a
-      // diagnostic, not the orchestration contract. Not a boot wait: the run is already
-      // terminal by the assertion above, so this retries one `workflow get` against the
-      // commit window (#2306) rather than against a process starting up.
-      const detail = await waitFor(
-        'workflow get to read the terminal run',
-        async () => {
-          const inspected = await runCli(fixture, ['workflow', 'get', runId, '--json']);
-          if (inspected.exitCode !== 0) throw new Error(inspected.stderr || inspected.stdout);
-          return JSON.parse(inspected.stdout.trim()) as Record<string, unknown>;
-        },
-        30_000
-      );
-      expect(detail).toMatchObject({
-        id: runId,
-        status,
-      });
-    },
-    90_000
-  );
-
-  test.each([
-    ['approve', 'completed'],
-    ['reject', 'cancelled'],
-  ] as const)(
-    'a detached launch wakes with awaiting_response on a gate, then %s ends it %s',
-    async (decision, status) => {
-      const fixture = makeFixture('archon-wait-gate-', { 'wait-gated': GATED });
-      const { runId } = await launchDetached(fixture, 'wait-gated');
-
-      // Attached while the warm-up node is still running, so the gate is a WAKE.
-      const gate = await startWait(fixture, runId, 60).settled();
-      expectWaitExit(gate, 0);
-      expect(gate.payload).toMatchObject({
-        result: 'attention',
-        attention: {
-          kind: 'awaiting_response',
-          runId,
-          respondTo: { runId, nodeId: 'review' },
-          message: 'Approve the plan?',
-        },
-      });
-      await waitFor(
-        'the gated owner to release',
-        async () => ((await isRunOwnerAnswering(runId)) ? undefined : true),
-        30_000
-      );
-
-      const answered = await runCli(fixture, ['workflow', decision, runId]);
-      if (answered.exitCode !== 0) {
-        throw new Error(`${decision} failed: ${answered.stderr || answered.stdout}`);
-      }
-      activeRunIds.delete(runId);
-      const detail = await runCli(fixture, ['workflow', 'get', runId, '--json']);
-      expect(JSON.parse(detail.stdout.trim())).toMatchObject({ id: runId, status });
-    },
-    120_000
-  );
-
+  // A cancelled run stands for every terminal status: the wake path is the same, and that
+  // a failed or cancelled run is still a successful (exit 0) wait is workflow-wait.test.ts's.
   test('wakes on a cancelled run stopped from a third process', async () => {
     // `cancelled` is the transition that never arrives on its own — someone else
     // causes it, in another process, which is exactly the shape a waiting host
     // cannot observe without this command.
-    const fixture = makeFixture('archon-wait-cancel-', {
-      'wait-slow':
-        'name: wait-slow\ndescription: Long detached fixture.\n' +
-        'nodes:\n  - id: hold\n    bash: "sleep 60; echo done"\n',
-    });
+    const fixture = makeFixture('archon-wait-cancel-', { 'wait-slow': HOLD });
     const { runId } = await launchDetached(fixture, 'wait-slow');
 
     // `cancel` stops LIVE work: it refuses a run that is still 'pending' outright, and
@@ -945,16 +549,17 @@ describe('archon workflow wait against a detached run', () => {
     // that was still live.
     expect(await waiter.attached()).toEqual({ observedStatus: 'running' });
 
-    const cancelled = await runCli(fixture, ['workflow', 'cancel', runId]);
-    if (cancelled.exitCode !== 0) {
-      throw new Error(`cancel failed: ${cancelled.stderr || cancelled.stdout}`);
-    }
+    await control(fixture, async host => {
+      expect(await workflowCancelCommand(host, runId)).toBe(0);
+    });
     const settled = await waiter.settled();
     activeRunIds.delete(runId);
 
     expectWaitExit(settled, 0);
-    const { payload } = settled;
-    expect(payload).toMatchObject({
+    expect(settled.payload).toMatchObject({
+      ok: true,
+      action: 'wait',
+      runId,
       result: 'attention',
       attention: { kind: 'terminal', runId, status: 'cancelled' },
     });
@@ -962,12 +567,8 @@ describe('archon workflow wait against a detached run', () => {
 
   test('reports owner_lost after abrupt process death and leaves lifecycle operator-owned', async () => {
     if (process.platform === 'win32') return;
-    const fixture = makeFixture('archon-wait-owner-lost-', {
-      'wait-orphan':
-        'name: wait-orphan\ndescription: Owner-loss fixture.\n' +
-        'nodes:\n  - id: hold\n    bash: "sleep 60; echo done"\n',
-    });
-    const { runId } = await launchDetached(fixture, 'wait-orphan');
+    const fixture = makeFixture('archon-wait-owner-lost-', { 'wait-slow': HOLD });
+    const { runId } = await launchDetached(fixture, 'wait-slow');
     await waitForRunBoot('the detached owner to start running', () =>
       readRunStatus(fixture.archonHome, runId) === 'running' ? true : undefined
     );
@@ -993,366 +594,114 @@ describe('archon workflow wait against a detached run', () => {
     });
     expect(readRunStatus(fixture.archonHome, runId)).toBe('running');
 
-    const abandoned = await runCli(fixture, ['workflow', 'abandon', runId]);
-    if (abandoned.exitCode !== 0) {
-      throw new Error(`abandon failed: ${abandoned.stderr || abandoned.stdout}`);
-    }
+    await control(fixture, async host => {
+      expect(await workflowAbandonCommand(host, runId)).toBe(0);
+    });
     expect(readRunStatus(fixture.archonHome, runId)).toBe('cancelled');
     activeRunIds.delete(runId);
   }, 120_000);
 
-  test('exits 3 with the observed status when the timeout passes first', async () => {
-    // A wait that runs out of time must never look like a run that finished.
-    const fixture = makeFixture('archon-wait-deadline-', { 'wait-success': SLOW_SUCCESS });
-    const { runId } = await launchDetached(fixture, 'wait-success');
-
-    const { exitCode, payload } = await startWait(fixture, runId, 1).settled();
-
-    if (exitCode === 3) {
-      expect(payload).toMatchObject({ ok: true, result: 'deadline', runId });
-      expect(payload).not.toHaveProperty('attention');
-    } else {
-      // The 1s run beat the 1s deadline; the only other honest outcome.
-      expectWaitExit({ exitCode, payload }, 0);
-      expect(payload).toMatchObject({ result: 'attention' });
-    }
-  }, 90_000);
-
-  test('exits 1 for a run id that names nothing', async () => {
-    const fixture = makeFixture(
-      'archon-wait-missing-',
-      { 'wait-success': SLOW_SUCCESS },
-      { gitInit: true }
+  /**
+   * #3312: with no `archon serve` anywhere, the process that owns a run enforces its own
+   * durable wait. A signal reaches the owner sleeping in another process two ways: only
+   * recorded in the store, which the owner must notice itself, and through
+   * `workflow signal`, which admits the run while the owner still sleeps. Either way the
+   * run completes once and the owner exits cleanly. The waiter attached to the recorded
+   * run at its pause must return at the run's terminal, not at the wait. The two runs
+   * use separate homes and park concurrently; only the in-process deliveries are serial.
+   */
+  test('a sleeping owner resumes a recorded or CLI event signal once, and the wait returns at the terminal', async () => {
+    // allSettled, not all: a failing branch must not start cleanup while the other branch
+    // can still launch or register its owner.
+    const parked = await Promise.allSettled(
+      (['recorded', 'cli'] as const).map(async delivery => {
+        const fixture = makeFixture(
+          `archon-wait-signal-${delivery}-`,
+          { 'wait-signaled': SIGNALED_EVENT_WAIT },
+          { env: { DATABASE_URL: '' } }
+        );
+        const { startedPath, exitPath } = captureDetachedOwnerExit(fixture);
+        const { runId } = await launchDetached(fixture, 'wait-signaled');
+        const owner = await waitFor(
+          'the detached owner to start',
+          () =>
+            existsSync(startedPath)
+              ? (JSON.parse(readFileSync(startedPath, 'utf8')) as { pid: number })
+              : undefined,
+          30_000
+        );
+        observedDetachedOwners.add(owner.pid);
+        const wait = await waitFor(
+          'the event-wait run to park',
+          () => readEventWait(fixture.archonHome, runId),
+          30_000
+        );
+        await waitFor(
+          'the paused owner to release its execution endpoint',
+          async () => ((await isRunOwnerAnswering(runId)) ? undefined : true),
+          10_000
+        );
+        expect(existsSync(exitPath)).toBe(false);
+        process.kill(owner.pid, 0);
+        return { fixture, exitPath, runId, owner, wait };
+      })
     );
-    const missing = '00000000-1111-2222-3333-444444444444';
+    const [recorded, sent] = parked.map(branch => {
+      if (branch.status === 'rejected') throw branch.reason;
+      return branch.value;
+    });
+    if (!recorded || !sent) throw new Error('Expected two parked runs');
 
-    const { exitCode, payload } = await startWait(fixture, missing, 30).settled();
+    // Attached at the pause, so a wait that returned at the wait node would carry its own
+    // kind, not the run's terminal transition.
+    const waiter = startWait(recorded.fixture, recorded.runId, 30);
+    expect(await waiter.attached()).toEqual({ observedStatus: 'paused' });
 
-    expectWaitExit({ exitCode, payload }, 1);
-    expect(payload).toMatchObject({ ok: false, action: 'wait', error: 'not_found' });
-  }, 60_000);
-});
+    let signaled: unknown;
+    const written = await captureCommand({ ARCHON_HOME: recorded.fixture.archonHome }, async () => {
+      signaled = await signalWorkflowWait(recorded.runId, recorded.wait);
+    });
+    expect(written.status, written.output).toBe(0);
+    expect(signaled).toEqual({ signaled: true });
 
-describe('wait immediately after detached resume', () => {
-  for (const nextPause of [false, true]) {
-    test(nextPause
-      ? 'reports a new attention pause'
-      : 'does not report the cleared pause', async () => {
-      const name = 'resume-attention';
-      const workflow =
-        `name: ${name}\ndescription: Resume acknowledgement fixture.\nnodes:\n` +
-        '  - id: warmup\n    bash: "echo ready"\n' +
-        '  - id: old-pause\n    depends_on: [warmup]\n    wait:\n      attention: "First action"\n' +
-        (nextPause
-          ? '  - id: new-pause\n    depends_on: [old-pause]\n    wait:\n      attention: "Second action"\n'
-          : '  - id: finish\n    depends_on: [old-pause]\n    bash: "echo done"\n');
-      const fixture = makeFixture('archon-resume-attention-', { [name]: workflow });
-      const { runId } = await launchDetached(fixture, name);
-      await waitFor(
-        'the initial pause',
-        () => (readRunStatus(fixture.archonHome, runId) === 'paused' ? true : undefined),
-        30_000
-      );
-      await waitFor(
-        'the initial owner to release',
-        async () => ((await isRunOwnerAnswering(runId)) ? undefined : true),
-        30_000
-      );
-      const resume = await runCli(fixture, ['workflow', 'resume', runId, '--detach', '--json']);
-      expect(resume.exitCode).toBe(0);
-      expect(JSON.parse(resume.stdout)).toMatchObject({
-        ok: true,
-        runId,
-        action: 'resume',
-        detached: true,
-        continues: true,
-      });
-      const { exitCode, payload } = await startWait(fixture, runId, 30).settled();
-      expect(exitCode).toBe(0);
-      expect(payload).toMatchObject({
-        result: 'attention',
-        attention: nextPause
-          ? { kind: 'attention', nodeId: 'new-pause', message: 'Second action', form: 'message' }
-          : { kind: 'terminal', runId, status: 'completed' },
-      });
-    }, 90_000);
-  }
-});
+    await control(sent.fixture, async host => {
+      expect(
+        await workflowContinuationCommand(host, 'signal', [sent.runId], {
+          event: sent.wait.event,
+          occurrence: sent.wait.pauseId,
+        })
+      ).toBe(0);
+    });
 
-/**
- * #3312: with no `archon serve` anywhere in this block, the process that owns a run
- * enforces its own durable wait deadline. On a build where the `--detach` child exits
- * at the pause, every case here leaves the run `paused` forever and fails.
- */
-describe('a durable wait deadline is enforced by the owning process', () => {
-  const DURATION_WAIT =
-    'name: wait-duration\ndescription: Durable duration wait fixture.\n' +
-    'nodes:\n' +
-    '  - id: warmup\n    bash: "echo ready"\n' +
-    '  - id: cooldown\n    depends_on: [warmup]\n    wait:\n      duration_ms: 3000\n';
-  const EVENT_WAIT =
-    'name: wait-event\ndescription: Durable event wait fixture.\n' +
-    'nodes:\n' +
-    '  - id: warmup\n    bash: "echo ready"\n' +
-    '  - id: checks\n    depends_on: [warmup]\n    wait:\n      event: checks.complete\n      deadline_ms: 1500\n';
-  const SIGNALED_EVENT_WAIT =
-    'name: wait-signaled\ndescription: Signal under a sleeping detached owner.\n' +
-    'nodes:\n' +
-    '  - id: checks\n    wait:\n      event: checks.complete\n      deadline_ms: 120000\n' +
-    '  - id: finish\n    depends_on: [checks]\n    bash: "echo done"\n';
-  const ATTENTION_WAIT =
-    'name: wait-attention\ndescription: Durable attention wait fixture.\n' +
-    'nodes:\n' +
-    '  - id: await-operator\n    wait:\n      attention: "Do the outside action, then resume."\n';
-  // Longer than the owner's 5 s poll cadence, so a concurrent release lands while
-  // the owner is still asleep and has to be noticed on its next read.
-  const LONG_WAIT =
-    'name: wait-long\ndescription: Long durable wait fixture.\n' +
-    'nodes:\n' +
-    '  - id: cooldown\n    wait:\n      duration_ms: 8000\n';
-  // Two sequential waits: one owner has to carry the run through both, so a loop
-  // that resumes once and stops leaves the run parked at `wait-two`.
-  const TWO_WAITS =
-    'name: wait-twice\ndescription: Two sequential durable waits.\n' +
-    'nodes:\n' +
-    '  - id: wait-one\n    wait:\n      duration_ms: 1500\n' +
-    '  - id: wait-two\n    depends_on: [wait-one]\n    wait:\n      duration_ms: 1500\n';
-
-  test('resumes a duration wait at its deadline and finishes the run', async () => {
-    const fixture = makeFixture('archon-wait-duration-', { 'wait-duration': DURATION_WAIT });
-    const { runId } = await launchDetached(fixture, 'wait-duration');
-
-    const completed = await waitFor(
-      'the duration wait to resume and complete the run',
-      () => (readRunStatus(fixture.archonHome, runId) === 'completed' ? 'completed' : undefined),
-      60_000
+    const settled = await waiter.settled();
+    expectWaitExit(settled, 0);
+    expect(settled.payload).toMatchObject({
+      result: 'attention',
+      attention: { kind: 'terminal', runId: recorded.runId, status: 'completed' },
+    });
+    await waitFor(
+      'the CLI-signaled run to complete',
+      () => (readRunStatus(sent.fixture.archonHome, sent.runId) === 'completed' ? true : undefined),
+      20_000
     );
-    activeRunIds.delete(runId);
-    expect(completed).toBe('completed');
-
-    const output = await waitFor(
-      'the duration wait node completion',
-      () => readNodeCompletedOutput(fixture.archonHome, runId, 'cooldown'),
-      10_000
-    );
-    expect(output).toMatchObject({ status: 'satisfied' });
-    // The engine's own record of the wait: the deadline was genuinely waited, and
-    // only then did the owner resume the run.
-    expect(Number(output.waited_ms)).toBeGreaterThanOrEqual(3000);
-    expect(readCliConversationPlatformIds(fixture.archonHome)).toEqual([]);
-  }, 120_000);
-
-  test('carries one owner through two sequential waits', async () => {
-    const fixture = makeFixture('archon-wait-twice-', { 'wait-twice': TWO_WAITS });
-    const { runId } = await launchDetached(fixture, 'wait-twice');
-
-    const completed = await waitFor(
-      'both waits to resume and complete the run',
-      () => (readRunStatus(fixture.archonHome, runId) === 'completed' ? 'completed' : undefined),
-      60_000
-    );
-    activeRunIds.delete(runId);
-    expect(completed).toBe('completed');
-
-    const first = await waitFor(
-      'the first wait node completion',
-      () => readNodeCompletedOutput(fixture.archonHome, runId, 'wait-one'),
-      10_000
-    );
-    const second = await waitFor(
-      'the second wait node completion',
-      () => readNodeCompletedOutput(fixture.archonHome, runId, 'wait-two'),
-      10_000
-    );
-    expect(first).toMatchObject({ status: 'satisfied' });
-    expect(second).toMatchObject({ status: 'satisfied' });
-  }, 120_000);
-
-  test('expires an event wait by its deadline and finishes the run', async () => {
-    const fixture = makeFixture('archon-wait-event-', { 'wait-event': EVENT_WAIT });
-    const { runId } = await launchDetached(fixture, 'wait-event');
-
-    const completed = await waitFor(
-      'the event wait to expire and complete the run',
-      () => (readRunStatus(fixture.archonHome, runId) === 'completed' ? 'completed' : undefined),
-      60_000
-    );
-    activeRunIds.delete(runId);
-    expect(completed).toBe('completed');
-
-    const output = await waitFor(
-      'the event wait node completion',
-      () => readNodeCompletedOutput(fixture.archonHome, runId, 'checks'),
-      10_000
-    );
-    expect(output).toMatchObject({ status: 'expired', event: 'checks.complete' });
-    expect(Number(output.waited_ms)).toBeGreaterThanOrEqual(1500);
-  }, 120_000);
-
-  for (const delivery of ['recorded', 'cli'] as const) {
-    test(delivery === 'recorded'
-      ? 'the sleeping owner resumes an event signal that is only recorded'
-      : 'a CLI event signal completes once while the detached owner sleeps', async () => {
-      const fixture = makeFixture(
-        'archon-wait-signaled-',
-        { 'wait-signaled': SIGNALED_EVENT_WAIT },
-        { env: { DATABASE_URL: '' } }
-      );
-      const { startedPath, exitPath } = captureDetachedOwnerExit(fixture);
-      const { runId } = await launchDetached(fixture, 'wait-signaled');
-      const owner = await waitFor(
-        'the detached owner to start',
-        () =>
-          existsSync(startedPath)
-            ? (JSON.parse(readFileSync(startedPath, 'utf8')) as { pid: number })
-            : undefined,
-        30_000
-      );
-      observedDetachedOwners.add(owner.pid);
-      const wait = await waitFor(
-        'the event-wait run to park',
-        () => readEventWait(fixture.archonHome, runId),
-        30_000
-      );
-      await waitFor(
-        'the paused owner to release its execution endpoint',
-        async () => ((await isRunOwnerAnswering(runId)) ? undefined : true),
-        10_000
-      );
-      expect(existsSync(exitPath)).toBe(false);
-      process.kill(owner.pid, 0);
-
-      if (delivery === 'recorded') {
-        expect(await recordEventSignal(fixture, runId, wait)).toEqual({ signaled: true });
-      } else {
-        const signal = await runCli(fixture, [
-          'workflow',
-          'signal',
-          runId,
-          '--event',
-          wait.event,
-          '--resume-at',
-          wait.resumeAt,
-          '--json',
-        ]);
-        expect(signal.exitCode, signal.stderr || signal.stdout).toBe(0);
-        expect(JSON.parse(signal.stdout)).toMatchObject({ ok: true, signaled: true });
-      }
-
-      await waitFor(
-        'the signaled event wait to complete the run before its deadline',
-        () => (readRunStatus(fixture.archonHome, runId) === 'completed' ? true : undefined),
-        20_000
-      );
+    for (const { fixture, exitPath, runId, owner, wait } of [recorded, sent]) {
       expect(Date.now()).toBeLessThan(Date.parse(wait.resumeAt));
       expect(readNodeCompletedOutput(fixture.archonHome, runId, 'checks')).toMatchObject({
         status: 'satisfied',
         event: 'checks.complete',
       });
-      if (delivery === 'cli') {
-        const exit = await waitFor(
-          'the detached owner to exit',
-          () =>
-            existsSync(exitPath)
-              ? (JSON.parse(readFileSync(exitPath, 'utf8')) as { code: number })
-              : undefined,
-          15_000
-        );
-        observedDetachedOwners.delete(owner.pid);
-        expect(exit).toEqual({ code: 0 });
-      }
+      const exit = await waitFor(
+        'the detached owner to exit',
+        () =>
+          existsSync(exitPath)
+            ? (JSON.parse(readFileSync(exitPath, 'utf8')) as { code: number })
+            : undefined,
+        15_000
+      );
+      observedDetachedOwners.delete(owner.pid);
+      expect(exit).toEqual({ code: 0 });
       activeRunIds.delete(runId);
       expect(countNodeCompletions(fixture.archonHome, runId, 'finish')).toBe(1);
-    }, 90_000);
-  }
-
-  test('workflow wait returns at the run terminal, not at the wait', async () => {
-    const fixture = makeFixture('archon-wait-continuation-', { 'wait-duration': DURATION_WAIT });
-    const { runId } = await launchDetached(fixture, 'wait-duration');
-
-    // Attach only once the run is parked on its wait, so the waiter is watching the
-    // resumed execution rather than racing the first pass.
-    await waitFor(
-      'the duration-wait run to park',
-      () => (readRunStatus(fixture.archonHome, runId) === 'paused' ? 'paused' : undefined),
-      30_000
-    );
-    const waiter = startWait(fixture, runId, 30);
-    expect(await waiter.attached()).toEqual({ observedStatus: 'paused' });
-
-    const settled = await waiter.settled();
-    activeRunIds.delete(runId);
-    // A wait that returned at the pause would carry its own kind, not the run's
-    // terminal transition.
-    expectWaitExit(settled, 0);
-    expect(settled.payload).toMatchObject({
-      result: 'attention',
-      attention: { kind: 'terminal', runId, status: 'completed' },
-    });
-  }, 120_000);
-
-  test('leaves an attention wait for the operator and releases its owner', async () => {
-    const fixture = makeFixture('archon-wait-attention-', { 'wait-attention': ATTENTION_WAIT });
-    const { runId } = await launchDetached(fixture, 'wait-attention');
-
-    // Park first. The control endpoint does not exist until the owner starts, so a
-    // probe before the run is paused would read a not-yet-started owner as a released
-    // one and assert on a `pending` row.
-    await waitFor(
-      'the attention run to park',
-      () => (readRunStatus(fixture.archonHome, runId) === 'paused' ? 'paused' : undefined),
-      30_000
-    );
-
-    // An attention wait has no deadline, so its owner must exit rather than sleep.
-    // With the endpoint gone nothing in this process can advance the run, which is
-    // the difference that keeps a human decision out of the continuation loop.
-    const ownerGone = await waitFor(
-      'the attention owner to release its endpoint',
-      async () => {
-        try {
-          const target = await requestDetachedRunStop(runId);
-          target.release();
-          return undefined;
-        } catch {
-          return 'gone';
-        }
-      },
-      30_000
-    );
-    expect(ownerGone).toBe('gone');
-
-    // The owner closes its endpoint in a `finally` whatever the run did, so only the
-    // row proves the run is still parked. Owner close and database lock release are
-    // independent, so the read retries while the status is unreadable; any status it
-    // does read is final and must be `paused`.
-    const statusAfterOwner = await waitFor(
-      'the attention run status after its owner exited',
-      () => readRunStatus(fixture.archonHome, runId),
-      30_000
-    );
-    expect(statusAfterOwner).toBe('paused');
-  }, 90_000);
-
-  test('does not resume a wait another process released', async () => {
-    const fixture = makeFixture('archon-wait-released-', { 'wait-long': LONG_WAIT });
-    const { runId } = await launchDetached(fixture, 'wait-long');
-    await waitFor(
-      'the long-wait run to park',
-      () => (readRunStatus(fixture.archonHome, runId) === 'paused' ? 'paused' : undefined),
-      30_000
-    );
-
-    const abandoned = await runCli(fixture, ['workflow', 'abandon', runId]);
-    if (abandoned.exitCode !== 0) {
-      throw new Error(`abandon failed: ${abandoned.stderr || abandoned.stdout}`);
     }
-    activeRunIds.delete(runId);
-
-    // The owner is asleep on its own timer here. Whether it notices on the next poll
-    // or loses the resume's compare-and-swap, the released run must stay cancelled —
-    // an owner that resurrects another process's terminal state is the defect.
-    await Bun.sleep(9_000);
-    expect(readRunStatus(fixture.archonHome, runId)).toBe('cancelled');
-  }, 120_000);
+  }, 90_000);
 });

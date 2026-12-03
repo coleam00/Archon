@@ -128,7 +128,7 @@ export function getProjectSourcePath(owner: string, repo: string): string {
  * Returns: ~/.archon/workspaces/owner/repo/worktrees/
  */
 export function getProjectWorktreesPath(owner: string, repo: string): string {
-  return join(getProjectRoot(owner, repo), 'worktrees');
+  return getStoragePathsForRoot(getProjectRoot(owner, repo)).worktreesDir;
 }
 
 /**
@@ -200,6 +200,8 @@ export interface ProjectStoragePaths {
    * path.
    */
   workflowSourceRoot: string;
+  /** Where a repo project's isolation worktrees are checked out; folder projects have none. */
+  worktreesDir: string;
 }
 
 /**
@@ -311,6 +313,7 @@ export function getStoragePathsForRoot(root: string): ProjectStoragePaths {
     logsDir: join(root, 'logs'),
     stateRoot: join(root, 'state'),
     workflowSourceRoot: join(root, 'workflow-source'),
+    worktreesDir: join(root, 'worktrees'),
   };
 }
 
