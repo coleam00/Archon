@@ -1002,6 +1002,14 @@ describe('workflowGetCommand', () => {
       });
       await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
       for (const event of usageEvents(run.id, mixed)) await store.persistWorkflowEvent(event);
+      // The root's events are already read for the report, so usage must not batch-read it
+      // again, and any read it does make keeps the strict typing.
+      const usageReads: { ids: string[]; strict: boolean | undefined }[] = [];
+      const listEventsForRuns = store.listEventsForRuns.bind(store);
+      store.listEventsForRuns = async (ids, types, options) => {
+        usageReads.push({ ids: [...ids], strict: options?.strict });
+        return listEventsForRuns(ids, types, options);
+      };
       await store.completeWorkflowRun(run.id, { duration_ms: 1 });
       const host = createTestWorkflowHost();
       host.deps.store = store;
@@ -1028,6 +1036,8 @@ describe('workflowGetCommand', () => {
       );
       expect(body.metadata.total_cost_usd).toBe(mixed ? 0.25 : 0.5);
       expect(body.terminal_record).toBeDefined();
+      expect(usageReads.some(read => read.ids.includes(run.id))).toBe(false);
+      for (const read of usageReads) expect(read.strict).toBe(true);
       for (const marker of ['PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
         expect(JSON.stringify(body.usage)).not.toContain(marker);
     }
