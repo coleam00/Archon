@@ -1180,10 +1180,10 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_preparation
   ON remote_agent_start_receipt_bindings(host_id, preparation_status, created_at);
 -- The start ledger is read whole whenever an attention stream catches up, and every one of
 -- those reads asks for one preparation status and no host: the index above cannot serve them.
+-- One index is enough: the two single-status reads order by updated_at and the held starts
+-- merge two statuses, so their rows are sorted whether or not a second index names created_at.
 CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
   ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id);
-CREATE INDEX IF NOT EXISTS idx_start_binding_status_created
-  ON remote_agent_start_receipt_bindings(preparation_status, created_at, binding_id);
 
 -- Workflow events
 CREATE INDEX IF NOT EXISTS idx_workflow_events_run_id

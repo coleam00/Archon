@@ -50,6 +50,34 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     await admin?.end();
   });
 
+  // The upgrade checker compares catalogs built from the same migration, so a `CREATE INDEX`
+  // deleted from it stays green there. This one reads the catalogue this boot wrote.
+  test('the start ledger index carries the key columns its reads ask for', async () => {
+    const keys = await scratch.query<{ attname: string }>(
+      `SELECT a.attname
+         FROM pg_index i
+         JOIN pg_class c ON c.oid = i.indexrelid
+         CROSS JOIN LATERAL unnest(string_to_array(i.indkey::text, ' ')::smallint[])
+           WITH ORDINALITY AS k(attnum, ord)
+         JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+        WHERE c.relname = 'idx_start_binding_status_updated'
+        ORDER BY k.ord`
+    );
+    // One index, not two: the held starts merge two statuses and sort either way, so an
+    // index on created_at would be write cost on a hot table for no read.
+    const created = await scratch.query(
+      "SELECT 1 FROM pg_class WHERE relname = 'idx_start_binding_status_created'"
+    );
+    expect(created.rowCount).toBe(0);
+    // Status leads, then the ordering column, then the tie-breaker: the two single-status
+    // reads come back in order without a sort.
+    expect(keys.rows.map(row => row.attname)).toEqual([
+      'preparation_status',
+      'updated_at',
+      'binding_id',
+    ]);
+  });
+
   test('a second boot of the same build runs no DDL', async () => {
     const before = await notifyTriggerOid();
     await boot();

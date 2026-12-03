@@ -593,6 +593,19 @@ describe('idx_workflow_events_run_type', () => {
 });
 
 describe('start ledger indexes', () => {
+  /** The ordered key columns of an index, as the planner sees them (`PRAGMA index_xinfo`). */
+  const keyColumns = (path: string, index: string): string[] => {
+    const rows = raw_query(path, `PRAGMA index_xinfo('${index}')`) as {
+      seqno: number;
+      name: string | null;
+      key: number;
+    }[];
+    return rows
+      .filter(row => row.key === 1)
+      .sort((left, right) => left.seqno - right.seqno)
+      .map(row => String(row.name));
+  };
+
   /**
    * Every attention stream reads the start ledger whole each time its tail reaches the head: the
    * bindings being prepared, the held starts and the refusals. Each asks for one preparation
@@ -605,40 +618,79 @@ describe('start ledger indexes', () => {
     const raw = new Database(path);
     try {
       raw.run('DROP INDEX idx_start_binding_status_updated');
-      raw.run('DROP INDEX idx_start_binding_status_created');
+      raw.run('DROP INDEX IF EXISTS idx_start_binding_status_created');
     } finally {
       raw.close();
     }
     expect(raw_indexes(path)).not.toContain('idx_start_binding_status_updated');
 
     // The digest covers createSchema's source and the migration steps, so reopening converges
-    // both indexes on a database that predates them.
+    // the index on a database that predates it.
     await new SqliteAdapter(path).close();
 
     expect(raw_indexes(path)).toContain('idx_start_binding_status_updated');
-    expect(raw_indexes(path)).toContain('idx_start_binding_status_created');
-
-    const shape = raw_query(
-      path,
-      "SELECT sql FROM sqlite_master WHERE name = 'idx_start_binding_status_created'"
-    ) as { sql: string }[];
-    expect(shape[0]?.sql).toContain('(preparation_status, created_at, binding_id)');
+    // One index, not two: the held starts merge two statuses and sort either way, so an index
+    // on created_at would be write cost on a hot table for no read.
+    expect(raw_indexes(path)).not.toContain('idx_start_binding_status_created');
+    // Read from the planner, not from the DDL text: a harmless reformat of the statement must
+    // not turn this into a different test, and the order of the keys is the point.
+    expect(keyColumns(path, 'idx_start_binding_status_updated')).toEqual([
+      'preparation_status',
+      'updated_at',
+      'binding_id',
+    ]);
 
     const plan = (sql: string): string =>
       (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
         .map(row => row.detail)
         .join('\n');
-    expect(plan(preparingBindingsSql)).toContain(
-      'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
-    );
-    expect(plan(refusedStartBindingsSql)).toContain(
-      'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
-    );
-    // The held starts ask for two statuses, so their rows are merged and sorted; the seeks are
-    // what leave the scan.
+    for (const sql of [preparingBindingsSql, refusedStartBindingsSql]) {
+      expect(plan(sql)).toContain(
+        'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
+      );
+      // Single status, then updated_at then binding_id: the whole read comes back in order, and
+      // a tie-breaker indexed in the wrong direction shows up here as a "RIGHT PART" sort.
+      expect(plan(sql)).not.toMatch(/USE TEMP B-TREE/);
+      expect(plan(sql)).not.toMatch(/^SCAN b\b/m);
+    }
+    // The held starts ask for two statuses, so their rows are merged and sorted; the seek is
+    // what leaves the scan, and this index is the one that serves it.
     expect(plan(heldStartsSql)).toContain(
-      'USING INDEX idx_start_binding_status_created (preparation_status=?)'
+      'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
     );
+    expect(plan(heldStartsSql)).toContain('USE TEMP B-TREE FOR ORDER BY');
+    expect(plan(heldStartsSql)).not.toMatch(/^SCAN b\b/m);
+  });
+
+  test('return the ledger reads in the order the index promises', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const raw = new Database(path);
+    try {
+      // Two bindings of one receipt, with distinct timestamps and one tie on the sort key, so a
+      // reversed or dropped key in the index shows up as a different order.
+      raw.run(`INSERT INTO remote_agent_start_receipts
+                 (id, source_instance_id, content_digest, received_at, outcome)
+               VALUES ('r1', 'source', 'digest', '2026-01-01T00:00:00Z', 'matched')`);
+      for (const [binding, status, updatedAt, createdAt] of [
+        ['b', 'preparing', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z'],
+        ['a', 'preparing', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z'],
+        ['c', 'preparing', '2026-01-01T00:00:01Z', '2026-01-01T00:00:01Z'],
+      ] as const)
+        raw.run(
+          `INSERT INTO remote_agent_start_receipt_bindings
+             (receipt_id, binding_id, host_id, preparation_status, preparation_owner, updated_at, created_at)
+           VALUES ('r1', ?, 'host', ?, 'owner', ?, ?)`,
+          [binding, status, updatedAt, createdAt]
+        );
+      const read = (sql: string): string[] =>
+        (raw.query(sql).all() as { binding_id: string }[]).map(row => row.binding_id);
+      // `c` first (later timestamp sorts last), then the tie broken by binding id, `a` before `b`.
+      expect(read(preparingBindingsSql)).toEqual(['c', 'a', 'b']);
+      expect(read(heldStartsSql)).toEqual([]);
+    } finally {
+      raw.close();
+    }
   });
 });
 
