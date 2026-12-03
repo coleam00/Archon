@@ -1,7 +1,6 @@
 /**
- * The re-run and continue-with-note links: a run's console path with the query
- * the draft card reads to start the same run again or adopt a terminal run with
- * an operator's decision note.
+ * Draft-start links: rerun a run, adopt one with a decision note, or start a fresh
+ * draft with only a message. Each link carries only the state its kind of start owns.
  */
 import type { Run } from '../primitives/run';
 
@@ -12,7 +11,8 @@ const ADOPT = 'adopt';
 const INPUT_PREFIX = 'input.';
 
 export interface Rerun {
-  workflow: string;
+  /** Null when the link leaves the workflow to the operator. */
+  workflow: string | null;
   message: string | null;
   inputs: Record<string, string>;
   adoptRunId?: string;
@@ -41,6 +41,12 @@ export function continuePath(
   return `/console/p/${run.projectId}?${params.toString()}`;
 }
 
+/** Opens the project's draft card with `message` filled and no workflow chosen. */
+export function startRunPath(projectId: string, message: string): string {
+  const params = new URLSearchParams({ [RERUN]: '1', [MESSAGE]: message });
+  return `/console/p/${projectId}?${params.toString()}`;
+}
+
 /**
  * The re-run or continuation a query asks for, and the query without it, so a reload
  * does not re-trigger it. Null when the query is not a re-run.
@@ -55,9 +61,10 @@ export function takeRerun(params: URLSearchParams): { rerun: Rerun; rest: URLSea
       rest.append(key, value);
   }
   const adopt = params.get(ADOPT);
+  const workflow = params.get(WORKFLOW);
   return {
     rerun: {
-      workflow: params.get(WORKFLOW) ?? '',
+      workflow: workflow === null || workflow === '' ? null : workflow,
       message: params.get(MESSAGE),
       inputs,
       ...(adopt ? { adoptRunId: adopt } : {}),

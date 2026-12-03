@@ -135,19 +135,21 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   const [modelOverrideRows, setModelOverrideRows] = useState<RunModelOverrideRow[]>([]);
   const nextModelOverrideId = useRef(1);
 
-  // Pre-fill from the re-run link (`lib/rerun.ts`). Reacts to searchParams so the card
+  // Pre-fill from the start-run link (`lib/rerun.ts`). Reacts to searchParams so the card
   // expands whether you arrive by navigation (same project, params change only) or by a
   // fresh mount. Strips the params on entry so reload doesn't re-trigger.
   useEffect(() => {
     const taken = takeRerun(searchParams);
     if (taken === null) return;
     const { rerun, rest } = taken;
-    // A re-run replaces the whole draft: nothing typed before it is sent along.
+    // A link replaces the whole draft. A start-run link keeps the card's workflow pick.
     setDraftTarget(current => ({
-      workflow: rerun.workflow.length > 0 ? rerun.workflow : current.workflow,
+      workflow: rerun.workflow ?? current.workflow,
       adoptRunId: rerun.adoptRunId ?? null,
     }));
-    setInputDraft({ workflow: rerun.workflow, values: rerun.inputs });
+    setInputDraft(
+      rerun.workflow === null ? NO_INPUTS : { workflow: rerun.workflow, values: rerun.inputs }
+    );
     setContext(rerun.message ?? '');
     setFiles([]);
     setModelOverrideRows([]);

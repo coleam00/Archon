@@ -7,7 +7,7 @@ import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { attachmentUsage, isAttachmentVerb, publicAttachmentEntries } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
-import { loadRoute, usesDatabaseStore } from './route-loader';
+import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 
 export async function runScript({
   subcommand,
@@ -135,9 +135,8 @@ export async function runState({
   const database = await usesDatabaseStore();
   const { stateCommand } = await loadRoute(() => import('../commands/state'), { database });
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const storeKind = database
-    ? (await import('@archon/core/db/connection')).getDatabaseType()
-    : 'files';
+  const { loadOpenedStoreKind } = await import('@archon/core/config/store-selection');
+  const storeKind = await loadOpenedStoreKind();
   return await stateCommand(
     await createCliWorkflowHost(),
     subcommand,
@@ -157,6 +156,35 @@ export async function runState({
     },
     { storeKind }
   );
+}
+
+export async function runHome({ subcommand, positionals, json }: CliRouteContext): Promise<number> {
+  if (subcommand !== 'status' || positionals[2] !== undefined)
+    return await fail(json, 'Usage: archon home status [--json]');
+  const { homeStatusCommand } = await loadRoute(() => import('../commands/home-status'), {
+    providers: false,
+  });
+  // Not createCliWorkflowHost: opening the store as hosts do creates, migrates or recovers it.
+  const [{ openStoreForInspection }, { DatabaseSchemaNotCurrentError }] = await Promise.all([
+    import('@archon/core/services/cleanup/store-inspection'),
+    import('@archon/core/db/adapters/read-only'),
+  ]);
+  // Closes the read-only connection when the command ends.
+  markDatabaseRouteLoaded();
+  let inspection;
+  try {
+    inspection = await openStoreForInspection();
+  } catch (error) {
+    if (error instanceof DatabaseSchemaNotCurrentError)
+      return await fail(json, `Error: ${error.message}`);
+    throw error;
+  }
+  if ('absent' in inspection)
+    return await fail(
+      json,
+      `Error: no store at ${inspection.absent}, so this home has recorded no runs yet. This command reads only and does not create one.`
+    );
+  return await homeStatusCommand(inspection, { json: json === true });
 }
 
 export async function runMetrics({ positionals, values }: CliRouteContext): Promise<number> {
