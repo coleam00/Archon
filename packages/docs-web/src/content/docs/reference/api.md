@@ -579,8 +579,11 @@ Query parameters include status filters, date ranges, and pagination. Used by th
 contains an unsupported persisted status. Counts cover the filtered set before the status
 filter and pagination, so a bad row can fail the request even when it is outside the selected
 status or page. The response is HTTP 500 (`Failed to list dashboard runs`), with no partial
-list or counts. Server logs record `WorkflowStatusReadError` with an offending run ID and
-exact stored value; the HTTP error does not include those details.
+list or counts. Server logs record `WorkflowStatusReadError` with the exact stored value and,
+when the server can still find one, an offending run ID. The counts group by status without
+reading a run, so the server looks up a run with the unsupported status only when it rejects.
+If that lookup fails or the run was deleted in between, `workflowRunId` is `null`. The HTTP
+error does not include those details.
 
 Each run includes `active_nodes`, ordered by unresolved `node_started` event order. Completion,
 failure, and both skip lifecycle events remove a node; `node_suspended` keeps it active; a retrying start adds it again. Concurrent
