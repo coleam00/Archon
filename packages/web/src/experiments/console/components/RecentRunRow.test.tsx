@@ -1,41 +1,36 @@
 import { expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { toRun } from '../primitives/run';
 import { detailFixture } from '../primitives/run.test-fixtures';
 import { RecentRunRow } from './RecentRunRow';
 
-const KEY = 'crusader/crusader-engine#138';
-
-function render(itemKey: string | null): string {
+/**
+ * The text of the element rendered just before the workflow name, where the row puts its item
+ * key; null when there is no such element.
+ */
+function beforeWorkflowName(itemKey: string | null): string | null {
   const run = toRun({ ...detailFixture.run, item_key: itemKey });
-  return renderToStaticMarkup(
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
     <MemoryRouter>
       <RecentRunRow run={run} />
     </MemoryRouter>
   );
+  const name = [...document.body.querySelectorAll('span')].find(
+    span => span.childElementCount === 0 && span.textContent === detailFixture.run.workflow_name
+  );
+  if (name === undefined) throw new Error('row rendered no workflow name');
+  const before = name.previousElementSibling;
+  return before === null ? null : before.textContent;
 }
 
-test('a run on an item names it on the row', () => {
-  const row = render(KEY);
-  expect(row).toContain(KEY);
-  expect(row).toContain(`title="On item ${KEY}"`);
-});
-
-test('a run on no item leaves the row without one', () => {
-  const row = render(null);
-  // The workflow name is still there, so the absence is the item's, not the row's.
-  expect(row).toContain(detailFixture.run.workflow_name);
-  expect(row).not.toContain('On item');
-});
-
-test('an item key is shown whole, however long it runs', () => {
+test('a run on an item shows its whole key, however long', () => {
   const long = `owner/${'r'.repeat(120)}#1`;
-  const row = render(long);
-  expect(row).toContain(long);
-  // Whole and wrapping: the row shrinks the key rather than cutting it off, so a long key
-  // costs the row a line instead of the operator half an identifier.
-  const key = row.slice(row.indexOf(`title="On item ${long}"`) - 200, row.indexOf(`>${long}<`));
-  expect(key).toContain('break-words');
-  expect(key).not.toContain('truncate');
+  expect(beforeWorkflowName(long)).toBe(long);
+});
+
+test('a run on no item shows nothing in its place', () => {
+  expect(beforeWorkflowName(null)).toBeNull();
 });

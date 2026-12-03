@@ -14,6 +14,7 @@ import {
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock, type Mock } from 'bun:test';
 import { workflowRunsCommand } from './workflow-query';
 import { NODE_SUMMARY_EVENT_TYPES } from './workflow-node-summaries';
+import { getLog } from './workflow-shared';
 
 const EMPTY_COUNTS = {
   all: 0,
@@ -490,118 +491,151 @@ describe('workflowRunsCommand', () => {
     expect(output).toContain('active node(s): parallel-a, parallel-b');
   });
 
-  it('names the item a listed run is on, and prints nothing there for a run on none', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-proj',
-      name: 'owner/repo',
-      default_cwd: '/test/path',
-    });
-    (workflowDb.listDashboardRuns as ReturnType<typeof mock>).mockResolvedValueOnce({
-      runs: [
-        {
-          id: 'r1-item',
-          workflow_name: 'review',
-          status: 'running',
-          item_id: 'item-1',
-          active_nodes: [],
-          started_at: new Date(),
-        },
-        {
-          id: 'r2-none',
-          workflow_name: 'assist',
-          status: 'running',
-          item_id: null,
-          active_nodes: [],
-          started_at: new Date(),
-        },
-      ],
-      total: 2,
-      counts: { ...EMPTY_COUNTS, all: 2, running: 2 },
-    });
-    const host = createTestWorkflowHost();
-    const item = {
-      id: 'item-1',
-      projectKey: 'crusader/crusader-engine',
-      key: 'crusader/crusader-engine#138',
+  describe('the item a listed run is on', () => {
+    const LONG_KEY = 'acme/a-repository-name-longer-than-forty-chars#138';
+    const SHORT_KEY = 'acme/web#7';
+    // The project is not the key's text before `#`, so `item.project` must come from the item.
+    const ITEMS: Record<string, { id: string; projectKey: string; key: string }> = {
+      'item-1': { id: 'item-1', projectKey: 'acme', key: LONG_KEY },
+      'item-2': { id: 'item-2', projectKey: 'acme', key: SHORT_KEY },
     };
-    const read = spyOn(host.deps.store, 'getItem').mockImplementation(async id =>
-      id === 'item-1' ? item : null
-    );
-    try {
-      await workflowRunsCommand(host, '/test/path');
-      // One read for the one run that has an item; the run on none asks for nothing.
-      // Asserted before the restore, which clears the recorded calls.
-      expect(read).toHaveBeenCalledTimes(1);
-      expect(read).toHaveBeenCalledWith('item-1');
-    } finally {
-      read.mockRestore();
+
+    function listedRun(
+      id: string,
+      workflow: string,
+      itemId: string | null,
+      extra: Record<string, unknown> = {}
+    ): Record<string, unknown> {
+      return {
+        id,
+        workflow_name: workflow,
+        status: 'running',
+        item_id: itemId,
+        parent_run_id: null,
+        active_nodes: [],
+        started_at: new Date(),
+        ...extra,
+      };
     }
 
-    const rows = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
-    const onItem = rows.find(row => row.includes('review'));
-    const onNone = rows.find(row => row.includes('assist'));
-    expect(onItem).toContain('crusader/crusader-engine#138  review');
-    // The column stays, empty, so the rows after it still line up.
-    expect(onNone).toMatch(/^ {2}r2-none {2}running {2,}assist {2}\(/);
-    expect(onNone).not.toContain('#138');
-  });
-
-  it('carries the item on the run in --json, and leaves it out of a run on none', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-proj',
-      name: 'owner/repo',
-      default_cwd: '/test/path',
-    });
-    (workflowDb.listDashboardRuns as ReturnType<typeof mock>).mockResolvedValueOnce({
-      runs: [
-        {
-          id: 'r1-item',
-          workflow_name: 'review',
-          status: 'running',
-          item_id: 'item-1',
-          active_nodes: [],
-          started_at: new Date(),
-        },
-        {
-          id: 'r2-none',
-          workflow_name: 'assist',
-          status: 'running',
-          item_id: null,
-          active_nodes: [],
-          started_at: new Date(),
-        },
-      ],
-      total: 2,
-      counts: { ...EMPTY_COUNTS, all: 2, running: 2 },
-    });
-    const host = createTestWorkflowHost();
-    const read = spyOn(host.deps.store, 'getItem').mockImplementation(async id =>
-      id === 'item-1'
-        ? {
-            id: 'item-1',
-            projectKey: 'crusader/crusader-engine',
-            key: 'crusader/crusader-engine#138',
-          }
-        : null
-    );
-    try {
-      await workflowRunsCommand(host, '/test/path', { json: true });
-    } finally {
-      read.mockRestore();
+    async function listing(
+      runs: Record<string, unknown>[],
+      opts: { open?: boolean; json?: boolean } = {},
+      failing: string[] = []
+    ): Promise<{ rows: string[]; read: Mock<(id: string) => Promise<unknown>> }> {
+      const workflowDb = await import('@archon/core/db/workflows');
+      const codebaseDb = await import('@archon/core/db/codebases');
+      (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+        id: 'cb-proj',
+        name: 'owner/repo',
+        default_cwd: '/test/path',
+      });
+      if (opts.open) {
+        (workflowDb.findOpenWorkRuns as ReturnType<typeof mock>).mockResolvedValueOnce(runs);
+      } else {
+        (workflowDb.listDashboardRuns as ReturnType<typeof mock>).mockResolvedValueOnce({
+          runs,
+          total: runs.length,
+          counts: { ...EMPTY_COUNTS, all: runs.length, running: runs.length },
+        });
+      }
+      const host = createTestWorkflowHost();
+      const read = mock(async (id: string) => {
+        if (failing.includes(id)) throw new Error('item store unavailable');
+        return ITEMS[id] ?? null;
+      });
+      host.deps.store.getItem = read as unknown as typeof host.deps.store.getItem;
+      expect(await workflowRunsCommand(host, '/test/path', opts)).toBe(0);
+      return { rows: consoleSpy.mock.calls.map(call => String(call[0])), read };
     }
 
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as {
-      runs: Array<{ id: string; item?: { project: string; key: string } }>;
-    };
-    expect(parsed.runs[0]?.item).toEqual({
-      project: 'crusader/crusader-engine',
-      key: 'crusader/crusader-engine#138',
+    const rowOf = (rows: string[], id: string): string =>
+      rows.find(row => row.startsWith(`  ${id}`)) ?? '';
+
+    const jsonRuns = (): Record<string, unknown>[] =>
+      (JSON.parse(firstJsonPayload(stdoutSpy)) as { runs: Record<string, unknown>[] }).runs;
+
+    it('prints each run its own whole key, a sub-run none, and keeps later columns aligned', async () => {
+      const { rows, read } = await listing([
+        listedRun('run-long', 'review', 'item-1'),
+        listedRun('run-shrt', 'review', 'item-2'),
+        // A `workflow:` sub-run stores no item_id; it must not borrow its parent's item.
+        listedRun('run-chld', 'review', null, { parent_run_id: 'run-long' }),
+      ]);
+
+      expect(rowOf(rows, 'run-long')).toContain(`${LONG_KEY}  review`);
+      expect(rowOf(rows, 'run-shrt')).toContain(SHORT_KEY);
+      expect(rowOf(rows, 'run-chld')).not.toContain('#');
+      const columns = ['run-long', 'run-shrt', 'run-chld'].map(id =>
+        rowOf(rows, id).indexOf('review')
+      );
+      expect(new Set(columns).size).toBe(1);
+      // One read per run with an item; the sub-run asks for nothing.
+      expect(read.mock.calls.map(call => call[0]).sort()).toEqual(['item-1', 'item-2']);
     });
-    expect(parsed.runs[1]).not.toHaveProperty('item');
+
+    it('prints no item column when no listed run is on an item', async () => {
+      const { rows, read } = await listing([listedRun('run-none', 'assist', null)]);
+
+      expect(rowOf(rows, 'run-none')).toContain(`${'running'.padEnd(9)}  assist  (`);
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('lists a run whose item read fails without its item, and warns naming that run', async () => {
+      const warn = spyOn(getLog(), 'warn');
+      try {
+        const { rows } = await listing(
+          [listedRun('run-fail', 'review', 'item-1'), listedRun('run-good', 'review', 'item-2')],
+          {},
+          ['item-1']
+        );
+
+        expect(rowOf(rows, 'run-fail')).not.toContain('#');
+        expect(rowOf(rows, 'run-good')).toContain(SHORT_KEY);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0]?.[0]).toMatchObject({ runId: 'run-fail' });
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('names the item in --json as `item` only, dropping the joined item_key', async () => {
+      // Dashboard rows carry the joined `item_key`; echoing it beside `item` would leave a
+      // run named after its item read failed.
+      await listing(
+        [
+          listedRun('run-fail', 'review', 'item-1', { item_key: LONG_KEY }),
+          listedRun('run-good', 'review', 'item-2', { item_key: SHORT_KEY }),
+          listedRun('run-none', 'assist', null, { item_key: null }),
+        ],
+        { json: true },
+        ['item-1']
+      );
+
+      const runs = jsonRuns();
+      expect(runs.map(run => run.item)).toEqual([
+        undefined,
+        { project: 'acme', key: SHORT_KEY },
+        undefined,
+      ]);
+      for (const run of runs) expect(run).not.toHaveProperty('item_key');
+    });
+
+    it('names the item on --open rows, in text and in --json', async () => {
+      const runs = [
+        listedRun('run-open', 'review', 'item-2'),
+        listedRun('run-none', 'assist', null),
+      ];
+      const { rows } = await listing(runs, { open: true });
+      expect(rowOf(rows, 'run-open')).toContain(`${SHORT_KEY}  review`);
+      expect(rowOf(rows, 'run-none')).not.toContain('#');
+
+      await listing(runs, { open: true, json: true });
+      expect(jsonRuns().map(run => run.item)).toEqual([
+        { project: 'acme', key: SHORT_KEY },
+        undefined,
+      ]);
+    });
   });
 
   it('passes --all (no codebase scope) plus --status/--limit through to listDashboardRuns', async () => {

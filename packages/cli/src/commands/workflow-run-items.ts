@@ -32,8 +32,14 @@ export interface RunItems {
    * which leaves the row as it printed before items were shown.
    */
   cell(runId: string): string;
-  /** The runs with the item each is on; `item` is absent for a run on none. */
-  named<T extends WorkflowRun>(runs: readonly T[]): (T | (T & { item: RunItemRef }))[];
+  /**
+   * The runs with the item each is on; `item` is absent for a run on none, including one
+   * whose item read failed. A dashboard row's joined `item_key` is dropped, so `item` is the
+   * one place the JSON names a run's item.
+   */
+  named<T extends WorkflowRun & { item_key?: string | null }>(
+    runs: readonly T[]
+  ): (Omit<T, 'item_key'> & { item?: RunItemRef })[];
 }
 
 /**
@@ -47,27 +53,23 @@ export async function runItemsOf(
   runs: readonly Pick<WorkflowRun, 'id' | 'item_id'>[]
 ): Promise<RunItems> {
   const refs = new Map<string, RunItemRef>();
-  const reads = await Promise.all(
+  await Promise.all(
     runs.map(async run => {
-      if (!run.item_id) return null;
+      if (!run.item_id) return;
       try {
         const item = await host.deps.store.getItem(run.item_id);
-        return item === null
-          ? null
-          : ([run.id, { project: item.projectKey, key: item.key }] as const);
+        if (item !== null) refs.set(run.id, { project: item.projectKey, key: item.key });
       } catch (error) {
         // One unreadable item must not cost the operator the whole list.
         getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_runs_item_read_failed');
-        return null;
       }
     })
   );
-  for (const read of reads) if (read !== null) refs.set(read[0], read[1]);
   const width = Math.max(0, ...[...refs.values()].map(item => item.key.length));
   return {
     cell: runId => (width === 0 ? '' : `${(refs.get(runId)?.key ?? '').padEnd(width)}  `),
     named: listed =>
-      listed.map(run => {
+      listed.map(({ item_key: _joined, ...run }) => {
         const item = refs.get(run.id);
         return item === undefined ? run : { ...run, item };
       }),

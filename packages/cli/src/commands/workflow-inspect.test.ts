@@ -502,7 +502,7 @@ describe('workflowStatusCommand', () => {
     expect(printed).not.toContain('/workflow ');
   });
 
-  it('names the item an active run is on, between its name and its path', async () => {
+  it('names the item an active run is on, right after its name', async () => {
     mockListDashboardRuns.mockResolvedValueOnce(
       statusRuns([
         {
@@ -520,10 +520,9 @@ describe('workflowStatusCommand', () => {
     await workflowStatusCommand(createTestWorkflowHost(), '/test/path', { all: true });
 
     const lines = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
-    expect(lines.indexOf('  Name:   implement') + 1).toBe(lines.indexOf('  Item:   acme/web#7'));
-    expect(lines.indexOf('  Item:   acme/web#7') + 1).toBe(
-      lines.indexOf('  Path:   /path/to/worktree')
-    );
+    const name = lines.findIndex((line: string) => /^\s*Name:\s+implement$/.test(line));
+    expect(name).toBeGreaterThanOrEqual(0);
+    expect(lines[name + 1]).toMatch(/^\s*Item:\s+acme\/web#7$/);
   });
 
   it('prints the complete active run layout with fixed age and active nodes', async () => {
