@@ -6,6 +6,7 @@
  * `trigger schedule` finds the timer it installed by the same reading of `ARCHON_HOME`.
  */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
@@ -541,18 +542,34 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
   // A job an earlier release installed spells the binding file `--config`; `fire` also
   // accepts `--binding`, so schedule keeps the first spelling and writes new jobs with it too.
   test('a binding file named with --config is the timer schedule installs and reports', async () => {
-    const { path, schedule, timerFiles, scheduled, timerPrefix } = await scheduleFixture();
+    const { path, schedule, timerFiles, timerPrefix } = await scheduleFixture();
     expect(await schedule('install', { config: path })).toMatchObject({ bindingId: 'timer' });
     expect(await schedule('status', { config: path })).toMatchObject({ installed: true });
-    expect(await timerFiles()).toHaveLength(1);
-    if (process.platform === 'win32') {
-      expect(JSON.stringify(scheduled)).toContain('--config');
-    } else {
-      const plist = await Bun.file(join(dirname(timerPrefix), (await timerFiles())[0]!)).text();
-      expect(plist).toContain('--config');
-    }
+    // Where the arguments really are: launchd keeps them in the job's plist, and Task Scheduler
+    // registers a launcher, keeping them in the wrapper `.cmd` file beside the task definition.
+    // Reading every file the job wrote is what a reader of either looks at, and it fails if the
+    // spelling lived only in the registration command, which no scheduler runs the flags from.
+    const written = (
+      await Promise.all(
+        (await timerFiles()).map(name => Bun.file(join(dirname(timerPrefix), name)).text())
+      )
+    ).join('\n');
+    expect(written).toContain('--config');
     expect(await schedule('remove', { config: path })).toMatchObject({ bindingId: 'timer' });
     expect(await timerFiles()).toEqual([]);
+  });
+
+  // A timer keeps its id only while the same three values feed it: the home as spelled, the
+  // binding's source instance and its id. A job installed by an earlier release is found by
+  // this label, so a changed formula would leave it running beside the job this version writes.
+  test('the timer of a binding keeps the id an earlier release installed it under', async () => {
+    const { archonHome, schedule, timerFiles } = await scheduleFixture();
+    await schedule('install');
+    const expected = `com.archon.trigger.${createHash('sha256')
+      .update(JSON.stringify([archonHome, 'timer', 'timer']))
+      .digest('hex')}`;
+    expect(await timerFiles()).toContainEqual(expect.stringContaining(expected));
+    expect(await schedule('remove')).toMatchObject({ removed: true });
   });
 
   test('remove with no timer installed says nothing was removed', async () => {

@@ -276,7 +276,10 @@ export function createReceiptOperations(
         if (!item?.intent) return false;
         // The recorded hand-off is kept, as the database store keeps its column.
         const { checkoutFrom } = item.intent;
-        const { checkoutFrom: _replaced, ...intent } = input.intent;
+        // So are the fire's choices: they sit on the binding (see `bindingSchema`), stay out
+        // of the intent an older binary parses strictly, and a file cannot set them — a
+        // rebuilt intent carries none of its own.
+        const { checkoutFrom: _replaced, startOverrides: _overrides, ...intent } = input.intent;
         item.intent = checkoutFrom ? { ...intent, checkoutFrom } : intent;
         item.bindingRevision = input.intent.bindingRevision;
         item.hostId = input.intent.hostId;

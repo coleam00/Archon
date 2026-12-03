@@ -85,7 +85,7 @@ async function readDirectoryBindings(): Promise<FireBindingFile[]> {
   return files;
 }
 
-/** The config path of a `trigger fire --binding <path>` job, as `schedule install` wrote it. */
+/** The config path a timer's `trigger fire` job names, whatever flag `schedule install` wrote it with. */
 function timerConfigPath(programArguments: readonly string[]): string | undefined {
   const fire = programArguments.findIndex(
     (argument, index) => argument === 'trigger' && programArguments[index + 1] === 'fire'
@@ -105,7 +105,7 @@ function timerConfigPath(programArguments: readonly string[]): string | undefine
 
 /** Why every tick of a timer fails when its config file cannot be read as a binding. */
 function brokenTimer(job: InstalledSchedule, configPath: string, why: string): string {
-  return `timer ${job.definition} runs trigger fire --binding ${configPath}, which ${why}; every tick fails. Restore the file, or remove the timer by hand: ${job.removeByHand}`;
+  return `timer ${job.definition} runs trigger fire on ${configPath}, which ${why}; every tick fails. Restore the file, or remove the timer by hand: ${job.removeByHand}`;
 }
 
 /** A timer's config file, read as `trigger fire` reads it at each tick. */
@@ -182,7 +182,7 @@ async function fireBindingProblems(
 
 /**
  * Every binding without `on`, checked as a start of it would be. A timer's job runs
- * `trigger fire --binding` alone, with no `--inputs`, so a timer, or a file with `schedule`,
+ * `trigger fire` alone, with no `--inputs`, so a timer, or a file with `schedule`,
  * must supply every required input itself; a fire-only file may leave one to `--inputs`.
  * `readable` is each binding that could be read, for the reports that read what it starts.
  */

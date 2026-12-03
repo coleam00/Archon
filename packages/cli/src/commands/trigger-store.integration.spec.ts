@@ -1123,6 +1123,8 @@ type PrintedReceipt = {
     ownerId: string | null;
     requestStatus: string | null;
     disposition: { status: string; requestId: string } | null;
+    /** `trigger inspect` rejoins the fire's choices onto the intent it reads back. */
+    intent?: { startOverrides?: unknown } | null;
   }[];
 };
 
@@ -1843,6 +1845,29 @@ test("a fire's config and models are stored with the receipt, and the start it e
       await new Promise(resolve => setTimeout(resolve, 20));
     expect((await host.deps.store.getWorkflowRun(disposition.runId))?.status).toBe('completed');
     expect(await readFile(join(project, 'proof'), 'utf8')).toBe('one-off');
+
+    // `trigger inspect` shows them, as the CLI reference promises: the operator reads a
+    // start's config and models here rather than in the binding file the fire left alone.
+    const stdout = spyOn(process.stdout, 'write').mockImplementation(((
+      _chunk: unknown,
+      callback?: () => void
+    ) => {
+      callback?.();
+      return true;
+    }) as typeof process.stdout.write);
+    try {
+      await triggerCommand(host, 'inspect', [receipt.id], {});
+      // Read before `mockRestore`, which clears the recorded calls with the mock.
+      const inspected = JSON.parse(
+        stdout.mock.calls.map(call => String(call[0])).join('')
+      ) as PrintedReceipt;
+      expect(inspected.bindings[0]?.intent?.startOverrides).toEqual({
+        config: { path: layer },
+        models: { aliases: { '@reviewer': 'codex/gpt-5.5' } },
+      });
+    } finally {
+      stdout.mockRestore();
+    }
   } finally {
     restore();
   }

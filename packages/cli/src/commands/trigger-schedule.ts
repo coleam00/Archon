@@ -23,7 +23,7 @@ export type ScheduleOperation = 'install' | 'remove' | 'status';
 export interface ScheduleRequest {
   operation: ScheduleOperation;
   config: TriggerConfig;
-  /** The binding file, absolute: the timer's job runs `trigger fire --binding` with it. */
+  /** The binding file, absolute: the timer's job runs `trigger fire --config` with it. */
   configPath: string;
   schedules: NativeScheduleOptions;
   /** Install only: refuses a binding whose run-as user this install does not know. */

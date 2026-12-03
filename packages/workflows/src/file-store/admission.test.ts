@@ -288,6 +288,39 @@ test("a fire's overrides sit beside the stored intent, not inside it", async () 
   // And the store hands them back with the intent, so preparation runs on the operator's config.
   const [binding] = (await store.getStartReceipt(receiptId))!.bindings;
   expect(binding?.intent?.startOverrides).toEqual(overrides);
+
+  // A binding rebuilt from its trigger file is stored the same way. The rebuild reads the
+  // intent back with the overrides on it (`inspectBinding` joins them), so writing that
+  // intent as given would put them inside the document an older binary parses.
+  const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+  expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+  if (!binding?.intent) throw new Error('no intent');
+  expect(
+    await store.replaceStartBindingIntent({
+      ...identity,
+      intent: {
+        ...binding.intent,
+        bindingRevision: '2',
+        launch: { ...binding.intent.launch, workflowName: 'rebuilt' },
+      },
+    })
+  ).toBe(true);
+  const replaced = JSON.parse(
+    await readFile(
+      join(
+        root,
+        'resource/receipts',
+        (await readdir(join(root, 'resource/receipts'))).filter(name => name.endsWith('.json'))[0]!
+      ),
+      'utf8'
+    )
+  );
+  expect(replaced.bindings[0].intent).not.toHaveProperty('startOverrides');
+  expect(replaced.bindings[0].intent.launch.workflowName).toBe('rebuilt');
+  expect(replaced.bindings[0].startOverrides).toEqual(overrides);
+  expect((await store.getStartReceipt(receiptId))!.bindings[0]?.intent?.startOverrides).toEqual(
+    overrides
+  );
 });
 
 test('admission cannot reuse a deleted run ID', async () => {
