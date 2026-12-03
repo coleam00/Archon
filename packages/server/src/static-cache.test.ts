@@ -6,13 +6,9 @@ import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import {
-  HTML_CACHE_CONTROL,
-  IMMUTABLE_ASSET_CACHE_CONTROL,
-  parseBasePath,
-  renderIndexHtml,
-  serveWebUi,
-} from './static-cache';
+import { HTML_CACHE_CONTROL, IMMUTABLE_ASSET_CACHE_CONTROL, serveWebUi } from './static-cache';
+import { BASE_PATH_META_NAME } from '../../web/src/lib/base-path-meta';
+import { parseBasePath, renderIndexHtml } from './base-path';
 
 test('the shipped worker supports exactly the payload schema attention kinds', () => {
   const script = readFileSync(new URL('../../web/public/attention-sw.js', import.meta.url), 'utf8');
@@ -130,7 +126,7 @@ describe('ARCHON_BASE_PATH', () => {
     const html = renderIndexHtml(BUILT_INDEX, '');
     expect(html).toContain('href="/favicon.png"');
     expect(html).toContain('src="/assets/index-a1b2c3.js"');
-    expect(html).toContain('<meta name="archon-base-path" content="" />');
+    expect(html).not.toContain(BASE_PATH_META_NAME);
   });
 
   test('a deep route serves index.html with assets and meta under the base path', async () => {
@@ -141,7 +137,7 @@ describe('ARCHON_BASE_PATH', () => {
     const html = await res.text();
     expect(html).toContain('href="/tools/archon/favicon.png"');
     expect(html).toContain('src="/tools/archon/assets/index-a1b2c3.js"');
-    expect(html).toContain('<meta name="archon-base-path" content="/tools/archon" />');
+    expect(html).toContain(`<meta name="${BASE_PATH_META_NAME}" content="/tools/archon" />`);
   });
 
   test('the assets themselves are still served at the root (the proxy strips the prefix)', async () => {
@@ -149,5 +145,28 @@ describe('ARCHON_BASE_PATH', () => {
       '/assets/index-a1b2c3.js'
     );
     expect(res.status).toBe(200);
+  });
+});
+
+describe('serveWebUi index.html read failures', () => {
+  function appWithIndex(prepare: (root: string) => void): Hono {
+    const root = mkdtempSync(join(tmpdir(), 'archon-static-cache-'));
+    tempRoots.push(root);
+    prepare(root);
+    const app = new Hono();
+    serveWebUi(app, root);
+    app.onError((_err, c) => c.text('handled', 500));
+    return app;
+  }
+
+  test('a missing index.html is a 404', async () => {
+    const res = await appWithIndex(() => undefined).request('/runs/x');
+    expect(res.status).toBe(404);
+  });
+
+  test('any other read error reaches the error handler', async () => {
+    const res = await appWithIndex(root => mkdirSync(join(root, 'index.html'))).request('/runs/x');
+    expect(res.status).toBe(500);
+    expect(await res.text()).toBe('handled');
   });
 });

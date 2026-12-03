@@ -1,22 +1,22 @@
 import { expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { readBasePath } from './base-path';
+import { BASE_PATH_META_NAME } from './base-path-meta';
 
-function docWith(html: string): Pick<Document, 'querySelector'> {
-  const content = /<meta name="archon-base-path" content="([^"]*)"/.exec(html)?.[1];
-  return {
-    querySelector: () =>
-      content === undefined ? null : ({ getAttribute: () => content } as unknown as Element),
-  };
+function documentWith(head: string): Document {
+  const window = new Window({ url: 'http://localhost' });
+  window.document.write(`<!doctype html><html><head>${head}</head><body></body></html>`);
+  return window.document as unknown as Document;
 }
 
-test('reads the base path the server announced', () => {
-  expect(readBasePath(docWith('<meta name="archon-base-path" content="/tools/archon" />'))).toBe(
-    '/tools/archon'
+test('reads the base path from the meta tag the server announces', () => {
+  const doc = documentWith(
+    `<meta name="description" content="x" /><meta name="${BASE_PATH_META_NAME}" content="/tools/archon" />`
   );
+  expect(readBasePath(doc)).toBe('/tools/archon');
 });
 
-test('is empty at the root, without a meta tag, and outside a browser', () => {
-  expect(readBasePath(docWith('<meta name="archon-base-path" content="" />'))).toBe('');
-  expect(readBasePath(docWith('<head></head>'))).toBe('');
+test('is empty without the meta tag and outside a browser', () => {
+  expect(readBasePath(documentWith('<meta name="description" content="x" />'))).toBe('');
   expect(readBasePath(undefined)).toBe('');
 });

@@ -305,8 +305,6 @@ mock.module('./adapters/web/pg-notify-listener', () => ({
 }));
 mock.module('./static-cache', () => ({
   serveWebUi: (): void => undefined,
-  parseBasePath: (): string => '',
-  renderIndexHtml: (html: string): string => html,
 }));
 mock.module('./routes/openapi-defaults', () => ({ validationErrorHook: (): void => undefined }));
 const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
