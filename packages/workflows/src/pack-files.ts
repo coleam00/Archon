@@ -70,6 +70,8 @@ export type PackFile =
       readonly cause?: unknown;
     };
 
+type UnreadablePackFile = Extract<PackFile, { kind: 'unreadable' }>;
+
 export function directoryPackFiles(
   root: string,
   gaps: ReadonlyMap<string, string> = new Map()
@@ -114,7 +116,7 @@ function isAbsence(error: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
-function unreadable(path: string, error: unknown): PackFile {
+function unreadable(path: string, error: unknown): UnreadablePackFile {
   return {
     kind: 'unreadable',
     path,
@@ -149,7 +151,7 @@ function isInside(root: string, path: string): boolean {
 async function locate(
   files: DirectoryPackFiles,
   packPath: string
-): Promise<{ real: string } | { problem: PackFile } | undefined> {
+): Promise<{ real: string } | { problem: UnreadablePackFile } | undefined> {
   const path = packFilePath(files, packPath);
   try {
     await lstat(path);
@@ -227,7 +229,7 @@ export function readEmbeddedPackFile(files: EmbeddedPackFiles, packPath: string)
 export async function listPackDirectory(
   files: PackFiles,
   packDir: string
-): Promise<{ names: readonly string[] } | { problem: Extract<PackFile, { kind: 'unreadable' }> }> {
+): Promise<{ names: readonly string[] } | { problem: UnreadablePackFile }> {
   if (files.kind === 'embedded') {
     const prefix = `${packDir}/`;
     const names = new Set<string>();
@@ -242,14 +244,12 @@ export async function listPackDirectory(
   if (gap !== undefined) return { problem: { kind: 'unreadable', path, message: gap } };
   const located = await locate(files, packDir);
   if (located === undefined) return { names: [] };
-  if ('problem' in located) {
-    return { problem: located.problem as Extract<PackFile, { kind: 'unreadable' }> };
-  }
+  if ('problem' in located) return located;
   try {
     return { names: (await readdir(path)).sort() };
   } catch (error) {
     if (errnoCode(error) === 'ENOTDIR') return { names: [] };
-    return { problem: unreadable(path, error) as Extract<PackFile, { kind: 'unreadable' }> };
+    return { problem: unreadable(path, error) };
   }
 }
 

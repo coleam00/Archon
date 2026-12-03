@@ -5,14 +5,16 @@ import type { DagNode } from '../schemas';
 import { isAgentNode, isLoopNode } from '../schemas';
 import { isValidCommandName } from '../command-validation';
 import { findSimilar } from '../utils/fuzzy-match';
-import { parsePackagedResourceReference } from '../packaged-workflow';
+import {
+  parsePackagedResourceReference,
+  type PackagedResourceReference,
+} from '../packaged-workflow';
 import { liveSourceRoots } from '../workflow-source';
 import {
   packagedCommandProblem,
   resolvePackagedCommand,
   type PackagedCommand,
 } from '../packaged-command';
-import type { PackagedResourceReference } from '../packaged-workflow';
 import type { ResourceValidation } from './context';
 import type { CommandValidationResult, ValidationConfig, ValidationIssue } from './types';
 import { getLog } from './log';

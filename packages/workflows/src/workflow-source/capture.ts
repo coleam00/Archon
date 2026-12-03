@@ -158,7 +158,8 @@ async function mutableScopeJobs(
   commandFolder: string | undefined
 ): Promise<CaptureJob[]> {
   const jobs: CaptureJob[] = [];
-  const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
+  // projectSourceDirs spells paths with the platform separator; join does the same here.
+  const workflowFolder = join(archonPaths.getWorkflowFolderSearchPaths()[0] ?? '');
   for (const dir of projectSourceDirs(commandFolder)) {
     const from = join(sourceRoot, dir);
     if (await isDirectory(from))
@@ -166,7 +167,7 @@ async function mutableScopeJobs(
         dest: join(PROJECT_SCOPE_DIR, dir),
         from,
         scope: 'project',
-        packs: dir === workflowFolder ? 'workflows-root' : 'none',
+        packs: join(dir) === workflowFolder ? 'workflows-root' : 'none',
       });
   }
   const packFiles = await sourcePackFiles(sourceRoot);
