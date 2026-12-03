@@ -775,7 +775,7 @@ describe('resolveModelSpec — tier fallback chains', () => {
       aliases: {},
     };
     expect(() => resolveModelSpec(profile, 'large')).toThrow(
-      /Tier 'large'.*newprovider.*tiers\.small\/medium\/large/
+      /Tier 'large'.*newprovider.*tiers\.large'/
     );
   });
 });

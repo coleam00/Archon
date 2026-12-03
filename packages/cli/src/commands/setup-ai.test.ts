@@ -7,8 +7,10 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { TIER_SETTINGS_PATH } from '@archon/workflows/model-validation';
 import {
   buildDefaultModelChoices,
+  confirmModelTiers,
   readInstallDefaultModel,
   selectSetupProviders,
   writeInstallDefaults,
@@ -197,5 +199,35 @@ describe('setup provider selection', () => {
     );
     expect(install).not.toHaveBeenCalled();
     await expect(selectSetupProviders(['codex'], install)).rejects.toThrow('download failed');
+  });
+});
+
+describe('confirmModelTiers', () => {
+  let home: string;
+  let prevHome: string | undefined;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'archon-setup-tiers-'));
+    prevHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+  });
+  afterEach(() => {
+    if (prevHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = prevHome;
+    removeTempTree(home);
+  });
+
+  it('for a provider without built-in tiers, names the tier chat and titles use and where to set it', async () => {
+    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
+    try {
+      await confirmModelTiers('pi');
+      const text = warning.mock.calls.flat().join('');
+      expect(text).toContain("chat fails: it uses the 'large' tier");
+      expect(text).toContain("conversation titles fail: they use the 'small' tier");
+      expect(text).toContain('bundled workflows fail');
+      expect(text).toContain(TIER_SETTINGS_PATH);
+      expect(text).toContain('archon ai tier set <tier> pi <model>');
+    } finally {
+      warning.mockRestore();
+    }
   });
 });
