@@ -7,6 +7,11 @@ import type { RunEndedFacts } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { providerRegistry } from '@archon/providers';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
+import type {
+  ResourceStartBindingIntent,
+  RunEndedTrigger,
+  SourceReceiptInput,
+} from '@archon/workflows/schemas/resource-start';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
@@ -14,6 +19,8 @@ import {
   createRunEndedStarts,
   launchProjectKey,
   readTriggerFileHosts,
+  rebuiltStart,
+  type OnBinding,
 } from './run-ended';
 import { runEndedStops } from './run-ended-stops';
 
@@ -95,6 +102,104 @@ function trigger(fields: { cwd?: string; on?: unknown; sourceInstanceId?: string
     },
   };
 }
+
+describe('rebuilt waiting starts', () => {
+  const stored = (checkoutFrom?: ResourceStartBindingIntent['checkoutFrom']) => {
+    const config = trigger({
+      on: { runEnded: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' } },
+    });
+    const file = {
+      file: 'build.json',
+      sourceInstanceId: config.sourceInstanceId,
+      binding: config.binding,
+      runEnded: (config.on as { runEnded: RunEndedTrigger }).runEnded,
+    } as OnBinding;
+    return {
+      file,
+      intent: {
+        ...config.binding,
+        bindingRevision: '1',
+        ...(checkoutFrom ? { checkoutFrom } : {}),
+      } as ResourceStartBindingIntent,
+    };
+  };
+  const receipt = {
+    sourceActor: {
+      source: 'archon-run-ended',
+      id: 'ended-run',
+      display: 'planned',
+    } satisfies NonNullable<SourceReceiptInput['sourceActor']>,
+    itemKey: ITEM.key,
+  };
+
+  test('a file that newly takes a checkout is refused when the start recorded no hand-off', () => {
+    const { file, intent } = stored();
+    expect(rebuiltStart(file, receipt, { inputs: {} }, intent, new Date())).toEqual({
+      refused: {
+        reason: 'checkout_refused',
+        detail: 'build.json takes a checkout the waiting start recorded no hand-off for',
+      },
+    });
+  });
+
+  test('an asks-settled file that newly takes a checkout is refused the same way', () => {
+    const base = trigger();
+    const file = {
+      file: 'build-after-answers.json',
+      sourceInstanceId: base.sourceInstanceId,
+      binding: base.binding,
+      asksSettled: {
+        workflowName: 'plan',
+        settled: 'answered',
+        checkout: 'asking-run',
+      },
+    };
+    expect(
+      rebuiltStart(
+        file as OnBinding,
+        {
+          ...receipt,
+          sourceActor: {
+            source: 'archon-asks-settled',
+            id: 'asking-run',
+            display: 'answered',
+          },
+        },
+        { inputs: {} },
+        base.binding as ResourceStartBindingIntent,
+        new Date()
+      )
+    ).toEqual({
+      refused: {
+        reason: 'checkout_refused',
+        detail:
+          'build-after-answers.json takes a checkout the waiting start recorded no hand-off for',
+      },
+    });
+  });
+
+  test('a recorded hand-off still rebuilds on the ended run branch', () => {
+    const handoff = {
+      runId: 'ended-run',
+      branch: 'archon/build-1',
+      commit: 'a'.repeat(40),
+    };
+    const { file, intent } = stored(handoff);
+    const rebuilt = rebuiltStart(
+      file,
+      receipt,
+      { inputs: {} },
+      intent,
+      new Date('2026-12-03T00:00:00.000Z')
+    );
+    expect(rebuilt).toMatchObject({
+      intent: {
+        checkoutFrom: handoff,
+        launch: { isolation: { kind: 'worktree', branch: 'archon/build-1' } },
+      },
+    });
+  });
+});
 
 // A binding without `checkout` never reads the ended run's checkout.
 const noCheckout = (): Promise<EndedCheckout> =>

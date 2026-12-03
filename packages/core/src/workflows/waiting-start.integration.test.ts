@@ -76,7 +76,11 @@ async function trigger(
   on: Record<string, unknown>,
   capacity = 5,
   source = 'stage-b',
-  where: { file?: string; hostId?: string } = {}
+  where: {
+    file?: string;
+    hostId?: string;
+    isolation?: Record<string, unknown>;
+  } = {}
 ): Promise<void> {
   await mkdir(getTriggersPath(), { recursive: true });
   await writeFile(
@@ -96,7 +100,7 @@ async function trigger(
           cwd: project,
           workflowName: 'stage-b',
           inputs: {},
-          isolation: { kind: 'in-place' },
+          isolation: where.isolation ?? { kind: 'in-place' },
         },
       },
       on,
@@ -381,6 +385,38 @@ test('a queued start whose file changed is prepared again, even when its inputs 
   });
   expect(setupped.started).not.toEqual([requestId]);
   expect(setupped.started).toHaveLength(1);
+});
+
+test('a queued start whose file newly takes a checkout without a hand-off is refused on its item', async () => {
+  const setupped = await setup();
+  const { receiptId, release } = await queueB(setupped);
+  await unrevised(receiptId);
+  await trigger(
+    {
+      runEnded: {
+        workflowName: 'stage-a',
+        outcome: 'done',
+        inputs: { issue: { input: 'issue' } },
+        checkout: 'ended-run',
+      },
+    },
+    1,
+    'stage-b',
+    { isolation: { kind: 'default' } }
+  );
+  await release();
+  await setupped.pass();
+
+  expect(await stageRuns()).toEqual([]);
+  expect(setupped.started).toEqual([]);
+  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: expect.stringContaining('takes a checkout the waiting start recorded no hand-off for'),
+  });
+  const stopped = await setupped.store.listStoppedItemRuns();
+  expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
+    refused: [expect.objectContaining({ reason: 'checkout_refused' })],
+  });
 });
 
 test("a start's file is the one registering its source on its host", async () => {
