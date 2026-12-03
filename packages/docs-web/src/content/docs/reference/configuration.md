@@ -849,6 +849,7 @@ Signup uses email + password (no email verification by default). **Signup postur
 | --- | --- | --- |
 | `WEB_UI_ORIGIN` | CORS origin for API routes (restrict when exposing publicly) | `*` (allow all) |
 | `WEB_UI_DEV` | When set, skip serving static frontend (Vite dev server used instead) | -- |
+| `ARCHON_BASE_PATH` | Path prefix the UI is published under by a reverse proxy that strips it before forwarding, e.g. `/tools/archon`. See [Serving under a path prefix](/deployment/reverse-proxy/#serving-under-a-path-prefix) | -- (served at the root) |
 
 ### Worktree Management
 

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { getWebPushKey, subscribeWebPush, unsubscribeWebPush } from '../skills/webPush';
 import { errorDetail } from './http';
+import { withBasePath } from '@/lib/base-path';
 
 interface BrowserPushState {
   enabled: boolean;
@@ -51,7 +52,9 @@ export async function refreshBrowserPush(): Promise<void> {
   if (reason || state.busy) return;
   update({ busy: true });
   try {
-    const registration = await navigator.serviceWorker.getRegistration('/attention-sw.js');
+    const registration = await navigator.serviceWorker.getRegistration(
+      withBasePath('/attention-sw.js')
+    );
     const subscription = await registration?.pushManager.getSubscription();
     update({ enabled: subscription !== null && subscription !== undefined });
     if (subscription) await subscribeWebPush(subscriptionBody(subscription));
@@ -79,7 +82,9 @@ export async function enableBrowserPush(): Promise<void> {
         'Notifications are blocked. Allow them in this browser’s site settings to enable push.'
       );
     const { publicKey } = await getWebPushKey();
-    const registration = await navigator.serviceWorker.register('/attention-sw.js', { scope: '/' });
+    const registration = await navigator.serviceWorker.register(withBasePath('/attention-sw.js'), {
+      scope: withBasePath('/'),
+    });
     await navigator.serviceWorker.ready;
     const key = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), char =>
       char.charCodeAt(0)
@@ -108,7 +113,9 @@ export async function disableBrowserPush(): Promise<void> {
   if (state.busy) return;
   update({ busy: true, error: null });
   try {
-    const registration = await navigator.serviceWorker.getRegistration('/attention-sw.js');
+    const registration = await navigator.serviceWorker.getRegistration(
+      withBasePath('/attention-sw.js')
+    );
     const subscription = await registration?.pushManager.getSubscription();
     if (subscription) {
       await unsubscribeWebPush(subscription.endpoint);

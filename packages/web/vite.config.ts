@@ -12,7 +12,7 @@ export function resolveApiPort(
   return loadedEnv.PORT ?? runtimeEnv.VITE_API_PORT ?? '3090';
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   // Load env from repo root so PORT from .env remains available outside the root dev launcher.
   const env = loadEnv(mode, path.resolve(__dirname, '../..'), '');
   const apiPort = resolveApiPort(env);
@@ -33,6 +33,9 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
+    // Relative asset URLs: chunks load from wherever index.html put the entry,
+    // so one build works at the root and under any ARCHON_BASE_PATH.
+    base: command === 'build' ? './' : '/',
     plugins: [react(), tailwindcss()],
     define: {
       // Inject API port so browser code can access it via import.meta.env.VITE_API_PORT

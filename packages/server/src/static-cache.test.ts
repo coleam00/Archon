@@ -6,7 +6,13 @@ import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { HTML_CACHE_CONTROL, IMMUTABLE_ASSET_CACHE_CONTROL, serveWebUi } from './static-cache';
+import {
+  HTML_CACHE_CONTROL,
+  IMMUTABLE_ASSET_CACHE_CONTROL,
+  parseBasePath,
+  renderIndexHtml,
+  serveWebUi,
+} from './static-cache';
 
 test('the shipped worker supports exactly the payload schema attention kinds', () => {
   const script = readFileSync(new URL('../../web/public/attention-sw.js', import.meta.url), 'utf8');
@@ -24,16 +30,20 @@ afterAll(async () => {
 
 /** Build a web dist tree under `parentSegments` and serve it the way the server does. */
 function webUiApp(...parentSegments: string[]): Hono {
+  return webUiAppAt('', '<html>app</html>', ...parentSegments);
+}
+
+function webUiAppAt(basePath: string, indexHtml: string, ...parentSegments: string[]): Hono {
   const base = mkdtempSync(join(tmpdir(), 'archon-static-cache-'));
   tempRoots.push(base);
   const root = join(base, ...parentSegments, 'dist');
   mkdirSync(join(root, 'assets'), { recursive: true });
   writeFileSync(join(root, 'assets', 'index-a1b2c3.js'), 'console.log(1)');
-  writeFileSync(join(root, 'index.html'), '<html>app</html>');
+  writeFileSync(join(root, 'index.html'), indexHtml);
   writeFileSync(join(root, 'favicon.png'), 'png');
   writeFileSync(join(root, 'attention-sw.js'), 'self.addEventListener("push", () => {});');
   const app = new Hono();
-  serveWebUi(app, root);
+  serveWebUi(app, root, basePath);
   return app;
 }
 
@@ -94,5 +104,50 @@ describe('serveWebUi under a directory named assets', () => {
     const res = await app.request('/assets/index-a1b2c3.js');
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toBe(IMMUTABLE_ASSET_CACHE_CONTROL);
+  });
+});
+
+// Vite `base: './'` output, as `bun run build:web` writes it.
+const BUILT_INDEX =
+  '<html><head><link rel="icon" href="./favicon.png" />' +
+  '<script type="module" crossorigin src="./assets/index-a1b2c3.js"></script></head></html>';
+
+describe('ARCHON_BASE_PATH', () => {
+  test('accepts a path prefix, ignoring a trailing slash; unset or "/" is the root', () => {
+    expect(parseBasePath('/tools/archon/')).toBe('/tools/archon');
+    expect(parseBasePath('/w/my-box_1/archon')).toBe('/w/my-box_1/archon');
+    expect(parseBasePath(undefined)).toBe('');
+    expect(parseBasePath('/')).toBe('');
+  });
+
+  test('refuses what is not a plain absolute path', () => {
+    for (const bad of ['tools', '/a/../b', '/a b', '/a"><script>', 'https://x/a', '/a//b']) {
+      expect(() => parseBasePath(bad)).toThrow('ARCHON_BASE_PATH');
+    }
+  });
+
+  test('index.html loads its assets from the root when there is no base path', () => {
+    const html = renderIndexHtml(BUILT_INDEX, '');
+    expect(html).toContain('href="/favicon.png"');
+    expect(html).toContain('src="/assets/index-a1b2c3.js"');
+    expect(html).toContain('<meta name="archon-base-path" content="" />');
+  });
+
+  test('a deep route serves index.html with assets and meta under the base path', async () => {
+    const app = webUiAppAt('/tools/archon', BUILT_INDEX, 'web');
+    const res = await app.request('/runs/abc-123');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe(HTML_CACHE_CONTROL);
+    const html = await res.text();
+    expect(html).toContain('href="/tools/archon/favicon.png"');
+    expect(html).toContain('src="/tools/archon/assets/index-a1b2c3.js"');
+    expect(html).toContain('<meta name="archon-base-path" content="/tools/archon" />');
+  });
+
+  test('the assets themselves are still served at the root (the proxy strips the prefix)', async () => {
+    const res = await webUiAppAt('/tools/archon', BUILT_INDEX, 'web').request(
+      '/assets/index-a1b2c3.js'
+    );
+    expect(res.status).toBe(200);
   });
 });

@@ -44,6 +44,23 @@ Both the dashboard stream (`/api/stream/__dashboard__`) and conversation streams
 
 The Caddy reference uses `flush_interval -1` for `/api/stream/*`. Verify events arrive as they are emitted, rather than appearing in a batch when the connection closes.
 
+## Serving under a path prefix
+
+To publish Archon under a path such as `https://tools.example.com/tools/archon/` next to other apps on one origin,
+set **`ARCHON_BASE_PATH=/tools/archon`** and have the proxy **strip** the prefix before forwarding: Archon's own
+routes, including the contract above, stay at the root. The server announces the prefix in `index.html`, and the UI
+builds every link, API call, stream and service-worker URL under it. One web build serves both layouts.
+
+```nginx
+location /tools/archon/ {
+    proxy_pass http://127.0.0.1:3090/;   # trailing slash: strips /tools/archon
+    proxy_buffering off;                 # /api/stream/*
+}
+```
+
+Apply the route contract to the prefixed paths (for example deny `/tools/archon/internal/`). Webhook URLs registered
+with a provider carry the prefix. Cookies are set for the whole origin, as at the root.
+
 ## Authentication and headers
 
 With [Web UI login](/reference/configuration/#web-ui-login-better-auth-optional) enabled (`DATABASE_URL` and `BETTER_AUTH_SECRET`), Better Auth handles sessions and Archon's server-side gate protects `/api/*`. The gate is on by default; `ARCHON_WEB_AUTH_REQUIRED=false` disables it and leaves login as a UI feature only. `/api/auth/*` and `/api/health*` are public exceptions. Static UI files can be served without proxy authentication; the API gate is the access boundary.

@@ -7,6 +7,7 @@ import { LegacyRedirect, PUSH_RUN_PATH } from '@/routes/LegacyRedirect';
 import { LoginPage } from '@/routes/LoginPage';
 import { ConsoleApp } from '@/experiments/console/ConsoleApp';
 import { SessionGate } from '@/components/auth/SessionGate';
+import { BASE_PATH } from '@/lib/base-path';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -60,7 +61,7 @@ export function App(): React.ReactElement {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
+        <BrowserRouter basename={BASE_PATH || undefined}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/" element={<Navigate to="/console" replace />} />

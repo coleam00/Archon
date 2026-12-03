@@ -303,7 +303,11 @@ mock.module('./adapters/web/dashboard-event-poller', () => ({
 mock.module('./adapters/web/pg-notify-listener', () => ({
   PgNotifyListener: MockPgNotifyListener,
 }));
-mock.module('./static-cache', () => ({ serveWebUi: (): void => undefined }));
+mock.module('./static-cache', () => ({
+  serveWebUi: (): void => undefined,
+  parseBasePath: (): string => '',
+  renderIndexHtml: (html: string): string => html,
+}));
 mock.module('./routes/openapi-defaults', () => ({ validationErrorHook: (): void => undefined }));
 const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
