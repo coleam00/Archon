@@ -975,6 +975,7 @@ describe('GET /api/dashboard/runs', () => {
           {
             ...makeDashboardWorkflowRun(MOCK_RUNNING_RUN),
             active_nodes: ['parallel-a', 'parallel-b'],
+            item_key: 'acme/web#7',
           },
           makeDashboardWorkflowRun(MOCK_COMPLETED_RUN),
         ],
@@ -988,13 +989,20 @@ describe('GET /api/dashboard/runs', () => {
     expect(response.status).toBe(200);
 
     const body = (await response.json()) as {
-      runs: Array<{ status: string; outcome: string | null; active_nodes: string[] }>;
+      runs: Array<{
+        status: string;
+        outcome: string | null;
+        active_nodes: string[];
+        item_key: string | null;
+      }>;
       total: number;
       counts: { all: number };
     };
     expect(Array.isArray(body.runs)).toBe(true);
     expect(body.runs.length).toBe(2);
     expect(body.runs[0]?.active_nodes).toEqual(['parallel-a', 'parallel-b']);
+    // The Console reads the item key from this payload, so the route must serve it.
+    expect(body.runs.map(run => run.item_key)).toEqual(['acme/web#7', null]);
     expect(body.runs[1]).toMatchObject({ status: 'completed', outcome: 'failed' });
     expect(body.total).toBe(2);
     expect(body.counts.all).toBe(5);

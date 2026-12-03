@@ -157,6 +157,13 @@ function RunCardHeader({
       <RunOutcomeBadge outcome={run.outcome} />
       <span className="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden />
       <span className="text-sm font-medium text-text-primary">{run.workflow}</span>
+      {/* The item this run is on, whole: half of a key identifies nothing. Absent for a
+          run on no item. */}
+      {run.itemKey != null ? (
+        <span className="min-w-0 break-words font-mono text-console-11 text-text-secondary">
+          {run.itemKey}
+        </span>
+      ) : null}
       <span className="font-mono text-console-11 text-text-tertiary">{shortRunId(run.id)}</span>
       {showProject && run.projectName !== null ? (
         <span className="truncate text-console-11 text-text-secondary">· {run.projectName}</span>
