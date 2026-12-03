@@ -189,6 +189,7 @@ export async function executeLoopNode(
     );
     return failLoopNode(ctx, node.id, state, errorMsg, {
       failureKind: 'config',
+      providerNotCalled: resume.gate === undefined,
       ...loopSpend(state),
     });
   }
@@ -315,7 +316,14 @@ async function resolveLoopPromptTemplate(
   const loop = node.loop;
   if (typeof resume.gate?.commandSnapshot === 'string') return resume.gate.commandSnapshot;
   if (typeof loop.command === 'string') {
-    return resolveCommandPromptTemplate(ctx, node, loop.command, stepName, state);
+    return resolveCommandPromptTemplate(
+      ctx,
+      node,
+      loop.command,
+      stepName,
+      state,
+      resume.gate === undefined
+    );
   }
   if (typeof loop.prompt === 'string') return loop.prompt;
   // Unreachable: superRefine on loopNodeConfigSchema enforces exactly-one.
@@ -334,12 +342,14 @@ async function resolveCommandPromptTemplate(
   node: LoopNode,
   command: string,
   stepName: string,
-  state: LoopState
+  state: LoopState,
+  providerNotCalled: boolean
 ): Promise<string | NodeExecutionResult> {
   const compiled = (node.loop as LoopNode['loop'] & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND];
   const failConfig = (message: string): Promise<NodeExecutionResult> =>
     failLoopNode(ctx, node.id, state, message, {
       failureKind: 'config',
+      providerNotCalled,
       data: { command },
       ...loopSpend(state),
     });

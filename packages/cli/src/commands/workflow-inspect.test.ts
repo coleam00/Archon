@@ -1029,9 +1029,57 @@ describe('workflowGetCommand', () => {
       expect(body.metadata.total_cost_usd).toBe(mixed ? 0.25 : 0.5);
       expect(body.terminal_record).toBeDefined();
       for (const marker of ['PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
-        expect(JSON.stringify(usage)).not.toContain(marker);
+        expect(JSON.stringify(body.usage)).not.toContain(marker);
     }
   );
+
+  it('reports a paid interactive loop suspension without inventing stored totals', async () => {
+    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
+      '../test-support/workflow-store'
+    );
+    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const run = await store.createWorkflowRun({ workflow_name: 'usage', user_message: '' });
+    await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+    const started = startNodeExecution({
+      runId: run.id,
+      path: 'refine',
+      node: {
+        id: 'refine',
+        kind: 'loop',
+        loop: { prompt: 'work', until: 'APPROVED', max_iterations: 2, fresh_context: false },
+      },
+      invocation: newNodeInvocation(),
+      provider: 'claude',
+    });
+    await store.persistWorkflowEvent(serializeNodeStateRecord(started));
+    const suspended = finishNodeExecution(
+      started,
+      { status: 'suspended', point: 'interactive_loop' },
+      { costUsd: 0.25, tokens: { input: 4, output: 2 } }
+    );
+    await store.pauseWorkflowRun(
+      run.id,
+      { nodeId: 'refine', message: 'Review', type: 'interactive_loop', iteration: 1 },
+      undefined,
+      serializeNodeStateRecord(suspended)
+    );
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+
+    expect(await workflowGetCommand(host, run.id, true)).toBe(0);
+    const body = JSON.parse(firstJsonPayload(stdoutSpy));
+    expect(body.status).toBe('paused');
+    const usage = runUsageReportSchema.parse(body.usage);
+    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
+      expect(usage.coverage[metric]).toEqual({
+        state: 'unknown',
+        recordedNodes: 1,
+        expectedNodes: 1,
+        gaps: [{ reason: 'total_unavailable' }],
+      });
+    }
+  });
 
   it('adds usage to JSON for a running run with recorded AI history', async () => {
     const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(

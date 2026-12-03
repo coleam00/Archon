@@ -154,6 +154,19 @@ function executedObservation(observation: DagUsageObservation): boolean {
   );
 }
 
+function measurementEligibleObservation(
+  observation: DagUsageObservation,
+  loopPaths: ReadonlySet<string>
+): boolean {
+  return (
+    aiObservation(observation, loopPaths) &&
+    exclusion(observation) === undefined &&
+    executedObservation(observation) &&
+    observation.accounting !== 'aggregate' &&
+    observation.accounting !== 'amendment'
+  );
+}
+
 function consumedObservations(
   fold: DagUsageFold,
   loopPaths: ReadonlySet<string>
@@ -162,23 +175,16 @@ function consumedObservations(
     .map(contribution => contribution.evidence)
     .filter(observation => observation !== undefined);
   const observations = fold.observations.filter(observation => {
-    if (
-      !aiObservation(observation, loopPaths) ||
-      exclusion(observation) !== undefined ||
-      !executedObservation(observation)
-    )
-      return false;
-    if (observation.accounting === 'aggregate' || observation.accounting === 'amendment')
-      return false;
-    return observation.nodeKind !== 'loop';
+    if (!measurementEligibleObservation(observation, loopPaths)) return false;
+    // Terminal loop usage is selected through its contribution below. A suspension has
+    // no contribution, but its execution record is still the measurement evidence.
+    return observation.nodeKind !== 'loop' || observation.eventType === 'node_suspended';
   });
   return [
     ...observations,
     ...selected.filter(
       observation =>
-        observation.nodeKind === 'loop' &&
-        aiObservation(observation, loopPaths) &&
-        exclusion(observation) === undefined
+        observation.nodeKind === 'loop' && measurementEligibleObservation(observation, loopPaths)
     ),
   ];
 }

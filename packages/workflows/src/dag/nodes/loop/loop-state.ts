@@ -92,6 +92,8 @@ export interface LoopState {
 export interface LoopFailureExtras {
   failureKind: NodeFailureKind;
   providerFailure?: ProviderFailure;
+  /** The invocation has not run an iteration, so there is no provider spend to measure. */
+  providerNotCalled?: boolean;
   output?: string;
   costUsd?: number;
   tokens?: TokenUsage;
@@ -137,6 +139,7 @@ export async function failLoopNode(
         numTurns: state.numTurns,
         resolvedModel: state.resolvedModel?.id,
         sessionId: state.sessionId,
+        providerNotCalled: extras.providerNotCalled,
         diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
       }
     )

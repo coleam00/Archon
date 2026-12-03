@@ -403,16 +403,20 @@ describe('workflow-events', () => {
 
     test('keeps a malformed row out of the log and the error it throws', async () => {
       const privateText = 'PRIVATE_EVENT_TEXT';
+      const data = `{"broken":${privateText}}`;
+      expect(() => JSON.parse(data)).toThrow(privateText);
       mockQuery.mockResolvedValueOnce(
         createQueryResult([
           {
+            id: 'event-private',
             workflow_run_id: 'run-a',
             step_name: 'plan',
             event_type: 'node_started',
-            data: `{"broken":"${privateText}`,
+            data,
           },
         ])
       );
+      mockLogger.error.mockClear();
 
       const error = await listEventsForRuns(['run-a'], ['node_started'], {
         strict: true,
@@ -422,12 +426,42 @@ describe('workflow-events', () => {
       );
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toBe('Failed to list events for runs');
-      const logged = JSON.stringify([
-        ...mockLogger.warn.mock.calls,
-        ...mockLogger.error.mock.calls,
-      ]);
-      expect(logged).not.toContain(privateText);
-      expect(logged).toContain('SyntaxError');
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        { errorName: 'SyntaxError', workflowRunId: 'run-a', eventId: 'event-private' },
+        'db.events_for_runs_row_unparseable'
+      );
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        { errorName: 'Error' },
+        'db.events_for_runs_list_failed'
+      );
+      expect(mockLogger.error).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps a malformed row out of tolerant logs and returns empty data', async () => {
+      const privateText = 'PRIVATE_EVENT_TEXT';
+      const data = `{"broken":${privateText}}`;
+      expect(() => JSON.parse(data)).toThrow(privateText);
+      mockQuery.mockResolvedValueOnce(
+        createQueryResult([
+          {
+            id: 'event-private',
+            workflow_run_id: 'run-a',
+            step_name: 'plan',
+            event_type: 'node_started',
+            data,
+          },
+        ])
+      );
+      mockLogger.error.mockClear();
+
+      const result = await listEventsForRuns(['run-a'], ['node_started']);
+
+      expect(result.get('run-a')?.[0]?.data).toEqual({});
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        { errorName: 'SyntaxError', eventId: 'event-private', runId: 'run-a' },
+        'db.workflow_event_data_parse_failed'
+      );
+      expect(mockLogger.error).not.toHaveBeenCalled();
     });
 
     test('returns an empty map without querying for an empty run list', async () => {

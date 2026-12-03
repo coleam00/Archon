@@ -22,6 +22,10 @@ import { inspectResumableRun } from '../run-resume';
 import { finishNodeExecution } from '../node-execution';
 import { serializeNodeStateRecord } from '../node-record-serialization';
 import { nodeExecutionMetadataSchema } from '../schemas/node-execution';
+import { USAGE_METRICS } from '../schemas/run-usage-report';
+import { serializeRunUsage } from '../schemas/run-usage';
+import { countedUsage, foldDagUsage } from '../dag-usage-fold';
+import { buildRunUsageReport } from '../run-usage-report';
 import type { DagNode } from '../schemas';
 import type { RunChildWorkflowFn } from './child-run';
 import { runUsageMismatch, type RunUsageFigures } from './usage';
@@ -299,4 +303,79 @@ describe('usage reconciles across node shape × completion path', () => {
       expect(mismatchLogs()).toEqual([]);
     }
   );
+
+  it('reports a paid interactive loop suspension as measured execution without inventing totals', async () => {
+    scriptProvider(1);
+    const store = sharedStore();
+    const runId = 'run-paid-loop-suspension';
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflow: { name: 'paid-loop-suspension', nodes: workflowNodes('loop', 'gate') },
+        workflowRun: makeWorkflowRun(runId),
+      })
+    );
+
+    const fold = foldDagUsage(persistedEvents(store), runId);
+    const result = buildRunUsageReport({ id: runId, metadata: {} }, fold);
+    expect(result.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    for (const metric of USAGE_METRICS) {
+      expect(result.coverage[metric]).toEqual({
+        state: 'unknown',
+        recordedNodes: 1,
+        expectedNodes: 1,
+        gaps: [{ reason: 'total_unavailable' }],
+      });
+    }
+  });
+
+  it('excludes a loop command failure before provider dispatch from the measured population', async () => {
+    scriptProvider(1);
+    const store = sharedStore();
+    const runId = 'run-pre-provider-loop-failure';
+    const nodes: DagNode[] = [
+      {
+        id: 'paid',
+        kind: 'agent',
+        source: { kind: 'inline', prompt: 'work' },
+        depends_on: [],
+      },
+      {
+        id: 'missing-loop',
+        kind: 'loop',
+        loop: {
+          command: 'does-not-exist-anywhere',
+          until: 'APPROVED',
+          max_iterations: 1,
+          fresh_context: false,
+        },
+        depends_on: ['paid'],
+      },
+    ];
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflow: { name: 'pre-provider-loop-failure', nodes },
+        workflowRun: makeWorkflowRun(runId),
+      })
+    );
+
+    expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
+    const fold = foldDagUsage(persistedEvents(store), runId);
+    const result = buildRunUsageReport(
+      { id: runId, metadata: serializeRunUsage(countedUsage(fold)) },
+      fold
+    );
+    expect(result.totals).toEqual({ usd: 0.01, inputTokens: 10, outputTokens: 1 });
+    for (const metric of USAGE_METRICS) {
+      expect(result.coverage[metric]).toEqual({
+        state: 'complete',
+        recordedNodes: 1,
+        expectedNodes: 1,
+        gaps: [],
+      });
+    }
+  });
 });
