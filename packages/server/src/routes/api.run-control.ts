@@ -329,7 +329,14 @@ export function registerRunControlRoutes(
       const store = createWorkflowStore();
       const run = await store.getWorkflowRun(runId);
       if (!run) return apiError(c, 404, 'Workflow run not found');
-      await assertRunActionAllowed(run, await resolveRunActor(c), 'cancel');
+      try {
+        await assertRunActionAllowed(run, await resolveRunActor(c), 'cancel');
+      } catch (error) {
+        // Same cancel-level rule; name the action the caller actually asked for.
+        if (error instanceof RunActionForbiddenError)
+          throw new RunActionForbiddenError('cancel', run.user_id, 'end a stalled turn on');
+        throw error;
+      }
       const result = await requestEndTurn(store, runId, request.stalls);
       if (result.kind === 'refused') {
         if (result.reason === 'not_found') return apiError(c, 404, 'Workflow run not found');

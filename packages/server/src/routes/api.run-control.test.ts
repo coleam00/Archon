@@ -146,6 +146,7 @@ describe('POST /api/workflows/runs/:runId/end-turn', () => {
         body: JSON.stringify({ stalls: [STALLED_CALL] }),
       });
       expect(response.status).toBe(403);
+      expect(await response.text()).toContain('end a stalled turn on it');
       expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
     } finally {
       setSessionUserId(undefined);
