@@ -5,7 +5,13 @@ import { loopBodyScope } from '../../dag/loop-scope';
 import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
 import { resolveNodeModelScope, type WorkflowModelScope } from '../../node-model-resolution';
 import { canSuspend, type LoopGroupNode, type NodeOutput } from '../../schemas';
-import { recordSkipped, recordFailed, withResolution, type DryRunContext } from '../context';
+import {
+  firstOperationalFailure,
+  recordSkipped,
+  recordFailed,
+  withResolution,
+  type DryRunContext,
+} from '../context';
 import { completionReason } from '../loop-completion';
 import { evaluateLoopCompletion } from '../until-bash';
 import { simulateNodes } from '../simulate';
@@ -88,6 +94,8 @@ export async function simulateLoopGroup(
       return;
     }
     if (ctx.halted) return;
+    // A parallel peer may already have failed the run; probe no further.
+    if (firstOperationalFailure(ctx.trace)) return;
     const origin = outerAdmission?.failure();
     if (origin !== undefined && canSuspend(node)) {
       recordSkipped(

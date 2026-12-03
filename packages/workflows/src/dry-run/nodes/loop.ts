@@ -3,6 +3,7 @@ import { describeUnmetCompletion } from '../../executor-shared';
 import type { LoopNode, NodeOutput } from '../../schemas';
 import {
   TOLERATED_STUB_REASON,
+  firstOperationalFailure,
   hasAuthoredStub,
   loadDryRunCommand,
   recordFailed,
@@ -81,6 +82,8 @@ export async function simulateLoop(
   let last: NodeOutput | undefined;
   let tolerated = false;
   for (let current = 1; current <= node.loop.max_iterations; current++) {
+    // A parallel peer may already have failed the run; start no further round or probe.
+    if (firstOperationalFailure(ctx.trace)) return;
     resolvedText = resolveText(template, ctx, outputs, 'prompt', previous);
     const stub = stubFor(node, ctx, current);
     const hydrated =

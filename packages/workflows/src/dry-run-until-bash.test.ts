@@ -434,7 +434,7 @@ ${ending}`,
       const result = await dryRunWorkflow({
         cwd,
         execCode: true,
-        stubs: { first: 'continue', second: 'continue' },
+        stubs: { first: 'continue', second: 'continue', slow: 'continue' },
         workflow: makeTestWorkflow({
           name: 'parallel-deadline',
           nodes: [
@@ -446,10 +446,21 @@ ${ending}`,
                 nodes: [
                   peer('first'),
                   peer('second'),
+                  // Still probing when the others time out; it must not start another round.
+                  {
+                    id: 'slow',
+                    loop: {
+                      prompt: 'review',
+                      interactive: true,
+                      gate_message: 'Review required',
+                      max_iterations: 3,
+                      until_bash: 'printf slow >> slow-probes; sleep 0.7; exit 7',
+                    },
+                  },
                   {
                     id: 'later',
                     bash: 'touch later-ran',
-                    depends_on: ['first', 'second'],
+                    depends_on: ['first', 'second', 'slow'],
                     trigger_rule: 'all_done',
                   },
                 ],
@@ -463,6 +474,7 @@ ${ending}`,
       expect(
         result.trace.filter(entry => entry.state === 'failed' && entry.kind === 'operational')
       ).toHaveLength(2);
+      expect(readFileSync(join(cwd, 'slow-probes'), 'utf8')).toBe('slow');
       expect(existsSync(join(cwd, 'later-ran'))).toBe(false);
       expect(result.trace.some(entry => entry.nodeId === 'stop')).toBe(false);
     }

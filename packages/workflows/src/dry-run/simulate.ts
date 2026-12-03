@@ -199,7 +199,7 @@ export async function simulateNodes(
       ? [layer.filter(node => !canSuspend(node)), layer.filter(canSuspend)]
       : [layer];
     for (const phase of phases) {
-      if (ctx.halted || ctx.survivingProbeTree || firstOperationalFailure(ctx.trace)) return;
+      if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
       await simulatePhase(phase, outputs, ctx, iteration);
     }
   }
@@ -227,7 +227,7 @@ async function simulatePhase(
     );
   } else {
     for (const node of phase) {
-      if (ctx.halted || ctx.survivingProbeTree || firstOperationalFailure(ctx.trace)) return;
+      if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
       await simulateLayerNode(node, outputs, ctx, iteration);
     }
   }
