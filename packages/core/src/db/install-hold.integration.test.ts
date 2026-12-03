@@ -17,6 +17,7 @@ import { drainResourceStartHost } from '../workflows/resource-start-host';
 import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
 import { readItem } from '@archon/workflows/item-read';
+import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import { attentionQueueSource } from '../operations/attention-queue';
 import { ensureItem } from './items';
 import { executeWorkflow } from '@archon/workflows/executor';
@@ -156,6 +157,47 @@ describe('install hold', () => {
       runId: admitted.run.id,
     });
     expect(await store.claimStartBindingPreparation(again)).toBe(false);
+  });
+
+  test('a stop is held back while its item waits for a start to be prepared, and returns once queued', async () => {
+    const project = join(await realpath(root), 'stop-project');
+    await mkdir(project, { recursive: true });
+    const host = createSqlWorkflowHost();
+    const store = host.deps.store;
+    await registerFolder(host.records.codebases, project, 'project');
+    const codebase = await host.records.codebases.findCodebaseByDefaultCwd(project);
+    if (codebase === null) throw new Error('The project did not register');
+    await getDatabase().withTransaction(query => ensureItem(query, codebase.id, 'issue-2'));
+
+    const run = await store.createWorkflowRun({
+      workflow_name: 'held',
+      user_message: '',
+      codebase_id: codebase.id,
+      item_key: 'issue-2',
+    });
+    await store.claimPendingWorkflowRun(run.id);
+    await store.completeWorkflowRun(
+      run.id,
+      { duration_ms: 1 },
+      itemStoppedMetadata('The step needs a decision.'),
+      { outcome: { kind: 'enum', value: 'replan' } }
+    );
+    const stopped = async () =>
+      (await store.listStoppedItemRuns()).flatMap(entry => ('id' in entry ? [entry.id] : []));
+    expect(await stopped()).toEqual([run.id]);
+
+    // Waiting before preparation, the start names the item: the item reads once, as held, not
+    // a held start beside the stale stop. Preparing it keeps that true.
+    const receiptId = await accept(store, binding(project), 'issue-2');
+    expect(await stopped()).toEqual([]);
+    const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+    await store.claimStartBindingPreparation(identity);
+    expect(await stopped()).toEqual([]);
+
+    // Prepared, it is a queued start nothing linked to a run caused: the old stop is what the
+    // item needs again until that start's run exists.
+    await store.completeStartBindingPreparation({ ...identity, launch: launch() });
+    expect(await stopped()).toEqual([run.id]);
   });
 
   test('a queued request is not drained under the hold, and is after the lift', async () => {
