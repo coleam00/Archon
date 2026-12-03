@@ -560,24 +560,39 @@ function buildMetricEvidence(
       .filter(([, paths]) => ![...paths].every(path => reconciled.has(path)))
       .map(([childId]) => childId)
   );
-  for (const report of child.reports)
-    if (!opaque.has(report.childId)) contributors.push(...report.evidence.contributors);
+  // One pass over the child reports, after attribution decides which are opaque.
+  const childPopulation: UsageNodeIdentity[] = [];
+  const childGaps: EvidenceGap[] = [];
+  const childLimitations: UsageLimitation[] = [];
+  const childPartial: UsageNodeIdentity[] = [];
+  const childRecorded: UsageNodeIdentity[] = [];
+  let childAiNodesUnknown = false;
+  for (const report of child.reports) {
+    const childEvidence = report.evidence;
+    if (!opaque.has(report.childId)) contributors.push(...childEvidence.contributors);
+    childPopulation.push(...childEvidence.population);
+    childGaps.push(...childEvidence.gaps);
+    childLimitations.push(...childEvidence.limitations);
+    childPartial.push(...childEvidence.partial);
+    childRecorded.push(...childEvidence.recordedNodes);
+    childAiNodesUnknown ||= childEvidence.aiNodes === null;
+  }
   const population = uniqueNodes(
     [...observations, ...unfinished].map(observation => ({
       runId: run.id,
       path: observation.path,
     }))
   );
-  population.push(...child.reports.flatMap(report => report.evidence.population));
+  population.push(...childPopulation);
   const gaps: EvidenceGap[] = [
     ...evidence.gaps,
-    ...child.reports.flatMap(report => report.evidence.gaps),
+    ...childGaps,
     ...unfinished.map(observation => ({
       node: { runId: run.id, path: observation.path },
       reason: 'unfinished_execution' as const,
     })),
   ];
-  limitations.push(...child.reports.flatMap(report => report.evidence.limitations));
+  limitations.push(...childLimitations);
   // A row the reader could not decode may be any node, so it leaves the population unknown. An
   // unreadable or contradicted figure on a node the fold already counted hides no node.
   const aiNodes =
@@ -585,7 +600,7 @@ function buildMetricEvidence(
     hasUnknownPopulation(
       limitations.filter(limitation => limitation.reason !== 'record_unreadable')
     ) ||
-    child.reports.some(report => report.evidence.aiNodes === null)
+    childAiNodesUnknown
       ? null
       : population.length;
   const totalLimitations = totalLimitation(run, metric, totals[metric]);
@@ -605,10 +620,7 @@ function buildMetricEvidence(
   }
   if (totals[metric] === null) contributors = [];
   const uniqueContributors = uniqueNodes(contributors);
-  const partial = wrapperPartial(run.id, fold, metric, [
-    ...evidence.partial,
-    ...child.reports.flatMap(report => report.evidence.partial),
-  ]);
+  const partial = wrapperPartial(run.id, fold, metric, [...evidence.partial, ...childPartial]);
   const legacyRecorded = allContributions(fold.usageContributions).flatMap(contribution => {
     const observation = contribution.evidence;
     return observation !== undefined &&
@@ -621,7 +633,7 @@ function buildMetricEvidence(
   const recordedNodes = uniqueNodes([
     ...evidence.recordedNodes,
     ...legacyRecorded,
-    ...child.reports.flatMap(report => report.evidence.recordedNodes),
+    ...childRecorded,
   ]);
   return {
     state: coverageState(totals[metric], aiNodes, uniqueContributors, gaps, partial, limitations),
@@ -721,6 +733,8 @@ function reportedCoverage(runId: string, evidence: MetricEvidence): MetricCovera
   const gaps: UsageGap[] = [];
   const seen = new Set<string>();
   const addGap = (gap: UsageGap, onlyIfNewNode = false): void => {
+    // A node can add the same limitation once per row and graph entry, so one key keeps
+    // the report to one gap per occurrence.
     const key = JSON.stringify([gap.runId ?? '', gap.path ?? null, gap.reason]);
     if (seen.has(key)) return;
     if (onlyIfNewNode && gaps.some(item => item.path === gap.path && item.runId === gap.runId))

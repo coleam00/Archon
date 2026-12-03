@@ -24,7 +24,6 @@ import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { refusedStartLines } from './workflow-attention-text';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { formatSkipCause } from './workflow-node-summaries';
@@ -211,15 +210,13 @@ export async function presentRunResult(
         result.summary
       );
     }
-    const usage = await readPresentationUsage(host, run);
     if (!printRunFacts(workflow, run, '\nWorkflow finished.')) {
       console.log('\nWorkflow completed successfully.');
     }
     printRefusedStart(run);
-    printRunUsage(run, usage);
+    await printRunUsage(host, run);
   } else {
-    const usage = await readPresentationUsage(host, run);
-    printRunUsage(run, usage);
+    await printRunUsage(host, run);
     throw new WorkflowRunFailedError(failureReason(result), detachedProcessOwner);
   }
   return undefined;
@@ -314,20 +311,13 @@ function printRunFacts(workflow: ResolvedWorkflow, run: WorkflowRun | null, lead
   return true;
 }
 
-async function readPresentationUsage(
-  host: WorkflowHost,
-  run: WorkflowRun | null
-): Promise<RunUsageReport | undefined> {
-  return run === null ? undefined : readRunUsageReport(host.deps.store, run);
-}
-
-function runUsageLines(run: WorkflowRun | null, usage?: RunUsageReport): string[] {
-  if (run === null) return ['  Usage: unavailable (persisted run unavailable)'];
-  return usage === undefined ? [] : formatUsageReport(usage);
-}
-
-function printRunUsage(run: WorkflowRun | null, usage?: RunUsageReport): void {
-  for (const line of runUsageLines(run, usage)) console.log(line);
+/** One read, so a present run and its report cannot be paired wrongly. */
+async function printRunUsage(host: WorkflowHost, run: WorkflowRun | null): Promise<void> {
+  const lines =
+    run === null
+      ? ['  Usage: unavailable (persisted run unavailable)']
+      : formatUsageReport(await readRunUsageReport(host.deps.store, run));
+  for (const line of lines) console.log(line);
 }
 
 /**

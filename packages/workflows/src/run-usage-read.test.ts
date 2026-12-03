@@ -3,7 +3,6 @@ import { describe, expect, it, spyOn } from 'bun:test';
 import * as paths from '@archon/paths';
 import {
   readRunUsageReport,
-  readRunUsageReports,
   USAGE_REPORT_EVENT_TYPES,
   type RunUsageReadStore,
 } from './run-usage-read';
@@ -138,56 +137,49 @@ function source(runs: WorkflowRun[], events: WorkflowEventRow[]) {
 }
 
 describe('strict usage history reads', () => {
-  it('batches roots with strict filtered event reads, excludes provider streams and performs no writes', async () => {
-    const roots = [run('one'), run('two')];
-    const fixture = source(
-      roots,
-      roots.map(root => agentEvent(root.id))
-    );
-    const reports = await readRunUsageReports(fixture.store, roots);
+  it('reads one root with strict filtered event reads, excludes provider streams and performs no writes', async () => {
+    const root = run('one');
+    const fixture = source([root], [agentEvent(root.id)]);
+    const report = await readRunUsageReport(fixture.store, root);
     expect(fixture.calls).toEqual([
-      { ids: ['one', 'two'], eventTypes: USAGE_REPORT_EVENT_TYPES, strict: true },
+      { ids: ['one'], eventTypes: USAGE_REPORT_EVENT_TYPES, strict: true },
     ]);
     expect(fixture.calls[0].eventTypes).not.toContain('provider_event');
     expect(fixture.childBatches).toEqual([]);
-    expect(reports.get('one')?.coverage.usd.state).toBe('complete');
-    expect(reports.get('two')?.coverage.usd.state).toBe('complete');
+    expect(report.coverage.usd.state).toBe('complete');
     for (const marker of ['PRIVATE_MESSAGE', 'PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
-      expect(JSON.stringify([...reports])).not.toContain(marker);
+      expect(JSON.stringify(report)).not.toContain(marker);
   });
 
-  it('preserves totals and records every run unavailable when each strict read fails', async () => {
-    const roots = [run('one'), run('two')];
-    const fixture = source(roots, []);
+  it('preserves totals and records the run unavailable when its strict read fails', async () => {
+    const root = run('one');
+    const fixture = source([root], []);
     let attempts = 0;
     fixture.store.listEventsForRuns = async () => {
       attempts++;
       throw new Error('unavailable');
     };
-    const reports = await readRunUsageReports(fixture.store, roots);
-    expect(attempts).toBe(3);
-    for (const root of roots) {
-      const report = reports.get(root.id);
-      expect(report?.totals.usd).toBe(0.25);
-      expect(report?.coverage.usd).toMatchObject({
-        state: 'unknown',
-        recordedNodes: 0,
-        expectedNodes: null,
-      });
-      expect(report?.coverage.usd.gaps).toContainEqual({ reason: 'history_unavailable' });
-    }
+    const report = await readRunUsageReport(fixture.store, root);
+    expect(attempts).toBe(2);
+    expect(report.totals.usd).toBe(0.25);
+    expect(report.coverage.usd).toMatchObject({
+      state: 'unknown',
+      recordedNodes: 0,
+      expectedNodes: null,
+    });
+    expect(report.coverage.usd.gaps).toContainEqual({ reason: 'history_unavailable' });
   });
 
-  it('keeps a readable sibling when another root history fails its strict read', async () => {
-    const roots = [run('bad'), run('good')];
-    const fixture = source(roots, [agentEvent('good')]);
+  it('keeps a readable run when another run history fails its strict read', async () => {
+    const fixture = source([run('bad'), run('good')], [agentEvent('good')]);
     fixture.store.listEventsForRuns = async (ids, _types, options) => {
       if (options?.strict && ids.includes('bad')) throw new SyntaxError('unreadable row');
       return new Map(ids.map(id => [id, id === 'good' ? [agentEvent('good')] : []]));
     };
-    const reports = await readRunUsageReports(fixture.store, roots);
-    expect(reports.get('good')?.coverage.usd.state).toBe('complete');
-    expect(reports.get('bad')?.coverage.usd.gaps).toContainEqual({
+    const good = await readRunUsageReport(fixture.store, run('good'));
+    const bad = await readRunUsageReport(fixture.store, run('bad'));
+    expect(good.coverage.usd.state).toBe('complete');
+    expect(bad.coverage.usd.gaps).toContainEqual({
       reason: 'history_unavailable',
     });
   });
@@ -214,17 +206,17 @@ describe('strict usage history reads', () => {
   });
 
   it('degrades only the run carrying malformed typed metadata, and logs why', async () => {
-    const roots = [run('bad'), run('good')];
     const malformed = agentEvent('bad');
     malformed.data = { ...malformed.data, invocation: { invalid: true } };
-    const fixture = source(roots, [malformed, agentEvent('good')]);
+    const fixture = source([run('bad'), run('good')], [malformed, agentEvent('good')]);
     const before = loggedWarnings.length;
-    const reports = await readRunUsageReports(fixture.store, roots);
-    expect(reports.get('bad')?.coverage.usd.gaps).toContainEqual({
+    const bad = await readRunUsageReport(fixture.store, run('bad'));
+    const good = await readRunUsageReport(fixture.store, run('good'));
+    expect(bad.coverage.usd.gaps).toContainEqual({
       path: 'build',
       reason: 'record_unreadable',
     });
-    expect(reports.get('good')?.coverage.usd.state).toBe('complete');
+    expect(good.coverage.usd.state).toBe('complete');
     // A validation error names the field that failed and never its value, so it is logged whole.
     const warnings = loggedWarnings.slice(before);
     expect(warnings).toHaveLength(1);
@@ -232,19 +224,20 @@ describe('strict usage history reads', () => {
   });
 
   it('keeps the text a store read error quotes out of its warnings', async () => {
-    const fixture = source([run('one'), run('two')], []);
+    const root = run('one');
+    const fixture = source([root], []);
     fixture.store.listEventsForRuns = async () => {
       throw new Error(
         'Failed to list events for runs: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
       );
     };
     const before = loggedWarnings.length;
-    const reports = await readRunUsageReports(fixture.store, [run('one'), run('two')]);
-    expect(reports.get('one')?.coverage.usd.gaps).toContainEqual({
+    const report = await readRunUsageReport(fixture.store, root);
+    expect(report.coverage.usd.gaps).toContainEqual({
       reason: 'history_unavailable',
     });
     const warnings = loggedWarnings.slice(before);
-    expect(warnings).toHaveLength(3);
+    expect(warnings).toHaveLength(2);
     for (const warning of warnings) {
       expect(warning).not.toHaveProperty('err');
       expect(warning).toMatchObject({ errorName: 'Error' });
@@ -270,12 +263,13 @@ describe('strict usage history reads', () => {
     const missing = agentEvent('bad');
     missing.step_name = stepName;
     const fixture = source([run('bad'), run('good')], [missing, agentEvent('good')]);
-    const reports = await readRunUsageReports(fixture.store, [run('bad'), run('good')]);
-    expect(reports.get('bad')?.coverage.usd.gaps).toContainEqual({
+    const bad = await readRunUsageReport(fixture.store, run('bad'));
+    const good = await readRunUsageReport(fixture.store, run('good'));
+    expect(bad.coverage.usd.gaps).toContainEqual({
       reason: 'record_unreadable',
     });
-    expect(reports.get('bad')?.coverage.usd.state).not.toBe('complete');
-    expect(reports.get('good')?.coverage.usd.state).toBe('complete');
+    expect(bad.coverage.usd.state).not.toBe('complete');
+    expect(good.coverage.usd.state).toBe('complete');
   });
 
   it('names deferred usage without a path', async () => {
@@ -431,7 +425,7 @@ describe('strict usage history reads', () => {
     });
   });
 
-  it('keeps convergent cycle reports independent of batch root order', async () => {
+  it('keeps convergent cycle reports independent of read order', async () => {
     const roots = [run('a'), run('b'), run('c'), run('d')];
     const fixture = source(roots, [
       parentEvent(['b'], 0.25, 'a'),
@@ -439,12 +433,9 @@ describe('strict usage history reads', () => {
       parentEvent(['a'], 0.25, 'c'),
       parentEvent(['b'], 0.25, 'd'),
     ]);
-    const batch = await readRunUsageReports(fixture.store, [roots[0], roots[3]]);
-    for (const root of [roots[0], roots[3]]) {
-      const isolated = await readRunUsageReport(fixture.store, root);
-      expect(batch.get(root.id)).toEqual(isolated);
-    }
-    expect(batch.get('d')?.coverage.usd.gaps).toContainEqual({
+    await readRunUsageReport(fixture.store, roots[0]);
+    const last = await readRunUsageReport(fixture.store, roots[3]);
+    expect(last.coverage.usd.gaps).toContainEqual({
       runId: 'b',
       path: 'children',
       reason: 'child_cycle',

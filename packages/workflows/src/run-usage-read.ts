@@ -204,44 +204,18 @@ function resolveEvidence(
   return { result: { evidence }, cycleCut };
 }
 
-export async function readRunUsageReports(
-  store: RunUsageReadStore,
-  roots: readonly WorkflowRun[],
-  options: { events?: ReadonlyMap<string, readonly WorkflowEventRow[]> } = {}
-): Promise<Map<string, RunUsageReport>> {
-  const histories = new Map<string, UsageHistory>();
-  const unavailable = new Map<string, UsageEvidence>();
-  const missing: WorkflowRun[] = [];
-  for (const root of roots) {
-    const events = options.events?.get(root.id);
-    if (events === undefined) missing.push(root);
-    else histories.set(root.id, readHistory(root, events));
-  }
-  await loadHistories(store, missing, histories, unavailable);
-  await loadReferencedChildren(store, roots, histories, unavailable);
-  const cache = new Map<string, UsageEvidence>();
-  const result = new Map<string, RunUsageReport>();
-  for (const root of roots) {
-    const resolved = resolveEvidence(root.id, histories, unavailable, cache, new Set());
-    result.set(
-      root.id,
-      'evidence' in resolved.result
-        ? toRunUsageReport(resolved.result.evidence)
-        : unknownRunUsageReport(root, 'history_unavailable')
-    );
-  }
-  return result;
-}
-
 export async function readRunUsageReport(
   store: RunUsageReadStore,
   run: WorkflowRun,
   options: { events?: readonly WorkflowEventRow[] } = {}
 ): Promise<RunUsageReport> {
-  const reports = await readRunUsageReports(
-    store,
-    [run],
-    options.events === undefined ? {} : { events: new Map([[run.id, options.events]]) }
-  );
-  return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+  const histories = new Map<string, UsageHistory>();
+  const unavailable = new Map<string, UsageEvidence>();
+  if (options.events === undefined) await loadHistories(store, [run], histories, unavailable);
+  else histories.set(run.id, readHistory(run, options.events));
+  await loadReferencedChildren(store, [run], histories, unavailable);
+  const resolved = resolveEvidence(run.id, histories, unavailable, new Map(), new Set());
+  return 'evidence' in resolved.result
+    ? toRunUsageReport(resolved.result.evidence)
+    : unknownRunUsageReport(run, 'history_unavailable');
 }
