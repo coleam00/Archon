@@ -1168,6 +1168,11 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_conversation
   ON remote_agent_workflow_runs(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_status
   ON remote_agent_workflow_runs(status);
+-- The dashboard lists one codebase's runs newest first, and counts them by status.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started
+  ON remote_agent_workflow_runs(codebase_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status
+  ON remote_agent_workflow_runs(codebase_id, status);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv
   ON remote_agent_workflow_runs(parent_conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id
