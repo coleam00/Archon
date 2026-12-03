@@ -41,6 +41,7 @@ import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schema
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
+import { readRunItemId } from './item-of-run';
 import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
 import { itemDependencySchema, readDependsOn } from './item-depends-on';
 import { readWorkOrder } from './work-order';
@@ -823,16 +824,15 @@ export async function placeItem(
 }
 
 /**
- * Read the item the run `runId` belongs to: the item of its root run, since a `workflow:`
+ * Read the item a run belongs to: the item of its root run, since a `workflow:`
  * child carries no item of its own. Null when the run is unknown or its root names no item.
  */
 export async function readItemOfRun(
   source: ItemReadSource,
-  runId: string
+  runOrId: Parameters<typeof readRunItemId>[1]
 ): Promise<ItemRead | null> {
-  let run = await source.store.getWorkflowRun(runId);
-  while (run?.parent_run_id) run = await source.store.getWorkflowRun(run.parent_run_id);
-  if (!run?.item_id) return null;
-  const item = await source.store.getItem(run.item_id);
+  const itemId = await readRunItemId(source.store, runOrId);
+  if (itemId === null) return null;
+  const item = await source.store.getItem(itemId);
   return item === null ? null : readItem(source, item.projectKey, item.key);
 }
