@@ -1,15 +1,16 @@
 /**
- * A `pr.merge` from a run records itself on the run's item when the forge applied it, or
- * refused it because the pull request was already merged: the merge, as `workflow merged`
- * records it, and the landing branch, as `workflow landing` does. The facts come from the
- * forge's answer, never from the request: the merge result, or the refusal's evidence of
- * the earlier merge. The store keeps the first merge, and a landing is written only when
- * the item has none, so no writer's landing is ever replaced. A repeat, a pack that still
- * calls `recordMerge` afterwards, or a merge of another pull request changes no record.
+ * What a run's forge call records on the run's item. A `pr.merge` records itself when the
+ * forge applied it, or refused it because the pull request was already merged; the facts
+ * come from the forge's answer, never from the request: the merge result, or the refusal's
+ * evidence of the earlier merge. `recordForgeMerge` owns the rule for what is written. An
+ * applied `pr.create` records the pull request as the item's change, which a run's end then
+ * reads the forge through for a merge made any other way.
  */
 import { closeDatabase } from '@archon/core/db/connection';
+import { recordForgeMerge, type ForgeMergeRecord } from '@archon/workflows/item-merge-record';
 import { readCallingNode } from '../utils/calling-node';
 import { createCliWorkflowHost } from '../utils/workflow-host';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { NoRunItemError, resolveRunItem } from './item-target';
 
@@ -23,49 +24,60 @@ export interface RunMergeFacts {
   branch: string;
 }
 
+/** The run's item, or undefined for a run on none. A file-store run is never on an item. */
+async function runItem(
+  runId: string
+): Promise<{ host: WorkflowHost; item: WorkflowItem } | undefined> {
+  const host = await createCliWorkflowHost();
+  try {
+    return { host, item: await resolveRunItem(host, runId) };
+  } catch (error) {
+    if (error instanceof NoRunItemError) return undefined;
+    throw error;
+  }
+}
+
 /**
  * `no_merge_time`: the run is on an item, but the plugin reported no merge time, so
- * nothing is recorded rather than a time the forge did not give. `landing_kept`: the merge
- * is recorded, and the landing the item already had is kept. `already_recorded`: the item
- * already has its merge and landing, or a merge of another change, so nothing is written. A file-store run is never on an item, so it resolves to `no_item`.
+ * nothing is recorded rather than a time the forge did not give.
  */
 export async function recordRunMerge(
   runId: string,
   facts: RunMergeFacts,
   env: NodeJS.ProcessEnv
-): Promise<'recorded' | 'landing_kept' | 'already_recorded' | 'no_item' | 'no_merge_time'> {
+): Promise<ForgeMergeRecord | 'no_item' | 'no_merge_time'> {
   try {
-    const host = await createCliWorkflowHost();
-    let item: WorkflowItem;
-    try {
-      item = await resolveRunItem(host, runId);
-    } catch (error) {
-      if (error instanceof NoRunItemError) return 'no_item';
-      throw error;
-    }
-    const { at, branch, change, commit } = facts;
+    const found = await runItem(runId);
+    if (found === undefined) return 'no_item';
+    const { at } = facts;
     if (at === undefined) return 'no_merge_time';
-    const fromRun = readCallingNode(runId, env);
-    const { store } = host.deps;
-    const target = { projectKey: item.projectKey, key: item.key };
-    const recorded = await store.recordItemMerge({
-      ...target,
+    return await recordForgeMerge(
+      found.host.deps.store,
+      found.item,
+      { ...facts, at },
+      { via: 'forge', fromRun: readCallingNode(runId, env) }
+    );
+  } finally {
+    await closeDatabase();
+  }
+}
+
+/** Record the pull request a run's `pr.create` opened as its item's change. */
+export async function recordRunChange(
+  runId: string,
+  change: string,
+  env: NodeJS.ProcessEnv
+): Promise<'recorded' | 'no_item'> {
+  try {
+    const found = await runItem(runId);
+    if (found === undefined) return 'no_item';
+    const { projectKey, key } = found.item;
+    await found.host.deps.store.recordItemChange({
+      projectKey,
+      key,
       change,
-      commit,
-      at,
-      via: 'forge',
-      fromRun,
+      fromRun: readCallingNode(runId, env),
     });
-    if (recorded === null) throw new Error(`No item '${target.key}' in this project.`);
-    // A merge of another change already on the item: its landing is not this change's.
-    if (!recorded.recorded && recorded.merge.change !== change) return 'already_recorded';
-    // The landing is written only when the item has none. One already there, from an
-    // operator's `workflow landing`, an earlier record or any other writer, is kept. A
-    // missing one is filled: `workflow merged` writes none, and a run can stop between the
-    // two writes.
-    if ((await store.getItemLanding(item.id)) !== null)
-      return recorded.recorded ? 'landing_kept' : 'already_recorded';
-    await store.recordItemLanding({ ...target, branch, fromRun });
     return 'recorded';
   } finally {
     await closeDatabase();

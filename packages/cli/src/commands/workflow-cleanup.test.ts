@@ -16,7 +16,12 @@ import {
   getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
+import type {
+  DeletedWorkflowRun,
+  RunEventRetention,
+  RunEventRetentionBatch,
+  RunFilesRetention,
+} from '@archon/workflows/store';
 import {
   formatBytes,
   workflowCleanupCommand,
@@ -220,9 +225,17 @@ test('--orphans --yes refuses while another store history is on this ARCHON_HOME
   expect(err.join('\n')).toContain('a SQLite database');
 });
 
-/** A store whose guards already ran: `eligible` are past the window, retiring them once. */
-function storeRetaining(eligible: DeletedWorkflowRun[], kept: RunFilesRetention['kept'] = []) {
+/**
+ * A store whose guards already ran: `eligible` are past the window, retiring them once, and
+ * `events` compactable event rows, removed in one batch.
+ */
+function storeRetaining(
+  eligible: DeletedWorkflowRun[],
+  kept: RunFilesRetention['kept'] = [],
+  events = 0
+) {
   const retired = new Set<string>();
+  let remaining = events;
   return {
     deps: {
       store: {
@@ -236,6 +249,15 @@ function storeRetaining(eligible: DeletedWorkflowRun[], kept: RunFilesRetention[
             .filter(runId => ids.includes(runId) && !retired.has(runId));
           for (const runId of runIds) retired.add(runId);
           return { runIds };
+        },
+        countRunEventsPastRetention: async (): Promise<RunEventRetention> => ({
+          kind: 'events',
+          events: remaining,
+        }),
+        deleteRunEventsPastRetention: async (): Promise<RunEventRetentionBatch> => {
+          const events = remaining;
+          remaining = 0;
+          return { kind: 'events', events, next: null };
         },
         getCodebase: async () => null,
       },
@@ -336,4 +358,14 @@ test('--retention prints each project with the size of the files that go there',
   expect(await workflowRetentionCommand(host, { yes: false })).toBe(0);
   expect(out).toContain(`${root}: 1 run(s), ${formatBytes(2000)}`);
   expect(out).toContain(`${other}: 1 run(s), ${formatBytes(3000)}`);
+});
+
+test('--retention counts the event rows it would remove, and removes them with --yes', async () => {
+  const host = storeRetaining([], [], 42);
+  const eventLine = () => out.find(line => line.includes('event row(s)'));
+  expect(await workflowRetentionCommand(host, { yes: false })).toBe(0);
+  expect(eventLine()).toStartWith('Would remove 42 streamed provider event row(s)');
+  out = [];
+  expect(await workflowRetentionCommand(host, { yes: true })).toBe(0);
+  expect(eventLine()).toStartWith('Removed 42 streamed provider event row(s)');
 });

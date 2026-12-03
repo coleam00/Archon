@@ -24,6 +24,7 @@ import { discoverScriptsForCwd } from './script-discovery';
 import { resolveContinuationWorkflow } from './run-source';
 import { resolveFanOutChildDefinition } from './dag/nodes/compose-fan-out/compose-fan-out';
 import { packCopies, packWorkflows } from './pack-graph';
+import { packSettingsKey } from './pack-key';
 import {
   captureWorkflowSource,
   capturedSourceRoots,
@@ -75,6 +76,8 @@ interface PackFixture {
   files: Record<string, string>;
   /** Keys a newer Archon would write into the manifest and the receipt. */
   newerKeys?: true;
+  /** The `owner` the manifest declares. */
+  owner?: string;
 }
 
 /** Write a pack exactly where `archon plugin add` puts one. */
@@ -86,6 +89,7 @@ async function install(pack: PackFixture): Promise<void> {
     name: pack.name,
     description: 'fixture pack',
     entrypoints: pack.entrypoints,
+    ...(pack.owner !== undefined && { owner: pack.owner }),
     ...(pack.newerKeys && { skills: ['review'], compatibility: { archon: '>=0.1.0', min: 1 } }),
   };
   const tree = packTreePath(pluginsDir, pack.id, pack.commit);
@@ -261,6 +265,7 @@ nodes:
     const expected: WorkflowPack = {
       key: 'acme.review-kit',
       source: 'installed',
+      published: { owner: 'acme', name: 'review-kit' },
       settings: { depth: { type: 'string', default: 'shallow' } },
     };
     // The `review` entrypoint publishes `name: code-review`; within the pack it stays that.
@@ -269,6 +274,18 @@ nodes:
       ...expected,
       workflow: 'helper',
     });
+  });
+
+  test('two installed packs of one name keep their own settings files, whatever owner their manifests declare', async () => {
+    await install({ ...reviewKit(), owner: 'acme' });
+    await install({ ...reviewKit(), id: 'bob/packs/review-kit', owner: 'acme' });
+    const { workflows } = await discover();
+    const keyOf = (name: string): string | undefined => {
+      const pack = workflows.find(entry => entry.workflow.name === name)?.workflow.pack;
+      return pack && packSettingsKey(pack);
+    };
+    expect(keyOf(REVIEW)).toBe('acme.review-kit');
+    expect(keyOf('bob/review-kit:review')).toBe('bob.review-kit');
   });
 
   test('entrypoints are dispatchable as owner/plugin:entrypoint; support workflows only compose', async () => {
@@ -657,6 +674,29 @@ describe('a pack folder given as the source', () => {
   const discoverFrom = (source: string): ReturnType<typeof discoverWorkflowsWithConfig> =>
     discoverWorkflowsWithConfig(source, loadConfig, providerRegistry);
 
+  test('declares its published identity with an owner, keeping its key', async () => {
+    const folder = await packFolder('local', { owner: 'acme' });
+    const live = await discoverFrom(folder);
+    const local = live.workflows.find(entry => entry.workflow.name === 'code-review');
+    expect(local?.workflow.pack).toMatchObject({
+      key: 'review-kit',
+      source: 'project',
+      published: { owner: 'acme', name: 'review-kit' },
+    });
+  });
+
+  test("spells its declared owner as the installed copy's receipt does, so both read one file", async () => {
+    await install({ ...reviewKit(), id: 'Acme/packs/review-kit' });
+    const folder = await packFolder('local', { owner: 'acme' });
+    const live = await discoverFrom(folder);
+    const local = live.workflows.find(entry => entry.workflow.name === 'code-review');
+    const installed = live.workflows.find(
+      entry => entry.workflow.name === 'Acme/review-kit:review'
+    );
+    expect(local?.workflow.pack?.published).toEqual({ owner: 'Acme', name: 'review-kit' });
+    expect(packSettingsKey(local!.workflow.pack!)).toBe(packSettingsKey(installed!.workflow.pack!));
+  });
+
   test('is the project pack that runs, live and from its capture, beside the installed copy', async () => {
     await install(reviewKit(COMMIT_A, 'installed'));
     const folder = await packFolder('local');
@@ -665,6 +705,8 @@ describe('a pack folder given as the source', () => {
     const local = live.workflows.find(entry => entry.workflow.name === 'code-review');
     expect(local?.source).toBe('project');
     expect(local?.workflow.pack?.key).toBe('review-kit');
+    // Its manifest declares no owner, so its settings are keyed by `key`.
+    expect(local?.workflow.pack).not.toHaveProperty('published');
     expect(local?.workflow.description).toBe('Review a change (local)');
     // The installed copy is still in reach under its own name and bytes.
     const installed = live.workflows.find(entry => entry.workflow.name === REVIEW);

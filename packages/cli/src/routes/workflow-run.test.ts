@@ -103,13 +103,7 @@ async function invoke(
   }
   const run = mock<typeof commands.workflowRunCommand>(async () => {});
   let exitCode: number | undefined;
-  let stdout = '';
   let storedRun: WorkflowRun | null | undefined;
-  const write = spyOn(process.stdout, 'write').mockImplementation((chunk, callback) => {
-    stdout += String(chunk);
-    if (typeof callback === 'function') callback();
-    return true;
-  });
   const result = await captureWorkflowCommand(home, async host => {
     process.env.ARCHON_DETACHED_RUN_OWNER = options.detachedOwner === false ? '' : '1';
     process.env.ARCHON_DETACHED_LAUNCH_TOKEN = options.missingToken ? '' : 'launch-token';
@@ -161,9 +155,15 @@ async function invoke(
       get.mockRestore();
     }
   });
-  write.mockRestore();
   expect(result.status, result.output).toBe(0);
-  return { run, exitCode, output: result.output, stderr: result.stderr, stdout, storedRun };
+  return {
+    run,
+    exitCode,
+    output: result.output,
+    stderr: result.stderr,
+    stdout: result.stdout,
+    storedRun,
+  };
 }
 
 test.each([false, true])(

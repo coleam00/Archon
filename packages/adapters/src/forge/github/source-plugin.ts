@@ -3,8 +3,10 @@ import type { z } from '@hono/zod-openapi';
 import {
   type ForgeEvent,
   isObservedOnlyEvent,
+  admittedLabellers,
   mapForgeInputs,
   matchForgeEvent,
+  predicateValues,
   readForgeEventField,
 } from '@archon/forge';
 import { normalizeGitHubWebhook } from './normalize-event';
@@ -378,8 +380,8 @@ function waitAcceptances(
 }
 
 /**
- * The label reads this source's `label.changed` bindings name, one per label name, and the
- * label bindings it cannot observe, with why.
+ * The label reads this source's `label.changed` bindings name, one per label name with the
+ * labellers its binding admits, and the label bindings it cannot observe, with why.
  */
 function labelReadsOf(config: GitHubSourceConfig): ObservedLabels {
   const reads: ObservedLabels['reads'] = [];
@@ -387,16 +389,13 @@ function labelReadsOf(config: GitHubSourceConfig): ObservedLabels {
   for (const binding of config.bindings) {
     const { selector, bindingId } = binding;
     if (selector.kind !== 'label.changed') continue;
-    const names = (selector.predicates ?? []).flatMap(predicate =>
-      predicate.field !== 'label.name'
-        ? []
-        : predicate.equals === undefined
-          ? (predicate.in ?? [])
-          : [predicate.equals]
-    );
+    const names = predicateValues(selector, 'label.name').flat();
+    const labellers = admittedLabellers(selector);
     const read = labelReadOf(config, binding, names);
     if ('reason' in read) unserved.push({ bindingId, reason: read.reason });
-    else for (const label of new Set(names)) reads.push({ bindingId, repo: read.repo, label });
+    else
+      for (const label of new Set(names))
+        reads.push({ bindingId, repo: read.repo, label, ...(labellers && { labellers }) });
   }
   return { reads, unserved };
 }

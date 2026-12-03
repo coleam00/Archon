@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -45,30 +45,15 @@ async function dryRun(
   workflow: string,
   source: string | null = fx.source
 ): Promise<DryRunResult> {
-  // The JSON result goes through process.stdout.write, which captureCommand does not see.
-  let json = '';
-  const write = spyOn(process.stdout, 'write').mockImplementation(((
-    chunk: string | Uint8Array,
-    ...rest: unknown[]
-  ) => {
-    json += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
-    const done = rest.find(arg => typeof arg === 'function') as (() => void) | undefined;
-    done?.();
-    return true;
-  }) as typeof process.stdout.write);
-  let result: Awaited<ReturnType<typeof captureWorkflowCommand>>;
-  try {
-    result = await captureWorkflowCommand(fx.home, async host => {
-      await workflowRunCommand(host, fx.target, workflow, '', {
-        ...(source === null ? {} : { discoveryCwd: source }),
-        dryRun: true,
-        defaultStubs: true,
-        json: true,
-      });
+  const result = await captureWorkflowCommand(fx.home, async host => {
+    await workflowRunCommand(host, fx.target, workflow, '', {
+      ...(source === null ? {} : { discoveryCwd: source }),
+      dryRun: true,
+      defaultStubs: true,
+      json: true,
     });
-  } finally {
-    write.mockRestore();
-  }
+  });
+  const json = result.stdout;
   if (!json.trim()) throw new Error(`No dry-run result in output:\n${result.output}`);
   return dryRunResultSchema.parse(JSON.parse(json));
 }
@@ -209,26 +194,14 @@ describe('workflow run --dry-run --workflow-source', () => {
     installDemoPack(fx);
 
     // Under --json the copy report goes to stderr; stdout carries only the run's payload.
-    const stdoutWrite = spyOn(process.stdout, 'write').mockImplementation(((
-      _chunk: string | Uint8Array,
-      ...rest: unknown[]
-    ) => {
-      (rest.find(arg => typeof arg === 'function') as (() => void) | undefined)?.();
-      return true;
-    }) as typeof process.stdout.write);
-    let result: Awaited<ReturnType<typeof captureWorkflowCommand>>;
-    try {
-      result = await captureWorkflowCommand(fx.home, async host => {
-        await workflowRunCommand(host, fx.target, 'probe', '', {
-          discoveryCwd: fx.source,
-          noWorktree: true,
-          folder: true,
-          json: true,
-        });
+    const result = await captureWorkflowCommand(fx.home, async host => {
+      await workflowRunCommand(host, fx.target, 'probe', '', {
+        discoveryCwd: fx.source,
+        noWorktree: true,
+        folder: true,
+        json: true,
       });
-    } finally {
-      stdoutWrite.mockRestore();
-    }
+    });
 
     expect(result.status, result.output).toBe(0);
     expect(result.stderr).toContain(`Pack 'demo-pack' loaded from ${fx.source}`);

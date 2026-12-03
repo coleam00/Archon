@@ -57,6 +57,8 @@ import type { WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
   DeletedWorkflowRun,
   FanOutCancelReason,
+  RunEventRetention,
+  RunEventRetentionBatch,
   RunFilesRetention,
   OperatorPauseRequest,
   SourceReleaseWrite,
@@ -304,6 +306,21 @@ export interface IWorkflowStore
   recordItemLanding(
     input: import('./schemas/item-landing').ItemLandingReport
   ): Promise<import('./schemas/item-landing').ItemLanding>;
+  /** The change recorded on an item; null when none is. An unreadable row is reported, not thrown. */
+  getItemChange(
+    itemId: string
+  ): Promise<
+    | import('./schemas/item-change').ItemChange
+    | import('./schemas/item-change').ItemChangeDegraded
+    | null
+  >;
+  /**
+   * Record the change proposed for the item `key` names, such as its pull request URL,
+   * writing the item on first use. Recording again replaces it.
+   */
+  recordItemChange(
+    input: import('./schemas/item-change').ItemChangeReport
+  ): Promise<import('./schemas/item-change').ItemChange>;
   /** Set the title of the item `key` names, writing the item on first use; again replaces it. */
   recordItemTitle(input: {
     projectKey: string;
@@ -397,8 +414,8 @@ export interface IWorkflowStore
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
   /**
-   * Runs older than the window `deleteOldWorkflowRuns` measures whose files were never
-   * retired, split into those whose files may go and those its guards keep. Reads only.
+   * Runs that ended more than `olderThanDays` days ago whose files were never retired,
+   * split into those whose files may go and those its guards keep. Reads only.
    */
   listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention>;
   /**
@@ -408,6 +425,22 @@ export interface IWorkflowStore
    * so the caller may remove its files. A run claimed once is never returned again.
    */
   retireRunFiles(runIds: readonly string[], olderThanDays: number): Promise<{ runIds: string[] }>;
+  /**
+   * How many rows retention would delete (`DISPOSABLE_PROVIDER_EVENT_TYPES`), in the events
+   * table or its archive, of every run `listRunFilesRetention` would call eligible, whether
+   * or not its files were retired. Reads only.
+   */
+  countRunEventsPastRetention(olderThanDays: number): Promise<RunEventRetention>;
+  /**
+   * One bounded batch of the deletion `countRunEventsPastRetention` counts, for good: it
+   * examines at most `limit` rows from `after` (null to start), deletes those the rule
+   * matches with their archive copies, and checks the guards again inside its transaction.
+   * A caller repeats with `next` until it is null.
+   */
+  deleteRunEventsPastRetention(
+    olderThanDays: number,
+    batch: { after: string | null; limit: number }
+  ): Promise<RunEventRetentionBatch>;
   /** Event reads use explicit UTC offsets; batched reads preserve durable append order. */
   listWorkflowEvents(
     runId: string,
