@@ -344,6 +344,7 @@ describe('recorded usage coverage', () => {
           gaps: [
             { runId: 'left', path: 'build', reason: 'unsupported' },
             { runId: 'right', path: 'build', reason: 'unsupported' },
+            { runId: 'right', reason: 'history_unavailable' },
           ],
         },
         inputTokens: { state: 'not_applicable', recordedNodes: 0, expectedNodes: 0, gaps: [] },
@@ -353,6 +354,7 @@ describe('recorded usage coverage', () => {
     const lines = formatUsageReport(result);
     const gaps = lines.filter(line => line.includes('build (child run)'));
     expect(gaps).toHaveLength(2);
+    expect(lines).toContain('    child run: cost run history could not be read');
     expect(lines.join('\n')).not.toContain('left');
     expect(lines.join('\n')).not.toContain('right');
   });
