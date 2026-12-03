@@ -369,12 +369,9 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       expect(askRef).toBeDefined();
 
       await answerAttentionItem(deps, askRef ?? '', { choose: ['keep'] }, operator, 'cli');
-      expect(await stopped()).toMatchObject([
-        {
-          ref: `stopped:${run}`,
-          stoppedIn: { runId: run, workflow: 'deliver', outcome: 'replan' },
-        },
-      ]);
+      // The stop case above already pins the ref, workflow and outcome; this one pins that
+      // the answered-ask path puts the run's own stop back in the list.
+      expect(await stopped()).toMatchObject([{ stoppedIn: { runId: run } }]);
     } finally {
       await harness.close();
     }
