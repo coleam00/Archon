@@ -98,7 +98,7 @@ function tableRow(cells: readonly string[]): string {
 
 /** One line, with the table's separator escaped. */
 function cell(value: string): string {
-  return value.replace(/\s+/g, ' ').replaceAll('|', '\\|');
+  return withoutMentions(value.replace(/\s+/g, ' ').replaceAll('|', '\\|'));
 }
 
 /** A marked comment: the marker the upsert finds it by, and its body. */
@@ -248,10 +248,18 @@ export function renderResult(
 function quote(text: string): string {
   return text
     .split(/\r?\n/)
-    .map(textLine => `> ${textLine}`)
+    .map(textLine => `> ${withoutMentions(textLine)}`)
     .join('\n');
 }
 
 function line(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
+  return withoutMentions(text.replace(/\s+/g, ' ').trim());
+}
+
+/**
+ * A forge-neutral separator after every `@`, so free text that names an account or a
+ * package reads as written without becoming a notification.
+ */
+function withoutMentions(text: string): string {
+  return text.replaceAll('@', '@\u200b');
 }
