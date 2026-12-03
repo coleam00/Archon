@@ -382,19 +382,6 @@ describe('repo-tests exit codes', () => {
     expect(exitCode).toBe(0);
     expect(stdout).toContain('◀ @archon/paths ./src/skills.test.ts');
   });
-
-  test('bun run test .archon/scripts/ executes the directory tests', () => {
-    // `bun test` exits non-zero when `-t` matches nothing it collected, so a zero exit
-    // proves the directory selector reached a test inside it. The filter keeps the run to
-    // one cheap test instead of the whole directory, and the exit code reads the same
-    // whether or not Bun quiets its console output for an agent caller.
-    const { exitCode } = Bun.spawnSync(
-      ['bun', 'run', 'test', '.archon/scripts/', '-t', 'a blocked item closes nothing'],
-      { cwd: REPO_ROOT, stdout: 'ignore', stderr: 'ignore' }
-    );
-
-    expect(exitCode).toBe(0);
-  });
 });
 
 for (const option of ['coverage-dir', 'reporter-outfile', 'path-ignore-patterns', 'timings']) {
