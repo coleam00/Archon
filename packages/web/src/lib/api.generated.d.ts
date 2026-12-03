@@ -5182,6 +5182,83 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/codebases/{id}/forge': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A project's repository on its forge: facts, counts and the newest open items */
+    get: {
+      parameters: {
+        query?: {
+          /** @description 'true' reads the forge again instead of answering from a read of the last minute, and later requests get the new answer. */
+          refresh?: 'true' | 'false';
+        };
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description The forge state. A project with no forge and a failed forge read are states of this resource, not errors. */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectForge'];
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Codebase not found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be identified */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/web-push/key': {
     parameters: {
       query?: never;
@@ -7067,7 +7144,10 @@ export interface components {
           }
         | unknown;
       item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
       codebase_name: string | null;
+      item_key: string | null;
       platform_type: string | null;
       worker_platform_id: string | null;
       parent_platform_id: string | null;
@@ -8414,6 +8494,40 @@ export interface components {
             hostId: string;
             behind: number;
           };
+        }
+      | {
+          /** @enum {string} */
+          kind: 'no_waker';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          continuations: {
+            runId: string;
+            workflow: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+          }[];
+          lastPass: string | null;
+          wakeWith: string[];
         };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
@@ -8933,6 +9047,40 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'no_waker';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            continuations: {
+              runId: string;
+              workflow: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+            }[];
+            lastPass: string | null;
+            wakeWith: string[];
           }
         | unknown;
     };
@@ -9601,6 +9749,40 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'no_waker';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            continuations: {
+              runId: string;
+              workflow: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+            }[];
+            lastPass: string | null;
+            wakeWith: string[];
           }
       )[];
       answers: (
@@ -10622,6 +10804,40 @@ export interface components {
                 behind: number;
               };
             }
+          | {
+              /** @enum {string} */
+              kind: 'no_waker';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string | null;
+              continuations: {
+                runId: string;
+                workflow: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+              }[];
+              lastPass: string | null;
+              wakeWith: string[];
+            }
         )[];
         answers: (
           | {
@@ -11562,6 +11778,40 @@ export interface components {
                   hostId: string;
                   behind: number;
                 };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'no_waker';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                continuations: {
+                  runId: string;
+                  workflow: string;
+                  project: {
+                    key: string;
+                    codebaseId: string | null;
+                    name: string;
+                  } | null;
+                }[];
+                lastPass: string | null;
+                wakeWith: string[];
               };
         }
       | (
@@ -11860,6 +12110,7 @@ export interface components {
       message: string;
       files: {
         removedBytes: number;
+        removedSourceEntries: number;
         failed: {
           path: string;
           error: string;
@@ -11950,6 +12201,8 @@ export interface components {
           }
         | unknown;
       item_id: string | null;
+      /** Format: date-time */
+      files_retired_at: string | null;
       /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
@@ -12822,6 +13075,7 @@ export interface components {
           instrument: string | null;
           measured_by: string[];
           value: number;
+          median?: number;
           n: number;
           interval: {
             low: number;
@@ -13151,6 +13405,15 @@ export interface components {
               metric: string;
               cost_of?: string;
             }
+          | {
+              /** @enum {string} */
+              shape: 'score';
+              title: string;
+              metric: string;
+              /** @enum {string} */
+              statistic: 'mean' | 'median';
+              unit: string;
+            }
         )[];
       }[];
       errors: {
@@ -13180,6 +13443,7 @@ export interface components {
       lastPass: {
         at: string;
         pid: number;
+        host?: string;
         ok: boolean;
         parts: {
           wake?: {
@@ -13191,6 +13455,23 @@ export interface components {
             at: string;
             ok: boolean;
             errors: string[];
+          };
+          retention?: {
+            at: string;
+            ok: boolean;
+            errors: string[];
+            runs?: number;
+            bytes?: number;
+            kept?: {
+              runId: string;
+              reason: string;
+              detail?: string;
+            }[];
+            unlocated?: {
+              runId: string;
+              reason: string;
+            }[];
+            events?: number;
           };
         };
         lastFailure?: {
@@ -13384,6 +13665,15 @@ export interface components {
               title: string;
               metric: string;
               cost_of?: string;
+            }
+          | {
+              /** @enum {string} */
+              shape: 'score';
+              title: string;
+              metric: string;
+              /** @enum {string} */
+              statistic: 'mean' | 'median';
+              unit: string;
             }
         )[];
         problem: string | null;
@@ -13720,6 +14010,211 @@ export interface components {
       updated_at: string;
       days_since_activity: number;
     };
+    ProjectForge:
+      | {
+          /** @enum {string} */
+          kind: 'none';
+        }
+      | {
+          /** @enum {string} */
+          kind: 'unresolved';
+          error: {
+            /** @enum {string} */
+            kind:
+              | 'unavailable'
+              | 'rate_limited'
+              | 'no_plugin_for_host'
+              | 'unsupported_op'
+              | 'no_credential'
+              | 'authorization'
+              | 'not_found'
+              | 'conflict'
+              | 'forge_error'
+              | 'invalid_request'
+              | 'invalid_response'
+              | 'duplicate_host'
+              | 'process_failed'
+              | 'timeout';
+            message: string;
+          };
+        }
+      | {
+          /** @enum {string} */
+          kind: 'forge';
+          forge: {
+            name: string;
+            icon?: string;
+          };
+          repo: {
+            host: string;
+            path: string;
+          };
+          plugin: {
+            name: string;
+            version: string;
+          };
+          overview:
+            | {
+                /** @enum {string} */
+                status: 'ok';
+                /** Format: date-time */
+                syncedAt: string;
+                value: {
+                  repo: {
+                    host: string;
+                    path: string;
+                    /** @enum {boolean} */
+                    hostClaim?: true;
+                  };
+                  /** Format: date-time */
+                  since: string;
+                  /** Format: uri */
+                  url: string;
+                  name: string;
+                  description?: string | null;
+                  stars?: number;
+                  forks?: number;
+                  default_branch?: string;
+                  latest_release?: {
+                    name: string;
+                    /** Format: uri */
+                    url: string;
+                  } | null;
+                  actor?: {
+                    login: string;
+                  };
+                  stats: {
+                    issues_open?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    issues_unlabeled?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    issues_bugs?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    issues_assigned_to_actor?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    prs_open?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    prs_draft?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    prs_review_requested_from_actor?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    prs_merged_since?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                    issues_closed_since?: {
+                      count: number;
+                      /** Format: uri */
+                      url: string;
+                    };
+                  };
+                  pull_requests?: {
+                    ref: {
+                      repo: {
+                        host: string;
+                        path: string;
+                        /** @enum {boolean} */
+                        hostClaim?: true;
+                      };
+                      number: number;
+                    };
+                    /** @enum {string} */
+                    kind: 'issue' | 'pr';
+                    /** Format: uri */
+                    url: string;
+                    /** @enum {string} */
+                    state: 'open' | 'closed';
+                    title: string;
+                    /** Format: date-time */
+                    updatedAt: string;
+                    author?: {
+                      host: string;
+                      id: string;
+                      login: string | null;
+                      /** @enum {string|null} */
+                      type?: 'user' | 'bot' | 'organization' | null;
+                    } | null;
+                    labels?: string[];
+                    is_draft?: boolean;
+                  }[];
+                  issues?: {
+                    ref: {
+                      repo: {
+                        host: string;
+                        path: string;
+                        /** @enum {boolean} */
+                        hostClaim?: true;
+                      };
+                      number: number;
+                    };
+                    /** @enum {string} */
+                    kind: 'issue' | 'pr';
+                    /** Format: uri */
+                    url: string;
+                    /** @enum {string} */
+                    state: 'open' | 'closed';
+                    title: string;
+                    /** Format: date-time */
+                    updatedAt: string;
+                    author?: {
+                      host: string;
+                      id: string;
+                      login: string | null;
+                      /** @enum {string|null} */
+                      type?: 'user' | 'bot' | 'organization' | null;
+                    } | null;
+                    labels?: string[];
+                    is_draft?: boolean;
+                  }[];
+                };
+              }
+            | {
+                /** @enum {string} */
+                status: 'failed';
+                error: {
+                  /** @enum {string} */
+                  kind:
+                    | 'unavailable'
+                    | 'rate_limited'
+                    | 'no_plugin_for_host'
+                    | 'unsupported_op'
+                    | 'no_credential'
+                    | 'authorization'
+                    | 'not_found'
+                    | 'conflict'
+                    | 'forge_error'
+                    | 'invalid_request'
+                    | 'invalid_response'
+                    | 'duplicate_host'
+                    | 'process_failed'
+                    | 'timeout';
+                  message: string;
+                };
+                remedy?: string;
+              };
+        };
     WebPushKey: {
       publicKey: string;
     };

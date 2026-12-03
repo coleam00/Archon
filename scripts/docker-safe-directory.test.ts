@@ -17,20 +17,6 @@ async function assertTrustFiles(
   if (newlinePath) expect(await Bun.file(sibling).text()).toBe(siblingContents);
 }
 
-/** Boot while another writer holds the global config lock, then release it. */
-async function bootWhileConfigLockHeld(env: Record<string, string>, config: string): Promise<void> {
-  await writeFile(`${config}.lock`, 'held');
-  const boot = Bun.spawn(['bash', resolve(import.meta.dir, '../docker-entrypoint.sh')], {
-    env,
-    stderr: 'pipe',
-  });
-  await Bun.sleep(1_000);
-  expect(boot.exitCode).toBeNull();
-  expect(await Bun.file(`${config}.lock`).text()).toBe('held');
-  await unlink(`${config}.lock`);
-  expect(await boot.exited).toBe(0);
-}
-
 test.skipIf(process.platform === 'win32').each([false, true])(
   'Docker startup preserves exact effective trust (newline path: %s)',
   async newlinePath => {
@@ -149,14 +135,8 @@ fi
     });
     expect(scan.exitCode).toBe(7);
     expect(scan.stderr.toString()).toContain('scan-failed');
-    await writeFile(join(bin, 'find'), `#!/bin/sh\n${scripts.find}\n`, { mode: 0o755 });
-    // Another writer holds the config lock: startup waits for it, for a repair and for a
-    // first grant, and leaves the lock to its owner.
-    git('config', '--global', '--add', 'safe.directory', repo);
-    await bootWhileConfigLockHeld(env, config);
-    git('config', '--global', '--fixed-value', '--unset-all', 'safe.directory', repo);
-    await bootWhileConfigLockHeld(env, config);
-    execFileSync(realGit, ['-C', repo, 'status', '--porcelain'], { env });
+    // Waiting out another writer's config lock belongs to `addSafeDirectory`, which startup
+    // calls; packages/git/src/safe-directory.test.ts proves it for a first grant and a repair.
   },
   30_000
 );

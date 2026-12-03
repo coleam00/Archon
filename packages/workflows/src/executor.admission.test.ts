@@ -31,6 +31,9 @@ import { TerminalStatusWriteError } from './terminal-status-write';
 import { WorkflowStatusReadError } from './workflow-status-read';
 import { keepAwake } from './utils/keep-awake';
 import { createFileWorkflowStore, commit } from './file-store';
+import { skipFsyncInThisFile } from './file-store/test-utils';
+
+skipFsyncInThisFile();
 
 /** How a run claims its row and its checkout: the path lock, row stamps and the checkout baseline. */
 

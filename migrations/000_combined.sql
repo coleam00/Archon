@@ -802,6 +802,12 @@ ALTER TABLE remote_agent_items ADD COLUMN IF NOT EXISTS moved_on_tie UUID;
 -- column keeps its constraint and meaning; it cannot hold an enum value.
 ALTER TABLE remote_agent_workflow_runs ADD COLUMN IF NOT EXISTS completed_outcome TEXT;
 
+-- When run-file retention removed an ended run's frozen workflow source, artifacts and
+-- log (#6527). Written once, when the retention pass claims the run; NULL means the files
+-- were never retired. The row and its events stay. Declared as TEXT on SQLite.
+ALTER TABLE remote_agent_workflow_runs
+  ADD COLUMN IF NOT EXISTS files_retired_at TIMESTAMP WITH TIME ZONE;
+
 -- Rulings on an item: decisions an operator recorded about it, with no question asked.
 -- Append-only facts, like the item itself: a row is a ruling (text set) or the withdrawal
 -- of one (withdraws set), never updated, and no column records where the item stands.
@@ -879,6 +885,19 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_merges (
 CREATE TABLE IF NOT EXISTS remote_agent_item_landings (
   item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id),
   branch TEXT NOT NULL,
+  from_run_id TEXT,
+  from_node_path TEXT,
+  recorded_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+-- An item's change (`archon workflow change`, or an applied `archon forge pr.create` on a run
+-- with the item): the forge's identity of the change proposed for it, such as a pull request
+-- URL. A run's end reads the forge through it and records a merge it reports. One row per
+-- item; recording again replaces the row. from_run_id has no foreign key, so run cleanup
+-- keeps the fact.
+CREATE TABLE IF NOT EXISTS remote_agent_item_changes (
+  item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id),
+  change TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
   recorded_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()

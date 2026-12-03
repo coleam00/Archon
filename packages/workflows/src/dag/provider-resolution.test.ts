@@ -34,7 +34,6 @@ import {
   deliveredMessages,
   mockLogFn,
   runUsageWrites,
-  loaderBypassingWorkflow,
   setMockWorkflowHome,
   mockWorkflowHome,
   type MockWorkflowStore,
@@ -1188,48 +1187,6 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
       .calls as Array<[{ event_type: string; data?: Record<string, unknown> }]>;
     const nodeStartedCall = createEventCalls.find(([arg]) => arg.event_type === 'node_started');
     expect(nodeStartedCall?.[0].data?.effort).toBe('xhigh');
-  });
-
-  it('workflow-level modelReasoningEffort does not strip preset effort from a Claude node', async () => {
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-    const aiProfile = buildAiProfile('claude', {
-      repoTiers: {
-        medium: { provider: 'claude', model: 'sonnet', effort: 'medium' },
-      },
-    });
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: loaderBypassingWorkflow({
-          name: 'mixed-provider-preset-effort-test',
-          nodes: [
-            {
-              id: 'step1',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              model: 'medium',
-            },
-          ],
-          // A definition that still carries the deprecated field — only a
-          // loader-bypassing caller can produce one. It affects nothing: the
-          // executor never reads it (the loader translates it away).
-          modelReasoningEffort: 'high',
-        }),
-        workflowRun,
-        aiProfile,
-      })
-    );
-
-    const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
-    const nodeConfig = optionsArg?.nodeConfig as Record<string, unknown>;
-    const assistantConfig = optionsArg?.assistantConfig as Record<string, unknown>;
-    expect(nodeConfig?.effort).toBe('medium');
-    expect(assistantConfig?.modelReasoningEffort).toBeUndefined();
   });
 
   it('warns when workflow-level webSearchMode lands on a non-Codex node', async () => {

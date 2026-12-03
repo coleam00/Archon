@@ -8,9 +8,6 @@ import { assertItemKey, itemTitleSchema } from '@archon/workflows/schemas/workfl
 import { writeJsonLine } from '../utils/stdout';
 import { type ItemTarget, NoRunItemError, resolveItemTarget } from './item-target';
 
-export const WORKFLOW_TITLE_USAGE =
-  'Usage: archon workflow title --item <key>|--item-of <run-id> --text <title> [--json]';
-
 export type WorkflowTitleRequest = ItemTarget & { text: string };
 
 export async function workflowTitleCommand(

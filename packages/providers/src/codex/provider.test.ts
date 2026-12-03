@@ -267,11 +267,13 @@ describe('CodexProvider', () => {
   test('a tool received after cancellation must not begin a new side effect', async () => {
     const controller = new AbortController();
     const handler = mock(async () => 'registered');
-    const { provider, server } = providerWith({
+    const server = createFakeAppServer(() => ({
       notifications: [itemStarted(command('ready', 'true'))],
       completion: null,
       ignoreInterrupt: true,
-    });
+    }));
+    // The ignored interrupt would otherwise hold the cancel for the 3 s shutdown grace.
+    const provider = new CodexProvider(server, 20);
     const consume = async () => {
       for await (const chunk of provider.sendQuery('p', '/workspace', undefined, {
         abortSignal: controller.signal,
@@ -1495,6 +1497,12 @@ describe('CodexProvider', () => {
       const env = server.processes[0].env;
       expect(env.ARCHON_TEST_ONLY).toBe('yes');
       expect(env.PATH.split(process.platform === 'win32' ? ';' : ':')).toContain('/request/bin');
+      // The agent's shell PATH stays Codex's own (its shell snapshot): the request PATH is
+      // the app-server's environment, never a shell_environment_policy override.
+      expect(server.processes[0].args.join(' ')).not.toContain('shell_environment_policy');
+      expect(JSON.stringify(server.processes[0].requests)).not.toContain(
+        'shell_environment_policy'
+      );
       expect(env.HOME).toBe(process.env.HOME as string);
       expect(env.CODEX_HOME).toBe(process.env.CODEX_HOME as string);
     });

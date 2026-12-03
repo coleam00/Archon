@@ -16,6 +16,7 @@ import type {
   DashboardWorkflowRun,
   ListDashboardRunsOptions,
 } from '../schemas/workflow-run';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
 import { getDatabaseType, getDialect, pool } from './connection';
 import { listActiveWorkflowNodeIds } from './workflow-events';
@@ -124,7 +125,7 @@ function buildDashboardWhereClauses(
 type JoinedWorkflowRunRow = WorkflowRunRow &
   Pick<
     DashboardWorkflowRun,
-    'codebase_name' | 'platform_type' | 'worker_platform_id' | 'parent_platform_id'
+    'codebase_name' | 'platform_type' | 'worker_platform_id' | 'parent_platform_id' | 'item_key'
   >;
 
 type DashboardRunRow = JoinedWorkflowRunRow & {
@@ -178,6 +179,7 @@ export async function listDashboardRuns(
                 c.platform_conversation_id AS worker_platform_id,
                 pc.platform_conversation_id AS parent_platform_id,
                 cb.name AS codebase_name,
+                i.key AS item_key,
                 (SELECT COUNT(*) FROM remote_agent_workflow_events e
                  WHERE e.workflow_run_id = r.id AND e.event_type = 'parallel_agent_completed') AS agents_completed,
                 (SELECT COUNT(*) FROM remote_agent_workflow_events e
@@ -190,6 +192,7 @@ export async function listDashboardRuns(
          LEFT JOIN remote_agent_conversations c ON r.conversation_id = c.id AND ${notOriginAnchor('c.id')}
          LEFT JOIN remote_agent_conversations pc ON r.parent_conversation_id = pc.id
          LEFT JOIN remote_agent_codebases cb ON r.codebase_id = cb.id
+         LEFT JOIN remote_agent_items i ON i.id = r.item_id
          ${whereStr}
          ORDER BY r.started_at DESC
          LIMIT ${limitParam} OFFSET ${offsetParam}`,
@@ -271,11 +274,13 @@ async function listPausedRuns(
             c.platform_type,
             c.platform_conversation_id AS worker_platform_id,
             pc.platform_conversation_id AS parent_platform_id,
-            cb.name AS codebase_name
+            cb.name AS codebase_name,
+            i.key AS item_key
      FROM remote_agent_workflow_runs r
      LEFT JOIN remote_agent_conversations c ON r.conversation_id = c.id AND ${notOriginAnchor('c.id')}
      LEFT JOIN remote_agent_conversations pc ON r.parent_conversation_id = pc.id
      LEFT JOIN remote_agent_codebases cb ON r.codebase_id = cb.id
+     LEFT JOIN remote_agent_items i ON i.id = r.item_id
      WHERE r.status = 'paused'
      ORDER BY r.started_at DESC`
   );
@@ -365,26 +370,26 @@ export async function listWorkflowRuns(options?: {
 }
 
 /**
- * The open-work inbox (#2747): runs that ended with work on the table. Status-
- * derived v1 semantics — terminal AND failed AND no run has adopted or
- * superseded it (the NOT EXISTS closes the row behaviorally when a successor
- * claims it). Deletion is hard in this store, so "not deleted" holds by
- * construction. Paused/waiting/cancelled runs are excluded by design: they are
- * live or already judged.
+ * Open-work candidates (#2747): terminal AND failed AND no run has adopted or superseded
+ * the run (the NOT EXISTS closes the row behaviorally when a successor claims it). The shared
+ * inbox read applies item ends before its limit. Paused/waiting/cancelled runs are excluded
+ * by design: they are live or already judged.
  */
-export async function findOpenWorkRuns(options?: {
-  codebaseId?: string;
-  limit?: number;
-}): Promise<WorkflowRun[]> {
+export async function findOpenWorkRuns(
+  options?: Parameters<IWorkflowStore['findOpenWorkRuns']>[0]
+): Promise<WorkflowRun[]> {
   const values: unknown[] = [];
   let codebaseClause = '';
   if (options?.codebaseId) {
     values.push(options.codebaseId);
     codebaseClause = `AND codebase_id = $${String(values.length)}`;
   }
-  const limit = options?.limit ?? 50;
-  values.push(limit);
-  const limitParam = `$${String(values.length)}`;
+  const limit = options?.limit === null ? null : (options?.limit ?? 50);
+  let limitClause = '';
+  if (limit !== null) {
+    values.push(limit);
+    limitClause = `LIMIT $${String(values.length)}`;
+  }
 
   try {
     const result = await pool.query<WorkflowRunRow>(
@@ -396,10 +401,22 @@ export async function findOpenWorkRuns(options?: {
            WHERE a.adopted_from_run_id = r.id
          )
        ORDER BY r.started_at DESC
-       LIMIT ${limitParam}`,
+       ${limitClause}`,
       values
     );
-    return result.rows.map(normalizeWorkflowRun);
+    const runs: WorkflowRun[] = [];
+    for (const row of result.rows) {
+      try {
+        const run = normalizeWorkflowRun(row);
+        if (!Number.isFinite(run.started_at.getTime())) throw new Error('Invalid run start time');
+        runs.push(run);
+      } catch {
+        // This inbox returns readable runs only. Omit unreadable candidates; parser errors
+        // can quote private stored contents, so log only the run id and failure reason.
+        getLog().error({ workflowRunId: row.id }, 'open_work_run_normalization_failed');
+      }
+    }
+    return runs;
   } catch (error) {
     const err = error as Error;
     getLog().error({ err }, 'db.workflow_open_work_list_failed');

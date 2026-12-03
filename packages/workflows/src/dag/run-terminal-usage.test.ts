@@ -987,6 +987,7 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
       priorCompletedNodes?: Map<string, PersistedNodeOutput>;
       runEndedStarts?: WorkflowDeps['runEndedStarts'];
       platform?: ReturnType<typeof createMockPlatform>;
+      observeItemMerge?: () => Promise<void>;
     } = {}
   ): Promise<void> => {
     await executeDagWorkflow(
@@ -1004,6 +1005,7 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
         },
         workflowRun: options.workflowRun ?? makeWorkflowRun('completed-outcome-run'),
         priorCompletedNodes: options.priorCompletedNodes,
+        observeItemMerge: options.observeItemMerge,
       })
     );
   };
@@ -1056,6 +1058,24 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
     );
 
     expect(completedWith(store)).toEqual({ outcome: { kind: 'enum', value: 'built' } });
+  });
+
+  it("prepares the starts its end causes against the item's merge its end observed", async () => {
+    mockStructuredResult({ green: true });
+    const store = createMockStore();
+    const receipt = { receipt: { id: 'after-merge' } } as unknown as SourceReceiptAcceptance;
+    // The observation records the merge only after a timer, as a forge read would.
+    let merged = false;
+    await run(store, [resultNode()], {
+      workflowRun: makeWorkflowRun('land-run', { item_id: 'item-1' }),
+      observeItemMerge: async () => {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        merged = true;
+      },
+      // A run-ended binding that starts only after its item merged.
+      runEndedStarts: async () => ({ receipts: merged ? [receipt] : [], linked: [] }),
+    });
+    expect(completedWith(store)).toMatchObject({ startReceipts: [receipt] });
   });
 
   it('hands the starts its end causes, read from its result and inputs, to the completing write', async () => {

@@ -145,9 +145,43 @@ export const workflowRunSchema = z.object({
    * sub-run, which belongs to its item through `parent_run_id`.
    */
   item_id: z.string().nullable(),
+  /**
+   * When run-file retention removed this run's frozen workflow source, artifacts and log.
+   * The retention pass writes it once, when it claims the ended run's files for removal;
+   * the row and its events stay. Null means the files were never retired. A run with it
+   * set cannot be resumed or adopted: `runFilesRetiredMessage` says why.
+   */
+  files_retired_at: z.date().nullable(),
 });
 
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
+
+/**
+ * Why a run whose files retention retired cannot be resumed, recovered, adopted or have its
+ * source read; undefined for a run whose files were never retired. The one wording every
+ * refusal uses, so each names retention rather than a missing file. It says the files were
+ * retired, not that every one is gone: a removal that failed part way leaves some behind.
+ */
+export function runFilesRetiredMessage(
+  run: Pick<WorkflowRun, 'id' | 'files_retired_at'>
+): string | undefined {
+  // A record without the key was written before retention existed, so it was never retired.
+  if (run.files_retired_at == null) return undefined;
+  return (
+    `Run-file retention retired run ${run.id}'s workflow source snapshot, artifacts and log ` +
+    `on ${run.files_retired_at.toISOString()} (retention.days in the Archon config), so it ` +
+    'cannot be resumed and its source cannot be read.'
+  );
+}
+
+/** A refusal of a run whose files retention retired; the message is `runFilesRetiredMessage`. */
+export class RunFilesRetiredError extends Error {}
+
+/** Throw {@link RunFilesRetiredError} for a run whose files retention retired. */
+export function assertRunFilesNotRetired(run: Pick<WorkflowRun, 'id' | 'files_retired_at'>): void {
+  const retired = runFilesRetiredMessage(run);
+  if (retired) throw new RunFilesRetiredError(retired);
+}
 
 /**
  * The outcome to show for a run. A run completed by a binary from before

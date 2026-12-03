@@ -1,0 +1,119 @@
+/**
+ * The selected store opened for inspection only. No data is created, migrated, recovered or
+ * written: SQLite is opened read-only, PostgreSQL in read-only transactions, and the file
+ * store is read from its committed logs without its lock. A store that does not exist yet
+ * is reported absent, not created. Reading a SQLite WAL database uses its `-shm` index, as
+ * any SQLite reader does; that index holds no data.
+ */
+import { pathBytes } from '@archon/paths/path-bytes';
+import { getFileStoreRoot } from '@archon/paths/archon-paths';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { fileStoreEventRetention, readFileStoreSnapshot } from '@archon/workflows/file-store';
+import { loadOpenedStoreKind, type OpenedStoreKind } from '../../config/store-selection';
+import { codebaseRowSchema } from '../../schemas/codebase';
+import type { DatabaseStorage } from '../../db/database-storage';
+
+/** What a store keeps on disk and the event rows it holds; the database's shape is the one. */
+export type StoreStorage = DatabaseStorage;
+
+export type InspectionStore = Pick<
+  IWorkflowStore,
+  | 'listRunFilesRetention'
+  | 'retireRunFiles'
+  | 'countRunEventsPastRetention'
+  | 'deleteRunEventsPastRetention'
+  | 'getCodebase'
+  | 'getWorkflowRun'
+>;
+
+export interface StoreInspection {
+  kind: OpenedStoreKind;
+  store: InspectionStore;
+  measure(): Promise<StoreStorage>;
+}
+
+/** The writes exist in the type because the retention pass's store has them. */
+const refuse = (write: string) => async (): Promise<never> => {
+  throw new Error(`This store was opened for inspection; it ${write}`);
+};
+const refuseRetire: IWorkflowStore['retireRunFiles'] = refuse('retires no run files');
+const refuseEventDelete: IWorkflowStore['deleteRunEventsPastRetention'] =
+  refuse('removes no event rows');
+
+export async function openStoreForInspection(): Promise<StoreInspection | { absent: string }> {
+  const kind = await loadOpenedStoreKind();
+  if (kind === 'files') return inspectFileStore();
+  const [{ getDatabase }, { DatabaseAbsentError }] = await Promise.all([
+    import('../../db/connection'),
+    import('../../db/adapters/read-only'),
+  ]);
+  try {
+    // PostgreSQL checks its schema on the first query: run one, so a refusal comes from here.
+    await getDatabase({ readOnly: true }).query('SELECT 1');
+  } catch (error) {
+    if (error instanceof DatabaseAbsentError) return { absent: error.path };
+    throw error;
+  }
+  const [
+    { listRunFilesRetention, countRunEventsPastRetention },
+    { getWorkflowRun },
+    { getCodebase },
+    { measureDatabaseStorage },
+  ] = await Promise.all([
+    import('../../db/workflow-run-writes'),
+    import('../../db/workflow-run-reads'),
+    import('../../db/codebases'),
+    import('../../db/database-storage'),
+  ]);
+  return {
+    kind,
+    store: {
+      listRunFilesRetention,
+      retireRunFiles: refuseRetire,
+      countRunEventsPastRetention,
+      deleteRunEventsPastRetention: refuseEventDelete,
+      getCodebase,
+      getWorkflowRun,
+    },
+    measure: measureDatabaseStorage,
+  };
+}
+
+async function inspectFileStore(): Promise<StoreInspection | { absent: string }> {
+  const root = getFileStoreRoot();
+  const { readFileHostCodebases } = await import('../../workflows/file-host');
+  const getCodebase: IWorkflowStore['getCodebase'] = async id => {
+    const row = (await readFileHostCodebases(root)).find(codebase => codebase.id === id);
+    return row ? codebaseRowSchema.parse(row) : null;
+  };
+  const snapshot = await readFileStoreSnapshot(root, getCodebase);
+  if (snapshot === 'absent') return { absent: root };
+  return {
+    kind: 'files',
+    store: {
+      listRunFilesRetention: days => snapshot.listRunFilesRetention(days),
+      retireRunFiles: refuseRetire,
+      countRunEventsPastRetention: fileStoreEventRetention,
+      deleteRunEventsPastRetention: refuseEventDelete,
+      getCodebase,
+      getWorkflowRun: async id => snapshot.runs.get(id) ?? null,
+    },
+    measure: async () => {
+      // A deleted run's rows have no owner, as SQL's LEFT JOIN leaves them.
+      const eventsByOwner = [...snapshot.events].map(([id, events]) => {
+        const run = snapshot.runs.get(id);
+        return {
+          output_root: run?.output_root ?? null,
+          codebase_id: run?.codebase_id ?? null,
+          events,
+        };
+      });
+      return {
+        paths: [root],
+        bytes: await pathBytes(root),
+        events: eventsByOwner.reduce((sum, owner) => sum + owner.events, 0),
+        eventsByOwner,
+      };
+    },
+  };
+}

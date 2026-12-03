@@ -26,6 +26,15 @@ export async function loadStoreSelection(): Promise<WorkflowStoreKind> {
   if (selected === 'files') refuseDatabaseUrl();
   return selected;
 }
+/** The store a process opens: the file store, or the database `DATABASE_URL` picks. */
+export type OpenedStoreKind = 'files' | 'sqlite' | 'postgresql';
+
+export async function loadOpenedStoreKind(): Promise<OpenedStoreKind> {
+  if ((await loadStoreSelection()) === 'files') return 'files';
+  // Loaded here so a file-store install does not load the database adapters.
+  return (await import('../db/connection')).getDatabaseType();
+}
+
 export async function assertFileStoreConfiguration(): Promise<void> {
   refuseDatabaseUrl();
   // Per-user GitHub routes a run through the user's stored token and scrubs the bot token.
