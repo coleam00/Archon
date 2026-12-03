@@ -99,9 +99,10 @@ function fixture(mode = 'ok') {
       });
     }
     if (path === root) {
+      // Some tokens read the repository without `permissions`; 'drop-labels' models one.
       return Response.json({
         html_url: 'https://github.com/owner/repo',
-        permissions: { push: mode !== 'no-push' },
+        ...(mode === 'drop-labels' ? {} : { permissions: { push: mode !== 'no-push' } }),
       });
     }
     if (path === `${root}/issues`) {
@@ -177,9 +178,6 @@ const createWith = (labels: string[]) =>
     labels,
   });
 const labelled = createWith(['other', 'ready']);
-const posts = (fake: ReturnType<typeof fixture>) =>
-  fake.calls.filter(call => call.startsWith('POST '));
-
 test('a create sends every label in its one write and answers with the labels read back', async () => {
   const fake = fixture('triaged');
   const bodies: unknown[] = [];
@@ -194,13 +192,20 @@ test('a create sends every label in its one write and answers with the labels re
     result: { value: { changed: true, labels: ['other', 'ready', 'triaged'] } },
   });
   expect(bodies).toEqual([{ title: 'Title', body: `${marker}\nBody`, labels: ['other', 'ready'] }]);
+  expect(fake.writes()).toBe(1);
 });
 
-test('a create whose labels do not read back is unverified after its one write', async () => {
+test('a create whose labels do not read back is unverified, and its retry is refused, not applied', async () => {
+  // GitHub drops the labels and the repository read gave no permissions to refuse on.
   const fake = fixture('drop-labels');
   expect(await run(labelled, fake)).toMatchObject({
     ok: false,
     mutation: { outcome: 'verification_failed', leaveBehind: 'issue 1 may exist' },
+  });
+  expect(await run(labelled, fake)).toMatchObject({
+    ok: false,
+    error: { kind: 'conflict' },
+    mutation: { outcome: 'refused' },
   });
   expect(fake.writes()).toBe(1);
 });
@@ -222,15 +227,20 @@ test('a labelled create refuses before writing when the repository lacks a name 
   expect(fake.writes() + noPush.writes()).toBe(0);
 });
 
-test('recovery leaves the issue labels as they are, whatever the request names', async () => {
+test('recovery never writes labels: it answers with an item that carries them and refuses one that lacks any', async () => {
   const fake = fixture();
-  fake.seed([{ ...fake.issue, labels: [{ name: 'triaged' }] }]);
-  expect(await run(createWith(['engine']), fake)).toMatchObject({
+  fake.seed([{ ...fake.issue, labels: [{ name: 'other' }, { name: 'triaged' }] }]);
+  expect(await run(createWith(['other']), fake)).toMatchObject({
     ok: true,
-    result: { value: { changed: false, labels: ['triaged'] } },
+    result: { value: { changed: false, labels: ['other', 'triaged'] } },
+  });
+  // 'engine' is not a repository label either: recovery is refused for the item, not the name.
+  expect(await run(createWith(['engine']), fake)).toMatchObject({
+    ok: false,
+    error: { kind: 'conflict' },
+    mutation: { outcome: 'refused' },
   });
   expect(fake.writes()).toBe(0);
-  expect(posts(fake)).toHaveLength(0);
 });
 
 test('marker lookup finds an old issue by search and a new one search has not indexed, never a PR', async () => {

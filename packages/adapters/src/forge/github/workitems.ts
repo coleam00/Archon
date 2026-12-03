@@ -269,6 +269,15 @@ export async function createWorkItem(
           message: 'Recovered issue no longer carries the marker',
         });
   }
+  // Reached only on recovery: a fresh create without them is unverified above. Recovery never
+  // writes, so an item a failed create left unlabelled is refused here rather than reported
+  // applied without the labels the caller selects work by.
+  const unlabelled = wanted.filter(name => !labels.includes(name));
+  if (unlabelled.length > 0)
+    return refused(request, {
+      kind: 'conflict',
+      message: `Issue ${String(number)} carries the marker but not the label(s) ${unlabelled.join(', ')}; recovery does not add labels`,
+    });
   return applied(request, {
     changed,
     workitem,

@@ -72,7 +72,7 @@ describe('a create that names its labels', () => {
     labels: ['ready', 'engine'],
   } satisfies ForgeRequest;
 
-  test('is answered with them, and a plugin that drops any is not believed', async () => {
+  test('is answered with them, and an answer that lacks any is not believed', async () => {
     // Another writer's label on the item does not make the answer wrong.
     const applied = await dispatch(labelled);
     expect(applied.response).toMatchObject({
@@ -82,7 +82,8 @@ describe('a create that names its labels', () => {
         value: { outcome: 'applied', labels: ['ready', 'engine', 'triaged'] },
       },
     });
-    for (const mode of ['drop-labels', 'first-label']) {
+    // A recovered item is held to the same answer: `applied` means the item carries them.
+    for (const mode of ['drop-labels', 'first-label', 'recovery-unlabelled']) {
       const dropped = await dispatch(labelled, mode);
       expect(dropped.response).toMatchObject({
         ok: false,
@@ -92,11 +93,11 @@ describe('a create that names its labels', () => {
     }
   });
 
-  test('recovers an item it created before without requiring them back', async () => {
+  test('recovers an item it created before that carries them', async () => {
     const recovered = await dispatch(labelled, 'recovery');
     expect(recovered.response).toMatchObject({
       ok: true,
-      result: { value: { changed: false } },
+      result: { value: { changed: false, labels: ['ready', 'engine', 'triaged'] } },
     });
   });
 });

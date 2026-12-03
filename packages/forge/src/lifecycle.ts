@@ -144,7 +144,7 @@ export const workItemCreateRequestSchema = requestBase
     labels: labelNamesSchema
       .optional()
       .describe(
-        "Names of labels the issue is created with, in the same request, so it is never visible without them. Every name must exist already; a create that recovers an issue it created before leaves that issue's labels as they are."
+        'Names of labels sent in the create request itself. Every name must exist already. A fresh create answers applied only when the issue reads back with all of them; if the forge drops them it is unverified and the unlabelled issue can remain. A create that recovers an issue never adds labels: it answers applied when the issue carries them all and is refused otherwise.'
       ),
   })
   .refine(
@@ -732,8 +732,9 @@ export const mutationResultSchemas = [
       markerDigest: text,
       titleDigest: text,
       bodyDigest: text,
-      // The item's labels as read back after the write. Required when the request named any;
-      // a plugin that predates the field then fails the response check rather than dropping them.
+      // The item's labels as read back, fresh or recovered. Must hold every name the request
+      // named; a plugin that predates the field then fails the response check rather than
+      // dropping them.
       labels: labelNamesSchema.optional(),
     }),
   }),

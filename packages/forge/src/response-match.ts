@@ -364,14 +364,15 @@ function matchesLogs(request: OpRequest<'checks.logs'>, value: OpValue<'checks.l
 }
 
 /**
- * A fresh create that names labels is answered with every one of them. A recovery leaves the
- * item's labels alone, so the request's are not required back.
+ * A create that names labels is answered `applied` only with every one of them on the item,
+ * fresh or recovered. A recovery never adds them, so a recovered item without them is a
+ * failure the plugin reports, not an applied answer.
  */
 function createAnswersLabels(
   request: OpRequest<'workitem.create'>,
   value: OpValue<'workitem.create'>
 ): boolean {
-  return !value.changed || (request.labels ?? []).every(name => value.labels?.includes(name));
+  return (request.labels ?? []).every(name => value.labels?.includes(name));
 }
 
 /** One matcher per operation: each checks a successful result against the request that asked for it. */
