@@ -256,18 +256,7 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
   const summary = options.workflow.plan.sinks
     .map(nodeId => outputs.get(nodeId))
     .find(output => output?.state === 'completed' && output.output.trim())?.output;
-  const anyFailed = [...outputs.values()].some(output => output.state === 'failed');
-  // An operational failure fails the run even when a peer paused or cancelled it.
-  const outcome =
-    firstOperationalFailure(ctx.trace) !== undefined
-      ? 'failed'
-      : ctx.halted === 'paused'
-        ? 'paused'
-        : ctx.halted === 'cancelled'
-          ? 'cancelled'
-          : anyFailed
-            ? 'failed'
-            : 'completed';
+  const outcome = simulationOutcome(ctx, outputs);
   const completedOutcome =
     outcome === 'completed'
       ? resolveDryRunOutcome(options.workflow, outputs, ctx.consumedStubs, ctx.execCode)
@@ -286,6 +275,16 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
       .sort(),
     ...(summary ? { summary } : {}),
   });
+}
+
+function simulationOutcome(
+  ctx: DryRunContext,
+  outputs: ReadonlyMap<string, NodeOutput>
+): DryRunResult['outcome'] {
+  // An operational failure fails the run even when a peer paused or cancelled it.
+  if (firstOperationalFailure(ctx.trace) !== undefined) return 'failed';
+  if (ctx.halted !== undefined) return ctx.halted;
+  return [...outputs.values()].some(output => output.state === 'failed') ? 'failed' : 'completed';
 }
 
 async function releaseSimulationScratch(ctx: DryRunContext, tempRoot: string): Promise<void> {
