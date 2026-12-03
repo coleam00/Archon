@@ -56,9 +56,9 @@ const ruling: ItemRuling = {
 };
 
 const statusRun: StatusRun = {
-  workflow_name: 'plan',
+  workflow_name: 'plan @reviewer',
   status: 'completed',
-  outcome: 'ask @reviewer',
+  outcome: 'succeeded',
   completed_outcome: null,
   metadata: {},
 };
@@ -89,6 +89,6 @@ test('the rendered free text reads as written after removing the separator', () 
   expect(askBody).toContain('Recommended: `keep`. @reviewer knows the history.');
   expect(withoutSeparators(renderRuling(ruling).body)).toContain('Ship it; ask @reviewer first.');
   expect(withoutSeparators(renderItemStatus([statusRun], 0, undefined, false))).toContain(
-    'ask @reviewer'
+    'plan @reviewer'
   );
 });
