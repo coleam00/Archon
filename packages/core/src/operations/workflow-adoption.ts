@@ -14,7 +14,6 @@
 import { sameWorktreeRegistration, type IsolationEnvironmentRow } from '@archon/isolation/types';
 import { existsSync } from 'fs';
 import { getCurrentBranchStrict, localBranchExists, toBranchName, toRepoPath } from '@archon/git';
-import { providerRegistry } from '@archon/providers';
 import {
   recordWorktreeAdoption,
   type IIsolationStore,
@@ -26,8 +25,6 @@ import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-r
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { readWorktreeDisposition } from '@archon/workflows/terminal-record';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { loadConfig } from '../config/config-loader';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { withBranchLaunchSource } from '../workflows/branch-launch-source';
 
@@ -143,6 +140,15 @@ async function readWorkflowAt(
   root: string,
   workflowName: string
 ): Promise<Pick<ResolvedWorkflow, 'worktree'> | undefined> {
+  // Loaded here, not at module scope: a definition-free workflow command (runs, get,
+  // status, answer) reaches this module through admission, and must not pay for discovery.
+  const [{ discoverWorkflowsWithConfig }, { loadConfig }, { providerRegistry }] = await Promise.all(
+    [
+      import('@archon/workflows/workflow-discovery'),
+      import('../config/config-loader'),
+      import('@archon/providers'),
+    ]
+  );
   const { workflows } = await discoverWorkflowsWithConfig(root, loadConfig, providerRegistry);
   return resolveWorkflowName(
     workflowName,
