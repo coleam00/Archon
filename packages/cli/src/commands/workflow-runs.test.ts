@@ -606,6 +606,8 @@ describe('workflowRunsCommand', () => {
         return ITEMS[id] ?? null;
       });
       host.deps.store.getItem = read as unknown as typeof host.deps.store.getItem;
+      // `--open` drops a run whose item has an end that holds; none of these items has one.
+      host.deps.store.getHoldingItemEnd = async () => null;
       expect(await workflowRunsCommand(host, '/test/path', opts)).toBe(0);
       return { rows: consoleSpy.mock.calls.map(call => String(call[0])), read };
     }
