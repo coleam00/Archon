@@ -531,7 +531,10 @@ export function rebuiltStart(
     return {
       refused: { reason: 'launch_preparation_failed', detail: 'the receipt names no cause' },
     };
-  if (takesCheckout(file) && stored.checkoutFrom === undefined)
+  if (
+    ('runEnded' in file ? file.runEnded.checkout : file.asksSettled.checkout) !== undefined &&
+    stored.checkoutFrom === undefined
+  )
     return {
       refused: {
         reason: 'checkout_refused',
@@ -551,13 +554,6 @@ export function rebuiltStart(
       refused: { reason: 'inputs_unmapped', detail: built.reason ?? `${file.file} starts nothing` },
     };
   return { intent: stored.itemKey === undefined ? intent : { ...intent, itemKey: stored.itemKey } };
-}
-
-/** Whether this binding's file now asks for the checkout the waiting start must hand on. */
-function takesCheckout(file: OnBinding): boolean {
-  return 'runEnded' in file
-    ? file.runEnded.checkout !== undefined
-    : file.asksSettled.checkout !== undefined;
 }
 
 /**
