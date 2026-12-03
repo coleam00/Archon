@@ -62,7 +62,9 @@ const remove = mock(async (_target: { id: string }) => true);
 mock.module('@archon/core/workflows/continuation-host', () => ({
   resumeWorkflowContinuation: resume,
 }));
-mock.module('@archon/core/workflows/continuation-resume', () => ({
+// Only the pass is replaced; the selection attention reads stays real on purpose.
+mock.module('@archon/core/workflows/continuation-resume', async () => ({
+  ...(await import('@archon/core/workflows/continuation-resume')),
   wakeDueWorkflowContinuations: scan,
 }));
 const drain = mock<
@@ -648,10 +650,19 @@ test('a watch runs run-file retention at its start and again after each interval
     const report = (failed: { runId: string; path: string; error: string }[]) => ({
       days: 14,
       applied: true,
-      projects: [{ root: '/r', runs: 1, bytes: 10 }],
+      projects: [
+        {
+          root: '/r',
+          runs: 1,
+          bytes: 10,
+          byKind: { artifacts: 10, logs: 0, source: 0 },
+          sourceEntries: [],
+        },
+      ],
       kept: [{ runId: 'run-linked', reason: 'shared_database' as const }],
       failed,
       unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' as const }],
+      events: { removed: 7 },
     });
     const stores: unknown[] = [];
     // The first pass fails a path; the second, after the interval, is clean.
@@ -720,6 +731,7 @@ test('a watch runs run-file retention at its start and again after each interval
       bytes: 10,
       kept: [{ runId: 'run-linked', reason: 'shared_database' }],
       unlocated: [{ runId: 'run-legacy', reason: 'no_storage_root' }],
+      events: 7,
     });
     expect(recorded.lastFailure.errors).toEqual([expect.stringContaining('/r/logs/x.jsonl')]);
   } finally {
@@ -760,18 +772,36 @@ test('a watch the job started that fails before its first pass records the failu
   }
 });
 
-test('a watch with no wake job records nothing', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'archon-wake-no-job-'));
-  try {
-    await mkdir(join(home, 'schedules'));
-    await withHome(home, undefined, async () => {
-      expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
-    });
-    expect(await readdir(join(home, 'schedules'))).toEqual([]);
-  } finally {
-    await removeTempTree(home);
+test.each([
+  { watch: false, record: 'waker-once.last-pass.json' },
+  { watch: true, record: 'waker-watch.last-pass.json' },
+])(
+  'a wake no job started records its wake part in its own kind of record (watch: $watch)',
+  async ({ watch, record }) => {
+    const home = await mkdtemp(join(tmpdir(), 'archon-wake-no-job-'));
+    try {
+      // A watch ends after its first pass.
+      if (watch)
+        scan.mockImplementationOnce(async () => {
+          process.emit('SIGTERM');
+          return [];
+        });
+      await withHome(home, undefined, () =>
+        withoutSleeps(async () => {
+          expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch })).toBe(
+            0
+          );
+        })
+      );
+      expect(await readdir(join(home, 'schedules'))).toEqual([record]);
+      const recorded = JSON.parse(await readFile(join(home, 'schedules', record), 'utf8'));
+      expect(recorded).toMatchObject({ pid: process.pid, ok: true });
+      expect(Object.keys(recorded.parts)).toEqual(['wake']);
+    } finally {
+      await removeTempTree(home);
+    }
   }
-});
+);
 
 test('a watch following the wake job stops when its sources file changes', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-sources-change-'));

@@ -7,3 +7,12 @@ export function parseRemoteUrl(value: string): { url: URL; host: string; pathnam
   const host = port ? `${url.hostname}:${Number(port[1])}` : url.host;
   return { url, host: host.toLowerCase(), pathname: parts[2] };
 }
+
+/**
+ * `remote` without the userinfo of a `scheme://` URL, where a clone URL can carry a password
+ * or token. What the forge routes on (scheme, host, port and path) is kept as written. An
+ * scp-like remote or a path has no such part and comes back unchanged.
+ */
+export function remoteWithoutCredentials(remote: string): string {
+  return remote.replace(/^([a-z][a-z\d+.-]*:\/\/)[^/\\?#]*@/i, '$1');
+}

@@ -9,12 +9,14 @@
  *   check reads the home only, so a scratch ARCHON_HOME clears it and a
  *   DATABASE_URL is then opened as given.
  */
+import { existsSync } from 'node:fs';
 import { join } from 'path';
 import { getArchonHome } from '@archon/paths';
 import { runningBuildInsideWorkspaces } from '@archon/paths/source-tree-paths';
 import type { DbNotificationListener, IDatabase, SqlDialect, QueryResult } from './adapters/types';
 import { PostgresAdapter, postgresDialect } from './adapters/postgres';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
+import { DatabaseAbsentError } from './adapters/read-only';
 import { readSchemaVersion, type SchemaVersionInfo } from './schema-version';
 import { createLogger } from '@archon/paths';
 
@@ -70,9 +72,16 @@ function refuseCodeUnderWork(): void {
 /**
  * Get or create the database connection
  * Auto-detects PostgreSQL vs SQLite based on DATABASE_URL
+ *
+ * With `readOnly`, for a command that only inspects: the first open is read-only, so
+ * nothing is created, migrated or written, and every later read in the process goes
+ * through it. A SQLite file that does not exist is `DatabaseAbsentError`; a database not
+ * at this build's schema is `DatabaseSchemaNotCurrentError`, from SQLite here and from
+ * PostgreSQL on its first query.
  */
-export function getDatabase(): IDatabase {
+export function getDatabase({ readOnly = false }: { readOnly?: boolean } = {}): IDatabase {
   if (database) {
+    if (readOnly) throw new Error('The database is already open, so it cannot be opened read-only');
     return database;
   }
 
@@ -80,12 +89,13 @@ export function getDatabase(): IDatabase {
 
   if (process.env.DATABASE_URL) {
     getLog().info('db.connection_postgresql_selected');
-    database = new PostgresAdapter(process.env.DATABASE_URL);
+    database = new PostgresAdapter(process.env.DATABASE_URL, { readOnly });
     dialect = postgresDialect;
   } else {
     const dbPath = getSqliteDbPath();
     getLog().info({ dbPath }, 'db.connection_sqlite_selected');
-    database = new SqliteAdapter(dbPath);
+    if (readOnly && !existsSync(dbPath)) throw new DatabaseAbsentError(dbPath);
+    database = new SqliteAdapter(dbPath, { readOnly });
     dialect = sqliteDialect;
 
     // Warn if running in Docker without DATABASE_URL — the postgres container

@@ -301,6 +301,7 @@ declare module 'archon:script' {
           readonly merged_at: string | null;
           readonly closed_at: string | null;
         };
+        readonly merge_commit?: string | null;
       } | null;
     };
     'repo.labels.list': {
@@ -720,6 +721,122 @@ declare module 'archon:script' {
           readonly login: string;
           readonly type?: 'user' | 'bot' | 'organization' | null;
         };
+      };
+    };
+    'repo.overview': {
+      readonly request: {
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+        };
+        readonly since: string;
+        readonly limit?: number;
+      };
+      readonly result: {
+        readonly repo: {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+        };
+        readonly since: string;
+        readonly url: string;
+        readonly name: string;
+        readonly description?: string | null;
+        readonly stars?: number;
+        readonly forks?: number;
+        readonly default_branch?: string;
+        readonly latest_release?: {
+          readonly name: string;
+          readonly url: string;
+        } | null;
+        readonly actor?: {
+          readonly login: string;
+        };
+        readonly stats: {
+          readonly issues_open?: {
+            readonly count: number;
+            readonly url: string;
+          };
+          readonly issues_unlabeled?: {
+            readonly count: number;
+            readonly url: string;
+          };
+          readonly issues_bugs?: {
+            readonly count: number;
+            readonly url: string;
+          };
+          readonly issues_assigned_to_actor?: {
+            readonly count: number;
+            readonly url: string;
+          };
+          readonly prs_open?: {
+            readonly count: number;
+            readonly url: string;
+          };
+          readonly prs_draft?: {
+            readonly count: number;
+            readonly url: string;
+          };
+          readonly prs_review_requested_from_actor?: {
+            readonly count: number;
+            readonly url: string;
+          };
+          readonly prs_merged_since?: {
+            readonly count: number;
+            readonly url: string;
+          };
+          readonly issues_closed_since?: {
+            readonly count: number;
+            readonly url: string;
+          };
+        };
+        readonly pull_requests?: ReadonlyArray<{
+          readonly ref: {
+            readonly repo: {
+              readonly host: string;
+              readonly path: string;
+              readonly hostClaim?: true;
+            };
+            readonly number: number;
+          };
+          readonly kind: 'issue' | 'pr';
+          readonly url: string;
+          readonly state: 'open' | 'closed';
+          readonly title: string;
+          readonly updatedAt: string;
+          readonly author?: {
+            readonly host: string;
+            readonly id: string;
+            readonly login: string | null;
+            readonly type?: 'user' | 'bot' | 'organization' | null;
+          } | null;
+          readonly labels?: ReadonlyArray<string>;
+          readonly is_draft?: boolean;
+        }>;
+        readonly issues?: ReadonlyArray<{
+          readonly ref: {
+            readonly repo: {
+              readonly host: string;
+              readonly path: string;
+              readonly hostClaim?: true;
+            };
+            readonly number: number;
+          };
+          readonly kind: 'issue' | 'pr';
+          readonly url: string;
+          readonly state: 'open' | 'closed';
+          readonly title: string;
+          readonly updatedAt: string;
+          readonly author?: {
+            readonly host: string;
+            readonly id: string;
+            readonly login: string | null;
+            readonly type?: 'user' | 'bot' | 'organization' | null;
+          } | null;
+          readonly labels?: ReadonlyArray<string>;
+          readonly is_draft?: boolean;
+        }>;
       };
     };
     'pr.merge': {
@@ -1790,6 +1907,10 @@ declare module 'archon:script' {
         readonly remedies?: {
           readonly unsupported_op?: string;
           readonly no_credential?: string;
+        };
+        readonly display?: {
+          readonly name: string;
+          readonly icon?: string;
         };
       };
     };
@@ -2948,6 +3069,35 @@ declare module 'archon:script' {
         readonly hostId: string;
         readonly behind: number;
       };
+    } | {
+      readonly kind: 'no_waker';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly continuations: ReadonlyArray<{
+        readonly runId: string;
+        readonly workflow: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+      }>;
+      readonly lastPass: string | null;
+      readonly wakeWith: ReadonlyArray<string>;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -3825,6 +3975,35 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly behind: number;
         };
+      } | {
+        readonly kind: 'no_waker';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly continuations: ReadonlyArray<{
+          readonly runId: string;
+          readonly workflow: string;
+          readonly project: {
+            readonly key: string;
+            readonly codebaseId: string | null;
+            readonly name: string;
+          } | null;
+        }>;
+        readonly lastPass: string | null;
+        readonly wakeWith: ReadonlyArray<string>;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';
@@ -4191,6 +4370,16 @@ declare module 'archon:script' {
     } | null;
   };
 
+  /** The change proposed for an item, such as its pull request URL. */
+  export type ItemChange = {
+    readonly change: string;
+    readonly recordedAt: string;
+    readonly fromRun: {
+      readonly runId: string;
+      readonly nodePath: string;
+    } | null;
+  };
+
   /** The admission a fired trigger binding got. */
   export type StartDisposition = {
     readonly status: 'admitted';
@@ -4217,6 +4406,16 @@ declare module 'archon:script' {
       readonly id: string;
     };
   };
+
+  /** Where the run's repository comes from, as the engine delivers it in `ARCHON_RUN_REPOSITORY`. */
+  export type RunRepositorySource = {
+    readonly repo: {
+      readonly host: string;
+      readonly path: string;
+    };
+  } | {
+    readonly remote: string;
+  } | null;
 
   /**
    * A `with:` binding or workflow input by its declared name, as text; empty when nothing
@@ -4346,6 +4545,21 @@ declare module 'archon:script' {
    * A container run cannot call it, as it cannot call `state`.
    */
   export function item(): ItemRead | null;
+  /**
+   * The repository this run acts on, the one its `forge(...)` calls are for. The pack's `forge.repository` inputs win when the run sets both;
+   * otherwise it is the project's registered repository URL, resolved through the forge
+   * plugin that claims it. Null when the run has neither, or no plugin claims the URL. The
+   * checkout's git remotes are never read. Each call asks again; a remote resolves through
+   * the host every time.
+   *
+   * Throws {@link ForgeError} when the forge fails to resolve the URL and
+   * {@link HostCommandError} when the engine supplied no value: a container run cannot call
+   * it, as it cannot call `item()`. The result passes unchanged as a later forge request's
+   * `repo`.
+   */
+  export function repository(): Extract<ForgeOperations['resolve']['result'], {
+      kind: 'resolved';
+  }>['repo'] | null;
   /** One end of a link: the run's own item is the other. Exactly one of `to` and `from`. */
   export type ItemLinkRequest = {
       readonly kind: ItemLink['kind'];
@@ -4376,6 +4590,8 @@ declare module 'archon:script' {
    * may not have been recorded. A container run cannot call it, as it has no host CLI.
    * A `pr.merge` through {@link forge} on a run with an item records the merge by itself
    * when the forge plugin reports its merge time; calling this afterwards keeps that record.
+   * A merge made any other way, such as `gh pr merge`, is recorded by the end of a run on the
+   * item once the item has a change ({@link recordChange}).
    */
   export function recordMerge(merge: {
       readonly change: string;
@@ -4390,9 +4606,21 @@ declare module 'archon:script' {
    * A container run cannot call it, as it has no host CLI.
    * A `pr.merge` through {@link forge} on a run with an item records the merged pull
    * request's base branch by itself, with the merge, when the forge plugin reports its merge
-   * time; recording the same branch afterwards changes nothing.
+   * time, and so does a run's end that finds the item's change merged ({@link recordChange});
+   * recording the same branch afterwards changes nothing.
    */
   export function recordLanding(branch: string): ItemLanding;
+  /**
+   * Record the change proposed for this run's own item, such as its pull request URL
+   * (`archon workflow change`); recording again replaces it. When a run on the item ends and
+   * the item has no merge on record, the engine reads the forge through the change and
+   * records a merge it reports, with its landing branch, however the change was merged.
+   * A `pr.create` through {@link forge} on a run with an item records the pull request by
+   * itself. Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item),
+   * and {@link HostCommandError} when the host gives no answer, in which case the change may
+   * or may not have been recorded. A container run cannot call it, as it has no host CLI.
+   */
+  export function recordChange(change: string): ItemChange;
   /**
    * Set what this run's own item is called (`archon workflow title`); setting it again
    * replaces it. Every read of the item returns it beside the key. Throws

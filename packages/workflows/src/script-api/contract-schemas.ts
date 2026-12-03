@@ -2,11 +2,13 @@ import { z } from 'zod';
 import { itemReadSchema } from '../item-read';
 import { itemWindowSchema } from '../item-window';
 import { runResultSchema } from '../run-result-document';
+import { itemChangeSchema } from '../schemas/item-change';
 import { itemLandingSchema } from '../schemas/item-landing';
 import { itemLinkSchema } from '../schemas/item-link';
 import { itemMergeRecordedSchema } from '../schemas/item-merge';
 import { nodeOutcomesListingSchema } from '../schemas/node-outcomes';
 import { resourceStartDispositionSchema } from '../schemas/resource-start';
+import { runRepositorySourceSchema } from '../schemas/run-repository';
 import {
   stateClaimResultSchema,
   stateConflictSchema,
@@ -93,9 +95,21 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
   ],
   ['ItemLanding', "The branch an item's change lands on.", itemLandingSchema, 'output'],
   [
+    'ItemChange',
+    'The change proposed for an item, such as its pull request URL.',
+    itemChangeSchema,
+    'output',
+  ],
+  [
     'StartDisposition',
     'The admission a fired trigger binding got.',
     resourceStartDispositionSchema,
+    'output',
+  ],
+  [
+    'RunRepositorySource',
+    "Where the run's repository comes from, as the engine delivers it in `ARCHON_RUN_REPOSITORY`.",
+    runRepositorySourceSchema,
     'output',
   ],
 ];

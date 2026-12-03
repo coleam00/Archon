@@ -73,6 +73,9 @@ export function unreadableStartRef(requestId: string): string {
   return `${UNREADABLE_START_REF_PREFIX}${requestId}`;
 }
 
+/** The ref of the install's one item of due continuations no waker resumes. */
+export const NO_WAKER_REF = 'no-waker';
+
 /** True when `ref` has the form of an item no run holds, open or closed. */
 export function isItemWithoutRunRef(ref: string): boolean {
   return (
@@ -81,6 +84,8 @@ export function isItemWithoutRunRef(ref: string): boolean {
     stoppedRunIdOfRef(ref) !== undefined ||
     (ref.startsWith(REFUSED_REF_PREFIX) && ref.length > REFUSED_REF_PREFIX.length) ||
     (ref.startsWith(PREPARING_REF_PREFIX) && ref.length > PREPARING_REF_PREFIX.length) ||
-    (ref.startsWith(UNREADABLE_START_REF_PREFIX) && ref.length > UNREADABLE_START_REF_PREFIX.length)
+    (ref.startsWith(UNREADABLE_START_REF_PREFIX) &&
+      ref.length > UNREADABLE_START_REF_PREFIX.length) ||
+    ref === NO_WAKER_REF
   );
 }
