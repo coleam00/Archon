@@ -9,6 +9,7 @@ import {
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
 import type { WorkflowRun } from './schemas/workflow-run';
+import { makeRun } from './engine-contract-fixtures';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { USAGE_METRICS } from './schemas/run-usage-report';
 
@@ -34,31 +35,13 @@ function run(
     total_tokens_out: 2,
   }
 ): WorkflowRun {
-  return {
-    origin: null,
+  return makeRun({
     id,
-    workflow_name: 'fixture',
-    conversation_id: null,
-    parent_conversation_id: null,
-    codebase_id: null,
     status: 'completed',
-    outcome: null,
-    completed_outcome: null,
     user_message: 'PRIVATE_MESSAGE',
     metadata,
-    started_at: new Date(),
-    active_phase_started_at: null,
     completed_at: new Date(),
-    last_activity_at: null,
-    working_path: null,
-    user_id: null,
-    parent_run_id: null,
-    adopted_from_run_id: null,
-    files_retired_at: null,
-    output_root: null,
-    checkout_baseline: null,
-    item_id: null,
-  };
+  });
 }
 
 function agentEvent(
