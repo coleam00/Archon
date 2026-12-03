@@ -206,6 +206,72 @@ test('a name matches a pack file only as spelled, on any volume, as the embedded
   });
 });
 
+// Whether this volume answers a path spelled in another case, as macOS does by default.
+const caseInsensitive = await (async () => {
+  const probe = await mkdtemp(join(tmpdir(), 'archon-case-'));
+  await writeFile(join(probe, 'a'), '');
+  const answers = await readFile(join(probe, 'A')).then(
+    () => true,
+    () => false
+  );
+  await removeTempTree(probe);
+  return answers;
+})();
+
+test.skipIf(!posixPermissions || !caseInsensitive)(
+  'a broken link spelled in another case is no own command, live or captured',
+  async () => {
+    const fixture = await project({
+      'flow/flow.yaml': flow('flow', { command: 'local' }),
+      '.shared/commands/local.md': 'shared local prompt',
+    });
+    await mkdir(join(fixture.pack, 'flow', 'commands'));
+    await symlink(
+      join(fixture.pack, 'gone.md'),
+      join(fixture.pack, 'flow', 'commands', 'Local.md')
+    );
+    const local = fixture.command('flow', 'local');
+    const shared = { kind: 'found', content: 'shared local prompt' };
+    expect(await resolvePackagedCommand(fixture.live, local)).toMatchObject(shared);
+    const { roots } = await fixture.capture();
+    expect(await resolvePackagedCommand(roots, local)).toMatchObject(shared);
+  }
+);
+
+test('a source pack in git keeps an ignored own prompt in its capture, as live lookup reads it', async () => {
+  const dir = tempRoot(await mkdtemp(join(tmpdir(), 'archon-git-pack-')));
+  const files: Record<string, string> = {
+    'archon-plugin.json': JSON.stringify({
+      schemaVersion: 1,
+      kind: 'workflow-pack',
+      name: 'kit',
+      description: 'd',
+      entrypoints: { flow: 'flow/flow.yaml' },
+    }),
+    '.gitignore': 'flow/commands/\n',
+    'flow/flow.yaml': flow('flow', { command: 'check' }),
+    'flow/commands/check.md': 'ignored own prompt',
+    '.shared/commands/check.md': 'shared prompt',
+  };
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), text);
+  }
+  expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: dir }).exitCode).toBe(0);
+  const check = parsePackagedResourceReference(
+    formatPackagedResourceReference({ source: 'project', pack: 'kit', workflow: 'flow' }, 'check')
+  )!;
+  const own = { kind: 'found', content: 'ignored own prompt' };
+  expect(await resolvePackagedCommand(liveSourceRoots(dir), check)).toMatchObject(own);
+  const captured = await captureWorkflowSource({
+    sourceRoot: dir,
+    captureRoot: join(tempRoot(await mkdtemp(join(tmpdir(), 'archon-git-cap-'))), 'capture'),
+  });
+  expect(await resolvePackagedCommand(capturedSourceRoots(captured.anchor), check)).toMatchObject(
+    own
+  );
+});
+
 describe('a broken pack file fails only what names it, live and captured', () => {
   test('a capture that left nothing out records nothing, so every version computes its key', async () => {
     const fixture = await project({

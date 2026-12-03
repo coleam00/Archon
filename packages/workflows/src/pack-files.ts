@@ -72,6 +72,7 @@ export type PackFile =
     };
 
 type UnreadablePackFile = Extract<PackFile, { kind: 'unreadable' }>;
+export type FoundPackFile = Extract<PackFile, { kind: 'found' }>;
 
 export function directoryPackFiles(
   root: string,
@@ -168,17 +169,24 @@ async function brokenAncestor(
 }
 
 /**
- * Whether every segment of `packPath` is spelled on disk exactly as asked. A
- * case-insensitive volume answers `Check.md` for `check.md`; the embedded records, keyed
- * by the names on disk, would not, so the folder lookup refuses the mismatch too.
+ * Whether a segment of `packPath` is spelled otherwise on disk. A case-insensitive volume
+ * answers `Check.md` for `check.md`; the embedded records, keyed by the names on disk, would
+ * not, so the folder lookup reads a mis-spelled path as absent, before it asks what the
+ * path is. A folder that cannot be listed stops the check: the classification that follows
+ * reports why.
  */
-async function spelledExactly(files: DirectoryPackFiles, packPath: string): Promise<boolean> {
+async function misspelled(files: DirectoryPackFiles, packPath: string): Promise<boolean> {
   const segments = packPath.split('/');
   for (let end = 1; end <= segments.length; end++) {
-    const parent = dirname(packFilePath(files, segments.slice(0, end).join('/')));
-    if (!(await readdir(parent)).includes(segments[end - 1] ?? '')) return false;
+    let names: string[];
+    try {
+      names = await readdir(dirname(packFilePath(files, segments.slice(0, end).join('/'))));
+    } catch {
+      return false;
+    }
+    if (!names.includes(segments[end - 1] ?? '')) return true;
   }
-  return true;
+  return false;
 }
 
 /**
@@ -190,6 +198,7 @@ async function locate(
   packPath: string
 ): Promise<{ real: string } | { problem: UnreadablePackFile } | undefined> {
   const path = packFilePath(files, packPath);
+  if (await misspelled(files, packPath)) return undefined;
   try {
     await lstat(path);
   } catch (error) {
@@ -243,7 +252,6 @@ export async function readPackFile(files: PackFiles, packPath: string): Promise<
   if (located === undefined) return { kind: 'missing', path };
   if ('problem' in located) return located.problem;
   try {
-    if (!(await spelledExactly(files, packPath))) return { kind: 'missing', path };
     if (!(await stat(located.real)).isFile()) {
       return { kind: 'unreadable', path, message: `${path} is not a file` };
     }
@@ -291,43 +299,59 @@ export async function listPackDirectory(
   }
 }
 
-/** The directories of a pack the lookup reads, besides each workflow's own `commands/`. */
-const SHARED_LOOKUP_DIRECTORIES = [
-  { dir: PACK_SHARED_COMMANDS_PATH, extension: '.md' },
-  { dir: PACK_SHARED_SCHEMAS_PATH, extension: '.yaml' },
-] as const;
-
 /**
- * The lookup entries of the pack at `root` that a capture must not copy as files: each
- * one the lookup would refuse, keyed by its pack-relative path, with the reason. A capture
- * skips them and records the reasons, so the captured pack refuses them as the live pack
- * did rather than reading a dereferenced copy, or a gap, in their place.
+ * Every file of a pack the lookup can select, as the lookup judges it: the shared commands,
+ * the named schemas, and the own commands of each of `workflows` (each non-dot folder of
+ * the pack when omitted). This is the one enumeration of lookup files: capture records the
+ * refused ones and keeps the found ones, and bundle generation ships exactly the found ones.
+ *
+ * `refused` holds each file or folder the lookup refuses, by pack-relative path, with the
+ * reason. A `.yaml` whose name no `output_format:` can spell is no named schema: it is
+ * still refused when unreadable, but never found.
  */
-export async function packLookupGaps(root: string): Promise<Map<string, string>> {
-  const files = directoryPackFiles(root);
-  const gaps = new Map<string, string>();
-  const scan = async (dir: string, extension: string): Promise<void> => {
+export async function scanPackLookup(
+  files: DirectoryPackFiles,
+  workflows?: readonly string[]
+): Promise<{ found: FoundPackFile[]; refused: Map<string, string> }> {
+  const found: FoundPackFile[] = [];
+  const refused = new Map<string, string>();
+  const folders = workflows ?? (await packFolders(files.root));
+  const dirs = [
+    { dir: PACK_SHARED_COMMANDS_PATH, extension: '.md' },
+    { dir: PACK_SHARED_SCHEMAS_PATH, extension: '.yaml' },
+    ...folders.map(folder => ({ dir: `${folder}/commands`, extension: '.md' })),
+  ];
+  for (const { dir, extension } of dirs) {
     const listing = await listPackDirectory(files, dir);
     if ('problem' in listing) {
-      gaps.set(dir, listing.problem.message);
-      return;
+      refused.set(dir, listing.problem.message);
+      continue;
     }
-    for (const name of listing.names) {
-      if (!name.endsWith(extension)) continue;
+    for (const name of listing.names.filter(entry => entry.endsWith(extension))) {
       const file = await readPackFile(files, `${dir}/${name}`);
-      if (file.kind === 'unreadable') gaps.set(`${dir}/${name}`, file.message);
+      if (file.kind === 'unreadable') refused.set(`${dir}/${name}`, file.message);
+      const named = dir !== PACK_SHARED_SCHEMAS_PATH || packSchemaName(`${dir}/${name}`);
+      if (file.kind === 'found' && named) found.push(file);
     }
-  };
-  for (const { dir, extension } of SHARED_LOOKUP_DIRECTORIES) await scan(dir, extension);
-  let entries: string[];
+  }
+  return { found, refused };
+}
+
+async function packFolders(root: string): Promise<string[]> {
   try {
-    entries = await readdir(root);
+    return (await readdir(root)).filter(entry => !entry.startsWith('.')).sort();
   } catch {
     // An unreadable pack root is the capture walk's to report; it cannot copy it either.
-    return gaps;
+    return [];
   }
-  for (const entry of entries.sort()) {
-    if (!entry.startsWith('.')) await scan(`${entry}/commands`, '.md');
-  }
-  return gaps;
+}
+
+/**
+ * The lookup files of the pack at `root` that a capture must not copy, with the reason
+ * (`scanPackLookup`). A capture skips them and records the reasons, so the captured pack
+ * refuses them as the live pack did rather than reading a dereferenced copy, or a gap, in
+ * their place.
+ */
+export async function packLookupGaps(root: string): Promise<Map<string, string>> {
+  return (await scanPackLookup(directoryPackFiles(root))).refused;
 }

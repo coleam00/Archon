@@ -19,14 +19,7 @@ import {
   yamlCountError,
 } from '../workflow-discovery/pack-layout';
 import { getRuntimeForExtension } from '../script-runtime';
-import {
-  directoryPackFiles,
-  listPackDirectory,
-  packSchemaName,
-  readPackFile,
-  type DirectoryPackFiles,
-  type PackFile,
-} from '../pack-files';
+import { directoryPackFiles, scanPackLookup, packSchemaName } from '../pack-files';
 import { parsePackSchema } from '../pack-schema-entry';
 import { ITEM_METRICS_FILE } from '../schemas/item-metric';
 import { METRIC_VIEWS_FILE } from '../schemas/metric-view';
@@ -143,6 +136,11 @@ function isSharedFile(packPath: string): boolean {
   );
 }
 
+const LOOKUP_FOLDERS: ReadonlySet<string> = new Set([
+  PACK_SHARED_COMMANDS_PATH,
+  PACK_SHARED_SCHEMAS_PATH,
+]);
+
 async function sharedFiles(packRoot: string, directory: string): Promise<string[]> {
   if ((await lstat(directory)).isSymbolicLink()) {
     throw new Error(`Shared file symlinks are not supported: ${directory}`);
@@ -150,6 +148,8 @@ async function sharedFiles(packRoot: string, directory: string): Promise<string[
   const files: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
+    // The pack lookup owns these folders; `collectLookupFiles` ships what it accepts.
+    if (LOOKUP_FOLDERS.has(relative(packRoot, path).replaceAll('\\', '/'))) continue;
     if (entry.isSymbolicLink()) throw new Error(`Shared file symlinks are not supported: ${path}`);
     if (entry.isDirectory()) files.push(...(await sharedFiles(packRoot, path)));
     else if (entry.isFile() && isSharedFile(relative(packRoot, path).replaceAll('\\', '/')))
@@ -212,6 +212,10 @@ async function collectPack(workflowsRoot: string, pack: string, add: AddSource):
       throw loadErrorToError(yamlCountError(`${pack}/${entry.folder}`, 0));
     ownScripts.set(entry.folder, await collectWorkflow(scope, entry));
   }
+  await collectLookupFiles(
+    scope,
+    listing.folders.map(entry => entry.folder)
+  );
   await collectSharedFiles(scope, ownScripts);
 }
 
@@ -234,23 +238,12 @@ async function collectSharedFiles(
   ownScripts: ReadonlyMap<string, ReadonlySet<string>>
 ): Promise<void> {
   const shared = join(packRoot, PACK_SHARED_DIRECTORY);
+  // Spelled exactly, as the pack lookup and the embedded records key it.
+  if (!(await readdir(packRoot)).includes(PACK_SHARED_DIRECTORY)) return;
   if (!(await isDirectory(shared))) return;
-  const lookupFiles = await collectLookupFiles(packRoot);
-  for (const file of lookupFiles) {
-    add({
-      kind: 'pack-file',
-      pack,
-      packPath: file.packPath,
-      sourcePath: file.path,
-      relativePath: `workflows/${pack}/${file.packPath}`,
-      content: file.content,
-    });
-  }
-  const taken = new Set(lookupFiles.map(file => file.packPath));
   const seen = new Set<string>();
   for (const path of await sharedFiles(packRoot, shared)) {
     const packPath = relative(packRoot, path).replaceAll('\\', '/');
-    if (taken.has(packPath)) continue;
     const script = sharedScript(packPath);
     if (script !== undefined) {
       validateName(script.name, packPath);
@@ -278,49 +271,41 @@ async function collectSharedFiles(
   }
 }
 
-type FoundPackFile = Extract<PackFile, { kind: 'found' }>;
-
-/** A command the pack lookup found and that has a prompt; generation refuses any other. */
-function acceptedCommand(file: PackFile): FoundPackFile | undefined {
-  if (file.kind === 'missing') return undefined;
-  if (file.kind === 'unreadable') throw new Error(file.message);
-  if (!file.content.trim()) throw new Error(`Bundled command ${file.path} is empty.`);
-  return file;
-}
-
 /**
- * The pack's shared commands and named schemas, read through the pack lookup and judged as
- * discovery judges them, so a bundle never ships one that live lookup would refuse.
+ * The pack's own commands, shared commands and named schemas: exactly the files the pack
+ * lookup finds (`scanPackLookup`), as the text it read. Anything the lookup refuses fails
+ * generation, and a found file must still be a usable prompt or schema, so a bundle never
+ * ships a file live lookup would refuse, nor leaves out one so the shared prompt replaces it.
  */
-async function collectLookupFiles(packRoot: string): Promise<FoundPackFile[]> {
-  const files = directoryPackFiles(packRoot);
-  const commands = await foundIn(files, PACK_SHARED_COMMANDS_PATH, '.md');
-  // A file whose name no `output_format:` can spell is no named schema and does not ship.
-  const schemas = (await foundIn(files, PACK_SHARED_SCHEMAS_PATH, '.yaml')).filter(
-    file => packSchemaName(file.packPath) !== undefined
-  );
-  for (const schema of schemas) {
-    const entry = parsePackSchema(schema.content, schema.path);
-    if ('error' in entry) throw new Error(entry.error);
+async function collectLookupFiles(
+  { pack, packRoot, add }: PackScope,
+  workflows: readonly string[]
+): Promise<void> {
+  const { found, refused } = await scanPackLookup(directoryPackFiles(packRoot), workflows);
+  if (refused.size > 0) throw new Error([...refused.values()].join('\n'));
+  for (const file of found) {
+    const relativePath = `workflows/${pack}/${file.packPath}`;
+    const base = { sourcePath: file.path, relativePath, content: file.content };
+    if (packSchemaName(file.packPath) !== undefined) {
+      const entry = parsePackSchema(file.content, file.path);
+      if ('error' in entry) throw new Error(entry.error);
+      add({ ...base, kind: 'pack-file', pack, packPath: file.packPath });
+      continue;
+    }
+    if (!file.content.trim()) throw new Error(`Bundled command ${file.path} is empty.`);
+    const [workflow = '', , entry = ''] = file.packPath.split('/');
+    if (workflow === PACK_SHARED_DIRECTORY) {
+      add({ ...base, kind: 'pack-file', pack, packPath: file.packPath });
+      continue;
+    }
+    const name = basename(entry, '.md');
+    validateName(name, entry);
+    add({
+      ...base,
+      kind: 'command',
+      name: formatPackagedResourceReference(bundledOwner(pack, workflow), name),
+    });
   }
-  return [...commands.flatMap(file => acceptedCommand(file) ?? []), ...schemas];
-}
-
-/** The lookup files of one shared folder with `extension`; an unreadable one fails. */
-async function foundIn(
-  files: DirectoryPackFiles,
-  dir: string,
-  extension: string
-): Promise<FoundPackFile[]> {
-  const listing = await listPackDirectory(files, dir);
-  if ('problem' in listing) throw new Error(listing.problem.message);
-  const found: FoundPackFile[] = [];
-  for (const name of listing.names.filter(entry => entry.endsWith(extension))) {
-    const file = await readPackFile(files, `${dir}/${name}`);
-    if (file.kind === 'unreadable') throw new Error(file.message);
-    if (file.kind === 'found') found.push(file);
-  }
-  return found;
 }
 
 /** The pack's settings declaration ships beside its workflows, so a bundled pack has
@@ -357,38 +342,11 @@ async function collectWorkflow(
     sourcePath: path,
     relativePath: `workflows/${relative(workflowsRoot, path).replaceAll('\\', '/')}`,
   });
-  await collectCommands(scope, workflow);
   return collectScripts(scope, workflow);
 }
 
 function bundledOwner(pack: string, workflow: string): WorkflowResourceOwner {
   return { source: 'bundled', pack, workflow };
-}
-
-async function collectCommands(
-  { pack, packRoot, add }: PackScope,
-  workflow: string
-): Promise<void> {
-  const commands = join(packRoot, workflow, 'commands');
-  if (!(await isDirectory(commands))) return;
-  for (const entry of await readdir(commands)) {
-    if (!entry.endsWith('.md')) continue;
-    // The pack lookup judges each command as live discovery does, so the binary cannot
-    // drop one that live lookup reports, and fall back to a shared prompt in its place.
-    const file = acceptedCommand(
-      await readPackFile(directoryPackFiles(packRoot), `${workflow}/commands/${entry}`)
-    );
-    if (file === undefined) continue;
-    const name = basename(entry, '.md');
-    validateName(name, entry);
-    add({
-      kind: 'command',
-      name: formatPackagedResourceReference(bundledOwner(pack, workflow), name),
-      sourcePath: join(commands, entry),
-      relativePath: `workflows/${pack}/${workflow}/commands/${entry}`,
-      content: file.content,
-    });
-  }
 }
 
 /**

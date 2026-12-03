@@ -193,6 +193,50 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   }
 );
 
+test.skipIf(process.platform === 'win32')(
+  'generation refuses a dangling own commands folder instead of shipping the shared prompt',
+  async () => {
+    const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-dangling-')));
+    await writeTree(root, {
+      'workflows/selected/flow/main.yaml': 'name: main\n',
+      'workflows/selected/.shared/commands/check.md': 'shared prompt\n',
+    });
+    await symlink(join(root, 'gone'), join(root, 'workflows/selected/flow/commands'), 'dir');
+    await expect(collectBundleSources(join(root, 'workflows'), ['selected'])).rejects.toThrow(
+      'symlink whose target does not exist'
+    );
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  'generation ships a shared prompt linked within the pack once, as live lookup reads it',
+  async () => {
+    const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-inpack-')));
+    await writeTree(root, {
+      'workflows/selected/flow/main.yaml': 'name: main\n',
+      'workflows/selected/.shared/docs/check.md': 'linked shared prompt\n',
+    });
+    await mkdir(join(root, 'workflows/selected/.shared/commands'), { recursive: true });
+    await symlink(
+      join(root, 'workflows/selected/.shared/docs/check.md'),
+      join(root, 'workflows/selected/.shared/commands/check.md')
+    );
+    const files = await collectBundleSources(join(root, 'workflows'), ['selected']);
+    const shipped = files.filter(file => file.relativePath.endsWith('.shared/commands/check.md'));
+    expect(shipped.map(file => file.content)).toEqual(['linked shared prompt\n']);
+  }
+);
+
+test('generation ships no shared prompt from a folder spelled in another case', async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-case-')));
+  await writeTree(root, {
+    'workflows/selected/flow/main.yaml': 'name: main\n',
+    'workflows/selected/.SHARED/commands/check.md': 'shared prompt\n',
+  });
+  const files = await collectBundleSources(join(root, 'workflows'), ['selected']);
+  expect(files.map(file => file.relativePath)).toEqual(['workflows/selected/flow/main.yaml']);
+});
+
 test('discovery and bundle entry points infer the same runtimes', async () => {
   const root = track(await mkdtemp(join(tmpdir(), 'archon-script-runtimes-')));
   await writeTree(root, {
