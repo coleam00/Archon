@@ -18,7 +18,7 @@ import {
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
 import { answerAttentionItem } from '../operations/attention-items';
-import { itemDeps, operator, type Harness } from './item-asks.conformance';
+import { ask, itemDeps, openRefs, operator, type Harness } from './item-asks.conformance';
 
 /** Create a run of `workflow` on item `key`, as a step of it unless it `observes` it. */
 async function createOnItem(
@@ -338,6 +338,43 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         { stoppedIn: { runId: child.id }, failed: { outcomeUnknown: [] } },
       ]);
       expect(listed[1]).not.toHaveProperty('item');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a stop waits while its run still has an open ask, and lists once the ask closes', async () => {
+    const harness = await makeHarness();
+    try {
+      const deps = itemDeps(harness);
+      const stopped = async () =>
+        (await listAttentionQueue(deps.queue)).filter(
+          item => 'kind' in item && item.kind === 'stopped'
+        );
+      const run = await createOnItem(harness, 'deliver');
+      await harness.store.claimPendingWorkflowRun(run);
+      await harness.store.completeWorkflowRun(
+        run,
+        { duration_ms: 1 },
+        itemStoppedMetadata('The plan missed the schema change.'),
+        {
+          outcome: { kind: 'enum', value: 'replan' },
+          asks: [ask('Keep the flag?')],
+        }
+      );
+
+      // The ask is what needs someone; the stop it also leaves is not listed beside it.
+      expect(await stopped()).toEqual([]);
+      const [askRef] = await openRefs(harness);
+      expect(askRef).toBeDefined();
+
+      await answerAttentionItem(deps, askRef ?? '', { choose: ['keep'] }, operator, 'cli');
+      expect(await stopped()).toMatchObject([
+        {
+          ref: `stopped:${run}`,
+          stoppedIn: { runId: run, workflow: 'deliver', outcome: 'replan' },
+        },
+      ]);
     } finally {
       await harness.close();
     }
