@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
-import { requestEndTurn } from '@archon/core/operations/end-turn';
+import { requestEndTurn, type EndTurnRefusalReason } from '@archon/core/operations/end-turn';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import {
   AbandonOwnerNotStoppedError,
@@ -39,6 +39,26 @@ import {
   workflowRunActionResponseSchema,
   deleteWorkflowRunResponseSchema,
 } from './schemas/workflow.schemas';
+
+/** The route's answer to a refused end-turn request. */
+function endTurnRefusal(c: Context, reason: EndTurnRefusalReason): Response {
+  switch (reason) {
+    case 'not_found':
+      return apiError(c, 404, 'Workflow run not found');
+    case 'nothing_stalled':
+      return apiError(c, 400, 'Run has no stalled tools or background work to end');
+    case 'unreadable_attention':
+      return apiError(c, 409, 'Run attention is unreadable');
+    case 'stalls_changed':
+      return apiError(
+        c,
+        409,
+        'The stalled tools changed since this request was prepared; review them and confirm again'
+      );
+    case 'not_running':
+      return apiError(c, 409, 'Run is no longer running; no end-turn request was recorded');
+  }
+}
 
 const cancelWorkflowRunRoute = createRoute({
   method: 'post',
@@ -220,6 +240,19 @@ export function registerRunControlRoutes(
     signalWorkflowWait,
     abandonWorkflow,
   } = operations;
+  // Ending a turn follows the cancel rule, but the refusal names what the caller asked for.
+  const assertEndTurnAllowed = async (
+    run: Parameters<WorkflowOperations['assertRunActionAllowed']>[0],
+    actor: Parameters<WorkflowOperations['assertRunActionAllowed']>[1]
+  ): Promise<void> => {
+    try {
+      await assertRunActionAllowed(run, actor, 'cancel');
+    } catch (error) {
+      if (error instanceof RunActionForbiddenError)
+        throw new RunActionForbiddenError('cancel', run.user_id, 'end a stalled turn on');
+      throw error;
+    }
+  };
 
   // POST /api/workflows/runs/:runId/cancel - Cancel a workflow run through the shared
   // owner-checked cancel: a pending run no process is starting is cancelled before it
@@ -329,29 +362,9 @@ export function registerRunControlRoutes(
       const store = createWorkflowStore();
       const run = await store.getWorkflowRun(runId);
       if (!run) return apiError(c, 404, 'Workflow run not found');
-      try {
-        await assertRunActionAllowed(run, await resolveRunActor(c), 'cancel');
-      } catch (error) {
-        // Same cancel-level rule; name the action the caller actually asked for.
-        if (error instanceof RunActionForbiddenError)
-          throw new RunActionForbiddenError('cancel', run.user_id, 'end a stalled turn on');
-        throw error;
-      }
+      await assertEndTurnAllowed(run, await resolveRunActor(c));
       const result = await requestEndTurn(store, runId, request.stalls);
-      if (result.kind === 'refused') {
-        if (result.reason === 'not_found') return apiError(c, 404, 'Workflow run not found');
-        if (result.reason === 'nothing_stalled')
-          return apiError(c, 400, 'Run has no stalled tools or background work to end');
-        if (result.reason === 'unreadable_attention')
-          return apiError(c, 409, 'Run attention is unreadable');
-        if (result.reason === 'stalls_changed')
-          return apiError(
-            c,
-            409,
-            'The stalled tools changed since this request was prepared; review them and confirm again'
-          );
-        return apiError(c, 409, 'Run is no longer running; no end-turn request was recorded');
-      }
+      if (result.kind === 'refused') return endTurnRefusal(c, result.reason);
       return c.json({
         success: true,
         message: `Recorded an end-turn request for ${result.nodes.join(', ')}. A live owner ends the observed stall if it is still active.`,
