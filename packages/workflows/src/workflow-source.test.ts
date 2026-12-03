@@ -45,7 +45,7 @@ import {
 } from './schemas/workflow-run';
 import { discoverScriptsForCwd } from './script-discovery';
 import { loadCommandPrompt } from './load-command-prompt';
-import { withCapturedSource } from './run-source';
+import { resolveContinuationWorkflow, withCapturedSource } from './run-source';
 import { discoverWorkflows } from './workflow-discovery';
 import type { WorkflowDeps } from './deps';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
@@ -614,6 +614,114 @@ describe("a run's own source versus a child's discovery root", () => {
     const metadata = recorded(capture!.anchor.root, source, capture!.manifest.digest);
 
     expect((await resolveRunSourceCapture(metadata))?.anchor.root).toBe(capture!.anchor.root);
+  });
+
+  async function captureSharedCommand() {
+    const { source, target, runArtifacts } = await createSandbox();
+    const pack = join(source, '.archon', 'workflows', 'pack');
+    const shared = join(pack, '.shared', 'commands', 'repair.md');
+    const own = join(pack, 'flow', 'commands', 'local.md');
+    const files = {
+      [shared]: 'original command',
+      [join(pack, '.shared', 'commands', 'local.md')]: 'must not fall back',
+      [own]: 'captured local command',
+      [join(pack, 'flow', 'flow.yaml')]:
+        'name: flow\ndescription: Captured flow\nnodes:\n  - id: work\n    command: repair\n  - id: local\n    command: local\n    depends_on: [work]\n',
+      [join(pack, 'caller', 'caller.yaml')]:
+        'name: caller\ndescription: Captures a block\nnodes:\n  - id: block\n    include: flow\n',
+    };
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, text);
+    }
+    const sourceConfig = { ...DEFAULT_WORKFLOW_SOURCE_CONFIG, load_default_workflows: false };
+    const capture = await captureWorkflowSource({
+      sourceRoot: source,
+      captureRoot: captureRootIn(runArtifacts),
+      sourceConfig,
+    });
+    const metadata = recorded(capture.anchor.root, source, capture.manifest.digest, sourceConfig);
+    const continuation = () =>
+      resolveContinuationWorkflow(
+        { ...deps, providers: providerRegistry },
+        { workflow_name: 'caller', metadata },
+        target
+      );
+    return {
+      shared,
+      continuation,
+      target,
+      capture,
+      capturedOwn: join(
+        capture.anchor.root,
+        'project',
+        '.archon',
+        'workflows',
+        'pack',
+        'flow',
+        'commands',
+        'local.md'
+      ),
+    };
+  }
+
+  test('CHECK-23 INTEG-7 continuation rediscovery uses the captured shared prompt', async () => {
+    const fixture = await captureSharedCommand();
+    await writeFile(fixture.shared, 'edited command');
+    const continuation = await fixture.continuation();
+    expect(continuation?.errors).toEqual([]);
+    expect(continuation?.workflow.nodes[0]).toMatchObject({
+      id: 'block__work',
+      source: { kind: 'inline', prompt: 'original command' },
+    });
+  });
+
+  test('CHECK-26 INTEG-7 refuses missing captured own commands before and after verification', async () => {
+    const fixture = await captureSharedCommand();
+    const { RunSourceUnreadableError, loadNodeCommandPrompt } = await import('./dag/node-source');
+    const { formatPackagedResourceReference } = await import('./packaged-workflow');
+    const command = formatPackagedResourceReference(
+      { source: 'project', pack: 'pack', workflow: 'flow' },
+      'local'
+    );
+    const roots = capturedSourceRoots(fixture.capture.anchor);
+    const realRead = fs.readFile;
+    const lost = spyOn(fs, 'readFile').mockImplementation((async (path, options) => {
+      if (path === fixture.capturedOwn && options === 'utf-8') {
+        throw Object.assign(new Error('captured file disappeared'), {
+          code: 'ENOENT',
+          syscall: 'open',
+          path,
+        });
+      }
+      return realRead(path, options);
+    }) as typeof fs.readFile);
+    try {
+      const runLayers = {
+        cwd: fixture.target,
+        deps,
+        workflowSourceRoots: roots,
+        configuredCommandFolder: undefined,
+      };
+      await expect(loadNodeCommandPrompt(runLayers, command, 'local')).rejects.toBeInstanceOf(
+        RunSourceUnreadableError
+      );
+      expect(
+        lost.mock.calls.some(
+          ([file, options]) => file === fixture.capturedOwn && options === 'utf-8'
+        )
+      ).toBe(true);
+      expect(
+        lost.mock.calls.some(
+          ([file, options]) =>
+            String(file).endsWith(join('.shared', 'commands', 'local.md')) && options === 'utf-8'
+        )
+      ).toBe(false);
+    } finally {
+      lost.mockRestore();
+    }
+    await fs.unlink(fixture.capturedOwn);
+    await expect(fixture.continuation()).rejects.toBeInstanceOf(WorkflowSourceIntegrityError);
   });
 
   test('new and pre-change version-1 records both remain readable', async () => {

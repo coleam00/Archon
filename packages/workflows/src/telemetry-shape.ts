@@ -17,8 +17,16 @@ import {
   BUNDLED_WORKFLOW_PATHS,
 } from './defaults/bundled-defaults';
 import { expandWorkflowIncludes } from './include-expander';
+import { collectFileBackedCommandNames } from './command-file';
+import { bundledPackagedCommand } from './packaged-command';
+import { commandContent } from './workflow-discovery/command-scan';
+import type { IncludeCommandContent } from './compiled-command';
 import { parseWorkflow } from './loader';
-import { qualifyWorkflowResources, unqualifiedResourceName } from './packaged-workflow';
+import {
+  parsePackagedResourceReference,
+  qualifyWorkflowResources,
+  unqualifiedResourceName,
+} from './packaged-workflow';
 import type { DagNode } from './schemas/dag-node';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import { telemetryNodeType } from './telemetry-node-type';
@@ -122,15 +130,15 @@ function getBundledSignatures(providers: ProviderRegistry): readonly BundledSign
   const rawByName = new Map<string, WorkflowDefinition>();
   for (const [key, content] of Object.entries(BUNDLED_WORKFLOWS)) {
     const path = BUNDLED_WORKFLOW_PATHS[key];
+    const owner = BUNDLED_WORKFLOW_OWNERS[key];
     const { workflow } = parseWorkflow(content, path ? basename(path) : `${key}.yaml`, providers);
     if (!workflow || rawByName.has(workflow.name)) continue;
-    const owner = BUNDLED_WORKFLOW_OWNERS[key];
     if (owner) qualifyWorkflowResources(workflow, { source: 'bundled', ...owner });
     rawByName.set(workflow.name, workflow);
   }
   const { workflows } = expandWorkflowIncludes(
     rawByName,
-    new Map(Object.entries(BUNDLED_COMMANDS))
+    collectBundledCommands(rawByName.values())
   );
   const signatures = [...workflows.values()].map(workflow => ({
     name: workflow.name,
@@ -139,6 +147,25 @@ function getBundledSignatures(providers: ProviderRegistry): readonly BundledSign
   }));
   bundledSignatures.set(providers, signatures);
   return signatures;
+}
+
+function collectBundledCommands(
+  workflows: Iterable<WorkflowDefinition>
+): ReadonlyMap<string, IncludeCommandContent> {
+  const commands = new Map<string, IncludeCommandContent>();
+  for (const workflow of workflows) {
+    for (const name of collectFileBackedCommandNames(workflow.nodes)) {
+      if (commands.has(name)) continue;
+      const packaged = parsePackagedResourceReference(name);
+      commands.set(
+        name,
+        packaged === null
+          ? (BUNDLED_COMMANDS[name] ?? null)
+          : commandContent(bundledPackagedCommand(packaged), packaged)
+      );
+    }
+  }
+  return commands;
 }
 
 function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {

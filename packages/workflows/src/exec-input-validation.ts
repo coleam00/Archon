@@ -295,6 +295,7 @@ export function packSettingReads(
   for (const command of collectFileBackedCommandNames(nodes)) {
     const body = commandContents.get(command);
     if (typeof body === 'string') scanTemplate(body);
+    else if (body?.kind === 'found') scanTemplate(body.content);
     else readAll();
   }
   return reads;

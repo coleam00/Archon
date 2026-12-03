@@ -56,7 +56,9 @@ export async function assertNodeSourceReadable(
 }
 
 export async function loadNodeCommandPrompt(
-  ctx: RunLayersContext,
+  ctx: Pick<RunLayersContext, 'cwd' | 'workflowSourceRoots' | 'configuredCommandFolder'> & {
+    deps: Pick<RunLayersContext['deps'], 'loadConfig'>;
+  },
   command: string,
   stepName: string
 ): Promise<Awaited<ReturnType<typeof loadCommandPrompt>>> {
