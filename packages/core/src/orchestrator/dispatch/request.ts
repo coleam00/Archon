@@ -49,31 +49,27 @@ export async function resolveRequestedWorkflow(
 }
 
 export async function resolveDispatchAdoption(
-  scope: DispatchScope,
-  workflow: ResolvedWorkflow
+  scope: DispatchScope
 ): Promise<DispatchAdoption | undefined> {
   const { codebase, declaredContinuation } = scope;
   // Between-run continuation (#2747): adoption is validated by the ONE resolver,
   // whatever surface declared it — CLI, API, or chat. A non-terminal target, a
   // cross-codebase id, or a missing estate refuses here, before any worktree is
-  // cut; the resolved lane then drives where the run actually executes.
-  const adoption =
-    declaredContinuation && continuationInheritsEstate(declaredContinuation.stamp.mode)
-      ? await resolveWorkflowAdoption({
-          deps: {
-            getRun: sqlWorkflow.getWorkflowRun,
-            getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
-            findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
-          },
-          adoptedRunId: declaredContinuation.run.id,
-          codebaseId: codebase.id,
-          codebasePath: codebase.default_cwd,
-          codebaseKind: codebase.kind,
-          worktreeEnabled: workflow.worktree?.enabled,
-        })
-      : undefined;
-
-  return adoption;
+  // cut; the resolved lane then drives where the run actually executes. The worktree
+  // policy is judged once the lane's own definition is captured (`prepareExecutableSource`).
+  return declaredContinuation && continuationInheritsEstate(declaredContinuation.stamp.mode)
+    ? await resolveWorkflowAdoption({
+        deps: {
+          getRun: sqlWorkflow.getWorkflowRun,
+          getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
+          findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
+        },
+        adoptedRunId: declaredContinuation.run.id,
+        codebaseId: codebase.id,
+        codebasePath: codebase.default_cwd,
+        codebaseKind: codebase.kind,
+      })
+    : undefined;
 }
 
 export interface Continuation {

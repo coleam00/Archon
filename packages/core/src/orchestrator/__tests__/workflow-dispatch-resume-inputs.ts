@@ -1,4 +1,6 @@
 import { expect, mock, test } from 'bun:test';
+import { toBranchName } from '@archon/git';
+import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import {
   makeCodebase,
   makeDispatchConversation,
@@ -6,6 +8,7 @@ import {
   makePlatform,
   makeResumableRun,
   mockCloseRunLiveOwner,
+  mockDiscoverWorkflowsWithConfig,
   mockDispatchBackgroundWorkflow,
   mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
@@ -20,7 +23,6 @@ import {
   mockStartWorkflow,
   operator,
 } from '../../test/orchestrator-agent-harness';
-import { WorkflowAdoptionError } from '../../operations/workflow-adoption';
 import { workflowStartRefusal } from '../../operations/workflow-start-admission';
 import { handleMessage } from '../orchestrator-agent';
 import type { setupRoutingTests } from './workflow-dispatch-adoption';
@@ -112,31 +114,41 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
   });
 
-  // Admission and dispatch make one adoption decision: the shared resolver, given the run,
-  // the project and the target definition's worktree setting. A worktree conversation is
-  // judged here too, on the canonical definition `startWorkflow` resolves for the dispatch.
+  // Admission makes the dispatch's adoption decision: the shared resolver picks the lane,
+  // and the worktree setting is read from the definition that lane executes, here the
+  // adopted branch's, not the checkout's. It does so wherever the conversation sits.
   test.each([
-    ['the registered checkout', undefined],
-    ['a worktree conversation', '/repos/test-repo'],
+    ['the registered checkout', undefined, true, false],
+    ['the registered checkout', undefined, false, true],
+    ['a worktree conversation', '/repos/test-repo', true, false],
+    ['a worktree conversation', '/repos/test-repo', false, true],
   ])(
-    'run-route admission refuses an adoption from %s as the dispatch would',
-    async (_where, sourceRoot) => {
+    'run-route admission judges an adoption from %s on the branch definition (source root %p, checkout %p, branch %p)',
+    async (_where, sourceRoot, checkoutEnabled, branchEnabled) => {
       mockResolveWorkflowSourceRoot.mockResolvedValue(sourceRoot);
-      const adopt = async (worktreeEnabled: boolean): Promise<string | undefined> => {
-        mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-        mockStartWorkflow.mockReturnValueOnce(
-          Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled }))
-        );
-        mockResolveWorkflowAdoption.mockImplementationOnce(async input => {
-          if (input.worktreeEnabled === false) {
-            throw new WorkflowAdoptionError('The target workflow disables worktrees.');
-          }
-          return {
-            adoptedRun: makeResumableRun({ id: input.adoptedRunId, status: 'completed' }),
-            lane: { kind: 'in-place' },
-          };
-        });
-        return workflowStartRefusal({
+      mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+      mockStartWorkflow.mockReturnValueOnce(
+        Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled: checkoutEnabled }))
+      );
+      mockResolveWorkflowAdoption.mockResolvedValueOnce({
+        adoptedRun: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
+        lane: {
+          kind: 'checkout-branch',
+          taskBranch: { kind: 'existing', branch: toBranchName('feature/adopted') },
+        },
+      });
+      mockDiscoverWorkflowsWithConfig.mockImplementation(async cwd => ({
+        workflows: [
+          makeTestWorkflowWithSource({
+            name: 'test-workflow',
+            worktree: { enabled: cwd === '/adopted/snapshot' ? branchEnabled : checkoutEnabled },
+          }),
+        ],
+        errors: [],
+      }));
+
+      try {
+        const refusal = await workflowStartRefusal({
           conversationId: 'conv-1',
           conversation: makeDispatchConversation(),
           workflowName: 'test-workflow',
@@ -144,27 +156,18 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
           adoptRunId: 'run-to-adopt',
           actor: operator,
         });
-      };
 
-      expect(await adopt(false)).toContain('disables worktrees');
-      expect(mockResolveWorkflowAdoption).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          adoptedRunId: 'run-to-adopt',
-          codebaseId: makeCodebase().id,
-          worktreeEnabled: false,
-        })
-      );
-      expect(await adopt(true)).toBeUndefined();
-      expect(mockResolveWorkflowAdoption).toHaveBeenCalledTimes(2);
-      expect(mockStartWorkflow).toHaveBeenLastCalledWith(
-        expect.objectContaining({ id: 'conv-1-db' }),
-        'test-workflow',
-        '',
-        false,
-        {}
-      );
-      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+        if (branchEnabled) expect(refusal).toBeUndefined();
+        else expect(refusal).toContain('disables worktrees');
+        expect(mockResolveWorkflowAdoption).toHaveBeenCalledWith(
+          expect.objectContaining({ adoptedRunId: 'run-to-adopt', codebaseId: makeCodebase().id })
+        );
+        expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+        expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      } finally {
+        mockDiscoverWorkflowsWithConfig.mockReset();
+        mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [], errors: [] });
+      }
     }
   );
 

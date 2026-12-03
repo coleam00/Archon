@@ -108,8 +108,6 @@ export interface ResolveWorkflowAdoptionArgs {
   codebaseKind?: 'repo' | 'folder' | null;
   /** A container-backend run cannot adopt in v1. */
   containerRequested?: boolean;
-  /** The target workflow's worktree setting; false refuses every inherited checkout lane. */
-  worktreeEnabled?: boolean;
 }
 
 async function defaultBranchExists(repoPath: string, branch: string): Promise<boolean> {
@@ -154,29 +152,15 @@ export async function resolveWorkflowAdoption(
     : null;
   const pathExists = args.deps.existsSync ?? existsSync;
   if (environment?.status === 'active' && workingPath && pathExists(workingPath)) {
-    return adoptionResult(args, {
+    return {
       adoptedRun,
       lane: await reuseWorktreeLane(args, adoptedRun.id, workingPath, environment),
-    });
+    };
   }
-  return adoptionResult(args, {
+  return {
     adoptedRun,
     lane: await checkoutBranchLane(args, args.codebasePath, adoptedRun, environment),
-  });
-}
-
-function adoptionResult(
-  args: ResolveWorkflowAdoptionArgs,
-  result: ResolvedWorkflowAdoption
-): ResolvedWorkflowAdoption {
-  if (args.worktreeEnabled === false && result.lane.kind !== 'in-place') {
-    throw new WorkflowAdoptionError(
-      `Cannot adopt run '${result.adoptedRun.id}': the target workflow disables worktrees, ` +
-        'so there is no worktree or branch estate to inherit. Drop the adoption or run a ' +
-        'worktree-isolated workflow.'
-    );
-  }
-  return result;
+  };
 }
 
 /** Step 1: the adopted run exists, is terminal, and shares the new run's codebase. */

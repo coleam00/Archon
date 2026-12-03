@@ -395,8 +395,9 @@ without prefix lookup; adoption still requires the same project. Unknown or ambi
 non-terminal targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors
 list candidate IDs. An adoption the dispatch would refuse also returns HTTP 400 before uploads,
 history writes or queuing: one whose worktree and branch are both gone (unless the prior run
-recorded releasing a clean worktree, which continues on a fresh worktree), or one whose target
-workflow disables worktrees while the run left a worktree or branch to inherit. Targets are checked again when execution begins, since their status can change while queued.
+recorded releasing a clean worktree, which continues on a fresh worktree), or one whose workflow,
+as defined on the adopted worktree or branch, disables worktrees (only a folder project adopts
+in place). Targets are checked again when execution begins, since their status can change while queued.
 If the conversation would continue an existing run, either declaration
 is refused before continuation or its fresh fallback. The refusal names the existing run: resume
 it with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or

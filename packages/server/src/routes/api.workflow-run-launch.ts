@@ -42,8 +42,9 @@ const runWorkflowRoute = createRoute({
     'written or queued: a workflow that does not resolve, a missing required input, an ' +
     'undeclared key, or an unmet `requires:`. For the input refusals the reason is the text ' +
     '`archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP ' +
-    '400 when the run cannot be adopted, judged as the dispatch judges it: the same ' +
-    "workflow definition, the project's codebase and the definition's worktree setting. A " +
+    "400 when the run cannot be adopted, judged as the dispatch judges it: the project's " +
+    'codebase, and the worktree setting of the workflow as defined on the adopted worktree ' +
+    'or branch. A ' +
     'fresh start whose conversation sits in a worktree, or that continues a paused run of the ' +
     'same workflow in the conversation, is judged by the dispatch and is answered on ' +
     'conversation SSE after an HTTP 200. `config` ' +

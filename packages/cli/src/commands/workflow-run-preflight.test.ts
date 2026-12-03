@@ -462,21 +462,28 @@ describe('workflowRunCommand — supersedes run-id prefix resolution (#2990)', (
     });
   }
 
-  it.each([false, true])(
-    'passes the target worktree policy to adoption before launch, detached=%s',
-    async detached => {
+  // The adopted branch carries its own definition, and its worktree setting decides, in
+  // both launch modes, before anything is launched. The checkout and branch disagree here.
+  it.each([
+    [false, true, false],
+    [false, false, true],
+    [true, true, false],
+    [true, false, true],
+  ])(
+    'judges an adoption on the adopted branch definition, detached=%p (checkout %p, branch %p)',
+    async (detached, checkoutEnabled, branchEnabled) => {
       const adoptedRunId = '0b1ee8da-1111-2222-3333-444455556666';
       const discoverMock = require('@archon/workflows/workflow-discovery')
         .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-      discoverMock.mockResolvedValue({
+      discoverMock.mockImplementation(async (cwd: string) => ({
         workflows: [
           makeTestWorkflowWithSource({
             name: 'assist',
-            worktree: { enabled: false },
+            worktree: { enabled: cwd === '/adopted/snapshot' ? branchEnabled : checkoutEnabled },
           }),
         ],
         errors: [],
-      });
+      }));
       const codebase = {
         id: 'cb-sup',
         name: 'test-repo',
@@ -491,22 +498,30 @@ describe('workflowRunCommand — supersedes run-id prefix resolution (#2990)', (
         makeContinuationRun({ id: adoptedRunId, codebase_id: codebase.id })
       );
       const adoption = require('@archon/core/operations/workflow-adoption');
-      (adoption.resolveWorkflowAdoption as ReturnType<typeof mock>).mockImplementationOnce(
-        async input => {
-          expect(input.adoptedRunId).toBe(adoptedRunId);
-          expect(input.codebaseId).toBe(codebase.id);
-          expect(input.worktreeEnabled).toBe(false);
-          throw new Error('disabled policy reached the shared resolver');
-        }
-      );
+      (adoption.resolveWorkflowAdoption as ReturnType<typeof mock>).mockResolvedValueOnce({
+        adoptedRun: makeContinuationRun({ id: adoptedRunId, codebase_id: codebase.id }),
+        lane: { kind: 'checkout-branch', taskBranch: { kind: 'existing', branch: 'feature/x' } },
+      });
 
-      await expect(
-        workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', '', {
+      const failure = await workflowRunCommand(
+        createTestWorkflowHost(),
+        '/test/path',
+        'assist',
+        '',
+        {
           adoptRunId: adoptedRunId,
           detach: detached,
-        })
-      ).rejects.toThrow('disabled policy reached the shared resolver');
-      expect(adoption.resolveWorkflowAdoption).toHaveBeenCalledTimes(1);
+        }
+      ).then(
+        () => '',
+        (error: Error) => error.message
+      );
+
+      if (branchEnabled) expect(failure).not.toContain('disables worktrees');
+      else expect(failure).toContain('disables worktrees');
+      expect(adoption.resolveWorkflowAdoption).toHaveBeenCalledWith(
+        expect.objectContaining({ adoptedRunId, codebaseId: codebase.id })
+      );
     }
   );
 

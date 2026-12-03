@@ -62,8 +62,9 @@ describe('workflowRunCommand — adopt lane source recapture (#2660/#2747)', () 
     >;
     discoverMock.mockReset();
     prepareMock.mockClear();
-    // First discovery runs against the invoking checkout; the second must run against
-    // the adopted lane's worktree and resolve the branch's vintage of the workflow.
+    // First discovery runs against the invoking checkout; every later one (the adoption's
+    // worktree-policy read and the recapture) runs against the adopted lane and resolves
+    // the branch's vintage of the workflow.
     discoverMock
       .mockResolvedValueOnce({
         // `project`: a run with an explicit --workflow-source must find the named workflow there.
@@ -72,7 +73,7 @@ describe('workflowRunCommand — adopt lane source recapture (#2660/#2747)', () 
         ],
         errors: [],
       })
-      .mockResolvedValueOnce({
+      .mockResolvedValue({
         workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Branch vintage' })],
         errors: [],
       });
@@ -351,7 +352,7 @@ describe('workflowRunCommand — adopt lane source recapture (#2660/#2747)', () 
         workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Parent vintage' })],
         errors: [],
       })
-      .mockResolvedValueOnce({
+      .mockResolvedValue({
         workflows: [
           makeTestWorkflowWithSource({
             name: 'assist',
