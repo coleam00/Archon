@@ -44,14 +44,7 @@ describe('Run continuation UI and lineage', () => {
       status: 'completed',
       started_at: '2026-11-24T10:10:00Z',
       continued_from_run_id: 'run-parent-111',
-      adopted_by: [
-        {
-          id: 'run-next-333',
-          workflow_name: 'archon-plan',
-          status: 'running',
-          started_at: '2026-11-24T10:20:00Z',
-        },
-      ],
+      adopted_by: ['run-next-333'],
     });
     const html = renderToStaticMarkup(
       <MemoryRouter>

@@ -1868,7 +1868,7 @@ export interface paths {
     put?: never;
     /**
      * Run a workflow via the orchestrator (JSON or multipart with file uploads)
-     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses returns HTTP 400 with its reason before anything is written or queued: a workflow that does not resolve, a missing required input, an undeclared key, or an unmet `requires:`. For the input refusals the reason is the text `archon workflow run` prints. A start whose conversation sits in a worktree is resolved against the canonical repository workflow for both admission and dispatch. A start that continues a paused run of the same workflow in the conversation is judged by dispatch on the frozen definition and is answered on conversation SSE after an HTTP 200. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If dispatch would continue an existing run, either declaration is refused before continuation or its fresh fallback. Execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. The refusal names the existing run: resume it with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
+     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses returns HTTP 400 with its reason before anything is written or queued: a workflow that does not resolve, a missing required input, an undeclared key, or an unmet `requires:`. For the input refusals the reason is the text `archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP 400 when the run cannot be adopted, judged as the dispatch judges it: the same workflow definition, the project's codebase and the definition's worktree setting. A fresh start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch and is answered on conversation SSE after an HTTP 200. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If dispatch would continue an existing run, either declaration is refused before continuation or its fresh fallback. Execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. The refusal names the existing run: resume it with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
      */
     post: {
       parameters: {
@@ -12665,23 +12665,10 @@ export interface components {
               };
         } | null;
         /** @description The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project. */
-        continued_from_run_id?: string | null;
-        /** @description Runs that adopted this run via `adopt_run_id`, oldest first. */
-        adopted_by?: components['schemas']['AdoptedByRunSummary'][];
-        /** @description The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item. */
-        current_item?: {
-          questions: {
-            message: string;
-          }[];
-          waits: {
-            event: string;
-            about: string;
-            workflow: string;
-            /** Format: date-time */
-            deadline: string;
-            overdue: boolean;
-          }[];
-        } | null;
+        continued_from_run_id: string | null;
+        /** @description Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed. */
+        adopted_by: string[];
+        current_item: components['schemas']['RunCurrentItem'];
         /** @description The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round. */
         nodes: {
           node_id: string;
@@ -12949,14 +12936,20 @@ export interface components {
       };
       events: components['schemas']['WorkflowEvent'][];
     };
-    AdoptedByRunSummary: {
-      id: string;
-      workflow_name: string;
-      started_at: string;
-      status: components['schemas']['WorkflowRunStatus'];
-    };
-    /** @enum {string} */
-    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+    /** @description The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item. */
+    RunCurrentItem: {
+      questions: {
+        message: string;
+      }[];
+      waits: {
+        event: string;
+        about: string;
+        workflow: string;
+        /** Format: date-time */
+        deadline: string;
+        overdue: boolean;
+      }[];
+    } | null;
     WorkflowEvent: {
       id: string;
       workflow_run_id: string;

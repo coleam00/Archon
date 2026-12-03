@@ -1068,31 +1068,10 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
     const response = await app.request('/api/workflows/runs/run-plan-1');
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
-      run: {
-        adopted_from_run_id: string | null;
-        adopted_by?: Array<{
-          id: string;
-          workflow_name: string;
-          status: string;
-          started_at: string;
-        }>;
-      };
+      run: { adopted_from_run_id: string | null; adopted_by: string[] };
     };
     expect(body.run.adopted_from_run_id).toBeNull();
-    expect(body.run.adopted_by).toEqual([
-      {
-        id: 'run-plan-2',
-        workflow_name: 'archon-plan',
-        status: 'completed',
-        started_at: olderStart.toISOString(),
-      },
-      {
-        id: 'run-plan-3',
-        workflow_name: 'archon-plan',
-        status: 'running',
-        started_at: newerStart.toISOString(),
-      },
-    ]);
+    expect(body.run.adopted_by).toEqual(['run-plan-2', 'run-plan-3']);
   });
 
   test('keeps supersessions and other projects out of adoption links', async () => {
@@ -1121,8 +1100,8 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/run-1');
     expect(response.status).toBe(200);
-    const body = (await response.json()) as { run: { adopted_by?: Array<{ id: string }> } };
-    expect(body.run.adopted_by?.map(run => run.id)).toEqual(['run-adopted']);
+    const body = (await response.json()) as { run: { adopted_by: string[] } };
+    expect(body.run.adopted_by).toEqual(['run-adopted']);
   });
 
   test('projects a same-project adoption predecessor as continued_from_run_id', async () => {

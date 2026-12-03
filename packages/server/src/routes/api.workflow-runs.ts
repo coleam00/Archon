@@ -286,12 +286,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
             readContinuationMode(adopter.metadata) !== CONTINUATION_MODES.supersede
         )
         .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
-        .map(adopter => ({
-          id: adopter.id,
-          workflow_name: adopter.workflow_name,
-          status: adopter.status,
-          started_at: adopter.started_at.toISOString(),
-        }));
+        .map(adopter => adopter.id);
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
@@ -319,7 +314,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
                     overdue: wait.overdue,
                   })),
                 },
-          ...(adoptedBy.length > 0 ? { adopted_by: adoptedBy } : {}),
+          adopted_by: adoptedBy,
           // The console reads node state from here and keeps no fold of its own.
           nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),

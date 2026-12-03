@@ -276,11 +276,6 @@ export const runRecordsResponseSchema = z
   })
   .meta({ id: 'RunRecords' });
 
-export const adoptedByRunSummarySchema = workflowRunSchema
-  .pick({ id: true, workflow_name: true, started_at: true })
-  .extend({ status: workflowRunStatusSchema })
-  .openapi('AdoptedByRunSummary');
-
 const runCurrentItemSchema = z
   .object({
     questions: z.array(z.object({ message: z.string() })),
@@ -309,14 +304,15 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
-      continued_from_run_id: z.string().nullable().optional().openapi({
+      continued_from_run_id: z.string().nullable().openapi({
         description:
           'The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project.',
       }),
-      adopted_by: z.array(adoptedByRunSummarySchema).optional().openapi({
-        description: 'Runs that adopted this run via `adopt_run_id`, oldest first.',
+      adopted_by: z.array(z.string()).openapi({
+        description:
+          'Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed.',
       }),
-      current_item: runCurrentItemSchema.nullable().optional().openapi({
+      current_item: runCurrentItemSchema.nullable().openapi({
         description:
           "The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item.",
       }),

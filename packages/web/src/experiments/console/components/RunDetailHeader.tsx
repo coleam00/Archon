@@ -198,13 +198,13 @@ function RunAdoptionLineage({ run }: { run: Run }): ReactElement | null {
       {adopters.length > 0 ? (
         <span className="flex flex-wrap items-center gap-1.5 text-text-tertiary">
           <span>Continued by</span>
-          {adopters.map(adopter => (
+          {adopters.map(adopterId => (
             <Link
-              key={adopter.id}
-              to={runDetailPath({ id: adopter.id, projectId: run.projectId })}
+              key={adopterId}
+              to={runDetailPath({ id: adopterId, projectId: run.projectId })}
               className="text-accent-bright underline-offset-2 hover:underline"
             >
-              {shortRunId(adopter.id)}
+              {shortRunId(adopterId)}
             </Link>
           ))}
         </span>

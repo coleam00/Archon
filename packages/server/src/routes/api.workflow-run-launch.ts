@@ -41,12 +41,14 @@ const runWorkflowRoute = createRoute({
     '(#2554). A start the engine refuses returns HTTP 400 with its reason before anything is ' +
     'written or queued: a workflow that does not resolve, a missing required input, an ' +
     'undeclared key, or an unmet `requires:`. For the input refusals the reason is the text ' +
-    '`archon workflow run` prints. A start whose conversation sits in a worktree is resolved ' +
-    'against the canonical repository workflow for both admission and dispatch. A start that ' +
-    'continues a paused run of the same workflow in the conversation is judged by dispatch on ' +
-    'the frozen definition and is answered on conversation SSE after an HTTP 200. `config` ' +
+    '`archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP ' +
+    '400 when the run cannot be adopted, judged as the dispatch judges it: the same ' +
+    "workflow definition, the project's codebase and the definition's worktree setting. A " +
+    'fresh start whose conversation sits in a worktree, or that continues a paused run of the ' +
+    'same workflow in the conversation, is judged by the dispatch and is answered on ' +
+    'conversation SSE after an HTTP 200. `config` ' +
     'supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. ' +
-    'Caller-supplied filesystem config paths are rejected. JSON requests may supply ' +
+    'Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply ' +
     '`adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; ' +
     'full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets ' +
     'return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If dispatch would continue an ' +

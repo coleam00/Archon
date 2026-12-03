@@ -112,13 +112,8 @@ export interface Run {
   parentRunId?: WorkflowRun['parent_run_id'];
   /** Same-project predecessor this run explicitly adopted, projected by the detail API. */
   continuedFromRunId?: DetailRun['continued_from_run_id'];
-  /** Later runs that adopted this run via `adopt_run_id`, oldest first. */
-  adoptedBy?: Array<{
-    id: string;
-    workflow: string;
-    status: RunStatus;
-    startedAt: string;
-  }>;
+  /** Ids of later same-project runs that adopted this run, oldest first. */
+  adoptedBy?: DetailRun['adopted_by'];
   /** The item's live asks and waits; undefined only on an older detail response. */
   currentItem?: DetailRun['current_item'];
 }
@@ -266,16 +261,7 @@ function readRunProvenance(raw: RawWorkflowRun) {
     origin: normalizeOrigin(raw.platform_type),
     parentRunId: raw.parent_run_id ?? null,
     continuedFromRunId: raw.continued_from_run_id ?? null,
-    ...(Array.isArray(raw.adopted_by)
-      ? {
-          adoptedBy: raw.adopted_by.map(adopter => ({
-            id: adopter.id,
-            workflow: adopter.workflow_name,
-            status: normalizeStatus(adopter.status),
-            startedAt: adopter.started_at,
-          })),
-        }
-      : {}),
+    adoptedBy: raw.adopted_by ?? [],
   };
 }
 
