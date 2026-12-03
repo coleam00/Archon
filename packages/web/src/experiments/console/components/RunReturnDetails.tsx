@@ -62,10 +62,15 @@ export function RunReturnDetails({
   const current = currentItemEntries(currentItem);
   // A run on an item shows that item's live state: a historical question or wait the item
   // no longer lists was answered or withdrawn, and must not read as still open.
-  const entries =
-    currentItem === null || currentItem === undefined
-      ? historical
-      : [...historical.filter(([key]) => key !== OPEN_QUESTIONS && key !== OPEN_WAITS), ...current];
+  const entries = [
+    ...historical.filter(
+      ([key]) =>
+        currentItem === null ||
+        currentItem === undefined ||
+        (key !== OPEN_QUESTIONS && key !== OPEN_WAITS)
+    ),
+    ...current,
+  ];
   if (entries.length === 0) return null;
 
   return (
