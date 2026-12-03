@@ -356,14 +356,14 @@ are excluded and server logs record
 affected failed runs eligible; server logs record `open_work_ancestry_unreadable` with
 `workflowRunId` and `ancestorRunId`. These diagnostics omit stored contents and parser errors.
 Database query failures still return HTTP 500.
-The stored run and its history remain unchanged; the inbox does not rewrite either. An ordinary
-listing returns HTTP 200 with `started_at: null` for a malformed `started_at`; its HTTP 500
-behavior above is for unsupported persisted statuses.
+The inbox leaves the stored run and its history unchanged. An ordinary listing returns HTTP 200
+for a run with a malformed `started_at` and serializes it as `started_at: null`; its HTTP 500
+described above applies only to unsupported persisted statuses.
 
 For `open=true`, `limit` follows the ordinary listing's parsing, fallback and clamping:
 an omitted or unreadable value uses 50, values below 1 become 1, and values above 200 are
-capped at 200. In-range fractional values are truncated toward zero. The inbox does not add a
-separate HTTP 400 rule.
+capped at 200. After that shared parse and clamp, the inbox truncates a fractional cap toward
+zero, so `limit=1.5` returns at most one run. The inbox does not add a separate HTTP 400 rule.
 
 Run responses expose `status` and `outcome` as separate fields. `status` is the execution
 lifecycle. `outcome` is the workflow-authored verdict (`"succeeded"`, `"failed"`, or `null`) and

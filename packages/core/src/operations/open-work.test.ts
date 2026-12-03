@@ -47,51 +47,12 @@ test('open work reuses reads per run and item only within one listing', async ()
   expect(store.getHoldingItemEnd).toHaveBeenCalledTimes(2);
   expect(store.listItemStarts).toHaveBeenCalledTimes(1);
 
+  // The next listing sees the reopen, and its siblings share one fresh read of their item.
   store.getHoldingItemEnd.mockResolvedValue(null);
-  expect(await readOpenWorkRuns(store, { limit: 1 })).toEqual([candidates[0]]);
+  expect(await readOpenWorkRuns(store, { limit: 2 })).toEqual([candidates[0], candidates[1]]);
   expect(store.getWorkflowRunForAttention).toHaveBeenCalledTimes(2);
   expect(store.getHoldingItemEnd).toHaveBeenCalledTimes(3);
-});
-
-test('open work shares one end read between reopened siblings in one listing', async () => {
-  const parent = {
-    ...mockWorkflowRun,
-    id: 'parent',
-    status: 'completed' as const,
-    item_id: 'shared-item',
-    parent_run_id: null,
-  };
-  const siblings = ['reopened-a', 'reopened-b'].map(id => ({
-    ...mockWorkflowRun,
-    id,
-    status: 'failed' as const,
-    item_id: null,
-    parent_run_id: parent.id,
-  }));
-  const end: ItemEnd = {
-    kind: 'ended',
-    id: 'end',
-    reason: 'Done elsewhere.',
-    at: new Date().toISOString(),
-    via: 'cli',
-    by: { declared: 'operator' },
-    fromRun: null,
-  };
-  const store = {
-    findOpenWorkRuns: async () => siblings,
-    getWorkflowRunForAttention: async () => parent,
-    getHoldingItemEnd: mock(async (): Promise<ItemEnd | null> => null),
-    listItemStarts: mock(async () => []),
-  };
-  store.getHoldingItemEnd.mockResolvedValueOnce(end);
-
-  expect(await readOpenWorkRuns(store, { limit: 2 })).toEqual([]);
-  expect(store.getHoldingItemEnd).toHaveBeenCalledTimes(1);
-
-  // Reopening is a new request, whose two siblings share exactly one fresh read.
-  expect(await readOpenWorkRuns(store, { limit: 2 })).toEqual(siblings);
-  expect(store.getHoldingItemEnd).toHaveBeenCalledTimes(2);
-  expect(store.getHoldingItemEnd).toHaveBeenCalledWith('shared-item');
+  expect(store.getHoldingItemEnd).toHaveBeenLastCalledWith(parent.item_id);
 });
 
 test("open work hides a child on its root item's end, not the item it records itself", async () => {
