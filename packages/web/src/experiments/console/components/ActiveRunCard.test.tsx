@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import type { Run } from '../primitives/run';
+import { shortRunId } from '../lib/format';
 import { ActiveRunCard } from './ActiveRunCard';
 
 const parallelRun: Run = {
@@ -133,4 +135,29 @@ test('a running card whose owner answers stays live', () => {
 
   expect(html).toContain('animate-ping');
   expect(html).not.toContain('since launch');
+});
+
+/** The text the card's header shows right after the workflow name. */
+function afterWorkflowName(run: Run): string | null {
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <ActiveRunCard run={run} />
+    </MemoryRouter>
+  );
+  const name = [...document.body.querySelectorAll('span')].find(
+    span => span.childElementCount === 0 && span.textContent === run.workflow
+  );
+  if (name === undefined) throw new Error('card rendered no workflow name');
+  const after = name.nextElementSibling;
+  return after === null ? null : after.textContent;
+}
+
+test.each(['running', 'paused'] as const)('a %s card names its whole item key', status => {
+  const itemKey = `owner/${'r'.repeat(120)}#1`;
+  expect(afterWorkflowName({ ...parallelRun, status, itemKey })).toBe(itemKey);
+});
+
+test('a card for a run on no item shows nothing in its place', () => {
+  expect(afterWorkflowName({ ...parallelRun, itemKey: null })).toBe(shortRunId(parallelRun.id));
 });
