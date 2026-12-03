@@ -74,6 +74,23 @@ export function currentNodeScratchDir(): string | undefined {
   return nodeScratchContext.getStore();
 }
 
+/**
+ * Scope holding the run's `ARCHON_RUN_REPOSITORY` value (a `RunRepositorySource` as JSON, or
+ * `''` in a container), entered by the executor around DAG execution like the adopted run
+ * dir: it is run-level and read where an exec node's environment is built, and a child
+ * sub-run re-enters with its own.
+ */
+const runRepositoryContext = new AsyncLocalStorage<string>();
+
+export function runWithRunRepository<T>(value: string, fn: () => Promise<T>): Promise<T> {
+  return runRepositoryContext.run(value, fn);
+}
+
+/** The run's `ARCHON_RUN_REPOSITORY`; undefined outside a run the executor entered. */
+export function currentRunRepository(): string | undefined {
+  return runRepositoryContext.getStore();
+}
+
 /** Matches what the substitution below replaces as `$PACK_DIR`. */
 export const PACK_DIR_REFERENCE = /\$PACK_DIR/;
 

@@ -32,7 +32,8 @@ export type AttentionWatchLevel = z.infer<typeof attentionWatchLevelSchema>;
  * - `answer`: an item that takes an answer.
  * - `look`: an item nothing can describe; a usage-limit wait, which the operator may end
  *   sooner by changing the credential or the limit; a run that failed, completed with a
- *   failed outcome, or lost its owner; and a stream that lost coverage or ended.
+ *   failed outcome, or lost its owner; due continuations no waker resumes; and a stream
+ *   that lost coverage or ended.
  * - `nothing`: everything else, including the close of an item (`resolved`, `unmatched`),
  *   which leaves nothing to do.
  *
@@ -67,6 +68,7 @@ export function attentionWatchReader(
           case 'refused_start':
           case 'preparation_lost':
           case 'unreadable_start':
+          case 'no_waker':
           case 'usage_limit':
             shown.add(line.item.ref);
             return { needs: 'look' };

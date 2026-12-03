@@ -1,6 +1,6 @@
 {
   "name": "@archon/workflows",
-  "version": "0.17.2",
+  "version": "0.18.0",
   "type": "module",
   "exports": {
     "./schemas/*": "./src/schemas/*.ts",
@@ -41,6 +41,8 @@
     "./item-standing": "./src/item-standing.ts",
     "./item-end": "./src/item-end.ts",
     "./item-landing": "./src/item-landing.ts",
+    "./item-merge-record": "./src/item-merge-record.ts",
+    "./item-merge-observe": "./src/item-merge-observe.ts",
     "./item-metrics": "./src/item-metrics.ts",
     "./item-hold": "./src/item-hold.ts",
     "./start-limit": "./src/start-limit.ts",

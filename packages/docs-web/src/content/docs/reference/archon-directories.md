@@ -125,6 +125,8 @@ layout below. Existing projects keep their names and storage.
   removes the three `retention.days` (default 14) after a run ends while keeping their
   rows (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)).
 - `workspaces/<project>/logs/` - One JSONL execution log per run.
+  [`archon home status`](/reference/cli/#home-status) shows how much each project's
+  workflow sources, artifacts, logs and worktrees take, and what retention would free.
 - `workspaces/<project>/state/` - `$STATE_DIR`. Cross-run workflow state, shared by every
   workflow in the project. Survives worktree teardown; never visible to git.
 - `worktrees/` - Legacy fallback for repos not registered under `workspaces/`

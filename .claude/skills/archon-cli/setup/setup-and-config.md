@@ -117,6 +117,12 @@ skill. Once the pack is installed (`archon plugin add
 dynamous-community/archon-software-factory`), add its skill the same way:
 `archon skill add ~ --pack dynamous-community/archon-software-factory`.
 
+When you write the factory's bindings (`archon pack bindings`), ask who may start work
+by adding a label. The default is only the operator's own forge login
+(`gh api user --jq .login`). Pass the answer as `--labellers <login,...>`. Without it,
+anyone who can label an issue or pull request in the repository starts work on this
+machine, with its accounts.
+
 ## Shared installs
 
 On a multi-user install each person connects their own credentials, and runs

@@ -67,9 +67,9 @@ export type RawSubprocessRejection = Omit<ExecFileException, 'signal'> & {
   /** Spawn's close event includes null when the command exited without a signal. */
   signal?: string | null;
   /**
-   * The node's output passed {@link NODE_OUTPUT_MAX_BYTES}; the kept stream is cut short
-   * and must not be read as complete. `stream` and `receivedBytes` are known only on the
-   * owned-group path: execFile does not say which stream overflowed.
+   * The node's output passed its limit; the kept stream is cut short and must not be read
+   * as complete. `stream` and `receivedBytes` are known only on the owned-group path:
+   * execFile does not say which stream overflowed.
    */
   outputLimit?: OutputLimit;
 };
@@ -313,6 +313,8 @@ type SubprocessOptions = {
   env: NodeJS.ProcessEnv;
   protectedEnvKeys?: readonly string[];
   protectedCredentialValues?: readonly string[];
+  /** Per-stream limit; absent means {@link NODE_OUTPUT_MAX_BYTES}. Only tests set it. */
+  outputLimitBytes?: number;
   retention: SubprocessRetention | { standalone: true };
 } & (
   | {
@@ -354,6 +356,7 @@ export async function runSubprocess(
   // the failure path would be the security hole, not a style difference.
   const credentialValues = subprocessCredentialValues(execContext, options);
   const retention = options.retention;
+  const outputLimitBytes = options.outputLimitBytes ?? NODE_OUTPUT_MAX_BYTES;
   // Container env is delivered in argv, while either execution mode can echo a
   // credential in output. Sanitize at the shared boundaries below so every downstream
   // reader — the rejection's consumers and the retained evidence alike — sees the same
@@ -368,9 +371,9 @@ export async function runSubprocess(
               env: options.env,
               input: options.input,
             }),
-            { timeout: options.timeout, input: options.input, maxBuffer: NODE_OUTPUT_MAX_BYTES }
+            { timeout: options.timeout, input: options.input, maxBuffer: outputLimitBytes }
           )
-        : await execHostSubprocess(cmd, args, options, subprocessEnv);
+        : await execHostSubprocess(cmd, args, options, subprocessEnv, outputLimitBytes);
 
     result.stderr = redactCredentialValues(result.stderr, credentialValues);
     // Retention is the EVIDENCE copy, taken from a redacted-then-capped copy of the
@@ -397,7 +400,7 @@ export async function runSubprocess(
     // execFile's overflow message names neither the limit nor the node; the owned group
     // already set `outputLimit`. Branch on the code, never on Node's message text.
     if (raw.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && !raw.outputLimit) {
-      raw.outputLimit = { limitBytes: NODE_OUTPUT_MAX_BYTES };
+      raw.outputLimit = { limitBytes: outputLimitBytes };
       raw.message = describeOutputLimit(raw.outputLimit);
     }
     const rejection = redactSubprocessError(raw, credentialValues);
@@ -443,9 +446,10 @@ function execHostSubprocess(
   cmd: string,
   args: string[],
   options: SubprocessOptions,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  outputLimitBytes: number
 ): Promise<{ stdout: string; stderr: string }> {
-  const shared = { cwd: options.cwd, timeout: options.timeout, env };
+  const shared = { cwd: options.cwd, timeout: options.timeout, env, maxBuffer: outputLimitBytes };
   if (options.ownProcessGroup) return execOwnedProcessGroup(cmd, args, shared);
   const recorded =
     nodeProcessRecorder && (nodeProcessRecorder.mode === 'shared' || options.endTreeOnTimeout);
@@ -461,11 +465,7 @@ function execHostSubprocess(
       },
     });
   }
-  return execFileAsync(cmd, args, {
-    ...shared,
-    input: options.input,
-    maxBuffer: NODE_OUTPUT_MAX_BYTES,
-  });
+  return execFileAsync(cmd, args, { ...shared, input: options.input });
 }
 
 // Explicit <&0 keeps bash from replacing the background watcher's stdin with /dev/null.
@@ -520,6 +520,8 @@ type OwnedProcessGroupOptions = {
   cwd: string;
   timeout?: number;
   env: NodeJS.ProcessEnv;
+  /** As execFile's: the most each stream may write before the group is ended. */
+  maxBuffer: number;
 } & ({ node?: NodeProcessOptions; input?: never } | { node: NodeProcessOptions; input?: string });
 
 /** One spawned group, and the evidence its handlers record until it settles. */
@@ -533,6 +535,7 @@ interface OwnedGroup {
   readonly posix: boolean;
   /** A setup command, run under the watcher that ends its group when the owner's pipe closes. */
   readonly lifeline: boolean;
+  readonly maxBuffer: number;
   /** Chunks kept so far, joined once at settle; never more than the limit in total. */
   stdout: StreamOutput;
   stderr: StreamOutput;
@@ -599,6 +602,7 @@ function spawnOwnedGroup(
     recorder: node?.recorder,
     posix,
     lifeline,
+    maxBuffer: options.maxBuffer,
     stdout: { chunks: [], received: 0 },
     stderr: { chunks: [], received: 0 },
     timedOut: false,
@@ -675,16 +679,12 @@ function armAbort(group: OwnedGroup): () => void {
 
 function collectOutput(group: OwnedGroup, stream: 'stdout' | 'stderr', chunk: Buffer): void {
   const output = group[stream];
-  const kept = Math.min(output.received, NODE_OUTPUT_MAX_BYTES);
-  if (kept < NODE_OUTPUT_MAX_BYTES)
-    output.chunks.push(chunk.subarray(0, NODE_OUTPUT_MAX_BYTES - kept));
+  const limit = group.maxBuffer;
+  const kept = Math.min(output.received, limit);
+  if (kept < limit) output.chunks.push(chunk.subarray(0, limit - kept));
   output.received += chunk.length;
-  if (output.received <= NODE_OUTPUT_MAX_BYTES || group.failure) return;
-  const outputLimit = {
-    limitBytes: NODE_OUTPUT_MAX_BYTES,
-    stream,
-    receivedBytes: output.received,
-  };
+  if (output.received <= limit || group.failure) return;
+  const outputLimit = { limitBytes: limit, stream, receivedBytes: output.received };
   // The code stays execFile's, so every reader classifies both paths alike.
   group.failure = Object.assign(new Error(describeOutputLimit(outputLimit)), {
     code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
