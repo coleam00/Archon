@@ -33,7 +33,8 @@ export function ToolCallAttentionSection({
   if (calls.length === 0)
     return shown === null ? null : (
       <div className="w-full px-4 py-2 text-xs text-text-secondary">
-        <p>{shown}</p>
+        {/* Announced on its own: the result is not beside the rows once they clear. */}
+        <p role="status">{shown}</p>
       </div>
     );
   const activityAfterProgress = toolCallSilenceIsInformational(run);
@@ -118,7 +119,11 @@ export function ToolCallAttentionSection({
               End stalled turn…
             </button>
           )}
-          {shown === null ? null : <p className="mt-1">{shown}</p>}
+          {shown === null ? null : (
+            <p role="status" className="mt-1">
+              {shown}
+            </p>
+          )}
         </div>
       ) : null}
     </div>

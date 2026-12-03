@@ -32,6 +32,13 @@ function stalledRun(lastActivityAt: string | null) {
   });
 }
 
+/** The text of every live status region, so a result is checkable where focus does not move. */
+function statusText(container: HTMLElement): string {
+  return [...container.querySelectorAll('[role="status"]')]
+    .map(element => element.textContent ?? '')
+    .join('\n');
+}
+
 function button(container: HTMLElement, text: string): HTMLButtonElement {
   const found = [...container.querySelectorAll('button')].find(
     candidate => candidate.textContent === text
@@ -106,6 +113,8 @@ test('keep waiting records nothing, and the confirmed action sends one request',
       },
     ]);
     expect(mounted.container.textContent).toContain('Recorded an end-turn request for implement.');
+    // The result is a status message, not only text inside the rows.
+    expect(statusText(mounted.container)).toContain('Recorded an end-turn request for implement.');
   } finally {
     globalThis.fetch = originalFetch;
     await mounted.unmount();
@@ -143,6 +152,7 @@ test('the recorded notice survives the refetch that clears the stall list', asyn
     await settle();
     await act(async () => showEmpty());
     expect(mounted.container.textContent).toContain('Recorded an end-turn request for implement.');
+    expect(statusText(mounted.container)).toContain('Recorded an end-turn request for implement.');
   } finally {
     globalThis.fetch = originalFetch;
     await mounted.unmount();
