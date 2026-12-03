@@ -145,3 +145,11 @@ test('a backtick inside an autolink opens no code span', () => {
   };
   expect(renderAsk(autolink).body).toContain('@\u200bautolink-mention');
 });
+
+test('arbitrary angle-bracketed prose is not exempt from mention separation', () => {
+  const prose: StoredItemAsk = {
+    ...ask,
+    ask: { ...ask.ask, question: '<x @angle-prose-mention>' },
+  };
+  expect(renderAsk(prose).body).toContain('@\u200bangle-prose-mention');
+});

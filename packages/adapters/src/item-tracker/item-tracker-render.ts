@@ -274,7 +274,7 @@ function withoutMentions(text: string): string {
     // An autolink or HTML tag is not prose: a backtick inside it opens no code span.
     if (character === '<' && !isEscaped(text, index)) {
       const end = text.indexOf('>', index + 1);
-      if (end !== -1) {
+      if (end !== -1 && isAutolinkOrTag(text.slice(index + 1, end))) {
         out += text.slice(index, end + 1);
         index = end + 1;
         continue;
@@ -315,6 +315,17 @@ function isEscaped(text: string, index: number): boolean {
   let backslashes = 0;
   for (let before = index - 1; text[before] === '\\'; before -= 1) backslashes += 1;
   return backslashes % 2 === 1;
+}
+
+/** Whether the text inside `<...>` is a GFM autolink or an HTML open/close tag. */
+function isAutolinkOrTag(inner: string): boolean {
+  return (
+    /^[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*$/.test(inner) ||
+    /^[^\s<>@]+@[^\s<>@]+$/.test(inner) ||
+    /^\/?[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>`]+))?)*\s*\/?$/.test(
+      inner
+    )
+  );
 }
 
 /** The opening backtick of a run of exactly `length`, or -1 when no run closes the span. */
