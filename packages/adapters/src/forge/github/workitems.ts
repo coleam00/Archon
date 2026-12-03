@@ -163,9 +163,9 @@ async function markedCandidates(
 
 /**
  * Why GitHub would create the issue without the labels it was asked for, checked before the
- * write so the create is refused rather than left unlabelled. GitHub drops every label from a
- * token without push access, and any name the repository lacks, and reports neither; a
- * retry would then recover the unlabelled issue and answer applied.
+ * write so the create is refused rather than leaving an unlabelled issue behind. GitHub drops
+ * every label from a token without push access, and any name the repository lacks, and
+ * reports neither.
  */
 async function labelledCreateRefusal(
   fetchImpl: Fetch,

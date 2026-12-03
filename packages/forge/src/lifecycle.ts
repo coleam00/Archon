@@ -139,7 +139,7 @@ export const workItemCreateRequestSchema = requestBase
     title: text,
     body: text,
     marker: oneLine('marker').describe(
-      "Chosen for this one item and used by no other; a create that repeats a marker returns the item it first created. The body's first line must be this marker."
+      "Chosen for this one item and used by no other. A create that repeats a marker reads the item it first created without writing: it returns that item with changed:false, unless the request names labels the item no longer carries, when it is refused with conflict naming them. The body's first line must be this marker."
     ),
     labels: labelNamesSchema
       .optional()
