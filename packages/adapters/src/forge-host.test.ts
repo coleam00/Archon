@@ -345,7 +345,7 @@ describe('forge plugins for the merge lookups', () => {
       () => none,
     ];
     let discovered = 0;
-    const discovery = forgePluginsOnce(await home(), {}, async () => {
+    const discovery = forgePluginsOnce({ ARCHON_HOME: await home() }, async () => {
       const answer = answers[discovered] ?? (() => none);
       discovered += 1;
       return answer();

@@ -282,18 +282,3 @@ function logCaptured(
     'workflow.source_captured'
   );
 }
-
-/**
- * Stamp the selected workflow onto an existing capture.
- *
- * Selection happens after the capture because discovery must read the frozen bytes, not
- * whatever is on disk a moment later. The manifest is excluded from the digest, so
- * rewriting it here cannot invalidate the capture it describes.
- */
-export async function recordSelectedWorkflow(
-  captureRoot: string,
-  workflowName: string
-): Promise<void> {
-  const manifest = await readManifest(captureRoot);
-  await writeManifest(captureRoot, { ...manifest, workflow_name: workflowName });
-}

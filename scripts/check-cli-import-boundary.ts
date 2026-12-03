@@ -181,6 +181,23 @@ async function forbiddenBundleInputs(
   return inputs.sort();
 }
 
+/** Workflow discovery, the definition loader and the Ajv compile behind `output_format`. */
+const DEFINITION_MACHINERY = new Set([
+  'packages/workflows/src/workflow-discovery.ts',
+  'packages/workflows/src/loader.ts',
+  'packages/workflows/src/structured-output.ts',
+]);
+
+/** The workflow route barrel, the commands that read no definition, and the hosts they build. */
+const DEFINITION_FREE_ENTRIES = [
+  'packages/cli/src/commands/workflow.ts',
+  'packages/cli/src/commands/workflow-get.ts',
+  'packages/cli/src/commands/workflow-query.ts',
+  'packages/cli/src/commands/workflow-control.ts',
+  'packages/core/src/workflows/file-host.ts',
+  'packages/core/src/workflows/sql-host.ts',
+];
+
 const buildDir = mkdtempSync(join(tmpdir(), 'archon-cli-import-graph-'));
 try {
   const metafile = buildImportGraph(CLI_ENTRY, join(buildDir, 'cli'));
@@ -246,7 +263,29 @@ try {
     ),
     'Platform policy bootstrap imports an implementation outside its declaration boundary'
   );
-  console.log('CLI startup and detached handoff import boundaries pass.');
+  // A workflow command that reads no definition (get, runs, status, answer, approve, …)
+  // must not pay for discovering and compiling every workflow. Each entry is built on its
+  // own: split chunks of a shared build can carry inputs the entry never imports. The
+  // hosts are here because every gated workflow command builds one before it runs.
+  for (const entryFile of DEFINITION_FREE_ENTRIES) {
+    const entryMetafile = buildImportGraph(
+      join(repoRoot, entryFile),
+      join(buildDir, entryFile.replaceAll('/', '_'))
+    );
+    const entryOutput = Object.entries(entryMetafile.outputs).find(([, output]) =>
+      output.entryPoint?.replaceAll('\\', '/').endsWith(entryFile)
+    )?.[0];
+    assert.ok(entryOutput, `${entryFile} is missing from its build graph`);
+    const loaded = staticallyReachableInputs(entryMetafile, entryOutput)
+      .map(repositoryInput)
+      .filter((input): input is string => input !== undefined && DEFINITION_MACHINERY.has(input));
+    assert.deepEqual(
+      loaded,
+      [],
+      `A workflow command that reads no definition loads workflow discovery, the loader or Ajv: ${entryFile}`
+    );
+  }
+  console.log('CLI startup, detached handoff and definition-free command import boundaries pass.');
   if (process.env.CI) {
     const cliForbidden = (input: string): boolean =>
       forbiddenBundleInput(input) || maintainedProviderInput(input);

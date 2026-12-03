@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { setPlatformPolicies } from '../platforms/registry';
-import { afterAll, afterEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, expect, mock, spyOn, test } from 'bun:test';
+import * as gitModule from '@archon/git';
 import { Database } from 'bun:sqlite';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, realpath, mkdir, writeFile } from 'node:fs/promises';
@@ -11,6 +12,9 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { WorktreeProvider } from '@archon/isolation';
 import { getDefaultBranch, syncWorkspace, toRepoPath, toBranchName } from '@archon/git';
 import { SqliteAdapter, sqliteDialect } from '../db/adapters/sqlite';
+// Worktree creation waits up to a second for the clock to pass before refreshing the index,
+// a speedup for later `git status` calls that changes nothing these tests observe.
+spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-base-branch-')));
 const dbPath = join(root, 'upgrade.sqlite');

@@ -1,4 +1,4 @@
-import { executeWorkflow, type ExecuteWorkflowOptions } from './executor';
+import type { ExecuteWorkflowOptions } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { resolveContinuationWorkflow } from './run-source';
 import {
@@ -50,6 +50,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
     if (input.options?.preCreatedRun && input.options.preCreatedRun.status !== 'pending') {
       throw new Error('Fresh execution requires a pending pre-created run; use resume instead.');
     }
+    const { executeWorkflow } = await import('./executor');
     return executeWorkflow(
       this.deps,
       input.platform,
@@ -108,6 +109,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       }
     }
 
+    const { executeWorkflow } = await import('./executor');
     const settled = executeWorkflow(
       this.deps,
       input.platform,

@@ -13,6 +13,9 @@ import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeStateRecord } from '../../../node-record-serialization';
 import { dagNodeSchema, isApprovalContext, isWorkflowWaitContext } from '../../../schemas';
 import { createMockDeps, dagOptions, mockSendQueryDag } from '../../test-utils';
+import { skipFsyncInThisFile } from '../../../file-store/test-utils';
+
+skipFsyncInThisFile();
 
 async function answerAndResume(
   store: Awaited<ReturnType<typeof createFileWorkflowStore>>,

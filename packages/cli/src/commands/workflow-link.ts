@@ -22,13 +22,6 @@ import { writeJsonLine } from '../utils/stdout';
 import { NoRunItemError, resolveItemTarget } from './item-target';
 import { inheritedWorkflowCodebase } from './workflow-shared';
 
-const KINDS = itemLinkKindSchema.options.join('|');
-
-export const WORKFLOW_LINK_USAGE =
-  `Usage: archon workflow link --item <key> --kind <${KINDS}> --to <key> [--as <name>] [--json]\n` +
-  `       archon workflow link --item-of <run-id> --kind <${KINDS}> --to <key>|--from <key> [--as <name>] [--json]\n` +
-  '       archon workflow link --end <link-id> [--as <name>] [--json]';
-
 /**
  * A link to record, or the id of one to end. With `--item-of` the run's item is one end:
  * the link goes from it `--to` another item, or to it `--from` another.

@@ -9,9 +9,6 @@ import { emitWorkflowNotice, WorkflowNoticeRefusedError } from '@archon/workflow
 import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
 
-export const WORKFLOW_NOTICE_USAGE =
-  'Usage: archon workflow notice <text> [--label k=v]... [--json]';
-
 async function emit(
   host: Pick<WorkflowHost, 'deps'>,
   text: string,

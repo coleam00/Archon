@@ -34,12 +34,14 @@ export function isPluginPathSegment(segment: string): boolean {
   return /^[A-Za-z0-9._-]+$/.test(segment) && segment !== '.' && segment !== '..';
 }
 
+/** A GitHub owner: the first segment of a plugin id. */
+export const pluginOwner = z
+  .string()
+  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/, 'must be a GitHub owner such as acme');
+
 export function isPluginId(id: string): boolean {
   const [owner = '', repo = '', ...path] = id.split('/');
-  return (
-    /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(owner) &&
-    [repo, ...path].every(isPluginPathSegment)
-  );
+  return pluginOwner.safeParse(owner).success && [repo, ...path].every(isPluginPathSegment);
 }
 
 const pluginName = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'lowercase words joined by "-"');
@@ -130,6 +132,12 @@ const skillPath = z
 export const workflowPackManifestSchema = z.object({
   ...manifestBase,
   kind: z.literal('workflow-pack'),
+  /**
+   * The GitHub owner the pack is published under, so `<owner>/<name>` is its installed
+   * identity. A run of the pack from its own folder then reads the installed pack's project
+   * settings file. An installed pack is keyed by its receipt's owner whatever this says.
+   */
+  owner: pluginOwner.optional(),
   /**
    * The pack's public workflows, keyed by the name each is dispatched as
    * (`owner/plugin:<key>`). Every other workflow in the pack is support:

@@ -1,6 +1,7 @@
 // One environment's pass through the scheduled cleanup cycle: a missing checkout,
 // then a merged branch, then a stale one.
 import { readWorktreeBranchCreated } from '@archon/isolation';
+import type { RetentionReport } from './run-retention';
 import type { PrLookup } from '@archon/isolation';
 import {
   getLastCommitDate,
@@ -42,6 +43,8 @@ export interface CleanupReport {
   sessionsDeleted: number;
   /** Removed environments that a failed run no longer locked, keyed by env id. */
   releasedFailedRuns: ({ id: string } & ReleasedFailedRun)[];
+  /** The run-file retention pass; absent when `retention.days` is false or the pass failed. */
+  retention?: RetentionReport;
 }
 
 /** State one scheduled cycle shares across every environment it sweeps. */

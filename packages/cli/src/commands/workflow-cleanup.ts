@@ -1,6 +1,7 @@
 /**
- * `archon workflow cleanup`: delete old runs with their files, or remove the files of runs
- * deleted before cleanup removed files (`--orphans`).
+ * `archon workflow cleanup`: delete old runs with their files, remove the files of runs
+ * deleted before cleanup removed files (`--orphans`), or remove the files of ended runs past
+ * `retention.days` while keeping their rows (`--retention`).
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,19 +11,19 @@ import {
   findOrphanRunFiles,
   removeOrphanRunFiles,
   removeRunFiles,
+  type OrphanRunFiles,
   type RunFilesReport,
 } from '@archon/core/services/cleanup/run-files';
-import { getFileStoreRoot } from '../utils/workflow-host';
+import { loadRetentionDays } from '@archon/core/config/retention-config';
+import { loadOpenedStoreKind, type OpenedStoreKind } from '@archon/core/config/store-selection';
+import {
+  runRetentionPass,
+  type RetentionKeptReason,
+  type RetentionReport,
+  type RetentionUnlocatedReason,
+} from '@archon/core/services/cleanup/run-retention';
+import { getArchonConfigPath, getFileStoreRoot } from '@archon/paths/archon-paths';
 import { getLog } from './workflow-shared';
-
-/** The store this CLI process opened: the file store, or the database `DATABASE_URL` picks. */
-export type CleanupStoreKind = 'files' | 'sqlite' | 'postgresql';
-
-async function selectedStoreKind(): Promise<CleanupStoreKind> {
-  const { loadStoreSelection } = await import('@archon/core/config/store-selection');
-  if ((await loadStoreSelection()) === 'files') return 'files';
-  return (await import('@archon/core/db/connection')).getDatabaseType();
-}
 
 /**
  * The retry hint after a failed removal. `--orphans` waits until a path is
@@ -46,6 +47,13 @@ export function formatBytes(bytes: number): string {
     unit++;
   }
   return unit === 0 ? `${String(bytes)} B` : `${value.toFixed(1)} ${units[unit] ?? ''}`;
+}
+
+/** ` and N shared workflow source entries`, or nothing when the sweep removed none. */
+function sourceEntriesRemoved(report: RunFilesReport): string {
+  const count = report.removedSourceEntries;
+  if (count === 0) return '';
+  return ` and ${String(count)} shared workflow source ${count === 1 ? 'entry' : 'entries'}`;
 }
 
 /** Print what removal left on disk to stderr; true when a path could not be removed. */
@@ -85,7 +93,7 @@ export async function workflowCleanupCommand(
     } else {
       const files = await removeRunFiles(runs, host.deps.store);
       console.log(
-        `Deleted ${String(runs.length)} workflow run(s) older than ${days} days and removed ${formatBytes(files.removedBytes)} of their files.`
+        `Deleted ${String(runs.length)} workflow run(s) older than ${days} days and removed ${formatBytes(files.removedBytes)} of their files${sourceEntriesRemoved(files)}.`
       );
       failed = reportLeftovers(files);
     }
@@ -108,7 +116,7 @@ export async function workflowCleanupCommand(
  * Another store history on this ARCHON_HOME. Switching stores keeps the old one, and its
  * runs have no row in the open store, so their files would read as orphans here.
  */
-async function otherStoreHistory(kind: CleanupStoreKind): Promise<string | undefined> {
+async function otherStoreHistory(kind: OpenedStoreKind): Promise<string | undefined> {
   // Loaded here so a file-store install does not load the database adapters to list files.
   const { getSqliteDbPath } = await import('@archon/core/db/connection');
   const sqlitePath = getSqliteDbPath();
@@ -120,30 +128,46 @@ async function otherStoreHistory(kind: CleanupStoreKind): Promise<string | undef
 }
 
 /**
+ * Print the paths the orphan scan lists nowhere: links it never follows, and paths it could
+ * not check. 1 when any could not be checked, so the command exits 1; else 0.
+ */
+function reportUnlisted(linked: OrphanRunFiles['linked'], failed: OrphanRunFiles['failed']): 0 | 1 {
+  for (const { path, linksTo } of linked)
+    console.log(`Skipped ${path}: it links to ${linksTo}, and Archon never follows or removes it.`);
+  if (failed.length === 0) return 0;
+  console.error(
+    `Could not check ${String(failed.length)} path(s); nothing is listed or removed for them:`
+  );
+  for (const { path, error } of failed) console.error(`  ${path}: ${error}`);
+  return 1;
+}
+
+/**
  * List run-id paths whose run has no row in the open store, with their sizes. With `yes`,
- * remove them, unless this ARCHON_HOME holds another store's history.
+ * remove them, unless this ARCHON_HOME holds another store's history. Exits 1 when a path
+ * could not be checked or removed.
  */
 export async function workflowOrphanCleanupCommand(
   host: { deps: { store: Pick<IWorkflowStore, 'getWorkflowRun'> } },
-  options: { yes: boolean; storeKind?: CleanupStoreKind }
+  options: { yes: boolean; storeKind?: OpenedStoreKind }
 ): Promise<number> {
-  const { orphans, linked, deferred } = await findOrphanRunFiles(host.deps.store);
-  for (const { path, linksTo } of linked)
-    console.log(`Skipped ${path}: it is ${linksTo}, outside the project workspace.`);
-  if (deferred.count > 0 && deferred.readyAt)
+  const { orphans, linked, deferred, failed } = await findOrphanRunFiles(host.deps.store);
+  const unchecked = reportUnlisted(linked, failed);
+  if (deferred.paths.length > 0 && deferred.readyAt)
     console.log(
-      `Left ${String(deferred.count)} path(s) of runs with no row for now: each changed in the last ${String(ORPHAN_MIN_AGE_MS / 3_600_000)} hours and may belong to a run being created. Run again after ${deferred.readyAt.toISOString()} to list them.`
+      `Left ${String(deferred.paths.length)} path(s) of runs with no row for now: each changed in the last ${String(ORPHAN_MIN_AGE_MS / 3_600_000)} hours and may belong to a run being created. Run again after ${deferred.readyAt.toISOString()} to list them.`
     );
   if (orphans.length === 0) {
-    if (deferred.count === 0) console.log('No files of deleted runs found.');
-    return 0;
+    if (deferred.paths.length === 0 && unchecked === 0)
+      console.log('No files of deleted runs found.');
+    return unchecked;
   }
   for (const { path, bytes } of orphans) console.log(`${formatBytes(bytes)}\t${path}`);
   const total = orphans.reduce((sum, orphan) => sum + orphan.bytes, 0);
   console.log(
-    `Found ${String(orphans.length)} path(s), ${formatBytes(total)}, of runs this store has no row for.`
+    `Found ${String(orphans.length)} path(s), ${formatBytes(total)}, of runs this store has no row for, or of shared workflow source no kept run uses.`
   );
-  const kind = options.storeKind ?? (await selectedStoreKind());
+  const kind = options.storeKind ?? (await loadOpenedStoreKind());
   // A PostgreSQL database leaves nothing in ARCHON_HOME to detect, so a shell without
   // DATABASE_URL lists its runs' files here. Say so before anything is removed.
   if (kind !== 'postgresql')
@@ -153,7 +177,7 @@ export async function workflowOrphanCleanupCommand(
     );
   if (!options.yes) {
     console.log('Nothing was removed. Run again with --yes to remove them.');
-    return 0;
+    return unchecked;
   }
   const other = await otherStoreHistory(kind);
   if (other) {
@@ -166,6 +190,84 @@ export async function workflowOrphanCleanupCommand(
     return 1;
   }
   const report = await removeOrphanRunFiles(orphans);
-  console.log(`Removed ${formatBytes(report.removedBytes)}.`);
-  return reportLeftovers(report) ? 1 : 0;
+  console.log(`Removed ${formatBytes(report.removedBytes)}${sourceEntriesRemoved(report)}.`);
+  return reportLeftovers(report) ? 1 : unchecked;
+}
+
+export const KEPT_REASONS: Record<RetentionKeptReason, string> = {
+  not_ended: 'it has not ended',
+  open_asks_or_waits: 'it left asks or waits open on its item',
+  live_sub_run: 'a sub-run of it has not ended',
+  live_continuation: 'a run that continues from it has not ended',
+  outside_workspace:
+    'one of its files or run directories is, or holds, a link outside its place in the project workspace, which Archon never follows or removes',
+  shared_database:
+    "this install uses a PostgreSQL database that other Archon homes may share, so retention removes no run's files on it",
+};
+
+export const UNLOCATED_REASONS: Record<RetentionUnlocatedReason, string> = {
+  no_storage_root: 'no storage location can be built for it',
+};
+
+/**
+ * Run retention on demand: list the ended runs past `retention.days` whose snapshot,
+ * artifacts and log the pass removes, per project, and how many of their event rows it
+ * removes, and with `yes` remove them. Their rows, and the events that carry results, asks
+ * and audit records, stay. Exits 1 when a path or the events could not be removed.
+ */
+export async function workflowRetentionCommand(
+  host: {
+    deps: {
+      store: Pick<
+        IWorkflowStore,
+        | 'listRunFilesRetention'
+        | 'retireRunFiles'
+        | 'countRunEventsPastRetention'
+        | 'deleteRunEventsPastRetention'
+        | 'getCodebase'
+      >;
+    };
+  },
+  options: { yes: boolean }
+): Promise<number> {
+  const days = await loadRetentionDays();
+  if (days === false) {
+    console.log(`Run-file retention is off (retention.days: false in ${getArchonConfigPath()}).`);
+    return 0;
+  }
+  const report = await runRetentionPass(host.deps.store, { days, apply: options.yes });
+  const verb = options.yes ? 'Freed' : 'Would free';
+  for (const { root, runs, bytes } of report.projects)
+    console.log(`${root}: ${String(runs)} run(s), ${formatBytes(bytes)}`);
+  const runs = report.projects.reduce((sum, project) => sum + project.runs, 0);
+  const bytes = report.projects.reduce((sum, project) => sum + project.bytes, 0);
+  // A project is listed for every run removal reached, so a removal that failed part way
+  // still shows the bytes that went; `runs` counts only the runs cleared whole.
+  console.log(
+    report.projects.length === 0
+      ? `No runs that ended more than ${String(days)} days ago have files to remove.`
+      : `${verb} ${formatBytes(bytes)} from runs that ended more than ${String(days)} days ago; ${String(runs)} run(s) ${options.yes ? 'had' : 'would have'} all their files removed. Their rows stay.`
+  );
+  console.log(eventsLine(report.events, options.yes, days));
+  for (const { runId, reason, detail } of report.kept)
+    console.log(`Kept ${runId}: ${KEPT_REASONS[reason]}${detail ? ` (${detail})` : ''}.`);
+  for (const { runId, reason } of report.unlocated)
+    console.log(`Left ${runId}: ${UNLOCATED_REASONS[reason]}.`);
+  if (report.failed.length > 0) {
+    console.error(`Could not check or remove ${String(report.failed.length)} path(s):`);
+    for (const { path, error } of report.failed) console.error(`  ${path}: ${error}`);
+    return 1;
+  }
+  if (!options.yes && report.projects.length + eventsToRemove(report.events) > 0)
+    console.log('Nothing was removed. Run again with --yes to remove them.');
+  return 0;
+}
+
+function eventsToRemove(events: RetentionReport['events']): number {
+  return 'removed' in events ? events.removed : 0;
+}
+
+function eventsLine(events: RetentionReport['events'], yes: boolean, days: number): string {
+  if ('kept' in events) return 'The file store keeps every event: its run logs are append-only.';
+  return `${yes ? 'Removed' : 'Would remove'} ${String(events.removed)} streamed provider event row(s) of runs that ended more than ${String(days)} days ago; their other events stay.`;
 }

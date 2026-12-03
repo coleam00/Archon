@@ -19,10 +19,6 @@ import { itemReadLines } from './workflow-item-text';
 import { servedHosts } from '../utils/install-hosts';
 import { inheritedWorkflowCodebase } from './workflow-shared';
 
-export const WORKFLOW_ITEMS_USAGE =
-  'Usage: archon workflow items [--since <duration|ISO>] [--until <ISO>] [--limit <n>] [--json]\n' +
-  '       archon workflow items --after <cursor> [--limit <n>] [--json]';
-
 async function refuse(json: boolean | undefined, message: string): Promise<number> {
   if (json) await writeJsonLine({ ok: false, error: message });
   else await writeStderr(`Error: ${message}\n`);

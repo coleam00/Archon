@@ -208,6 +208,20 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
   ).toContain('Run run-1 completed (built).');
 });
 
+test('a launch failure says so under its run line and points at the full read', () => {
+  const launch = text({
+    type: 'terminal',
+    ...run,
+    status: 'failed',
+    outcome: null,
+    cause: null,
+    reason: ['launch failed before the first node'],
+  });
+  expect(launch).toContain('run-1');
+  expect(launch).toContain('launch failed before the first node');
+  expect(launch).toContain('archon workflow get run-1');
+});
+
 test('the close of an ask is one line that says who answered when that was recorded', () => {
   const closed = attentionStreamText(
     {
