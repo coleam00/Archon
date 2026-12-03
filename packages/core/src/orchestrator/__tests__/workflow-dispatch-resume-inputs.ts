@@ -166,7 +166,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       })
     ).toContain('disables worktrees');
     expect(mockStartWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ cwd: '/repos/test-repo' }),
+      expect.objectContaining({ id: 'conv-1-db' }),
       'test-workflow',
       '',
       false,

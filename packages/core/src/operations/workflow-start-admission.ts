@@ -69,16 +69,7 @@ async function resolveAdoptionStartRefusal(
 ): Promise<string | undefined> {
   const { conversation } = start;
   if (conversation === null) return resolveAdoptionRefusal(adoptedRunId, codebase, undefined);
-  let effectiveConversation = conversation;
-  if (codebase) {
-    // Judge the same canonical source dispatch will execute, not the linked checkout's YAML.
-    const sourceRoot = await resolveWorkflowSourceRoot(
-      conversation.cwd ?? codebase.default_cwd
-    ).catch(() => 'unknown');
-    if (sourceRoot === 'unknown') return undefined;
-    if (sourceRoot !== undefined) effectiveConversation = { ...conversation, cwd: sourceRoot };
-  }
-  const command = await startWorkflow(effectiveConversation, start.workflowName, '', false, {});
+  const command = await startWorkflow(conversation, start.workflowName, '', false, {});
   const request = command.workflow;
   if (request?.kind !== 'start') return command.message;
   return resolveAdoptionRefusal(adoptedRunId, codebase, request.definition.worktree?.enabled);

@@ -8,6 +8,8 @@ import {
   makeConversation,
   startRequest,
   spyDiscoverWorkflows,
+  spyGetCanonicalRepoPath,
+  spyIsWorktreePath,
   restoreSpies,
   stubWorkflowCodebase,
   baseConversation,
@@ -500,6 +502,35 @@ describe('CommandHandler', () => {
 
         expect(startRequest(result.workflow).args).toBe(message);
         expect(startRequest(result.workflow).force).toBeUndefined();
+      });
+
+      test('startWorkflow resolves a worktree conversation from the canonical repository', async () => {
+        spyIsWorktreePath.mockResolvedValueOnce(true);
+        spyGetCanonicalRepoPath.mockResolvedValueOnce('/workspace/canonical');
+        spyDiscoverWorkflows.mockResolvedValueOnce({
+          workflows: [
+            makeTestWorkflowWithSource({
+              name: 'test-workflow',
+              worktree: { enabled: false },
+            }),
+          ],
+          errors: [],
+        });
+
+        const result = await startWorkflow(
+          conversationWithCodebase,
+          'test-workflow',
+          'continue',
+          false,
+          {}
+        );
+
+        expect(spyDiscoverWorkflows).toHaveBeenCalledWith(
+          '/workspace/canonical',
+          expect.any(Function),
+          providerRegistry
+        );
+        expect(startRequest(result.workflow).definition.worktree?.enabled).toBe(false);
       });
 
       test('should return not-found when no codebase is configured', async () => {
