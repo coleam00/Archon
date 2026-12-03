@@ -292,12 +292,10 @@ function observationCoverage(
     const measurement =
       metric === 'usd' ? observation.measurement?.costUsd : observation.measurement?.tokens;
     if (measurement === undefined) {
-      result.gaps.push({ node, reason: 'measurement_source_absent' });
       result.limitations.push({ runId, path: node.path, reason: 'measurement_source_absent' });
     } else if (measurement.source === 'unavailable') {
       result.gaps.push({ node, reason: measurement.reason });
     } else if (!validUsageAmount(metric, measurementValue(observation, metric))) {
-      result.gaps.push({ node, reason: 'record_unreadable' });
       result.limitations.push({ runId, path: node.path, reason: 'record_unreadable' });
     } else {
       result.recordedNodes.push(node);

@@ -357,6 +357,29 @@ describe('recorded usage coverage', () => {
     expect(lines.join('\n')).not.toContain('right');
   });
 
+  it('prints one metric-named line per run-level child gap and never the child run id', () => {
+    const childGap = { runId: 'right', reason: 'history_unavailable' as const };
+    const partial = (gaps: (typeof childGap)[]) => ({
+      state: 'partial' as const,
+      recordedNodes: 0,
+      expectedNodes: 1,
+      gaps,
+    });
+    const result = runUsageReportSchema.parse({
+      totals: { usd: null, inputTokens: null, outputTokens: null },
+      coverage: {
+        usd: partial([childGap]),
+        inputTokens: partial([childGap]),
+        outputTokens: partial([childGap]),
+      },
+    });
+    const lines = formatUsageReport(result);
+    expect(lines).toContain(
+      '    child run: cost, input tokens and output tokens run history could not be read'
+    );
+    expect(lines.join('\n')).not.toContain('right');
+  });
+
   it.each(['usd', 'inputTokens', 'outputTokens'] as const)(
     'refuses certification when the stored %s differs from selected spend',
     metric => {
@@ -368,6 +391,7 @@ describe('recorded usage coverage', () => {
       } as const;
       metadata[fields[metric]] += 1;
       const result = report([serializeNodeStateRecord(agent('build', measured))], metadata);
+      expect(result.totals[metric]).toBe(metadata[fields[metric]]);
       expect(result.coverage[metric].state).toBe('unknown');
       expect(result.coverage[metric].gaps).toContainEqual({ reason: 'total_mismatch' });
       // The node's measurement still counts, and the run's AI population stays known.
