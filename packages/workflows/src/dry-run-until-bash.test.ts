@@ -512,114 +512,16 @@ ${ending}`,
       }).finally(() => listings.mockRestore());
       expect(result.outcome).toBe('failed');
       expect(
-        result.trace.filter(entry => entry.state === 'failed' && entry.kind === 'operational')
-      ).toHaveLength(2);
+        result.trace
+          .filter(entry => entry.state === 'failed' && entry.kind === 'operational')
+          .map(entry => entry.nodeId)
+          .sort()
+      ).toEqual(['first', 'held_group', 'held_loop', 'second']);
       expect(readFileSync(join(cwd, 'slow-probes'), 'utf8')).toBe('slow');
       expect(existsSync(join(cwd, 'held-loop-ran'))).toBe(false);
       expect(existsSync(join(cwd, 'held-group-ran'))).toBe(false);
-      expect(result.trace.some(entry => entry.nodeId.startsWith('held_g'))).toBe(false);
-      expect(result.trace.some(entry => entry.nodeId === 'held_loop')).toBe(false);
       expect(existsSync(join(cwd, 'later-ran'))).toBe(false);
       expect(result.trace.some(entry => entry.nodeId === 'stop')).toBe(false);
-    }
-  );
-
-  test.each(process.platform === 'win32' ? [] : (['loop', 'loop_group'] as const))(
-    'a %s probe does not start after a peer recorded an operational failure',
-    async kind => {
-      const cwd = temporaryDirectory();
-      const peer = (
-        form: 'loop' | 'loop_group',
-        id: string,
-        until_bash: string,
-        timeout: number
-      ) =>
-        form === 'loop'
-          ? {
-              id,
-              timeout,
-              loop: {
-                prompt: 'review',
-                interactive: true,
-                gate_message: 'Review required',
-                max_iterations: 1,
-                until_bash,
-              },
-            }
-          : {
-              id,
-              timeout,
-              loop_group: {
-                interactive: true,
-                gate_message: 'Review required',
-                max_iterations: 1,
-                until_bash,
-                nodes: [{ id: `${id}-body`, prompt: 'review' }],
-              },
-            };
-      const readWrite = dryRunListings.writeDryRunInvocationListings;
-      // Hold the second peer at the listing boundary until the first peer's deadline
-      // has been recorded, which is where the previous round still spawned a probe.
-      const writer = spyOn(dryRunListings, 'writeDryRunInvocationListings').mockImplementation(
-        async (ctx, running) => {
-          if (running?.nodeId === 'held') {
-            // Wait for the peer's recorded failure, not its marker file: the failure is what
-            // the launch re-reads, and recording it is a later async step than the trap.
-            for (
-              let waited = 0;
-              waited < 400 &&
-              !ctx.trace.some(entry => entry.state === 'failed' && entry.kind === 'operational');
-              waited++
-            )
-              await Bun.sleep(5);
-          }
-          return readWrite(ctx, running);
-        }
-      );
-      const other = kind === 'loop' ? 'loop_group' : 'loop';
-      const stubs: Record<string, string> = { failing: 'continue', held: 'continue' };
-      if (other === 'loop_group') stubs['failing-body'] = 'continue';
-      if (kind === 'loop_group') stubs['held-body'] = 'continue';
-      try {
-        const result = await dryRunWorkflow({
-          cwd,
-          execCode: true,
-          stubs,
-          workflow: makeTestWorkflow({
-            name: 'held-peer',
-            nodes: [
-              {
-                id: 'rounds',
-                loop_group: {
-                  max_iterations: 1,
-                  until_bash: 'exit 0',
-                  nodes: [
-                    peer(
-                      other,
-                      'failing',
-                      "trap 'printf terminated >> term-handler; exit 0' TERM; while :; do :; done",
-                      100
-                    ),
-                    peer(kind, 'held', 'printf held >> invoked', 5_000),
-                  ],
-                },
-              },
-            ],
-          }),
-        });
-        expect(result.outcome).toBe('failed');
-        expect(result.trace.find(entry => entry.nodeId === 'failing')).toMatchObject({
-          state: 'failed',
-          kind: 'operational',
-        });
-        expect(result.trace.find(entry => entry.nodeId === 'held')).toMatchObject({
-          state: 'failed',
-          kind: 'operational',
-        });
-        expect(existsSync(join(cwd, 'invoked'))).toBe(false);
-      } finally {
-        writer.mockRestore();
-      }
     }
   );
 
@@ -1321,11 +1223,9 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
           }),
         })
       ).rejects.toBeInstanceOf(DryRunProbeTreeSurvivedError);
-      // A peer still in probe setup when the first tree survives spawns nothing, so the
-      // count depends on timing; every probe that did launch keeps its storage.
-      expect(execute).toHaveBeenCalled();
-      expect(artifacts).toHaveLength(execute.mock.calls.length);
-      expect(scratch).toHaveLength(execute.mock.calls.length);
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(artifacts).toHaveLength(2);
+      expect(scratch).toHaveLength(2);
       for (const path of [...artifacts, ...scratch]) expect(existsSync(path)).toBe(true);
     } finally {
       execute.mockRestore();

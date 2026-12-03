@@ -94,7 +94,6 @@ export async function simulateLoop(
     if (!hasAuthoredStub(node, ctx)) ctx.generatedOutputs.add(hydrated);
     tolerated = stub === undefined;
     const completion = await evaluateLoopCompletion(node, hydrated, outputs, ctx, last);
-    if (completion.kind === 'stopped') return;
     last = hydrated;
     previous = hydrated.output;
     if (completion.kind !== 'incomplete') {

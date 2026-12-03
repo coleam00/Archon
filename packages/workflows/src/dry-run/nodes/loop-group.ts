@@ -118,7 +118,6 @@ export async function simulateLoopGroup(
       previousOutput,
       [...outerLoopBodyScopes, iterScope]
     );
-    if (groupCompletion.kind === 'stopped') return;
     if (groupCompletion.kind !== 'incomplete') {
       outputs.set(node.id, lastOutput);
       ctx.trace.push({
