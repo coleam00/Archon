@@ -200,7 +200,10 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
            JOIN pg_class t ON t.oid = x.indrelid
            CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
            JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
-           WHERE t.relname = 'remote_agent_workflow_runs'
+           -- Key columns only: an INCLUDE column is in indkey too, but it cannot order the
+           -- listing, so (codebase_id) INCLUDE (started_at) must not pass for the sort index.
+           WHERE k.ord <= x.indnkeyatts
+             AND t.relname = 'remote_agent_workflow_runs'
              AND i.relname IN ('idx_workflow_runs_codebase_started', 'idx_workflow_runs_codebase_status')
            GROUP BY i.relname
            ORDER BY i.relname`
