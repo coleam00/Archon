@@ -519,9 +519,15 @@ ${ending}`,
       const writer = spyOn(dryRunListings, 'writeDryRunInvocationListings').mockImplementation(
         async (ctx, running) => {
           if (running?.nodeId === 'held') {
-            for (let waited = 0; waited < 200 && !existsSync(join(cwd, 'term-handler')); waited++)
+            // Wait for the peer's recorded failure, not its marker file: the failure is what
+            // the launch re-reads, and recording it is a later async step than the trap.
+            for (
+              let waited = 0;
+              waited < 400 &&
+              !ctx.trace.some(entry => entry.state === 'failed' && entry.kind === 'operational');
+              waited++
+            )
               await Bun.sleep(5);
-            await Bun.sleep(20);
           }
           return readWrite(ctx, running);
         }
