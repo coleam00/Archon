@@ -56,7 +56,7 @@ export async function prepareExecutableSource(
   adoption: DispatchAdoption | undefined,
   { resumableRun, willContinueExistingRun }: Continuation
 ): Promise<ExecutableSource | undefined> {
-  const { platform, conversationId, runCwd, owner } = scope;
+  const { platform, conversationId, runCwd } = scope;
   let workflow = requested;
   if (request.kind === 'start' && willContinueExistingRun && resumableRun) {
     const resolved = await resolveRunWorkflow(createWorkflowDeps(), resumableRun, runCwd, platform);
@@ -77,6 +77,22 @@ export async function prepareExecutableSource(
     await recordAdoptedWorktree(scope, adoptedEnvironment);
     return { workflow, freshCaptured: undefined, adoptedEnvironment, branchPrepared: undefined };
   }
+  return captureFreshRunSource(scope, workflow, adoption, adoptedEnvironment);
+}
+
+/**
+ * Capture a fresh run's source from where its lane executes, then judge an adoption's
+ * worktree policy on the captured definition: the adopted lane's own decides. A refusal
+ * comes before the reused worktree is recorded as adopted.
+ */
+async function captureFreshRunSource(
+  scope: DispatchScope,
+  workflow: ResolvedWorkflow,
+  adoption: DispatchAdoption | undefined,
+  adoptedEnvironment: AdoptedEnvironment | undefined
+): Promise<ExecutableSource | undefined> {
+  const { platform, conversationId, runCwd, owner } = scope;
+  const lane = adoption?.lane;
   if (lane?.kind === 'checkout-branch') {
     const branch = await captureFromTaskBranch(scope, lane, workflow, adoption);
     if (branch && adoption) assertAdoptionWorktreePolicy(adoption, branch.workflow);
@@ -94,8 +110,6 @@ export async function prepareExecutableSource(
     lane?.kind === 'reuse-worktree' ? captureCwd : undefined
   );
   if (!freshCaptured) return undefined; // capture failed, message already sent
-  // The adopted lane's own definition decides, so a refusal comes after its capture and
-  // before the reused worktree is recorded as adopted.
   if (adoption) assertAdoptionWorktreePolicy(adoption, freshCaptured.workflow);
   await recordAdoptedWorktree(scope, adoptedEnvironment);
   return {
