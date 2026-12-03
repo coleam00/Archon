@@ -9,6 +9,7 @@ import {
   RUN_BUDGET_WORK_UNIT_EVENT_TYPE,
   type RunBudgetWorkUnitEvent,
 } from '../run-budget';
+import type { ProviderEvent } from '@archon/provider-contract';
 import { TERMINAL_RUN_EVENT_TYPES } from '../schemas/workflow-run';
 import { WORKTREE_SETUP_EVENT_TYPES } from '../schemas/worktree-setup';
 
@@ -130,6 +131,11 @@ export const WORKFLOW_EVENT_TYPES = [
   'operator_paused',
   'workflow_artifact',
   'integration_operation',
+  // A run on an item ended while the item's change had no merge on record, and the engine
+  // read the forge for its merge (`observeItemMerge`). `data` carries the `change` and the
+  // `outcome`: what `recordForgeMerge` wrote, or `unobserved` with the `reason` nothing
+  // was. A change the forge reports open or closed unmerged writes no event.
+  'item_merge_observed',
   'node_session_resumed',
   // A persisted session the node did not continue because its provider cannot fork it;
   // continuing in place could put two runs into one provider conversation (#2667).
@@ -194,6 +200,22 @@ export const LEGACY_PROVIDER_EVENT_TYPES = [
 ] as const;
 
 export const PROVIDER_EVENT_ROW_TYPES = ['provider_event', ...LEGACY_PROVIDER_EVENT_TYPES] as const;
+
+/**
+ * The provider events run retention deletes from runs past `retention.days`
+ * (`IWorkflowStore.deleteRunEventsPastRetention`): `provider_event` rows whose event is
+ * streamed reply or reasoning text, or a heartbeat that only reset the idle watchdog. They
+ * are the high-volume part of a run's events, and the node's result is recorded apart.
+ * Each attempt's first event stays whatever its type, so a saved provider-history cursor keeps
+ * its place. Everything else is kept: provider tool calls, hooks, warnings and the rest of
+ * the transcript, legacy provider rows, every other row type, and any type added later. Add
+ * a type here only when nothing that reads an ended run needs it.
+ */
+export const DISPOSABLE_PROVIDER_EVENT_TYPES = [
+  'agent_message_chunk',
+  'agent_thought_chunk',
+  'heartbeat',
+] as const satisfies readonly ProviderEvent['type'][];
 
 export function isDurableWorkflowEventType(
   value: WorkflowEventType

@@ -9,6 +9,8 @@
  *   or `refetch()`, any key with an active subscriber reloads automatically.
  * - `patch` and `set` are for the SSE dispatcher and skill-layer optimistic
  *   updates only.
+ * - `reload(key, loader)` is one load through another loader, for a read the
+ *   key's own loader cannot ask for (a refresh past a server cache).
  * - After the last unsubscribe, `cache`/`errors` are deliberately retained so
  *   a remount reads warm; only the per-key version counter is released. A key
  *   whose value goes stale without any server push (a relative time window)
@@ -53,7 +55,13 @@ function notify(key: string): void {
   for (const l of subs) l();
 }
 
-function runLoad(key: string, loader: () => Promise<unknown>): void {
+/**
+ * Loads `key` once through `loader` instead of the key's own, for a read that must differ
+ * from an ordinary one (a refresh that bypasses a server cache). It settles as every load
+ * does: the value is swapped in, or the error is recorded beside the value already shown,
+ * and a load still in flight for the key can no longer land. The promise never rejects.
+ */
+export function reload(key: string, loader: () => Promise<unknown>): Promise<void> {
   const token = Symbol();
   latestLoad.set(key, token);
   const p = loader()
@@ -78,13 +86,14 @@ function runLoad(key: string, loader: () => Promise<unknown>): void {
       }
     });
   inflight.set(key, p);
+  return p;
 }
 
 function ensureLoad(key: string): void {
   if (cache.has(key) || inflight.has(key)) return;
   const loader = loaders.get(key);
   if (loader === undefined) return;
-  runLoad(key, loader);
+  void reload(key, loader);
 }
 
 export function get(key: string): unknown {
@@ -126,7 +135,7 @@ function revalidate(key: string): void {
     pendingRevalidation.add(key);
     return;
   }
-  runLoad(key, loader);
+  void reload(key, loader);
 }
 
 export function invalidate(keyPrefix: string): void {
@@ -190,7 +199,7 @@ export function subscribeKey(
 
   loaders.set(key, loader);
   if (options.revalidateOnSubscribe === true && first && cache.has(key) && !inflight.has(key)) {
-    runLoad(key, loader);
+    void reload(key, loader);
   } else {
     ensureLoad(key);
   }

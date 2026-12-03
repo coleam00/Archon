@@ -740,6 +740,20 @@ export async function runWorkflowLanding(route: WorkflowRoute): Promise<number> 
   );
 }
 
+export async function runWorkflowChange(route: WorkflowRoute): Promise<number> {
+  const { positionals, values, json, commands, effectiveCwd } = route;
+  const target = itemTarget(values);
+  const change = values.change as string | undefined;
+  if (target === undefined || change === undefined || positionals[2] !== undefined)
+    return await fail(json, commands.WORKFLOW_CHANGE_USAGE);
+  return await commands.workflowChangeCommand(
+    route.host,
+    effectiveCwd,
+    { ...target, change },
+    json
+  );
+}
+
 export async function runWorkflowTitle(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, commands, effectiveCwd } = route;
   const target = itemTarget(values);
@@ -846,6 +860,6 @@ export async function runUnknownWorkflowSubcommand({
       : `Unknown workflow subcommand: ${subcommand}`;
   return await fail(
     json,
-    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, attention, rule, end, link, items, result, merged, landing, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
+    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, attention, rule, end, link, items, result, merged, landing, change, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
   );
 }

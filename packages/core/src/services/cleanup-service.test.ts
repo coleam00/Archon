@@ -161,10 +161,19 @@ describe('runScheduledCleanup', () => {
     const retention = {
       days: 14,
       applied: true,
-      projects: [{ root: '/home/.archon/workspaces/o/r', runs: 2, bytes: 6_000_000 }],
+      projects: [
+        {
+          root: '/home/.archon/workspaces/o/r',
+          runs: 2,
+          bytes: 6_000_000,
+          byKind: { artifacts: 6_000_000, logs: 0, source: 0 },
+          sourceEntries: [],
+        },
+      ],
       kept: [],
       failed: [],
       unlocated: [],
+      events: { removed: 0 },
     };
     mockRunConfiguredRetention.mockResolvedValue(retention);
     const report = await runScheduledCleanup();

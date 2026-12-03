@@ -16,6 +16,7 @@ import { answerAttentionItem, withdrawAttentionItem } from '../operations/attent
 import { attentionQueueSource, watchSource } from '../operations/attention-queue';
 import type { RunActor } from '../operations/run-authorization';
 import type { IDatabase } from './adapters/types';
+import { replyChunk, retentionPass } from './run-event-retention.conformance';
 
 export type Harness = WorkflowStoreHarness & { db: IDatabase };
 
@@ -158,6 +159,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
     const harness = await makeHarness();
     try {
       const runId = await completeWithAsks(harness, [ask('Keep the flag?')]);
+      await harness.store.createWorkflowEvent(replyChunk(runId));
       // Imported here, after the harness has pointed the connection at its database.
       const { deleteWorkflowRun } = await import('./workflow-run-writes');
       await expect(deleteWorkflowRun(runId)).rejects.toThrow('open ask(s)');
@@ -184,11 +186,33 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       // With the sub-run ended, the open ask is all that keeps the claim from the run.
       await harness.store.cancelWorkflowRun(child.id);
       expect((await harness.store.retireRunFiles([runId], 1)).runIds).toEqual([]);
+      // And event retention keeps every event of it.
+      expect(await harness.store.countRunEventsPastRetention(1)).toEqual({
+        kind: 'events',
+        events: 0,
+      });
+      expect(await retentionPass(harness.store, 1)).not.toContain(1);
       // Still answerable by its run's rule, and once closed the run deletes as before.
       const [ref] = await openRefs(harness);
       expect(
         await withdrawAttentionItem(itemDeps(harness), ref ?? '', operator, 'cli')
       ).toMatchObject({ kind: 'withdrawn', settled: true });
+      // Once closed, retention removes its provider event, and the item reads its asks and
+      // their answers as before.
+      const source = attentionQueueSource(harness.store, {
+        findLatestByCodebaseAndWorkingPath: async () => null,
+      });
+      const itemId = (await harness.store.getWorkflowRun(runId))?.item_id ?? '';
+      const before = {
+        item: await readItemOfRun(source, runId),
+        asks: await harness.store.listItemAsks(itemId),
+      };
+      expect(before.asks).toHaveLength(1);
+      expect(await retentionPass(harness.store, 1)).toContain(1);
+      expect({
+        item: await readItemOfRun(source, runId),
+        asks: await harness.store.listItemAsks(itemId),
+      }).toEqual(before);
       expect((await harness.store.deleteOldWorkflowRuns(1)).runs.map(run => run.id)).toEqual([
         runId,
       ]);

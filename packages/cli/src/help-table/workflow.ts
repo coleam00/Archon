@@ -410,6 +410,20 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
+      subcommand: 'change',
+      spec: 'workflow change --item <key> --change <ref>',
+      description:
+        "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged.\nRecording again replaces it",
+      scopedFlags: [
+        {
+          spec: '--item-of <run-id>',
+          description: 'In place of --item: the item the run is on, in its own project',
+        },
+        { spec: '--change <ref>', description: 'The change, such as its pull request URL' },
+      ],
+    },
+    {
+      command: 'workflow',
       subcommand: 'priority',
       spec: 'workflow priority --item <key> [--clear]',
       description:
@@ -557,11 +571,11 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--retention',
           description:
-            'Instead, list the files of runs that ended more than retention.days ago, which run-file retention removes while keeping their rows',
+            'Instead, list the files and streamed provider event rows of runs that ended more than retention.days ago, which retention removes while keeping their rows and every other event',
         },
         {
           spec: '--yes',
-          description: 'With --orphans or --retention, remove the listed files',
+          description: 'With --orphans or --retention, remove what is listed',
         },
       ],
     },

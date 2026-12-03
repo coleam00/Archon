@@ -1,0 +1,340 @@
+import { expect, setDefaultTimeout } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { type CommandOutput, captureCommand } from './command';
+import { type CliRoute, route, routeContext, runRoute } from './cli-route';
+import { settle } from './in-process-executor';
+
+// Every spec that imports this fixture runs its CLI commands in process, several runs per
+// test. That takes a few seconds on macOS and four to six times longer on Windows, past the
+// 20 s default. A test that times out leaves its run going in the test process and fails the
+// next test too, so the specs built on this fixture get a 60 s budget.
+setDefaultTimeout(60_000);
+
+/**
+ * The project, home and bindings the run-ended specs share. Every command runs in this
+ * process through its CLI route, and every start a run's end or a fire hands off runs here
+ * too (`in-process-executor`), so a chain of runs costs no process start. A file that imports
+ * this must start with `// @archon-test-isolated`.
+ */
+
+export const HOST = 'factory-host';
+
+export interface Fixture {
+  root: string;
+  projectRoot: string;
+  archonHome: string;
+  /** Run a command in process; returns its stdout, and throws when it exits non-zero. */
+  cli: (cliRoute: CliRoute, args: string[], env?: Record<string, string>) => Promise<string>;
+  /** Run a command in process and return its exit code and output, whether or not it succeeded. */
+  attempt: (
+    cliRoute: CliRoute,
+    args: string[],
+    env?: Record<string, string>
+  ) => Promise<CommandOutput>;
+  /**
+   * Run a command while another one this test started is still in flight: no capture of its
+   * own and no database close, since both belong to the command in flight. Returns its exit
+   * code; what it prints goes to the command in flight's output.
+   */
+  during: (cliRoute: CliRoute, args: string[]) => Promise<number>;
+  /**
+   * Act on the home outside any CLI command, as another surface does (the server, a source
+   * plugin): `act` runs with the fixture's environment, and the database closes after it.
+   */
+  outside: (act: () => Promise<void>) => Promise<void>;
+  /** Run every start handed off so far, and the starts their ends hand off, each to exit 0. */
+  settle: () => Promise<void>;
+  /** Spawn the real CLI, for a test whose subject is the process boundary. */
+  spawnCli: (args: string[]) => Promise<CommandOutput>;
+  rows: <T>(sql: string) => T[];
+  /**
+   * Write a fire-only trigger config and return its path: outside the triggers directory
+   * by default, so it names no host this install serves; inside it with `installed`.
+   */
+  fireConfig: (
+    name: string,
+    workflowName: string,
+    resource: string,
+    capacity?: number,
+    hostId?: string,
+    installed?: boolean
+  ) => string;
+  /**
+   * Write a run-ended binding where the ending process reads it; by default it starts
+   * `stage-b` in the project.
+   */
+  bind: (
+    name: string,
+    file: Record<string, unknown>,
+    launch?: { workflowName?: string; cwd?: string },
+    /** More binding fields, such as `limit` or `grants`. */
+    binding?: Record<string, unknown>
+  ) => void;
+}
+
+// Stage A returns a named outcome and a plan derived from its input, so B's `plan` (read
+// from the result) differs from A's `plan` input; no node fires anything.
+export const STAGE_A = `name: stage-a
+description: Plan an item.
+mutates_checkout: false
+inputs:
+  plan: { required: true }
+  issue: { required: true }
+returns: { node: decide, outcome: outcome }
+nodes:
+  - id: decide
+    bash: |
+      printf '{"outcome": "planned", "plan": "planned: %s"}' "$INPUTS_PLAN"
+    output_format:
+      type: object
+      properties:
+        outcome: { type: string, enum: [planned, blocked] }
+        plan: { type: string }
+      required: [outcome, plan]
+`;
+
+export const STAGE_B = `name: stage-b
+description: Build what stage A planned.
+mutates_checkout: false
+inputs:
+  plan: { required: true }
+  issue: { required: true }
+nodes:
+  - id: build
+    bash: echo "building $INPUTS_PLAN"
+`;
+
+// Leaves two asks on its item and a summary of where it got to.
+const ASK_PLAN = `name: ask-plan
+description: Plan an item, asking what it cannot decide.
+mutates_checkout: false
+inputs:
+  issue: { required: true }
+returns: { node: decide, asks: asks }
+nodes:
+  - id: decide
+    bash: |
+      echo '${JSON.stringify({
+        summary: 'half planned',
+        asks: ['Keep the flag?', 'Rename it?'].map(question => ({
+          question,
+          context: 'The issue reads two ways.',
+          options: [
+            { id: 'keep', does: 'Keep it.', cost: 'More to maintain.' },
+            { id: 'drop', does: 'Drop it.', cost: 'Configs break.' },
+          ],
+          recommendation: { option: 'keep', why: 'Nothing needs it gone.' },
+          artifacts: [],
+        })),
+      })}'
+    output_format:
+      type: object
+      properties:
+        summary: { type: string }
+      required: [summary]
+`;
+
+const BUILD_ANSWERS = `name: build-answers
+description: Build with the answers the plan asked for.
+mutates_checkout: false
+inputs:
+  decisions: { required: true }
+  issue: { required: true }
+  progress: { required: true }
+nodes:
+  - id: build
+    bash: echo "building"
+`;
+
+// Holds a slot of resource 'pool' until the test writes \`release\`.
+const HELD = `name: held
+description: Hold the pool slot until released.
+resource: pool
+mutates_checkout: false
+nodes:
+  - id: hold
+    bash: touch held-started; while [ ! -f release ]; do sleep 0.1; done
+`;
+
+const QUICK = `name: quick
+description: Take a pool slot briefly.
+resource: pool
+mutates_checkout: false
+nodes:
+  - id: work
+    bash: echo ran >> quick-ran
+`;
+
+const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
+
+/** `track` is the calling file's `trackTempRoots()`, which removes the fixture after each test. */
+export async function makeFixture(
+  track: (root: string) => string,
+  label: string
+): Promise<Fixture> {
+  const root = track(realpathSync(mkdtempSync(join(tmpdir(), `archon-run-ended-${label}-`))));
+  const projectRoot = join(root, 'project');
+  const archonHome = join(root, 'home');
+  const workflows = join(projectRoot, '.archon', 'workflows');
+  mkdirSync(workflows, { recursive: true });
+  writeFileSync(join(workflows, 'stage-a.yaml'), STAGE_A);
+  writeFileSync(join(workflows, 'stage-b.yaml'), STAGE_B);
+  writeFileSync(join(workflows, 'held.yaml'), HELD);
+  writeFileSync(join(workflows, 'quick.yaml'), QUICK);
+  writeFileSync(join(workflows, 'ask-plan.yaml'), ASK_PLAN);
+  writeFileSync(join(workflows, 'build-answers.yaml'), BUILD_ANSWERS);
+  expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
+
+  // A suite run inside a workflow node inherits its run identity and the operator's forge
+  // credentials; no command here may act as that node or reach a forge.
+  const env = {
+    WORKFLOW_ID: '',
+    ARCHON_NODE_EXECUTION: '',
+    ARCHON_TRIGGER_HOST: '',
+    DATABASE_URL: '',
+    // A shell inside an Archon run exports its own provider.
+    DEFAULT_AI_ASSISTANT: '',
+    ARCHON_HOME: archonHome,
+    GITHUB_TOKEN: '',
+    GH_TOKEN: '',
+    GITHUB_APP_ID: '',
+  };
+  const attempt = (cliRoute: CliRoute, args: string[], extra: Record<string, string> = {}) =>
+    runRoute({ ...env, ...extra }, projectRoot, cliRoute, args);
+  const cli = async (
+    cliRoute: CliRoute,
+    args: string[],
+    extra: Record<string, string> = {}
+  ): Promise<string> => {
+    const { exitCode, stdout, stderr } = await attempt(cliRoute, args, extra);
+    if (exitCode !== 0)
+      throw new Error(`archon ${args.join(' ')} failed (${String(exitCode)}): ${stderr || stdout}`);
+    return stdout;
+  };
+  const spawnCli = async (args: string[]): Promise<CommandOutput> => {
+    const child = Bun.spawn([process.execPath, CLI_PATH, ...args], {
+      cwd: projectRoot,
+      env: { ...process.env, ...env },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    return { exitCode, stdout, stderr };
+  };
+  const databasePath = join(archonHome, 'archon.db');
+  const rows = <T>(sql: string): T[] => {
+    if (!existsSync(databasePath)) return [];
+    const database = new Database(databasePath, { readonly: true });
+    try {
+      database.run('PRAGMA busy_timeout = 5000');
+      return database.query<T, []>(sql).all();
+    } finally {
+      database.close();
+    }
+  };
+  // The first database command creates the scratch schema and the CLI's own user.
+  const { runAsUserId: userId } = JSON.parse(await cli(route.trigger, ['trigger', 'whoami'])) as {
+    runAsUserId: string;
+  };
+  const binding = (
+    bindingId: string,
+    workflowName: string,
+    resource: string,
+    capacity?: number,
+    hostId = HOST
+  ) => ({
+    bindingId,
+    bindingRevision: null,
+    hostId,
+    runAsUserId: userId,
+    resource,
+    ...(capacity === undefined ? {} : { capacity }),
+    overlap: 'queue',
+    launch: { cwd: projectRoot, workflowName, inputs: {}, isolation: { kind: 'in-place' } },
+  });
+  return {
+    root,
+    projectRoot,
+    archonHome,
+    cli,
+    attempt,
+    during: (cliRoute, args) => cliRoute(routeContext(projectRoot, args)),
+    outside: async act => {
+      const done = await captureCommand(env, act);
+      expect(done.status, done.stderr).toBe(0);
+    },
+    settle: async () => {
+      for (const ran of await settle(env, projectRoot))
+        expect(ran.exitCode, ran.stderr || ran.stdout).toBe(0);
+    },
+    spawnCli,
+    rows,
+    fireConfig: (name, workflowName, resource, capacity, hostId, installed = false) => {
+      const directory = installed ? join(archonHome, 'triggers') : root;
+      mkdirSync(directory, { recursive: true });
+      const path = join(directory, `${name}.json`);
+      writeFileSync(
+        path,
+        JSON.stringify({
+          version: 1,
+          sourceInstanceId: name,
+          binding: binding(name, workflowName, resource, capacity, hostId),
+        })
+      );
+      return path;
+    },
+    bind: (name, on, launch = {}, extra = {}) => {
+      mkdirSync(join(archonHome, 'triggers'), { recursive: true });
+      const base = binding(name, 'stage-b', 'stage-b');
+      writeFileSync(
+        join(archonHome, 'triggers', `${name}.json`),
+        JSON.stringify({
+          version: 1,
+          sourceInstanceId: name,
+          binding: { ...base, ...extra, launch: { ...base.launch, ...launch } },
+          on,
+        })
+      );
+    },
+  };
+}
+
+export interface RunRow {
+  id: string;
+  workflow_name: string;
+  status: string;
+  metadata: string;
+}
+
+// The order `workflow runs --item` reads: start time, then the order the rows were written.
+export const RUNS_SQL =
+  'SELECT id, workflow_name, status, metadata FROM remote_agent_workflow_runs ORDER BY started_at, rowid';
+
+/** The runs, after asserting there are `count` and every one completed. */
+export function completedRuns(fixture: Fixture, count: number): RunRow[] {
+  const runs = fixture.rows<RunRow>(RUNS_SQL);
+  expect(runs.map(run => run.status)).toEqual(Array<string>(count).fill('completed'));
+  return runs;
+}
+
+export const RUN_ENDED = {
+  runEnded: {
+    workflowName: 'stage-a',
+    outcome: 'planned',
+    inputs: { plan: { result: '/plan' }, issue: { input: 'issue' } },
+  },
+};
+
+/** A workflow run on `item` with the inputs stage A and B declare. */
+export const runOn = (workflow: string, item: string, plan = 'p1', issue = 'i1'): string[] => [
+  ...['workflow', 'run', workflow, '--no-worktree', '--item', item],
+  ...['--input', `plan=${plan}`, '--input', `issue=${issue}`],
+];

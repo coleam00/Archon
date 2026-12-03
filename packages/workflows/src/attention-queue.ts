@@ -43,6 +43,7 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from './schemas/workflow-run';
+import { readRunItemId } from './item-of-run';
 import { workflowRunStatusSchema } from './schemas/run-status';
 import { stoppedLimitSchema, stoppedRefusalSchema } from './schemas/run-metadata';
 import { bindingRefusalSchema } from './schemas/binding-refusal';
@@ -595,21 +596,23 @@ export async function runProject(
   return projectRefForRun(run, await codebaseFor(source, run, codebases));
 }
 
-/** The item a run works on: its own, else its top-level run's (sub-runs record none). */
+/**
+ * The item a run works on: its root's, by the shared `readRunItemId` walk. An unreadable
+ * parent ends the walk without inventing an item (its own queue entry reports that).
+ */
 async function runItemId(
   store: Pick<IWorkflowStore, 'getWorkflowRunForAttention'>,
   run: WorkflowRun
 ): Promise<string | null> {
-  let current = run;
-  const visited = new Set([run.id]);
-  while (current.item_id === null && current.parent_run_id !== null) {
-    if (visited.has(current.parent_run_id)) return null;
-    visited.add(current.parent_run_id);
-    const parent = await store.getWorkflowRunForAttention(current.parent_run_id);
-    if (parent === null || isAttentionDegraded(parent)) return null;
-    current = parent;
-  }
-  return current.item_id;
+  return readRunItemId(
+    {
+      getWorkflowRun: async id => {
+        const parent = await store.getWorkflowRunForAttention(id);
+        return parent === null || isAttentionDegraded(parent) ? null : parent;
+      },
+    },
+    run
+  );
 }
 
 async function itemFor(

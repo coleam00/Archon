@@ -16,6 +16,7 @@ import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-end
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { observeStartExecutor } from '@archon/core/services/run-attention-watch';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
+import { readRunItemId } from '@archon/workflows/item-of-run';
 import { parseInputAssignments } from '@archon/workflows/workflow-inputs';
 import {
   awaitingExecution,
@@ -215,10 +216,8 @@ async function inheritedItemKey(
 ): Promise<string | undefined> {
   const caller = requestingRun(sourceActor);
   if (!caller) return undefined;
-  const root =
-    (await host.deps.store.getRunAncestry(caller.runId)).at(-1) ??
-    (await host.deps.store.getWorkflowRun(caller.runId));
-  const item = root?.item_id ? await host.deps.store.getItem(root.item_id) : null;
+  const itemId = await readRunItemId(host.deps.store, caller.runId);
+  const item = itemId === null ? null : await host.deps.store.getItem(itemId);
   if (!item) return undefined;
   const project = await registeredProjectKeyForPath(cwd, host.records.codebases);
   if (project === null)
