@@ -228,6 +228,14 @@ async function executeProbe(
   label: string,
   credentialValues: readonly string[]
 ): Promise<SimulatedCompletion> {
+  // Re-read at the last synchronous point before spawn: a peer may have failed
+  // operationally while this probe was still preparing, and no trusted command
+  // runs after the run is known to have stopped.
+  const stopped = firstOperationalFailure(ctx.trace);
+  if (stopped !== undefined)
+    throw new DryRunProbeOperationalError(
+      `${label} not started: node '${stopped.nodeId}' already failed operationally`
+    );
   try {
     await execOwnedProcessGroup(command, invocation.args, {
       input: invocation.input,
