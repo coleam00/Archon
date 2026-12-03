@@ -283,8 +283,13 @@ else {
           url: `https://forge.example/${repo.path}/issues/${String(ref.number)}`,
           state: mode === 'recovery' ? 'closed' : 'open',
         },
+        // The item as read back: the requested labels plus one another writer added, all of
+        // them dropped, or only the first.
         ...(input.labels && mode !== 'recovery' && mode !== 'drop-labels'
-          ? { labels: input.labels }
+          ? {
+              labels:
+                mode === 'first-label' ? input.labels.slice(0, 1) : [...input.labels, 'triaged'],
+            }
           : {}),
         markerDigest: digest(input.marker ?? ''),
         titleDigest: digest(mode === 'recovery' ? 'edited' : (input.title ?? '')),

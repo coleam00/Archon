@@ -363,6 +363,17 @@ function matchesLogs(request: OpRequest<'checks.logs'>, value: OpValue<'checks.l
   );
 }
 
+/**
+ * A fresh create that names labels is answered with every one of them. A recovery leaves the
+ * item's labels alone, so the request's are not required back.
+ */
+function createAnswersLabels(
+  request: OpRequest<'workitem.create'>,
+  value: OpValue<'workitem.create'>
+): boolean {
+  return !value.changed || (request.labels ?? []).every(name => value.labels?.includes(name));
+}
+
 /** One matcher per operation: each checks a successful result against the request that asked for it. */
 const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   resolve: (request, value, { metadata, host }) =>
@@ -419,11 +430,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
       (value.workitem.state === 'open' &&
         value.titleDigest === contentDigest(request.title) &&
         value.bodyDigest === contentDigest(request.body))) &&
-    // A create that names labels is answered with them; one that recovers an item leaves its
-    // labels alone, so the request's are not required back.
-    (value.changed
-      ? (request.labels ?? []).every(name => (value.labels ?? []).includes(name))
-      : true),
+    createAnswersLabels(request, value),
   'workitem.labels.set': (request, value) =>
     sameTarget(value.target, request.ref) &&
     sameRef(value.workitem.ref, request.ref) &&
@@ -529,6 +536,25 @@ function matchesResult(request: ForgeRequest, result: ForgeResult, context: Matc
  * plugin that omits it has not said whether anything was written, and the caller
  * gets `outcome_unknown` instead of a refusal it did not earn.
  */
+/**
+ * The result field a mismatched response failed on, when that one field explains it, so the
+ * invalid-response error can name it. Only the field, never its value: plugin output may
+ * carry anything. A labelled create from a plugin that predates `labels` fails here.
+ */
+export function mismatchedResultField(
+  request: ForgeRequest,
+  response: ForgeResponse
+): string | undefined {
+  if (
+    response.ok &&
+    request.op === 'workitem.create' &&
+    response.result.op === 'workitem.create' &&
+    !createAnswersLabels(request, response.result.value)
+  )
+    return 'labels';
+  return undefined;
+}
+
 export function matchesForgeOperationResponse(
   request: ForgeRequest,
   response: ForgeResponse,

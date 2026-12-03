@@ -72,18 +72,24 @@ describe('a create that names its labels', () => {
     labels: ['ready', 'engine'],
   } satisfies ForgeRequest;
 
-  test('is answered with them, and a plugin that drops them is not believed', async () => {
+  test('is answered with them, and a plugin that drops any is not believed', async () => {
+    // Another writer's label on the item does not make the answer wrong.
     const applied = await dispatch(labelled);
     expect(applied.response).toMatchObject({
       ok: true,
-      result: { op: 'workitem.create', value: { outcome: 'applied', labels: ['ready', 'engine'] } },
+      result: {
+        op: 'workitem.create',
+        value: { outcome: 'applied', labels: ['ready', 'engine', 'triaged'] },
+      },
     });
-    const dropped = await dispatch(labelled, 'drop-labels');
-    expect(dropped.response).toMatchObject({
-      ok: false,
-      error: { kind: 'invalid_response' },
-      mutation: { op: 'workitem.create', outcome: 'outcome_unknown' },
-    });
+    for (const mode of ['drop-labels', 'first-label']) {
+      const dropped = await dispatch(labelled, mode);
+      expect(dropped.response).toMatchObject({
+        ok: false,
+        error: { kind: 'invalid_response', message: expect.stringContaining('`labels`') },
+        mutation: { op: 'workitem.create', outcome: 'outcome_unknown' },
+      });
+    }
   });
 
   test('recovers an item it created before without requiring them back', async () => {

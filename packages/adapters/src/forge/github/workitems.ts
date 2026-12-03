@@ -11,7 +11,14 @@ import {
   type ForgeResponse,
 } from '@archon/forge/operations';
 import type { ForgeSubjectRef, PrRef, RepoRef } from '@archon/forge';
-import { GitHubError, githubPages, githubRequest, location, type Fetch } from './api';
+import {
+  GitHubError,
+  githubPages,
+  githubRequest,
+  location,
+  readRepository,
+  type Fetch,
+} from './api';
 import { actor, authorField, userSchema } from './actor';
 import { applied, failure, refused, unreadable, unverified, type Submit } from './mutation-outcome';
 
@@ -197,6 +204,16 @@ export async function createWorkItem(
     // is visible without them in between, and a create that fails in that window leaves it
     // unlabelled for good. Every name is checked first: GitHub drops one it does not have, and
     // the create would then be answered as unverified rather than refused.
+    // GitHub also drops every label from a token without push access and still creates the
+    // issue, which a retry would then recover unlabelled and report applied.
+    if (
+      wanted.length > 0 &&
+      (await readRepository(fetchImpl, token, request.repo)).permissions?.push === false
+    )
+      return refused(request, {
+        kind: 'authorization',
+        message: `the token cannot push to ${request.repo.path}; GitHub creates the issue without its labels for such a token`,
+      });
     const missing = await missingRepositoryLabels(fetchImpl, token, request.repo, wanted);
     if (missing.length > 0)
       return refused(request, {
@@ -226,13 +243,14 @@ export async function createWorkItem(
   }
   const after = await readIssue(fetchImpl, token, { repo: request.repo, number });
   const workitem = issueRecord(request.repo, after, number);
+  const labels = labelNames(after);
   if (
     firstLine(after.body) !== request.marker ||
     (changed &&
       (after.title !== request.title ||
         after.body !== request.body ||
         after.state !== 'open' ||
-        wanted.some(name => !after.labels.some(label => label.name === name))))
+        wanted.some(name => !labels.includes(name))))
   ) {
     return changed
       ? unverified(
@@ -250,7 +268,7 @@ export async function createWorkItem(
     changed,
     workitem,
     // The item's labels as read back; a recovery reports its own, which the request did not set.
-    labels: after.labels.map(label => label.name),
+    labels,
     markerDigest: contentDigest(firstLine(after.body)),
     titleDigest: contentDigest(after.title),
     bodyDigest: contentDigest(after.body ?? ''),

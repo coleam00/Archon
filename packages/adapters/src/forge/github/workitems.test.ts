@@ -31,7 +31,10 @@ function fixture(mode = 'ok') {
     labels: [{ name: 'other' }],
   };
   let issues: (typeof issue)[] = [];
-  const labels = [{ name: 'other', color: 'abcdef', description: 'operator' }];
+  const labels = [
+    { name: 'other', color: 'abcdef', description: 'operator' },
+    { name: 'ready', color: 'abcdef', description: null },
+  ];
   const calls: string[] = [];
   let writes = 0;
   const issueList = (method: string, init?: RequestInit) => {
@@ -41,11 +44,14 @@ function fixture(mode = 'ok') {
         body: string;
         labels?: string[];
       };
+      // GitHub creates the issue but keeps no label from a token without push access. The
+      // labels read back are the forge's own: 'triaged' models a label another writer added.
+      const kept = mode === 'no-push' || mode === 'drop-labels' ? [] : (payload.labels ?? []);
       if (mode !== 'unverified')
         issues.push({
           ...issue,
           ...payload,
-          labels: (payload.labels ?? []).map(name => ({ name })),
+          labels: [...kept, ...(mode === 'triaged' ? ['triaged'] : [])].map(name => ({ name })),
         });
       if (mode === 'lost-create') throw new Error('committed but response lost');
       return Response.json(issue, { status: 201 });
@@ -90,6 +96,12 @@ function fixture(mode = 'ok') {
         total_count: issues.length,
         incomplete_results: false,
         items: issues,
+      });
+    }
+    if (path === root) {
+      return Response.json({
+        html_url: 'https://github.com/owner/repo',
+        permissions: { push: mode !== 'no-push' },
       });
     }
     if (path === `${root}/issues`) {
@@ -154,40 +166,69 @@ test('closed recovery preserves edited content, ambiguous and failed lookups nev
   expect(failed.writes()).toBe(0);
 });
 
-test('a create writes its labels with the issue and refuses a name the repository lacks', async () => {
-  const fake = fixture();
-  const labelled = forgeRequestSchema.parse({
-    operationId: 'create-labelled',
-    op: 'workitem.create',
-    repo,
-    title: 'Title',
-    body: `${marker}\nBody`,
-    marker,
-    labels: ['other'],
-  });
-  // The read-back proves the labels, so an applied answer means they rode in the create request.
-  expect(await run(labelled, fake)).toMatchObject({
-    ok: true,
-    result: { value: { changed: true, workitem: { ref } } },
-  });
-  expect(fake.calls.filter(call => call.startsWith('POST '))).toHaveLength(1);
+const labelled = forgeRequestSchema.parse({
+  operationId: 'create-labelled',
+  op: 'workitem.create',
+  repo,
+  title: 'Title',
+  body: `${marker}\nBody`,
+  marker,
+  labels: ['other', 'ready'],
+});
+const posts = (fake: ReturnType<typeof fixture>) =>
+  fake.calls.filter(call => call.startsWith('POST '));
 
-  const other = '<!-- second -->';
-  const missing = forgeRequestSchema.parse({
-    operationId: 'create-missing-label',
-    op: 'workitem.create',
-    repo,
-    title: 'Second',
-    body: `${other}\nBody`,
-    marker: other,
-    labels: ['other', 'engine'],
+test('a create sends every label in its one write and answers with the labels read back', async () => {
+  const fake = fixture('triaged');
+  const bodies: unknown[] = [];
+  const recording: Fetch = async (input, init) => {
+    if (init?.method === 'POST') bodies.push(JSON.parse(String(init.body)));
+    return fake.fetch(input, init);
+  };
+  expect(
+    await handleGithubOperation(labelled, { token: 'secret', fetch: recording })
+  ).toMatchObject({
+    ok: true,
+    result: { value: { changed: true, labels: ['other', 'ready', 'triaged'] } },
   });
-  expect(await run(missing, fake)).toMatchObject({
+  expect(bodies).toEqual([{ title: 'Title', body: `${marker}\nBody`, labels: ['other', 'ready'] }]);
+});
+
+test('a create whose labels do not read back is unverified after its one write', async () => {
+  const fake = fixture('drop-labels');
+  expect(await run(labelled, fake)).toMatchObject({
+    ok: false,
+    mutation: { outcome: 'verification_failed', leaveBehind: 'issue 1 may exist' },
+  });
+  expect(fake.writes()).toBe(1);
+});
+
+test('a labelled create refuses before writing when the repository lacks a name or the token cannot push', async () => {
+  const fake = fixture();
+  expect(await run({ ...labelled, labels: ['other', 'engine'] }, fake)).toMatchObject({
     ok: false,
     error: { kind: 'not_found' },
     mutation: { outcome: 'refused' },
   });
-  expect(fake.writes()).toBe(1);
+  // GitHub would create the issue and drop its labels, and a retry would recover it unlabelled.
+  const noPush = fixture('no-push');
+  expect(await run(labelled, noPush)).toMatchObject({
+    ok: false,
+    error: { kind: 'authorization' },
+    mutation: { outcome: 'refused' },
+  });
+  expect(fake.writes() + noPush.writes()).toBe(0);
+});
+
+test('recovery leaves the issue labels as they are, whatever the request names', async () => {
+  const fake = fixture();
+  fake.seed([{ ...fake.issue, labels: [{ name: 'triaged' }] }]);
+  expect(await run({ ...labelled, labels: ['engine'] }, fake)).toMatchObject({
+    ok: true,
+    result: { value: { changed: false, labels: ['triaged'] } },
+  });
+  expect(fake.writes()).toBe(0);
+  expect(posts(fake)).toHaveLength(0);
 });
 
 test('marker lookup finds an old issue by search and a new one search has not indexed, never a PR', async () => {
