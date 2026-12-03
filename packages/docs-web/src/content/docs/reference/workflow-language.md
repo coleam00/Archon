@@ -1397,6 +1397,12 @@ without stripping independently configured `INPUTS_*` settings. Generated
 bindings override same-key project settings; removing a generated key does not
 restore the shadowed project value.
 
+Host exec nodes also receive `ARCHON_RUN_REPOSITORY`, the repository the run's forge calls
+act on as JSON: `{"repo":{"host":…,"path":…}}` when the run sets both of its pack's
+`forge.repository` inputs, else `{"remote":"<url>"}` for the project's registered repository
+URL without its credentials, else `null`. It is empty in a container run. A Bun script reads it through
+[`repository()`](/guides/script-nodes/#the-runs-repository). Project env cannot override it.
+
 Bindings carry *values*. For documents (a plan, a findings report, a diff), keep using the
 artifact chain below; a path in a binding plus a file on disk is still the right shape for
 anything big enough to have structure of its own.
@@ -3056,7 +3062,14 @@ settings:
 ```
 
 `<pack>` is the pack's folder name; for an installed pack it is `<owner>.<manifest name>`
-(`acme.review-kit`), never its install path. The file is read from the run's own checkout
+(`acme.review-kit`), never its install path. A pack run from its own folder with
+`--workflow-source` uses its manifest `name`, or `<owner>.<manifest name>` when its manifest
+declares [`owner`](/guides/publishing-plugins/#workflow-packs), so it reads the installed
+pack's file. When that file is missing and one under another key for a pack of the same name
+exists, such as `review-kit.yaml` beside a run that reads `acme.review-kit.yaml`,
+`archon validate workflows` warns, and a fresh run names both files in its startup message
+and in a `workflow_notice`. The run still starts without the project's values, unless a
+`required` setting is left unset; then the refusal names both files too. The file is read from the run's own checkout
 (its worktree, for an isolated run) when the run starts. An isolated run sees the file only if
 it is committed or listed under
 [`worktree.copyFiles`](/reference/configuration/#worktree-file-copying-worktreecopyfiles).

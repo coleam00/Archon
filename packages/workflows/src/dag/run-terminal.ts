@@ -66,6 +66,8 @@ export type RunTerminalContext = Pick<
   containerCtx: ContainerRunContext | undefined;
   /** When this pass began (`Date.now()`); the completion write records its duration. */
   startedAt: number;
+  /** Observe the merge of the run's item's change (`observeItemMerge`); never throws. */
+  observeItemMerge: (() => Promise<void>) | undefined;
 };
 
 type NodeCounts = { completed: number; failed: number; skipped: number; total: number };
@@ -133,6 +135,9 @@ export async function finishRun(
     if (typeof gate === 'object') return gate;
   }
 
+  // Before the starts are read and written: a stage the end starts, such as one that
+  // decides from whether the item merged, must find a merge made outside `pr.merge`.
+  await ctx.observeItemMerge?.();
   const handOffs = await readHandOffs(ctx, returned, runTranscriptUsage);
   if (handOffs === undefined) return;
   const { starts, asksCheckout, result } = handOffs;

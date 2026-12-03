@@ -29,6 +29,7 @@ import { executeDagWorkflow } from '../../../dag-executor';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../../../event-emitter';
 import type { DagNode, WorkflowDefinition } from '../../../schemas';
 import { dagNodeSchema } from '../../../schemas';
+import { runWithRunRepository } from '../../../workflow-variables';
 import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 
 describe('executeDagWorkflow -- exec timeout outcomes', () => {
@@ -496,46 +497,50 @@ describe('subprocess credential redaction', () => {
     );
 
     try {
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(store),
-          platform,
-          conversationId: workflowRun.conversation_id ?? workflowRun.id,
-          cwd: testDir,
-          workflow: {
-            name: workflowRun.workflow_name,
-            nodes: [{ id: 'fail', kind: 'exec', runtime: 'sh', script: 'exit 1' }],
-          },
-          workflowRun,
-          logDir,
-          config: {
-            ...minimalConfig,
-            // Secret-suffixed keys redact automatically; BASE_BRANCH is the visible control.
-            envVars: {
-              OPENAI_API_KEY: openAiSecret,
-              CUSTOM_AUTH: otherInjectedSecret,
-              PROJECT_SECRET: projectSecret,
-              DATABASE_URL: databaseUrl,
-              GIT_AUTHOR_NAME: authorName,
-              GIT_AUTHOR_EMAIL: authorEmail,
-              BASE_BRANCH: 'main',
+      // The executor enters a container run with the unavailable marker.
+      await runWithRunRepository('', () =>
+        executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            platform,
+            conversationId: workflowRun.conversation_id ?? workflowRun.id,
+            cwd: testDir,
+            workflow: {
+              name: workflowRun.workflow_name,
+              nodes: [{ id: 'fail', kind: 'exec', runtime: 'sh', script: 'exit 1' }],
             },
-            protectedEnvKeys: [
-              'OPENAI_API_KEY',
-              'CUSTOM_AUTH',
-              'DATABASE_URL',
-              'GIT_AUTHOR_NAME',
-              'GIT_AUTHOR_EMAIL',
-            ],
-            protectedCredentialValues: [fileDeliveredSecret],
-          },
-          execContext,
-        })
+            workflowRun,
+            logDir,
+            config: {
+              ...minimalConfig,
+              // Secret-suffixed keys redact automatically; BASE_BRANCH is the visible control.
+              envVars: {
+                OPENAI_API_KEY: openAiSecret,
+                CUSTOM_AUTH: otherInjectedSecret,
+                PROJECT_SECRET: projectSecret,
+                DATABASE_URL: databaseUrl,
+                GIT_AUTHOR_NAME: authorName,
+                GIT_AUTHOR_EMAIL: authorEmail,
+                BASE_BRANCH: 'main',
+              },
+              protectedEnvKeys: [
+                'OPENAI_API_KEY',
+                'CUSTOM_AUTH',
+                'DATABASE_URL',
+                'GIT_AUTHOR_NAME',
+                'GIT_AUTHOR_EMAIL',
+              ],
+              protectedCredentialValues: [fileDeliveredSecret],
+            },
+            execContext,
+          })
+        )
       );
 
       const nodeCalls = nodeDockerCalls(execSpy.mock.calls);
       expect(nodeCalls).toHaveLength(1);
       const dockerArgs = nodeCalls[0]?.[1] ?? [];
+      expect(dockerArgs).toContain('ARCHON_RUN_REPOSITORY=');
       expect(dockerArgs.join(' ')).toContain(openAiSecret);
       expect(dockerArgs.join(' ')).toContain(otherInjectedSecret);
       expect(dockerArgs.join(' ')).toContain(projectSecret);

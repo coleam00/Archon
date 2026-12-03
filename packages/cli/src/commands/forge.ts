@@ -20,7 +20,7 @@ import {
 } from '@archon/forge';
 import { z } from '@hono/zod-openapi';
 import { writeJsonLine } from '../utils/stdout';
-import type { recordRunMerge, RunMergeFacts } from './forge-merge-record';
+import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
 
 async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<void> {
   const { persistWorkflowEvent } = await import('@archon/core/db/workflow-events');
@@ -49,6 +49,7 @@ interface ForgeCommandDependencies {
   sourcePlugins?: readonly SourcePlugin[];
   audit?: typeof persistAudit;
   recordMerge?: typeof recordRunMerge;
+  recordChange?: typeof recordRunChange;
   write?: typeof writeJsonLine;
   env?: NodeJS.ProcessEnv;
 }
@@ -251,9 +252,10 @@ interface RunRecord {
 }
 
 /**
- * What a run-owned operation leaves on the run: its audit, and for a `pr.merge` on a run
- * with an item, the merge and landing branch on that item, from the forge's answer: the
- * applied merge's result, or a refusal's evidence of an earlier merge.
+ * What a run-owned operation leaves on the run: its audit; for a `pr.merge` on a run with an
+ * item, the merge and landing branch on that item, from the forge's answer: the applied
+ * merge's result, or a refusal's evidence of an earlier merge; and for an applied
+ * `pr.create` on a run with an item, the pull request as the item's change.
  * Nothing here throws, because the operation has already reached the forge.
  */
 async function recordRunFacts(
@@ -269,6 +271,10 @@ async function recordRunFacts(
     record.stderr.push(
       `Forge operation ${context.operationId} completed but its run audit could not be persisted.`
     );
+  }
+  if (response.ok && response.result.op === 'pr.create') {
+    await recordRunChangeFact(runId, response.result.value.pr.url, context, record);
+    return record;
   }
   const merge = runMergeFacts(response);
   if (!merge) return record;
@@ -297,6 +303,26 @@ async function recordRunFacts(
     );
   }
   return record;
+}
+
+/** The pull request a run's `pr.create` opened, recorded as its item's change. */
+async function recordRunChangeFact(
+  runId: string,
+  url: string,
+  context: ForgeCommandContext,
+  record: RunRecord
+): Promise<void> {
+  try {
+    const recordChange =
+      context.dependencies.recordChange ?? (await import('./forge-merge-record')).recordRunChange;
+    await recordChange(runId, url, context.env);
+  } catch (error) {
+    record.failed = true;
+    const reason = error instanceof Error ? error.message : String(error);
+    record.stderr.push(
+      `Forge operation ${context.operationId} opened ${url} but it could not be recorded as the item's change: ${reason}`
+    );
+  }
 }
 
 /**
