@@ -71,9 +71,7 @@ describe('workflow run lists', () => {
             },
           ])
         )
-        .mockResolvedValueOnce(
-          createQueryResult([{ id: mockWorkflowRun.id, status: 'running', cnt: '1' }])
-        )
+        .mockResolvedValueOnce(createQueryResult([{ status: 'running', cnt: '1' }]))
         .mockResolvedValueOnce(
           createQueryResult([
             {
@@ -144,9 +142,7 @@ describe('workflow run lists', () => {
             },
           ])
         )
-        .mockResolvedValueOnce(
-          createQueryResult([{ id: mockWorkflowRun.id, status: 'running', cnt: '1' }])
-        )
+        .mockResolvedValueOnce(createQueryResult([{ status: 'running', cnt: '1' }]))
         .mockResolvedValueOnce(createQueryResult([]));
 
       const result = await listDashboardRuns();
@@ -174,9 +170,7 @@ describe('workflow run lists', () => {
             },
           ])
         )
-        .mockResolvedValueOnce(
-          createQueryResult([{ id: mockWorkflowRun.id, status: 'running', cnt: '1' }])
-        )
+        .mockResolvedValueOnce(createQueryResult([{ status: 'running', cnt: '1' }]))
         .mockResolvedValueOnce(
           createQueryResult([
             {
@@ -218,9 +212,7 @@ describe('workflow run lists', () => {
             },
           ])
         )
-        .mockResolvedValueOnce(
-          createQueryResult([{ id: mockWorkflowRun.id, status: 'running', cnt: '1' }])
-        )
+        .mockResolvedValueOnce(createQueryResult([{ status: 'running', cnt: '1' }]))
         .mockResolvedValueOnce(
           createQueryResult([
             {
@@ -279,9 +271,9 @@ describe('workflow run lists', () => {
     test('filters by multiple statuses and totals their counts', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([])).mockResolvedValueOnce(
         createQueryResult([
-          { id: mockWorkflowRun.id, status: 'running', cnt: '2' },
-          { id: 'paused', status: 'paused', cnt: '3' },
-          { id: 'completed', status: 'completed', cnt: '4' },
+          { status: 'running', cnt: '2' },
+          { status: 'paused', cnt: '3' },
+          { status: 'completed', cnt: '4' },
         ])
       );
 
@@ -291,6 +283,24 @@ describe('workflow run lists', () => {
       expect(String(mockQuery.mock.calls[0]?.[0])).toContain('r.status IN ($1, $2)');
       expect(mockQuery.mock.calls[0]?.[1]).toEqual(['running', 'paused', 50, 0]);
       expect(mockQuery).toHaveBeenCalledTimes(2);
+    });
+
+    // The counts name no run, so an unsupported status pays one lookup to name one. A row
+    // deleted between the count and the lookup must still reject with the status error.
+    test('rejects an unsupported count status even when its run has vanished', async () => {
+      mockQuery
+        .mockResolvedValueOnce(createQueryResult([]))
+        .mockResolvedValueOnce(createQueryResult([{ status: 'unexpected', cnt: '1' }]))
+        .mockResolvedValueOnce(createQueryResult([]));
+
+      const result = listDashboardRuns({ codebaseId: 'codebase-1' });
+
+      await expect(result).rejects.toBeInstanceOf(WorkflowStatusReadError);
+      await expect(result).rejects.toMatchObject({
+        workflowRunId: null,
+        storedStatus: 'unexpected',
+      });
+      expect(mockQuery.mock.calls[2]?.[1]).toEqual(['codebase-1', 'unexpected']);
     });
   });
 
