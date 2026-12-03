@@ -24,6 +24,7 @@ import {
   listPackDirectory,
   packSchemaName,
   readPackFile,
+  type DirectoryPackFiles,
   type PackFile,
 } from '../pack-files';
 import { parsePackSchema } from '../pack-schema-entry';
@@ -293,29 +294,31 @@ function acceptedCommand(file: PackFile): FoundPackFile | undefined {
  */
 async function collectLookupFiles(packRoot: string): Promise<FoundPackFile[]> {
   const files = directoryPackFiles(packRoot);
+  const commands = await foundIn(files, PACK_SHARED_COMMANDS_PATH, '.md');
+  // A file whose name no `output_format:` can spell is no named schema and does not ship.
+  const schemas = (await foundIn(files, PACK_SHARED_SCHEMAS_PATH, '.yaml')).filter(
+    file => packSchemaName(file.packPath) !== undefined
+  );
+  for (const schema of schemas) {
+    const entry = parsePackSchema(schema.content, schema.path);
+    if ('error' in entry) throw new Error(entry.error);
+  }
+  return [...commands.flatMap(file => acceptedCommand(file) ?? []), ...schemas];
+}
+
+/** The lookup files of one shared folder with `extension`; an unreadable one fails. */
+async function foundIn(
+  files: DirectoryPackFiles,
+  dir: string,
+  extension: string
+): Promise<FoundPackFile[]> {
+  const listing = await listPackDirectory(files, dir);
+  if ('problem' in listing) throw new Error(listing.problem.message);
   const found: FoundPackFile[] = [];
-  for (const { dir, extension } of [
-    { dir: PACK_SHARED_COMMANDS_PATH, extension: '.md' },
-    { dir: PACK_SHARED_SCHEMAS_PATH, extension: '.yaml' },
-  ]) {
-    const listing = await listPackDirectory(files, dir);
-    if ('problem' in listing) throw new Error(listing.problem.message);
-    for (const name of listing.names) {
-      if (!name.endsWith(extension)) continue;
-      const packPath = `${dir}/${name}`;
-      const file = await readPackFile(files, packPath);
-      if (file.kind === 'missing') continue;
-      if (dir === PACK_SHARED_COMMANDS_PATH) {
-        const command = acceptedCommand(file);
-        if (command !== undefined) found.push(command);
-        continue;
-      }
-      if (file.kind === 'unreadable') throw new Error(file.message);
-      if (packSchemaName(packPath) === undefined) continue;
-      const entry = parsePackSchema(file.content, file.path);
-      if ('error' in entry) throw new Error(entry.error);
-      found.push(file);
-    }
+  for (const name of listing.names.filter(entry => entry.endsWith(extension))) {
+    const file = await readPackFile(files, `${dir}/${name}`);
+    if (file.kind === 'unreadable') throw new Error(file.message);
+    if (file.kind === 'found') found.push(file);
   }
   return found;
 }
