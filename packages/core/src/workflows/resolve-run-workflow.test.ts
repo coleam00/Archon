@@ -50,6 +50,7 @@ function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     ...overrides,
   };
@@ -216,4 +217,20 @@ describe('resolveRunWorkflow', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).toContain('Use /archon-workflow list');
   });
+});
+
+test('a run whose files retention retired gets a message naming retention, not the live workflow', async () => {
+  const cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'resolve-retired-')));
+  // A live definition the run would otherwise resolve to, since it recorded no source.
+  await writeWorkflow(cwd, 'live');
+  const result = await resolveRunWorkflow(
+    workflowDeps(),
+    makeRun({ status: 'failed', files_retired_at: new Date(0) }),
+    cwd,
+    { formatWorkflowCommand: command => `archon workflow ${command}` }
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.message).toMatch(/run-file retention/i);
+  expect(result.sourceError).toBeUndefined();
 });

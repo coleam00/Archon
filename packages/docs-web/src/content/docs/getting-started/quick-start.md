@@ -16,7 +16,7 @@ Archon runs agents you install yourself. Install at least one and sign in:
 - **Claude Code:** `curl -fsSL https://claude.ai/install.sh | bash` on macOS, Linux or WSL, or `irm https://claude.ai/install.ps1 | iex` in Windows PowerShell. Then run `claude` and sign in with your Claude subscription.
 - **Codex:** install the Codex CLI and run `codex login`.
 
-Archon finds Claude Code at the native installer's path (`~/.local/bin/claude`) on its own. Only an npm or other custom install needs a path; see [Claude Code binary path](/getting-started/ai-assistants/#binary-path-configuration-compiled-binaries-only).
+Archon finds Claude Code at the native installer's path (`~/.local/bin/claude`) or on `PATH` on its own. Only an install in neither place needs a path; see [Claude Code binary path](/getting-started/ai-assistants/#binary-path-configuration-compiled-binaries-only).
 
 ## 2. Install Archon
 

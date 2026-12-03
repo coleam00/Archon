@@ -32,11 +32,18 @@ import * as itemRulingsDb from '../db/item-rulings';
 import * as itemEndsDb from '../db/item-ends';
 import * as itemMergesDb from '../db/item-merges';
 import * as itemLandingsDb from '../db/item-landings';
+import * as itemChangesDb from '../db/item-changes';
 import * as itemPrioritiesDb from '../db/item-priorities';
 import * as itemAsksDb from '../db/item-asks';
 import * as itemWaitsDb from '../db/item-waits';
 import * as itemStopsDb from '../db/item-stops';
 import * as workflowDb from '../db/workflows';
+import {
+  countRunEventsPastRetention,
+  deleteRunEventsPastRetention,
+  listRunFilesRetention,
+  retireRunFiles,
+} from '../db/workflow-run-writes';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { acceptStartReceipt } from '../db/start-receipt-writes';
@@ -347,6 +354,8 @@ export function createWorkflowStore(): IWorkflowStore {
     recordItemMerge: itemMergesDb.recordItemMerge,
     getItemLanding: itemLandingsDb.getItemLanding,
     recordItemLanding: itemLandingsDb.recordItemLanding,
+    getItemChange: itemChangesDb.getItemChange,
+    recordItemChange: itemChangesDb.recordItemChange,
     recordItemTitle: itemsDb.recordItemTitle,
     getItemPriority: itemPrioritiesDb.getItemPriority,
     setItemPriority: itemPrioritiesDb.setItemPriority,
@@ -367,6 +376,10 @@ export function createWorkflowStore(): IWorkflowStore {
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
+    listRunFilesRetention,
+    retireRunFiles,
+    countRunEventsPastRetention,
+    deleteRunEventsPastRetention,
     getWorkflowEventHead: async () => sqlCursor(await workflowEventDb.getWorkflowEventHead()),
     readWorkflowEventsAfter: async (after, { limit, eventTypes }): Promise<WorkflowEventPage> => {
       const order = sqlCursorOrder(after);

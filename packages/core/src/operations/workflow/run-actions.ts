@@ -5,6 +5,7 @@ import {
   readWorkflowWaitContext,
   pausedAttentionWait,
   readExecutionOwner,
+  runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
@@ -152,6 +153,16 @@ export async function resumeWorkflow(
 ): Promise<WorkflowRun> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_resume_lookup_failed');
   await ctx.assertMayAct(run, actor, 'resume');
+  // Its frozen source and artifacts are gone; a restart reads only its row.
+  const retired = runFilesRetiredMessage(run);
+  if (retired) {
+    const restart = restartCommandFor(run);
+    throw new ResumeRefusedError(
+      'not_resumable',
+      restart ? `${retired} Start it again with: ${restart}` : retired,
+      restart
+    );
+  }
   if (run.status === 'running') {
     await assertNoLiveOwner(ctx, run);
     assertHasCheckout(run);

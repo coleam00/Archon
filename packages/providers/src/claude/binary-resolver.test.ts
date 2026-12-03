@@ -4,13 +4,15 @@
  * Must run in its own bun test invocation because it mocks @archon/paths
  * with BUNDLED_IS_BINARY=true, which conflicts with other test files.
  */
-import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterAll, afterEach, spyOn } from 'bun:test';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mkdtempSync, symlinkSync, unlinkSync } from 'node:fs';
+import { chmodSync, mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createMockLogger } from '../test/mocks/logger';
 import { ClassifiedProviderError } from '../shared/failure';
+import { classifyBinaryPath } from '../shared/binary-resolution';
+import { diagnoseBinary } from '../shared/binary-diagnostics';
 
 // Windows only permits symlink creation for an elevated process or with Developer
 // Mode enabled, so the broken-symlink case below is a capability question, not a
@@ -331,6 +333,134 @@ describe('resolveClaudeBinaryPath (binary mode)', () => {
     const promise = resolver.resolveClaudeBinaryPath();
     await expect(promise).rejects.toThrow('CLAUDE_BIN_PATH');
     await expect(promise).rejects.toThrow('which is a directory');
+  });
+});
+
+// An operator with Claude Code from Homebrew or an npm global install has it on PATH but
+// not at the native installer path. These tests put a real file on a temp PATH and make
+// the native installer path miss, whatever this machine has installed there.
+describe('resolveClaudeBinaryWithSource PATH lookup (binary mode)', () => {
+  const trackTempRoot = trackTempRoots();
+  const originalEnv = process.env.CLAUDE_BIN_PATH;
+  const originalPath = process.env.PATH;
+  const nativePath = join(homedir(), '.local', 'bin', CLAUDE_BINARY_NAME);
+  let pathKindSpy: ReturnType<typeof spyOn> | undefined;
+
+  /** A temp PATH directory holding an executable `claude` script that prints a version. */
+  function claudeOnPath(): string {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-claude-path-')));
+    const binary = join(dir, CLAUDE_BINARY_NAME);
+    writeFileSync(binary, '#!/bin/sh\necho "2.0.0 (Claude Code)"\n');
+    chmodSync(binary, 0o755);
+    process.env.PATH = dir;
+    return binary;
+  }
+
+  function missNativePath(): void {
+    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
+      path === nativePath ? 'missing' : classifyBinaryPath(path, () => undefined)
+    );
+  }
+
+  beforeEach(() => {
+    delete process.env.CLAUDE_BIN_PATH;
+    mockLogger.info.mockClear();
+  });
+
+  afterEach(() => {
+    pathKindSpy?.mockRestore();
+    pathKindSpy = undefined;
+    process.env.PATH = originalPath;
+    if (originalEnv !== undefined) process.env.CLAUDE_BIN_PATH = originalEnv;
+    else delete process.env.CLAUDE_BIN_PATH;
+  });
+
+  test('finds claude on PATH when nothing is pinned and the native installer path is empty', async () => {
+    const binary = claudeOnPath();
+    missNativePath();
+
+    expect(await resolver.resolveClaudeBinaryWithSource()).toEqual({
+      path: binary,
+      source: 'path',
+    });
+  });
+
+  test('the native installer path wins over PATH', async () => {
+    claudeOnPath();
+    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
+      path === nativePath ? 'file' : classifyBinaryPath(path, () => undefined)
+    );
+
+    expect(await resolver.resolveClaudeBinaryWithSource()).toEqual({
+      path: nativePath,
+      source: 'autodetect',
+    });
+  });
+
+  test('a config pin wins over PATH', async () => {
+    // Two temp claudes: the first is the pinned one, the second is the one left on PATH.
+    const pinned = claudeOnPath();
+    claudeOnPath();
+    missNativePath();
+
+    expect(await resolver.resolveClaudeBinaryWithSource(pinned)).toEqual({
+      path: pinned,
+      source: 'config',
+    });
+  });
+
+  test('a PATH entry that is not a file is not used', async () => {
+    claudeOnPath();
+    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('directory');
+
+    await expect(resolver.resolveClaudeBinaryWithSource()).rejects.toThrow('Claude Code not found');
+  });
+
+  test('names the PATH binary when a config pin is stale, without using it', async () => {
+    const binary = claudeOnPath();
+    missNativePath();
+
+    expect(await rejectionMessage(resolver.resolveClaudeBinaryPath('/stale/claude'))).toContain(
+      `A Claude Code binary was found at ${binary}.`
+    );
+  });
+
+  // `archon doctor` runs the Claude provider's diagnose hook, which is exactly this call.
+  test.skipIf(process.platform === 'win32')(
+    'doctor passes for a claude found only on PATH',
+    async () => {
+      const binary = claudeOnPath();
+      missNativePath();
+
+      const result = await diagnoseBinary(
+        'claude-binary',
+        'Claude binary',
+        () => resolver.resolveClaudeBinaryWithSource(),
+        new AbortController().signal
+      );
+      expect(result.checks).toEqual([
+        expect.objectContaining({
+          status: 'ok',
+          message: `${binary} (via path, spawns OK)`,
+        }),
+      ]);
+    }
+  );
+
+  test("doctor fails with the resolver's install instructions when nothing resolves", async () => {
+    process.env.PATH = join(tmpdir(), 'archon-no-such-dir');
+    missNativePath();
+
+    const result = await diagnoseBinary(
+      'claude-binary',
+      'Claude binary',
+      () => resolver.resolveClaudeBinaryWithSource(),
+      new AbortController().signal
+    );
+    expect(result.checks).toHaveLength(1);
+    expect(result.checks[0]?.status).toBe('fail');
+    expect(result.checks[0]?.message).toContain('Claude Code not found');
+    expect(result.checks[0]?.message).toContain('https://claude.ai/install.sh');
   });
 });
 

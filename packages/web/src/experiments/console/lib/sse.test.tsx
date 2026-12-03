@@ -1,4 +1,4 @@
-import { afterAll, expect, mock, test } from 'bun:test';
+import { afterAll, expect, jest, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act, useState, type ReactElement } from 'react';
 import { invalidate, useEntity } from '../store/cache';
@@ -106,13 +106,18 @@ test('the attention stream refetches on changes after its replay, and reopens on
     const { data } = useEntity(K.runsAttention, loadAttention);
     return <div>{data}</div>;
   }
-  const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 150));
+  // The stream coalesces refetches on a 100 ms timer; fake timers fire it at once.
+  const settle = async (): Promise<void> => {
+    jest.advanceTimersByTime(150);
+    await Promise.resolve();
+  };
 
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
   try {
     await act(async () => root.render(<Banner />));
+    jest.useFakeTimers();
     expect(loadAttention).toHaveBeenCalledTimes(1);
     const stream = TestEventSource.instances.at(-1);
     if (!stream) throw new Error('Attention stream was not opened');
@@ -184,6 +189,7 @@ test('the attention stream refetches on changes after its replay, and reopens on
     });
     expect(loadAttention).toHaveBeenCalledTimes(6);
   } finally {
+    jest.useRealTimers();
     await act(async () => root.unmount());
     container.remove();
     invalidate(K.runsAttention);
@@ -197,12 +203,17 @@ test('a replayed item the loaded list does not hold refetches once at ready; a h
     const { data } = useEntity(K.runsAttention, loadAttention);
     return <div>{data === undefined ? '' : 'list'}</div>;
   }
-  const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 150));
+  // The stream coalesces refetches on a 100 ms timer; fake timers fire it at once.
+  const settle = async (): Promise<void> => {
+    jest.advanceTimersByTime(150);
+    await Promise.resolve();
+  };
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
   try {
     await act(async () => root.render(<Banner />));
+    jest.useFakeTimers();
     const stream = TestEventSource.instances.at(-1);
     if (!stream) throw new Error('Attention stream was not opened');
     // Every replayed item is one the list already holds: nothing to refetch (#244).
@@ -224,6 +235,7 @@ test('a replayed item the loaded list does not hold refetches once at ready; a h
     });
     expect(loadAttention).toHaveBeenCalledTimes(2);
   } finally {
+    jest.useRealTimers();
     await act(async () => root.unmount());
     container.remove();
     invalidate(K.runsAttention);
