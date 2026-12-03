@@ -64,7 +64,7 @@ export async function resolveContinuationDeclaration(
   host: WorkflowHost,
   options: Pick<WorkflowRunOptions, 'adoptRunId' | 'supersedesRunId' | 'container'>,
   codebase: Codebase | null | undefined,
-  worktreeEnabled?: boolean
+  workflow?: Pick<WorkflowDefinition, 'worktree'>
 ): Promise<ContinuationDeclaration | undefined> {
   if (options.adoptRunId === undefined && options.supersedesRunId === undefined) return undefined;
   if (!codebase) {
@@ -97,7 +97,7 @@ export async function resolveContinuationDeclaration(
         codebasePath: codebase.default_cwd,
         codebaseKind: codebase.kind,
         containerRequested: options.container === true,
-        worktreeEnabled,
+        worktreeEnabled: workflow?.worktree?.enabled,
       });
       return { runId, adoptedRun, lane, stamp: { ...stamp, mode } };
     }

@@ -8,6 +8,7 @@ import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import {
   buildLoopRounds,
@@ -159,6 +160,16 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
   });
 }
 
+async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> {
+  if (
+    run.adopted_from_run_id === null ||
+    readContinuationMode(run.metadata) === CONTINUATION_MODES.supersede
+  )
+    return null;
+  const predecessor = await workflowDb.getWorkflowRun(run.adopted_from_run_id);
+  return predecessor?.codebase_id === run.codebase_id ? predecessor.id : null;
+}
+
 export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -264,13 +275,6 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
       const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
-      const adoptedFrom =
-        run.adopted_from_run_id !== null &&
-        readContinuationMode(run.metadata) !== CONTINUATION_MODES.supersede
-          ? await workflowDb.getWorkflowRun(run.adopted_from_run_id)
-          : null;
-      const continuedFromRunId =
-        adoptedFrom?.codebase_id === run.codebase_id ? adoptedFrom.id : null;
       const currentItem = await readItemOfRun(
         attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
         runId
@@ -297,7 +301,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           conversation_platform_id: conversationPlatformId ?? null,
           owner_observation: await observeRunOwner(createWorkflowStore(), run),
           terminal_record: terminalRecord,
-          continued_from_run_id: continuedFromRunId,
+          continued_from_run_id: await readContinuedFromRunId(run),
           current_item:
             currentItem === null
               ? null
