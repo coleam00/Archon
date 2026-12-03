@@ -189,6 +189,37 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     expect(state.rows[0]).toEqual({ app_version: APP_VERSION, legacy: 0, behind: 0 });
   });
 
+  test('an existing database without the dashboard run indexes gains both', async () => {
+    const dashboardIndexes = async (): Promise<{ index: string; columns: string[] }[]> =>
+      (
+        await scratch.query<{ index: string; columns: string[] }>(
+          `SELECT i.relname AS index,
+                  array_agg(a.attname::text ORDER BY k.ord) AS columns
+           FROM pg_index x
+           JOIN pg_class i ON i.oid = x.indexrelid
+           JOIN pg_class t ON t.oid = x.indrelid
+           CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
+           JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+           WHERE t.relname = 'remote_agent_workflow_runs'
+             AND i.relname IN ('idx_workflow_runs_codebase_started', 'idx_workflow_runs_codebase_status')
+           GROUP BY i.relname
+           ORDER BY i.relname`
+        )
+      ).rows;
+    await scratch.query('DROP INDEX IF EXISTS idx_workflow_runs_codebase_started');
+    await scratch.query('DROP INDEX IF EXISTS idx_workflow_runs_codebase_status');
+    // An older build's fingerprint: the next boot re-applies the bundled schema.
+    await scratch.query('UPDATE remote_agent_schema_version SET schema_fingerprint = NULL');
+    expect(await dashboardIndexes()).toEqual([]);
+
+    await boot();
+
+    expect(await dashboardIndexes()).toEqual([
+      { index: 'idx_workflow_runs_codebase_started', columns: ['codebase_id', 'started_at'] },
+      { index: 'idx_workflow_runs_codebase_status', columns: ['codebase_id', 'status'] },
+    ]);
+  });
+
   test('the victim of a real deadlock reruns its transaction and both commit', async () => {
     const db = new PostgresAdapter(scratchUrl);
     try {

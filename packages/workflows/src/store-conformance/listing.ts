@@ -158,10 +158,13 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect(listed.runs.map(run => run.id)).toEqual([second.id]);
       expect(listed.total).toBe(2);
       expect(listed.counts).toMatchObject({ all: 2, pending: 1, paused: 1 });
-      expect(
-        (await store.listWorkflowRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, status: 'paused' }))
-          .total
-      ).toBe(1);
+      // A codebase alone scopes the counts too: the pending run outside it is not counted.
+      const codebaseOnly = await store.listWorkflowRuns({
+        codebaseId: CONFORMANCE_CODEBASE_ID,
+        status: 'paused',
+      });
+      expect(codebaseOnly.total).toBe(1);
+      expect(codebaseOnly.counts).toMatchObject({ all: 2, pending: 1, paused: 1 });
       expect(
         (
           await store.listWorkflowRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, limit: 1, offset: 1 })

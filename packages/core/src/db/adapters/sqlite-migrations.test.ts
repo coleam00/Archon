@@ -311,6 +311,7 @@ describe('migrateColumns on an existing database', () => {
           user_message TEXT,
           metadata TEXT DEFAULT '{}',
           parent_conversation_id TEXT,
+          started_at TEXT DEFAULT (datetime('now')),
           last_activity_at TEXT,
           created_at TEXT DEFAULT (datetime('now'))
         );
@@ -434,6 +435,7 @@ describe('migrateColumns on an existing database', () => {
           status TEXT DEFAULT 'pending',
           user_message TEXT,
           metadata TEXT DEFAULT '{}',
+          started_at TEXT DEFAULT (datetime('now')),
           last_activity_at TEXT,
           created_at TEXT DEFAULT (datetime('now'))
         );
@@ -587,30 +589,32 @@ describe('dashboard run list indexes', () => {
     }
     expect(raw_indexes(path)).not.toContain('idx_workflow_runs_codebase_started');
 
-    // The digest covers createSchema's source, so reopening converges both indexes.
+    // The digest covers the migration steps' source, so reopening converges both indexes.
     await new SqliteAdapter(path).close();
 
-    expect(raw_indexes(path)).toContain('idx_workflow_runs_codebase_started');
-    expect(raw_indexes(path)).toContain('idx_workflow_runs_codebase_status');
+    // The listing's ORDER BY is the second column of its index, which is what keeps the sort
+    // out of the plan; the plan itself names the leading column only.
+    const columns = (index: string): string[] =>
+      (raw_query(path, `PRAGMA index_info('${index}')`) as { seqno: number; name: string }[])
+        .sort((a, b) => a.seqno - b.seqno)
+        .map(column => column.name);
+    expect(columns('idx_workflow_runs_codebase_started')).toEqual(['codebase_id', 'started_at']);
+    expect(columns('idx_workflow_runs_codebase_status')).toEqual(['codebase_id', 'status']);
 
-    // The listing's ORDER BY is the index's second column, which is what keeps the sort out
-    // of the plan; the plan itself names the leading column only.
-    const shape = raw_query(
-      path,
-      "SELECT sql FROM sqlite_master WHERE name = 'idx_workflow_runs_codebase_started'"
-    ) as { sql: string }[];
-    expect(shape[0]?.sql).toContain('(codebase_id, started_at)');
-
-    const plan = (sql: string): string =>
-      (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
-        .map(row => row.detail)
-        .join('\n');
+    type PlanRow = { parent: number; detail: string };
+    const plan = (sql: string): PlanRow[] =>
+      raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as PlanRow[];
     const where = "WHERE r.codebase_id = 'dee2076d8cac70882e057ae684791224'";
-    expect(plan(dashboardRunsListSql(where, '50', '0'))).toContain(
-      'USING INDEX idx_workflow_runs_codebase_started (codebase_id=?)'
+    const listPlan = plan(dashboardRunsListSql(where, '50', '0'));
+    expect(listPlan.map(row => row.detail)).toContain(
+      'SEARCH r USING INDEX idx_workflow_runs_codebase_started (codebase_id=?)'
     );
-    expect(plan(dashboardRunsCountsSql(where))).toContain(
-      'USING COVERING INDEX idx_workflow_runs_codebase_status (codebase_id=?)'
+    // The agent-total subquery sorts its own few events; the page itself must not be sorted.
+    expect(
+      listPlan.filter(row => row.parent === 0 && row.detail.startsWith('USE TEMP B-TREE'))
+    ).toEqual([]);
+    expect(plan(dashboardRunsCountsSql(where)).map(row => row.detail)).toContain(
+      'SEARCH r USING COVERING INDEX idx_workflow_runs_codebase_status (codebase_id=?)'
     );
   });
 });
