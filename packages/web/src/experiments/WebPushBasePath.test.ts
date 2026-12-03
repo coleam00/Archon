@@ -14,7 +14,9 @@ const descriptors = new Map(
   ])
 );
 Object.defineProperty(globalThis, 'document', { configurable: true, value: page.document });
-const { getBrowserPushState, refreshBrowserPush } = await import('./console/lib/web-push');
+const { enableBrowserPush, getBrowserPushState, refreshBrowserPush } = await import(
+  './console/lib/web-push'
+);
 afterEach(() => {
   for (const [name, descriptor] of descriptors) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -25,110 +27,70 @@ function setGlobal(name: string, value: unknown): void {
   Object.defineProperty(globalThis, name, { configurable: true, value });
 }
 
-function pushRegistration(scope: string, script: string, endpoint: string | null) {
-  const unsubscribe = mock(async () => true);
+const OWN_SCOPE = 'http://localhost/tools/archon/';
+const OWN_SCRIPT = 'http://localhost/tools/archon/attention-sw.js';
+
+function pushRegistration(scope: string, script: string) {
+  const subscription = {
+    endpoint: `https://push.example${new URL(script).pathname}`,
+    toJSON: () => ({ keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) } }),
+    unsubscribe: mock(async () => true),
+  };
   return {
     scope,
     active: { scriptURL: script },
-    unsubscribe,
     pushManager: {
-      getSubscription: async () =>
-        endpoint === null
-          ? null
-          : {
-              endpoint,
-              toJSON: () => ({ keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) } }),
-              unsubscribe,
-            },
+      getSubscription: async () => subscription,
+      subscribe: async () => subscription,
     },
   };
 }
 
-test('under a base path, enclosing and foreign workers are not this UI’s subscription', async () => {
-  // Archon's own worker from before it moved under /tools/archon, and another app's worker.
-  const stale = pushRegistration(
-    'http://localhost/',
-    'http://localhost/attention-sw.js',
-    'https://push.example/stale'
+/** A browser whose registration lookup answers `registration`; returns the fetch spy. */
+function browser(registration: ReturnType<typeof pushRegistration> | undefined) {
+  const fetcher = mock(async (url: string, _options?: RequestInit) =>
+    Response.json(url.endsWith('/key') ? { publicKey: 'AQAB' } : { success: true })
   );
-  const foreign = pushRegistration(
-    'http://localhost/tools/',
-    'http://localhost/tools/other-sw.js',
-    'https://push.example/foreign'
-  );
-  const fetcher = mock(
-    async (_url: string, _options?: RequestInit) =>
-      new Response(JSON.stringify({ success: true }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
-  );
+  const register = mock(async (_script: string) => registration);
   setGlobal('window', {
     isSecureContext: true,
     location: { origin: 'http://localhost', href: 'http://localhost/tools/archon/runs' },
   });
   setGlobal('PushManager', function () {});
-  setGlobal('Notification', {});
+  setGlobal('Notification', { requestPermission: async () => 'granted' });
   setGlobal('navigator', {
     serviceWorker: {
-      // the browser's longest matching scope for the page: the foreign worker
-      getRegistration: async () => foreign,
-      getRegistrations: async () => [stale, foreign],
+      getRegistration: async () => registration,
+      register,
+      ready: Promise.resolve(),
     },
   });
   setGlobal('fetch', fetcher);
+  return { fetcher, register };
+}
+
+test.each([
+  ['another script at this UI’s scope', OWN_SCOPE, 'http://localhost/tools/archon/other-sw.js'],
+  ['this UI’s script at an enclosing scope', 'http://localhost/tools/', OWN_SCRIPT],
+])('under a base path, %s is not this UI’s subscription', async (_name, scope, script) => {
+  const { fetcher } = browser(pushRegistration(scope, script));
   await refreshBrowserPush();
   expect(getBrowserPushState()).toMatchObject({ enabled: false, error: null });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(fetcher.mock.calls[0]?.[1]?.method).toBe('DELETE');
-  expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({
-    endpoint: 'https://push.example/stale',
-  });
-  expect(stale.unsubscribe).not.toHaveBeenCalled();
-  expect(foreign.unsubscribe).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
-test('a failed enclosing cleanup still refreshes this UI’s subscription', async () => {
-  const stale = pushRegistration(
-    'http://localhost/',
-    'http://localhost/attention-sw.js',
-    'https://push.example/stale'
-  );
-  const own = pushRegistration(
-    'http://localhost/tools/archon/',
-    'http://localhost/tools/archon/attention-sw.js',
-    'https://push.example/own'
-  );
-  const fetcher = mock(
-    async (_url: string, options?: RequestInit) =>
-      new Response(
-        JSON.stringify(
-          options?.method === 'DELETE' ? { error: 'cleanup failed' } : { success: true }
-        ),
-        {
-          status: options?.method === 'DELETE' ? 500 : 200,
-          headers: { 'Content-Type': 'application/json' },
-        }
-      )
-  );
-  setGlobal('window', {
-    isSecureContext: true,
-    location: { origin: 'http://localhost', href: 'http://localhost/tools/archon/runs' },
-  });
-  setGlobal('PushManager', function () {});
-  setGlobal('Notification', {});
-  setGlobal('navigator', {
-    serviceWorker: {
-      getRegistration: async () => own,
-      getRegistrations: async () => [stale, own],
-    },
-  });
-  setGlobal('fetch', fetcher);
+test('under a base path, this UI’s own worker is its subscription', async () => {
+  const { fetcher } = browser(pushRegistration(OWN_SCOPE, OWN_SCRIPT));
   await refreshBrowserPush();
-  expect(getBrowserPushState().enabled).toBe(true);
-  expect(getBrowserPushState().error).toContain('cleanup failed');
-  expect(fetcher.mock.calls.map(call => call[1]?.method)).toEqual(['DELETE', 'POST']);
-  expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)).endpoint).toBe(
-    'https://push.example/own'
-  );
+  expect(getBrowserPushState()).toMatchObject({ enabled: true, error: null });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0]?.[0]).toStartWith('/tools/archon/api/');
+});
+
+test('enabling push registers the worker under the base path', async () => {
+  const { fetcher, register } = browser(pushRegistration(OWN_SCOPE, OWN_SCRIPT));
+  await enableBrowserPush();
+  expect(getBrowserPushState()).toMatchObject({ enabled: true, error: null });
+  expect(register).toHaveBeenCalledWith(OWN_SCRIPT);
+  for (const [url] of fetcher.mock.calls) expect(url).toStartWith('/tools/archon/api/');
 });

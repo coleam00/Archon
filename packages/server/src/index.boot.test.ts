@@ -532,6 +532,26 @@ describe('server conversation admission configuration', () => {
   });
 });
 
+describe('server ARCHON_BASE_PATH', () => {
+  test('an invalid base path stops startup before listening', async () => {
+    const webUiDev = process.env.WEB_UI_DEV;
+    delete process.env.WEB_UI_DEV;
+    process.env.ARCHON_BASE_PATH = 'tools';
+    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
+      port: 43210,
+    })) as unknown as typeof Bun.serve);
+    try {
+      const { startServer } = await import('./index');
+      await expect(startServer({ port: 12345, skipPlatformAdapters: true })).rejects.toThrow();
+      expect(serveSpy).not.toHaveBeenCalled();
+    } finally {
+      serveSpy.mockRestore();
+      delete process.env.ARCHON_BASE_PATH;
+      if (webUiDev !== undefined) process.env.WEB_UI_DEV = webUiDev;
+    }
+  });
+});
+
 describe('server platform composition', () => {
   test.each([
     {

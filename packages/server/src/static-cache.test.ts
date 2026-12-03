@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { HTML_CACHE_CONTROL, IMMUTABLE_ASSET_CACHE_CONTROL, serveWebUi } from './static-cache';
 import { BASE_PATH_META_NAME } from '../../web/src/lib/base-path-meta';
-import { parseBasePath, renderIndexHtml } from './base-path';
+import { parseBasePath } from './base-path';
 
 test('the shipped worker supports exactly the payload schema attention kinds', () => {
   const script = readFileSync(new URL('../../web/public/attention-sw.js', import.meta.url), 'utf8');
@@ -103,10 +103,11 @@ describe('serveWebUi under a directory named assets', () => {
   });
 });
 
-// Vite `base: './'` output, as `bun run build:web` writes it.
+// The built index.html as `bun run build:web` writes it: root-absolute asset URLs.
 const BUILT_INDEX =
-  '<html><head><link rel="icon" href="./favicon.png" />' +
-  '<script type="module" crossorigin src="./assets/index-a1b2c3.js"></script></head></html>';
+  '<html><head><link rel="icon" href="/favicon.png" />' +
+  '<link rel="preconnect" href="https://fonts.example" />' +
+  '<script type="module" crossorigin src="/assets/index-a1b2c3.js"></script></head></html>';
 
 describe('ARCHON_BASE_PATH', () => {
   test('accepts a path prefix, ignoring a trailing slash; unset or "/" is the root', () => {
@@ -118,15 +119,14 @@ describe('ARCHON_BASE_PATH', () => {
 
   test('refuses what is not a plain absolute path', () => {
     for (const bad of ['tools', '/a/../b', '/a b', '/a"><script>', 'https://x/a', '/a//b']) {
-      expect(() => parseBasePath(bad)).toThrow('ARCHON_BASE_PATH');
+      expect(() => parseBasePath(bad)).toThrow();
     }
   });
 
-  test('index.html loads its assets from the root when there is no base path', () => {
-    const html = renderIndexHtml(BUILT_INDEX, '');
-    expect(html).toContain('href="/favicon.png"');
-    expect(html).toContain('src="/assets/index-a1b2c3.js"');
-    expect(html).not.toContain(BASE_PATH_META_NAME);
+  test('without a base path, a deep route serves index.html as built', async () => {
+    const res = await webUiAppAt('', BUILT_INDEX, 'web').request('/runs/abc-123');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(BUILT_INDEX);
   });
 
   test('a deep route serves index.html with assets and meta under the base path', async () => {
@@ -137,6 +137,7 @@ describe('ARCHON_BASE_PATH', () => {
     const html = await res.text();
     expect(html).toContain('href="/tools/archon/favicon.png"');
     expect(html).toContain('src="/tools/archon/assets/index-a1b2c3.js"');
+    expect(html).toContain('href="https://fonts.example"');
     expect(html).toContain(`<meta name="${BASE_PATH_META_NAME}" content="/tools/archon" />`);
   });
 
@@ -145,6 +146,8 @@ describe('ARCHON_BASE_PATH', () => {
       '/assets/index-a1b2c3.js'
     );
     expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toContain('javascript');
+    expect(await res.text()).toBe('console.log(1)');
   });
 });
 

@@ -36,10 +36,10 @@ function unsupported(): string | null {
     return 'This browser does not support push notifications. On iOS, install Archon as a home-screen web app first.';
   return null;
 }
-const WORKER_SCRIPT = '/attention-sw.js';
 
-function workerScriptUrl(registration: ServiceWorkerRegistration): string | undefined {
-  return (registration.active ?? registration.waiting ?? registration.installing)?.scriptURL;
+/** This UI's worker; its directory, under the base path, is the registration scope. */
+function workerScript(): URL {
+  return new URL(withBasePath('/attention-sw.js'), window.location.href);
 }
 
 /**
@@ -47,28 +47,12 @@ function workerScriptUrl(registration: ServiceWorkerRegistration): string | unde
  * worker whose scope covers this page, so the scope and script must both match.
  */
 async function ownRegistration(): Promise<ServiceWorkerRegistration | undefined> {
-  const scope = new URL(withBasePath('/'), window.location.href).href;
-  const script = new URL(withBasePath(WORKER_SCRIPT), window.location.href).href;
+  const script = workerScript();
+  const scope = new URL('.', script).href;
   const registration = await navigator.serviceWorker.getRegistration(scope);
-  if (registration?.scope !== scope || workerScriptUrl(registration) !== script) return undefined;
+  const worker = registration?.active ?? registration?.waiting ?? registration?.installing;
+  if (registration?.scope !== scope || worker?.scriptURL !== script.href) return undefined;
   return registration;
-}
-
-/**
- * An Archon worker registered at an enclosing scope, left by this install before
- * it moved under a base path, still receives this server's pushes and opens their
- * clicks outside the base path. Only this server's record of the subscription is
- * removed: the registration may belong to another Archon served at that scope.
- */
-async function forgetEnclosingSubscriptions(): Promise<void> {
-  const scope = new URL(withBasePath('/'), window.location.href).href;
-  for (const registration of await navigator.serviceWorker.getRegistrations()) {
-    if (registration.scope === scope || !scope.startsWith(registration.scope)) continue;
-    if (workerScriptUrl(registration) !== new URL(`.${WORKER_SCRIPT}`, registration.scope).href)
-      continue;
-    const subscription = await registration.pushManager.getSubscription();
-    if (subscription) await unsubscribeWebPush(subscription.endpoint);
-  }
 }
 
 function subscriptionBody(subscription: PushSubscription): Parameters<typeof subscribeWebPush>[0] {
@@ -87,13 +71,11 @@ export async function refreshBrowserPush(): Promise<void> {
   if (reason || state.busy) return;
   update({ busy: true });
   try {
-    // A failed cleanup is reported but must not stop this UI's own refresh.
-    const cleanupError = await forgetEnclosingSubscriptions().then(() => null, errorDetail);
     const registration = await ownRegistration();
     const subscription = await registration?.pushManager.getSubscription();
     update({ enabled: subscription !== null && subscription !== undefined });
     if (subscription) await subscribeWebPush(subscriptionBody(subscription));
-    update({ error: cleanupError });
+    update({ error: null });
   } catch (err) {
     update({ error: errorDetail(err) });
   } finally {
@@ -117,9 +99,7 @@ export async function enableBrowserPush(): Promise<void> {
         'Notifications are blocked. Allow them in this browser’s site settings to enable push.'
       );
     const { publicKey } = await getWebPushKey();
-    const registration = await navigator.serviceWorker.register(withBasePath(WORKER_SCRIPT), {
-      scope: withBasePath('/'),
-    });
+    const registration = await navigator.serviceWorker.register(workerScript().href);
     await navigator.serviceWorker.ready;
     const key = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), char =>
       char.charCodeAt(0)

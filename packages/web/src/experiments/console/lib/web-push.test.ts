@@ -60,7 +60,6 @@ test('permission is requested during opt-in, subscription reaches the API, and d
     serviceWorker: {
       register,
       getRegistration: async () => registration,
-      getRegistrations: async () => [registration],
       ready: Promise.resolve(registration),
     },
   });
@@ -69,7 +68,7 @@ test('permission is requested during opt-in, subscription reaches the API, and d
   expect(permission).toHaveBeenCalledTimes(1);
   await enabling;
   expect(getBrowserPushState()).toMatchObject({ enabled: true, busy: false, error: null });
-  expect(register).toHaveBeenCalledWith('/attention-sw.js', { scope: '/' });
+  expect(register).toHaveBeenCalledWith('http://localhost/attention-sw.js');
   expect(registration.pushManager.subscribe.mock.calls[0]?.[0]).toEqual({
     userVisibleOnly: true,
     applicationServerKey: new Uint8Array([1, 2, 3]),

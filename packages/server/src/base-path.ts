@@ -17,16 +17,15 @@ export function parseBasePath(raw: string | undefined): string {
 }
 
 /**
- * The built `index.html` (Vite `base: './'`) with its relative asset URLs made
- * absolute under `basePath`, which a deep route like `/runs/x` needs. A base
- * path is announced to the app (`web/src/lib/base-path-meta.ts`) in a meta tag,
- * absent at the root.
+ * The built `index.html` as served under `basePath`. The build references its
+ * entry, stylesheet and favicon from the root (`/assets/...`), so a deep route
+ * like `/runs/x` loads them; under a base path they move under the prefix, and
+ * the prefix is announced to the app (`web/src/lib/base-path-meta.ts`) in a meta
+ * tag. At the root the file is served as built.
  */
 export function renderIndexHtml(html: string, basePath: string): string {
-  const withAssets = html.replace(/(\s(?:src|href))="\.\//g, `$1="${basePath}/`);
-  if (basePath === '') return withAssets;
-  return withAssets.replace(
-    '<head>',
-    `<head>\n    <meta name="archon-base-path" content="${basePath}" />`
-  );
+  if (basePath === '') return html;
+  return html
+    .replace(/(\s(?:src|href))="\/(?!\/)/g, `$1="${basePath}/`)
+    .replace('<head>', `<head>\n    <meta name="archon-base-path" content="${basePath}" />`);
 }

@@ -52,14 +52,24 @@ routes, including the contract above, stay at the root. The server announces the
 builds every link, API call, stream and service-worker URL under it. One web build serves both layouts.
 
 ```nginx
+location /tools/archon/internal {
+    return 404;                          # never forward /internal/*
+}
+
 location /tools/archon/ {
     proxy_pass http://127.0.0.1:3090/;   # trailing slash: strips /tools/archon
+    proxy_set_header X-Archon-User "";   # drop a client-supplied identity
     proxy_buffering off;                 # /api/stream/*
 }
 ```
 
-Apply the route contract to the prefixed paths (for example deny `/tools/archon/internal/`). Webhook URLs registered
-with a provider carry the prefix. Cookies are set for the whole origin, as at the root.
+The rest of the route contract applies to the prefixed paths in the same way. Archon does not add the prefix to the
+webhook URLs it shows, so register the public URL with the provider yourself, for example
+`https://tools.example.com/tools/archon/webhooks/github`. Cookies are set for the whole origin, as at the root.
+
+**Moving an existing install under a prefix:** browser push is registered per path. Turn push off in Settings >
+Alerts before the move, and turn it on again from the prefixed URL afterward. A subscription left at the old path
+keeps receiving alerts, and its notifications open the old URLs.
 
 ## Authentication and headers
 
