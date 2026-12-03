@@ -17,6 +17,7 @@ import {
 } from '../../routes/board/standing';
 import type { FactoryWords } from './graph-view';
 import type { PackGraphStage } from './item-card';
+import { orderOf } from './work-orders';
 
 /** How many local calendar days the Merged column lists, today included. */
 export const MERGED_DAYS = 7;
@@ -58,29 +59,33 @@ export interface SetAside {
 
 /**
  * Whether the item is backlog and not set aside: every run recorded on it observes the item,
- * and no step of its own ever ran. The role is the run's recorded `observes` fact, not an
- * inference from `standing.runId`; the newest outcome is the observer's verdict, or the newest
- * run's status while none has one. Once a step runs, an operator ends the item, or its change
- * merges, it is set aside or on the board.
+ * no step of its own ever ran, and no step start waits on it. The role is the run's recorded
+ * `observes` fact, not an inference from `standing.runId`; a queued, held or refused start is
+ * a step's, whether or not it has a run row yet. Once a step runs, a start waits or is
+ * refused, an operator ends the item, or its change merges, it is set aside or on the board.
+ * A work order and its members are ordered work, never backlog.
  */
 export function isSurveyedBacklog(read: ItemRead): boolean {
-  if (isOrder(read)) return false;
+  if (isOrder(read) || orderOf(read) !== undefined) return false;
   if (read.ended !== null || read.merged !== null) return false;
+  if (read.queued.length > 0 || read.held.length > 0 || read.skipped.length > 0) return false;
   return read.runs.length > 0 && read.runs.every(run => run.observes);
 }
 
 /**
- * The newest run of an item only observing runs touched; null when it has none. A rerun that
- * has not finished must not hide the verdict the previous run left, so the newest outcome wins
- * and the newest run only speaks while no run has one.
+ * The run whose outcome is the item's verdict; null when it has no run. A rerun that has not
+ * finished must not hide the verdict the previous run left, so the last run with an outcome
+ * speaks while the last run is in progress. A terminal last run speaks for itself: a failed
+ * or cancelled rerun reads as failed or cancelled, never as the older verdict.
  */
 function latestSurveyRun(read: ItemRead): ItemRead['runs'][number] | null {
-  const newest = (runs: ItemRead['runs']): ItemRead['runs'][number] | null =>
-    runs.reduce<ItemRead['runs'][number] | null>(
-      (found, run) => (found === null || ms(run.startedAt) >= ms(found.startedAt) ? run : found),
-      null
-    );
-  return newest(read.runs.filter(run => run.outcome !== null)) ?? newest(read.runs);
+  const last = read.runs.at(-1);
+  if (last === undefined) return null;
+  if (last.outcome !== null) return last;
+  const inProgress =
+    last.status === 'pending' || last.status === 'running' || last.status === 'paused';
+  if (!inProgress) return last;
+  return [...read.runs].reverse().find(run => run.outcome !== null) ?? last;
 }
 
 /** What a survey run that left no outcome reads as, so a running survey is not "no outcome". */
@@ -152,13 +157,13 @@ export interface Surveyed {
 
 /**
  * The items only a survey has read, newest survey first: the ones `isSurveyedBacklog` names,
- * with the newest outcome worded by `wordsFor` (`outcomeWordsFor`), or the newest run's status
- * while none has an outcome. They are backlog, not set aside, and no board group or number
- * counts them.
+ * with the verdict run's outcome worded by `wordsFor` (`outcomeWordsFor`), or the verdict run's
+ * status while none has an outcome. `wordsFor` names the run so the words come from the pack
+ * that run recorded. They are backlog, not set aside, and no board group or number counts them.
  */
 export function projectSurveyed(
   items: readonly ItemRead[],
-  wordsFor: (read: ItemRead) => OutcomeWords
+  wordsFor: (read: ItemRead, run: ItemRead['runs'][number]) => OutcomeWords
 ): Surveyed[] {
   return items
     .flatMap(read => {
@@ -171,7 +176,7 @@ export function projectSurveyed(
           verdict:
             run.outcome === null
               ? SURVEY_STATUS_WORDS[run.status]
-              : wordsFor(read)(run, run.outcome),
+              : wordsFor(read, run)(run, run.outcome),
           at: run.completedAt ?? run.startedAt,
         },
       ];

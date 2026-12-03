@@ -103,15 +103,32 @@ export function runOutcomeWords(
 }
 
 /**
- * The outcome words of `read`'s runs, under the pack the item is read under (`packOf`); `packs`
- * null while the board has read none. Every board surface that words an outcome binds it here.
+ * The outcome words of `read`'s runs, under the pack the item is read under (`packOf`), or
+ * under the pack `verdictRun` recorded when one is named; `packs` null while the board has read none.
+ * Every board surface that words an outcome binds it here.
  */
 export function outcomeWordsFor(
   packs: ReadonlyMap<string, CardPack> | null,
-  read: ItemRead
+  read: ItemRead,
+  verdictRun?: ItemRead['runs'][number]
 ): OutcomeWords {
-  const pack = packs === null ? null : packOf(packs, read);
+  const pack =
+    packs === null
+      ? null
+      : verdictRun === undefined
+        ? packOf(packs, read)
+        : packOfRun(packs, verdictRun);
   return (run, outcome) => runOutcomeWords(pack, run, outcome);
+}
+
+/** The pack a run recorded, or the one whose graph places its workflow; null when none does. */
+function packOfRun(
+  packs: ReadonlyMap<string, CardPack>,
+  run: ItemRead['runs'][number]
+): CardPack | null {
+  if (run.pack !== null) return packs.get(run.pack.key) ?? null;
+  for (const pack of packs.values()) if (viewWorkflow(pack, run) !== null) return pack;
+  return null;
 }
 
 /**

@@ -901,6 +901,81 @@ test('the surveyed strip lists key, title and verdict, and the board filter narr
   }
 });
 
+/** A pack whose survey words `ready` differently, so a verdict names the pack it came from. */
+const surveyGraph = (pack: string, label: string): PackGraph => ({
+  ...graph,
+  pack,
+  stages: [
+    {
+      name: `acme/${pack}:survey`,
+      workflow: 'survey',
+      entry: true,
+      roles: [],
+      inFlow: true,
+      returns: null,
+      outcome: {
+        field: 'outcome',
+        form: 'enum',
+        values: [
+          {
+            value: 'ready',
+            startsNothing: true,
+            ends: false,
+            stops: true,
+            display: { label },
+          },
+        ],
+      },
+      observes: true,
+      asks: false,
+      waits: false,
+      options: null,
+      nodes: [],
+    },
+  ],
+  groups: [],
+});
+
+test('the surveyed verdict is worded by the pack the verdict run recorded', async () => {
+  const read = surveyed('issue-8', 'ready');
+  const survey = read.runs[0];
+  if (survey === undefined) throw new Error('Expected the survey run');
+  // It stands on `other`, but its completed survey run recorded `flow`: the verdict is flow's.
+  seedBoard([
+    {
+      ...read,
+      standing: { ...read.standing, pack: 'other' },
+      runs: [
+        survey,
+        {
+          ...survey,
+          id: 'run-other',
+          pack: { key: 'other', workflow: 'survey' },
+          status: 'running',
+          outcome: null,
+          completedAt: null,
+          startedAt: '2026-11-22T10:00:00.000Z',
+        },
+      ],
+    },
+  ]);
+  set(K.projects, [project('web', ['flow', 'other'])]);
+  set(K.packGraph('web', 'flow'), surveyGraph('flow', 'Ready to order'));
+  set(K.packGraph('web', 'other'), surveyGraph('other', 'Ready to archive'));
+  const board = await mountBoard(nothingFetched);
+  try {
+    const toggle = board.container.querySelector('[data-surveyed] button');
+    await board.act(async () => {
+      (toggle as unknown as HTMLElement).click();
+    });
+    expect(
+      board.container.querySelector('[data-surveyed] [data-surveyed-verdict]')?.textContent
+    ).toBe('Ready to order');
+  } finally {
+    await board.unmount();
+  }
+});
+
 test('the board filter finds a card by the issue title and the key the card prints', async () => {
   const issue = (number: number, title: string) => ({
     number,

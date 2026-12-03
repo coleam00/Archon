@@ -16,6 +16,9 @@ function item(
     status?: string;
     outcome?: string;
     observes?: boolean;
+    queued?: boolean;
+    held?: boolean;
+    skipped?: boolean;
   } = {}
 ): ItemRead {
   const starts = rest.starts ?? ['2026-11-20 10:00:00'];
@@ -30,6 +33,9 @@ function item(
       outcome: rest.outcome ?? null,
       observes: rest.observes ?? false,
     })),
+    queued: rest.queued === true ? [{}] : [],
+    held: rest.held === true ? [{}] : [],
+    skipped: rest.skipped === true ? [{}] : [],
     questions: [],
     links: rest.links ?? [],
     merged: rest.mergedAt === undefined ? null : { at: rest.mergedAt },
@@ -52,6 +58,12 @@ const surveyed = (key: string, outcome: string, start = '2026-11-20 10:00:00'): 
 const hasPart: Link = {
   kind: 'part_of',
   direction: 'incoming',
+  ended: null,
+} as unknown as Link;
+const partOfOrder: Link = {
+  kind: 'part_of',
+  direction: 'outgoing',
+  other: { id: 'order', projectKey: 'p', key: 'order' },
   ended: null,
 } as unknown as Link;
 
@@ -218,6 +230,88 @@ test('a survey rerun in progress keeps the verdict the previous run left', () =>
   ]);
 });
 
+test('a failed survey rerun reads as failed, not the verdict the earlier run left', () => {
+  const read = item('failed-rerun', 'resting', {
+    starts: ['2026-11-20 10:00:00', '2026-11-22 10:00:00'],
+    outcome: 'drop',
+    observes: true,
+  });
+  const failed: ItemRead = {
+    ...read,
+    standing: { ...read.standing, runId: null },
+    runs: read.runs.map((run): ItemRead['runs'][number] =>
+      run.id === 'r1'
+        ? {
+            ...run,
+            completedAt: '2026-11-22 11:00:00',
+            status: 'failed',
+            outcome: null,
+          }
+        : run
+    ),
+  };
+  expect(projectSurveyed([failed], words)).toEqual([
+    {
+      read: failed,
+      run: failed.runs[1],
+      verdict: 'Survey failed',
+      at: '2026-11-22 11:00:00',
+    },
+  ]);
+});
+
+test('a terminal survey with no outcome reads its state, not an earlier verdict', () => {
+  const failed = item('failed-survey', 'resting', {
+    starts: ['2026-11-22 10:00:00'],
+    observes: true,
+    status: 'failed',
+  });
+  const completed = item('completed-survey', 'resting', {
+    starts: ['2026-11-21 10:00:00'],
+    observes: true,
+    status: 'completed',
+  });
+  const entries = projectSurveyed([failed, completed], words);
+  expect(entries.map(entry => [entry.read.item.key, entry.run.status])).toEqual([
+    ['failed-survey', 'failed'],
+    ['completed-survey', 'completed'],
+  ]);
+  expect(new Set(entries.map(entry => entry.verdict)).size).toBe(2);
+});
+
+test('the verdict is worded from the run the projection selected', () => {
+  const surveyedRun = item('pack-a', 'resting', { outcome: 'ready', observes: true }).runs[0];
+  if (surveyedRun === undefined) throw new Error('Expected the survey run');
+  const read: ItemRead = {
+    ...item('multi-pack', 'resting', {
+      starts: ['2026-11-20 10:00:00', '2026-11-22 10:00:00'],
+      observes: true,
+    }),
+    standing: { runId: null, state: 'resting', pack: 'pack-b' },
+    runs: [
+      { ...surveyedRun, pack: { key: 'pack-a', workflow: 'survey' } },
+      {
+        ...surveyedRun,
+        id: 'r1',
+        pack: { key: 'pack-b', workflow: 'survey' },
+        startedAt: '2026-11-22 10:00:00',
+        completedAt: null,
+        status: 'running',
+        outcome: null,
+      },
+    ],
+  };
+  const seen: string[] = [];
+  const packWords = (_read: ItemRead, run: ItemRead['runs'][number]): OutcomeWords => {
+    seen.push(run.id);
+    return (_of, outcome) => `${run.pack?.key ?? 'none'}:${outcome}`;
+  };
+  expect(projectSurveyed([read], packWords)).toMatchObject([
+    { run: read.runs[0], verdict: 'pack-a:ready' },
+  ]);
+  expect(seen).toEqual(['r0']);
+});
+
 test('a survey item an operator ended is set aside, never backlog', () => {
   const end: NonNullable<ItemRead['ended']> = {
     kind: 'ended',
@@ -281,12 +375,57 @@ test('with a placement, a moving item at no stage is set aside and on no count',
 });
 
 test('a queued observed item stays off the moving counts and the unplaced set-aside strip', () => {
-  const observed = item('observed', 'queued', { observes: true });
-  const board = packBoard([observed], 'flow', NOW, () => undefined);
-  expect(board.moving).toEqual([]);
-  expect(board.unplaced).toEqual([]);
-  expect(board.onBoard).toEqual([]);
-  expect(board.numbers.inFlight).toBe(0);
-  expect(board.numbers.total).toBe(0);
+  const read = item('observed', 'queued', { observes: true });
+  const observed: ItemRead = { ...read, standing: { ...read.standing, runId: null } };
+  const withoutPlace = packBoard([observed], 'flow', NOW);
+  expect(withoutPlace.moving).toEqual([]);
+  expect(withoutPlace.numbers.inFlight).toBe(0);
+  const unplaced = packBoard([observed], 'flow', NOW, () => undefined);
+  expect(unplaced.moving).toEqual([]);
+  expect(unplaced.unplaced).toEqual([]);
+  expect(unplaced.onBoard).toEqual([]);
+  expect(unplaced.numbers.total).toBe(0);
   expect(projectSetAside([], words, [{ read: observed, why: 'On no stage' }])).toEqual([]);
+});
+
+test('a queued or held step start keeps a surveyed item on the board, not in backlog', () => {
+  for (const read of [
+    item('queued-start', 'queued', { observes: true, queued: true }),
+    item('held-start', 'queued', { observes: true, held: true }),
+  ]) {
+    expect(isSurveyedBacklog(read)).toBe(false);
+    expect(projectSurveyed([read], words)).toEqual([]);
+    expect(
+      projectSetAside([], words, [{ read, why: 'On no stage' }]).map(entry => entry.read.item.key)
+    ).toEqual([read.item.key]);
+  }
+});
+
+test('a refused start keeps a surveyed item in the decision group, not in backlog', () => {
+  const refused = item('refused', 'failed', { observes: true, skipped: true });
+  expect(isSurveyedBacklog(refused)).toBe(false);
+  expect(projectSurveyed([refused], words)).toEqual([]);
+  expect(packBoard([refused], 'flow', NOW).decide.map(read => read.item.key)).toEqual(['refused']);
+});
+
+test('a work order and its members are never observed backlog', () => {
+  for (const read of [
+    item('order', 'resting', { observes: true, links: [hasPart] }),
+    item('member', 'resting', { observes: true, links: [partOfOrder] }),
+  ]) {
+    expect(isSurveyedBacklog(read)).toBe(false);
+    expect(projectSurveyed([read], words)).toEqual([]);
+  }
+});
+
+test('an observer-only merged item stays merged and out of the observed projection', () => {
+  const merged = item('observed-merged', 'done', {
+    observes: true,
+    mergedAt: daysAgo(1),
+  });
+  expect(isSurveyedBacklog(merged)).toBe(false);
+  expect(projectSurveyed([merged], words)).toEqual([]);
+  expect(packBoard([merged], 'flow', NOW).merged.recent.map(read => read.item.key)).toEqual([
+    'observed-merged',
+  ]);
 });

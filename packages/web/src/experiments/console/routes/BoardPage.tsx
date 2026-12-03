@@ -542,9 +542,9 @@ function BoardSetAside({
   const entries = projectSetAside(items, read => outcomeWordsFor(cardPacks, read), unplaced).filter(
     entry => matches(entry.read)
   );
-  const surveyed = projectSurveyed(items, read => outcomeWordsFor(cardPacks, read)).filter(entry =>
-    matches(entry.read)
-  );
+  const surveyed = projectSurveyed(items, (read, run) =>
+    outcomeWordsFor(cardPacks, read, run)
+  ).filter(entry => matches(entry.read));
   return (
     <>
       <SurveyedStrip projectId={projectId} entries={surveyed} />

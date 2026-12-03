@@ -8,6 +8,7 @@ import { stageWords } from './stage-words';
 import {
   cardProgress,
   itemMatches,
+  outcomeWordsFor,
   resultKeys,
   runsToRead,
   viewWorkflow,
@@ -322,5 +323,45 @@ describe('the board filter finds what the card shows', () => {
     // The raw key, which the printed key does not contain: `issue-111` prints as `#111`.
     const issueKeyed = { ...read, item: { ...read.item, key: 'issue-111' } };
     expect(itemMatches(issueKeyed, issues, 'issue-111')).toBe(true);
+  });
+});
+
+describe('outcome words', () => {
+  const pack = (label: string): CardPack => ({
+    stages: [{ name: 'x:survey', workflow: 'survey', inFlow: true }],
+    words: wordsOf({ outcomes: { 'survey:ready': { label } } }),
+  });
+
+  test('the named run selects its pack, not the standing pack', () => {
+    const run = (
+      id: string,
+      key: string,
+      status: ItemRead['runs'][number]['status']
+    ): ItemRead['runs'][number] =>
+      ({
+        id,
+        workflow: 'survey',
+        pack: { key, workflow: 'survey' },
+        status,
+        outcome: status === 'completed' ? 'ready' : null,
+        observes: true,
+        startedAt: '2026-11-20T10:00:00.000Z',
+        completedAt: null,
+      }) as unknown as ItemRead['runs'][number];
+    const read = {
+      standing: { runId: null, state: 'resting', pack: 'pack-b' },
+      runs: [run('a', 'pack-a', 'completed'), run('b', 'pack-b', 'running')],
+    } as unknown as ItemRead;
+    const [survey, observer] = read.runs;
+    if (survey === undefined || observer === undefined) throw new Error('Expected two runs');
+    const packs = new Map([
+      ['pack-a', pack('Ready to order')],
+      ['pack-b', pack('Ready to archive')],
+    ]);
+    // The item stands on pack B, so its own words are B's.
+    expect(outcomeWordsFor(packs, read)(survey, 'ready')).toBe('Ready to archive');
+    // The named verdict run is pack A's, so its outcome is worded by pack A.
+    expect(outcomeWordsFor(packs, read, survey)(survey, 'ready')).toBe('Ready to order');
+    expect(outcomeWordsFor(packs, read, observer)(observer, 'ready')).toBe('Ready to archive');
   });
 });
