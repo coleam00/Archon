@@ -246,7 +246,11 @@ export function renderResult(
 
 /** Free text as a Markdown quote, so its own lines cannot become structure. */
 function quote(text: string): string {
-  return withoutMentions(text)
+  // A code span cannot cross a blank line, so paragraphs are escaped apart.
+  return text
+    .split(/(\n[ \t]*\n)/)
+    .map((part, index) => (index % 2 === 1 ? part : withoutMentions(part)))
+    .join('')
     .split(/\r?\n/)
     .map(textLine => `> ${textLine}`)
     .join('\n');
@@ -266,16 +270,55 @@ function withoutMentions(text: string): string {
   let out = '';
   let index = 0;
   while (index < text.length) {
-    if (text[index] !== '`') {
-      out += escaped(text[index] ?? '');
+    const character = text[index];
+    if (character !== '`') {
+      out += escaped(character ?? '');
       index += 1;
       continue;
     }
-    const fence = /^`+/.exec(text.slice(index))?.[0] ?? '`';
-    const close = text.indexOf(fence, index + fence.length);
-    if (close === -1) return out + escaped(text.slice(index));
-    out += text.slice(index, close + fence.length);
-    index = close + fence.length;
+    const length = backtickRun(text, index);
+    if (isEscaped(text, index)) {
+      out += text.slice(index, index + length);
+      index += length;
+      continue;
+    }
+    const close = closingRun(text, index + length, length);
+    if (close === -1) {
+      out += text.slice(index, index + length);
+      index += length;
+      continue;
+    }
+    out += text.slice(index, close + length);
+    index = close + length;
   }
   return out;
+}
+
+/** The length of the run of backticks starting at `index`. */
+function backtickRun(text: string, index: number): number {
+  let end = index;
+  while (text[end] === '`') end += 1;
+  return end - index;
+}
+
+/** Whether a backslash escapes the character at `index`: an odd run before it. */
+function isEscaped(text: string, index: number): boolean {
+  let backslashes = 0;
+  for (let before = index - 1; text[before] === '\\'; before -= 1) backslashes += 1;
+  return backslashes % 2 === 1;
+}
+
+/** The opening backtick of a run of exactly `length`, or -1 when no run closes the span. */
+function closingRun(text: string, from: number, length: number): number {
+  let index = from;
+  while (index < text.length) {
+    if (text[index] !== '`') {
+      index += 1;
+      continue;
+    }
+    const run = backtickRun(text, index);
+    if (run === length) return index;
+    index += run;
+  }
+  return -1;
 }

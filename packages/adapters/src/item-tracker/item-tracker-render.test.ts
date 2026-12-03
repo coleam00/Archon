@@ -113,3 +113,27 @@ test('an unclosed code span does not leave the rest of the text able to mention'
   };
   expect(renderAsk(unclosed).body).toContain('@\u200breviewer');
 });
+
+test('a code span that crosses a paragraph break does not exempt a mention', () => {
+  const acrossParagraphs: StoredItemAsk = {
+    ...ask,
+    ask: { ...ask.ask, question: '`start\n\n@reviewer end`' },
+  };
+  expect(renderAsk(acrossParagraphs).body).toContain('@\u200breviewer');
+});
+
+test('an escaped backtick does not open a code span', () => {
+  const escaped: StoredItemAsk = {
+    ...ask,
+    ask: { ...ask.ask, question: '\\` @reviewer `' },
+  };
+  expect(renderAsk(escaped).body).toContain('@\u200breviewer');
+});
+
+test('a longer closing run does not close a shorter opening run', () => {
+  const uneven: StoredItemAsk = {
+    ...ask,
+    ask: { ...ask.ask, question: '` @reviewer ``' },
+  };
+  expect(renderAsk(uneven).body).toContain('@\u200breviewer');
+});
