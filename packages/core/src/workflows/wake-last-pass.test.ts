@@ -22,9 +22,27 @@ describe('reading the wake last-pass record', () => {
     const path = join(directory, 'last-pass.json');
     expect(await readWakeLastPass(path)).toEqual({ kind: 'none' });
 
-    const pass = { at: '2026-11-24T12:00:00.000Z', pid: 7, ok: true, parts: {} };
+    const retention = {
+      at: '2026-11-24T12:00:00.000Z',
+      ok: true,
+      errors: [],
+      runs: 1,
+      bytes: 10,
+      kept: [],
+      unlocated: [],
+    };
+    const pass = {
+      at: '2026-11-24T12:00:00.000Z',
+      pid: 7,
+      ok: true,
+      parts: { retention: { ...retention, events: 7 } },
+    };
     await writeWakeLastPass(path, pass);
     expect(await readWakeLastPass(path)).toEqual({ kind: 'read', pass });
+    // A record an older watcher wrote, with no event count, still reads.
+    const older = { ...pass, parts: { retention } };
+    await writeWakeLastPass(path, older);
+    expect(await readWakeLastPass(path)).toEqual({ kind: 'read', pass: older });
 
     await writeFile(path, JSON.stringify({ ...pass, ok: 'yes' }));
     const invalid = await readWakeLastPass(path);
