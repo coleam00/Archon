@@ -14,7 +14,7 @@ import {
   sqliteStartupDigest,
 } from './sqlite-schema-state';
 import { migrateColumns } from './sqlite-migrations';
-import { prepareAll, prepareGet } from './sqlite-statements';
+import { prepareAll, prepareAllRead, prepareGet } from './sqlite-statements';
 import { isSqliteBusy, retryWhileBusy, retryWhileBusySync } from './sqlite-busy';
 import { configureConnection } from './sqlite-connection';
 
@@ -122,7 +122,7 @@ export class SqliteAdapter implements IDatabase {
       const sqliteParams = reorderedParams as SQLQueryBindings[];
 
       if (isSelect) {
-        const rows = prepareAll<T>(this.db, convertedSql, sqliteParams);
+        const rows = prepareAllRead<T>(this.db, convertedSql, sqliteParams);
         return { rows, rowCount: rows.length };
       }
       const upperSql = sql.toUpperCase();

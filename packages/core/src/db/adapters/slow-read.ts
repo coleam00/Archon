@@ -16,24 +16,24 @@ export const SLOW_READ_MS = 50;
 /** An unnamed statement's text, cut so a long one names its own first line without filling the log. */
 const SQL_PREFIX_CHARS = 300;
 
-/** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('db.sqlite');
-  return cachedLog;
-}
-
-export function logSlowRead(sql: string, ms: number): void {
-  if (ms <= SLOW_READ_MS) return;
-  getLog().warn({ ms: Math.round(ms), sql: sql.slice(0, SQL_PREFIX_CHARS) }, 'db.sqlite_slow_read');
-}
-
-/** Runs a read, and reports it when it took long enough to matter. */
+/**
+ * Runs a read, and reports it when it took long enough to matter.
+ *
+ * A write is never wrapped: `INSERT … RETURNING` prepares the same way a read does, and a
+ * `db.sqlite_slow_read` for one would point at the wrong kind of statement. The logger is
+ * built here rather than at module load, so a process that never has a slow read never
+ * creates it.
+ */
 export function timedRead<T>(sql: string, run: () => T): T {
   const startedAt = performance.now();
   try {
     return run();
   } finally {
-    logSlowRead(sql, performance.now() - startedAt);
+    const ms = performance.now() - startedAt;
+    if (ms > SLOW_READ_MS)
+      createLogger('db.sqlite').warn(
+        { ms: Math.round(ms), sql: sql.slice(0, SQL_PREFIX_CHARS) },
+        'db.sqlite_slow_read'
+      );
   }
 }
