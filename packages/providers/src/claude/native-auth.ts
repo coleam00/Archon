@@ -18,6 +18,7 @@ import {
 import { createLogger } from '@archon/paths';
 import type { IAgentProvider, SendQueryOptions } from '../types';
 import { resolveClaudeBinaryPath } from './binary-resolver';
+import { hostBinaryPath } from '../shared/binary-resolution';
 import { parseClaudeConfig, resolveSettingSources } from './config';
 import { buildContainerSpawn, buildDockerExecPrefix } from './container-spawn';
 
@@ -197,10 +198,10 @@ async function withClaudeControlSession<T>(
   let session: ControlSession | undefined;
   let subprocessEnv: NodeJS.ProcessEnv | undefined;
   try {
-    const pathToClaudeCodeExecutable =
-      request.execContext?.kind === 'container'
-        ? 'claude'
-        : await Promise.race([aborted, resolveClaudeBinaryPath(config.claudeBinaryPath)]);
+    const inContainer = request.execContext?.kind === 'container';
+    const cliPath = inContainer
+      ? 'claude'
+      : await Promise.race([aborted, resolveClaudeBinaryPath(config.claudeBinaryPath)]);
     // Keep input open for control requests without sending a model prompt.
     session = query({
       prompt: (async function* () {
@@ -208,7 +209,7 @@ async function withClaudeControlSession<T>(
       })(),
       options: {
         env: requestEnv,
-        pathToClaudeCodeExecutable,
+        pathToClaudeCodeExecutable: !inContainer && cliPath ? hostBinaryPath(cliPath) : cliPath,
         spawnClaudeCodeProcess: options => {
           // Capture the SDK's final environment rather than duplicating its transforms.
           subprocessEnv = options.env;
@@ -318,9 +319,10 @@ export async function listClaudeModels(
       request,
       requestEnv,
       async (session, getEnv) => {
-        const { state } = await readClaudeCredential(session, request, getEnv);
+        const credential = await readClaudeCredential(session, request, getEnv);
         request.signal.throwIfAborted();
-        if (state === 'not_connected' || state === 'unusable') {
+        if (credential.state === 'unusable') throw new Error(credential.evidence);
+        if (credential.state === 'not_connected') {
           return { status: 'not_connected', source: 'runtime', models: [] };
         }
         return {

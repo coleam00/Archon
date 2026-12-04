@@ -1,9 +1,11 @@
-import { describe, test, expect, mock, spyOn } from 'bun:test';
+import { describe, test, expect, expectTypeOf, mock, spyOn } from 'bun:test';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { createMockLogger } from '../test/mocks/logger';
 import * as pluginProcess from '@archon/paths/plugin-process';
+import { accountResponseSchema } from './login';
+import type { GetAccountResponse } from './protocol/v2/GetAccountResponse';
 
 const log = createMockLogger();
 mock.module('@archon/paths', () => ({
@@ -642,6 +644,15 @@ describe('AppServerConnection', () => {
 });
 
 describe('Codex native credential check', () => {
+  test('the account presence fields match the generated protocol', () => {
+    // Inner account details belong to Codex. Only field presence, object shape and nullability
+    // participate in the credential check.
+    type ShallowField<T> = T extends Record<string, unknown> ? Record<string, never> : T;
+    type Shallow<T> = { [K in keyof T]: ShallowField<T[K]> };
+    expectTypeOf(accountResponseSchema.parse).returns.toEqualTypeOf<
+      Shallow<Pick<GetAccountResponse, 'account' | 'requiresOpenaiAuth'>>
+    >();
+  });
   const env = { CODEX_API_KEY: '', TEST_SECRET: 'planted-codex-secret' };
   const check = async (
     script:

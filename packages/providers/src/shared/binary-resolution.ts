@@ -1,9 +1,21 @@
 import { statSync } from 'node:fs';
-import { join } from 'node:path';
+import { format, parse, resolve, sep } from 'node:path';
 import { BUNDLED_IS_BINARY } from '@archon/paths';
 import { ClassifiedProviderError } from './failure';
 
 export type BinaryPathKind = 'file' | 'directory' | 'missing';
+
+/** Append a binary path without collapsing a symlink followed by `..`. */
+function appendBinaryPath(directory: string, tail: string): string {
+  return format({ root: parse(directory).root, dir: directory, base: tail }).replaceAll('/', sep);
+}
+
+/** Child runtimes may spawn in another cwd. Anchor the spelling the host checked,
+ * retaining both filesystem traversal and the name of a symlinked launcher. */
+export function hostBinaryPath(path: string): string {
+  const root = parse(path).root;
+  return appendBinaryPath(resolve(root), path.slice(root.length));
+}
 
 export function classifyBinaryPath(
   path: string,
@@ -103,7 +115,7 @@ function validateAndExpand(
   const note = spec.executableNote ?? '';
   let message: string;
   if (kind === 'directory') {
-    const contained = join(rawPath, spec.binaryName);
+    const contained = appendBinaryPath(rawPath, spec.binaryName);
     if (spec.pathKind(contained) === 'file') return contained;
     message =
       `${sourceLabel} is set to "${rawPath}", which is a directory, but it does not contain ${spec.binaryName}.\n` +

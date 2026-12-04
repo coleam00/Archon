@@ -93,12 +93,60 @@ test('resolves each personal query with only its selected vendor and own credent
   expect(loadConfig.mock.calls).toHaveLength(3);
 });
 
-test('a failed personal credential cannot silently fall back to the install account', async () => {
-  readCredential.mockResolvedValueOnce({ state: 'unusable', source: 'archon', evidence: 'failed' });
+test.each(['unusable', 'check_failed'] as const)(
+  'a personal credential in state %s blocks catalog discovery',
+  async state => {
+    readCredential.mockResolvedValueOnce({ state, source: 'archon', evidence: 'private evidence' });
+    expect(
+      await discoverProviderModelCatalog(
+        'scoped-catalog',
+        { scope: 'user', userId: 'alice' },
+        signal
+      )
+    ).toEqual({ status: 'unavailable', reason: 'query_failed' });
+    expect(listModels).not.toHaveBeenCalled();
+  }
+);
+
+test('a refresh superseded by a reconnection cannot list models with the old account', async () => {
+  readCredential.mockResolvedValueOnce({
+    state: 'usable',
+    source: 'archon',
+    credential: {
+      kind: 'oauth',
+      oauthApiKey: 'old-token',
+      rawCreds: { accountId: 'previous-account' },
+    },
+    storedStatus: { state: 'check_failed', source: 'archon', evidence: 'superseded' },
+  });
   expect(
     await discoverProviderModelCatalog('scoped-catalog', { scope: 'user', userId: 'alice' }, signal)
-  ).toEqual({ status: 'not_connected' });
+  ).toEqual({ status: 'unavailable', reason: 'query_failed' });
   expect(listModels).not.toHaveBeenCalled();
+});
+
+test('a missing personal credential can inherit the install catalog', async () => {
+  findConnections.mockResolvedValueOnce([]);
+  expect(
+    await discoverProviderModelCatalog('scoped-catalog', { scope: 'user', userId: 'alice' }, signal)
+  ).toEqual({
+    status: 'ready',
+    credentialScope: 'install',
+    source: 'runtime',
+    models: [{ id: 'other-model' }],
+  });
+  expect(readCredential).not.toHaveBeenCalled();
+});
+
+test('a provider without a connection reports whether a personal credential was supplied', async () => {
+  listModels.mockResolvedValueOnce({ status: 'not_connected', models: [] });
+  listModels.mockResolvedValueOnce({ status: 'not_connected', models: [] });
+  expect(
+    await discoverProviderModelCatalog('scoped-catalog', { scope: 'user', userId: 'alice' }, signal)
+  ).toEqual({ status: 'unavailable', reason: 'query_failed' });
+  expect(
+    await discoverProviderModelCatalog('scoped-catalog', { scope: 'install' }, signal)
+  ).toEqual({ status: 'not_connected' });
 });
 
 test('legacy plugins receive an ambient request and cannot claim a scoped runtime catalog', async () => {

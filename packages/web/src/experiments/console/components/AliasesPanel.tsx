@@ -1,19 +1,18 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
-import { prefetchProviderModels } from '../skills/providers';
 import type {
   AliasRowForm,
   ProviderInfo,
   ProviderKeyList,
-  SafeConfigAliases,
   SettingsScope,
   UpdatedUserAiPrefs,
   UserAiPrefs,
 } from '../skills';
-import { useEntity, invalidate, reload } from '../store/cache';
+import { useEntity, reload, reloadAndWaitForCurrent } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
+import { useSettingsDraft } from '../lib/use-settings-draft';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
@@ -46,25 +45,19 @@ export function AliasesPanel(): ReactElement {
     K.providerConnections,
     skill.listProviderKeys
   );
-  const userScope = userScopeStatus(userPrefsError);
+  const userScope = userScopeStatus(userPrefs, userPrefsError);
   const [selectedScope, setScope] = useState<SettingsScope>('install');
   // Without per-user prefs the editor is install-only, so it never labels
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
 
-  const [rows, setRows] = useState<AliasRowForm[] | null>(null);
-  const baselineRef = useRef('');
-  const baselineNamesRef = useRef<string[]>([]);
-  useEffect(() => {
-    if (config === undefined) return;
-    if (scope === 'user' && userPrefs === undefined) return;
-    const map =
-      scope === 'user' ? userPrefs?.aliases : (config.config as SafeConfigAliases).aliases;
-    const seeded = skill.seedAliasRows(map);
-    setRows(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-    baselineNamesRef.current = Object.keys(map ?? {});
-  }, [config, userPrefs, scope]);
+  const bindings = scope === 'user' ? userPrefs?.aliases : config?.config.aliases;
+  const {
+    value: rows,
+    dirty,
+    edit,
+    reset,
+  } = useSettingsDraft(scope, skill.seedAliasRows(bindings));
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -89,20 +82,14 @@ export function AliasesPanel(): ReactElement {
     );
   }
 
-  const dirty = JSON.stringify(rows) !== baselineRef.current;
-
   const setRow = (index: number, partial: Partial<AliasRowForm>): void => {
-    setRows(rs => (rs === null ? rs : rs.map((r, i) => (i === index ? { ...r, ...partial } : r))));
+    edit(rows.map((row, i) => (i === index ? { ...row, ...partial } : row)));
   };
   const removeRow = (index: number): void => {
-    setRows(rs => (rs === null ? rs : rs.filter((_, i) => i !== index)));
+    edit(rows.filter((_, i) => i !== index));
   };
   const addRow = (): void => {
-    setRows(rs =>
-      rs === null
-        ? rs
-        : [...rs, { name: '@', provider: providers[0]?.id ?? '', model: '', effort: '' }]
-    );
+    edit([...rows, { name: '@', provider: providers[0]?.id ?? '', model: '', effort: '' }]);
   };
 
   const onSave = async (): Promise<void> => {
@@ -110,19 +97,17 @@ export function AliasesPanel(): ReactElement {
     setSaveError(null);
     setDropped(undefined);
     try {
-      const body = skill.buildAliasesUpdate(rows, baselineNamesRef.current);
+      const body = await skill.buildAliasesUpdate(rows, Object.keys(bindings ?? {}), scope);
       if (scope === 'user') {
         const saved = await skill.updateUserAliases(body);
-        // Re-seed from the response, so the next save can unset what this one stored.
         await reload(K.userAiPrefs, () => Promise.resolve(saved));
-        invalidate(K.userAiPrefs); // the other panel's save may be newer than this response
-        if (cancelledRef.current) return;
-        setDropped(saved.dropped);
+        if (!cancelledRef.current) setDropped(saved.dropped);
+        await reloadAndWaitForCurrent(K.userAiPrefs, skill.getUserAiPrefs);
       } else {
         await skill.updateAliases(body);
-        if (cancelledRef.current) return;
-        invalidate(K.config);
+        await reloadAndWaitForCurrent(K.config, skill.getConfig);
       }
+      if (!cancelledRef.current) reset();
     } catch (e: unknown) {
       if (cancelledRef.current) return;
       setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save aliases.');
@@ -132,7 +117,7 @@ export function AliasesPanel(): ReactElement {
   };
 
   return (
-    <SettingsSection title="Model Aliases">
+    <SettingsSection title="Model Aliases" disabled={saving}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <p className="min-w-65 flex-1 text-console-13 leading-relaxed text-text-tertiary">
           Custom <code className="font-mono">@name</code> refs usable in workflow{' '}
@@ -174,7 +159,6 @@ export function AliasesPanel(): ReactElement {
                       // vocabulary accepts it (see ModelTiersPanel).
                       const provider = e.target.value;
                       if (provider === row.provider) return;
-                      prefetchProviderModels(provider, scope);
                       setRow(i, {
                         provider,
                         model: '',

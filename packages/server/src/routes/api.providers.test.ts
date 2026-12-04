@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, mock, spyOn, beforeEach, afterEach } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -13,6 +13,10 @@ import {
 } from '@archon/provider-contract';
 import { PluginRemoteError } from '@archon/provider-contract/plugin';
 import { ConfigParseError, InvalidConfigError } from '@archon/core/config';
+import * as configLoader from '@archon/core/config/config-loader';
+import * as providerKeys from '@archon/core/db/user-provider-key-store';
+import * as users from '@archon/core/db/users';
+import { webAuthHeaderName } from '../auth/config';
 import {
   makeDiscoverWorkflowsMock,
   makeLoaderMock,
@@ -232,6 +236,85 @@ describe('GET /api/providers/{providerId}/model-catalog', () => {
     );
     expect(response.status).toBe(401);
     expect(listModels).not.toHaveBeenCalled();
+  });
+
+  test('returns a distinct catalog for an authenticated user and reports an unusable personal credential', async () => {
+    const original = getRegistration('codex');
+    registerProvider({
+      ...original,
+      id: 'scoped-catalog-test',
+      factory: () => ({ ...original.factory(), listModels }),
+    });
+    const config = spyOn(configLoader, 'loadConfig').mockResolvedValue({
+      botName: 'Archon',
+      assistant: undefined,
+      assistants: { claude: {}, codex: {} },
+      streaming: {},
+      attentionNotices: [],
+      concurrency: { maxConversations: 10 },
+      workflows: { autoResumeOnQuotaReset: true },
+      commands: { autoLoad: true },
+      defaults: { loadDefaultCommands: true, loadDefaultWorkflows: true },
+    });
+    const user = spyOn(users, 'findOrCreateUserByPlatformIdentity').mockResolvedValue({
+      id: 'catalog-user',
+      display_name: null,
+      email: null,
+      role: 'member',
+      created_at: new Date(0),
+      updated_at: new Date(0),
+    });
+    const connections = spyOn(providerKeys, 'listUserProviderKeys').mockResolvedValue([
+      { provider: 'openai', kind: 'api_key', label: null },
+    ]);
+    const credential = spyOn(providerKeys, 'getDecryptedProviderCredential').mockResolvedValue({
+      state: 'usable',
+      source: 'archon',
+      credential: { kind: 'api_key', apiKey: 'personal-catalog-key' },
+    });
+    listModels.mockImplementation(async request => ({
+      source: 'runtime',
+      models: [
+        { id: request.env?.CODEX_API_KEY === 'personal-catalog-key' ? 'personal' : 'install' },
+      ],
+    }));
+    try {
+      const app = makeApp();
+      const headers = { [webAuthHeaderName()]: 'caller-identity' };
+      const catalog = '/api/providers/scoped-catalog-test/model-catalog';
+      for (const [scope, id] of [
+        ['user', 'personal'],
+        ['install', 'install'],
+      ] as const) {
+        const response = await app.request(`${catalog}?scope=${scope}`, { headers });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          status: 'ready',
+          source: 'runtime',
+          credentialScope: scope,
+          models: [{ id }],
+        });
+      }
+      expect(credential.mock.calls).toEqual([['catalog-user', 'openai']]);
+
+      credential.mockResolvedValueOnce({
+        state: 'unusable',
+        source: 'archon',
+        evidence: 'private evidence',
+      });
+      const failure = await app.request(`${catalog}?scope=user`, { headers });
+      expect(failure.status).toBe(200);
+      expect(await failure.json()).toEqual({
+        status: 'unavailable',
+        reason: 'query_failed',
+      });
+      expect(listModels).toHaveBeenCalledTimes(2);
+    } finally {
+      config.mockRestore();
+      user.mockRestore();
+      connections.mockRestore();
+      credential.mockRestore();
+    }
   });
 
   test.each([
@@ -564,6 +647,18 @@ describe('PATCH /api/config/aliases', () => {
     const res = await patch({ '@fast': { provider: 'claude', model: 'haiku' } });
     expect(res.status).toBe(200);
   });
+});
+
+test('PATCH /api/config/assistants passes an explicit Codex effort clear to the config writer', async () => {
+  mockUpdateGlobalConfig.mockClear();
+  const body = { assistants: { codex: { modelReasoningEffort: null } } };
+  const response = await makeApp().request('/api/config/assistants', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  expect(response.status).toBe(200);
+  expect(mockUpdateGlobalConfig).toHaveBeenCalledWith(body);
 });
 
 // ---------------------------------------------------------------------------

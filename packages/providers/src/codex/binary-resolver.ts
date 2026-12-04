@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 import { BUNDLED_IS_BINARY, getArchonHome, createLogger } from '@archon/paths';
 import {
   classifyBinaryPath,
+  hostBinaryPath,
   resolvePinnedBinary,
   type BinaryPathKind,
   type BinaryPinSource,
@@ -202,7 +203,7 @@ export function resolveBundledCodexBinary(): CodexBinary {
  */
 export async function resolveCodexBinary(configCodexBinaryPath?: string): Promise<CodexBinary> {
   const pinned = await resolveCodexBinaryPath(configCodexBinaryPath);
-  return pinned ? { path: pinned, pathDirs: [] } : resolveBundledCodexBinary();
+  return pinned ? { path: hostBinaryPath(pinned), pathDirs: [] } : resolveBundledCodexBinary();
 }
 
 /**

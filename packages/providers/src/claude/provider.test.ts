@@ -4,9 +4,9 @@ import { overStreams } from '../test/plugin';
 import { createProvider, descriptor } from './index';
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import * as childProcess from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type {
@@ -295,12 +295,34 @@ describe('ClaudeProvider', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  test('anchors a relative Claude executable before the catalog starts in another cwd', async () => {
+    const oldPin = process.env.CLAUDE_BIN_PATH;
+    process.env.CLAUDE_BIN_PATH = relative(process.cwd(), process.execPath);
+    mockQuery.mockImplementationOnce(() =>
+      Object.assign((async function* () {})(), {
+        accountInfo: async () => ({ apiProvider: 'firstParty', apiKeySource: 'none' }),
+        close: () => {},
+      })
+    );
+    try {
+      await client.listModels({ cwd: '/catalog-context', signal: new AbortController().signal });
+      const binary = sdkOptions().pathToClaudeCodeExecutable;
+      if (!binary) throw new Error('Missing Claude catalog executable');
+      expect(isAbsolute(binary)).toBe(true);
+      expect(realpathSync.native(binary)).toBe(realpathSync.native(process.execPath));
+    } finally {
+      if (oldPin === undefined) delete process.env.CLAUDE_BIN_PATH;
+      else process.env.CLAUDE_BIN_PATH = oldPin;
+    }
+  });
+
   test.each([
-    { helper: 'exit 1', usable: false },
-    { helper: 'echo test-helper-key', usable: true },
+    { helper: 'exit 1', error: 'apiKeyHelper failed' },
+    { helper: 'exit 0', error: 'apiKeyHelper returned no credential' },
+    { helper: 'echo test-helper-key', error: undefined },
   ])(
     'discovers models according to the native helper result ($helper)',
-    async ({ helper, usable }) => {
+    async ({ helper, error }) => {
       const child = new childProcess.ChildProcess();
       Object.defineProperty(child, 'stderr', { value: new PassThrough() });
       const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
@@ -326,14 +348,15 @@ describe('ClaudeProvider', () => {
         });
       });
       try {
-        const result = await client.listModels({ signal: new AbortController().signal });
-        expect(result).toEqual(
-          usable
-            ? { source: 'runtime', models: [{ id: 'sonnet', label: 'Sonnet' }] }
-            : { status: 'not_connected', source: 'runtime', models: [] }
-        );
+        const result = client.listModels({ signal: new AbortController().signal });
+        if (error) await expect(result).rejects.toThrow(error);
+        else
+          expect(await result).toEqual({
+            source: 'runtime',
+            models: [{ id: 'sonnet', label: 'Sonnet' }],
+          });
         expect(readSettings).toHaveBeenCalledWith({ subtype: 'get_settings' });
-        expect(supportedModels).toHaveBeenCalledTimes(usable ? 1 : 0);
+        expect(supportedModels).toHaveBeenCalledTimes(error ? 0 : 1);
         expect(close).toHaveBeenCalledTimes(1);
       } finally {
         spawn.mockRestore();

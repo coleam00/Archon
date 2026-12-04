@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import document from '../../schema/provider-contract.schema.json';
 import { toolCallUpdateSchema } from '../events';
+import { providerModelListSchema } from '../information';
 import { credentialSpecSchema } from '../registration';
 import { descriptor } from './fixtures/provider';
 import { promptRequestSchema, providerSessionRequestSchema } from './wire';
@@ -34,6 +35,21 @@ test('published credential kinds enforce the same non-empty list as the owner', 
   for (const kinds of [[], ['api_key'], ['subscription', 'ambient'], ['invalid']]) {
     const value = { vendor: 'vendor', displayName: 'Vendor', kinds };
     expect(schema.safeParse(value).success).toBe(credentialSpecSchema.safeParse(value).success);
+  }
+});
+
+test('model-list success and disconnection have the same shape on the wire and in the provider', () => {
+  const published = publishedSchema('ProviderListModelsResponse');
+  const models = [{ id: 'fixture/model' }];
+  for (const [value, valid] of [
+    [{ models }, true],
+    [{ models: [] }, true],
+    [{ status: 'ready', models }, false],
+    [{ status: 'not_connected', models: [] }, true],
+    [{ status: 'not_connected', models }, false],
+  ] as const) {
+    expect(providerModelListSchema.safeParse(value).success).toBe(valid);
+    expect(published.safeParse(value).success).toBe(valid);
   }
 });
 

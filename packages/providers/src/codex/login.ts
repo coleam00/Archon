@@ -12,7 +12,6 @@ import type { AppServerConnection, ParamsOf } from './app-server';
 import { resolveCodexBinary } from './binary-resolver';
 import { parseCodexConfig } from './config';
 import { CODEX_CREDENTIAL_ENV } from './credential-env';
-import type { GetAccountResponse } from './protocol/v2/GetAccountResponse';
 import type { ConfigReadResponse } from './protocol/v2/ConfigReadResponse';
 
 /** A credential Archon hands the app-server in memory, never through the user's CODEX_HOME. */
@@ -29,7 +28,7 @@ export type CodexLogin = Extract<
 export const accountResponseSchema = z.object({
   account: z.object({}).nullable(),
   requiresOpenaiAuth: z.boolean(),
-}) satisfies z.ZodType<Pick<GetAccountResponse, 'requiresOpenaiAuth'>>;
+});
 
 /** An Archon-supplied login stays in the app-server process instead of the user's CODEX_HOME. */
 export function codexLoginArgs(login: CodexLogin | undefined): string[] {

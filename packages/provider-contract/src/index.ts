@@ -166,6 +166,8 @@ export {
   providerDiagnosticDataSchema,
   providerDiagnosticsSchema,
   providerModelListSchema,
+  providerModelSchema,
+  providerModelSourceSchema,
   type ProviderDiagnostics,
   type ProviderModelList,
 } from './information';

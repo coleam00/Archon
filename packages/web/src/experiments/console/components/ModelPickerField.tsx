@@ -57,15 +57,17 @@ export function ModelPickerField({
   const [open, setOpen] = useState(false);
   const [requested, setRequested] = useState(false);
   const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeModelId, setActiveModelId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const canBrowse = !disabled && agentId !== '';
   const expanded = canBrowse && open;
   const cacheKey = K.providerModelCatalog(agentId, scope);
-  const { data, error } = useEntity(canBrowse && requested ? cacheKey : undefined, () =>
-    listProviderModels(agentId, scope)
+  const { data, error } = useEntity(
+    canBrowse ? cacheKey : undefined,
+    () => listProviderModels(agentId, scope),
+    { load: requested }
   );
 
   const catalog = describeCatalog(data, error);
@@ -78,9 +80,14 @@ export function ModelPickerField({
     MODEL_SUGGESTION_LIMIT,
     showAll ? null : backends
   );
+  const activeIndex = matches.options.findIndex(model => model.id === activeModelId);
   const active = matches.options[activeIndex];
   const activeOptionId = expanded && active ? `${listId}-${activeIndex}` : undefined;
   const disconnectedHint = piDisconnectedBackendHint(value.trim(), piAgents);
+
+  useEffect(() => {
+    if (activeModelId !== null && activeIndex < 0) setActiveModelId(null);
+  }, [activeModelId, activeIndex]);
 
   useEffect(() => {
     if (activeOptionId)
@@ -90,7 +97,7 @@ export function ModelPickerField({
   const close = (): void => {
     setOpen(false);
     setQuery('');
-    setActiveIndex(-1);
+    setActiveModelId(null);
   };
   const browse = (): void => {
     setRequested(true);
@@ -98,29 +105,25 @@ export function ModelPickerField({
   };
   const pick = (model: CatalogModel): void => {
     onChange(model.id);
+    inputRef.current?.focus();
     close();
   };
 
   const navigate = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (!canBrowse) return;
     switch (event.key) {
-      case 'Escape':
-        if (!expanded) return;
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-        break;
       case 'ArrowDown':
       case 'ArrowUp': {
         event.preventDefault();
         browse();
         const down = event.key === 'ArrowDown';
         const count = matches.options.length;
-        setActiveIndex(index => {
-          if (count === 0) return -1;
-          if (!expanded || index < 0) return down ? 0 : count - 1;
-          return Math.max(0, Math.min(count - 1, index + (down ? 1 : -1)));
-        });
+        const nextIndex = down
+          ? Math.min(count - 1, activeIndex + 1)
+          : activeIndex < 0
+            ? count - 1
+            : Math.max(0, activeIndex - 1);
+        setActiveModelId(matches.options[nextIndex]?.id ?? null);
         break;
       }
       case 'Enter':
@@ -135,6 +138,14 @@ export function ModelPickerField({
     <>
       <span
         className={`relative inline-flex flex-col gap-1 ${className}`}
+        onKeyDown={event => {
+          if (!expanded || event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          // Focusing the input opens it, so close after focus has returned from a popup action.
+          inputRef.current?.focus();
+          close();
+        }}
         onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) close();
         }}
@@ -145,7 +156,7 @@ export function ModelPickerField({
           onChange={event => {
             onChange(event.target.value);
             setQuery(event.target.value);
-            setActiveIndex(-1);
+            setActiveModelId(null);
             browse();
           }}
           onFocus={browse}
@@ -172,13 +183,10 @@ export function ModelPickerField({
             onPick={pick}
             showAll={showAll}
             canFilterBackends={backends !== null}
-            toggleBackends={() => {
-              setShowAll(visible => !visible);
-              setActiveIndex(-1);
-            }}
+            toggleBackends={() => setShowAll(visible => !visible)}
             onRefresh={() => {
               inputRef.current?.focus();
-              setActiveIndex(-1);
+              setActiveModelId(null);
               invalidate(cacheKey, { discardData: true });
             }}
           />
@@ -226,10 +234,14 @@ function describeCatalog(
 }
 
 function readyCatalogMessage(result: Extract<ProviderModelCatalog, { status: 'ready' }>): string {
-  if (result.models.length === 0)
-    return 'The provider returned no models. You can enter a model ID.';
-  if (result.source === 'catalog') return 'Provider catalog · model access may vary';
-  return result.credentialScope === 'user' ? 'Your connection' : 'Install connection';
+  const source =
+    result.source === 'catalog'
+      ? 'Provider catalog'
+      : result.credentialScope === 'user'
+        ? 'Your connection'
+        : 'Install connection';
+  if (result.models.length === 0) return `${source} returned no models. You can enter a model ID.`;
+  return result.source === 'catalog' ? `${source} · model access may vary` : source;
 }
 
 function unavailableCatalogMessage(
@@ -243,7 +255,7 @@ function unavailableCatalogMessage(
     case 'unavailable':
       if (result.reason === 'timeout')
         return 'Loading models timed out. You can retry or enter a model ID.';
-      return 'Could not load models. You can retry or enter a model ID.';
+      return 'Model lookup failed. Check the provider connection and retry, or enter a model ID.';
     default:
       return 'Could not load models. You can retry or enter a model ID.';
   }
@@ -379,7 +391,7 @@ export function ModelEffortSelect({
         <option value="">{placeholder}</option>
         {value !== '' && !options.some(level => level === value) ? (
           <option value={value} disabled>
-            {value} (saved)
+            {value} (not offered)
           </option>
         ) : null}
         {options.map(level => (
