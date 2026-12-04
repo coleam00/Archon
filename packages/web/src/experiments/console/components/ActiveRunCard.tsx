@@ -24,7 +24,7 @@ import { shortRunId } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
 import { runActivity } from '../lib/run-view';
 import { isRunLive, runStatusLabel, statusLabel, statusTextClass } from '../lib/run-status';
-import { useNow } from '../lib/use-now';
+import { useStallClock } from '../lib/use-now';
 
 interface ActiveRunCardProps {
   run: Run;
@@ -89,12 +89,14 @@ function RunCardMeta({
   run,
   showProject,
   isLive,
+  now,
 }: {
   run: Run;
   showProject: boolean;
   isLive: boolean;
+  now: number;
 }): ReactElement {
-  const status = runStatusLabel(run);
+  const status = runStatusLabel(run, now);
   return (
     <div className="mt-1.25 flex min-h-5.5 flex-wrap items-center gap-x-2 gap-y-1 text-console-12 text-text-secondary">
       <span
@@ -293,7 +295,7 @@ export function ActiveRunCard({
   expanded = false,
 }: ActiveRunCardProps): ReactElement {
   const navigate = useNavigate();
-  const now = useNow(run.toolCallAttention?.length ? 1000 : 30_000);
+  const now = useStallClock(run, 30_000);
   const isLive = isRunLive(run);
   const activity = runActivity(run, now);
   const quietMinutes = activity?.kind === 'quiet' ? activity.minutes : null;
@@ -331,7 +333,7 @@ export function ActiveRunCard({
             run={run}
             className="text-console-15 font-semibold leading-snug tracking-tight text-text-primary"
           />
-          <RunCardMeta run={run} showProject={showProject} isLive={isLive} />
+          <RunCardMeta run={run} showProject={showProject} isLive={isLive} now={now} />
         </div>
         <div className="whitespace-nowrap text-right">
           <RunElapsed
@@ -352,7 +354,7 @@ export function ActiveRunCard({
               className="mt-2.75"
             />
           ) : null}
-          <RunAttention run={run} inputPromoted={inputPromoted} />
+          <RunAttention run={run} now={now} inputPromoted={inputPromoted} />
           {expanded ? <RunCardDetails run={run} quietMinutes={quietMinutes} /> : null}
         </div>
       </div>

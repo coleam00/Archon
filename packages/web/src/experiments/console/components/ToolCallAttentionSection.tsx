@@ -6,13 +6,15 @@ import { toolCallSilenceIsInformational } from '../lib/run-status';
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import { useNow } from '../lib/use-now';
 
 export function ToolCallAttentionSection({
   run,
+  now,
   allowEndTurn = false,
 }: {
   run: Run;
+  /** The owning view's `useStallClock` sample, shared with its status label. */
+  now: number;
   allowEndTurn?: boolean;
 }): ReactElement | null {
   // The identities the operator saw when confirmation opened. A refetch that swaps them goes
@@ -24,7 +26,6 @@ export function ToolCallAttentionSection({
   const [notice, setNotice] = useState<{ runId: string; text: string } | null>(null);
   const calls = run.status === 'running' ? (run.toolCallAttention ?? []) : [];
   const shown = notice?.runId === run.id ? notice.text : null;
-  useNow(1000);
   if (calls.length === 0)
     return shown === null ? null : (
       <div className="w-full px-4 py-2 text-xs text-text-secondary">
@@ -32,7 +33,7 @@ export function ToolCallAttentionSection({
         <p role="status">{shown}</p>
       </div>
     );
-  const activityAfterProgress = toolCallSilenceIsInformational(run);
+  const activityAfterProgress = toolCallSilenceIsInformational(run, now);
   const endTurn = async (): Promise<void> => {
     if (confirmed === null) return;
     setBusy(true);

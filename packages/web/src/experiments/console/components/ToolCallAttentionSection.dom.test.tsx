@@ -7,6 +7,7 @@ import { set, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import type { HealthResponse } from '../skills/settings';
 import { ActiveRunCard } from './ActiveRunCard';
+import { RunDetailHeader } from './RunDetailHeader';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 
 const { mount, settle } = await installDom();
@@ -56,6 +57,7 @@ test('recent run activity downgrades the notice without calling the run hung', a
   const mounted = await mount(
     <ToolCallAttentionSection
       run={stalledRun(new Date(now.getTime() - 60_000).toISOString())}
+      now={now.getTime()}
       allowEndTurn
     />
   );
@@ -68,43 +70,68 @@ test('recent run activity downgrades the notice without calling the run hung', a
   }
 });
 
-test('the running card header and notice cross the recency threshold together', async () => {
+/**
+ * A stalled run whose last activity is 29 minutes old at `start`: one minute inside the
+ * 30-minute stall threshold, so the silence is informational until the clock moves on.
+ */
+function runNearThreshold(start: Date, ownerObservation?: 'unreachable' | 'unknown') {
+  const activityAt = new Date(start.getTime() - 29 * 60_000).toISOString();
+  const progressAt = new Date(start.getTime() - 60 * 60_000).toISOString();
+  return {
+    ...stalledRun(activityAt),
+    ownerObservation,
+    toolCallAttention: [
+      { ...stalledCall, startedAt: progressAt, lastProgressAt: progressAt, raisedAt: activityAt },
+    ],
+  };
+}
+
+/**
+ * Mounts a view, then moves the clock past the threshold with no new run data. The status
+ * label and the notice must switch on the same tick.
+ */
+async function expectLabelAndNoticeCrossTogether(
+  view: (start: Date) => ReactElement
+): Promise<void> {
   jest.useFakeTimers();
   const start = new Date('2026-12-04T12:00:00.000Z');
   setSystemTime(start);
-  const activityAt = new Date(start.getTime() - 29 * 60_000).toISOString();
-  const base = stalledRun(activityAt);
-  const run = {
-    ...base,
-    toolCallAttention: [
-      {
-        ...stalledCall,
-        startedAt: new Date(start.getTime() - 60 * 60_000).toISOString(),
-        lastProgressAt: new Date(start.getTime() - 60 * 60_000).toISOString(),
-        raisedAt: activityAt,
-      },
-    ],
-  };
   set(K.health, { is_docker: true } as HealthResponse);
-  const mounted = await mount(
-    <MemoryRouter>
-      <ActiveRunCard run={run} />
-    </MemoryRouter>
-  );
+  const mounted = await mount(<MemoryRouter>{view(start)}</MemoryRouter>);
+  const text = (): string => mounted.container.textContent ?? '';
   try {
-    expect(mounted.container.textContent).toContain('Running · tool calls silent');
-    expect(mounted.container.textContent).toContain('recorded activity more recently');
+    expect(text()).toContain('Running · tool calls silent');
+    expect(text()).toContain('recorded activity more recently');
     setSystemTime(new Date(start.getTime() + 2 * 60_000));
     await act(async () => jest.advanceTimersByTime(1000));
-    expect(mounted.container.textContent).toContain('Running · tool call needs attention');
-    expect(mounted.container.textContent).toContain('Tool calls have not reported progress');
+    expect(text()).toContain('Running · tool call needs attention');
+    expect(text()).not.toContain('tool calls silent');
+    expect(text()).toContain('Tool calls have not reported progress');
   } finally {
     await mounted.unmount();
     invalidate(K.health);
     jest.useRealTimers();
     setSystemTime();
   }
+}
+
+test('the running card label and notice cross the recency threshold together', async () => {
+  await expectLabelAndNoticeCrossTogether(start => <ActiveRunCard run={runNearThreshold(start)} />);
 });
+
+// An unreachable or unknown owner stops the header's live elapsed time, but stall rows still
+// turn on recency, so the header label must keep ticking with the notice.
+for (const owner of ['unreachable', 'unknown'] as const) {
+  test(`the detail header label and notice cross the threshold together with an ${owner} owner`, async () => {
+    await expectLabelAndNoticeCrossTogether(start => (
+      <RunDetailHeader
+        run={runNearThreshold(start, owner)}
+        projectName="Archon"
+        projectId={undefined}
+      />
+    ));
+  });
+}
 
 test('a silent stall stays a warning, and the run activity is stated once', async () => {
   const secondCall = {
@@ -115,6 +142,7 @@ test('a silent stall stays a warning, and the run activity is stated once', asyn
   const mounted = await mount(
     <ToolCallAttentionSection
       run={stalledRun(null, [stalledCall, secondCall])}
+      now={now.getTime()}
       allowEndTurn={false}
     />
   );
@@ -140,7 +168,11 @@ test('a stale confirmation closes the prompt and keeps the server refusal visibl
     { preconnect: originalFetch.preconnect }
   );
   const mounted = await mount(
-    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
+    <ToolCallAttentionSection
+      run={stalledRun(now.toISOString())}
+      now={now.getTime()}
+      allowEndTurn
+    />
   );
   try {
     await act(async () => button(mounted.container, 'End stalled turn…').click());
@@ -168,7 +200,11 @@ test('a cleared-stall refusal also closes the confirmation', async () => {
     { preconnect: originalFetch.preconnect }
   );
   const mounted = await mount(
-    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
+    <ToolCallAttentionSection
+      run={stalledRun(now.toISOString())}
+      now={now.getTime()}
+      allowEndTurn
+    />
   );
   try {
     await act(async () => button(mounted.container, 'End stalled turn…').click());
@@ -201,7 +237,11 @@ test('keep waiting records nothing, and the confirmed action sends one request',
     { preconnect: originalFetch.preconnect }
   );
   const mounted = await mount(
-    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
+    <ToolCallAttentionSection
+      run={stalledRun(now.toISOString())}
+      now={now.getTime()}
+      allowEndTurn
+    />
   );
   try {
     await act(async () => button(mounted.container, 'End stalled turn…').click());
@@ -246,7 +286,7 @@ test('a confirmation sends the stalls it opened on, not the ones a refetch bring
           metadata: { tool_call_attention: [{ ...stalledCall, toolCallId: 'tool-2' }] },
         })
       );
-    return <ToolCallAttentionSection run={run} allowEndTurn />;
+    return <ToolCallAttentionSection run={run} now={now.getTime()} allowEndTurn />;
   }
   const bodies: unknown[] = [];
   const originalFetch = globalThis.fetch;
@@ -294,7 +334,7 @@ test('the recorded notice survives the refetch that clears the stall list', asyn
           metadata: { tool_call_attention: [] },
         })
       );
-    return <ToolCallAttentionSection run={run} allowEndTurn />;
+    return <ToolCallAttentionSection run={run} now={now.getTime()} allowEndTurn />;
   }
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
