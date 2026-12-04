@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { makeTestWorkflow } from './test-utils';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { inputEnvKey } from './schemas/node-bindings';
+import * as subprocess from './subprocess';
 
 const { temporaryDirectory } = useDryRunFiles();
 
@@ -63,6 +64,36 @@ describe('dry-run code execution', () => {
       state: 'failed',
       reason: "Bash node 'code' failed [exit 7]: nope",
     });
+  });
+
+  test('shares the live output limit: the limit completes, past it fails naming it', async () => {
+    // A small limit, so the overflow does not take a 64 MiB write.
+    const limitBytes = 64 * 1024;
+    const original = subprocess.runSubprocess;
+    const spy = spyOn(subprocess, 'runSubprocess').mockImplementation(
+      (context, cmd, args, options) =>
+        original(context, cmd, args, { ...options, outputLimitBytes: limitBytes })
+    );
+    const produce = (bytes: number) =>
+      makeTestWorkflow({
+        name: 'bash-large',
+        nodes: [{ id: 'producer', bash: `head -c ${bytes} /dev/zero | tr '\\0' x` }],
+      });
+    try {
+      expect(
+        (await dryRunWorkflow({ workflow: produce(limitBytes), execCode: true })).outcome
+      ).toBe('completed');
+
+      const overflow = await dryRunWorkflow({ workflow: produce(limitBytes + 1), execCode: true });
+      expect(overflow.outcome).toBe('failed');
+      const reason = overflow.trace[0]?.reason ?? '';
+      expect(reason).toContain("Bash node 'producer'");
+      expect(reason).toContain('[error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]');
+      expect(reason).toContain(String(limitBytes));
+      expect(reason).not.toContain('xxxx');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test.each([
@@ -221,6 +252,47 @@ process.exit(9);`,
     });
     expect(result).toMatchObject({ outcome: 'completed', summary: '{"run":"dry-run"}' });
   });
+
+  test.each([
+    [
+      'both inputs name it',
+      { target_host: 'github.com', target_path: 'o/target' },
+      '{"host":"github.com","path":"o/target"}',
+    ],
+    ['neither input is set, so there is none', {}, 'null'],
+  ] as const)(
+    "an executed script is told the run's repository when %s",
+    async (_label, inputs, summary) => {
+      const result = await dryRunWorkflow({
+        workflow: {
+          ...makeTestWorkflow({
+            name: 'named-repository',
+            inputs: { target_host: {}, target_path: {} },
+            nodes: [
+              {
+                id: 'code',
+                runtime: 'bun',
+                script: "import { emit, repository } from 'archon:script';\nemit(repository());",
+              },
+            ],
+          }),
+          // The pack's own names for the inputs that carry its repository.
+          pack: {
+            key: 'factory',
+            workflow: 'named-repository',
+            source: 'project',
+            forge: {
+              operations: ['resolve'],
+              repository: { host: 'target_host', path: 'target_path' },
+            },
+          },
+        },
+        inputs,
+        execCode: true,
+      });
+      expect(result).toMatchObject({ outcome: 'completed', summary });
+    }
+  );
 
   test('reports a missing script runtime as a spawn failure', async () => {
     const result = await dryRunWorkflow({

@@ -544,6 +544,8 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
         enteredSecond();
         await secondCompletion;
         yield { type: 'tool_call_update', toolCallId: 'successor', status: 'completed' };
+        // Output lets the successor complete, so the run settles without a 3 s retry delay.
+        yield { type: 'agent_message_chunk', text: 'next done' };
         yield { type: 'result', sessionId: 's' };
         yield { type: 'settled', reason: 'turn_complete' };
       });

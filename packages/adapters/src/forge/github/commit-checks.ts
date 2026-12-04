@@ -21,9 +21,13 @@ import {
   location,
   type Fetch,
 } from './api';
+import { readRequiredContexts, requiredSet } from './required-checks';
 import { type ListedWorkflowRun, readWorkflowRuns } from './workflow-runs';
 
-const pullRequestSchema = z.object({ head: z.object({ sha: z.string().min(1) }) });
+const pullRequestSchema = z.object({
+  head: z.object({ sha: z.string().min(1) }),
+  base: z.object({ ref: z.string().min(1) }),
+});
 const checkRunSchema = z.object({
   id: z.number().int(),
   name: z.string().min(1),
@@ -57,11 +61,12 @@ function failure(operationId: string, error: ForgeError): ForgeResponse {
 function checkRunObservation(run: z.infer<typeof checkRunSchema>): CheckObservation {
   const nativeResult = run.conclusion ?? null;
   const normalizedResult = checkResult(nativeResult);
-  if (['queued', 'waiting', 'pending', 'in_progress'].includes(run.status)) {
+  const phase = checkPhase(run.status);
+  if (phase === 'pending' || phase === 'running') {
     return {
       unit: { kind: 'check', id: String(run.id), name: run.name },
       nativeState: run.status,
-      phase: checkPhase(run.status),
+      phase,
       nativeResult,
       result: normalizedResult,
       state: 'pending',
@@ -144,10 +149,15 @@ async function readCommitChecks(
   units: CheckObservation[];
   summary: ReturnType<typeof summarizeChecks>;
   approvalPending: boolean;
+  runsPending: boolean;
 }> {
   const { root, path } = location(repo);
   const ref = encodeURIComponent(revision);
-  const [runs, allStatuses, workflows] = await Promise.all([
+  // Actions runs are read before the checks, so a run this read saw completed has every job
+  // of it in the check read. Read together, a run could complete between the two reads, and
+  // its last job's check would be missing while `runsPending` already says finished.
+  const workflows = await readWorkflowRuns(fetchImpl, token, repo, revision);
+  const [runs, allStatuses] = await Promise.all([
     githubPages(
       fetchImpl,
       token,
@@ -157,7 +167,6 @@ async function readCommitChecks(
     githubPages(fetchImpl, token, `${root}/repos/${path}/commits/${ref}/statuses`, value =>
       statusesPageSchema.parse(value)
     ),
-    readWorkflowRuns(fetchImpl, token, repo, revision),
   ]);
   // GitHub returns statuses newest first. Context names are case-insensitive, so the
   // first row for each folded context is the authoritative latest status unit.
@@ -193,6 +202,14 @@ async function readCommitChecks(
     approvalPending:
       workflows.some(run => run.head_sha === revision && run.conclusion === 'action_required') ||
       units.some(unit => unit.result === 'action_required'),
+    // A queued run may have no check run yet, and a run waiting for approval has not run its
+    // jobs, so the units alone can read as finished. Check suites of other apps are not read:
+    // GitHub leaves a suite queued forever for an installed app that reports no check.
+    runsPending: workflows.some(
+      run =>
+        run.head_sha === revision &&
+        (run.status !== 'completed' || run.conclusion === 'action_required')
+    ),
   };
 }
 
@@ -209,7 +226,11 @@ export async function handleGithubChecksState(
       `${root}/repos/${path}/pulls/${String(request.ref.number)}`
     )
   );
-  const revision = pull.head.sha;
+  const revision = request.revision ?? pull.head.sha;
+  const [checks, policy] = await Promise.all([
+    readCommitChecks(fetchImpl, token, request.ref.repo, revision),
+    readRequiredContexts(fetchImpl, token, request.ref.repo, pull.base.ref),
+  ]);
   return {
     operationId: request.operationId,
     ok: true,
@@ -218,10 +239,9 @@ export async function handleGithubChecksState(
       value: {
         ref: request.ref,
         revision,
-        ...(await readCommitChecks(fetchImpl, token, request.ref.repo, revision)),
-        // The check-runs and statuses APIs enumerate observations but do not say which
-        // checks branch protection requires. Returning null keeps that absence explicit.
-        required: null,
+        ...checks,
+        required: policy.contexts === null ? null : requiredSet(policy.contexts, checks.units),
+        requiredUnknownReason: policy.reason,
       },
     },
   };

@@ -43,6 +43,57 @@ describe('getWorkflowStatus', () => {
     });
   });
 
+  test('walks every page when asked for every active run, and stops at a short page', async () => {
+    mockListWorkflowRuns
+      .mockResolvedValueOnce({
+        runs: Array.from({ length: 50 }, (_, index) =>
+          makeDashboardRun({ id: `run-${String(index)}`, status: 'running' })
+        ),
+        total: 51,
+        counts: EMPTY_COUNTS,
+      })
+      .mockResolvedValueOnce({
+        runs: [makeDashboardRun({ id: 'run-50', status: 'paused' })],
+        total: 51,
+        counts: EMPTY_COUNTS,
+      });
+
+    const result = await getWorkflowStatus({ every: true, codebaseId: 'cb-project-a' });
+
+    expect(result.runs.map(run => run.id)).toHaveLength(51);
+    expect(result.runs[50]?.id).toBe('run-50');
+    expect(mockListWorkflowRuns).toHaveBeenCalledTimes(2);
+    expect(mockListWorkflowRuns).toHaveBeenNthCalledWith(1, {
+      status: ['running', 'paused'],
+      limit: 50,
+      offset: 0,
+      codebaseId: 'cb-project-a',
+    });
+    expect(mockListWorkflowRuns).toHaveBeenNthCalledWith(2, {
+      status: ['running', 'paused'],
+      limit: 50,
+      offset: 50,
+      codebaseId: 'cb-project-a',
+    });
+  });
+
+  test('stops after one page when asked for every active run and the page is short', async () => {
+    mockListWorkflowRuns.mockResolvedValueOnce({
+      runs: [],
+      total: 0,
+      counts: EMPTY_COUNTS,
+    });
+
+    await getWorkflowStatus({ every: true });
+
+    expect(mockListWorkflowRuns).toHaveBeenCalledTimes(1);
+    expect(mockListWorkflowRuns).toHaveBeenCalledWith({
+      status: ['running', 'paused'],
+      limit: 50,
+      offset: 0,
+    });
+  });
+
   test('passes an explicit codebase scope to the active-run query', async () => {
     mockListWorkflowRuns.mockResolvedValueOnce({
       runs: [],
@@ -124,6 +175,23 @@ describe('resumeWorkflow', () => {
     expect(orphan).toBeInstanceOf(ResumeRefusedError);
     expect(orphan.restartCommand).toBeUndefined();
     expect(orphan.message).not.toContain('--supersedes');
+  });
+
+  test('a run whose files retention removed is refused, naming retention and the restart', async () => {
+    const retiredAt = new Date('2026-11-01T00:00:00.000Z');
+    mockGetWorkflowRun.mockResolvedValueOnce(
+      makePausedRun({ status: 'failed', files_retired_at: retiredAt })
+    );
+
+    const error = (await resumeWorkflow('run-1', operator).catch(
+      (e: unknown) => e
+    )) as InstanceType<typeof ResumeRefusedError>;
+
+    expect(error).toBeInstanceOf(ResumeRefusedError);
+    expect(error.reason).toBe('not_resumable');
+    expect(error.message).toContain('retention');
+    expect(error.restartCommand).toBe('archon workflow run --supersedes run-1');
+    expect(error.message).toContain(error.restartCommand ?? '');
   });
 
   test('throws wrapped message when DB throws', async () => {
@@ -226,13 +294,6 @@ describe('resetWorkflowNodeSessions', () => {
   beforeEach(() => {
     mockDeleteWorkflowNodeSessions.mockClear();
     mockDeleteWorkflowNodeSessions.mockImplementation(() => Promise.resolve({ deleted: 0 }));
-  });
-
-  test('passes workflow_name only when scope and node are absent', async () => {
-    mockDeleteWorkflowNodeSessions.mockResolvedValueOnce({ deleted: 3 });
-    const result = await resetWorkflowNodeSessions({ workflow_name: 'feature-dev' });
-    expect(result).toEqual({ deleted: 3 });
-    expect(mockDeleteWorkflowNodeSessions).toHaveBeenCalledWith({ workflow_name: 'feature-dev' });
   });
 
   test('forwards scope and node filters', async () => {

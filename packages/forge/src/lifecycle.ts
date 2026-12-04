@@ -139,8 +139,13 @@ export const workItemCreateRequestSchema = requestBase
     title: text,
     body: text,
     marker: oneLine('marker').describe(
-      "Chosen for this one item and used by no other; a create that repeats a marker returns the item it first created. The body's first line must be this marker."
+      "Chosen for this one item and used by no other. A create that repeats a marker reads the item it first created without writing: it returns that item with changed:false, unless the request names labels the item no longer carries, when it is refused with conflict naming them. The body's first line must be this marker."
     ),
+    labels: labelNamesSchema
+      .optional()
+      .describe(
+        'Names of labels sent in the create request itself. Every name must exist already. A fresh create answers applied only when the issue reads back with all of them; if the forge drops them it is unverified and the unlabelled issue can remain. A create that recovers an issue never adds labels: it answers applied when the issue carries them all and is refused otherwise.'
+      ),
   })
   .refine(
     value => value.body.split(/\r?\n/, 1)[0] === value.marker,
@@ -450,6 +455,9 @@ export const attachmentContentTypeSchema = z.enum([
   'image/gif',
   'image/webp',
 ]);
+// A pattern rather than `z.base64()`: its JSON Schema `contentEncoding` keyword is
+// one the script API type generator cannot state.
+export const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /** The most decoded bytes one `attachment.put` stores. */
 export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
 /**
@@ -463,14 +471,9 @@ export const attachmentPutRequestSchema = requestBase.extend({
   op: z.literal('attachment.put'),
   repo: repoRefSchema,
   contentType: attachmentContentTypeSchema,
-  // A pattern rather than `z.base64()`: its JSON Schema `contentEncoding` keyword is
-  // one the script API type generator cannot state.
   content: z
     .string()
-    .regex(
-      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/,
-      'content must be base64'
-    )
+    .regex(BASE64_PATTERN, 'content must be base64')
     .refine(
       value => {
         const bytes = Buffer.byteLength(value, 'base64');
@@ -574,9 +577,21 @@ export const prViewSchema = z.object({
   author: authorSchema,
   // Absent means the plugin does not report timestamps, as an older protocol-1 plugin does not.
   timestamps: prTimestampsSchema.optional(),
+  /**
+   * The commit a merged pull request landed as, read from the pull request's own record,
+   * so it stays readable after its base branch is gone; null until it is merged. Absent
+   * means the plugin does not report it, as one released before the field does not.
+   */
+  merge_commit: gitObjectIdSchema.nullable().optional(),
 });
-/** Timestamps that contradict the pull request's state are a malformed answer, not a fact. */
-const prViewResultSchema = prViewSchema.superRefine(({ pr, timestamps }, ctx) => {
+/** Timestamps or a merge commit that contradict the pull request's state are a malformed answer, not a fact. */
+const prViewResultSchema = prViewSchema.superRefine(({ pr, timestamps, merge_commit }, ctx) => {
+  if (merge_commit && pr.state !== 'merged')
+    ctx.addIssue({
+      code: 'custom',
+      message: `A ${pr.state} pull request has no merge commit`,
+      path: ['merge_commit'],
+    });
   if (!timestamps) return;
   const consistent =
     pr.state === 'open'
@@ -717,6 +732,10 @@ export const mutationResultSchemas = [
       markerDigest: text,
       titleDigest: text,
       bodyDigest: text,
+      // The item's labels as read back, fresh or recovered. Must hold every name the request
+      // named; a plugin that predates the field then fails the response check rather than
+      // dropping them.
+      labels: labelNamesSchema.optional(),
     }),
   }),
   z.object({

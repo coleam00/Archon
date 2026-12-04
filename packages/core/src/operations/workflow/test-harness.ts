@@ -217,6 +217,7 @@ export function makePausedRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     ...overrides,
   };

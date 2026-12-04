@@ -70,6 +70,7 @@ A compiled Archon finds Claude Code in this order:
 1. `CLAUDE_BIN_PATH` in the environment.
 2. `assistants.claude.claudeBinaryPath` in `~/.archon/config.yaml` or a repository `.archon/config.yaml`.
 3. The native installer's path: `~/.local/bin/claude`, or `%USERPROFILE%\.local\bin\claude.exe` on Windows.
+4. `claude` (`claude.exe` on Windows) on `PATH`, which covers Homebrew and npm global installs.
 
 If none resolves, the first Claude query fails with install instructions. Run `which claude` (or `where claude` on Windows) to find the path. Archon accepts the native binary, an npm `cli.js` (`$(npm root -g)/@anthropic-ai/claude-code/cli.js`), or an npm platform-package directory such as `@anthropic-ai/claude-code-win32-x64`, which it expands to the `claude` executable inside. The Docker image sets `CLAUDE_BIN_PATH` when the container starts.
 
@@ -240,6 +241,12 @@ Pi names Azure models `azure/<model-id>`, including Foundry Chat Completions dep
 Every session starts from `~/.pi/agent/settings.json`, with `<repo>/.pi/settings.json` on top. Edit those files for retries, transport, compaction, thinking budgets and the default model; you do not restate them in Archon's config. Archon never writes to them, and changes made during a session are discarded when it ends. Missing files fall back to Pi's defaults, and a file that fails to parse is logged as `pi.settings_load_error` without stopping the session.
 
 Pi keeps its native context-file discovery: `~/.pi/agent/AGENTS.md`, plus `AGENTS.md` or `CLAUDE.md` in the project and its parent directories. `AGENTS.override.md` replaces the ordinary file in the same directory.
+
+### Retries
+
+Pi retries a failed model request inside its own agent loop, under the `retry` block of Pi's own settings; Archon adds no switch of its own. Each attempt shows in the run log as a `pi.auto_retry` warning. A turn that still fails reaches the node with the class justified by the HTTP status at the start of its error text, or as `unknown` when the text starts some other way, and that class decides whether the node's own `retry:` tries again. [Pi retries inside its own runtime](/reference/workflow-language/#pi-retries-inside-its-own-runtime) says which failures Pi retries and how its attempts multiply with the node's, and [the usage-limit wait](/reference/configuration/#workflow-attention-and-continuation-settings) says when a rate-limited run pauses instead of failing.
+
+A local model server that reloads its weights after a restart can outlast Pi's default retry budget; raise `retry.maxRetries` or `retry.baseDelayMs` in Pi's settings for it.
 
 ### Extensions
 

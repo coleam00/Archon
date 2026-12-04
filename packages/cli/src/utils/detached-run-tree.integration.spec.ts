@@ -196,6 +196,7 @@ async function startWindowsRunOwner(
   const owner = spawn(process.execPath, [fixturePath, runId, dir, mode], {
     detached: true,
     stdio: 'ignore',
+    windowsHide: true,
   });
   if (owner.pid === undefined) throw new Error('Failed to spawn the Windows run owner fixture');
   const exited = new Promise<number | null>(resolve => {
@@ -351,6 +352,7 @@ describe('detached run tree stop', () => {
       const owner = spawn(process.execPath, [fixturePath, runId, readyPath, leakPath, goPath], {
         detached: true,
         stdio: 'ignore',
+        windowsHide: true,
       });
       if (owner.pid === undefined) throw new Error('Failed to spawn detached owner fixture');
       const ownerPid = owner.pid;

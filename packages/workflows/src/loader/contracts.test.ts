@@ -895,6 +895,35 @@ nodes:
     expect(error?.error).toContain('missing');
   });
 
+  it('compiles a schema whose YAML differs only where JSON cannot tell, rejecting the broken one', () => {
+    // JSON text writes `.inf` as `null`, so a cache keyed on it would hand node b the
+    // validator node a compiled and skip b's own error.
+    const { workflow, error } = parseWorkflow(
+      `
+name: non-finite-contracts
+description: two schemas JSON text would read as one
+nodes:
+  - id: a
+    bash: echo 1
+    output_format:
+      type: object
+      properties:
+        n: { type: number, maximum: .inf }
+  - id: b
+    depends_on: [a]
+    bash: echo 1
+    output_format:
+      type: object
+      properties:
+        n: { type: number, maximum: null }
+`,
+      'non-finite-contracts.yaml'
+    );
+
+    expect(workflow).toBeNull();
+    expect(error?.error).toContain("Node 'b' declares an output_format that cannot be compiled");
+  });
+
   it('does not compile the inert output_format on a loop_group itself', () => {
     // The group's own schema governs nothing (warned and ignored), so a dangling $ref
     // there must not reject the file; only enforced schemas are compiled at load.

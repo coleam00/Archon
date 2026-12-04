@@ -932,6 +932,35 @@ describe('GET /api/workflows/:name', () => {
     }
   });
 
+  test('finds a refused packaged workflow by its declared name when folder and file differ', async () => {
+    const testDir = join(tmpdir(), `wf-get-named-schema-${Date.now()}`);
+    const packageDir = join(testDir, '.archon', 'workflows', 'author-pack', 'some-folder');
+    await mkdir(packageDir, { recursive: true });
+    await writeFile(join(packageDir, 'some-file.yaml'), 'name: declared\nnodes: []\n');
+
+    try {
+      const app = createTestApp();
+      registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+      mockListCodebases.mockImplementationOnce(async () => [{ default_cwd: testDir }]);
+      // The loader names a refusal it raised after reading the workflow's name.
+      mockParseWorkflow.mockReturnValueOnce({
+        workflow: null,
+        error: {
+          filename: 'some-file.yaml',
+          workflowName: 'declared',
+          error: "Node 'check': named schemas need a packaged workflow",
+          errorType: 'validation_error',
+        },
+      });
+
+      const response = await app.request(`/api/workflows/declared?cwd=${testDir}`);
+      expect(response.status).toBe(500);
+      expect(await response.text()).toContain('named schemas need a packaged workflow');
+    } finally {
+      await removeTempTree(testDir);
+    }
+  });
+
   test('surfaces the load error of a packaged workflow folder holding two YAML files', async () => {
     const testDir = join(tmpdir(), `wf-get-crowded-packaged-${Date.now()}`);
     const packageDir = join(testDir, '.archon', 'workflows', 'author-pack', 'test');

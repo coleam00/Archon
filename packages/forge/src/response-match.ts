@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   CHECKS_LOGS_DEFAULT_BYTES,
+  REPO_OVERVIEW_DEFAULT_LIMIT,
   WORKITEM_SEARCH_DEFAULT_LIMIT,
   contentDigest,
   isMutationRequest,
@@ -334,6 +335,25 @@ function matchesSearch(
   );
 }
 
+function matchesOverview(
+  request: OpRequest<'repo.overview'>,
+  value: OpValue<'repo.overview'>
+): boolean {
+  const limit = request.limit ?? REPO_OVERVIEW_DEFAULT_LIMIT;
+  const listed = (items: OpValue<'repo.overview'>['issues'], kind: 'issue' | 'pr'): boolean =>
+    items === undefined ||
+    (items.length <= limit &&
+      items.every(
+        item => item.kind === kind && item.state === 'open' && sameRepo(item.ref.repo, request.repo)
+      ));
+  return (
+    sameRepo(value.repo, request.repo) &&
+    value.since === request.since &&
+    listed(value.pull_requests, 'pr') &&
+    listed(value.issues, 'issue')
+  );
+}
+
 function matchesLogs(request: OpRequest<'checks.logs'>, value: OpValue<'checks.logs'>): boolean {
   return (
     sameRepo(value.repo, request.repo) &&
@@ -341,6 +361,18 @@ function matchesLogs(request: OpRequest<'checks.logs'>, value: OpValue<'checks.l
     (value.log.kind === 'none' ||
       Buffer.byteLength(value.log.text) <= (request.maxBytes ?? CHECKS_LOGS_DEFAULT_BYTES))
   );
+}
+
+/**
+ * A create that names labels is answered `applied` only with every one of them on the item,
+ * fresh or recovered. A recovery never adds them, so a recovered item without them is a
+ * failure the plugin reports, not an applied answer.
+ */
+function createAnswersLabels(
+  request: OpRequest<'workitem.create'>,
+  value: OpValue<'workitem.create'>
+): boolean {
+  return (request.labels ?? []).every(name => value.labels?.includes(name));
 }
 
 /** One matcher per operation: each checks a successful result against the request that asked for it. */
@@ -355,7 +387,9 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
       value.plugin.version === metadata.version),
   'pr.reviews': byRef,
   'pr.threads': byRef,
-  'checks.state': byRef,
+  'checks.state': (request, value) =>
+    byRef(request, value) &&
+    (request.revision === undefined || value.revision === request.revision),
   'checks.commit': (request, value) =>
     sameRepo(value.repo, request.repo) &&
     (request.at.kind === 'revision'
@@ -363,6 +397,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
       : value.branch !== null),
   'checks.logs': matchesLogs,
   'workitem.search': matchesSearch,
+  'repo.overview': matchesOverview,
   'pr.merge-state': byRef,
   'pr.files': byRef,
   'repo.file': (request, value) =>
@@ -395,7 +430,8 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     (!value.changed ||
       (value.workitem.state === 'open' &&
         value.titleDigest === contentDigest(request.title) &&
-        value.bodyDigest === contentDigest(request.body))),
+        value.bodyDigest === contentDigest(request.body))) &&
+    createAnswersLabels(request, value),
   'workitem.labels.set': (request, value) =>
     sameTarget(value.target, request.ref) &&
     sameRef(value.workitem.ref, request.ref) &&
@@ -501,6 +537,25 @@ function matchesResult(request: ForgeRequest, result: ForgeResult, context: Matc
  * plugin that omits it has not said whether anything was written, and the caller
  * gets `outcome_unknown` instead of a refusal it did not earn.
  */
+/**
+ * The result field a mismatched response failed on, when that one field explains it, so the
+ * invalid-response error can name it. Only the field, never its value: plugin output may
+ * carry anything. A labelled create from a plugin that predates `labels` fails here.
+ */
+export function mismatchedResultField(
+  request: ForgeRequest,
+  response: ForgeResponse
+): string | undefined {
+  if (
+    response.ok &&
+    request.op === 'workitem.create' &&
+    response.result.op === 'workitem.create' &&
+    !createAnswersLabels(request, response.result.value)
+  )
+    return 'labels';
+  return undefined;
+}
+
 export function matchesForgeOperationResponse(
   request: ForgeRequest,
   response: ForgeResponse,

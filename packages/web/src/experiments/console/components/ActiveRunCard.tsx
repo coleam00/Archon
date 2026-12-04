@@ -129,11 +129,24 @@ const FOOTER_FACTS: readonly { key: RunFactKey; icon: LucideIcon | null; mono: b
   { key: 'origin', icon: null, mono: false },
 ];
 
-function Internal({ label, children }: { label: string; children: ReactNode }): ReactElement {
+function Internal({
+  label,
+  children,
+  whole = false,
+}: {
+  label: string;
+  children: ReactNode;
+  /** Wrap instead of truncating, for a value that identifies nothing in part. */
+  whole?: boolean;
+}): ReactElement {
   return (
     <div className="flex min-w-0 text-console-11">
       <span className="w-24 shrink-0 text-text-tertiary">{label}</span>
-      <span className="min-w-0 flex-1 truncate font-mono text-text-secondary">{children}</span>
+      <span
+        className={`min-w-0 flex-1 font-mono text-text-secondary ${whole ? 'break-words' : 'truncate'}`}
+      >
+        {children}
+      </span>
     </div>
   );
 }
@@ -179,7 +192,11 @@ function RunInternals({
       <Internal label="Run">
         {facts.run} · {run.workflow}
       </Internal>
-      {hasValue(run.itemKey) ? <Internal label="Item">{run.itemKey}</Internal> : null}
+      {hasValue(run.itemKey) ? (
+        <Internal label="Item" whole>
+          {run.itemKey}
+        </Internal>
+      ) : null}
       {facts.input !== undefined ? <Internal label="Input">{facts.input}</Internal> : null}
       <Internal label="Started">{facts.started}</Internal>
       {hasValue(baseBranch) ? <Internal label="Base branch">{baseBranch}</Internal> : null}

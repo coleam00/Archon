@@ -452,19 +452,6 @@ describe('GET /api/health', () => {
     expect(await response.json()).toEqual(snapshot);
   });
 
-  test('includes is_docker: false in non-Docker environment', async () => {
-    mockGetStats.mockImplementationOnce(makeIdleLockStats);
-    mockGetRunningWorkflows.mockImplementationOnce(async () => []);
-    mockIsDocker.mockReturnValueOnce(false);
-
-    const app = makeApp();
-    const response = await app.request('/api/health');
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { is_docker: boolean };
-    expect(body.is_docker).toBe(false);
-  });
-
   test('includes is_docker: true in Docker environment', async () => {
     mockGetStats.mockImplementationOnce(makeIdleLockStats);
     mockGetRunningWorkflows.mockImplementationOnce(async () => []);

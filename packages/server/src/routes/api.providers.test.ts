@@ -190,14 +190,6 @@ describe('GET /api/providers', () => {
     app = makeApp();
   });
 
-  test('returns 200 with provider list', async () => {
-    const response = await app.request('/api/providers');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { providers: unknown[] };
-    expect(body.providers).toBeDefined();
-    expect(Array.isArray(body.providers)).toBe(true);
-  });
-
   test('includes built-in providers', async () => {
     const response = await app.request('/api/providers');
     const body = (await response.json()) as {

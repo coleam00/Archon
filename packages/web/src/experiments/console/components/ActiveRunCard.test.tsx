@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
@@ -370,4 +371,34 @@ test('a running card whose owner answers stays live, its running step moving', (
   expect(html).toContain('animate-ping');
   expect(html).toContain('animate-step-stripe');
   expect(html).not.toContain('since launch');
+});
+
+/** The classes of the element that holds exactly `itemKey`; throws when no element does. */
+function itemKeyClasses(run: Run, itemKey: string, expanded: boolean): string[] {
+  const document = new Window().document;
+  document.body.innerHTML = render(run, expanded);
+  const element = [...document.body.querySelectorAll('span')].find(
+    span => span.childElementCount === 0 && span.textContent === itemKey
+  );
+  if (element === undefined) throw new Error('card did not name the whole item key');
+  return element.className.split(' ');
+}
+
+// An item key is the run's subject, and half of one identifies nothing: wherever a card
+// shows the key, it shows all of it and wraps instead of truncating.
+test.each(['running', 'paused'] as const)('a %s card names its whole item key', status => {
+  const itemKey = `owner/${'r'.repeat(120)}#1`;
+  for (const expanded of [false, true]) {
+    expect(itemKeyClasses({ ...keyOnlyRun, status, itemKey }, itemKey, expanded)).not.toContain(
+      'truncate'
+    );
+  }
+  // A titled card leads with the title, and its details name the key.
+  expect(itemKeyClasses({ ...titledRun, status, itemKey }, itemKey, true)).not.toContain(
+    'truncate'
+  );
+});
+
+test('a card for a run on no item names no key', () => {
+  expect(render(noItemRun, true)).not.toContain('issue-42');
 });

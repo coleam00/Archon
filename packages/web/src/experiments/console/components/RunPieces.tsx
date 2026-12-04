@@ -67,8 +67,10 @@ function runHeadline(run: Run): { source: 'title' | 'key' | 'input'; text: strin
 }
 
 /**
- * The run's headline (`runHeadline`) on one line, truncated, with the whole text as its
- * tooltip. A title and a key are shown as recorded; neither is parsed, and no forge is read.
+ * The run's headline (`runHeadline`). A title or an input sits on one line, truncated, with
+ * the whole text as its tooltip. A key is shown whole and wraps: it is the run's subject, and
+ * half of one identifies nothing. A title and a key are shown as recorded; neither is parsed,
+ * and no forge is read.
  */
 export function RunItemLine({
   run,
@@ -83,7 +85,7 @@ export function RunItemLine({
   const referenceEnd = source === 'title' ? leadingReferenceEnd(text) : 0;
   return (
     <span
-      className={`block min-w-0 truncate ${className}${source === 'key' ? ' font-mono font-medium' : ''}`}
+      className={`block min-w-0 ${className} ${source === 'key' ? 'break-words font-mono font-medium' : 'truncate'}`}
       title={text}
     >
       {referenceEnd > 0 ? (

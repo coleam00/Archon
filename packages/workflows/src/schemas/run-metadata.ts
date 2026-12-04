@@ -727,6 +727,8 @@ export const workflowSourceMetadataSchema = z.object({
    * Optional only for runs created before this field shipped.
    */
   source_config: workflowSourceConfigSchema.optional(),
+  /** Key of the store entry `root` links to, checked on resume; absent before the store. */
+  store_key: z.string().optional(),
   file_count: z.number(),
   byte_count: z.number(),
   /**

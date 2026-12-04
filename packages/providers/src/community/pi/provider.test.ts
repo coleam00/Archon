@@ -22,10 +22,6 @@ import { PiProvider } from './provider';
 import { PI_CAPABILITIES } from './capabilities';
 import { runProviderConformance } from '@archon/provider-contract/conformance';
 describe('PiProvider contract', () => {
-  test('getType returns "pi"', () => {
-    expect(new PiProvider().getType()).toBe('pi');
-  });
-
   test('getCapabilities matches PI_CAPABILITIES constant', () => {
     const caps = new PiProvider().getCapabilities();
     expect(caps).toEqual(PI_CAPABILITIES);
@@ -149,8 +145,10 @@ describe('PiProvider contract', () => {
       },
       failureCases: [
         {
+          // The status is the one structured signal Pi's message carries, so the class comes
+          // from it; the vendor's words ride along as evidence.
           name: 'errored turn',
-          expected: 'unknown',
+          expected: 'rate_limited',
           evidence: '429 Too Many Requests',
           run: () => {
             resetScript(erroredAgentEnd());

@@ -30,6 +30,7 @@ import {
 
 export type ProcessProviderOrigin = 'source' | 'installed';
 
+/** How long a provider process may take to exit on its own before it is killed. */
 const EXIT_GRACE_MS = 10_000;
 
 export class ProviderPluginExitedError extends Error {
@@ -73,6 +74,7 @@ function startProcess(
   descriptor: ProviderPluginDescriptor,
   argv: readonly [string, ...string[]],
   origin: ProcessProviderOrigin,
+  exitGraceMs: number,
   options: Pick<SendQueryOptions, 'env' | 'execContext' | 'protectedEnvKeys'>,
   signal?: AbortSignal
 ): {
@@ -166,7 +168,7 @@ function startProcess(
   let disposing: Promise<void> | undefined;
   const abort = (): void => {
     if (disposing) forceStop();
-    else cancelTimer ??= setTimeout(forceStop, EXIT_GRACE_MS);
+    else cancelTimer ??= setTimeout(forceStop, exitGraceMs);
   };
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) abort();
@@ -174,7 +176,7 @@ function startProcess(
     disposing ??= (async (): Promise<void> => {
       if (graceful && !signal?.aborted) {
         child.stdin.end();
-        const timer = setTimeout(forceStop, EXIT_GRACE_MS);
+        const timer = setTimeout(forceStop, exitGraceMs);
         try {
           await closed;
         } finally {
@@ -293,7 +295,9 @@ export class ProcessAgentProvider implements IAgentProvider {
   constructor(
     private readonly descriptor: ProviderPluginDescriptor,
     private readonly argv: readonly [string, ...string[]],
-    private readonly origin: ProcessProviderOrigin
+    private readonly origin: ProcessProviderOrigin,
+    /** Tests shorten this to observe a forced stop without waiting out the real grace. */
+    private readonly exitGraceMs = EXIT_GRACE_MS
   ) {}
 
   getType(): string {
@@ -314,6 +318,7 @@ export class ProcessAgentProvider implements IAgentProvider {
       this.descriptor,
       this.argv,
       this.origin,
+      this.exitGraceMs,
       options,
       options.abortSignal
     );
@@ -343,6 +348,7 @@ export class ProcessAgentProvider implements IAgentProvider {
       this.descriptor,
       this.argv,
       this.origin,
+      this.exitGraceMs,
       { env: request.env, execContext: request.execContext },
       request.signal
     );
@@ -359,7 +365,14 @@ export class ProcessAgentProvider implements IAgentProvider {
   async diagnose(
     request: Parameters<NonNullable<IAgentProvider['diagnose']>>[0]
   ): ReturnType<NonNullable<IAgentProvider['diagnose']>> {
-    const process = startProcess(this.descriptor, this.argv, this.origin, {}, request.signal);
+    const process = startProcess(
+      this.descriptor,
+      this.argv,
+      this.origin,
+      this.exitGraceMs,
+      {},
+      request.signal
+    );
     try {
       return await (await process.connect()).diagnose(request);
     } catch (error) {
@@ -373,7 +386,14 @@ export class ProcessAgentProvider implements IAgentProvider {
   async listModels(
     request: Parameters<NonNullable<IAgentProvider['listModels']>>[0]
   ): ReturnType<NonNullable<IAgentProvider['listModels']>> {
-    const process = startProcess(this.descriptor, this.argv, this.origin, {}, request.signal);
+    const process = startProcess(
+      this.descriptor,
+      this.argv,
+      this.origin,
+      this.exitGraceMs,
+      {},
+      request.signal
+    );
     try {
       return await (await process.connect()).listModels(request);
     } catch (error) {
@@ -386,7 +406,7 @@ export class ProcessAgentProvider implements IAgentProvider {
   async resolveCredentialModel(
     request: Parameters<NonNullable<IAgentProvider['resolveCredentialModel']>>[0]
   ): Promise<string | undefined> {
-    const process = startProcess(this.descriptor, this.argv, this.origin, {});
+    const process = startProcess(this.descriptor, this.argv, this.origin, this.exitGraceMs, {});
     try {
       return await (await process.connect()).resolveCredentialModel(request);
     } catch (error) {

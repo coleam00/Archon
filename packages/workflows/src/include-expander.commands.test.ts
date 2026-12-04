@@ -11,6 +11,7 @@ import {
   loopGroupNodes,
   inlinePrompt,
 } from './include-expander.fixtures';
+import { commandBodies } from './test-utils';
 
 describe('expandWorkflowIncludes — included command compilation', () => {
   function blockWithCommand(): [WorkflowDefinition, WorkflowDefinition] {
@@ -24,7 +25,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
 
   test('materializes a block command and namespaces its local sibling ref', () => {
     const [block, parent] = blockWithCommand();
-    const commandContents = new Map<string, string | null>([
+    const commandContents = commandBodies([
       ['my-cmd', 'Process the results from $sib.output and summarize.'],
     ]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent), commandContents);
@@ -41,9 +42,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     block.inputs = { scope: { required: true } };
     const includeNode = parent.nodes[0];
     if (includeNode && 'include' in includeNode) includeNode.with = { scope: 'prod' };
-    const commandContents = new Map<string, string | null>([
-      ['my-cmd', 'Review scope $INPUTS.scope.'],
-    ]);
+    const commandContents = commandBodies([['my-cmd', 'Review scope $INPUTS.scope.']]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent), commandContents);
     expect(errors).toHaveLength(0);
     const runner = nodeById(workflows.get('parent')!, 'inc__runner');
@@ -57,7 +56,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     if (includeNode && 'include' in includeNode) includeNode.with = { output: 'bound value' };
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['my-cmd', 'Review $INPUTS.output.']])
+      commandBodies([['my-cmd', 'Review $INPUTS.output.']])
     );
     expect(errors).toHaveLength(0);
     const runner = nodeById(workflows.get('parent')!, 'inc__runner');
@@ -81,7 +80,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     ]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['collision-command', 'Review $INPUTS.context.']])
+      commandBodies([['collision-command', 'Review $INPUTS.context.']])
     );
     expect(errors).toHaveLength(0);
     const runner = nodeById(workflows.get('parent')!, 'inc__runner');
@@ -90,7 +89,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
 
   test('treats canonical refs inside Markdown code as live and namespaces them', () => {
     const [block, parent] = blockWithCommand();
-    const commandContents = new Map<string, string | null>([
+    const commandContents = commandBodies([
       ['my-cmd', 'Work from $ARTIFACTS_DIR only. See `$sib.output` in fenced docs.'],
     ]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent), commandContents);
@@ -104,7 +103,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     block.inputs = { scope: { required: true } };
     const includeNode = parent.nodes[0];
     if (includeNode && 'include' in includeNode) includeNode.with = { scope: 'prod' };
-    const commandContents = new Map<string, string | null>([
+    const commandContents = commandBodies([
       ['my-cmd', 'Run this:\n\n```bash\necho "$INPUTS.scope"\n```\n'],
     ]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent), commandContents);
@@ -115,9 +114,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
 
   test('rejects a command ref outside the included workflow namespace', () => {
     const [block, parent] = blockWithCommand();
-    const commandContents = new Map<string, string | null>([
-      ['my-cmd', 'Use $caller.output directly.'],
-    ]);
+    const commandContents = commandBodies([['my-cmd', 'Use $caller.output directly.']]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent), commandContents);
     expect(workflows.has('parent')).toBe(false);
     // The block is refused as its own workflow first (#5706), so the parent reports
@@ -140,7 +137,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     ]);
     const result = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['my-cmd', 'Use $caller.output directly.']])
+      commandBodies([['my-cmd', 'Use $caller.output directly.']])
     );
     expect(result.workflows.has('parent')).toBe(false);
     expect(result.errors.find(error => error.filename === 'parent')?.error).toContain(
@@ -150,7 +147,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
 
   test('fails closed when the command body cannot be resolved', () => {
     const [block, parent] = blockWithCommand();
-    const commandContents = new Map<string, string | null>([['my-cmd', null]]);
+    const commandContents = commandBodies([['my-cmd', null]]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent), commandContents);
     expect(workflows.has('parent')).toBe(false);
     expect(errors.find(error => error.filename === 'parent')?.error).toContain("command 'my-cmd'");
@@ -163,7 +160,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     const [block, parent] = blockWithCommand();
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['my-cmd', '  \n\t']])
+      commandBodies([['my-cmd', '  \n\t']])
     );
     expect(workflows.has('parent')).toBe(false);
     const message = errors.find(error => error.filename === 'parent')?.error;
@@ -189,7 +186,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     const parent = wf('archon-ship', [{ id: 'deliver', include: 'archon-deliver' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['sync-pr-body', 'Update PR $INPUTS.pr_number.']])
+      commandBodies([['sync-pr-body', 'Update PR $INPUTS.pr_number.']])
     );
     expect(errors).toHaveLength(0);
     const sync = nodeById(workflows.get('archon-ship')!, 'deliver__sync');
@@ -216,7 +213,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     ]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['sync-cmd', 'Update PR $INPUTS.pr_number.']])
+      commandBodies([['sync-cmd', 'Update PR $INPUTS.pr_number.']])
     );
     expect(errors).toHaveLength(0);
     // Nearest source wins, matching the executor's merge order. Splicing the caller value
@@ -240,7 +237,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     const parent = wf('parent', [{ id: 'inc', include: 'partialblk' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['partial-cmd', 'Update PR $INPUTS.pr_number for $INPUTS.repo.']])
+      commandBodies([['partial-cmd', 'Update PR $INPUTS.pr_number for $INPUTS.repo.']])
     );
     // The shield is per-name, not a blanket exemption for a node that binds anything.
     expect(workflows.has('parent')).toBe(false);
@@ -263,7 +260,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     const outer = wf('outer', [{ id: 'ship', include: 'middle' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(inner, middle, outer),
-      new Map([['nested-sync', 'Update PR $INPUTS.pr_number.']])
+      commandBodies([['nested-sync', 'Update PR $INPUTS.pr_number.']])
     );
     expect(errors).toHaveLength(0);
     // The payload rides a symbol, which structuredClone drops — a miss in either the
@@ -282,7 +279,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     ]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['ref-cmd', 'Use $INPUTS.v.']])
+      commandBodies([['ref-cmd', 'Use $INPUTS.v.']])
     );
     // The block was proven hermetic before the caller's value was inserted, so the scan
     // over the FLATTENED graph is the only one that can see this ref. Without it the
@@ -302,7 +299,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     ]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['ref-ok', 'Use $INPUTS.v.']])
+      commandBodies([['ref-ok', 'Use $INPUTS.v.']])
     );
     expect(errors).toHaveLength(0);
     expect(composedBindings(nodeById(workflows.get('parent')!, 'inc__sync'))).toEqual({
@@ -318,7 +315,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     const parent = wf('parent', [{ id: 'inc', include: 'loopblk', with: { scope: 'prod' } }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['loop-cmd', 'Review $INPUTS.scope.']])
+      commandBodies([['loop-cmd', 'Review $INPUTS.scope.']])
     );
     expect(errors).toHaveLength(0);
     const repeat = nodeById(workflows.get('parent')!, 'inc__repeat');
@@ -336,7 +333,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     ]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['loop-output-cmd', 'Review $INPUTS.output.']])
+      commandBodies([['loop-output-cmd', 'Review $INPUTS.output.']])
     );
     expect(errors).toHaveLength(0);
     expect(compiledLoopPrompt(nodeById(workflows.get('parent')!, 'inc__repeat'))).toBe(
@@ -351,7 +348,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     const parent = wf('parent', [{ id: 'inc', include: 'empty-loop-block' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['empty-loop-cmd', '  \n\t']])
+      commandBodies([['empty-loop-cmd', '  \n\t']])
     );
     expect(errors).toHaveLength(0);
     const repeat = nodeById(workflows.get('parent')!, 'inc__repeat');
@@ -382,7 +379,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     const parent = wf('parent', [{ id: 'inc', include: 'nested-loopblk' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['nested-loop-cmd', 'Read $seed.output and continue.']])
+      commandBodies([['nested-loop-cmd', 'Read $seed.output and continue.']])
     );
     expect(errors).toHaveLength(0);
     const group = nodeById(workflows.get('parent')!, 'inc__group');
@@ -414,7 +411,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     const parent = wf('parent', [{ id: 'inc', include: 'deep-command-block' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['deep-command', 'Read $seed.output and continue.']])
+      commandBodies([['deep-command', 'Read $seed.output and continue.']])
     );
 
     expect(errors).toHaveLength(0);
@@ -446,7 +443,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     block.inputs = { scope: { required: true } };
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['nested-input-cmd', 'Review $INPUTS.scope.']])
+      commandBodies([['nested-input-cmd', 'Review $INPUTS.scope.']])
     );
     expect(errors).toHaveLength(0);
     const group = nodeById(workflows.get('parent')!, 'inc__group');
@@ -474,7 +471,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     const parent = wf('parent', [{ id: 'inc', include: 'nested-local-loopblk' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['nested-local-cmd', 'Read $seed.output and continue.']])
+      commandBodies([['nested-local-cmd', 'Read $seed.output and continue.']])
     );
     expect(errors).toHaveLength(0);
     expect(workflows.has('parent')).toBe(true);
@@ -508,7 +505,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
     const parent = wf('ship', [{ id: 'deliver', include: 'deliver' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(leaf(), block, parent),
-      new Map([
+      commandBodies([
         ['check-ci', 'Check CI for $pr.output and PR $pr.output.number.'],
         ['retry-ci', 'Retry CI for $pr.output.'],
       ])
@@ -542,7 +539,9 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
     const parent = wf('ship', [{ id: 'deliver', include: 'deliver' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(leaf(), block, parent),
-      new Map([['check-ci', 'PR $pr.output, this pass $p.output, last $LOOP_PREV.p__open.output.']])
+      commandBodies([
+        ['check-ci', 'PR $pr.output, this pass $p.output, last $LOOP_PREV.p__open.output.'],
+      ])
     );
     expect(errors).toEqual([]);
     const ci = loopGroupNodes(nodeById(workflows.get('ship')!, 'deliver__fix'))?.find(
@@ -570,7 +569,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
     const parent = wf('ship', [{ id: 'deliver', include: 'deliver' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
-      new Map([['check-ci', 'Check PR $INPUTS.bound.']])
+      commandBodies([['check-ci', 'Check PR $INPUTS.bound.']])
     );
     expect(errors).toEqual([]);
     const ci = loopGroupNodes(nodeById(workflows.get('ship')!, 'deliver__fix'))?.find(
@@ -608,7 +607,7 @@ describe('nested command metadata', () => {
 
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(leaf, middle, parent),
-      new Map([['leaf-loop-command', 'Use $seed.output with $INPUTS.context and continue.']])
+      commandBodies([['leaf-loop-command', 'Use $seed.output with $INPUTS.context and continue.']])
     );
 
     expect(errors).toHaveLength(0);

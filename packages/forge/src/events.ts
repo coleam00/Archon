@@ -113,6 +113,35 @@ export const checkChangedEventSchema = z.object({
   pullRequests: z.array(prRefSchema),
 });
 
+/** The combined state of a set of checks, as `summarizeChecks` reports it. */
+export const checksStateSchema = z.enum(['none', 'pending', 'green', 'red', 'gated', 'unknown']);
+export type ChecksState = z.infer<typeof checksStateSchema>;
+
+/** What a pull request's checks came to once none is still pending; see `settledChecks`. */
+export const settledChecksResultSchema = checksStateSchema.exclude(['none', 'pending']);
+export type SettledChecksResult = z.infer<typeof settledChecksResultSchema>;
+
+/**
+ * The checks at `revision`, a commit of the pull request `pr`, have settled: none is still
+ * pending, the checks its base requires included. No forge sends this; a source builds it
+ * from a read of the pull request's checks, so it is observed, never received.
+ */
+export const checksSettledEventSchema = z.object({
+  kind: z.literal('checks.settled'),
+  action: z.literal('settled'),
+  pr: prRefSchema,
+  revision: gitObjectIdSchema,
+  result: settledChecksResultSchema,
+});
+
+/**
+ * Whether no forge sends events of `kind`: a source builds them from what it reads, so only
+ * a source that observes delivers them.
+ */
+export function isObservedOnlyEvent(kind: string): boolean {
+  return kind === checksSettledEventSchema.shape.kind.value;
+}
+
 export const forgeEventSchema = z.discriminatedUnion('kind', [
   issueLifecycleEventSchema,
   prLifecycleEventSchema,
@@ -120,6 +149,7 @@ export const forgeEventSchema = z.discriminatedUnion('kind', [
   commentChangedEventSchema,
   reviewChangedEventSchema,
   checkChangedEventSchema,
+  checksSettledEventSchema,
 ]);
 export type ForgeEvent = z.infer<typeof forgeEventSchema>;
 

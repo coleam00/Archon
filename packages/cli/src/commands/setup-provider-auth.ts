@@ -10,7 +10,7 @@ import { execSync } from 'child_process';
 import { execFileAsync } from '@archon/git';
 import { validateProviderConcurrencyConfig } from '@archon/core/config';
 import { loadGlobalConfig } from '@archon/core/config/config-loader';
-import { PI_PROVIDER_ENV_VARS } from '@archon/providers';
+import { piEnvVarNames, primaryPiEnvVar } from '@archon/providers';
 import { CODEX_SETUP_ENV } from '@archon/providers/codex/setup-env';
 import { parsePiModelRef } from '@archon/providers/pi/model-ref';
 import { getArchonHome as pathsGetArchonHome } from '@archon/paths';
@@ -24,16 +24,20 @@ export const PI_BACKENDS = [
   { id: 'openai', label: 'OpenAI', hint: 'gpt-4o, gpt-5.6-sol, etc.' },
   { id: 'google', label: 'Google (Gemini)', hint: 'gemini-2.5-flash, etc.' },
   { id: 'openrouter', label: 'OpenRouter', hint: 'qwen/qwen3-coder, many others' },
-  { id: 'groq', label: 'Groq', hint: 'llama-3.3-70b-versatile, etc.' },
+  { id: 'groq', label: 'Groq', hint: 'openai/gpt-oss-120b, etc.' },
   { id: 'mistral', label: 'Mistral', hint: 'mistral-large, etc.' },
   { id: 'xai', label: 'xAI (Grok)', hint: 'grok-4.7, etc.' },
   { id: 'cerebras', label: 'Cerebras', hint: 'gpt-oss-120b, etc.' },
   { id: 'huggingface', label: 'Hugging Face', hint: 'inference API' },
 ] as const;
 
-/** The env var Pi reads for a backend's key, from Pi's generated vendor map. */
+/**
+ * The env var a key for a backend is written to: the first name Pi reads, from Pi's
+ * generated vendor map. A vendor may also accept fallback names, which a hand-set key
+ * keeps using.
+ */
 export function piBackendEnvVar(backendId: string): string {
-  const envVar = PI_PROVIDER_ENV_VARS[backendId];
+  const envVar = primaryPiEnvVar(backendId);
   if (!envVar) throw new Error(`Pi has no API key variable for backend '${backendId}'`);
   return envVar;
 }
@@ -44,7 +48,7 @@ export const PI_DEFAULT_MODELS: Record<string, string> = {
   openai: 'openai/gpt-4o',
   google: 'google/gemini-2.5-flash',
   openrouter: 'openrouter/qwen/qwen3-coder',
-  groq: 'groq/llama-3.3-70b-versatile',
+  groq: 'groq/openai/gpt-oss-120b',
   mistral: 'mistral/mistral-large-latest',
   xai: 'xai/grok-4.7',
   cerebras: 'cerebras/gpt-oss-120b',
@@ -66,6 +70,7 @@ export function probeNpmRoot(): string | null {
     const out = execSync('npm root -g', {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     }).trim();
     return out || null;
   } catch {
@@ -79,6 +84,7 @@ export function probeWhichClaude(): string | null {
     const resolved = execSync(`${checkCmd} claude`, {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     }).trim();
     // On Windows, `where` can return multiple lines — take the first.
     const first = resolved.split(/\r?\n/)[0]?.trim();
@@ -194,6 +200,8 @@ export async function collectPiConfig(): Promise<{
    * for conflicts. Absent when Pi has no key variable for that backend.
    */
   apiKeyEnvVar?: string;
+  /** Every name Pi reads for that backend, primary first. */
+  apiKeyEnvVars: readonly string[];
   /** True when the user chose Pi's own login. */
   piLogin: boolean;
   apiKey?: string;
@@ -217,13 +225,14 @@ export async function collectPiConfig(): Promise<{
     backend.label
   );
   const provider = parsePiModelRef(model)?.provider;
-  const envVar = provider ? PI_PROVIDER_ENV_VARS[provider] : undefined;
+  const envVar = provider ? primaryPiEnvVar(provider) : undefined;
   if (!provider || !envVar) {
     log.info(
       `Pi has no API key variable for ${provider ?? model}, so setup does not ask for a key. Pi uses its own credentials for it.`
     );
-    return { model, piLogin: false };
+    return { model, piLogin: false, apiKeyEnvVars: [] };
   }
+  const envVars = piEnvVarNames(provider);
   const label = PI_BACKENDS.find(b => b.id === provider)?.label ?? provider;
 
   const authType = await select({
@@ -242,7 +251,8 @@ export async function collectPiConfig(): Promise<{
   });
 
   if (isCancel(authType)) cancelSetup();
-  if (authType === 'piLogin') return { model, apiKeyEnvVar: envVar, piLogin: true };
+  if (authType === 'piLogin')
+    return { model, apiKeyEnvVar: envVar, apiKeyEnvVars: envVars, piLogin: true };
 
   const apiKey = await password({
     message: `Enter ${envVar} (press Enter to skip — you can set it later):`,
@@ -259,6 +269,7 @@ export async function collectPiConfig(): Promise<{
   return {
     model,
     apiKeyEnvVar: envVar,
+    apiKeyEnvVars: envVars,
     piLogin: false,
     ...(key.length > 0 ? { apiKey: key } : {}),
   };

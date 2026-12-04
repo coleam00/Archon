@@ -8,7 +8,7 @@ import {
 import { providerRegistry } from '@archon/providers';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { RunFixturesOptions } from '@archon/workflows/fixture-runner';
-import { workflowListCommand, workflowTestCommand } from './workflow-query';
+import { workflowListCommand, workflowTestCommand } from './workflow-list';
 
 describe('workflowListCommand', () => {
   let consoleSpy: ReturnType<typeof spyOn>;

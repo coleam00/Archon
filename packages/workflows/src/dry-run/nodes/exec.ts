@@ -1,7 +1,7 @@
 import { scriptInvocation } from '../../script-invocation';
 import { bashInvocation } from '../../bash-invocation';
 import { mkdir } from 'node:fs/promises';
-import { execFileAsync, resolveBashPath } from '@archon/git';
+import { resolveBashPath } from '@archon/git';
 import { certifyExecOutput } from '../../dag/nodes/exec/exec-output';
 import { discoverScriptsForCwd } from '../../script-discovery';
 import {
@@ -12,16 +12,69 @@ import {
 import {
   hostSpawnFailure,
   isSubprocessTimeout,
-  redactSubprocessError,
+  runSubprocess,
+  subprocessCredentialValues,
   type RawSubprocessRejection,
 } from '../../subprocess';
-import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { assertWorkflowSourceIntegrity } from '../../workflow-source';
 import { buildExecNodeEnvironment } from '../../exec-environment';
 import { currentNodeScratchDir } from '../../workflow-variables';
 import type { NodeExecutionMetadata } from '../../schemas/node-execution';
 import type { ExecNode } from '../../schemas';
 import type { DryRunContext } from '../context';
+import type { InvocationListings } from '../../invocation-listings';
+
+export async function prepareCodeExecution(
+  ctx: DryRunContext,
+  inputEnv: NodeJS.ProcessEnv,
+  execution?: NodeExecutionMetadata,
+  probe?: InvocationListings & { loopPrevOutput: string | undefined }
+): Promise<{ env: NodeJS.ProcessEnv; credentialValues: string[] }> {
+  await mkdir(ctx.artifactsDir, { recursive: true });
+  await mkdir(ctx.stateDir, { recursive: true });
+  const nodeScratchDir = currentNodeScratchDir();
+  if (nodeScratchDir !== undefined) await mkdir(nodeScratchDir, { recursive: true });
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...ctx.envVars,
+    PYTHONDONTWRITEBYTECODE: '1',
+    PWD: ctx.execWorkspace,
+    OLDPWD: ctx.execWorkspace,
+    ...inputEnv,
+    ...buildExecNodeEnvironment({
+      artifactsDir: ctx.artifactsDir,
+      stateDir: ctx.stateDir,
+      logDir: ctx.logDir,
+      workflowId: 'dry-run',
+      baseBranch: 'dry-run-base',
+      userMessage: ctx.userMessage,
+      loopUserInput: '',
+      loopPrevOutput: probe?.loopPrevOutput ?? '',
+      rejectionReason: '',
+      issueContext: '',
+      typedArtifactsFile: probe?.typedArtifactsFile ?? '',
+      nodeOutcomesFile: probe?.nodeOutcomesFile ?? '',
+      nodeExecution: execution ?? null,
+      inputEnvKeys: Object.keys(inputEnv),
+    }),
+  };
+  if (probe && probe.loopPrevOutput === undefined) {
+    delete env.LOOP_PREV_OUTPUT;
+    const keys = JSON.parse(env.ARCHON_RUN_ENV_KEYS ?? '[]') as string[];
+    env.ARCHON_RUN_ENV_KEYS = JSON.stringify(keys.filter(key => key !== 'LOOP_PREV_OUTPUT'));
+  }
+  return {
+    env,
+    credentialValues: subprocessCredentialValues(
+      { kind: 'host' },
+      {
+        env,
+        protectedEnvKeys: ctx.protectedEnvKeys,
+        protectedCredentialValues: ctx.protectedCredentialValues,
+      }
+    ),
+  };
+}
 
 export async function executeCodeNode(
   node: ExecNode,
@@ -33,58 +86,23 @@ export async function executeCodeNode(
 ): Promise<ReturnType<typeof certifyExecOutput> | { error: string }> {
   try {
     const { command, args, input } = await resolveCodeInvocation(node, code, ctx);
-    // The executor pre-creates the artifacts dir it advertises; the simulator honors
-    // the same contract (#2617). Idempotent, and only reached when code executes, so
-    // a pure-stub dry run creates no directory.
-    await mkdir(ctx.artifactsDir, { recursive: true });
-    await mkdir(ctx.stateDir, { recursive: true });
-    const nodeScratchDir = currentNodeScratchDir();
-    if (nodeScratchDir !== undefined) await mkdir(nodeScratchDir, { recursive: true });
-    const env = {
-      ...process.env,
-      ...ctx.envVars,
-      PYTHONDONTWRITEBYTECODE: '1',
-      PWD: ctx.execWorkspace,
-      OLDPWD: ctx.execWorkspace,
-      ...inputEnv,
-      ...buildExecNodeEnvironment({
-        artifactsDir: ctx.artifactsDir,
-        stateDir: ctx.stateDir,
-        logDir: ctx.logDir,
-        workflowId: 'dry-run',
-        baseBranch: 'dry-run-base',
-        userMessage: ctx.userMessage,
-        loopUserInput: '',
-        loopPrevOutput: '',
-        rejectionReason: '',
-        issueContext: '',
-        // A dry run writes no artifacts and records no node state, so there is no
-        // listing to point at.
-        typedArtifactsFile: '',
-        nodeOutcomesFile: '',
-        nodeExecution: execution ?? null,
-        inputEnvKeys: Object.keys(inputEnv),
-      }),
-    };
-    const credentialValues = collectCredentialValues(
-      env,
-      ctx.protectedEnvKeys,
-      ctx.protectedCredentialValues
-    );
-    let result: Awaited<ReturnType<typeof execFileAsync>>;
+    const { env } = await prepareCodeExecution(ctx, inputEnv, execution);
+    let result: Awaited<ReturnType<typeof runSubprocess>>;
     try {
-      result = await execFileAsync(command, args, {
+      result = await runSubprocess({ kind: 'host' }, command, args, {
         input,
         cwd: ctx.execWorkspace,
         timeout: node.timeout ?? 300_000,
         env,
+        protectedEnvKeys: ctx.protectedEnvKeys,
+        protectedCredentialValues: ctx.protectedCredentialValues,
+        retention: { standalone: true },
       });
     } catch (error) {
-      const err = redactSubprocessError(error as RawSubprocessRejection, credentialValues);
-      return { error: codeNodeFailure(node, command, err) };
+      return { error: codeNodeFailure(node, command, error as RawSubprocessRejection) };
     }
     // The real run's gate, so a fixture cannot pass a node whose stdout the engine would reject.
-    return certifyExecOutput(node, result.stdout.replace(/\n$/, ''), credentialValues);
+    return certifyExecOutput(node, result.stdout.replace(/\n$/, ''), result.credentialValues);
   } catch (error) {
     return { error: (error as Error).message };
   }
