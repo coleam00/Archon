@@ -8,7 +8,7 @@
  */
 import { useId, useState, type ReactElement } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { displayItemKey, titleBesideKey } from '../lib/item-key';
+import { displayItemKey } from '../lib/item-key';
 import { CHIP, type Chip } from '../routes/board/standing';
 import { useFactoryCards } from './cards-context';
 import { askedOf, shownChip } from './lib/item-asks';
@@ -121,8 +121,7 @@ export function WorkOrdersStrip({
 
 /** The order's title: its own, else its issue's; null when neither is known. */
 function orderTitle(order: WorkOrder, titles: Parameters<typeof itemTitle>[1]): string | null {
-  if (order.read === undefined)
-    return titleBesideKey(order.item.title, displayItemKey(order.item.key));
+  if (order.read === undefined) return order.item.title ?? null;
   const read = itemTitle(order.read, titles);
   return read.titleIsKey ? null : read.title;
 }

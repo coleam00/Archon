@@ -33,7 +33,7 @@ import { useForgeTitles } from '../factory/FactoryCards';
 import { humaniseId, itemTitle } from '../factory/lib/item-card';
 import { useBoardItems } from '../factory/useBoardItems';
 import { relativeTime } from '../lib/format';
-import { displayItemKey, matchesItemFilter, openAsksOf, titleBesideKey } from '../lib/item-key';
+import { displayItemKey, matchesItemFilter, openAsksOf } from '../lib/item-key';
 import type { ItemAsk } from '../primitives/run';
 import type { Project } from '../primitives/project';
 import * as skill from '../skills';
@@ -129,10 +129,7 @@ function keyAndTitle(
   titles: ForgeTitles
 ): { keyText: string; title: string } {
   if (item === undefined) return { keyText: 'Item', title: '' };
-  if (read === undefined) {
-    const keyText = displayItemKey(item.key);
-    return { keyText, title: titleBesideKey(item.title, keyText) ?? '' };
-  }
+  if (read === undefined) return { keyText: displayItemKey(item.key), title: item.title ?? '' };
   return readKeyAndTitle(read, titles);
 }
 

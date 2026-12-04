@@ -30,18 +30,6 @@ export function displayItemKey(key: string, partOf: string | null = null): strin
 }
 
 /**
- * A title as it reads beside its key: one that opens with the key as displayed (`#7 An issue`
- * beside `#7`, as a pack may record it) reads without it, so a surface that prints both names
- * the item once. Null when nothing but the key is left.
- */
-export function titleBesideKey(title: string | null | undefined, keyText: string): string | null {
-  const text = title?.trim() ?? '';
-  if (text === keyText) return null;
-  const rest = text.startsWith(`${keyText} `) ? text.slice(keyText.length).trim() : text;
-  return rest === '' ? null : rest;
-}
-
-/**
  * Whether an ask (or a board read) is of the item `wanted` names: its raw key, or the same issue
  * number (`198` and `issue-198` name one issue). Exact: a parent's number does not take in its
  * split members. Something with no item is of none. The Needs you tab's `?item=` filter and a board card's
