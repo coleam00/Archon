@@ -50,16 +50,39 @@ function argParts(
   knownPaths: readonly KnownPath[]
 ): ShortenedPart[] {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-    return shortenText(JSON.stringify(input) ?? '', knownPaths);
+    return valueParts(input, knownPaths);
   }
   const entries: [string, unknown][] = Object.entries(input);
   const parts = entries
     .slice(0, 2)
-    .map(
-      ([key, value]) => `${key}=${typeof value === 'string' ? `"${value}"` : JSON.stringify(value)}`
-    );
-  if (entries.length > 2) parts.push(`+${(entries.length - 2).toString()}`);
-  return shortenText(parts.join(' '), knownPaths);
+    .flatMap(([key, value], idx) => [
+      `${idx > 0 ? ' ' : ''}${key}=`,
+      ...valueParts(value, knownPaths),
+    ]);
+  if (entries.length > 2) parts.push(` +${(entries.length - 2).toString()}`);
+  return parts;
+}
+
+/**
+ * `value` written like JSON, with each string shown as recorded and its known paths as
+ * tokens. Matching runs on the raw strings: JSON escaping would double a Windows path's
+ * backslashes, and the escaped spelling matches no known path.
+ */
+function valueParts(value: unknown, knownPaths: readonly KnownPath[]): ShortenedPart[] {
+  if (typeof value === 'string') return ['"', ...shortenText(value, knownPaths), '"'];
+  const listed = (items: ShortenedPart[][]): ShortenedPart[] =>
+    items.flatMap((item, idx) => (idx > 0 ? [',', ...item] : item));
+  if (Array.isArray(value)) {
+    return ['[', ...listed(value.map(item => valueParts(item, knownPaths))), ']'];
+  }
+  if (typeof value === 'object' && value !== null) {
+    const fields = Object.entries(value).map(([key, item]) => [
+      `${JSON.stringify(key)}:`,
+      ...valueParts(item, knownPaths),
+    ]);
+    return ['{', ...listed(fields), '}'];
+  }
+  return [JSON.stringify(value) ?? ''];
 }
 
 /** The text `parts` show: each known path as its token. */

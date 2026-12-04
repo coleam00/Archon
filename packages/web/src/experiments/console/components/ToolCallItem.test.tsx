@@ -58,14 +58,14 @@ describe('ToolCallItem variants', () => {
 
   describe('a log row with no command shows its arguments in full, with known paths as tokens', () => {
     const worktree = '/Users/operator/.archon/workspaces/owner/repo/worktrees/archon/task-1';
-    const renderLog = (call: InlineToolCall): string =>
+    const renderLog = (call: InlineToolCall, path = worktree): string =>
       renderToStaticMarkup(
         <StreamContextProvider value={{ runStartedAt: '2026-10-02T09:59:00.000Z' }}>
           <ToolCallItem
             call={call}
             timestamp="2026-10-02T10:00:00.000Z"
             variant="log"
-            knownPaths={[{ kind: 'worktree', path: worktree }]}
+            knownPaths={[{ kind: 'worktree', path }]}
           />
         </StreamContextProvider>
       );
@@ -84,6 +84,19 @@ describe('ToolCallItem variants', () => {
       });
       expect(html).toContain('‹worktree›</span>/src/app.ts&quot;');
       expect(html).not.toContain(`&quot;${worktree}`);
+    });
+
+    test('a Windows path inside a structured argument becomes its token too', () => {
+      const windows = 'C:\\scratch\\worktree';
+      const html = renderLog(
+        {
+          name: 'file_change',
+          input: { changes: [{ path: `${windows}\\src\\app.ts`, kind: 'update' }] },
+        },
+        windows
+      );
+      expect(html).toContain('‹worktree›</span>\\src\\app.ts&quot;');
+      expect(html).not.toContain('C:\\\\scratch');
     });
   });
 });
