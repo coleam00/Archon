@@ -8,14 +8,16 @@
 #     (`test-windows`, `test-scripts-windows`, `test-pack-windows`). That run is the complete
 #     verification of a merge. It is skipped only when a pull request run already passed every
 #     job, the push-only ones included, on the same tree.
-#   - Once a day the schedule runs the whole suite on Windows for `dev` (`test-windows`,
-#     `test-scripts-windows`, `test-pack-windows`) and no other gated job. It skips them when a
-#     completed scheduled run already covered the `dev` head; a success or a failure counts, a
-#     cancelled run does not. A failed scheduled run comments on the open issue titled
-#     "Scheduled Windows suite fails on dev", or opens it (`report-scheduled-failure`).
+#   - Once a day the schedule runs, for `dev`, the whole suite on Windows (`test-windows`,
+#     `test-scripts-windows`, `test-pack-windows`) and the scheduled-only test files on Linux
+#     (`scheduled-tests`, the files marked `// @archon-test-scheduled`), and no other gated job.
+#     It skips them when a completed scheduled run already covered the `dev` head; a success or a
+#     failure counts, a cancelled run does not. A failed scheduled run comments on the open issue
+#     titled "Scheduled test suite fails on dev", or opens it (`report-scheduled-failure`).
 #   - To run every job on a branch before it merges, dispatch this workflow on it:
 #     `gh workflow run test.yml --ref <branch>`. The results appear on the branch's pull request.
-#     Add `-f windows-full-suite=true` for the whole suite on Windows too.
+#     Add `-f windows-full-suite=true` for the whole suite on Windows too, and
+#     `-f scheduled-tests=true` for the scheduled-only test files.
 name: Test Suite
 
 on:
@@ -27,6 +29,10 @@ on:
         default: false
       windows-full-suite:
         description: 'Also run the whole suite on Windows, as a push to main does'
+        type: boolean
+        default: false
+      scheduled-tests:
+        description: 'Also run the scheduled-only test files, as the daily schedule does'
         type: boolean
         default: false
   push:
@@ -67,6 +73,7 @@ jobs:
       run-pack-fixtures: ${{ steps.decision.outputs.run-pack-fixtures }}
       run-full-matrix: ${{ steps.decision.outputs.run-full-matrix }}
       run-windows-full-suite: ${{ steps.decision.outputs.run-windows-full-suite }}
+      run-scheduled-tests: ${{ steps.decision.outputs.run-scheduled-tests }}
       run-docker-build: ${{ steps.decision.outputs.run-docker-build }}
       run-serve-binary: ${{ steps.decision.outputs.run-serve-binary }}
     steps:
@@ -86,8 +93,9 @@ jobs:
       # whole Windows suite only when its `pack-fixtures` or `windows-full-suite` input asks.
       # `run-full-matrix` selects the Windows set and the macOS job;
       # `run-windows-full-suite` the whole suite on Windows, which a push runs only on `main`;
-      # a schedule turns on only that and the workflow fixtures, and only when `dev` moved since a
-      # scheduled run covered it (`coverageFromScheduledRuns`);
+      # `run-scheduled-tests` the scheduled-only test files, which a push also runs only on
+      # `main`; a schedule turns on only those two and the workflow fixtures, and only when `dev`
+      # moved since a scheduled run covered it (`coverageFromScheduledRuns`);
       # `run-docker-build` and `run-serve-binary` each select one job.
       # Assign before echoing. A failing command substituted into another command's arguments
       # does not trip `set -e`, so `echo "run-tests=$(...)"` would report success and write an
@@ -109,6 +117,8 @@ jobs:
           echo "run-full-matrix=$run_full_matrix" >> "$GITHUB_OUTPUT"
           run_windows_full_suite=$(bun scripts/should-run-test-suite.ts --windows-full-suite)
           echo "run-windows-full-suite=$run_windows_full_suite" >> "$GITHUB_OUTPUT"
+          run_scheduled_tests=$(bun scripts/should-run-test-suite.ts --scheduled-tests)
+          echo "run-scheduled-tests=$run_scheduled_tests" >> "$GITHUB_OUTPUT"
           run_docker_build=$(bun scripts/should-run-test-suite.ts --docker-build)
           echo "run-docker-build=$run_docker_build" >> "$GITHUB_OUTPUT"
           run_serve_binary=$(bun scripts/should-run-test-suite.ts --serve-binary)
@@ -454,6 +464,40 @@ jobs:
           $env:PATH = "C:\Program Files\Git\mingw64\bin;$env:PATH"
           bun run validate --only cli-import-boundary,package-edges,generated-files,windows-tests
 
+  # The test files marked `// @archon-test-scheduled`: over 10 s each or heavy on memory or the
+  # network, so a normal run skips them (CONTRIBUTING.md says which files join). They run on
+  # Linux in the daily schedule on `dev`, on a push to `main`, on a pull request whose change runs
+  # every job, and on a dispatch with `scheduled-tests`. The steps are gated, not the job, as in
+  # `test-pack`: a skipped job keeps a pull request run from proving its merge.
+  scheduled-tests:
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RUN_SCHEDULED: ${{ needs.changes.outputs.run-scheduled-tests == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.RUN_SCHEDULED == 'true'
+
+      - name: Setup Bun
+        if: env.RUN_SCHEDULED == 'true'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Setup uv
+        if: env.RUN_SCHEDULED == 'true'
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install dependencies
+        if: env.RUN_SCHEDULED == 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Validate
+        if: env.RUN_SCHEDULED == 'true'
+        timeout-minutes: 30
+        run: bun run validate --only scheduled-tests
+
   file-store-primitives-macos:
     needs: changes
     if: needs.changes.outputs.run-full-matrix == 'true'
@@ -477,7 +521,10 @@ jobs:
       - name: Prove file store lifecycle and primitives, including a compiled binary
         run: bun run --cwd packages/workflows test src/file-store
       - name: Prove database-free CLI lifecycle
-        run: bun run --cwd packages/cli test src/commands/workflow-file-store.integration.spec.ts
+        run: |
+          bun run --cwd packages/cli test src/commands/workflow-file-store.integration.spec.ts
+          bun run --cwd packages/cli test src/commands/workflow-file-store-admission.integration.spec.ts
+          bun run --cwd packages/cli test src/commands/workflow-file-store-process.integration.spec.ts
 
   static:
     if: ${{ !github.event.pull_request.draft }}
@@ -841,6 +888,7 @@ jobs:
         test-scripts-windows,
         test-pack,
         test-pack-windows,
+        scheduled-tests,
         file-store-primitives-macos,
         schema-upgrade,
         postgres-parity,
@@ -890,7 +938,7 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          title='Scheduled Windows suite fails on dev'
+          title='Scheduled test suite fails on dev'
           report="$RUNNER_TEMP/scheduled-failure-full.md"
           body="$RUNNER_TEMP/scheduled-failure.md"
           {

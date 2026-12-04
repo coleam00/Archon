@@ -1,0 +1,23 @@
+# Archon's settings for the software factory pack (dynamous-community/archon-software-factory).
+# Each policy file is what this project's maintainers hold that stage to; a stage reads
+# the pack's default first and this project's file after it, and this project's line wins.
+settings:
+  plan_policy: .archon/factory/policy/plan.md
+  build_policy: .archon/factory/policy/build.md
+  review_policy: .archon/factory/policy/review.md
+  test_policy: .archon/factory/policy/tests.md
+  product_policy: .archon/factory/policy/product.md
+  host_policy: .archon/factory/policy/host.md
+  # Which items may start without an ask (admit), and what an agent may do with an ask
+  # (attend). Both are shadows here: they record their judgment and nothing acts on it.
+  admit_policy: .archon/factory/policy/admit.md
+  attend_policy: .archon/factory/policy/attend.md
+  # Which ready changes may land without an ask. The land gate judges every change against it;
+  # land_gate is not set, so it stays a shadow: it asks every time and records what it would have done.
+  land_policy: .archon/factory/policy/land.md
+  # Archon is where the factory's shadow judgments are measured before they are wired, so
+  # they run here; the pack's default for other projects is off.
+  shadows: "on"
+  # What proves a change before a reviewer spends time on it. Not the full validation:
+  # CI is that. These are the checks a builder skipped on real runs.
+  validate_command: bun run type-check && bun run lint && bun run validate --only generated-files && bun run check:ratchet

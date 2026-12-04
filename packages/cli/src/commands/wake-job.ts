@@ -9,10 +9,11 @@ import { statSync } from 'node:fs';
 import { nativeScheduleDefinition } from '../triggers/native-schedule';
 import {
   wakeLastPassPath,
-  workflowWakeScheduleTarget,
   writeWakeLastPass,
   type WakeLastPass,
-} from './wake-schedule';
+  type WakeRetentionResult,
+} from '@archon/core/workflows/wake-last-pass';
+import { workflowWakeScheduleTarget } from './wake-schedule';
 
 /**
  * The wake job's definition file as this watch found it: its path and the file's identity.
@@ -73,26 +74,41 @@ export function wakeJobChange(
  * Records each loop's latest pass for the installed job. Nothing is recorded by a watch that
  * follows no job, nor once the job was removed or replaced, so a pass that ends after
  * `remove` leaves no record behind. A record that cannot be written never fails the pass.
+ * `write` stores one record; it is a parameter so a test can hold a write and see the queue.
  */
 export function lastPassRecorder(
-  job: FollowedWakeJob | undefined
-): (part: 'wake' | 'observe', ok: boolean, errors: readonly string[]) => Promise<void> {
+  job: FollowedWakeJob | undefined,
+  write: (path: string, pass: WakeLastPass) => Promise<void> = writeWakeLastPass
+): (
+  part: keyof WakeLastPass['parts'],
+  ok: boolean,
+  errors: readonly string[],
+  /** The retention pass's result, kept on its part. */
+  result?: WakeRetentionResult
+) => Promise<void> {
   const parts: WakeLastPass['parts'] = {};
   let lastFailure: WakeLastPass['lastFailure'];
-  return async (part, ok, errors) => {
+  // The watch's loops record concurrently, and every write goes through one temporary
+  // path, so writes take turns.
+  let writing: Promise<void> = Promise.resolve();
+  return async (part, ok, errors, result) => {
     if (job === undefined || fileIdentity(job.path) !== job.identity) return;
     const at = new Date().toISOString();
-    parts[part] = { at, ok, errors: [...errors] };
+    parts[part] = { at, ok, errors: [...errors], ...result };
     if (!ok) lastFailure = { at, errors: [...errors] };
     const pass: WakeLastPass = {
       at,
       pid: process.pid,
       ok: Object.values(parts).every(entry => entry?.ok !== false),
-      parts,
+      // A snapshot of which entries this record saw, so a record still queued behind an
+      // earlier write keeps the parts its own `ok` was computed from. A record replaces its
+      // part's whole entry and never edits one, so a shallow copy is enough.
+      parts: { ...parts },
       ...(lastFailure ? { lastFailure } : {}),
       ...(job.sources ? { sources: job.sources.path } : {}),
     };
-    await writeWakeLastPass(job.lastPass, pass).catch(() => undefined);
+    writing = writing.then(() => write(job.lastPass, pass).catch(() => undefined));
+    await writing;
   };
 }
 

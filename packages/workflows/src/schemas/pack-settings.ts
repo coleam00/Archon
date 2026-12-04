@@ -38,6 +38,29 @@ const enumSetting = z.object({
   values: z.array(z.string().min(1)).min(1),
 });
 
+/**
+ * Where a fresh run's value for a setting came from, in the order start resolves it: each
+ * beats the ones after it.
+ */
+export const PACK_SETTING_ORIGINS = [
+  'supplied',
+  'project',
+  'workflow_default',
+  'pack_default',
+] as const;
+export type PackSettingOrigin = (typeof PACK_SETTING_ORIGINS)[number];
+
+/**
+ * The pack setting a `file_setting_missing` refusal is about: its name, the path that was
+ * checked, and where the value came from. Project configuration, not exception text.
+ */
+export const fileSettingRefusalSchema = z.object({
+  setting: z.string(),
+  path: z.string(),
+  origin: z.enum(PACK_SETTING_ORIGINS),
+});
+export type FileSettingRefusal = z.infer<typeof fileSettingRefusalSchema>;
+
 /** Every key a setting may carry, derived from the schema so the two cannot drift. */
 export const PACK_SETTING_KEYS: ReadonlySet<string> = new Set([
   ...Object.keys(plainSetting.shape),
@@ -76,13 +99,25 @@ export type PackSettingSpec =
   | (PackSettingBase & { readonly type: 'string' | 'bool' | 'list' })
   | (PackSettingBase & { readonly type: 'enum'; readonly values: readonly string[] });
 
+/** A pack's identity as published: installed, it is `<owner>/<name>`. */
+export interface PublishedPackIdentity {
+  readonly owner: string;
+  readonly name: string;
+}
+
 /**
  * The pack a discovered workflow belongs to. Set by discovery, never by YAML: a workflow
  * file cannot claim a pack it was not loaded from.
  *
- * `key` names the pack's settings: the scope folder name for a project, home or bundled
- * pack, and `<owner>.<manifest name>` for an installed one (never its install path).
- * `source` is the scope it was loaded from. Together they locate the pack's directory
+ * `key` names the pack for discovery and its resources: the scope folder name for a
+ * project, home or bundled pack, the manifest name for a pack folder given as the source,
+ * and `<owner>.<manifest name>` for an installed one (never its install path).
+ * `published` is the pack's `<owner>/<name>` when it is known: an installed pack's receipt
+ * owner and manifest name, or the `owner` a source pack folder's manifest declares and its
+ * name. The project settings file is keyed by `published` when it is set and by `key`
+ * otherwise (`packSettingsKey`), so a folder run of a published pack reads the installed
+ * pack's file.
+ * `source` is the scope it was loaded from. With `key` it locates the pack's directory
  * under whichever source roots a run reads (`packDirectory`); the path itself is not
  * stored, because a run's capture moves after discovery reads it.
  * `settings` is the pack's declaration, absent when the pack declares none.
@@ -93,6 +128,7 @@ export type PackSettingSpec =
 export interface WorkflowPack {
   readonly key: string;
   readonly source: WorkflowSource;
+  readonly published?: PublishedPackIdentity;
   readonly settings?: Readonly<Record<string, PackSettingSpec>>;
   readonly bindings?: Readonly<Record<string, PackBinding>>;
   readonly forge?: PackForgeNeeds;
@@ -105,6 +141,12 @@ export interface WorkflowPack {
  */
 export interface WorkflowPackMember extends WorkflowPack {
   readonly workflow: string;
+  /**
+   * The `file: true` settings this workflow reads (`packSettingReads`), set by include
+   * expansion, which alone sees command and named-script bodies. A fresh run checks only
+   * these files. Absent, as on a workflow built outside discovery, every file setting counts.
+   */
+  readonly fileSettingReads?: readonly string[];
 }
 
 /**

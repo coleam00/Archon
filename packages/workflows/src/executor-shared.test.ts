@@ -200,31 +200,41 @@ describe('formatSubprocessFailure', () => {
   });
 
   it.each(['stdout', 'stderr'] as const)(
-    'preserves the cause of a real %s overflow with nonempty output',
+    'names the output limit, not a slice of the output, for a real %s overflow',
     async stream => {
+      const limitBytes = 64 * 1024;
       const error = await runSubprocess(
         { kind: 'host' },
         process.execPath,
         [
           '--no-env-file',
           '-e',
-          `// private-body-marker\nprocess.${stream}.write('x'.repeat(2 * 1024 * 1024));`,
+          `// private-body-marker\nprocess.${stream}.write(Buffer.alloc(${limitBytes + 1}, 'x'));`,
         ],
-        { cwd: import.meta.dir, env: {}, timeout: 5000, retention: { standalone: true } }
+        {
+          cwd: import.meta.dir,
+          env: {},
+          timeout: 5000,
+          outputLimitBytes: limitBytes,
+          retention: { standalone: true },
+        }
       ).then(
         () => undefined,
         (error: unknown) => error as RawSubprocessRejection
       );
       expect(error?.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
       expect(error?.[stream]?.length).toBeGreaterThan(0);
-      const { userMessage, logFields } = formatSubprocessFailure(error ?? {}, 'Script');
-      expect(userMessage).toContain('[error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]');
+      const { userMessage, logFields } = formatSubprocessFailure(error ?? {}, "Script node 'big'");
+      expect(userMessage).toStartWith(
+        "Script node 'big' failed [error ERR_CHILD_PROCESS_STDIO_MAXBUFFER]: "
+      );
+      expect(userMessage).toContain(String(limitBytes));
+      // The cut-short stream and the script body are never the diagnostic.
+      expect(userMessage).not.toContain('xxxx');
+      expect(userMessage).not.toContain('private-body-marker');
       expect(logFields.errorCode).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
       expect(logFields.exitCode).toBeUndefined();
-      expect(userMessage).toContain('xxx');
-      expect(userMessage).not.toContain('private-body-marker');
-      expect(userMessage).not.toContain('Command failed:');
-      expect(userMessage.length).toBeLessThan(2100);
+      expect(logFields.outputLimit).toEqual({ limitBytes });
     }
   );
 
@@ -592,6 +602,7 @@ describe('typed provider failures decide retry — #3520', () => {
       child_failed: 'unknown',
       cancelled: 'fatal',
       config: 'fatal',
+      outcome_unknown: 'fatal',
     });
   });
 });

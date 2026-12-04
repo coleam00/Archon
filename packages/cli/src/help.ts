@@ -14,6 +14,7 @@ import { orderedExamples } from './help-table/examples';
 import { forgeHelp } from './help-table/forge';
 import { installHelp } from './help-table/install';
 import { metaHelp } from './help-table/meta';
+import { homeHelp } from './help-table/home';
 import { metricsHelp } from './help-table/metrics';
 import { operatorHelp } from './help-table/operator';
 import { orderedFlags } from './help-table/options';
@@ -26,6 +27,7 @@ import { worktreeHelp } from './help-table/worktree';
 const HELP_GROUPS: readonly HelpGroup[] = [
   stateHelp,
   metricsHelp,
+  homeHelp,
   trackerHelp,
   forgeHelp,
   operatorHelp,
@@ -59,8 +61,8 @@ export function formatSpecLine(spec: string, description: string): string {
     // Spec overflows the column: description goes on its own line at col 29.
     firstLine = `  ${spec}\n${' '.repeat(HELP_DESC_COLUMN)}${first}`;
   } else if (spec.length + 2 <= HELP_DESC_COLUMN) {
-    // Pad spec so description lands at col 29.
-    const pad = ' '.repeat(HELP_DESC_COLUMN - spec.length - 2);
+    // Pad toward col 29, always leaving a separator.
+    const pad = ' '.repeat(Math.max(1, HELP_DESC_COLUMN - spec.length - 2));
     firstLine = `  ${spec}${pad}${first}`;
   } else {
     // Spec fills 28–35 chars: one space separator.

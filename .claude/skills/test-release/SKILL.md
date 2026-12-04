@@ -170,7 +170,7 @@ Run the install script on the VPS:
 ssh <target> 'curl -fsSL https://raw.githubusercontent.com/coleam00/Archon/main/scripts/install.sh | bash'
 ```
 
-Determine where the binary landed — `install.sh` uses `/usr/local/bin/archon` by default, or falls back to `$HOME/.local/bin/archon` if `/usr/local/bin` is not writable:
+Determine where the binary landed — `install.sh` uses `/usr/local/bin/archon` by default, or `$HOME/.local/bin/archon` (or `$HOME/bin/archon`) when `/usr/local/bin` needs sudo and that folder is on PATH:
 
 ```bash
 ssh <target> 'command -v archon'
@@ -247,113 +247,129 @@ git commit -q --allow-empty -m init
 - `Not in a git repository` → working directory handling bug
 - Parse errors → the embedded JSON is corrupt or stale
 
-### Test 3 — SDK path works (archon-investigate workflow)
+### Test 3 — An agent node runs (SDK round trip)
 
-**Prerequisite.** Compiled binaries require Claude Code installed on the host and a configured binary path. Before running this test, ensure one of:
+**Prerequisite.** A compiled binary needs Claude Code installed on the host. It finds the
+binary from `CLAUDE_BIN_PATH`, then `assistants.claude.claudeBinaryPath` in
+`~/.archon/config.yaml`, then the native installer's path (`~/.local/bin/claude`), then `claude` on PATH. Run
+`"$BINARY" provider add claude` first (see Test 2).
 
-```bash
-# Option A — env var (easy for ad-hoc testing)
-# After the native installer (Anthropic's default):
-export CLAUDE_BIN_PATH="$HOME/.local/bin/claude"
-# Or after npm global install:
-export CLAUDE_BIN_PATH="$(npm root -g)/@anthropic-ai/claude-code/cli.js"
-
-# Option B — config file (persistent)
-#   Add to ~/.archon/config.yaml:
-#   assistants:
-#     claude:
-#       claudeBinaryPath: /absolute/path/to/claude
-```
-
-Then in the same `$TESTREPO`:
+Use a one-node workflow in `$TESTREPO`, not a bundled one: every bundled `sdlc` workflow needs
+a forge remote and refuses a repository without one (`no_forge_remote`), which is not what
+this test is about.
 
 ```bash
-"$BINARY" workflow run archon-investigate --no-worktree "say hello and nothing else" 2>&1 | tee /tmp/archon-test-investigate.log
+mkdir -p "$TESTREPO/.archon/workflows"
+cat > "$TESTREPO/.archon/workflows/hello.yaml" <<'YAML'
+name: hello
+description: One agent node that says hello
+nodes:
+  - id: say
+    prompt: "Say hello and nothing else."
+YAML
+cd "$TESTREPO"
+"$BINARY" workflow run hello --no-worktree 2>&1 | tee /tmp/archon-test-hello.log
 ```
 
 **Pass criteria:**
 
 - Exit code 0
-- The Claude subprocess spawns successfully (no `spawn EACCES`, `ENOENT`, or `process exited with code 1` in the early output)
-- No `Claude Code CLI not found` error (that means the resolver rejected the configured path — verify the cli.js actually exists)
-- A response is produced (any response — even just "hello" — proves the SDK round-trip works)
+- The Claude subprocess spawns (no `spawn EACCES`, `ENOENT` or `process exited with code 1` in the early output)
+- A response is produced; any response proves the SDK round trip
 
 **Common failures:**
 
-- `Claude Code not found` → `CLAUDE_BIN_PATH` / `claudeBinaryPath` is unset or points at a non-existent file. Fix the path and re-run.
+- `Claude Code not found` → no binary at any of the three places above. Install Claude Code or set `CLAUDE_BIN_PATH`.
 - `Module not found "/Users/runner/..."` → regression of #1210: the resolver was bypassed and the SDK's `import.meta.url` fallback leaked a build-host path. Investigate `packages/providers/src/claude/provider.ts` and the resolver.
-- `Credit balance is too low` → auth is pointing at an exhausted API key (check `CLAUDE_USE_GLOBAL_AUTH` and `~/.archon/.env`)
+- `Credential preflight failed` / `Credit balance is too low` → the login, not the binary: check `archon doctor`
 - `unable to determine transport target for "pino-pretty"` → #960 regression, binary crashes on TTY
 - `package.json not found (bad installation?)` → #961 regression, `isBinaryBuild` detection broken
-- Process exits before producing output → generic spawn failure, capture stderr
 
-### Test 3b — Resolver error path (run without `CLAUDE_BIN_PATH`)
-
-Quickly verify the resolver fails loud when nothing is configured:
+### Test 3b — The resolver says where it found Claude
 
 ```bash
-(unset CLAUDE_BIN_PATH; "$BINARY" workflow run archon-investigate --no-worktree "hello" 2>&1 | tee /tmp/archon-test-no-path.log)
+"$BINARY" doctor 2>&1 | grep -F 'Claude binary'
 ```
 
-**Pass criteria (when no `~/.archon/config.yaml` configures `claudeBinaryPath`):**
+**Pass criteria:**
 
-- Error message contains `Claude Code not found`
-- Error message mentions both `CLAUDE_BIN_PATH` and `claudeBinaryPath` as remediation options
-- No `Module not found` stack traces referencing the CI filesystem
+- One line naming the path and its source, such as `Claude binary: <path> (via autodetect, spawns OK)`
+- No `Module not found` stack trace that names the CI filesystem
 
-If you *do* have `claudeBinaryPath` set globally, skip this test or temporarily rename `~/.archon/config.yaml`.
+The resolver's failure path (nothing configured and no native install) cannot be shown on a
+host where Claude Code is installed, because autodetect finds it. Do not uninstall Claude
+Code to test it; the resolver's own tests cover that path.
 
 ### Test 4 — Env-leak guard strips sensitive keys from .env
 
-Create a second throwaway repo with a fake sensitive key:
+Create a second throwaway repo with a fake sensitive key and a one-node workflow. The
+node compares the key it sees with the planted value inside the run and prints only a
+fixed marker, never a value:
 
 ```bash
 LEAKREPO=/tmp/archon-test-leak-$(date +%s)
-mkdir -p "$LEAKREPO"
+mkdir -p "$LEAKREPO/.archon/workflows"
 cd "$LEAKREPO"
 git init -q
 git commit -q --allow-empty -m init
 printf 'ANTHROPIC_API_KEY=sk-ant-test-fake\n' > .env
-"$BINARY" workflow run archon-investigate --no-worktree "hello" 2>&1 | tee /tmp/archon-test-leak.log
+cat > .archon/workflows/env-leak-probe.yaml <<'YAML'
+name: env-leak-probe
+description: Reports whether the target repo's ANTHROPIC_API_KEY reached the run
+nodes:
+  - id: probe
+    bash: |
+      if [ "${ANTHROPIC_API_KEY:-}" = "sk-ant-test-fake" ]; then echo "probe: LEAKED"
+      elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then echo "probe: OTHER"
+      else echo "probe: CLEAN"; fi
+YAML
 ```
 
-**Pass criteria** (current behaviour — the guard **strips**, it does not refuse):
+**Pass criteria** (current behaviour — the guard **strips** silently, it does not refuse):
 
-- Output contains a strip line naming the repo and the source file, of the form:
-  `[archon] stripped N keys from <repo> (.env) to prevent target repo env from leaking into Archon processes`
-- `N` equals the number of keys planted (1 for the `.env` above) — a count of `0`
-  means the file was not read at all, which is a real regression
-- The workflow is then allowed to proceed and complete normally
+- Run on a fresh scratch Archon home with the planted value also exported to the CLI
+  (`ANTHROPIC_API_KEY=sk-ant-test-fake`) and no `DATABASE_URL`, the probe workflow
+  completes and prints `probe: CLEAN`. The release binary never loads the repo's `.env`
+  itself, so the exported key is what the guard must strip: it removes every key the
+  repo's `.env` names, whatever its source. `probe: LEAKED` means the guard let it through
+- No `[archon] stripped` line on stderr: the guard no longer prints on every command
+- `archon doctor` in the repo names this repo's `.env` and the planted key:
+  `Target repo .env: 1 key from <repo>/.env is kept out of runs, …: ANTHROPIC_API_KEY`
 
-Assert on the strip line — pinned to **this** repo and **this** key count, so a
-strip from some other directory cannot produce a false pass. Capture the exit
-status too: under the strip design the workflow is expected to succeed, so a
-non-zero exit is its own failure.
+The probe is the security check: it observes the run itself. The doctor line only
+checks the operator-facing report. The scratch home keeps your own configured key from
+masking or standing in for the planted one, and keeps the run off your database.
 
 ```bash
-"$BINARY" workflow run archon-investigate --no-worktree "hello" > /tmp/archon-test-leak.log 2>&1
+PROBE_HOME=$(mktemp -d)
+probe() { env -u DATABASE_URL ANTHROPIC_API_KEY=sk-ant-test-fake ARCHON_HOME="$PROBE_HOME" "$BINARY" "$@"; }
+probe workflow run env-leak-probe --no-worktree > /tmp/archon-test-leak.log 2>&1
 leak_exit=$?
+probe doctor > /tmp/archon-test-leak-doctor.log 2>&1
+rm -rf "$PROBE_HOME"
 
 # $LEAKREPO may be a symlinked path (/tmp -> /private/tmp on macOS); the binary
-# logs the resolved form, so compare against that.
+# reports the resolved form, so compare against that.
 resolved_repo=$(cd "$LEAKREPO" && pwd -P)
-expected="[archon] stripped 1 keys from ${resolved_repo} (.env) to prevent target repo env from leaking into Archon processes"
+expected="Target repo .env: 1 key from ${resolved_repo}/.env is kept out of runs"
 
 if [ "$leak_exit" -ne 0 ]; then
   echo "FAIL: workflow exited $leak_exit — the guard strips and proceeds, it should not abort"
-elif grep -qxF "$expected" /tmp/archon-test-leak.log; then
-  echo "PASS: env-leak guard stripped exactly the planted key from this repo"
+elif ! grep -qx 'probe: CLEAN' /tmp/archon-test-leak.log; then
+  echo "FAIL: the run saw a key. Probe said: $(grep -o 'probe: [A-Z]*' /tmp/archon-test-leak.log || echo nothing)"
+elif grep -qF '[archon] stripped' /tmp/archon-test-leak.log; then
+  echo "FAIL: the per-command strip line is back on stderr"
+elif grep -F "$expected" /tmp/archon-test-leak-doctor.log | grep -qF ': ANTHROPIC_API_KEY'; then
+  echo "PASS: the planted key stayed out of the run, and doctor reports it for this repo"
 else
-  echo "FAIL: expected strip line absent. Got:"
-  grep -F '[archon] stripped' /tmp/archon-test-leak.log || echo "  (no strip line at all — guard inactive)"
+  echo "FAIL: expected doctor line absent. Got:"
+  grep -F 'Target repo .env' /tmp/archon-test-leak-doctor.log || echo "  (no doctor line at all)"
 fi
 ```
 
-An exact-match assertion is deliberate here. A looser pattern such as
-`stripped [1-9][0-9]* keys .*\.env` passes on **any** positive count from **any**
-path, so a strip belonging to a different repository — or a count inflated by an
-unrelated `.env` — reads as success while the regression it is meant to catch
-goes unnoticed.
+The doctor assertion is pinned to **this** repo, **this** count and **this** key. A
+looser pattern such as `[1-9][0-9]* keys .*\.env` passes on **any** positive count
+from **any** path, so a report belonging to a different repository reads as success.
 
 > **History — do not re-assert the old criteria.** This test previously expected a
 > *refusal* (`Cannot add codebase` / `Cannot run workflow`, non-zero exit), which
@@ -366,9 +382,9 @@ goes unnoticed.
 
 **Common failures:**
 
-- No strip line at all → the guard is not active; the `.env` is reaching subprocesses
-- `stripped 0 keys` → the file was located but not parsed
-- Strip line names the wrong file or repo → path resolution regression
+- The probe prints `LEAKED` → the guard is not active; the `.env` reaches runs
+- Doctor reports `skip` (no `.env` keys) → the file was not found or not parsed
+- Doctor names the wrong file or repo → path resolution regression
 
 Clean up the leak test repo:
 
@@ -390,6 +406,34 @@ In the same `$TESTREPO`:
 - No errors (the list may be empty if no worktrees have been created, which is fine)
 
 This catches regressions in the isolation subsystem that would not surface from the other tests.
+
+### Test 5b — The forge plugin from this release installs and serves GitHub
+
+The release workflow builds `archon-forge-github` for every platform and attaches it to the
+release, but no other test runs it. Every bundled `sdlc` workflow and the software factory
+pack reach GitHub only through it. Pin the tag: without one, `plugin add` installs the
+latest release's plugin, which is not the one under test when you check an older release.
+
+```bash
+FORGE_HOME=$(mktemp -d)
+forge() { env -u DATABASE_URL ARCHON_HOME="$FORGE_HOME" "$BINARY" "$@"; }
+forge plugin add coleam00/Archon/plugins/forge-github@v<version>
+forge plugin list
+forge forge check --json --data '{"host":"github.com","operations":["pr.view","pr.create","pr.merge"]}'
+rm -rf "$FORGE_HOME"
+```
+
+**Pass criteria:**
+
+- `plugin add` reports `v<version>` and a sha256
+- `plugin list` shows `coleam00/Archon/plugins/forge-github` at `v<version>`
+- `forge check` exits 0 with `"ok": true` (it needs `gh auth login` or `GH_TOKEN`)
+
+**Common failures:**
+
+- `plugin add` finds no asset → the release job did not attach `archon-forge-github-<os>-<arch>`
+- `unsupported_op` → the plugin build lags the engine's operation list
+- A failed metadata handshake → the plugin binary crashes at start, as a compiled binary can
 
 ### Test 6 — Cleanup test repos
 

@@ -25,9 +25,11 @@ const mockListDueWorkflowContinuations = mock(
   async (_now: Date, _limit: number) => [] as WorkflowRun[]
 );
 const mockDeferWorkflowContinuation = mock(async () => undefined);
+const mockUpdateWorkflowRun = mock(async () => undefined);
 const store = {
   listDueWorkflowContinuations: mockListDueWorkflowContinuations,
   deferWorkflowContinuation: mockDeferWorkflowContinuation,
+  updateWorkflowRun: mockUpdateWorkflowRun,
 };
 const { wakeDueWorkflowContinuations } = await import('@archon/core/workflows/continuation-resume');
 
@@ -74,6 +76,7 @@ function run(
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   };
 }

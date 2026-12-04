@@ -168,6 +168,7 @@ what you changed — a thin brief is cheaper to correct before a run than after 
 - Add tests for meaningful behavior and failure modes. Do not preserve deleted features through regression-test clutter.
 - The engine tests what it owns (the workflow language, script nodes, state, waits, resume) with its own minimal fixtures, never with a pack workflow. The bundled SDLC pack has no tests: its agents' judgment is checked by outcome on real items, and its wiring by `archon validate workflows`, `archon pack bindings` and `archon trigger check`.
 - Prefer deterministic, cheap tests. Remove accidental I/O and unnecessary subprocesses before increasing timeouts.
+- A test file over 10 seconds, or heavy on memory or the network, most likely should not exist. When it guards something only a real boundary proves, mark it `// @archon-test-scheduled` so only CI's daily scheduled run runs it; [`CONTRIBUTING.md`](CONTRIBUTING.md) says how.
 - Remove test temp trees with `removeTempTree` or `trackTempRoots`: from `@archon/paths/test-utils` in engine and `scripts/` tests.
 - Spawn a subprocess only when the subprocess is the subject under test. To suppress an inherited env key for a Bun child, pass it as `''`; deleting it allows `.env` loading to restore it.
 - Bun's module mocks pollute the process cache. Use the package test scripts that preserve isolation; do not run `bun test` from the repository root.

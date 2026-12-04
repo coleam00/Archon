@@ -61,6 +61,7 @@ describe('run responses', () => {
         {
           ...dashboardRun,
           codebase_name: 'Archon',
+          item_key: null,
           platform_type: 'cli',
           worker_platform_id: null,
           parent_platform_id: null,
@@ -185,6 +186,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
     asks: [ask],
     answerRefusals: { 'ask:a1': 'No.' },
     itemIds: new Set(['item-1', 'item-2']),
+    refs: new Set([ask.ref, 'run-1:pause-1']),
     degraded: [],
   });
 });
@@ -196,6 +198,7 @@ test('attention list keeps a lost-owner item holder, which has no paused run row
       ref: 'holder-1',
       project: { key: 'p', codebaseId: 'cb-1', name: 'demo' },
       item: { id: 'i-1', projectKey: 'p', key: 'issue-1' },
+      priority: false,
       revision: 1,
       labels: {},
       pausedAt: null,

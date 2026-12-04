@@ -122,6 +122,8 @@ Reads what the item's runs recorded outside their change, the review's accepted 
 
 `archon-intake`, `archon-build-queue`, `archon-build-pick`, `archon-deliver`, `archon-implement`, `archon-simplify` (now a pass inside `archon-review`), `archon-pr`, `archon-merge-queue`, `archon-merge-pick`, `archon-ship` and the `archon-metrics-*` workflows are gone. The changelog's entry for the rebuilt pack names what replaces each one, and the inputs that changed.
 
+A stage you start with `--item <key>` is a step of that item, and nothing follows it by itself. When it completes, [`archon workflow attention`](/guides/workflow-triggers/#when-nothing-follows-a-run) lists the item as `stopped` with the stage's summary, after a success too: the next stage is yours to start. After `archon-ship` or `archon-deliver` delivered, that is the merge. Merge the pull request, then record it with [`archon workflow merged`](/reference/cli/#workflow-merged), and the item is done. One stage differs: an `archon-investigate` run that ends `refuted` ends the item, since no change is owed. A run started without `--item` is on no item and lists nothing.
+
 ## Summary
 
 | Workflow | Starts after | Ends with | Writes |

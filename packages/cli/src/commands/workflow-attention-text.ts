@@ -20,6 +20,8 @@ import {
   type AttentionAnswerer,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
+import { PACK_SETTING_ORIGIN_TEXT } from '@archon/workflows/pack-settings';
+import type { FileSettingRefusal } from '@archon/workflows/schemas/pack-settings';
 import type { StoppedRefusal } from '@archon/workflows/schemas/run-metadata';
 import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { formatAge } from './workflow-shared';
@@ -157,6 +159,7 @@ const REFUSAL_REASONS: Record<StoppedRefusal['reason'], string> = {
   inputs_unmapped: 'an input the binding maps named nothing',
   link_refused: 'the items it links to could not be read or hold no such link',
   no_default_provider: 'no default AI provider is set',
+  file_setting_missing: 'a pack file setting it reads names no file',
   run_as_user_failed: "the binding's run-as user could not be found",
   run_configuration_failed: "the item's or the binding's run configuration could not be read",
   launch_preparation_failed: 'preparing its launch failed',
@@ -168,10 +171,36 @@ const REFUSAL_REASONS: Record<StoppedRefusal['reason'], string> = {
  */
 export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] {
   return refused.flatMap(start => [
-    `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${REFUSAL_REASONS[start.reason]}`,
-    ...(start.reason === 'no_default_provider' ? ['set one: archon ai default <provider>'] : []),
+    `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${start.fileSetting === undefined ? REFUSAL_REASONS[start.reason] : fileSettingReason(start.fileSetting)}`,
+    ...refusalFixLines(start),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
+}
+
+/** What clears a refusal, for the reasons whose fix the text can name. */
+function refusalFixLines({
+  reason,
+  fileSetting,
+}: {
+  reason: string;
+  fileSetting?: FileSettingRefusal;
+}): string[] {
+  if (reason === 'no_default_provider') return ['set one: archon ai default <provider>'];
+  return fileSetting === undefined ? [] : [fileSettingFix(fileSetting)];
+}
+
+/**
+ * A supplied value beats the project file and validate never sees it, so only the binding
+ * that supplies it can change it; any other origin the project file overrides.
+ */
+function fileSettingFix({ setting, origin }: FileSettingRefusal): string {
+  return origin === 'supplied'
+    ? `restore the file, or change the value the binding supplies for '${setting}' in its inputs`
+    : `restore the file, or set '${setting}' to an existing file under 'settings:' in the project's .archon/packs/ file; archon validate workflows checks it`;
+}
+
+function fileSettingReason(file: FileSettingRefusal): string {
+  return `pack file setting '${file.setting}' names ${file.path}, which does not exist or is not a file (value from ${PACK_SETTING_ORIGIN_TEXT[file.origin]})`;
 }
 
 /** How a stopped item's run ended: a run that settled asks may have no outcome. */
@@ -185,7 +214,8 @@ const shellWord = (text: string): string =>
 /**
  * What a stopped item says: the stage, the outcome it ended in and its summary, and the
  * commands that read the item and move it, each working from any directory: the item is
- * read through its run, and a start names the project's checkout. A new run closes it.
+ * read through its run, and a start names the project's checkout. A new step closes it; a
+ * run of a workflow that observes the item does not, and its end may have started one.
  */
 function stoppedLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): string[] {
   const { runId, workflow, outcome } = item.stoppedIn;
@@ -200,7 +230,7 @@ function stoppedLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): s
       : [
           // A refused start says only what was refused: others the end caused may have started.
           refused === undefined
-            ? `${ended(workflow, outcome)}; nothing started and it left no ask`
+            ? `${ended(workflow, outcome)}; no step followed it and it left no ask (a stage that observes the item moves it on not at all)`
             : `${ended(workflow, outcome)}; ${refused.length === 1 ? 'a start it caused was' : `${String(refused.length)} starts it caused were`} refused`,
         ];
   lines.push(...refusedStartLines(refused ?? []));
@@ -218,7 +248,7 @@ function stoppedLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): s
       `run ${next === undefined ? '<workflow>' : shellWord(next)} --item ${shellWord(item.item.key)}${cwd}`
     );
     lines.push(
-      `run a stage on it, which closes this: ${start}${item.checkout === null ? ", from the item's project" : ''}`
+      `run a step on it, which closes this (a workflow that observes the item does not): ${start}${item.checkout === null ? ", from the item's project" : ''}`
     );
   }
   return lines;
@@ -226,24 +256,37 @@ function stoppedLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): s
 
 /** A stopped item's lines: a failed run's, or a stop's. */
 function stoppedItemLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): string[] {
-  return item.failed === undefined ? stoppedLines(item) : failedLines(item, item.failed.error);
+  return item.failed === undefined ? stoppedLines(item) : failedLines(item, item.failed);
 }
 
 /**
  * A failed run that is the newest on its item: its error, and the restarts. A restart from
- * the run's record repeats its inputs; naming the workflow passes others.
+ * the run's record repeats its inputs; naming the workflow passes others. A run that failed
+ * with an unknown outcome, on an item or not, is resumed or abandoned once its operator
+ * checked what the node did; a restart would not close it.
  */
 function failedLines(
   item: Extract<AttentionQueueItem, { kind: 'stopped' }>,
-  error: string | null
+  { error, outcomeUnknown }: NonNullable<Extract<AttentionQueueItem, { kind: 'stopped' }>['failed']>
 ): string[] {
   const { runId, workflow } = item.stoppedIn;
+  const failed = `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`;
+  const show = `show the run: ${command(`get ${runId}`)}`;
+  const readItem = `read the item: ${command(`runs --item-of ${runId}`)}`;
+  if (outcomeUnknown !== undefined)
+    return [
+      failed,
+      `${outcomeUnknown.length === 0 ? 'its outcome is' : `the outcome of ${outcomeUnknown.join(', ')} is`} unknown, so nothing continues it by itself`,
+      `check what it did, then resume it with ${command(`resume ${runId}`)}, or abandon it with ${command(`abandon ${runId}`)}`,
+      show,
+      ...(item.item === undefined ? [] : [readItem]),
+    ];
   return [
-    `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
+    failed,
     `start it again from its record, which closes this: ${command(`run --supersedes ${runId}`)}`,
     `or with other inputs: ${command(`run ${shellWord(workflow)} --supersedes ${runId} --input <name>=<value>`)}`,
-    `show the run: ${command(`get ${runId}`)}`,
-    `read the item: ${command(`runs --item-of ${runId}`)}`,
+    show,
+    readItem,
   ];
 }
 
@@ -261,7 +304,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       ];
     case 'usage_limit':
       return [
-        `${item.run.node}: provider usage or rate limit reached; tries again by itself at ${item.resetAt}`,
+        `${item.run.node}: ${limitName(item)} reached; tries again by itself at ${item.resetAt}`,
         `retry sooner: ${command(`resume ${run.id}`)}, or stop it: ${command(`abandon ${run.id}`)}`,
       ];
     case 'unreadable':
@@ -290,7 +333,9 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
  * holds, its ref as an open ask with the item it belongs to and when it opened.
  */
 function headingLine(item: AttentionQueueItem): string {
-  const project = item.project?.name ?? '(no project)';
+  const project =
+    item.kind === 'no_waker' ? 'this install' : (item.project?.name ?? '(no project)');
+  const mark = item.priority ? '  priority' : '';
   if (isHeldByRun(item)) {
     const paused =
       item.kind === 'owner_lost'
@@ -298,15 +343,19 @@ function headingLine(item: AttentionQueueItem): string {
         : item.pausedAt === null
           ? 'pause time not recorded'
           : `paused ${formatAge(item.pausedAt)} ago`;
-    return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${paused}`;
+    return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${paused}${mark}`;
   }
   const key = item.item === undefined ? '' : `  item ${item.item.key}`;
   const [what, event] = withoutRunHeading[item.kind];
   const at =
-    item.pausedAt === null
-      ? `${event} time not recorded`
-      : `${event} ${formatAge(item.pausedAt)} ago`;
-  return `  ${item.ref}  ${what}  ${project}${key}  ${at}`;
+    item.kind === 'no_waker'
+      ? item.lastPass === null
+        ? 'no wake pass recorded'
+        : `last wake pass ${formatAge(item.lastPass)} ago`
+      : item.pausedAt === null
+        ? `${event} time not recorded`
+        : `${event} ${formatAge(item.pausedAt)} ago`;
+  return `  ${item.ref}  ${what}  ${project}${key}  ${at}${mark}`;
 }
 
 /** What the heading of an item no run holds calls it, and the event its time is of. */
@@ -314,14 +363,15 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   attention: ['open ask', 'opened'],
   overdue_wait: ['overdue wait', 'opened'],
   stopped: ['stopped', 'ended'],
+  refused_start: ['refused start', 'refused'],
   preparation_lost: ['preparer gone', 'claimed'],
+  unreadable_start: ['unreadable start', 'queued'],
+  // Its time is the last wake pass, not when it opened.
+  no_waker: ['no waker', 'opened'],
 };
 
-/** One queue item as a block of text lines. */
-export function attentionItemLines(
-  item: AttentionQueueItem,
-  detail: AttentionItemDetail
-): string[] {
+/** An item's heading line, then what its run is part of and its labels. */
+function headLines(item: AttentionQueueItem): string[] {
   const run = isHeldByRun(item) ? item.run : undefined;
   const lines = [headingLine(item)];
   if (run !== undefined && run.fanOut !== null)
@@ -331,9 +381,70 @@ export function attentionItemLines(
   const labels = Object.entries(item.labels);
   if (labels.length > 0)
     lines.push(`    labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
+  return lines;
+}
+
+/** One queue item as a block of text lines. */
+export function attentionItemLines(
+  item: AttentionQueueItem,
+  detail: AttentionItemDetail
+): string[] {
   // No run holds it, so no run command answers it: it is answered by its ref.
   const body = isHeldByRun(item) ? itemBody(item, detail) : withoutRunBody(item);
-  for (const line of body) lines.push(`    ${line}`);
+  return [...headLines(item), ...body.map(line => `    ${line}`)];
+}
+
+type UsageLimitItem = Extract<AttentionQueueItem, { kind: 'usage_limit' }>;
+
+/** The limit a usage-limit item waits on, by its provider when the wait recorded one. */
+const limitName = (item: UsageLimitItem): string =>
+  item.provider === undefined
+    ? 'usage or rate limit (provider not recorded)'
+    : `${item.provider} usage or rate limit`;
+
+/** The usage-limit items one entry of the list holds, from the first of them. */
+type LimitGroup = [UsageLimitItem, ...UsageLimitItem[]];
+
+/**
+ * The list as text blocks, one per entry. The usage-limit items of one provider are one
+ * entry, at the place of the first of them, naming each run it holds: one limit is one
+ * thing to act on. Every other item is its own entry, and so is a usage-limit item whose
+ * wait recorded no provider, since nothing says which limit holds it. The provider is the
+ * whole key: the engine cannot tell two credentials of one provider apart, and each run
+ * keeps its own retry time.
+ */
+export function attentionListBlocks(items: readonly AttentionQueueItem[]): string[][] {
+  const limits = new Map<string, LimitGroup>();
+  const entries: (AttentionQueueItem | LimitGroup)[] = [];
+  for (const item of items) {
+    if (item.kind !== 'usage_limit') {
+      entries.push(item);
+      continue;
+    }
+    const held = item.provider === undefined ? undefined : limits.get(item.provider);
+    if (held !== undefined) {
+      held.push(item);
+      continue;
+    }
+    const group: LimitGroup = [item];
+    if (item.provider !== undefined) limits.set(item.provider, group);
+    entries.push(group);
+  }
+  return entries.map(entry =>
+    Array.isArray(entry) ? usageLimitLines(entry) : attentionItemLines(entry, 'brief')
+  );
+}
+
+/** One limit and the runs it holds, each with its node, retry time and commands. */
+function usageLimitLines(group: LimitGroup): string[] {
+  const runs = group.length === 1 ? '1 run' : `${String(group.length)} runs`;
+  const lines = [`  ${limitName(group[0])}, holding ${runs}`];
+  for (const item of group)
+    lines.push(
+      ...headLines(item).map(line => `  ${line}`),
+      `      ${item.run.node}: tries again by itself at ${item.resetAt}`,
+      `      retry sooner: ${command(`resume ${item.run.id}`)}, or stop it: ${command(`abandon ${item.run.id}`)}`
+    );
   return lines;
 }
 
@@ -344,13 +455,50 @@ function withoutRunBody(item: AttentionQueueItem): string[] {
       return overdueWaitLines(item);
     case 'stopped':
       return stoppedItemLines(item);
+    case 'refused_start':
+      return refusedStartItemLines(item);
     case 'preparation_lost':
       return preparationLostLines(item);
+    case 'unreadable_start':
+      return unreadableStartLines(item);
+    case 'no_waker':
+      return noWakerLines(item);
     case 'attention':
       return refItemLines(item);
     default:
       return [];
   }
+}
+
+/**
+ * A start no run caused that was refused and is its item's newest step: what it was for,
+ * why, and what moves the item on. A run on the item, or the binding starting on it, closes it.
+ */
+function refusedStartItemLines(
+  item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
+): string[] {
+  const { receiptId, bindingId, workflow, itemKey, reason, limit, fileSetting } = item.start;
+  const what = `the start of ${workflow ?? 'its workflow'} on item ${itemKey} (binding ${bindingId}) was refused`;
+  const lines =
+    limit !== undefined
+      ? [
+          `${what} at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
+          `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
+        ]
+      : [
+          `${what}: ${fileSetting === undefined ? refusalText(reason) : fileSettingReason(fileSetting)}`,
+        ];
+  lines.push(...refusalFixLines(item.start));
+  lines.push(`see the refusal: archon trigger inspect ${receiptId}`);
+  return lines;
+}
+
+/** A stored refusal code as text; a code a newer binary wrote is shown as it is. */
+function refusalText(reason: string): string {
+  if (reason === 'rejected_by_source') return 'its source rejected the event';
+  return Object.hasOwn(REFUSAL_REASONS, reason)
+    ? REFUSAL_REASONS[reason as StoppedRefusal['reason']]
+    : reason;
 }
 
 /**
@@ -367,6 +515,35 @@ function preparationLostLines(
     `return it to pending: archon trigger recover-preparation ${receiptId} ${bindingId} --owner ${ownerId} --yes`,
     `then prepare it: archon trigger drain --host ${hostId ?? '<host-id>'}`,
     `show the receipt: archon trigger inspect ${receiptId}`,
+  ];
+}
+
+/**
+ * A queued request whose launch does not read: what it holds behind it, and the withdrawal
+ * that frees them.
+ */
+function unreadableStartLines(
+  item: Extract<AttentionQueueItem, { kind: 'unreadable_start' }>
+): string[] {
+  const { requestId, resource, hostId, behind } = item.start;
+  return [
+    behind === 0
+      ? `a start queued on ${resource} (host ${hostId}) cannot be read; nothing is queued behind it yet`
+      : `a start queued on ${resource} (host ${hostId}) cannot be read, so ${behind === 1 ? 'the start queued behind it waits' : `the ${String(behind)} starts queued behind it wait`}`,
+    `withdraw it: archon trigger withdraw ${requestId}`,
+  ];
+}
+
+/** The due continuations no waker resumes: each run, and the commands that start a waker. */
+function noWakerLines(item: Extract<AttentionQueueItem, { kind: 'no_waker' }>): string[] {
+  const count = item.continuations.length;
+  return [
+    `${count === 1 ? '1 continuation is' : `${String(count)} continuations are`} due, and no waker on this install passes:`,
+    ...item.continuations.map(
+      ({ runId, workflow, project }) =>
+        `  ${runId}  ${workflow}  ${project?.name ?? '(no project)'}`
+    ),
+    `start a waker: ${item.wakeWith.join(', or ')}`,
   ];
 }
 

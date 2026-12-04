@@ -2,12 +2,23 @@ import { expect, test } from 'bun:test';
 import type { AttentionQueueItem, AttentionQueueScope } from '@archon/workflows/attention-queue';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { workflowEventCursor } from '@archon/workflows/store';
-import { attentionItemLines, attentionStreamText } from './workflow-attention-text';
+import {
+  attentionItemLines,
+  attentionListBlocks,
+  attentionStreamText,
+  refusedStartLines,
+} from './workflow-attention-text';
 
 const scope: AttentionQueueScope = { kind: 'all' };
 const cursor = workflowEventCursor('c');
 const run = { cursor, project: null, runId: 'run-1', workflow: 'deliver', parentRunId: null };
-const base = { project: null, revision: 1, labels: { merge: 'pr', pr: '42' }, pausedAt: null };
+const base = {
+  project: null,
+  priority: false,
+  revision: 1,
+  labels: { merge: 'pr', pr: '42' },
+  pausedAt: null,
+};
 const held = {
   id: 'run-1',
   workflow: 'deliver',
@@ -64,6 +75,52 @@ test.each([
 ] as const)('a %s ask names the command that answers its form', (form, answer) => {
   const { recommendation: _, ...unadvised } = ask;
   expect(opened({ ...unadvised, form })).toContain(answer);
+});
+
+test('the list shows one entry per provider limit, naming each run it holds and how to retry it', () => {
+  const limited = (
+    id: string,
+    provider: string | undefined
+  ): Extract<AttentionQueueItem, { kind: 'usage_limit' }> => ({
+    ...base,
+    labels: {},
+    kind: 'usage_limit',
+    ref: id,
+    run: { ...held, id, node: `node-${id}` },
+    resetAt: `2026-11-27T10:00:00.000Z`,
+    ...(provider === undefined ? {} : { provider }),
+  });
+  const blocks = attentionListBlocks([
+    limited('a', 'claude'),
+    ask,
+    limited('b', 'codex'),
+    limited('c', 'claude'),
+    limited('d', undefined),
+    limited('e', undefined),
+  ]).map(block => block.join('\n'));
+  // Each provider's limit is one entry, at its first run's place; other items stay their own,
+  // and so does each wait that recorded no provider, since nothing says they share a limit.
+  expect(blocks).toHaveLength(5);
+  const [claude, asked, codex, unrecorded, alsoUnrecorded] = blocks;
+  expect(asked).toContain('Merge pull request 42?');
+  expect(claude).toContain('claude usage or rate limit, holding 2 runs');
+  for (const id of ['a', 'c']) {
+    expect(claude).toContain(`node-${id}: tries again by itself at 2026-11-27T10:00:00.000Z`);
+    expect(claude).toContain(`archon workflow resume ${id}`);
+  }
+  expect(claude).not.toContain('node-b');
+  expect(codex).toContain('codex usage or rate limit, holding 1 run');
+  for (const [block, id] of [
+    [unrecorded, 'd'],
+    [alsoUnrecorded, 'e'],
+  ] as const) {
+    expect(block).toContain('usage or rate limit (provider not recorded), holding 1 run');
+    expect(block).toContain(`archon workflow resume ${id}`);
+  }
+  // The single read names the provider too.
+  expect(attentionItemLines(limited('a', 'claude'), 'full').join('\n')).toContain(
+    'node-a: claude usage or rate limit reached'
+  );
 });
 
 test('a gate names its occurrence in the answer command', () => {
@@ -149,6 +206,20 @@ test('an unreadable item, a failed run and a lost owner say which run and what s
   expect(
     text({ type: 'terminal', ...run, status: 'completed', outcome: 'built', cause: null })
   ).toContain('Run run-1 completed (built).');
+});
+
+test('a launch failure says so under its run line and points at the full read', () => {
+  const launch = text({
+    type: 'terminal',
+    ...run,
+    status: 'failed',
+    outcome: null,
+    cause: null,
+    reason: ['launch failed before the first node'],
+  });
+  expect(launch).toContain('run-1');
+  expect(launch).toContain('launch failed before the first node');
+  expect(launch).toContain('archon workflow get run-1');
 });
 
 test('the close of an ask is one line that says who answered when that was recorded', () => {
@@ -241,6 +312,52 @@ test('an ask with no recommendation says it has none and offers none to accept',
   expect(reasoned).not.toContain('recommended: none');
 });
 
+test('a refused start names its item, its reason and what moves it on', () => {
+  const start = {
+    receiptId: 'r-1',
+    bindingId: 'build',
+    hostId: 'h1',
+    workflow: 'build',
+    itemKey: 'issue-1',
+  };
+  const lines = (
+    reason: string,
+    limit?: {
+      name: string;
+      starts: number;
+      granted: number;
+      used: number;
+      bindingId: string;
+      workflow: string;
+    }
+  ) =>
+    attentionItemLines(
+      {
+        ...base,
+        kind: 'refused_start',
+        ref: 'refused:r-1:build',
+        start: { ...start, reason, ...(limit === undefined ? {} : { limit }) },
+      },
+      'brief'
+    ).join('\n');
+  const provider = lines('no_default_provider');
+  expect(provider).toContain('refused start');
+  expect(provider).toContain('on item issue-1');
+  expect(provider).toContain('archon ai default <provider>');
+  expect(provider).toContain('archon trigger inspect r-1');
+  const limited = lines('start_limit', {
+    name: 'rounds',
+    starts: 1,
+    granted: 0,
+    used: 1,
+    bindingId: 'build',
+    workflow: 'build',
+  });
+  expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
+  // A code a newer binary wrote reads as it is.
+  expect(lines('a_newer_code')).toContain('a_newer_code');
+});
+
 test('a lost preparation names its start and the recovery that returns it to pending', () => {
   const block = attentionItemLines(
     {
@@ -262,6 +379,21 @@ test('a lost preparation names its start and the recovery that returns it to pen
   expect(block).toContain('on item issue-1');
   expect(block).toContain('archon trigger recover-preparation r-1 build --owner o-1 --yes');
   expect(block).toContain('archon trigger drain --host h1');
+});
+
+test('an unreadable queued start names what it holds and the withdrawal that frees it', () => {
+  const block = attentionItemLines(
+    {
+      ...base,
+      kind: 'unreadable_start',
+      ref: 'unreadable-start:q-1',
+      start: { requestId: 'q-1', resource: 'pool', hostId: 'h1', behind: 2 },
+    },
+    'brief'
+  ).join('\n');
+  expect(block).toContain('unreadable start');
+  expect(block).toContain('the 2 starts queued behind it wait');
+  expect(block).toContain('archon trigger withdraw q-1');
 });
 
 test('a stopped item names its stage and outcome, and its commands work from any directory', () => {
@@ -297,6 +429,23 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(failed).toContain('check failed: (exec_failed) no pr input given');
   expect(failed).toContain('archon workflow run --supersedes run-9');
   expect(failed).toContain('archon workflow run check --supersedes run-9 --input');
+  // One that failed with an unknown outcome names the nodes and is resumed or abandoned: a
+  // restart would not close it, and with no item there is no item to read.
+  const { item: _item, ...withoutItem } = stopped;
+  const unknown = attentionItemLines(
+    {
+      ...withoutItem,
+      stoppedIn: { runId: 'run-9', workflow: 'check', outcome: null },
+      summary: null,
+      failed: { error: null, outcomeUnknown: ['fan__b__write'] },
+    },
+    'brief'
+  ).join('\n');
+  expect(unknown).toContain('fan__b__write');
+  expect(unknown).toContain('archon workflow resume run-9');
+  expect(unknown).toContain('archon workflow abandon run-9');
+  expect(unknown).not.toContain('--supersedes');
+  expect(unknown).not.toContain('--item-of');
 
   // Stopped by a start refused at its limit: it names the limit and starts that workflow.
   const limited = attentionItemLines(
@@ -333,4 +482,21 @@ test('a stopped item names its stage and outcome, and its commands work from any
     'brief'
   ).join('\n');
   expect(two).toContain('2 starts it caused were refused');
+});
+
+test('a missing file setting points the fix at whoever owns the value', () => {
+  const refused = (origin: 'supplied' | 'project') =>
+    refusedStartLines([
+      {
+        receiptId: 'r-1',
+        bindingId: 'build',
+        workflow: 'chain-build',
+        reason: 'file_setting_missing',
+        refusedAt: '2026-11-25T00:00:00.000Z',
+        fileSetting: { setting: 'policy', path: '/p/docs/policy.md', origin },
+      },
+    ]).join('\n');
+  // A supplied value beats the project file, so editing that file would not clear it.
+  expect(refused('supplied')).not.toContain('.archon/packs');
+  expect(refused('project')).toContain('.archon/packs');
 });

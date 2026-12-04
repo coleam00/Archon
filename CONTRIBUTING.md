@@ -128,10 +128,11 @@ format, generated files, the ratchet), the Linux test jobs (`test`, `test-script
 `test-pack`), `schema-upgrade` and `postgres-parity`. A push to `dev` or `main` runs every
 job on every platform, and that run is the complete verification of a merge. On Windows a push
 to `dev` runs only the Windows set (`windows-set`, see "How a test joins the Windows set"
-below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs the
-whole suite on Windows for `dev`, and no other job a change selects, when `dev` has a commit no
+below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs, for
+`dev`, the whole suite on Windows and the scheduled-only test files on Linux (see "How a test
+joins the scheduled set" below), and no other job a change selects, when `dev` has a commit no
 completed scheduled run covered; a scheduled run that succeeded or failed counts, a cancelled one
-does not. A failed scheduled run comments on the open issue titled "Scheduled Windows suite fails
+does not. A failed scheduled run comments on the open issue titled "Scheduled test suite fails
 on dev", or opens it, with the failed jobs and the failing tests their logs name. These jobs wait
 for the push:
 
@@ -139,6 +140,7 @@ for the push:
 | --- | --- |
 | `windows-set`, `file-store-primitives-macos` | nothing narrower than the list below |
 | `test-windows`, `test-scripts-windows`, `test-pack-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
+| `scheduled-tests` (the scheduled-only test files) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its upgrade test runs |
 | `serve-binary` | `scripts/build-binaries.sh` or a smoke test the job runs |
 
@@ -221,6 +223,19 @@ marked sibling. `skipIf(process.platform !== 'win32')` for a Windows-only case i
 Run the set with `bun run test --windows` or `bun run validate --only windows-tests`; the
 runner prints the files it selected. `scripts/package-test-groups.ts` reads the marker.
 
+#### How a test joins the scheduled set
+
+A test file over 10 seconds, or heavy on memory or the network, slows every `check:changed`,
+every pull request and every machine that runs the suite. Most such files should be cut or
+rewritten in process. When the file guards something only a real boundary proves (separate
+CLI processes, real git, a real provider binary), mark it `// @archon-test-scheduled`, placed
+like the Windows marker. A normal run (`bun run test`, `check:changed`, the test jobs of a pull
+request or a push to `dev`) skips the marked files and prints how many it skipped. The
+`scheduled-tests` job runs them on Linux in the daily scheduled run on `dev`, on a push to
+`main`, on a pull request whose change runs every job, and on a dispatch with
+`-f scheduled-tests=true`; a failure there reaches the scheduled failure issue. Run the set
+with `bun run test --scheduled`. A marked file you name, `bun run test <path>`, runs as usual.
+
 **Important:** Use `bun run test` (not `bun test` from the repo root) to avoid mock pollution across packages.
 
 **macOS:** tests that compile a fresh binary with `bun build --compile` skip on macOS and print a line saying so. Running them locally has preceded a stuck `syspolicyd` that stalls every new process on the machine until a reboot. CI runs them on Linux and Windows. Do not compile binaries locally on macOS. A new test that compiles a binary gates itself on `skipCompiledBinaryTests()` from `@archon/paths/test-utils`. One exception: the file-store lock tests compile their probe only under GitHub Actions, on every OS, and skip it everywhere else whatever `ARCHON_TEST_COMPILED_BINARIES` says. The `file-store-primitives-macos` job runs POSIX plugin cleanup, provider and chat inspection diagnostics, process-provider and Codex cleanup, the file-store group, and database-free CLI lifecycle on a disposable Mac so these behaviors and the compiled probe are also proved on macOS.
@@ -245,8 +260,8 @@ The `serve-binary` CI job builds matching CLI and server executables on Linux an
 Windows, then checks `archon serve` against `/api/health` and the console. The
 release workflow runs the same smoke with its release artifacts. These compiled
 checks, and the server-free bundle assertion (including a restored-import
-negative proof), run in CI. Local `check:cli-import-boundary` still checks startup
-and policy import boundaries. Do not compile these binaries locally on macOS.
+negative proof), run in CI. Local `check:cli-import-boundary` still checks startup,
+policy and definition-free workflow command import boundaries. Do not compile these binaries locally on macOS.
 
 **Schema changes**: if you touched `migrations/000_combined.sql`, run
 `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` and

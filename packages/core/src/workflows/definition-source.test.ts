@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  cpSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -14,13 +15,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { prepareWorkflowSource, preparedWorkflowSourceRecord } from '@archon/workflows/run-source';
 import { definitionsStartCommit } from './binding-definitions';
 import {
   DefinitionSourceError,
   discoverBindingWorkflows,
+  withOneDefinitionsRead,
   withLayeredDefinitions,
 } from './definition-source';
 
@@ -44,10 +46,10 @@ function commitAll(repo: string, message: string): void {
 
 /**
  * A remote with `dev`, an operator checkout cloned from it, and a second clone that lands
- * changes on the remote the operator has not pulled.
+ * changes on the remote the operator has not pulled. Built once with Git; each test gets a
+ * copy whose clones point at its own remote.
  */
-function project(): { checkout: string; upstream: string } {
-  const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));
+function buildProject(root: string): void {
   const remote = join(root, 'remote.git');
   Bun.spawnSync(['git', 'init', '-q', '--bare', '--initial-branch=dev', remote]);
   const clone = (name: string): string => {
@@ -71,7 +73,28 @@ function project(): { checkout: string; upstream: string } {
   write(upstream, 'src/app.ts', 'app\n');
   commitAll(upstream, 'initial');
   git(upstream, 'push', '-q', 'origin', 'dev');
-  return { checkout: clone('checkout'), upstream };
+  clone('checkout');
+}
+
+let template: string | undefined;
+afterAll(async () => {
+  if (template) await removeTempTree(template);
+});
+
+function project(): { checkout: string; upstream: string } {
+  if (template === undefined) {
+    template = realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-template-')));
+    buildProject(template);
+  }
+  const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));
+  cpSync(template, root, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+  // Point each copied clone at the copied remote. Git writes the URL into its config in its
+  // own spelling (on Windows, with escaped backslashes), so set it through Git rather than
+  // editing the file.
+  for (const clone of ['upstream', 'checkout']) {
+    git(join(root, clone), 'remote', 'set-url', 'origin', join(root, 'remote.git'));
+  }
+  return { checkout: join(root, 'checkout'), upstream: join(root, 'upstream') };
 }
 
 function land(upstream: string, files: Record<string, string>): void {
@@ -532,6 +555,47 @@ describe("a run's definitions", () => {
     const onLaunch = await names(await discoverBindingWorkflows(launch, deps, launchRun));
     expect(onLaunch).toContain('captured-stage');
     expect(onLaunch).not.toContain('release-stage');
+  }, 30_000);
+
+  test('bindings checked in one operation share one read of the base; the next operation reads it afresh', async () => {
+    const { checkout, upstream } = project();
+    git(upstream, 'switch', '-qc', 'release', 'dev');
+    write(upstream, '.archon/workflows/release-stage.yaml', stage('release-stage'));
+    commitAll(upstream, 'release');
+    git(upstream, 'push', '-q', 'origin', 'release');
+    let projectReads = 0;
+    const base = checkDeps(checkout, 'release');
+    const deps = {
+      ...base,
+      projectOf: async (_cwd: string) => {
+        projectReads += 1;
+        return base.projectOf();
+      },
+    };
+    const launch = (workflowName: string) => ({
+      cwd: checkout,
+      workflowName,
+      isolation: { kind: 'default' as const },
+    });
+
+    const operation = withOneDefinitionsRead(deps);
+    const [first, second] = await Promise.all([
+      discoverBindingWorkflows(launch('release-stage'), operation),
+      discoverBindingWorkflows(launch('other-stage'), operation),
+    ]);
+    if (!('discovered' in first) || !('discovered' in second)) throw new Error('refused');
+    expect(second.discovered).toBe(first.discovered);
+    expect(projectReads).toBe(1);
+
+    // A stage pushed after that operation is seen by the next one.
+    write(upstream, '.archon/workflows/later-stage.yaml', stage('later-stage'));
+    commitAll(upstream, 'later');
+    git(upstream, 'push', '-q', 'origin', 'release');
+    const next = await names(
+      await discoverBindingWorkflows(launch('later-stage'), withOneDefinitionsRead(deps))
+    );
+    expect(next).toContain('later-stage');
+    expect(projectReads).toBe(2);
   }, 30_000);
 
   test('a binding check reads the checkout for a workflow pinned in place, with no remote', async () => {

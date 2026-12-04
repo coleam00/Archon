@@ -263,18 +263,23 @@ export function createInMemoryWorkflowStore(
     liftInstallHold: admit(admission.liftInstallHold.bind(admission)),
     listHeldStarts: admit(admission.listHeldStarts.bind(admission)),
     listHeldItemStarts: admit(admission.listHeldItemStarts.bind(admission)),
+    listItemStarts: admit(admission.listItemStarts.bind(admission)),
     listPreparingStarts: admit(admission.listPreparingStarts.bind(admission)),
+    listRefusedStarts: admit(admission.listRefusedStarts.bind(admission)),
     listQueuedResourceStartsForHost: admit(
       admission.listQueuedResourceStartsForHost.bind(admission)
     ),
     listQueuedItemStarts: admit(admission.listQueuedItemStarts.bind(admission)),
     withdrawQueuedResourceStart: admit(admission.withdrawQueuedResourceStart.bind(admission)),
+    listUnreadableQueuedStarts: admit(admission.listUnreadableQueuedStarts.bind(admission)),
     claimStartBindingPreparation: admit(admission.claimStartBindingPreparation.bind(admission)),
     completeStartBindingPreparation: admit(
       admission.completeStartBindingPreparation.bind(admission)
     ),
     failStartBindingPreparation: admit(admission.failStartBindingPreparation.bind(admission)),
     resetStartBindingPreparation: admit(admission.resetStartBindingPreparation.bind(admission)),
+    replaceStartBindingIntent: admit(admission.replaceStartBindingIntent.bind(admission)),
+    returnQueuedStartToPreparation: admit(admission.returnQueuedStartToPreparation.bind(admission)),
     setResourceCapacity: admit(admission.setResourceCapacity.bind(admission)),
     backdate: (id, dates) =>
       serialize(async () => {
@@ -421,7 +426,7 @@ export function createInMemoryWorkflowStore(
     listItemAsks: async () => [],
     getItemAsk: async () => null,
     listOpenItemWaits: async () => [],
-    listStoppedItemRuns: async () => [],
+    listStoppedItemRuns: () => write(view => view.listStoppedItemRuns()),
     listWorkflowRuns: options => write(view => view.listWorkflowRuns(options)),
     listDueWorkflowContinuations: (now, limit) =>
       write(view => view.listDueWorkflowContinuations(now, limit)),
@@ -434,6 +439,10 @@ export function createInMemoryWorkflowStore(
     signalWorkflowWait: (id, wait, payload) =>
       write(view => view.signalWorkflowWait(id, wait, payload)),
     deleteOldWorkflowRuns: days => write(view => view.deleteOldWorkflowRuns(days)),
+    listRunFilesRetention: days => write(view => view.listRunFilesRetention(days)),
+    retireRunFiles: (ids, days) => write(view => view.retireRunFiles(ids, days)),
+    countRunEventsPastRetention: async () => ({ kind: 'append_only' }),
+    deleteRunEventsPastRetention: async () => ({ kind: 'append_only' }),
     listWorkflowNodeSessions: async scope =>
       structuredClone(
         [...sessions.values()].filter(

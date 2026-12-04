@@ -9,7 +9,11 @@ import { mkdir, open, readFile, readdir, rm, stat, unlink } from 'node:fs/promis
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
-import { workflowRunSchema, type WorkflowRun } from '../schemas/workflow-run';
+import {
+  workflowRunOriginSchema,
+  workflowRunSchema,
+  type WorkflowRun,
+} from '../schemas/workflow-run';
 import { workflowEventRowSchema, type WorkflowEventRow } from '../schemas/workflow-event';
 import {
   probeFileStoreFilesystem,
@@ -20,6 +24,8 @@ import {
 
 const log = createLogger('file-store');
 export const persistedRunSchema = workflowRunSchema.extend({
+  // Loose because the store writes the run back: a key a newer binary added survives.
+  origin: workflowRunOriginSchema.loose().nullable(),
   started_at: z.coerce.date(),
   active_phase_started_at: z.coerce.date().nullable().default(null),
   last_activity_at: z.coerce.date().nullable(),
@@ -27,6 +33,9 @@ export const persistedRunSchema = workflowRunSchema.extend({
   item_id: z.null().default(null),
   // Absent from runs a binary before #5660 wrote.
   completed_outcome: z.string().nullable().default(null),
+  // Absent from runs a binary before #6527 wrote. Such a binary drops it on rewrite; the
+  // next retention pass then claims the run again and removes nothing.
+  files_retired_at: z.coerce.date().nullable().default(null),
 });
 const lineSchema = z.object({
   seq: z.number().int().positive(),
@@ -116,6 +125,16 @@ function archiveRoot(root: string): string {
 function archivedRunPath(root: string, id: string): string {
   runPath(root, id);
   return join(archiveRoot(root), id);
+}
+/** Ids of deleted runs whose logs the archive keeps for the feed. Reads; never creates the archive. */
+export async function listArchivedRunIds(root: string): Promise<string[]> {
+  try {
+    const dirs = await readdir(archiveRoot(root), { withFileTypes: true });
+    return dirs.filter(dir => dir.isDirectory()).map(dir => dir.name);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return [];
+    throw error;
+  }
 }
 /** Whether `id` belonged to a deleted run. Callers creating a run must hold the store lock. */
 export async function isRunArchived(root: string, id: string): Promise<boolean> {
@@ -229,6 +248,14 @@ async function readLog(
 async function readFeedLog(root: string, id: string): ReturnType<typeof readLog> {
   const live = await readLog(root, id);
   return live.lines.length ? live : readLog(root, id, true);
+}
+/**
+ * Event rows a deleted run's archived log holds: every committed line's events, as the
+ * feed delivers them. Retractions only hide events from a live run's history.
+ */
+export async function countArchivedRunEvents(root: string, id: string): Promise<number> {
+  const { lines } = await readLog(root, id, true);
+  return lines.reduce((sum, line) => sum + line.events.length, 0);
 }
 async function archiveRunLog(root: string, id: string): Promise<void> {
   const source = runPath(root, id);

@@ -28,6 +28,7 @@ import type * as ConversationDb from '../../db/conversations';
 import type * as SessionDb from '../../db/sessions';
 import type * as CodebaseDb from '../../db/codebases';
 import type * as ConfigLoader from '../../config/config-loader';
+import type * as RunRetention from './run-retention';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as CheckoutPresence from './checkout-presence';
 import type { CleanupOperationResult } from './merged-sweep';
@@ -172,6 +173,7 @@ export const mockExecFileAsync = mock<typeof Git.execFileAsync>();
 export const mockHasUncommittedChanges = mock<typeof Git.hasUncommittedChangesStrict>();
 export const mockWorktreeExists = mock<typeof Git.worktreeExists>();
 export const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
+export const mockGetDefaultRemote = mock<typeof Git.getDefaultRemote>();
 export const mockIsBranchMerged = mock<typeof Git.isBranchMerged>();
 export const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
 export const mockLocalBranchExists = mock<typeof Git.localBranchExists>();
@@ -190,7 +192,7 @@ mock.module('@archon/git', () => ({
   hasUncommittedChangesStrict: mockHasUncommittedChanges,
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
-  getDefaultRemote: async () => 'origin',
+  getDefaultRemote: mockGetDefaultRemote,
   isBranchMerged: mockIsBranchMerged,
   isPatchEquivalent: mockIsPatchEquivalent,
   localBranchExists: mockLocalBranchExists,
@@ -349,6 +351,14 @@ mock.module('../../config/config-loader', () => ({
   loadRepoConfig: mockLoadRepoConfig,
 }));
 
+// The scheduled cycle's retention pass reads the global config and the workflow store;
+// neither may be the real one here. Retention defaults to off.
+export const mockRunConfiguredRetention = mock<typeof RunRetention.runConfiguredRetention>();
+mock.module('./run-retention', () => ({
+  runRetentionPass: mock(),
+  runConfiguredRetention: mockRunConfiguredRetention,
+}));
+
 // The fixtures' checkout paths are fake, so the merged sweep's presence check is mocked;
 // it defaults to present.
 export const mockCheckoutExists = mock<typeof CheckoutPresence.checkoutExists>();
@@ -368,9 +378,11 @@ export function resetCleanupMocks(): void {
     { id: RETAINING_PLATFORM, workspaceRetention: 'retain' },
   ]);
   mockLogger.warn.mockClear();
+  mockRunConfiguredRetention.mockReset().mockResolvedValue(undefined);
   mockHasUncommittedChanges.mockReset().mockResolvedValue(false);
   mockWorktreeExists.mockReset().mockResolvedValue(false);
   mockGetDefaultBranch.mockReset().mockResolvedValue(toBranchName('main'));
+  mockGetDefaultRemote.mockReset().mockResolvedValue('origin');
   mockIsBranchMerged.mockReset().mockResolvedValue(false);
   mockIsPatchEquivalent.mockReset().mockImplementation(branchUnmergedHeadAtTip);
   mockLocalBranchExists.mockReset().mockResolvedValue(true);

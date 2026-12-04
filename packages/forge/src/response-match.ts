@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   CHECKS_LOGS_DEFAULT_BYTES,
+  REPO_OVERVIEW_DEFAULT_LIMIT,
   WORKITEM_SEARCH_DEFAULT_LIMIT,
   contentDigest,
   isMutationRequest,
@@ -179,6 +180,8 @@ const workitemEvidenceMatchers: { [Op in MutationOp]?: WorkitemEvidenceMatcher<O
   'workitem.labels.set': issueByRef,
   'workitem.close': issueByRef,
   'workitem.edit-body': issueByRef,
+  'workitem.assignee.add': issueByRef,
+  'workitem.assignee.remove': issueByRef,
   'workitem.label.add': bySubject,
   'workitem.label.remove': bySubject,
   'workitem.comment.upsert': bySubject,
@@ -237,6 +240,22 @@ function labelChange(
     sameTarget(value.target, request.subject.ref) &&
     sameSubject(value.workitem, request.subject) &&
     value.labels.includes(request.name) === (request.op === 'workitem.label.add')
+  );
+}
+
+/** Logins are case-insensitive; the forge echoes the case it has registered. */
+function hasLogin(logins: readonly string[], login: string): boolean {
+  return logins.some(observed => observed.toLowerCase() === login.toLowerCase());
+}
+
+function assigneeChange(
+  request: OpRequest<'workitem.assignee.add' | 'workitem.assignee.remove'>,
+  value: OpValue<'workitem.assignee.add' | 'workitem.assignee.remove'>
+): boolean {
+  return (
+    sameTarget(value.target, request.ref) &&
+    sameRef(value.workitem.ref, request.ref) &&
+    hasLogin(value.assignees, request.login) === (request.op === 'workitem.assignee.add')
   );
 }
 
@@ -316,6 +335,25 @@ function matchesSearch(
   );
 }
 
+function matchesOverview(
+  request: OpRequest<'repo.overview'>,
+  value: OpValue<'repo.overview'>
+): boolean {
+  const limit = request.limit ?? REPO_OVERVIEW_DEFAULT_LIMIT;
+  const listed = (items: OpValue<'repo.overview'>['issues'], kind: 'issue' | 'pr'): boolean =>
+    items === undefined ||
+    (items.length <= limit &&
+      items.every(
+        item => item.kind === kind && item.state === 'open' && sameRepo(item.ref.repo, request.repo)
+      ));
+  return (
+    sameRepo(value.repo, request.repo) &&
+    value.since === request.since &&
+    listed(value.pull_requests, 'pr') &&
+    listed(value.issues, 'issue')
+  );
+}
+
 function matchesLogs(request: OpRequest<'checks.logs'>, value: OpValue<'checks.logs'>): boolean {
   return (
     sameRepo(value.repo, request.repo) &&
@@ -323,6 +361,18 @@ function matchesLogs(request: OpRequest<'checks.logs'>, value: OpValue<'checks.l
     (value.log.kind === 'none' ||
       Buffer.byteLength(value.log.text) <= (request.maxBytes ?? CHECKS_LOGS_DEFAULT_BYTES))
   );
+}
+
+/**
+ * A create that names labels is answered `applied` only with every one of them on the item,
+ * fresh or recovered. A recovery never adds them, so a recovered item without them is a
+ * failure the plugin reports, not an applied answer.
+ */
+function createAnswersLabels(
+  request: OpRequest<'workitem.create'>,
+  value: OpValue<'workitem.create'>
+): boolean {
+  return (request.labels ?? []).every(name => value.labels?.includes(name));
 }
 
 /** One matcher per operation: each checks a successful result against the request that asked for it. */
@@ -337,7 +387,9 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
       value.plugin.version === metadata.version),
   'pr.reviews': byRef,
   'pr.threads': byRef,
-  'checks.state': byRef,
+  'checks.state': (request, value) =>
+    byRef(request, value) &&
+    (request.revision === undefined || value.revision === request.revision),
   'checks.commit': (request, value) =>
     sameRepo(value.repo, request.repo) &&
     (request.at.kind === 'revision'
@@ -345,6 +397,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
       : value.branch !== null),
   'checks.logs': matchesLogs,
   'workitem.search': matchesSearch,
+  'repo.overview': matchesOverview,
   'pr.merge-state': byRef,
   'pr.files': byRef,
   'repo.file': (request, value) =>
@@ -361,6 +414,15 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     value.items.every(item => item.state === 'open' && sameRepo(item.ref.repo, request.repo)),
   'workitem.label.added': (request, value) =>
     sameSubject(value.subject, request.subject) && value.name === request.name,
+  'workitem.opened': (request, value) =>
+    sameRepo(value.repo, request.repo) &&
+    value.since === request.since &&
+    value.items.every(
+      item =>
+        item.state === 'open' &&
+        sameRepo(item.ref.repo, request.repo) &&
+        Date.parse(item.createdAt) >= Date.parse(request.since)
+    ),
   'workitem.create': (request, value) =>
     sameTarget(value.target, request.repo) &&
     sameRepo(value.workitem.ref.repo, request.repo) &&
@@ -368,7 +430,8 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     (!value.changed ||
       (value.workitem.state === 'open' &&
         value.titleDigest === contentDigest(request.title) &&
-        value.bodyDigest === contentDigest(request.body))),
+        value.bodyDigest === contentDigest(request.body))) &&
+    createAnswersLabels(request, value),
   'workitem.labels.set': (request, value) =>
     sameTarget(value.target, request.ref) &&
     sameRef(value.workitem.ref, request.ref) &&
@@ -376,6 +439,11 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     request.labels.every(name => value.labels.includes(name)),
   'workitem.label.add': labelChange,
   'workitem.label.remove': labelChange,
+  'workitem.assignee.add': assigneeChange,
+  'workitem.assignee.remove': assigneeChange,
+  'actor.self': (request, value) =>
+    sameRepo(value.repo, request.repo) &&
+    normalizeHost(value.actor.host) === normalizeHost(request.repo.host),
   'workitem.close': (request, value) =>
     sameTarget(value.target, request.ref) &&
     sameRef(value.workitem.ref, request.ref) &&
@@ -469,6 +537,25 @@ function matchesResult(request: ForgeRequest, result: ForgeResult, context: Matc
  * plugin that omits it has not said whether anything was written, and the caller
  * gets `outcome_unknown` instead of a refusal it did not earn.
  */
+/**
+ * The result field a mismatched response failed on, when that one field explains it, so the
+ * invalid-response error can name it. Only the field, never its value: plugin output may
+ * carry anything. A labelled create from a plugin that predates `labels` fails here.
+ */
+export function mismatchedResultField(
+  request: ForgeRequest,
+  response: ForgeResponse
+): string | undefined {
+  if (
+    response.ok &&
+    request.op === 'workitem.create' &&
+    response.result.op === 'workitem.create' &&
+    !createAnswersLabels(request, response.result.value)
+  )
+    return 'labels';
+  return undefined;
+}
+
 export function matchesForgeOperationResponse(
   request: ForgeRequest,
   response: ForgeResponse,

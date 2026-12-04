@@ -1,6 +1,6 @@
 ---
 name: archon-cli-setup-config
-description: Install Archon, verify with doctor, connect provider credentials, and change config.yaml (tiers, aliases, adapters). Read when setting up Archon or changing its configuration.
+description: Install Archon and its providers, log in to the agent CLIs, pick the default provider, add the skills and the forge plugin, verify with doctor, and change config.yaml (tiers, aliases, adapters). Read when setting up Archon or changing its configuration.
 ---
 
 # Setup and config
@@ -12,18 +12,11 @@ want to work on unless setting up globally.
 
 ```bash
 archon --version      # CLI present?
-archon doctor         # installed providers, database, adapters
-archon doctor --full  # also probes the OpenCode runtime SDK
-archon forge check --data '{"remote":"git@github.com:owner/repository.git","operations":["pr.view","pr.merge"]}'  # can workflows reach the forge?
+archon doctor         # installed providers, default provider, database, adapters
 ```
 
-If `doctor` is green, skip to Configuration. Only set up what is actually broken.
-
-The engine checks forge access when a pack workflow run starts. `archon forge check`
-answers the question without starting a run (see `reference/forge.md`, "Check forge access
-before a run spends"): the `remote` or `repo` form makes one read to verify access to the
-repository, while a `host` request confirms plugin and credential presence without running
-a forge operation.
+If `doctor` is green, the install works: skip to the skills and the forge plugin if the
+person needs them, else to Config files. Only set up what is actually broken.
 
 The first run in a checkout Archon has not seen registers the project before it
 starts. On an install with many projects that takes a few seconds.
@@ -33,79 +26,148 @@ source of truth.
 
 ## Install
 
-Prerequisites: `git`, and Bun for source installs (a compiled binary needs only
-itself).
+The order below is the order to prefer. The full guide is
+https://archon.diy/getting-started/installation/.
+
+**1. Quick installer (compiled binary).** A release binary ships without providers.
+In a terminal the installer asks which to add; in an agent's shell there is no
+terminal, so without `--providers` it adds none. Ask the person which agents they use
+(`claude`, `codex`, `pi`), then pass them:
 
 ```bash
-# Compiled binary; asks which providers to install
-curl -fsSL https://archon.diy/install | bash
-curl -fsSL https://archon.diy/install | bash -s -- --providers codex   # no question
-
-# Source install
-git clone <archon-repo> && cd Archon
-bun install
-cd packages/cli && bun link && cd ../..
-
-# or run from a checkout without linking
-bun --cwd packages/cli src/cli.ts --help
+curl -fsSL https://archon.diy/install | bash -s -- --providers claude,codex
 ```
 
-## Providers (compiled binaries)
-
-A compiled binary ships without Claude, Codex and Pi; it runs only the ones
-installed. No provider is ever picked silently: a run needing a missing one
-fails before it starts and names the command.
+The binary goes to `/usr/local/bin` by default, which usually needs `sudo`, and
+`sudo` cannot ask for a password in an agent's shell. If the installer stops at
+`sudo`, offer the person both: run the same command themselves in a terminal, or
+install into a folder they own that is on `PATH`. The variable goes before `bash`,
+not before `curl`:
 
 ```bash
-archon provider add codex            # or: claude codex pi
-archon setup --providers codex           # same, then auth prompts
+curl -fsSL https://archon.diy/install | INSTALL_DIR="$HOME/.local/bin" bash -s -- --providers claude,codex
+command -v archon        # must print $HOME/.local/bin/archon; if not, put that folder first on PATH
+```
+
+**2. Homebrew (macOS, Linux).** Homebrew adds no providers; add them after:
+
+```bash
+brew install coleam00/archon/archon
+archon provider add claude codex
+```
+
+**3. Source.** Needs `git` and Bun. Source checkouts run Claude, Codex and Pi from
+source, so `provider add` is not needed there (it refuses).
+
+```bash
+git clone https://github.com/coleam00/Archon && cd Archon
+bun install
+cd packages/cli && bun link && cd ../..
 ```
 
 An installed provider must match the CLI version: after upgrading Archon, rerun
-`archon provider add <ids>`. `archon doctor` shows what is installed and any
-stale provider. Source checkouts and Docker run all three from source; there
-`provider add` refuses.
+`archon provider add <ids>`. `archon doctor` shows what is installed and any stale
+provider. No provider is ever picked silently: a run that needs a missing one fails
+before it starts and names the command.
 
-## Credentials — the setup wizard and its pieces
+## Agent CLIs and their login
+
+`archon provider add` connects Archon to an agent CLI or SDK; it does not install
+it. For each provider the person chose, check the agent itself is installed and
+logged in, and install it if not:
+
+- **Claude:** `curl -fsSL https://claude.ai/install.sh | bash`, then the person runs
+  `claude` and signs in (`/login`).
+- **Codex:** `npm install -g @openai/codex` (or `brew install codex`), then `codex login`.
+- **Pi:** `npm install -g @earendil-works/pi-coding-agent`, then `pi /login`.
+
+Login is interactive, so the person usually runs it. On a solo install, the agent's
+native login is all Archon needs. https://archon.diy/getting-started/ai-assistants/
+has the details per provider.
+
+## The default provider
+
+With exactly one provider installed, it is the default. With two or more, none is
+the default until one is set, and `archon doctor` fails on any workflow that needs
+one. Ask the person which to use, then:
 
 ```bash
-archon setup          # interactive wizard: providers + credentials + config + bundled skill
+archon ai default claude              # or: codex, pi; an optional second argument sets the chat model
 ```
 
-The wizard composes these, which also work standalone:
+This writes `defaultAssistant` in `~/.archon/config.yaml`. A repository overrides it
+with `assistant:` in its own `.archon/config.yaml`.
+
+## Setup without the wizard
+
+`archon setup` is an interactive wizard (providers, credentials, config, skill), and
+an agent's shell cannot drive it. Either the person runs it in their terminal, or
+`archon setup --spawn` opens it in a new terminal window for them, or you do the same
+steps directly: `provider add`, the agent's native login, `ai default`, `archon skill
+add ~`, then `archon doctor`.
+
+### Install the skills
+
+```bash
+archon skill add ~                    # recommended: for the user, in ~/.claude/skills and ~/.agents/skills
+archon skill add                      # alternative: only this project, in ./.claude/skills and ./.agents/skills
+```
+
+The software factory pack (`dynamous-community/archon-software-factory`) has its own
+skill. Once the pack is installed (`archon plugin add
+dynamous-community/archon-software-factory`), add its skill the same way:
+`archon skill add ~ --pack dynamous-community/archon-software-factory`.
+
+When you write the factory's bindings (`archon pack bindings`), ask who may start work
+by adding a label. The default is only the operator's own forge login
+(`gh api user --jq .login`). Pass the answer as `--labellers <login,...>`. Without it,
+anyone who can label an issue or pull request in the repository starts work on this
+machine, with its accounts.
+
+## Shared installs
+
+On a multi-user install each person connects their own credentials, and runs
+execute on the starter's keys:
 
 ```bash
 archon ai list                      # which providers are connected
-archon ai key set anthropic        # API key (prompt/stdin) — anthropic, openai, ...
-archon ai login anthropic          # Claude Pro/Max subscription (Claude provider only)
-archon ai login openai             # ChatGPT/Codex subscription
-archon ai login github-copilot     # GitHub Copilot subscription
+archon ai key set anthropic         # API key (prompt/stdin): anthropic, openai, ...
+archon ai login anthropic           # Claude Pro/Max subscription
+archon ai login openai              # ChatGPT/Codex subscription
+archon ai login github-copilot      # GitHub Copilot subscription
 archon auth github                  # GitHub identity via device flow
 ```
 
-Notes:
+## The forge plugin
 
-- Subscription logins cover Claude Pro/Max, ChatGPT/Codex, and GitHub Copilot.
-  API keys remain available through `ai key set`.
-- On multi-user installs each human connects their own credentials; runs execute
-  on the starter's keys. Solo installs just need one working provider.
-- The SDLC pack needs the forge plugin (`archon plugin add coleam00/Archon/plugins/forge-github`)
-  and a GitHub credential: `gh auth login`, or `GH_TOKEN` or `GITHUB_TOKEN`. Other
-  GitHub-touching workflows may still call `gh` directly, so keep it authenticated
-  (`gh auth status`).
+"Forge" is Archon's connection to the code host (GitHub): pack workflows read and
+write issues and pull requests through a forge plugin. The SDLC pack and the
+software factory need it, plus a GitHub credential (`gh auth login`, or `GH_TOKEN`
+or `GITHUB_TOKEN`):
 
-## Config: two scopes, one schema
+```bash
+archon plugin add coleam00/Archon/plugins/forge-github   # release binaries; source checkouts run it from source
+archon forge check --data '{"remote":"<the checkout remote URL>","operations":["pr.view","pr.merge"]}'
+```
+
+`forge check` proves access without starting a run: the `remote` form makes one read
+on the repository. The engine runs the same check when a pack workflow starts. See
+https://archon.diy/reference/forge/#check-forge-access-before-a-run-spends. Other
+GitHub-touching workflows may call `gh` directly, so keep it authenticated
+(`gh auth status`).
+
+## Config files
 
 | Scope | File | Wins |
 |---|---|---|
 | Repo | `<repo>/.archon/config.yaml` | over global |
-| Global/user | `~/.archon/config.yaml` | defaults |
+| Global | `~/.archon/config.yaml` | defaults |
 
 Read both before changing anything; change the narrowest scope that fits the ask.
-
-Key sections:
+The two files do not take the same keys:
 
 ```yaml
+# Both files
 assistants:
   claude:
     model: <default model for claude nodes>
@@ -119,17 +181,24 @@ aliases:                   # @name shortcuts resolvable in workflows
   "@fast":
     provider: ...
     model: ...
+
+# Global only
+defaultAssistant: claude   # the repo file spells it `assistant:`
+
+# Repo only
 defaults:
   loadDefaultWorkflows: true   # bundled archon-* pack
   loadDefaultCommands: true
 docs:
   path: docs/                  # where $DOCS_DIR points
 env:                           # per-project env vars injected into execution
-worktree:                      # repo scope only — see "Files agents need in worktrees"
+worktree:                      # global takes only worktree.linkFiles; see below
   baseBranch: main
   copyFiles:
     - .env
 ```
+
+The full list per file is at https://archon.diy/reference/configuration/.
 
 ### Files agents need in worktrees
 
@@ -166,7 +235,7 @@ Rules worth knowing before suggesting entries:
 
 Other common entries: `.vscode/`, `.claude/`, and local-only fixture or plans
 directories. Full semantics, including path-traversal rejection and the
-`worktree.path` interaction, are in `/reference/configuration/`.
+`worktree.path` interaction, are at https://archon.diy/reference/configuration/.
 
 Large caches can be linked instead of copied. `worktree.linkFiles` makes each
 listed path a symlink to the canonical repo, so every worktree shares one
@@ -178,18 +247,21 @@ for every project; a project's own `linkFiles` replaces that list, and `[]` turn
 it off. Windows refuses `linkFiles` (a junction is a real directory to git, so
 removing the worktree would delete the shared content); use `copyFiles` there.
 
-Prefer the typed commands over hand-editing when they exist — they validate:
+For global settings, prefer the typed commands over hand-editing; they validate:
 
 ```bash
 archon ai tier set large claude claude-<model> --effort high
 archon ai tier list --json     # configured vs built-in defaults
 archon ai alias set @fast pi minimax/MiniMax-M3
-archon ai key set openai                         # masked prompt, or key via stdin
+archon ai default codex
 ```
 
-Tier, alias, and default commands write install-wide settings unless you pass
-`--scope user`. Use the user scope for one person's preferences on a shared
-install; use the install scope for shared defaults.
+`ai tier`, `ai alias` and `ai default` write `~/.archon/config.yaml`, or with
+`--scope user` one person's preferences on a shared install. None of them writes a
+repository's `.archon/config.yaml`: a repo override is a hand edit of that file.
+
+Claude and Codex have built-in tiers. Pi has none: a Pi user sets `small`, `medium`
+and `large` with `archon ai tier set <tier> pi <vendor>/<model>`.
 
 After edits, confirm with `archon doctor` and one cheap probe:
 `archon workflow list` should load with no errors.
@@ -201,8 +273,7 @@ premium one — does not need to edit their main config. Create a **sparse YAML
 layer** holding only the keys it overrides, and load it per run with `--config`:
 
 ```yaml
-# e.g. .archon/config.free.yaml (operator-local; `.archon/config.*.yaml` is gitignored,
-# and `.archon/config.example.yaml` is the committed template to copy)
+# e.g. .archon/config.free.yaml; add it to .gitignore if it is one person's setup
 tiers:
   small:
     provider: pi
@@ -224,7 +295,7 @@ model is Pi's inner `<vendor>/<model>` reference, such as
 binding such as `--model large=pi/minimax/MiniMax-M3`.
 
 ```bash
-archon workflow run archon-build --item issue-42 --input issue=42 --config .config.free.yaml
+archon workflow run archon-build --item issue-42 --input issue=42 --config .archon/config.free.yaml
 ```
 
 Notes:

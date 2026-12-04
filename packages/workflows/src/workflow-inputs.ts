@@ -26,6 +26,7 @@
 import type { WorkflowDefinition } from './schemas/workflow';
 import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
 import type { JsonValue } from './output-ref';
+import { packSettingsKey } from './pack-key';
 
 /** A workflow's declared `inputs:` block, or undefined when it declares none. */
 export type DeclaredInputs = WorkflowDefinition['inputs'];
@@ -134,9 +135,9 @@ export function resolveCallerInputs(
   const setsSetting = Object.keys(supplied).filter(
     name => Object.hasOwn(settings, name) && !Object.hasOwn(callee.inputs ?? {}, name)
   );
-  if (setsSetting.length > 0) {
+  if (callee.pack !== undefined && setsSetting.length > 0) {
     throw new WorkflowInputContractError(
-      `${context}: ${calleeLabel} reads ${quoteNames(setsSetting)} as pack '${callee.pack?.key ?? ''}' setting${setsSetting.length === 1 ? '' : 's'}, which 'with:' cannot set. Set ${setsSetting.length === 1 ? 'it' : 'them'} in .archon/packs/${callee.pack?.key ?? ''}.yaml, or pass --input to the run.`,
+      `${context}: ${calleeLabel} reads ${quoteNames(setsSetting)} as pack '${callee.pack.key}' setting${setsSetting.length === 1 ? '' : 's'}, which 'with:' cannot set. Set ${setsSetting.length === 1 ? 'it' : 'them'} in .archon/packs/${packSettingsKey(callee.pack)}.yaml, or pass --input to the run.`,
       { undeclared: setsSetting }
     );
   }
@@ -186,11 +187,11 @@ export function parseInputAssignments(
   valueLabel: 'value' | 'path' = 'value'
 ): Record<string, string> {
   const parsed: Record<string, string> = {};
-  for (const assignment of assignments) {
+  for (const [index, assignment] of assignments.entries()) {
     const eq = assignment.indexOf('=');
     if (eq === -1) {
       throw new WorkflowInputContractError(
-        `Invalid input assignment '${assignment}': expected 'name=${valueLabel}'.`
+        `Invalid input assignment at position ${index + 1}: expected 'name=${valueLabel}'.`
       );
     }
     const name = assignment.slice(0, eq);

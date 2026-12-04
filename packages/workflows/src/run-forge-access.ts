@@ -17,17 +17,21 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   cliForgeResponseSchema,
+  type CliForgeResponse,
   type ForgeAccessRefusalKind,
   isForgeAccessRefusalKind,
+  remoteWithoutCredentials,
 } from '@archon/forge';
 import { execFileAsync, GitFailure } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import { readArchonCliCommand } from '@archon/paths/cli-command';
 import type { WorkflowEnvironment } from './deps';
 import type { JsonValue } from './output-ref';
-import { resolveRunStartInputs } from './pack-settings';
+import { resolveRunStartValues } from './pack-settings';
 import { resolveWorkflowGithubEnvironment, type WorkflowGithubDeps } from './run-credential-env';
 import type { ForgeRefusalFailure } from './schemas/resource-start';
+import type { RunRepositorySource } from './schemas/run-repository';
 import type { ResolvedWorkflow } from './schemas/workflow';
 
 const log = createLogger('workflow.run-forge-access');
@@ -94,7 +98,7 @@ export type ForgeCheckRequest = ({ remote: string } | { repo: ForgeRepository })
 /** One `forge check` answer: `undefined` when the forge can serve the run. */
 export type ForgeCheck = (
   request: ForgeCheckRequest,
-  context: { cliCommand: readonly string[]; env: NodeJS.ProcessEnv; cwd: string }
+  context: ForgeCliContext
 ) => Promise<Omit<ForgeRequirementFailure, 'remote'> | undefined>;
 
 /** Where the run starts: its checkout, and whether it executes in a container. */
@@ -163,7 +167,7 @@ export async function assertRunForgeAccess<
   }
   const target = await forgeTarget(workflow, needs.repository, site);
   if ('reason' in target) refuse([target]);
-  const cliCommand = hostCliCommand();
+  const cliCommand = readArchonCliCommand();
   if (cliCommand === undefined) {
     refuse([
       {
@@ -218,7 +222,7 @@ async function forgeTarget(
   const inputs =
     names === undefined
       ? undefined
-      : (await resolveRunStartInputs(site.settingsCwd, workflow, site.supplied)).inputs;
+      : (await resolveRunStartValues(site.settingsCwd, workflow, site.supplied)).inputs;
   const named = namedRepository(names, inputs);
   if (named !== undefined && 'missing' in named) {
     return {
@@ -250,6 +254,27 @@ async function forgeTarget(
     return true;
   });
   return { remotes: distinct };
+}
+
+/**
+ * Where the run's repository comes from, for its exec nodes (`ARCHON_RUN_REPOSITORY`): the
+ * repository the inputs it executes with name through the pack's `forge.repository`, else
+ * the project's registered repository URL without its credentials, else none. The
+ * checkout's remotes are not read: the registered URL is the one the run's GitHub App
+ * credential is minted for. Inputs that set only one of the two names name nothing here;
+ * refusing them is the start check's, and a continuation is not checked again.
+ */
+export function runRepositorySource(
+  workflow: Pick<ResolvedWorkflow, 'pack'>,
+  inputs: Readonly<Record<string, JsonValue>> | undefined,
+  repositoryUrl: string | null
+): RunRepositorySource {
+  const named = namedRepository(workflow.pack?.forge?.repository, inputs);
+  if (named !== undefined && 'repo' in named) return { repo: named.repo };
+  // The registered URL can carry a password or token; the run's nodes see it without one.
+  return repositoryUrl === null || repositoryUrl === ''
+    ? null
+    : { remote: remoteWithoutCredentials(repositoryUrl) };
 }
 
 /**
@@ -309,36 +334,36 @@ async function checkoutRemotes(cwd: string): Promise<{ name: string; url: string
   );
 }
 
-function hostCliCommand(): readonly string[] | undefined {
-  let argv: unknown;
-  try {
-    argv = JSON.parse(process.env.ARCHON_CLI_COMMAND ?? '');
-  } catch {
-    return undefined;
-  }
-  return Array.isArray(argv) &&
-    argv.length > 0 &&
-    argv.every((part): part is string => typeof part === 'string')
-    ? argv
-    : undefined;
+/** How the engine reaches `archon forge` as a run: its command, env and directory. */
+export interface ForgeCliContext {
+  readonly cliCommand: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+  readonly cwd: string;
 }
 
+/** One `archon forge` call's answer, or why there was none, without the child's output. */
+export type ForgeCliAnswer = { response: CliForgeResponse } | { unanswered: string };
+
 /**
- * Ask `archon forge check` about one remote or repository. The request goes through a
- * private file, not argv: a remote URL can carry a credential in its userinfo, and argv is
- * visible to other processes.
+ * Call `archon forge <subcommand>` the way the engine does: the request goes through a
+ * private file, not argv, because a remote URL can carry a credential in its userinfo and
+ * argv is visible to other processes. stderr is dropped, never stored or shown: the child
+ * holds the remote URL and the run's credential, and its stderr is unplanned output (a
+ * crash, a plugin's or git's error) that can echo either. A call still running after
+ * {@link CHECK_TIMEOUT_MS} is stopped.
  */
-const checkThroughCli: ForgeCheck = async (request, { cliCommand, env, cwd }) => {
-  const dir = await mkdtemp(join(tmpdir(), 'archon-forge-check-'));
+export async function forgeThroughCli(
+  subcommand: string,
+  request: object,
+  { cliCommand, env, cwd }: ForgeCliContext
+): Promise<ForgeCliAnswer> {
+  const dir = await mkdtemp(join(tmpdir(), 'archon-forge-call-'));
   try {
     const dataFile = join(dir, 'request.json');
     await writeFile(dataFile, JSON.stringify(request), { mode: 0o600 });
     let child: Bun.Subprocess<'ignore', 'pipe', 'ignore'>;
     try {
-      // stderr is dropped, never stored or shown: the child holds the remote URL and the
-      // run's credential, and its stderr is unplanned output (a crash, a plugin's or git's
-      // error) that can echo either. The no-answer refusal names the command to rerun instead.
-      child = Bun.spawn([...cliCommand, 'forge', 'check', '--json', '--data-file', dataFile], {
+      child = Bun.spawn([...cliCommand, 'forge', subcommand, '--json', '--data-file', dataFile], {
         cwd,
         env,
         stdin: 'ignore',
@@ -348,28 +373,26 @@ const checkThroughCli: ForgeCheck = async (request, { cliCommand, env, cwd }) =>
       });
     } catch (error) {
       return {
-        reason: 'check_failed',
-        message: `archon forge check could not start: ${(error as Error).message}`,
+        unanswered: `archon forge ${subcommand} could not start: ${(error as Error).message}`,
       };
     }
     const [stdout] = await Promise.all([new Response(child.stdout).text(), child.exited]);
     // `exited` reads 143 for a timeout; the child's own code and signal tell the two apart.
-    return forgeCheckFailure(
-      stdout,
-      { exitCode: child.exitCode, signalCode: child.signalCode },
-      request
-    );
+    return readForgeAnswer(subcommand, stdout, {
+      exitCode: child.exitCode,
+      signalCode: child.signalCode,
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-};
+}
 
-/** Read one `forge check` answer; exported for its tests. */
-export function forgeCheckFailure(
+/** Read one `archon forge` answer from its stdout; exported for its tests. */
+export function readForgeAnswer(
+  subcommand: string,
   stdout: string,
-  ended: { exitCode: number | null; signalCode: string | null },
-  request: ForgeCheckRequest
-): Omit<ForgeRequirementFailure, 'remote'> | undefined {
+  ended: { exitCode: number | null; signalCode: string | null }
+): ForgeCliAnswer {
   let raw: unknown;
   try {
     raw = JSON.parse(stdout);
@@ -377,11 +400,34 @@ export function forgeCheckFailure(
     raw = undefined;
   }
   const answer = cliForgeResponseSchema.safeParse(raw);
-  if (!answer.success) {
-    log.warn(ended, 'workflow.forge_check_unanswered');
+  if (answer.success) return { response: answer.data };
+  log.warn({ ...ended, subcommand }, 'workflow.forge_call_unanswered');
+  const { exitCode, signalCode } = ended;
+  if (signalCode !== null)
+    return {
+      unanswered: `archon forge ${subcommand} ended on ${signalCode} without an answer; a call still running after ${String(CHECK_TIMEOUT_MS / 1000)}s is stopped with SIGTERM`,
+    };
+  return {
+    unanswered:
+      stdout.trim() === ''
+        ? `archon forge ${subcommand} exited ${String(exitCode)} with no output`
+        : `archon forge ${subcommand} exited ${String(exitCode)} without a forge answer on stdout`,
+  };
+}
+
+/** Ask `archon forge check` about one remote or repository. */
+const checkThroughCli: ForgeCheck = async (request, context) =>
+  forgeCheckFailure(await forgeThroughCli('check', request, context), request);
+
+/** Read one `forge check` answer; exported for its tests. */
+export function forgeCheckFailure(
+  answer: ForgeCliAnswer,
+  request: ForgeCheckRequest
+): Omit<ForgeRequirementFailure, 'remote'> | undefined {
+  if ('unanswered' in answer) {
     return {
       reason: 'check_failed',
-      message: unansweredCheck(stdout, ended),
+      message: answer.unanswered,
       // A remote stays a placeholder and goes in a file, not argv: its URL can carry a
       // credential, and this remedy is stored.
       remedy:
@@ -390,8 +436,9 @@ export function forgeCheckFailure(
           : `Write \`${JSON.stringify({ remote: '<url>', operations: request.operations })}\` to a private file, with the remote's URL for <url>, and run \`archon forge check --json --data-file <file>\` in the project to see what it reports.`,
     };
   }
-  if (answer.data.ok) return undefined;
-  const { error, unsupported, remedy } = answer.data;
+  const { response } = answer;
+  if (response.ok) return undefined;
+  const { error, unsupported, remedy } = response;
   const reason = isForgeAccessRefusalKind(error.kind) ? error.kind : 'check_failed';
   return {
     reason,
@@ -399,15 +446,4 @@ export function forgeCheckFailure(
     ...(unsupported ? { unsupported } : {}),
     ...(remedy ? { remedy } : {}),
   };
-}
-
-function unansweredCheck(
-  stdout: string,
-  { exitCode, signalCode }: { exitCode: number | null; signalCode: string | null }
-): string {
-  if (signalCode !== null)
-    return `archon forge check ended on ${signalCode} without an answer; a check still running after ${String(CHECK_TIMEOUT_MS / 1000)}s is stopped with SIGTERM`;
-  return stdout.trim() === ''
-    ? `archon forge check exited ${String(exitCode)} with no output`
-    : `archon forge check exited ${String(exitCode)} without a forge answer on stdout`;
 }

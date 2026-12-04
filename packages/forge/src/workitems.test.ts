@@ -3,6 +3,7 @@ import { matchesForgeOperationResponse } from './response-match';
 import {
   contentDigest,
   forgeAuditResponse,
+  forgeOperationAuditSchema,
   forgeRequestSchema,
   forgeResponseSchema,
   type ForgeRequest,
@@ -325,6 +326,38 @@ test('a label-added read proves the item and label it was asked about', () => {
     expect(matches(request, answered(wrong))).toBe(false);
 });
 
+test('an opened-issue listing proves its repository, cutoff and open issues', () => {
+  const request = {
+    operationId: 'opened',
+    op: 'workitem.opened',
+    repo,
+    since: '2026-11-23T10:00:00Z',
+  } satisfies ForgeRequest;
+  const issue = {
+    ref,
+    kind: 'issue',
+    url: 'https://github.com/owner/repo/issues/7',
+    state: 'open',
+    createdAt: '2026-11-23T10:00:00Z',
+  };
+  const answered = (value: object): ForgeResponse =>
+    forgeResponseSchema.parse({
+      operationId: 'opened',
+      ok: true,
+      result: { op: request.op, value: { repo, since: request.since, items: [issue], ...value } },
+    });
+  expect(matches(request, answered({}))).toBe(true);
+  for (const wrong of [
+    { since: '2026-11-22T10:00:00Z' },
+    { items: [{ ...issue, createdAt: '2026-11-23T09:59:59Z' }] },
+    { items: [{ ...issue, state: 'closed' }] },
+    { items: [{ ...issue, ref: { ...ref, repo: { ...repo, path: 'other/repo' } } }] },
+  ])
+    expect(matches(request, answered(wrong))).toBe(false);
+  // A pull request is not an issue, so it cannot be in the answer at all.
+  expect(() => answered({ items: [{ ...issue, kind: 'pr' }] })).toThrow();
+});
+
 test('item and pull request views accept an author and still parse without one', () => {
   const author = { host: repo.host, id: '1', login: 'octo' };
   const pr = {
@@ -358,7 +391,7 @@ test('item and pull request views accept an author and still parse without one',
   }
 });
 
-test('pull request timestamps must agree with its state, and a view may omit them', () => {
+test('pull request timestamps and merge commit must agree with its state, and a view may omit them', () => {
   const pr = {
     schemaVersion: 1,
     ...ref,
@@ -373,13 +406,19 @@ test('pull request timestamps must agree with its state, and a view may omit the
   };
   const created = '2026-11-01T09:00:00Z';
   const later = '2026-11-02T09:00:00Z';
-  const parses = (state: string, timestamps?: object): boolean =>
+  const parses = (state: string, timestamps?: object, mergeCommit?: string | null): boolean =>
     forgeResponseSchema.safeParse({
       operationId: 'view',
       ok: true,
       result: {
         op: 'pr.view',
-        value: { pr: { ...pr, state }, title: '', body: '', timestamps },
+        value: {
+          pr: { ...pr, state },
+          title: '',
+          body: '',
+          timestamps,
+          ...(mergeCommit === undefined ? {} : { merge_commit: mergeCommit }),
+        },
       },
     }).success;
   expect(parses('open')).toBe(true);
@@ -390,6 +429,11 @@ test('pull request timestamps must agree with its state, and a view may omit the
   expect(parses('merged', { created_at: created, merged_at: null, closed_at: later })).toBe(false);
   expect(parses('closed', { created_at: created, merged_at: null, closed_at: null })).toBe(false);
   expect(parses('open', { created_at: created, merged_at: null, closed_at: later })).toBe(false);
+  // Only a merged pull request has a merge commit; a plugin released before the field omits it.
+  expect(parses('merged', undefined, 'a'.repeat(40))).toBe(true);
+  expect(parses('merged', undefined, null)).toBe(true);
+  expect(parses('open', undefined, null)).toBe(true);
+  expect(parses('open', undefined, 'a'.repeat(40))).toBe(false);
 });
 
 test('close proof verifies the issue, its closed state and the requested reason', () => {
@@ -411,8 +455,63 @@ test('close proof verifies the issue, its closed state and the requested reason'
     expect(matches(close, response(close.op, ref, wrong))).toBe(false);
 });
 
+test('assignee proof verifies the issue and the one login, compared case-insensitively', () => {
+  const add = {
+    operationId: 'assign',
+    op: 'workitem.assignee.add',
+    ref,
+    login: 'Octo',
+  } satisfies ForgeRequest;
+  const remove = { ...add, operationId: 'unassign', op: 'workitem.assignee.remove' } as const;
+  const result = (op: string, assignees: string[], workitem: object = item) =>
+    response(op, ref, { workitem, assignees });
+  expect(matches(add, result(add.op, ['other', 'octo']))).toBe(true);
+  expect(matches(add, result(add.op, ['other']))).toBe(false);
+  expect(matches(add, result(add.op, ['octo'], { ...item, ref: { ...ref, number: 4 } }))).toBe(
+    false
+  );
+  expect(matches(remove, result(remove.op, ['other']))).toBe(true);
+  expect(matches(remove, result(remove.op, ['other', 'OCTO']))).toBe(false);
+});
+
+test('the acting account answers on the requested repository and host', () => {
+  const request = { operationId: 'self', op: 'actor.self', repo } satisfies ForgeRequest;
+  const self = { host: repo.host, id: '7', login: 'octo', type: 'user' };
+  expect(matches(request, read('actor.self', { repo, actor: self }))).toBe(true);
+  expect(
+    matches(request, read('actor.self', { repo, actor: { ...self, host: 'other.example' } }))
+  ).toBe(false);
+  expect(
+    matches(request, read('actor.self', { repo: { ...repo, path: 'a/b' }, actor: self }))
+  ).toBe(false);
+});
+
 const read = (op: string, value: object): ForgeResponse =>
   forgeResponseSchema.parse({ operationId: 'read', ok: true, result: { op, value } });
+
+test('assignee and acting-account audits record identity, never an issue title', () => {
+  const audit = (operation: string, result: ForgeResponse) =>
+    forgeOperationAuditSchema.parse({
+      operationId: 'audit',
+      operation,
+      target: repo,
+      plugin: null,
+      result: forgeAuditResponse(result),
+      retries: 0,
+      durationMs: 1,
+    });
+  const self = { host: repo.host, id: '7', login: 'octo', type: 'user' };
+  expect(audit('actor.self', read('actor.self', { repo, actor: self })).result).toMatchObject({
+    ok: true,
+    result: { value: { repo, actor: self } },
+  });
+  const assigned = response('workitem.assignee.add', ref, {
+    workitem: { ...item, title: 'sentinel title' },
+    assignees: ['octo'],
+    title: 'sentinel title',
+  });
+  expect(JSON.stringify(audit('workitem.assignee.add', assigned))).not.toContain('sentinel');
+});
 
 test('a search answers its repository, words, kind, state and limit', () => {
   const request = {
@@ -493,5 +592,57 @@ test('a check log answers its unit within the size asked for, or says the unit h
   });
   expect(forgeAuditResponse(logged({ kind: 'none', reason: 'log_unavailable' }))).toMatchObject({
     result: { value: { log: { kind: 'none', reason: 'log_unavailable' } } },
+  });
+});
+
+test('an overview answers its repository, window and limit with open items of each kind', () => {
+  const request = {
+    operationId: 'read',
+    op: 'repo.overview',
+    repo,
+    since: '2026-11-20T00:00:00Z',
+    limit: 1,
+  } satisfies ForgeRequest;
+  const issue = { ...item, title: 'sentinel title', updatedAt: '2026-11-21T10:00:00Z' };
+  const pr = { ...issue, kind: 'pr', url: 'https://forge.example/group/team/repo/pulls/3' };
+  const overview = (value: object): ForgeResponse =>
+    read(request.op, {
+      repo,
+      since: request.since,
+      url: 'https://forge.example/group/team/repo',
+      name: 'group/team/repo',
+      description: 'sentinel description',
+      stats: { issues_open: { count: 0, url: 'https://forge.example/group/team/repo/issues' } },
+      pull_requests: [pr],
+      issues: [issue],
+      ...value,
+    });
+  expect(matches(request, overview({}))).toBe(true);
+  expect(matches(request, overview({ pull_requests: undefined, issues: undefined }))).toBe(true);
+  for (const wrong of [
+    overview({ repo: { ...repo, path: 'other/repo' } }),
+    overview({ since: '2026-11-19T00:00:00Z' }),
+    overview({ issues: [issue, issue] }),
+    overview({ issues: [{ ...issue, state: 'closed' }] }),
+    overview({ issues: [pr] }),
+    overview({
+      pull_requests: [{ ...pr, ref: { ...ref, repo: { ...repo, path: 'other/repo' } } }],
+    }),
+  ])
+    expect(matches(request, wrong)).toBe(false);
+
+  const audit = forgeAuditResponse(overview({}));
+  expect(JSON.stringify(audit)).not.toContain('sentinel');
+  expect(audit).toMatchObject({
+    result: {
+      value: {
+        description: { digest: contentDigest('sentinel description') },
+        issues: [{ ref, content: { digest: contentDigest('sentinel title') } }],
+        stats: { issues_open: { count: 0 } },
+      },
+    },
+  });
+  expect(forgeAuditResponse(overview({ description: null }))).toMatchObject({
+    result: { value: { description: null } },
   });
 });

@@ -139,8 +139,13 @@ export const workItemCreateRequestSchema = requestBase
     title: text,
     body: text,
     marker: oneLine('marker').describe(
-      "Chosen for this one item and used by no other; a create that repeats a marker returns the item it first created. The body's first line must be this marker."
+      "Chosen for this one item and used by no other. A create that repeats a marker reads the item it first created without writing: it returns that item with changed:false, unless the request names labels the item no longer carries, when it is refused with conflict naming them. The body's first line must be this marker."
     ),
+    labels: labelNamesSchema
+      .optional()
+      .describe(
+        'Names of labels sent in the create request itself. Every name must exist already. A fresh create answers applied only when the issue reads back with all of them; if the forge drops them it is unverified and the unlabelled issue can remain. A create that recovers an issue never adds labels: it answers applied when the issue carries them all and is refused otherwise.'
+      ),
   })
   .refine(
     value => value.body.split(/\r?\n/, 1)[0] === value.marker,
@@ -166,6 +171,29 @@ export const workItemLabelRemoveRequestSchema = requestBase.extend({
   subject: forgeSubjectRefSchema,
   name: text,
 });
+/**
+ * One user assigned to or unassigned from an issue by login, leaving the issue's other
+ * assignees alone. A user the forge would not assign is refused, never dropped.
+ */
+export const workItemAssigneeAddRequestSchema = requestBase.extend({
+  op: z.literal('workitem.assignee.add'),
+  ref: workItemRefSchema,
+  login: text,
+});
+export const workItemAssigneeRemoveRequestSchema = requestBase.extend({
+  op: z.literal('workitem.assignee.remove'),
+  ref: workItemRefSchema,
+  login: text,
+});
+/** The forge account the plugin's credential acts as for `repo`, such as to assign it. */
+export const actorSelfRequestSchema = requestBase.extend({
+  op: z.literal('actor.self'),
+  repo: repoRefSchema,
+});
+export const actorSelfSchema = z.object({
+  repo: repoRefSchema,
+  actor: sourceActorSchema.extend({ login: text }),
+});
 export const closeReasonSchema = z.enum(['completed', 'not_planned', 'duplicate']);
 /** Close an issue, recording why. An issue already closed for another reason is refused. */
 export const workItemCloseRequestSchema = requestBase.extend({
@@ -188,6 +216,15 @@ export const workItemLabelAddedRequestSchema = requestBase.extend({
   op: z.literal('workitem.label.added'),
   subject: forgeSubjectRefSchema,
   name: text,
+});
+/**
+ * The open issues of one repository created at or after `since`, never pull requests. An
+ * install with no webhooks reads it to start work on newly opened issues.
+ */
+export const workItemOpenedRequestSchema = requestBase.extend({
+  op: z.literal('workitem.opened'),
+  repo: repoRefSchema,
+  since: z.iso.datetime({ offset: true }),
 });
 /** The most matches one `workitem.search` returns, and the count it returns when none is asked for. */
 export const WORKITEM_SEARCH_MAX_LIMIT = 100;
@@ -418,6 +455,9 @@ export const attachmentContentTypeSchema = z.enum([
   'image/gif',
   'image/webp',
 ]);
+// A pattern rather than `z.base64()`: its JSON Schema `contentEncoding` keyword is
+// one the script API type generator cannot state.
+export const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /** The most decoded bytes one `attachment.put` stores. */
 export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
 /**
@@ -431,14 +471,9 @@ export const attachmentPutRequestSchema = requestBase.extend({
   op: z.literal('attachment.put'),
   repo: repoRefSchema,
   contentType: attachmentContentTypeSchema,
-  // A pattern rather than `z.base64()`: its JSON Schema `contentEncoding` keyword is
-  // one the script API type generator cannot state.
   content: z
     .string()
-    .regex(
-      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/,
-      'content must be base64'
-    )
+    .regex(BASE64_PATTERN, 'content must be base64')
     .refine(
       value => {
         const bytes = Buffer.byteLength(value, 'base64');
@@ -479,11 +514,13 @@ export const lifecycleReadRequestSchemas = [
   prThreadsRequestSchema,
   workItemListRequestSchema,
   workItemLabelAddedRequestSchema,
+  workItemOpenedRequestSchema,
   workItemSearchRequestSchema,
   workItemCommentsRequestSchema,
   prMergeStateRequestSchema,
   prFilesRequestSchema,
   repoFileRequestSchema,
+  actorSelfRequestSchema,
 ] as const;
 export const mutationRequestSchemas = [
   prMergeRequestSchema,
@@ -500,6 +537,8 @@ export const mutationRequestSchemas = [
   workItemLabelsSetRequestSchema,
   workItemLabelAddRequestSchema,
   workItemLabelRemoveRequestSchema,
+  workItemAssigneeAddRequestSchema,
+  workItemAssigneeRemoveRequestSchema,
   repoLabelEnsureRequestSchema,
   prThreadReplyRequestSchema,
   prThreadResolveRequestSchema,
@@ -538,9 +577,21 @@ export const prViewSchema = z.object({
   author: authorSchema,
   // Absent means the plugin does not report timestamps, as an older protocol-1 plugin does not.
   timestamps: prTimestampsSchema.optional(),
+  /**
+   * The commit a merged pull request landed as, read from the pull request's own record,
+   * so it stays readable after its base branch is gone; null until it is merged. Absent
+   * means the plugin does not report it, as one released before the field does not.
+   */
+  merge_commit: gitObjectIdSchema.nullable().optional(),
 });
-/** Timestamps that contradict the pull request's state are a malformed answer, not a fact. */
-const prViewResultSchema = prViewSchema.superRefine(({ pr, timestamps }, ctx) => {
+/** Timestamps or a merge commit that contradict the pull request's state are a malformed answer, not a fact. */
+const prViewResultSchema = prViewSchema.superRefine(({ pr, timestamps, merge_commit }, ctx) => {
+  if (merge_commit && pr.state !== 'merged')
+    ctx.addIssue({
+      code: 'custom',
+      message: `A ${pr.state} pull request has no merge commit`,
+      path: ['merge_commit'],
+    });
   if (!timestamps) return;
   const consistent =
     pr.state === 'open'
@@ -568,6 +619,17 @@ export const workItemListSchema = z.object({
   repo: repoRefSchema,
   label: text,
   items: z.array(workItemListItemSchema),
+});
+/** Each issue with when it was created and, when the plugin reports one, who opened it. */
+export const workItemOpenedSchema = z.object({
+  repo: repoRefSchema,
+  since: z.iso.datetime({ offset: true }),
+  items: z.array(
+    workItemRecordSchema.extend({
+      createdAt: z.iso.datetime({ offset: true }),
+      author: sourceActorSchema.nullable().optional(),
+    })
+  ),
 });
 /** `added` is null when the forge records no add of the label, such as one never added. */
 export const workItemLabelAddedSchema = z.object({
@@ -654,11 +716,13 @@ export const lifecycleReadResultSchemas = [
   z.object({ op: repoLabelsListRequestSchema.shape.op, value: repoLabelsListSchema }),
   z.object({ op: workItemListRequestSchema.shape.op, value: workItemListSchema }),
   z.object({ op: workItemLabelAddedRequestSchema.shape.op, value: workItemLabelAddedSchema }),
+  z.object({ op: workItemOpenedRequestSchema.shape.op, value: workItemOpenedSchema }),
   z.object({ op: workItemSearchRequestSchema.shape.op, value: workItemSearchSchema }),
   z.object({ op: workItemCommentsRequestSchema.shape.op, value: workItemCommentsSchema }),
   z.object({ op: prMergeStateRequestSchema.shape.op, value: prMergeStateSchema }),
   z.object({ op: prFilesRequestSchema.shape.op, value: prFilesSchema }),
   z.object({ op: repoFileRequestSchema.shape.op, value: repoFileSchema }),
+  z.object({ op: actorSelfRequestSchema.shape.op, value: actorSelfSchema }),
 ] as const;
 export const mutationResultSchemas = [
   z.object({
@@ -668,6 +732,10 @@ export const mutationResultSchemas = [
       markerDigest: text,
       titleDigest: text,
       bodyDigest: text,
+      // The item's labels as read back, fresh or recovered. Must hold every name the request
+      // named; a plugin that predates the field then fails the response check rather than
+      // dropping them.
+      labels: labelNamesSchema.optional(),
     }),
   }),
   z.object({
@@ -682,6 +750,15 @@ export const mutationResultSchemas = [
   z.object({
     op: workItemLabelRemoveRequestSchema.shape.op,
     value: appliedSchema.extend({ workitem: subjectRecordSchema, labels: labelNamesSchema }),
+  }),
+  // `assignees` is the issue's complete set of assignee logins as read back after the write.
+  z.object({
+    op: workItemAssigneeAddRequestSchema.shape.op,
+    value: appliedSchema.extend({ workitem: workItemRecordSchema, assignees: z.array(text) }),
+  }),
+  z.object({
+    op: workItemAssigneeRemoveRequestSchema.shape.op,
+    value: appliedSchema.extend({ workitem: workItemRecordSchema, assignees: z.array(text) }),
   }),
   z.object({
     op: repoLabelEnsureRequestSchema.shape.op,

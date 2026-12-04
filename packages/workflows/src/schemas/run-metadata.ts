@@ -14,6 +14,7 @@ import {
 } from '../output-ref';
 import { runStopReasonSchema, type RunStopReason } from './run-terminal-reason';
 import { workflowSourceSchema } from './workflow';
+import { fileSettingRefusalSchema } from './pack-settings';
 
 /**
  * Keys the sub-run machinery writes into a child run's untyped `metadata` JSONB, and the
@@ -221,10 +222,10 @@ export function readAsksResult(metadata: Record<string, unknown>): JsonValue | u
 }
 
 /**
- * Set by the completing write of a top-level run on an item that stopped the item: it
- * completed with a declared outcome that is not final (`returns.final`), its end started
- * nothing, and it left no ask or wait. The attention queue lists the item as `stopped`
- * while this run is the newest on it. `summary` is the declared `returns.summary` value,
+ * Set by the completing write of a top-level run on an item that stopped the item: its
+ * ending left no ask or wait and ended nothing (`itemFate` is `stops`), whatever it started.
+ * The attention queue lists it while this run is the newest step on its item and no start
+ * the run caused is still unprepared or queued. `summary` is the declared `returns.summary` value,
  * or null. Older binaries read metadata as an open record and ignore the key.
  *
  * Admission also sets it, with `limit`, on the completed run whose end or settled asks
@@ -258,14 +259,15 @@ export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
  * the checkout could not be handed on (`checkout_refused`), a mapped input named nothing
  * (`inputs_unmapped`), or the items it links to could not be read or hold no such link
  * (`link_refused`). In preparation: the cause when the engine types it
- * (`no_default_provider`), else the stage that failed, as the binding's `error` stores it.
- * Never the exception text, which can hold secret values.
+ * (`no_default_provider`, `file_setting_missing`), else the stage that failed, as the
+ * binding's `error` stores it. Never the exception text, which can hold secret values.
  */
 export const startRefusalReasonSchema = z.enum([
   'checkout_refused',
   'inputs_unmapped',
   'link_refused',
   'no_default_provider',
+  'file_setting_missing',
   'run_as_user_failed',
   'run_configuration_failed',
   'launch_preparation_failed',
@@ -283,7 +285,7 @@ export const handoffRefusalSchema = z.object({
 
 /**
  * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
- * workflow it was for, why, and when.
+ * workflow it was for, why, and when. `fileSetting` is set with `file_setting_missing`.
  */
 export const stoppedRefusalSchema = z.object({
   receiptId: z.string(),
@@ -291,10 +293,10 @@ export const stoppedRefusalSchema = z.object({
   workflow: z.string(),
   reason: startRefusalReasonSchema,
   refusedAt: z.string(),
+  fileSetting: fileSettingRefusalSchema.optional(),
 });
 export type StoppedRefusal = z.infer<typeof stoppedRefusalSchema>;
 
-/** The metadata that marks a completed run as having stopped its item. */
 /** A recorded stop: why the run stopped its item, and the starts its end caused that were refused. */
 export interface ItemStopped {
   summary: string | null;
@@ -725,6 +727,8 @@ export const workflowSourceMetadataSchema = z.object({
    * Optional only for runs created before this field shipped.
    */
   source_config: workflowSourceConfigSchema.optional(),
+  /** Key of the store entry `root` links to, checked on resume; absent before the store. */
+  store_key: z.string().optional(),
   file_count: z.number(),
   byte_count: z.number(),
   /**
@@ -779,12 +783,10 @@ export function isContainerRun(run: { metadata?: Record<string, unknown> }): boo
   return run.metadata?.[CONTAINER_ISOLATION_MARKER.key] === CONTAINER_ISOLATION_MARKER.value;
 }
 
-export const ownedWorktreeSchema = z
-  .object({
-    envId: z.string().min(1),
-    creationId: z.string().uuid(),
-  })
-  .strict();
+export const ownedWorktreeSchema = z.object({
+  envId: z.string().min(1),
+  creationId: z.string().uuid(),
+});
 export type OwnedWorktree = z.infer<typeof ownedWorktreeSchema>;
 
 export function readOwnedWorktree(

@@ -2,11 +2,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { z } from '@hono/zod-openapi';
 import {
   type ForgeEvent,
+  isObservedOnlyEvent,
+  admittedLabellers,
   mapForgeInputs,
   matchForgeEvent,
+  predicateValues,
   readForgeEventField,
 } from '@archon/forge';
-import { normalizeGitHubWebhook, reviewState } from './normalize-event';
+import { normalizeGitHubWebhook } from './normalize-event';
+import {
+  commitCheckEvents,
+  type ObservedEvent,
+  prCheckEvents,
+  reviewEvents,
+} from './observed-events';
 export { githubSourceCapabilities as capabilities } from './normalize-event';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
@@ -19,7 +28,9 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type {
   ObservedLabels,
+  ObservedOpenedIssues,
   SourceObservation,
+  UnservedBinding,
   WebhookSourcePlugin,
   WebhookSourcePluginFactory,
   WebhookSourceResult,
@@ -34,25 +45,32 @@ type EvaluatedBinding = NonNullable<
 >[number];
 
 /**
- * The wake a binding hands the engine: the value of its `about` field, which the engine
- * matches against the open waits. The plugin reads the value and compares nothing.
+ * The wake a binding hands the engine: the value of its `about` field and the issue or pull
+ * request the event names, which the engine matches against the open waits, and the rest as
+ * configured. The plugin reads the values and compares nothing; what `inputs` and `checkout`
+ * read from the waiting run is the engine's to resolve.
  */
 function wakeOf(
   wake: NonNullable<z.infer<typeof githubSourceBindingSchema>['wake']>,
   event: ForgeEvent
 ): { wake: BindingWake } | { reason: string } {
-  const about = readForgeEventField(event, wake.about.field);
+  const { workflow, about: aboutField, ...carried } = wake;
+  const about = readForgeEventField(event, aboutField.field);
+  const kind = readForgeEventField(event, 'subject.kind');
+  const number = readForgeEventField(event, 'subject.number');
   if (typeof about === 'string' && about !== '')
     return {
       wake: {
-        workflowName: wake.workflow,
-        wait: wake.wait,
+        ...carried,
+        workflowName: workflow,
         about,
-        ...(wake.input === undefined ? {} : { input: wake.input }),
+        ...((kind === 'pr' || kind === 'issue') && typeof number === 'number'
+          ? { subject: { kind, number } }
+          : {}),
       },
     };
   const state = about === undefined || about === null || about === '' ? 'missing' : 'not text';
-  return { reason: `Wake: field '${wake.about.field}' is ${state}` };
+  return { reason: `Wake: field '${aboutField.field}' is ${state}` };
 }
 
 /** The start one configured binding makes of `event`, or why it makes none. */
@@ -61,15 +79,22 @@ function evaluateBinding(
   event: ForgeEvent
 ): { start: ResourceStartBindingIntent } | { skipped: EvaluatedBinding } {
   const bindingRevision = createHash('sha256').update(JSON.stringify(binding)).digest('hex');
-  const skipped = (status: EvaluatedBinding['status'], reason: string) => ({
-    skipped: { bindingId: binding.bindingId, bindingRevision, status, reason },
-  });
   const { selector, inputMapping, item, wake, ...intent } = binding;
+  // The item is mapped first, so a refusal past it says which item it was for.
+  const itemKey = item ? mappedItemKey(item, readForgeEventField(event, item.field)) : undefined;
+  const skipped = (status: EvaluatedBinding['status'], reason: string) => ({
+    skipped: {
+      bindingId: binding.bindingId,
+      bindingRevision,
+      status,
+      reason,
+      ...(itemKey?.ok === true ? { itemKey: itemKey.key } : {}),
+    },
+  });
   if (!matchForgeEvent(selector, event)) return skipped('unmatched', 'selector_did_not_match');
+  if (itemKey && !itemKey.ok) return skipped('rejected', `Item: ${itemKey.reason}`);
   const mapped = mapForgeInputs(inputMapping, event);
   if (!mapped.ok) return skipped('rejected', `Input '${mapped.input}': ${mapped.reason}`);
-  const itemKey = item ? mappedItemKey(item, readForgeEventField(event, item.field)) : undefined;
-  if (itemKey && !itemKey.ok) return skipped('rejected', `Item: ${itemKey.reason}`);
   const woken = wake ? wakeOf(wake, event) : undefined;
   if (woken && 'reason' in woken) return skipped('rejected', woken.reason);
   // Field mappings carry event content; literal mappings are the operator's own values.
@@ -108,10 +133,11 @@ type ObserveInput = Parameters<NonNullable<WebhookSourcePlugin['observe']>>[0];
 type ObservedWait = ObserveInput['waits'][number];
 type ObservedWaitRef = SourceObservation['unserved'][number]['wait'];
 
-/** What one forge read is for: the checks at a commit, or a pull request's reviews. */
+/** What one forge read is for: the checks at a commit, or a pull request's reviews or checks. */
 type ObserveTarget =
   | { kind: 'commit'; remote: string; revision: string }
-  | { kind: 'pr'; remote: string; number: number };
+  | { kind: 'pr-reviews'; remote: string; number: number }
+  | { kind: 'pr-checks'; remote: string; number: number; revision: string };
 
 /** The pull request number an item key names under `binding`'s item mapping, if it names one. */
 function prNumberOf(binding: GitHubSourceBinding, itemKey: string): number | undefined {
@@ -130,89 +156,98 @@ function targetOf(
   const field = binding.wake?.about.field;
   if (binding.selector.kind === 'check.changed' && field === 'check.revision')
     return { kind: 'commit', remote: wait.remote, revision: wait.about };
-  if (binding.selector.kind === 'review.changed' && field === 'review.commit') {
-    const number = prNumberOf(binding, wait.itemKey);
-    return number === undefined
-      ? { reason: `item '${wait.itemKey}' names no pull request under the binding's item mapping` }
-      : { kind: 'pr', remote: wait.remote, number };
+  // Reviews, and the checks a pull request's base requires, are read through the pull
+  // request the wait names: its subject, or the number its item key ends with. Settled
+  // checks are read at the wait's commit, not the head, so a push after the last check
+  // finished does not lose them; the pull request only names the base.
+  const kind =
+    binding.selector.kind === 'review.changed' && field === 'review.commit'
+      ? 'pr-reviews'
+      : binding.selector.kind === 'checks.settled' && field === 'checks.revision'
+        ? 'pr-checks'
+        : undefined;
+  if (kind !== undefined) {
+    const { subject } = wait;
+    const number = subject === null ? prNumberOf(binding, wait.itemKey) : subject.number;
+    if (subject?.kind === 'issue' || number === undefined)
+      return {
+        reason: `the wait names no pull request, as its subject or as item '${wait.itemKey}'`,
+      };
+    return kind === 'pr-checks'
+      ? { kind, remote: wait.remote, number, revision: wait.about }
+      : { kind, remote: wait.remote, number };
   }
   return { reason: `${binding.selector.kind} wakes about ${String(field)} are not observed` };
 }
 
 /**
- * The events a webhook would have carried for what one target reads, each with the key that
- * makes it one delivery. Built in a fixed key order, so the same state digests the same on
- * every pass.
+ * The events one target's read makes, each with the key that makes it one delivery; for a
+ * pull request's checks, also why they cannot settle when the read knows.
  */
 async function targetEvents(
   target: ObserveTarget,
   forge: ObserveInput['forge']
-): Promise<{ host: string; events: { key: string; event: ForgeEvent }[] }> {
+): Promise<{ host: string; events: ObservedEvent[]; cannotSettle: string | null }> {
   if (target.kind === 'commit') {
     const observed = await forge.commitChecks({ remote: target.remote, revision: target.revision });
-    const repo = { host: observed.repo.host, path: observed.repo.path };
-    const events = observed.units.map(unit => ({
-      key: `check:${repo.host}/${repo.path}@${observed.revision}:${unit.unit.kind}:${unit.unit.id}:${unit.phase}:${unit.nativeResult ?? ''}`,
-      event: {
-        kind: 'check.changed',
-        action: 'changed',
-        repo,
-        revision: observed.revision,
-        unit: { kind: unit.unit.kind, id: unit.unit.id, name: unit.unit.name },
-        nativeState: unit.nativeState,
-        phase: unit.phase,
-        nativeResult: unit.nativeResult,
-        result: unit.result,
-        // A check event names no subject; no binding field reads its pull requests.
-        pullRequests: [],
-      },
-    })) satisfies { key: string; event: ForgeEvent }[];
-    return { host: repo.host, events };
+    return { host: observed.repo.host, events: commitCheckEvents(observed), cannotSettle: null };
+  }
+  if (target.kind === 'pr-checks') {
+    const { remote, number, revision } = target;
+    const observed = await forge.prChecks({ remote, number, revision });
+    return {
+      host: observed.ref.repo.host,
+      events: prCheckEvents(observed),
+      // A plugin released before this field answers null without a reason; say why anyway,
+      // because `required: null` alone never settles a commit.
+      cannotSettle:
+        observed.required === null
+          ? `the checks cannot settle: ${observed.requiredUnknownReason ?? "the base branch's required checks are unknown"}`
+          : null,
+    };
   }
   const observed = await forge.prReviews({ remote: target.remote, number: target.number });
-  const pr = {
-    repo: { host: observed.ref.repo.host, path: observed.ref.repo.path },
-    number: observed.ref.number,
-  };
-  const events: { key: string; event: ForgeEvent }[] = [];
-  for (const item of observed.items) {
-    // A pending review is not submitted yet; a webhook would not have carried it.
-    if (item.kind !== 'review' || item.state === null || /^pending$/i.test(item.state)) continue;
-    const nativeState = item.state.toLowerCase();
-    const action = nativeState === 'dismissed' ? 'dismissed' : 'submitted';
-    events.push({
-      key: `review:${pr.repo.host}/${pr.repo.path}#${String(pr.number)}:${item.id}:${action}`,
-      event: {
-        kind: 'review.changed',
-        action,
-        pr,
-        review: {
-          id: item.id,
-          state: reviewState(nativeState),
-          nativeState,
-          commit: item.commit,
-          author: item.author,
-        },
-      },
-    });
-  }
-  return { host: pr.repo.host, events };
+  return { host: observed.ref.repo.host, events: reviewEvents(observed), cannotSettle: null };
+}
+
+/** What one wait's read admits, or why it cannot: its binding's start, or the reasons. */
+function acceptancesForWait(
+  sourceInstanceId: string,
+  receivedAt: string,
+  config: GitHubSourceConfig,
+  wait: ObservedWaitRef,
+  binding: GitHubSourceBinding,
+  read: Awaited<ReturnType<typeof targetEvents>>
+): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
+  if (read.host !== config.host)
+    return {
+      acceptances: [],
+      unserved: [{ wait, reason: `the wait's repository is not on ${config.host}` }],
+    };
+  const result = waitAcceptances(sourceInstanceId, receivedAt, wait, binding, read.events);
+  // Only a wait the read could not wake needs a reason; a settled one has its acceptance.
+  if (result.acceptances.length === 0 && result.unserved.length === 0 && read.cannotSettle !== null)
+    result.unserved.push({ wait, reason: read.cannotSettle });
+  return result;
 }
 
 /**
- * The events a webhook would have delivered for the state each open wait names, as
- * acceptances of the bindings that wake those waits. Only a binding that wakes a wait is
- * evaluated here: observing checks and reviews must not start a binding nobody waits on,
- * which would also start twice on an install that receives webhooks too. (Label bindings
- * start without a wait; `observeLabels` handles them.) Each acceptance is for one binding
- * and the wait's item, so a wait that opens later on another item, or for another binding,
- * is a new delivery and not a replay of one made before it existed.
+ * The events a webhook would have delivered for the state each open wait names, and the
+ * settled state of a pull request's checks, as acceptances of the bindings that wake those
+ * waits.
+ * Only a binding that wakes a wait is evaluated here: observing checks and reviews must not
+ * start a binding nobody waits on, which would also start twice on an install that receives
+ * webhooks too. No webhook carries `checks.settled`, so a source that receives webhooks
+ * serves it only by observing. (Label bindings start without a wait;
+ * `observeLabels` handles them.) Each acceptance is for one binding and the wait's item, so
+ * a wait that opens later on another item, or for another binding, is a new delivery and not
+ * a replay of one made before it existed.
  */
 async function observeWaits(
   sourceInstanceId: string,
   config: GitHubSourceConfig,
   { waits, forge }: ObserveInput
-): Promise<Omit<SourceObservation, 'labelAcceptances' | 'labelFailures'>> {
+): Promise<Omit<SourceObservation, 'labelAcceptances' | 'labelFailures' | 'openedIssueFailures'>> {
   const { targets, unserved } = planTargets(config, waits);
   const failed: SourceObservation['failed'] = [];
   const acceptances: SourceReceiptAcceptance[] = [];
@@ -228,11 +263,7 @@ async function observeWaits(
       continue;
     }
     for (const { wait, binding } of served) {
-      if (read.host !== config.host) {
-        unserved.push({ wait, reason: `the wait's repository is not on ${config.host}` });
-        continue;
-      }
-      const result = waitAcceptances(sourceInstanceId, receivedAt, wait, binding, read.events);
+      const result = acceptancesForWait(sourceInstanceId, receivedAt, config, wait, binding, read);
       acceptances.push(...result.acceptances);
       unserved.push(...result.unserved);
     }
@@ -264,7 +295,12 @@ function planTargets(
       itemKey: wait.itemKey,
     };
     const bindings = config.bindings.filter(
-      binding => binding.wake?.workflow === wait.workflowName && binding.wake.wait === wait.event
+      binding =>
+        binding.wake?.workflow === wait.workflowName &&
+        binding.wake.wait === wait.event &&
+        // Past its deadline a wait is still read for settled checks only: no webhook carries
+        // them. Checks and reviews keep their cutoff at the deadline.
+        (wait.pastDeadline !== true || isObservedOnlyEvent(binding.selector.kind))
     );
     // Another source may serve a wait this one binds nothing to.
     if (bindings.length === 0) continue;
@@ -294,7 +330,7 @@ function waitAcceptances(
   receivedAt: string,
   wait: ObservedWaitRef,
   binding: GitHubSourceBinding,
-  events: readonly { key: string; event: ForgeEvent }[]
+  events: readonly ObservedEvent[]
 ): { acceptances: SourceReceiptAcceptance[]; unserved: SourceObservation['unserved'] } {
   const acceptances: SourceReceiptAcceptance[] = [];
   const rejections = new Set<string>();
@@ -328,16 +364,24 @@ function waitAcceptances(
         sourceActor: null,
       },
       outcome: 'matched',
-      // The observation knows the wait's item, so the start goes to that item only.
-      bindings: [{ ...evaluated.start, itemKey: wait.itemKey }],
+      // Matched as its webhook's would be, and only against the wait on the item this
+      // observation is for, which stays apart from any item the binding maps.
+      bindings: [
+        {
+          ...evaluated.start,
+          ...(evaluated.start.wake && {
+            wake: { ...evaluated.start.wake, observedItemKey: wait.itemKey },
+          }),
+        },
+      ],
     });
   }
   return { acceptances, unserved: [...rejections].map(reason => ({ wait, reason })) };
 }
 
 /**
- * The label reads this source's `label.changed` bindings name, one per label name, and the
- * label bindings it cannot observe, with why.
+ * The label reads this source's `label.changed` bindings name, one per label name with the
+ * labellers its binding admits, and the label bindings it cannot observe, with why.
  */
 function labelReadsOf(config: GitHubSourceConfig): ObservedLabels {
   const reads: ObservedLabels['reads'] = [];
@@ -345,18 +389,140 @@ function labelReadsOf(config: GitHubSourceConfig): ObservedLabels {
   for (const binding of config.bindings) {
     const { selector, bindingId } = binding;
     if (selector.kind !== 'label.changed') continue;
-    const names = (selector.predicates ?? []).flatMap(predicate =>
-      predicate.field !== 'label.name'
-        ? []
-        : predicate.equals === undefined
-          ? (predicate.in ?? [])
-          : [predicate.equals]
-    );
+    const names = predicateValues(selector, 'label.name').flat();
+    const labellers = admittedLabellers(selector);
     const read = labelReadOf(config, binding, names);
     if ('reason' in read) unserved.push({ bindingId, reason: read.reason });
-    else for (const label of new Set(names)) reads.push({ bindingId, repo: read.repo, label });
+    else
+      for (const label of new Set(names))
+        reads.push({ bindingId, repo: read.repo, label, ...(labellers && { labellers }) });
   }
   return { reads, unserved };
+}
+
+/**
+ * The opened-issue reads this source's `issue.lifecycle` bindings name, one per binding,
+ * with the opened-issue bindings it cannot observe; and, apart from those, the bindings of
+ * a kind no observe read serves. A binding with `wake` is the wait observation's, which
+ * reports per wait.
+ */
+function openedIssueReadsOf(config: GitHubSourceConfig): {
+  opened: ObservedOpenedIssues;
+  other: UnservedBinding[];
+} {
+  const reads: ObservedOpenedIssues['reads'] = [];
+  const unserved: UnservedBinding[] = [];
+  const other: UnservedBinding[] = [];
+  for (const binding of config.bindings) {
+    const { selector, bindingId } = binding;
+    if (selector.kind === 'label.changed' || binding.wake !== undefined) continue;
+    if (selector.kind !== 'issue.lifecycle') {
+      // A source that receives webhooks gets these events by webhook.
+      if (config.webhookSecretEnv === undefined)
+        other.push({ bindingId, reason: `a ${selector.kind} event is not observed` });
+      continue;
+    }
+    if (config.webhookSecretEnv !== undefined)
+      unserved.push({
+        bindingId,
+        reason: 'this source receives webhooks; issue events arrive by webhook',
+      });
+    else if (!selector.actions.includes('opened'))
+      unserved.push({ bindingId, reason: 'only an opened issue is observed' });
+    else if (selector.repository === undefined)
+      unserved.push({ bindingId, reason: 'the selector names no repository to list' });
+    else if (selector.repository.host !== config.host)
+      unserved.push({ bindingId, reason: `the selector's repository is not on ${config.host}` });
+    else reads.push({ bindingId, repo: { host: config.host, path: selector.repository.path } });
+  }
+  return { opened: { reads, unserved }, other };
+}
+
+/**
+ * The `issue.lifecycle` opened event a webhook would have carried for each issue an
+ * opened-issue read lists. The engine hands a read on only after its first sight, from the
+ * `since` it keeps, so every issue listed is new and starts its binding once. An issue
+ * opened and closed between two passes is not listed. Without `openedIssues` (an engine
+ * that predates them) nothing is read and the result has no `openedIssueFailures`, which
+ * that engine would refuse.
+ */
+async function observeOpenedIssues(
+  sourceInstanceId: string,
+  config: GitHubSourceConfig,
+  { openedIssues, forge }: ObserveInput
+): Promise<
+  Pick<SourceObservation, 'acceptances'> & Partial<Pick<SourceObservation, 'openedIssueFailures'>>
+> {
+  if (openedIssues === undefined) return { acceptances: [] };
+  const acceptances: SourceReceiptAcceptance[] = [];
+  const openedIssueFailures: SourceObservation['openedIssueFailures'] = [];
+  const receivedAt = new Date().toISOString();
+  for (const { bindingId, repo, since } of openedIssues) {
+    const binding = config.bindings.find(entry => entry.bindingId === bindingId);
+    if (binding === undefined) continue;
+    let listed: Awaited<ReturnType<ObserveInput['forge']['issuesOpened']>>;
+    try {
+      listed = await forge.issuesOpened({ repo, since });
+    } catch (error) {
+      openedIssueFailures.push({ bindingId, reason: errorText(error) });
+      continue;
+    }
+    for (const issue of listed.items) {
+      const result = openedIssueAcceptance(sourceInstanceId, receivedAt, binding, repo, issue);
+      if (result === undefined) continue;
+      if (result.kind === 'failed') openedIssueFailures.push({ bindingId, reason: result.reason });
+      else acceptances.push(result.acceptance);
+    }
+  }
+  return { acceptances, openedIssueFailures };
+}
+
+type OpenedIssue = Awaited<ReturnType<ObserveInput['forge']['issuesOpened']>>['items'][number];
+
+/**
+ * The acceptance one opened issue makes for one binding; why the binding rejects it; or
+ * nothing, when the binding does not select the event.
+ */
+function openedIssueAcceptance(
+  sourceInstanceId: string,
+  receivedAt: string,
+  binding: GitHubSourceBinding,
+  repo: { host: string; path: string },
+  issue: OpenedIssue
+):
+  | { kind: 'accepted'; acceptance: SourceReceiptAcceptance }
+  | { kind: 'failed'; reason: string }
+  | undefined {
+  const event = {
+    kind: 'issue.lifecycle',
+    action: 'opened',
+    issue: { repo, number: issue.ref.number },
+    state: issue.state,
+  } satisfies ForgeEvent;
+  const evaluated = evaluateBinding(binding, event);
+  if ('skipped' in evaluated)
+    return evaluated.skipped.status === 'rejected'
+      ? {
+          kind: 'failed',
+          reason: `issue ${String(issue.ref.number)}: the binding rejects the event: ${evaluated.skipped.reason}`,
+        }
+      : undefined;
+  const acceptance: SourceReceiptAcceptance = {
+    receipt: {
+      id: randomUUID(),
+      sourceInstanceId,
+      // A persisted contract: one delivery per issue and binding, so an issue listed again,
+      // by a later pass or a restarted process, is a replay and starts once.
+      deliveryId: `observe:issue-opened:${repo.host}/${repo.path}#${String(issue.ref.number)}:${binding.bindingId}`,
+      contentDigest: createHash('sha256').update(JSON.stringify(event)).digest('hex'),
+      receivedAt,
+      occurredAt: issue.createdAt,
+      sourceActor: issue.author == null ? null : { source: sourceInstanceId, id: issue.author.id },
+    },
+    outcome: 'matched',
+    bindings: [evaluated.start],
+  };
+  return { kind: 'accepted', acceptance };
 }
 
 /** The repository a label binding lists, or why it cannot be observed. */
@@ -489,10 +655,7 @@ async function labelAcceptance(
     actor: added.actor,
   } satisfies ForgeEvent;
   const evaluated = evaluateBinding(binding, event);
-  if ('skipped' in evaluated)
-    return evaluated.skipped.status === 'rejected'
-      ? failure(`the binding rejects the event: ${evaluated.skipped.reason}`)
-      : undefined;
+  if ('skipped' in evaluated && evaluated.skipped.status !== 'rejected') return undefined;
   const receipt: SourceReceiptInput = {
     id: randomUUID(),
     sourceInstanceId,
@@ -510,16 +673,32 @@ async function labelAcceptance(
   // The two clocks are the forge's and this host's, so an add within their skew of the
   // first sight can fall on either side of it.
   const seen = read.seenSince === null || Date.parse(added.at) < Date.parse(read.seenSince);
+  if (seen)
+    return {
+      kind: 'accepted',
+      acceptance: {
+        receipt,
+        outcome: 'unmatched',
+        reason: 'label was on the item when the binding was first observed',
+        bindings: [],
+      },
+    };
+  // A refused add is recorded once, as a webhook delivery's refusal is: its receipt names
+  // the refused binding and why, so it is not read and reported again on every pass.
+  if ('skipped' in evaluated)
+    return {
+      kind: 'accepted',
+      acceptance: {
+        receipt,
+        outcome: 'unmatched',
+        reason: 'the binding rejects the event',
+        bindings: [],
+        evaluatedBindings: [evaluated.skipped],
+      },
+    };
   return {
     kind: 'accepted',
-    acceptance: seen
-      ? {
-          receipt,
-          outcome: 'unmatched',
-          reason: 'label was on the item when the binding was first observed',
-          bindings: [],
-        }
-      : { receipt, outcome: 'matched', bindings: [evaluated.start] },
+    acceptance: { receipt, outcome: 'matched', bindings: [evaluated.start] },
   };
 }
 
@@ -535,12 +714,27 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
     config.webhookSecretEnv === undefined ? undefined : process.env[config.webhookSecretEnv];
   if (config.webhookSecretEnv !== undefined && !secret)
     throw new Error('GitHub source plugin webhook secret is unavailable');
+  const { opened, other } = openedIssueReadsOf(config);
   return {
     observedLabels: labelReadsOf(config),
+    observedOpenedIssues: opened,
+    unservedBindings: other,
+    // No webhook carries settled checks, so their waits are still read past the deadline.
+    pastDeadlineWakes: config.bindings.flatMap(({ wake, selector }) =>
+      wake !== undefined && isObservedOnlyEvent(selector.kind)
+        ? [{ workflow: wake.workflow, wait: wake.wait }]
+        : []
+    ),
     async observe(input) {
       const waits = await observeWaits(sourceInstanceId, config, input);
       const labels = await observeLabels(sourceInstanceId, config, input);
-      return { ...waits, ...labels };
+      const issues = await observeOpenedIssues(sourceInstanceId, config, input);
+      return {
+        ...waits,
+        ...labels,
+        ...issues,
+        acceptances: [...waits.acceptances, ...issues.acceptances],
+      };
     },
     async receive(request): Promise<WebhookSourceResult> {
       if (

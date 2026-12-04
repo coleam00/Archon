@@ -2,7 +2,7 @@ import { dirname, resolve } from 'node:path';
 import { createLogger } from '@archon/paths';
 import { installCredentialHelperScript } from './credential-helper-install';
 import { ghShimScript } from './gh-shim-script';
-import { installManagedScript } from './managed-script';
+import { installManagedScript } from '@archon/paths/managed-script';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {

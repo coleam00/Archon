@@ -6,10 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { workflowRunCommand } from './workflow-run-owned';
-import { captureWorkflowCommand } from '../test-support/command';
+import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import { removeTempTree } from '@archon/paths/test-utils';
 
-const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const cleanupPaths: string[] = [];
 
 afterEach(async () => {
@@ -34,20 +33,12 @@ function git(cwd: string, ...args: string[]): string {
   return result.stdout;
 }
 
-function runCli(args: string[], cwd: string, archonHome: string): string {
+async function runCli(args: string[], cwd: string, archonHome: string): Promise<string> {
   // --verbose keeps the executor's info logs, including `workflow_provider_resolved`.
-  const result = spawnSync(process.execPath, [CLI_ENTRY, ...args, '--verbose'], {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      ARCHON_HOME: archonHome,
-      ARCHON_TELEMETRY_DISABLED: '1',
-      // Use the scratch SQLite database under ARCHON_HOME, never a configured server.
-      DATABASE_URL: '',
-    },
+  const result = await captureCli([...args, '--verbose', '--cwd', cwd], {
+    ARCHON_HOME: archonHome,
   });
-  return `${result.stdout ?? ''}${result.stderr ?? ''}`;
+  return result.output;
 }
 
 async function runForeground(cwd: string, archonHome: string, branch?: string): Promise<string> {
@@ -73,7 +64,7 @@ interface RunRow {
 }
 
 function latestRun(archonHome: string): RunRow {
-  // No concurrent writer: every CLI call here is a finished synchronous child. rowid, not
+  // No concurrent writer: every CLI call here has finished. rowid, not
   // started_at: SQLite timestamps have one-second resolution and two runs can share one.
   const database = new Database(join(archonHome, 'archon.db'), { readonly: true });
   try {
@@ -164,7 +155,7 @@ describe('workflow run launch config', () => {
       writeFileSync(worktreeConfig, 'assistant: pi\n');
       writeFileSync(join(run.working_path, 'go'), '');
 
-      const resumed = runCli(['workflow', 'resume', run.id], repo, archonHome);
+      const resumed = await runCli(['workflow', 'resume', run.id], repo, archonHome);
       expect(resolvedProviders(resumed)).toEqual(['codex']);
       expect(latestRun(archonHome).assistant).toBe('codex');
     },

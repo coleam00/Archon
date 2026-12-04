@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { StoredItemWait } from '@archon/workflows/schemas/item-wait';
+import type { ObservedItemWait } from '@archon/workflows/webhook-source-plugin';
 import {
   createItemWaitObserver,
   type ItemWaitObserverStore,
@@ -124,6 +125,44 @@ describe('webhook source plugin host', () => {
     });
     await expect(load).rejects.toThrow(configPath);
     await expect(load).rejects.toThrow('sources.0.observe.everySeconds');
+  });
+
+  test('an archon: module loads the bundled plugin of that name, and an unknown one says what is carried', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
+    roots.push(root);
+    const write = async (module: string): Promise<string> => {
+      const configPath = join(root, `${module.replace(':', '-')}.json`);
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          version: 1,
+          sources: [{ sourceInstanceId: 'source-1', module, config: { status: 'bundled' } }],
+        }),
+        'utf8'
+      );
+      return configPath;
+    };
+    const dependencies = {
+      acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
+      isKnownUser: async () => true,
+      hasDeliveryReceipt: async () => false,
+      getReceipt: async () => null,
+    };
+    const bundled = {
+      'archon:fake': async () => ({
+        default: ({ config }: { config: unknown }) => ({ receive: async () => config }),
+      }),
+    };
+
+    const host = await loadWebhookSourcePlugins(await write('archon:fake'), dependencies, {
+      bundled,
+    });
+    expect(host.hasSource('source-1')).toBe(true);
+    await expect(
+      loadWebhookSourcePlugins(await write('archon:missing'), dependencies, { bundled })
+    ).rejects.toThrow(
+      "names 'archon:missing', which this Archon does not carry (it carries: archon:fake)"
+    );
   });
 
   test('rejects an acceptance for a different configured source', async () => {
@@ -312,7 +351,18 @@ const REMOTE = 'https://github.com/owner/repo.git';
  * `about`) and returns `acceptances`, each with a fresh receipt id as a plugin would.
  */
 async function observingFixture(
-  plugin: { acceptances: unknown[]; revision?: string; prNumber?: number; failed?: unknown[] },
+  plugin: {
+    acceptances: unknown[];
+    revision?: string;
+    prNumber?: number;
+    prChecks?: boolean;
+    failed?: unknown[];
+    failOnce?: boolean;
+    catchReads?: boolean;
+    reads?: number;
+    /** Declare the wake `host`/`checks` as one whose waits are still read past the deadline. */
+    readPastDeadline?: boolean;
+  },
   observe: unknown = { everySeconds: 60 }
 ) {
   const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
@@ -321,25 +371,51 @@ async function observingFixture(
   const configPath = join(root, 'sources.json');
   await writeFile(
     modulePath,
-    `export default ({ config }) => ({
+    `export default ({ config }) => {
+  let failedOnce = false;
+  return {
   receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+  pastDeadlineWakes: config.readPastDeadline ? [{ workflow: 'host', wait: 'checks' }] : undefined,
   observe: async ({ waits, forge }) => {
-    if (config.prNumber) await forge.prReviews({ remote: waits[0].remote, number: config.prNumber });
-    else await forge.commitChecks({ remote: waits[0].remote, revision: config.revision ?? waits[0].about });
+    const once = async () => {
+      const pr = { remote: waits[0].remote, number: config.prNumber };
+      if (config.prNumber && config.prChecks) await forge.prChecks({ ...pr, revision: config.revision ?? waits[0].about });
+      else if (config.prNumber) await forge.prReviews(pr);
+      else await forge.commitChecks({ remote: waits[0].remote, revision: config.revision ?? waits[0].about });
+    };
+    const caught = [];
+    if (config.catchReads) {
+      for (let i = 0; i < (config.reads ?? 1); i++) {
+        try { await once(); }
+        catch (error) {
+          caught.push({ wait: { workflowName: waits[0].workflowName, event: waits[0].event, about: waits[0].about, itemKey: waits[0].itemKey }, reason: error.message });
+        }
+      }
+    } else await once();
+    const failing = config.failOnce === true && !failedOnce;
+    failedOnce = true;
     return {
       acceptances: config.acceptances.map(a => ({ ...a, receipt: { ...a.receipt, id: crypto.randomUUID() } })),
       unserved: [],
-      failed: config.failed ?? [],
+      failed: [...(failing || config.failOnce !== true ? (config.failed ?? []) : []), ...caught],
     };
   },
-});\n`,
+};
+};\n`,
     'utf8'
   );
   await writeFile(
     configPath,
     JSON.stringify({
       version: 1,
-      sources: [{ sourceInstanceId: 'source-1', module: modulePath, config: plugin, observe }],
+      sources: [
+        {
+          sourceInstanceId: 'source-1',
+          module: modulePath,
+          config: { ...plugin, bindings: [{ wake: { workflow: 'host', wait: 'checks' } }] },
+          observe,
+        },
+      ],
     }),
     'utf8'
   );
@@ -357,8 +433,9 @@ function waitStore(waits: Partial<StoredItemWait>[], itemKey = 'pr-7'): ItemWait
         position: 0,
         event: 'checks',
         about: REVISION,
+        subject: null,
         openedAt: '2026-01-01T00:00:00.000Z',
-        deadlineAt: '2026-01-01T01:00:00.000Z',
+        deadlineAt: new Date(Date.now() + 86_400_000).toISOString(),
         closed: null,
         ...wait,
       })),
@@ -380,11 +457,18 @@ function forgeReader() {
       reads.push(input);
       return {} as never;
     },
+    prChecks: async (input: { remote: string; number: number }) => {
+      reads.push(input);
+      return {} as never;
+    },
     issuesWithLabel: async (): Promise<never> => {
       throw new Error('no label read expected');
     },
     labelAdded: async (): Promise<never> => {
       throw new Error('no label read expected');
+    },
+    issuesOpened: async (): Promise<never> => {
+      throw new Error('no opened-issue read expected');
     },
   };
 }
@@ -402,7 +486,15 @@ describe('observing open item waits', () => {
     const forge = forgeReader();
     const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
     expect(observer?.observing).toEqual([
-      { sourceInstanceId: 'source-1', everySeconds: 60, labels: [], unservedBindings: [] },
+      {
+        sourceInstanceId: 'source-1',
+        everySeconds: 60,
+        labels: [],
+        openedIssues: [],
+        unservedBindings: [],
+        wakes: [{ workflow: 'host', wait: 'checks' }],
+        pastDeadlineWakes: [],
+      },
     ]);
     expect(await observer?.pass(new Date())).toEqual([]);
     expect(forge.reads).toEqual([]);
@@ -430,35 +522,48 @@ describe('observing open item waits', () => {
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
-  test('a pull request is read only when an open wait is on the item it names', async () => {
-    const observeNumber = async (prNumber: number, itemKey?: string) => {
-      const configPath = await observingFixture({ acceptances: [], prNumber });
-      const sources = await loadWebhookSourcePlugins(configPath, {
-        acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
-        isKnownUser: async () => true,
-        hasDeliveryReceipt: async () => false,
-        getReceipt: async () => null,
-      });
-      const forge = forgeReader();
-      const observer = createItemWaitObserver({
-        sources,
-        store: waitStore([{}], itemKey),
-        forge,
-      });
-      const [report] = (await observer?.pass(new Date())) ?? [];
-      return { report, reads: forge.reads };
-    };
-    // The wait is on item pr-7.
-    expect(await observeNumber(7)).toMatchObject({
-      report: { reads: 1 },
-      reads: [{ remote: REMOTE, number: 7 }],
-    });
-    const refused = await observeNumber(8);
-    expect(refused.reads).toEqual([]);
-    expect(refused.report?.error).toContain('No open wait is on pull request 8');
-    // A mapping whose prefix ends in a digit (`pr2` and 7 make `pr27`) still names 7.
-    expect((await observeNumber(7, 'pr27')).reads).toEqual([{ remote: REMOTE, number: 7 }]);
-  });
+  test.each([false, true])(
+    'a pull request is read only when an open wait is on the item it names (checks: %p)',
+    async prChecks => {
+      const observeNumber = async (prNumber: number, itemKey?: string, revision?: string) => {
+        const configPath = await observingFixture({
+          acceptances: [],
+          prNumber,
+          prChecks,
+          revision,
+        });
+        const sources = await loadWebhookSourcePlugins(configPath, {
+          acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
+          isKnownUser: async () => true,
+          hasDeliveryReceipt: async () => false,
+          getReceipt: async () => null,
+        });
+        const forge = forgeReader();
+        const observer = createItemWaitObserver({
+          sources,
+          store: waitStore([{}], itemKey),
+          forge,
+        });
+        const [report] = (await observer?.pass(new Date())) ?? [];
+        return { report, reads: forge.reads };
+      };
+      // The wait is on item pr-7. Checks are read at the commit the wait names.
+      const read = prChecks
+        ? { remote: REMOTE, number: 7, revision: REVISION }
+        : { remote: REMOTE, number: 7 };
+      expect(await observeNumber(7)).toMatchObject({ report: { reads: 1 }, reads: [read] });
+      const refused = await observeNumber(8);
+      expect(refused.reads).toEqual([]);
+      expect(refused.report?.error).toContain('No open wait is on pull request 8');
+      // A mapping whose prefix ends in a digit (`pr2` and 7 make `pr27`) still names 7.
+      expect((await observeNumber(7, 'pr27')).reads).toEqual([read]);
+      if (!prChecks) return;
+      // A pull request's checks at a commit no open wait names are refused too.
+      const otherCommit = await observeNumber(7, undefined, 'b'.repeat(40));
+      expect(otherCommit.reads).toEqual([]);
+      expect(otherCommit.report?.error).toContain('No open wait names commit');
+    }
+  );
 
   test('a read the source could not make fails the pass, and what it did read is still admitted', async () => {
     const configPath = await observingFixture({
@@ -629,6 +734,7 @@ async function labelFixture(
     asks?: { kind: 'issue' | 'pr'; number: number }[];
     reads?: unknown[];
     unserved?: unknown[];
+    failureKind?: string;
   } = {}
 ) {
   const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
@@ -786,6 +892,232 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
     },
   };
 }
+
+async function overdueObserver(waits: Partial<StoredItemWait>[], readPastDeadline = true) {
+  const configPath = await observingFixture({ acceptances: [], readPastDeadline });
+  const sources = await loadWebhookSourcePlugins(configPath, {
+    acceptReceipt: mock(async () => ({ receiptId: 'unused', replay: false })),
+    isKnownUser: async () => true,
+    hasDeliveryReceipt: async () => false,
+    getReceipt: async () => null,
+  });
+  const forge = forgeReader();
+  const observed: ObservedItemWait[][] = [];
+  const observer = createItemWaitObserver({
+    sources: {
+      ...sources,
+      observe: (sourceInstanceId, passed, reader) => {
+        observed.push([...passed]);
+        return sources.observe(sourceInstanceId, passed, reader);
+      },
+    },
+    store: waitStore(waits),
+    forge,
+  });
+  return { forge, observer, observed };
+}
+
+test('an overdue wait of a declared wake is read on every pass while it stays open', async () => {
+  const { forge, observer, observed } = await overdueObserver([
+    { deadlineAt: '2026-01-01T01:00:00.000Z' },
+  ]);
+  const deadline = Date.parse('2026-01-01T01:00:00.000Z');
+  // Marked so the plugin reads it only for bindings whose event no webhook carries.
+  for (const after of [0, 60_000, 120_000]) {
+    const [report] = (await observer?.pass(new Date(deadline + after))) ?? [];
+    // Still polled, so never reported as stopped; attention lists it as overdue.
+    expect(report?.unserved).toEqual([]);
+  }
+  expect(observed.map(passed => passed.map(wait => wait.pastDeadline))).toEqual([
+    [true],
+    [true],
+    [true],
+  ]);
+  expect(forge.reads).toHaveLength(3);
+});
+
+test('an overdue wait of a wake the source does not declare is not read, and reported at once', async () => {
+  const { forge, observer, observed } = await overdueObserver(
+    [{ deadlineAt: '2026-01-01T01:00:00.000Z' }],
+    false
+  );
+  const [report] = (await observer?.pass(new Date('2026-01-01T02:00:00.000Z'))) ?? [];
+  expect(observed).toEqual([]);
+  expect(forge.reads).toEqual([]);
+  expect(report?.unserved.map(entry => entry.reason)).toEqual([
+    'deadline passed at 2026-01-01T01:00:00.000Z; polling stopped',
+  ]);
+});
+
+test('active and overdue waits mixed: the overdue one is passed marked past its deadline', async () => {
+  const { observer, observed } = await overdueObserver([
+    { deadlineAt: '2026-01-01T01:00:00.000Z' },
+    { deadlineAt: '2026-01-01T03:00:00.000Z', about: 'b'.repeat(40) },
+  ]);
+  const [report] = (await observer?.pass(new Date('2026-01-01T02:00:00.000Z'))) ?? [];
+  expect(report?.waits).toBe(2);
+  expect(observed[0]?.map(wait => wait.pastDeadline)).toEqual([undefined, true]);
+});
+
+async function backedOff(kind: string, failOnce = false) {
+  const configPath = await observingFixture(
+    { acceptances: [acceptance()], catchReads: true },
+    { everySeconds: 15 }
+  );
+  const sources = await loadWebhookSourcePlugins(configPath, {
+    acceptReceipt: mock(async () => ({ receiptId: 'receipt-1', replay: false })),
+    isKnownUser: async () => true,
+    hasDeliveryReceipt: async () => false,
+    getReceipt: async () => null,
+  });
+  const forge = forgeReader();
+  let calls = 0;
+  const throwing = {
+    ...forge,
+    commitChecks: async (input: { remote: string; revision: string }) => {
+      calls += 1;
+      forge.reads.push(input);
+      if (!failOnce || calls === 1) throw Object.assign(new Error('slow down'), { kind });
+      return {
+        repo: { host: 'github.com', path: 'owner/repo' },
+        branch: null,
+        revision: input.revision,
+        units: [],
+        summary: {
+          state: 'none' as const,
+          counts: { total: 0, green: 0, red: 0, pending: 0, gated: 0, unknown: 0 },
+        },
+      };
+    },
+  };
+  const observer = createItemWaitObserver({
+    sources,
+    store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
+    forge: throwing,
+  });
+  return { forge, observer };
+}
+
+test.each(['rate_limited', 'unavailable'])(
+  'a %s read pauses the source, and a later clean pass resumes',
+  async kind => {
+    const { forge, observer } = await backedOff(kind, true);
+    const start = Date.parse('2026-06-01T00:00:00.000Z');
+    const [first] = (await observer?.pass(new Date(start))) ?? [];
+    expect(forge.reads).toHaveLength(1);
+    expect(first?.receipts).toEqual(['receipt-1']);
+    expect(first?.error).toContain('slow down');
+
+    await observer?.pass(new Date(start + 15_000));
+    expect(forge.reads).toHaveLength(1);
+
+    await observer?.pass(new Date(start + 60_000));
+    expect(forge.reads).toHaveLength(2);
+
+    await observer?.pass(new Date(start + 75_000));
+    expect(forge.reads).toHaveLength(3);
+  }
+);
+
+test('repeated temporary failures wait longer, once per pass', async () => {
+  const { forge, observer } = await backedOff('rate_limited');
+  const start = Date.parse('2026-06-01T00:00:00.000Z');
+  await observer?.pass(new Date(start));
+  await observer?.pass(new Date(start + 15_000));
+  expect(forge.reads).toHaveLength(1);
+  await observer?.pass(new Date(start + 60_000));
+  await observer?.pass(new Date(start + 120_000));
+  expect(forge.reads).toHaveLength(2);
+  await observer?.pass(new Date(start + 180_000));
+  expect(forge.reads).toHaveLength(3);
+});
+
+test('a temporary failure stops later forge reads in the same pass', async () => {
+  const configPath = await observingFixture(
+    { acceptances: [], catchReads: true, reads: 2 },
+    { everySeconds: 15 }
+  );
+  const sources = await loadWebhookSourcePlugins(configPath, {
+    acceptReceipt: mock(async () => ({ receiptId: 'unused', replay: false })),
+    isKnownUser: async () => true,
+    hasDeliveryReceipt: async () => false,
+    getReceipt: async () => null,
+  });
+  let calls = 0;
+  const forge = {
+    ...forgeReader(),
+    commitChecks: async () => {
+      calls += 1;
+      throw Object.assign(new Error('slow down'), { kind: 'rate_limited' });
+    },
+  };
+  const observer = createItemWaitObserver({
+    sources,
+    store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
+    forge,
+  });
+  await observer?.pass(new Date('2026-06-01T00:00:00.000Z'));
+  expect(calls).toBe(1);
+});
+
+test.each(['not_found', 'unspecified'] as const)(
+  'a %s failure does not pause the source',
+  async label => {
+    const kind = label === 'unspecified' ? undefined : label;
+    const configPath = await observingFixture(
+      { acceptances: [acceptance()], catchReads: true },
+      { everySeconds: 15 }
+    );
+    const sources = await loadWebhookSourcePlugins(configPath, {
+      acceptReceipt: mock(async () => ({ receiptId: 'receipt-1', replay: false })),
+      isKnownUser: async () => true,
+      hasDeliveryReceipt: async () => false,
+      getReceipt: async () => null,
+    });
+    const forge = forgeReader();
+    const throwing = {
+      ...forge,
+      commitChecks: async (input: { remote: string; revision: string }) => {
+        forge.reads.push(input);
+        const error = new Error('missing');
+        if (kind !== undefined) Object.assign(error, { kind });
+        throw error;
+      },
+    };
+    const observer = createItemWaitObserver({
+      sources,
+      store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
+      forge: throwing,
+    });
+    const start = Date.parse('2026-06-01T00:00:00.000Z');
+    await observer?.pass(new Date(start));
+    await observer?.pass(new Date(start + 15_000));
+    expect(forge.reads).toHaveLength(2);
+  }
+);
+
+test('an admission error does not pause the source', async () => {
+  const configPath = await observingFixture({ acceptances: [acceptance()] }, { everySeconds: 15 });
+  const sources = await loadWebhookSourcePlugins(configPath, {
+    acceptReceipt: mock(async () => {
+      throw new Error('store down');
+    }),
+    isKnownUser: async () => true,
+    hasDeliveryReceipt: async () => false,
+    getReceipt: async () => null,
+  });
+  const forge = forgeReader();
+  const observer = createItemWaitObserver({
+    sources,
+    store: waitStore([{ deadlineAt: '2026-12-31T23:59:59.000Z' }]),
+    forge,
+  });
+  const start = Date.parse('2026-06-01T00:00:00.000Z');
+  const [first] = (await observer?.pass(new Date(start))) ?? [];
+  expect(first?.error).toContain('store down');
+  await observer?.pass(new Date(start + 15_000));
+  expect(forge.reads).toHaveLength(2);
+});
 
 describe('observing label bindings', () => {
   const MARKER = 'observe:label-seen:binding-1:github.com/owner/repo:factory';
@@ -1052,6 +1384,7 @@ describe('observing label bindings', () => {
         source: 'source-1',
         waits: 0,
         labels: 0,
+        openedIssues: 0,
         reads: 0,
         receipts: [],
         replayed: [],
@@ -1061,5 +1394,151 @@ describe('observing label bindings', () => {
       },
     ]);
     expect(forge.reads).toEqual([]);
+  });
+
+  test('a rate_limited label read pauses the source', async () => {
+    const configPath = await labelFixture();
+    const sources = await loadWebhookSourcePlugins(configPath, receiptStore().dependencies);
+    const inner = labelForge(new Map([[5, 'event-1']]), new Set([5]));
+    const forge = {
+      ...inner,
+      labelAdded: async (input: Parameters<typeof inner.labelAdded>[0]) => {
+        try {
+          return await inner.labelAdded(input);
+        } catch (error) {
+          throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+            kind: 'rate_limited',
+          });
+        }
+      },
+    };
+    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const start = Date.parse('2026-06-01T00:00:00.000Z');
+    const [first] = (await observer?.pass(new Date(start))) ?? [];
+    expect(first?.error).toContain('events unavailable');
+    const reads = forge.reads.length;
+    expect(reads).toBeGreaterThan(0);
+    await observer?.pass(new Date(start + 15_000));
+    expect(forge.reads).toHaveLength(reads);
+  });
+});
+
+describe('observing opened issues', () => {
+  const READ = { bindingId: 'triage', repo: LABEL_REPO };
+  const MARKER = 'observe:issue-opened-seen:triage:github.com/owner/repo';
+
+  /**
+   * A source with one opened-issue read whose plugin lists from the `since` it is handed,
+   * or from `askSince` when set, and records each `since` it was handed.
+   */
+  async function openedFixture(askSince?: string) {
+    const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
+    roots.push(root);
+    const modulePath = join(root, 'source.ts');
+    const configPath = join(root, 'sources.json');
+    await writeFile(
+      modulePath,
+      `export const handed = [];
+export default ({ config }) => ({
+  receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+  observedOpenedIssues: { reads: [config.read] },
+  observe: async ({ openedIssues, forge }) => {
+    const openedIssueFailures = [];
+    for (const read of openedIssues ?? []) {
+      handed.push(read.since);
+      try {
+        await forge.issuesOpened({ repo: read.repo, since: config.askSince ?? read.since });
+      } catch (error) {
+        openedIssueFailures.push({ bindingId: read.bindingId, reason: error.message });
+      }
+    }
+    return { acceptances: [], unserved: [], failed: [], labelAcceptances: [], labelFailures: [], openedIssueFailures };
+  },
+});\n`,
+      'utf8'
+    );
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        version: 1,
+        sources: [
+          {
+            sourceInstanceId: 'source-1',
+            module: modulePath,
+            config: { read: READ, ...(askSince === undefined ? {} : { askSince }) },
+            observe: { everySeconds: 15 },
+          },
+        ],
+      }),
+      'utf8'
+    );
+    const { handed } = (await import(modulePath)) as { handed: string[] };
+    return { configPath, handed };
+  }
+
+  function openedForge() {
+    const asked: string[] = [];
+    return {
+      ...forgeReader(),
+      asked,
+      issuesOpened: async ({ repo, since }: { repo: typeof LABEL_REPO; since: string }) => {
+        asked.push(since);
+        return { repo, since, items: [] };
+      },
+    };
+  }
+
+  test('the first pass only records the cutoff; later passes list from it, then from the last clean pass', async () => {
+    const { configPath, handed } = await openedFixture();
+    const store = receiptStore();
+    const sources = await loadWebhookSourcePlugins(configPath, store.dependencies);
+    const forge = openedForge();
+    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const start = Date.parse('2026-01-01T00:00:00.000Z');
+
+    const before = Date.now();
+    const [first] = (await observer?.pass(new Date(start))) ?? [];
+    expect(first).toMatchObject({ openedIssues: 1, reads: 0 });
+    expect(handed).toEqual([]);
+    const cutoff = store.receipts.get(MARKER)?.receipt.occurredAt ?? '';
+    expect(Date.parse(cutoff)).toBeGreaterThanOrEqual(before - 1000);
+
+    // A pass soon after lists from the cutoff: the last clean pass less the overlap is older.
+    await observer?.pass(new Date(start + 15_000));
+    expect(handed).toEqual([cutoff]);
+    expect(forge.asked).toEqual([cutoff]);
+
+    // With a cutoff long past, a clean pass moves the next one up to its own start, less
+    // ten minutes.
+    store.receipts.set(MARKER, {
+      ...(store.receipts.get(MARKER) as SourceReceiptAcceptance),
+      receipt: {
+        ...(store.receipts.get(MARKER) as SourceReceiptAcceptance).receipt,
+        occurredAt: '2025-01-01T00:00:00.000Z',
+      },
+    });
+    forge.asked.length = 0;
+    const cleanAt = Date.now();
+    await observer?.pass(new Date(start + 30_000));
+    await observer?.pass(new Date(start + 45_000));
+    expect(forge.asked[0]).toBe('2025-01-01T00:00:00.000Z');
+    const moved = Date.parse(forge.asked[1] ?? '');
+    expect(moved).toBeGreaterThanOrEqual(cleanAt - 600_000 - 1000);
+    expect(moved).toBeLessThanOrEqual(Date.now() - 600_000);
+  });
+
+  test('a source that lists from another time than it was handed is refused', async () => {
+    const { configPath } = await openedFixture('2000-01-01T00:00:00.000Z');
+    const store = receiptStore();
+    const sources = await loadWebhookSourcePlugins(configPath, store.dependencies);
+    const forge = openedForge();
+    const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
+    const start = Date.parse('2026-01-01T00:00:00.000Z');
+    await observer?.pass(new Date(start));
+    const [second] = (await observer?.pass(new Date(start + 15_000))) ?? [];
+    expect(second?.error).toContain(
+      "binding 'triage' opened issues: No opened-issue read of 'github.com/owner/repo' lists from 2000-01-01T00:00:00.000Z in this pass"
+    );
+    expect(forge.asked).toEqual([]);
   });
 });

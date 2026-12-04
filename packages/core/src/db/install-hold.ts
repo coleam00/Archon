@@ -17,6 +17,8 @@ import { INSTALL_HOLD_ID, lockAdmission, readInstallHold } from './resource-slot
 import { readRunLimitWaiting } from './run-room';
 import { parseStoredJson, storedWorkflowName } from './resource-starts';
 import { toHydratedTimestamp } from './timestamps';
+import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { storedStartCause } from './item-step';
 import { parseProcessOwner, type ProcessOwner } from '@archon/paths/process-owner';
 import { loadRunLimit } from '../config/concurrency-config';
 
@@ -70,7 +72,7 @@ const heldIntentSchema = z.object({
 });
 
 /** The stored intent's workflow and checkout, or null when it does not read. */
-function heldIntent(intent: unknown): { workflow: string; cwd: string } | null {
+export function heldIntent(intent: unknown): { workflow: string; cwd: string } | null {
   try {
     const parsed = heldIntentSchema.safeParse(parseStoredJson(intent));
     return parsed.success
@@ -145,6 +147,49 @@ function storedPreparer(stored: unknown): ProcessOwner | null {
   }
 }
 
+/**
+ * The bindings on item key `itemKey` that have not been prepared yet: waiting, being prepared,
+ * or retrying after a preparation that failed, under the install hold or not. Each carries its
+ * checkout, which `store-adapter` resolves to the item's project, and its cause. Its role is
+ * `unprepared` (`item-step.ts`): nothing records one before preparation.
+ */
+export async function listUnpreparedStarts(itemKey: string): Promise<
+  {
+    receiptId: string;
+    bindingId: string;
+    cwd: string | null;
+    cause: ReturnType<typeof storedStartCause>;
+  }[]
+> {
+  const rows = await getDatabase().query<{
+    receipt_id: string;
+    binding_id: string;
+    intent: unknown;
+    source_instance_id: string;
+    source_actor: unknown;
+  }>(
+    `SELECT CAST(b.receipt_id AS TEXT) AS receipt_id, b.binding_id, b.intent,
+            r.source_instance_id, r.source_actor
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE r.outcome = 'matched'
+        AND b.preparation_status IN ('pending', 'preparing', 'failed')
+        AND COALESCE(b.item_key, r.item_key) = $1
+      ORDER BY b.created_at, b.binding_id`,
+    [itemKey]
+  );
+  return rows.rows.map(row => ({
+    receiptId: row.receipt_id,
+    bindingId: row.binding_id,
+    cwd: heldIntent(row.intent)?.cwd ?? null,
+    cause: storedStartCause({
+      id: row.receipt_id,
+      sourceInstanceId: row.source_instance_id,
+      sourceActor: row.source_actor,
+    }),
+  }));
+}
+
 export async function listHeldStarts(): Promise<HeldStart[]> {
   const db = getDatabase();
   const bindings = await db.query<{
@@ -170,8 +215,10 @@ export async function listHeldStarts(): Promise<HeldStart[]> {
     launch: unknown;
     created_at: string | Date;
   }>(
-    `SELECT id, host_id, resource_key, launch, created_at
-       FROM remote_agent_resource_start_requests WHERE status = 'queued' ORDER BY queue_position`
+    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+     SELECT r.id, r.host_id, r.resource_key, r.launch, r.created_at
+       FROM remote_agent_resource_start_requests r WHERE r.status = 'queued'
+      ORDER BY ${queueOrderSql('r')}`
   );
   return [
     ...bindings.rows.map((row): HeldStart => {

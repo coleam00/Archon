@@ -10,6 +10,8 @@ import {
   type ContinuationAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
+import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
+import { createLogger } from '@archon/paths';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -22,6 +24,7 @@ import { validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 
+import { startRetentionLoop } from './wake-retention';
 import {
   followedWakeJob,
   lastPassRecorder,
@@ -424,7 +427,17 @@ async function reportObserved(
   json: boolean
 ): Promise<boolean> {
   const started = await owedStarts(host, report, owed);
-  const { source, waits, labels, reads, conflicts, unserved, unservedBindings, error } = report;
+  const {
+    source,
+    waits,
+    labels,
+    openedIssues,
+    reads,
+    conflicts,
+    unserved,
+    unservedBindings,
+    error,
+  } = report;
   const ok = error === undefined;
   if (json)
     await writeJsonLine({
@@ -433,6 +446,7 @@ async function reportObserved(
       source,
       waits,
       labels,
+      openedIssues,
       reads,
       started,
       conflicts,
@@ -442,7 +456,7 @@ async function reportObserved(
     });
   else {
     console.log(
-      `observe ${source}: ${String(waits)} wait(s), ${String(labels)} label(s), ${String(reads)} read(s), ${String(started)} start(s)${conflicts ? `, ${String(conflicts)} conflicting deliveries` : ''}${ok ? '' : `; ${error}`}`
+      `observe ${source}: ${String(waits)} wait(s), ${String(labels)} label(s), ${openedIssues ? `${String(openedIssues)} opened-issue read(s), ` : ''}${String(reads)} read(s), ${String(started)} start(s)${conflicts ? `, ${String(conflicts)} conflicting deliveries` : ''}${ok ? '' : `; ${error}`}`
     );
     for (const { wait, reason } of unserved)
       console.log(
@@ -708,6 +722,9 @@ async function wake(
   process.on('SIGTERM', stop);
   let ok = true;
   let observedOk = true;
+  let retainedOk = true;
+  const retaining =
+    values.watch === true ? (await startRetentionLoop(host, json, control, record)).done : true;
   const observing = observeLoop(host, observation, values.watch === true, json, control, record);
   try {
     do {
@@ -717,18 +734,26 @@ async function wake(
       const errors: string[] = [];
       const passOk = await wakePass(host, json, errors);
       await record('wake', passOk, errors);
+      // A wake no job started records its passes apart, so attention can tell one passes.
+      if (job === undefined)
+        await recordWakePass(values.watch === true ? 'watch' : 'once', passOk, errors).catch(
+          (error: unknown) => {
+            createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
+          }
+        );
       ok = passOk && ok;
       if (!values.watch || control.stopped()) break;
-      await control.sleep(5_000);
+      await control.sleep(WAKE_PASS_INTERVAL_MS);
     } while (!control.stopped());
   } finally {
     // The observation loop ends with this one, after the pass it is in.
     stop();
     observedOk = await observing;
+    retainedOk = await retaining;
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
-  return wakeExitCode(control.moved(), [ok, observedOk]);
+  return wakeExitCode(control.moved(), [ok, observedOk, retainedOk]);
 }
 
 /** 75 when the engine changed under the watch, so its supervisor restarts it; else 0 or 1. */

@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import {
   contentDigest,
+  type ForgeError,
   type ForgeWorkItemRecord,
   type ForgeSubjectRecord,
   type ForgeLabelRecord,
@@ -11,7 +12,14 @@ import {
   type ForgeResponse,
 } from '@archon/forge/operations';
 import type { ForgeSubjectRef, PrRef, RepoRef } from '@archon/forge';
-import { GitHubError, githubPages, githubRequest, location, type Fetch } from './api';
+import {
+  GitHubError,
+  githubPages,
+  githubRequest,
+  location,
+  readRepository,
+  type Fetch,
+} from './api';
 import { actor, authorField, userSchema } from './actor';
 import { applied, failure, refused, unreadable, unverified, type Submit } from './mutation-outcome';
 
@@ -153,6 +161,45 @@ async function markedCandidates(
   return [...found, ...newest];
 }
 
+/**
+ * Why GitHub would create the issue without the labels it was asked for, checked before the
+ * write so the create is refused rather than leaving an unlabelled issue behind. GitHub drops
+ * every label from a token without push access, and any name the repository lacks, and
+ * reports neither.
+ */
+async function labelledCreateRefusal(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef,
+  wanted: readonly string[]
+): Promise<ForgeError | undefined> {
+  if (wanted.length === 0) return undefined;
+  if ((await readRepository(fetchImpl, token, repo)).permissions?.push === false)
+    return {
+      kind: 'authorization',
+      message: `the token cannot push to ${repo.path}; GitHub creates the issue without its labels for such a token`,
+    };
+  const known = new Set((await repositoryLabels(fetchImpl, token, repo)).map(label => label.name));
+  const missing = wanted.filter(name => !known.has(name));
+  return missing.length > 0
+    ? { kind: 'not_found', message: `No such repository label: ${missing.join(', ')}` }
+    : undefined;
+}
+
+/** A freshly created issue read back as requested: open, with its title, body and every label. */
+function createdAsRequested(
+  request: Extract<ForgeMutationRequest, { op: 'workitem.create' }>,
+  after: Issue,
+  labels: readonly string[]
+): boolean {
+  return (
+    after.title === request.title &&
+    after.body === request.body &&
+    after.state === 'open' &&
+    (request.labels ?? []).every(name => labels.includes(name))
+  );
+}
+
 export async function createWorkItem(
   request: Extract<ForgeMutationRequest, { op: 'workitem.create' }>,
   fetchImpl: Fetch,
@@ -175,7 +222,13 @@ export async function createWorkItem(
     });
   let number: number;
   const changed = matches.length === 0;
+  const wanted = request.labels ?? [];
   if (changed) {
+    // The labels ride in the create request itself. Added one call each afterwards, the issue
+    // is visible without them in between, and a create that fails in that window leaves it
+    // unlabelled for good.
+    const refusal = await labelledCreateRefusal(fetchImpl, token, request.repo, wanted);
+    if (refusal) return refused(request, refusal);
     submit('submitted');
     const raw = await githubRequest(
       fetchImpl,
@@ -183,7 +236,11 @@ export async function createWorkItem(
       `${root}/repos/${path}/issues`,
       {
         method: 'POST',
-        body: JSON.stringify({ title: request.title, body: request.body }),
+        body: JSON.stringify({
+          title: request.title,
+          body: request.body,
+          ...(wanted.length > 0 ? { labels: wanted } : {}),
+        }),
       },
       () => {
         submit('acknowledged');
@@ -195,10 +252,10 @@ export async function createWorkItem(
   }
   const after = await readIssue(fetchImpl, token, { repo: request.repo, number });
   const workitem = issueRecord(request.repo, after, number);
+  const labels = labelNames(after);
   if (
     firstLine(after.body) !== request.marker ||
-    (changed &&
-      (after.title !== request.title || after.body !== request.body || after.state !== 'open'))
+    (changed && !createdAsRequested(request, after, labels))
   ) {
     return changed
       ? unverified(
@@ -212,9 +269,20 @@ export async function createWorkItem(
           message: 'Recovered issue no longer carries the marker',
         });
   }
+  // Reached only on recovery: a fresh create without them is unverified above. Recovery never
+  // writes, so an item a failed create left unlabelled is refused here rather than reported
+  // applied without the labels the caller selects work by.
+  const unlabelled = wanted.filter(name => !labels.includes(name));
+  if (unlabelled.length > 0)
+    return refused(request, {
+      kind: 'conflict',
+      message: `Issue ${String(number)} carries the marker but not the label(s) ${unlabelled.join(', ')}; recovery does not add labels`,
+    });
   return applied(request, {
     changed,
     workitem,
+    // The item's labels as read back; a recovery reports its own, which the request did not set.
+    labels,
     markerDigest: contentDigest(firstLine(after.body)),
     titleDigest: contentDigest(after.title),
     bodyDigest: contentDigest(after.body ?? ''),
@@ -618,6 +686,54 @@ export async function handleGithubWorkItemLabelAdded(
                 at: latest.created_at,
                 actor: latest.actor === undefined ? null : actor(repo.host, latest.actor),
               },
+      },
+    },
+  };
+}
+
+const openedIssueSchema = issueSchema.extend({ created_at: z.iso.datetime({ offset: true }) });
+
+/**
+ * The open issues created at or after `since`, newest first. GitHub's `since` filters on
+ * the last update, which is never before creation, so it narrows the pages without losing
+ * an issue; the read stops at the first issue created before `since`. Pull requests share
+ * the issues endpoint and are dropped.
+ */
+export async function handleGithubWorkItemOpened(
+  request: Extract<ForgeRequest, { op: 'workitem.opened' }>,
+  fetchImpl: Fetch,
+  token: string
+): Promise<ForgeResponse> {
+  const { root, path } = location(request.repo);
+  const since = Date.parse(request.since);
+  const issues: z.infer<typeof openedIssueSchema>[] = [];
+  for (let page = 1; ; page++) {
+    const rows = z
+      .array(openedIssueSchema)
+      .parse(
+        await githubRequest(
+          fetchImpl,
+          token,
+          `${root}/repos/${path}/issues?state=open&sort=created&direction=desc&since=${encodeURIComponent(request.since)}&per_page=100&page=${String(page)}`
+        )
+      );
+    const fresh = rows.filter(row => Date.parse(row.created_at) >= since);
+    issues.push(...fresh.filter(row => row.pull_request === undefined));
+    if (rows.length < 100 || fresh.length < rows.length) break;
+  }
+  return {
+    operationId: request.operationId,
+    ok: true,
+    result: {
+      op: request.op,
+      value: {
+        repo: request.repo,
+        since: request.since,
+        items: issues.map(issue => ({
+          ...issueRecord(request.repo, issue),
+          createdAt: issue.created_at,
+          ...authorField(request.repo.host, issue.user),
+        })),
       },
     },
   };

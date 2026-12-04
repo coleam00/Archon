@@ -1,3 +1,4 @@
+import { observesItemMetadata } from './schemas/item-role';
 import { CONTAINER_ISOLATION_MARKER, ISOLATION_ENV_ID_METADATA_KEY } from './schemas/run-metadata';
 import { isWorkflowExecutionInterruption } from './execution-interruption';
 import { currentExecutionOwner, executionClaim } from './store';
@@ -204,7 +205,7 @@ async function notifyResumingRun(
   const resumeMsg =
     priorCompletedNodes.size > 0
       ? `▶️ **Resuming** workflow \`${workflowName}\` — skipping ${String(priorCompletedNodes.size)} already-completed node(s).`
-      : `▶️ **Resuming** workflow \`${workflowName}\` — continuing interactive loop.`;
+      : `▶️ **Resuming** workflow \`${workflowName}\`.`;
   await safeSendMessage(platform, conversationId, resumeMsg);
 }
 
@@ -239,6 +240,7 @@ async function createWorkflowRunRow(
           ? { [CONTINUATION_METADATA_KEY]: { mode: continuationMode ?? CONTINUATION_MODES.adopt } }
           : {}),
         ...freshInvocationMetadata(opts, dispatch),
+        ...observesItemMetadata(workflow),
         // `abandon` shows this record when no owner answers (#2325). The pending claim
         // records it again, in the update that makes the run `running`.
         [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),

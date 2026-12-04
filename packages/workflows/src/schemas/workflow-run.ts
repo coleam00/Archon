@@ -27,13 +27,11 @@ export type { SuspendReason } from './node-state';
 // WorkflowRun
 // ---------------------------------------------------------------------------
 
-export const workflowRunOriginSchema = z
-  .object({
-    conversationId: z.string().optional(),
-    parentConversationId: z.string().optional(),
-    userId: z.string().optional(),
-  })
-  .strict();
+export const workflowRunOriginSchema = z.object({
+  conversationId: z.string().optional(),
+  parentConversationId: z.string().optional(),
+  userId: z.string().optional(),
+});
 
 export type WorkflowRunOrigin = z.infer<typeof workflowRunOriginSchema>;
 
@@ -41,11 +39,28 @@ export const ITEM_KEY_MAX_LENGTH = 200;
 /** An item's key within its project. The engine gives it no meaning and never parses it. */
 export const itemKeySchema = z.string().min(1).max(ITEM_KEY_MAX_LENGTH);
 
-/** The durable thing runs are about: a key within a project (`ProjectRef.key`). */
+export const ITEM_TITLE_MAX_LENGTH = 300;
+/**
+ * What an item is called, for a reader. Whoever knows it sets it (`archon workflow title`)
+ * and setting it again replaces it; the engine gives it no meaning and never derives it
+ * from the key or any other text.
+ */
+export const itemTitleSchema = z
+  .string()
+  .trim()
+  .min(1, 'A title needs text')
+  .max(ITEM_TITLE_MAX_LENGTH, `A title is at most ${String(ITEM_TITLE_MAX_LENGTH)} characters`);
+
+/**
+ * The durable thing runs are about: a key within a project (`ProjectRef.key`), and its
+ * title. Every read from the store carries `title`, null until one is set; it is optional
+ * so an item serialized before titles existed still reads.
+ */
 export const workflowItemSchema = z.object({
   id: z.string(),
   projectKey: z.string(),
   key: itemKeySchema,
+  title: z.string().nullish(),
 });
 export type WorkflowItem = z.infer<typeof workflowItemSchema>;
 
@@ -130,9 +145,43 @@ export const workflowRunSchema = z.object({
    * sub-run, which belongs to its item through `parent_run_id`.
    */
   item_id: z.string().nullable(),
+  /**
+   * When run-file retention removed this run's frozen workflow source, artifacts and log.
+   * The retention pass writes it once, when it claims the ended run's files for removal;
+   * the row and its events stay. Null means the files were never retired. A run with it
+   * set cannot be resumed or adopted: `runFilesRetiredMessage` says why.
+   */
+  files_retired_at: z.date().nullable(),
 });
 
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
+
+/**
+ * Why a run whose files retention retired cannot be resumed, recovered, adopted or have its
+ * source read; undefined for a run whose files were never retired. The one wording every
+ * refusal uses, so each names retention rather than a missing file. It says the files were
+ * retired, not that every one is gone: a removal that failed part way leaves some behind.
+ */
+export function runFilesRetiredMessage(
+  run: Pick<WorkflowRun, 'id' | 'files_retired_at'>
+): string | undefined {
+  // A record without the key was written before retention existed, so it was never retired.
+  if (run.files_retired_at == null) return undefined;
+  return (
+    `Run-file retention retired run ${run.id}'s workflow source snapshot, artifacts and log ` +
+    `on ${run.files_retired_at.toISOString()} (retention.days in the Archon config), so it ` +
+    'cannot be resumed and its source cannot be read.'
+  );
+}
+
+/** A refusal of a run whose files retention retired; the message is `runFilesRetiredMessage`. */
+export class RunFilesRetiredError extends Error {}
+
+/** Throw {@link RunFilesRetiredError} for a run whose files retention retired. */
+export function assertRunFilesNotRetired(run: Pick<WorkflowRun, 'id' | 'files_retired_at'>): void {
+  const retired = runFilesRetiredMessage(run);
+  if (retired) throw new RunFilesRetiredError(retired);
+}
 
 /**
  * The outcome to show for a run. A run completed by a binary from before

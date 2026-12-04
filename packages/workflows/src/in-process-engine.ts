@@ -1,4 +1,4 @@
-import { executeWorkflow, type ExecuteWorkflowOptions } from './executor';
+import type { ExecuteWorkflowOptions } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { resolveContinuationWorkflow } from './run-source';
 import {
@@ -50,6 +50,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
     if (input.options?.preCreatedRun && input.options.preCreatedRun.status !== 'pending') {
       throw new Error('Fresh execution requires a pending pre-created run; use resume instead.');
     }
+    const { executeWorkflow } = await import('./executor');
     return executeWorkflow(
       this.deps,
       input.platform,
@@ -80,7 +81,6 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       workflow = input.legacyWorkflow;
     }
     const hydrated = await hydrateResumableRun(this.deps, input.run, input.cursor);
-    if (hydrated === null) return { accepted: false, reason: 'nothing-to-resume' };
 
     let context: Pick<WorkflowResumeInput, 'cwd' | 'options'> = input;
     if (input.prepareExecution) {
@@ -109,6 +109,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       }
     }
 
+    const { executeWorkflow } = await import('./executor');
     const settled = executeWorkflow(
       this.deps,
       input.platform,
@@ -119,7 +120,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       hydrated.preCreatedRun.origin ?? undefined,
       { ...context.options, ...hydrated }
     );
-    return { accepted: true, runId: hydrated.preCreatedRun.id, settled };
+    return { runId: hydrated.preCreatedRun.id, settled };
   }
 
   subscribe(

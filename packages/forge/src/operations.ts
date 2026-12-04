@@ -1,8 +1,17 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { checkChangedEventSchema, type CheckResult } from './events';
+import {
+  checkChangedEventSchema,
+  checksStateSchema,
+  type CheckResult,
+  type ChecksState,
+  type SettledChecksResult,
+} from './events';
 import { gitObjectIdSchema, prRefSchema, repoRefSchema } from './identity';
 import {
+  BASE64_PATTERN,
+  actorSelfRequestSchema,
+  actorSelfSchema,
   mergeConditionSchema,
   prReviewsSchema,
   prThreadsSchema,
@@ -22,6 +31,8 @@ import {
   workItemLabelAddedSchema,
   workItemListRequestSchema,
   workItemListSchema,
+  workItemOpenedRequestSchema,
+  workItemOpenedSchema,
   workItemSearchItemSchema,
   workItemSearchRequestSchema,
   workItemSearchSchema,
@@ -39,8 +50,14 @@ import {
   repoFileSchema,
   type ForgeMutationRequest,
 } from './lifecycle';
+import {
+  repoOverviewItemSchema,
+  repoOverviewRequestSchema,
+  repoOverviewSchema,
+} from './repo-overview';
 
 export * from './lifecycle';
+export * from './repo-overview';
 export * from './checks';
 import {
   checkLogSchema,
@@ -49,8 +66,7 @@ import {
   rerunGroupSchema,
 } from './checks';
 
-export const checksStateSchema = z.enum(['none', 'pending', 'green', 'red', 'gated', 'unknown']);
-export type ChecksState = z.infer<typeof checksStateSchema>;
+export { checksStateSchema, type ChecksState } from './events';
 
 /**
  * How a concluded check's result gates. `action_required` waits on a maintainer's
@@ -115,7 +131,17 @@ export const checksObservationSchema = checkSetSchema.safeExtend({
   ref: prRefSchema,
   revision: gitObjectIdSchema,
   required: checkSetSchema.nullable(),
+  /**
+   * Why `required` is unknown, when the plugin could not read the base branch's policy.
+   * Without it a wait that can never settle reads like one still pending.
+   */
+  requiredUnknownReason: z.string().min(1).nullable().optional(),
   approvalPending: z.boolean().nullable().optional(),
+  /**
+   * Whether a CI run on the commit has not finished or waits for approval to run, perhaps
+   * with no check reported yet. Absent when the plugin does not say.
+   */
+  runsPending: z.boolean().nullable().optional(),
 });
 export type ChecksObservation = z.infer<typeof checksObservationSchema>;
 /** Checks on one commit; `branch` names the default branch when that is how the commit was chosen. */
@@ -124,11 +150,14 @@ export const commitChecksObservationSchema = checkSetSchema.safeExtend({
   branch: z.string().min(1).nullable(),
   revision: gitObjectIdSchema,
   approvalPending: z.boolean().nullable().optional(),
+  /** As on `checksObservationSchema`. */
+  runsPending: z.boolean().nullable().optional(),
 });
 export type CommitChecksObservation = z.infer<typeof commitChecksObservationSchema>;
 export type PrReviewsObservation = z.infer<typeof prReviewsSchema>;
 export type WorkItemList = z.infer<typeof workItemListSchema>;
 export type WorkItemLabelAdded = z.infer<typeof workItemLabelAddedSchema>;
+export type WorkItemOpened = z.infer<typeof workItemOpenedSchema>;
 /** The `forge check` refusals a plugin can state its own remedy for. */
 const pluginRemedyKinds = ['unsupported_op', 'no_credential'] as const;
 type PluginRemedyKind = (typeof pluginRemedyKinds)[number];
@@ -151,6 +180,8 @@ export const pluginIdentitySchema = z.object({
   name: z.string().regex(/^[a-z0-9-]+$/),
   version: z.string().min(1),
 });
+/** The most base64 characters a plugin's `display.icon` holds. */
+export const PLUGIN_ICON_MAX_CHARS = 16 * 1024;
 export const pluginMetadataSchema = pluginIdentitySchema.extend({
   mutationConditions: z.object({ 'pr.merge': z.array(mergeConditionSchema).optional() }).optional(),
   protocol: z.literal(1),
@@ -166,6 +197,19 @@ export const pluginMetadataSchema = pluginIdentitySchema.extend({
       no_credential: z.string().min(1),
     } satisfies Record<PluginRemedyKind, z.ZodString>)
     .partial()
+    .optional(),
+  // How a host presents the forge: its product name, and a base64-encoded SVG a host
+  // draws as a one-colour mask. A host labels a plugin that states none with `forge`.
+  display: z
+    .object({
+      name: z.string().min(1),
+      icon: z
+        .string()
+        .min(1)
+        .max(PLUGIN_ICON_MAX_CHARS)
+        .regex(BASE64_PATTERN, 'icon must be base64')
+        .optional(),
+    })
     .optional(),
 });
 export type PluginMetadata = z.infer<typeof pluginMetadataSchema>;
@@ -201,6 +245,11 @@ export const checksRequestSchema = z.object({
   operationId: z.string().min(1),
   op: z.literal('checks.state'),
   ref: prRefSchema,
+  /**
+   * Read the checks at this commit instead of the pull request's head; the pull request
+   * still names the base whose required checks apply.
+   */
+  revision: gitObjectIdSchema.optional(),
 });
 export const checksCommitRequestSchema = z.object({
   operationId: z.string().min(1),
@@ -217,6 +266,7 @@ export const forgeRequestSchema = z.discriminatedUnion('op', [
   checksCommitRequestSchema,
   checksLogsRequestSchema,
   ...lifecycleReadRequestSchemas,
+  repoOverviewRequestSchema,
   ...mutationRequestSchemas,
 ]);
 export type ForgeRequest = z.infer<typeof forgeRequestSchema>;
@@ -254,6 +304,7 @@ export const forgeResponseSchema = z.discriminatedUnion('ok', [
       z.object({ op: z.literal('checks.commit'), value: commitChecksObservationSchema }),
       z.object({ op: checksLogsRequestSchema.shape.op, value: checksLogsSchema }),
       ...lifecycleReadResultSchemas,
+      z.object({ op: repoOverviewRequestSchema.shape.op, value: repoOverviewSchema }),
       ...mutationResultSchemas,
     ]),
   }),
@@ -285,6 +336,9 @@ const contentAuditSchema = z.object({
   digest: z.string().min(1),
   bytes: z.number().int().nonnegative(),
 });
+const overviewItemAuditSchema = repoOverviewItemSchema
+  .omit({ title: true })
+  .extend({ content: contentAuditSchema });
 const auditResponseSchema = z.discriminatedUnion('ok', [
   responseBase.extend({
     ok: z.literal(true),
@@ -319,6 +373,16 @@ const auditResponseSchema = z.discriminatedUnion('ok', [
       z.object({
         op: workItemLabelAddedRequestSchema.shape.op,
         value: workItemLabelAddedSchema,
+      }),
+      z.object({ op: workItemOpenedRequestSchema.shape.op, value: workItemOpenedSchema }),
+      z.object({ op: actorSelfRequestSchema.shape.op, value: actorSelfSchema }),
+      z.object({
+        op: repoOverviewRequestSchema.shape.op,
+        value: repoOverviewSchema.omit({ description: true }).extend({
+          description: contentAuditSchema.nullable().optional(),
+          pull_requests: z.array(overviewItemAuditSchema).optional(),
+          issues: z.array(overviewItemAuditSchema).optional(),
+        }),
       }),
       z.object({
         op: workItemSearchRequestSchema.shape.op,
@@ -388,7 +452,7 @@ function bodyAudit(body: string): z.infer<typeof contentAuditSchema> {
 type ForgeResult = Extract<ForgeResponse, { ok: true }>['result'];
 type ForgeAuditResult = Extract<ForgeAuditResponse, { ok: true }>['result'];
 
-/** A search's words and titles and a check's log are authored text: digests only. */
+/** A search's words, a title, a repository's description and a check's log are authored text: digests only. */
 function searchAudit(result: Extract<ForgeResult, { op: 'workitem.search' }>): ForgeAuditResult {
   const { text, ...facts } = result.value;
   return {
@@ -397,6 +461,22 @@ function searchAudit(result: Extract<ForgeResult, { op: 'workitem.search' }>): F
       ...facts,
       query: bodyAudit(text),
       items: facts.items.map(({ title, ...item }) => ({ ...item, content: bodyAudit(title) })),
+    },
+  };
+}
+function overviewAudit(result: Extract<ForgeResult, { op: 'repo.overview' }>): ForgeAuditResult {
+  const { description, pull_requests, issues, ...facts } = result.value;
+  const items = (list: typeof issues) =>
+    list?.map(({ title, ...item }) => ({ ...item, content: bodyAudit(title) }));
+  return {
+    op: result.op,
+    value: {
+      ...facts,
+      ...(description === undefined
+        ? {}
+        : { description: description === null ? null : bodyAudit(description) }),
+      ...(pull_requests ? { pull_requests: items(pull_requests) } : {}),
+      ...(issues ? { issues: items(issues) } : {}),
     },
   };
 }
@@ -414,6 +494,7 @@ export function forgeAuditResponse(response: ForgeResponse): ForgeAuditResponse 
   if (!response.ok) return response;
   const result = response.result;
   if (result.op === 'workitem.search') return { ...response, result: searchAudit(result) };
+  if (result.op === 'repo.overview') return { ...response, result: overviewAudit(result) };
   if (result.op === 'checks.logs') return { ...response, result: logAudit(result) };
   if (result.op === 'pr.reviews')
     return {
@@ -516,4 +597,27 @@ export function summarizeChecks(
     (['red', 'gated', 'unknown', 'pending', 'green'] as const).find(value => counts[value] > 0) ??
     'none';
   return { state, counts };
+}
+
+/**
+ * What a pull request's checks came to, or null while they have not settled: while a check
+ * is pending, a required check of the base has not reported (a pending unit in `required`),
+ * or a CI run has not finished or waits for approval to run (it may have reported no check
+ * yet). A plugin that did not establish the required set (`required` null or absent) or
+ * whether runs are pending gives no evidence of settling, so nothing settles. The pending
+ * count decides, not the state: the state is red as soon as one check fails, while others
+ * still run. No checks at all is not settled either: right after a push none may be
+ * registered yet. A check that concluded asking for an action has finished; it settles as
+ * gated.
+ */
+export function settledChecks(set: {
+  summary: z.infer<typeof checksSummarySchema>;
+  required?: { summary: z.infer<typeof checksSummarySchema> } | null;
+  runsPending?: boolean | null;
+}): SettledChecksResult | null {
+  const { state, counts } = set.summary;
+  if (counts.pending > 0 || set.runsPending !== false) return null;
+  if (!set.required || set.required.summary.counts.pending > 0) return null;
+  if (state === 'none' || state === 'pending') return null;
+  return state;
 }

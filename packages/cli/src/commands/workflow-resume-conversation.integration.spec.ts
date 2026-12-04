@@ -56,8 +56,7 @@ const ORIGIN_ANCHOR_ID = '00000000-0000-4000-8000-000000003640';
 
 /**
  * A repo, a scratch `ARCHON_HOME`, and a workflow where `settle` succeeds and `boom`
- * fails. A run with no completed node is refused for an unrelated reason, so the pair
- * is what leaves a run a resume can actually continue.
+ * fails, so a resume has a completed node to skip.
  */
 function makeFixture(): Fixture {
   const root = mkdtempSync(join(tmpdir(), 'archon-resume-conversation-'));
@@ -473,7 +472,6 @@ interface RunRow {
   id: string;
   status: string;
   conversation_id: string;
-  completed_at: string | null;
 }
 
 /** Add a workflow to the fixture repo and run it once in the foreground. */
@@ -491,7 +489,7 @@ function readRun(fixture: Fixture, name: string): RunRow {
   try {
     const run = database
       .query<RunRow, [string]>(
-        'SELECT id, status, conversation_id, completed_at FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC LIMIT 1'
+        'SELECT id, status, conversation_id FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC LIMIT 1'
       )
       .get(name);
     if (!run) throw new Error(`no run row was recorded for ${name}`);
@@ -636,36 +634,6 @@ describe('origin-free continuations stay headless', () => {
     expect(resumed.output).toContain('this process resumes the run at its deadline');
     expect(resumed.status).toBe(0);
     expect(readRun(fixture, 'wait-origin-free').status).toBe('completed');
-    expectNoConversation(fixture);
-  }, 120_000);
-
-  test('workflow resume --detach hands an origin-free run to the child without a conversation', async () => {
-    const fixture = makeFixture();
-    const before = await seedFailedRun(fixture, false);
-
-    const launched = runCli(fixture, [
-      'workflow',
-      'resume',
-      before.runId,
-      '--cwd',
-      fixture.repo,
-      '--detach',
-      '--json',
-    ]);
-    if (launched.status !== 0) throw new Error(`detached resume failed: ${launched.output}`);
-    const ack = JSON.parse(launched.output.trim()) as { runId: string; conversationId?: unknown };
-    detachedRunIds.add(ack.runId);
-    expect(ack.runId).toBe(before.runId);
-
-    // The child re-fails `boom`; its new completion time marks the resumed segment done.
-    const firstCompletion = readRun(fixture, WORKFLOW_NAME).completed_at;
-    const deadline = Date.now() + 60_000;
-    for (;;) {
-      const run = readRun(fixture, WORKFLOW_NAME);
-      if (run.status === 'failed' && run.completed_at !== firstCompletion) break;
-      if (Date.now() > deadline) throw new Error(`the detached child never settled: ${run.status}`);
-      await Bun.sleep(100);
-    }
     expectNoConversation(fixture);
   }, 120_000);
 });

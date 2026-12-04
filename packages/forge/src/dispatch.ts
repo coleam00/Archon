@@ -27,10 +27,15 @@ import {
 } from './discovery';
 import { normalizeHost, type ForgePluginConfig } from './plugin-config';
 import { runPluginProcess, type PluginProcessResult } from './plugin-process';
+export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { parseRemoteUrl } from './remote-url';
-import { httpsDefaultPortRemoteHost, matchesForgeOperationResponse } from './response-match';
+import {
+  httpsDefaultPortRemoteHost,
+  matchesForgeOperationResponse,
+  mismatchedResultField,
+} from './response-match';
 
 export type ForgeOperationAudit = z.infer<typeof forgeOperationAuditSchema>;
 export interface ForgeDispatchResult {
@@ -579,6 +584,25 @@ function refused(
   return { ok: false, error, remedy: remedy(error.kind, plugin, tokenEnvOverride) };
 }
 
+/**
+ * The operator's next step for an `unsupported_op` or `no_credential` refusal of a read of
+ * `repo`: the one `checkForgeAccess` gives for the plugin and credential that read selects.
+ */
+export function readRefusalRemedy(
+  kind: Extract<PreReadRefusalKind, 'unsupported_op' | 'no_credential'>,
+  repo: RepoRef,
+  discovery: PluginDiscovery
+): string | undefined {
+  const host = repoClaim(repo, normalizeHost(repo.host));
+  const plugin = discovery.byHost.get(host);
+  if (plugin === undefined) return undefined;
+  return remedy(
+    kind,
+    plugin,
+    kind === 'no_credential' ? credentialEnvNames(plugin, discovery, host).override : undefined
+  );
+}
+
 function remedy(
   kind: PreReadRefusalKind,
   plugin: DiscoveredPlugin | undefined,
@@ -655,9 +679,13 @@ async function runOperation(
     response.value.ok !== (outcome.exitCode === 0) ||
     !matchesForgeOperationResponse(request, response.value, plugin.metadata, hosts.repository)
   ) {
+    const field = mismatchedResultField(request, response.value);
     return errorResponse(
       request,
-      { kind: 'invalid_response', message: 'forge plugin returned an invalid response' },
+      {
+        kind: 'invalid_response',
+        message: `forge plugin returned an invalid response${field ? `: result field \`${field}\` does not answer the request` : ''}`,
+      },
       lost
     );
   }

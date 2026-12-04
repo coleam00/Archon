@@ -1,0 +1,1 @@
+Nothing is started by hand on a proposed change. This project runs its Windows jobs only after a change lands (a small set on the push to `dev`, the full suite once a day or by dispatch), on purpose: a pull request is cleared by the checks the host runs on it, and a failure on `dev` is fixed forward.

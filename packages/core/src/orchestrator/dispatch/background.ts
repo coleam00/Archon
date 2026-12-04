@@ -1,3 +1,4 @@
+import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { continuationInheritsEstate } from '@archon/workflows/schemas/workflow-run';
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 // Background dispatch: run a workflow in a hidden worker conversation, bridged to the
@@ -21,7 +22,6 @@ import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import { requireTerminalStatusWrite } from '@archon/workflows/terminal-status-write';
 import {
   prepareWorkflowSource,
-  recordSelectedWorkflow,
   withCapturedSource,
   type CapturedSourceOwner,
   type PreparedWorkflowSource,
@@ -390,7 +390,6 @@ async function captureLaunchSource(
       }
       workflow = reResolved;
     }
-    await recordSelectedWorkflow(preparedSource.anchor.root, workflow.name);
     return { workflow, preparedSource };
   } catch (error) {
     const err = error as Error;
@@ -461,6 +460,7 @@ function preCreateRun(
       ...(ctx.declaredContinuation
         ? { [CONTINUATION_METADATA_KEY]: ctx.declaredContinuation.stamp }
         : {}),
+      ...observesItemMetadata(workflow),
     },
     ...(ctx.declaredContinuation ? { adopted_from_run_id: ctx.declaredContinuation.run.id } : {}),
   });

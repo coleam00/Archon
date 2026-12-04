@@ -93,6 +93,13 @@ export const VALIDATE_CHECKS: readonly ValidateCheck[] = [
     explicitOnly: true,
   },
   {
+    id: 'scheduled-tests',
+    label:
+      'Test files marked // @archon-test-scheduled, which only the daily scheduled run on dev runs',
+    commands: [['bun', 'run', 'test', '--scheduled']],
+    explicitOnly: true,
+  },
+  {
     id: 'workflow-fixtures',
     label: 'Workflow fixtures reach their expected dry-run outcomes',
     commands: [['bun', 'run', 'cli', 'workflow', 'test']],

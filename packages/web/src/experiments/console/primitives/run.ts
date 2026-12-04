@@ -24,6 +24,13 @@ export interface Run {
   id: WorkflowRun['id'];
   projectId: WorkflowRun['codebase_id'];
   projectName: components['schemas']['DashboardWorkflowRun']['codebase_name'];
+  /**
+   * The item this run is on, as its key reads in that item's project
+   * (`owner/repo#123`). Null or absent for a run on none, including a `workflow:`
+   * sub-run, which belongs to its item through its parent, and for a run this
+   * client assembled rather than read from a dashboard payload.
+   */
+  itemKey?: components['schemas']['DashboardWorkflowRun']['item_key'];
   /** Total USD cost from the agent SDK. Populated for completed Claude runs;
    *  Pi/Codex runs may not report cost. Null when the run hasn't recorded any. */
   costUsd: number | null;
@@ -156,6 +163,7 @@ type RawWorkflowRun = Pick<
     Pick<
       DashboardWorkflowRun,
       | 'codebase_name'
+      | 'item_key'
       | 'platform_type'
       | 'active_nodes'
       | 'worker_platform_id'
@@ -200,7 +208,7 @@ export function normalizeOrigin(s: string | null | undefined): RunOrigin {
 
 function readCost(meta: WorkflowRunMetadata | undefined): number | null {
   if (meta === undefined) return null;
-  const raw = meta.total_cost_usd;
+  const raw: number | undefined = meta.total_cost_usd;
   return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null;
 }
 
@@ -283,6 +291,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     id: raw.id,
     costUsd: readCost(raw.metadata),
     workflow: raw.workflow_name,
+    itemKey: raw.item_key ?? null,
     status: normalizeStatus(raw.status),
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
@@ -346,6 +355,8 @@ export interface RunsAttention {
   answerRefusals: AttentionResponse['answerRefusals'];
   /** The id of every item the list holds open, whether a run or an ask holds it. */
   itemIds: ReadonlySet<string>;
+  /** The ref of every item the list holds, as the attention stream names it. */
+  refs: ReadonlySet<string>;
   degraded: NonNullable<AttentionResponse['degraded']>;
 }
 
