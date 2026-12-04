@@ -35,6 +35,8 @@ function privateGitConfig(): string {
   return file;
 }
 
+const NO_AUTO_MAINTENANCE = "'maintenance.auto=false'";
+
 /**
  * Environment for a `bun test` process. Tests never send telemetry: a test that
  * starts a real CLI or engine with a temp `ARCHON_HOME` would otherwise mint a
@@ -47,11 +49,25 @@ function privateGitConfig(): string {
  * that is measurably slower per spawn and adds small-file writes to the OS disk that
  * already saturates under the parallel suite (#3294). Pinning the path keeps every such
  * child warm; a caller's own setting wins.
+ *
+ * Git in tests runs with automatic maintenance off. Every commit otherwise starts a detached
+ * `git maintenance run --auto`, and from git 2.54 that prunes a `.git/worktrees/<name>` with
+ * no `locked` or `gitdir` file yet: the state `git worktree add` is in right after its mkdir,
+ * so an add straight after a commit can fail with "could not open .../locked" (#6628). The
+ * detached process can also delete lock files while a test copies a fresh repo. It goes in
+ * GIT_CONFIG_PARAMETERS, the variable behind `git -c`: unlike a global config file it
+ * survives a test pointing GIT_CONFIG_GLOBAL at its own file, and unlike GIT_CONFIG_COUNT it
+ * survives a test setting its own count. Inherited entries are kept, and a runner that
+ * starts another runner (`bun run test` into a package) adds the entry once.
  */
 export function bunTestEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const inherited = env.GIT_CONFIG_PARAMETERS?.trim() ?? '';
   return {
     ...env,
     GIT_CONFIG_GLOBAL: privateGitConfig(),
+    GIT_CONFIG_PARAMETERS: inherited.includes(NO_AUTO_MAINTENANCE)
+      ? inherited
+      : `${inherited} ${NO_AUTO_MAINTENANCE}`.trim(),
     ARCHON_TELEMETRY_DISABLED: env.ARCHON_TELEMETRY_DISABLED ?? '1',
     BUN_RUNTIME_TRANSPILER_CACHE_PATH:
       env.BUN_RUNTIME_TRANSPILER_CACHE_PATH ?? TEST_TRANSPILER_CACHE,
