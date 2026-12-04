@@ -55,4 +55,20 @@ describe('ToolCallItem variants', () => {
     expect(html).toContain('850 ms');
     expect(html).not.toContain('over 5 s');
   });
+
+  test('a log row with no command shortens a long path argument to its token before cutting it', () => {
+    // As Claude records a Read: the file's absolute path is the first argument.
+    const worktree = 'C:/Users/operator/.archon/workspaces/owner/repo/worktrees/archon/task-1';
+    const html = renderToStaticMarkup(
+      <StreamContextProvider value={{ runStartedAt: '2026-10-02T09:59:00.000Z' }}>
+        <ToolCallItem
+          call={{ name: 'Read', input: { file_path: `${worktree}/src/server/index.ts` } }}
+          timestamp="2026-10-02T10:00:00.000Z"
+          variant="log"
+          knownPaths={[{ kind: 'worktree', path: worktree }]}
+        />
+      </StreamContextProvider>
+    );
+    expect(html).toContain('‹worktree›</span>/src/server/index.ts&quot;');
+  });
 });

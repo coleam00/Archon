@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { formatRelativeToBaseline, formatClock, formatCallDuration } from '../lib/format';
 import { useStreamContext } from '../lib/stream-context';
-import { shortenText, stripWorktreeCd, type KnownPath } from '../lib/run-paths';
+import { shortenText, stripWorktreeCd, type KnownPath, type ShortenedPart } from '../lib/run-paths';
 import type { InlineToolCall } from '../primitives/message';
 
 interface ToolCallItemProps {
@@ -23,20 +23,53 @@ interface ToolCallItemProps {
 /** A call slower than this is marked in the log. */
 export const SLOW_CALL_MS = 5000;
 
-function argsSummary(input: InlineToolCall['input']): string {
+/** A string argument longer than this, as shown, is cut. */
+const ARG_CHARS = 48;
+
+/**
+ * The first two arguments as `key="value"`. Known paths become tokens before a value is
+ * cut, so a Read or Grep of a long worktree path keeps its file name.
+ */
+function argsSummary(
+  input: InlineToolCall['input'],
+  knownPaths: readonly KnownPath[] = []
+): ShortenedPart[] {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-    return (JSON.stringify(input) ?? '').slice(0, 80);
+    return [(JSON.stringify(input) ?? '').slice(0, 80)];
   }
   const entries: [string, unknown][] = Object.entries(input);
-  const parts = entries.slice(0, 2).map(([key, value]) => {
-    const rendered =
-      typeof value === 'string'
-        ? `"${value.length > 48 ? `${value.slice(0, 48)}…` : value}"`
-        : JSON.stringify(value);
-    return `${key}=${rendered}`;
+  const parts: ShortenedPart[] = [];
+  entries.slice(0, 2).forEach(([key, value], idx) => {
+    parts.push(`${idx > 0 ? ' ' : ''}${key}=`);
+    if (typeof value === 'string') {
+      parts.push('"', ...cutShown(shortenText(value, knownPaths), ARG_CHARS), '"');
+    } else {
+      parts.push(JSON.stringify(value));
+    }
   });
-  if (entries.length > 2) parts.push(`+${(entries.length - 2).toString()}`);
-  return parts.join(' ');
+  if (entries.length > 2) parts.push(` +${(entries.length - 2).toString()}`);
+  return parts;
+}
+
+/** `parts` cut to `max` characters as shown, where a path counts as its token. */
+function cutShown(parts: readonly ShortenedPart[], max: number): ShortenedPart[] {
+  const kept: ShortenedPart[] = [];
+  let left = max;
+  for (const part of parts) {
+    const shown = shownText([part]);
+    if (shown.length > left) {
+      kept.push(`${typeof part === 'string' ? part.slice(0, left) : ''}…`);
+      return kept;
+    }
+    kept.push(part);
+    left -= shown.length;
+  }
+  return kept;
+}
+
+/** The text `parts` show: each known path as its token. */
+function shownText(parts: readonly ShortenedPart[]): string {
+  return parts.map(part => (typeof part === 'string' ? part : part.token)).join('');
 }
 
 export function ToolCallItem(props: ToolCallItemProps): ReactElement {
@@ -53,7 +86,7 @@ function ChatToolCallRow({ call, timestamp }: ToolCallItemProps): ReactElement {
   const { runStartedAt } = useStreamContext();
   const displayed = formatRelativeToBaseline(timestamp, runStartedAt);
   const wallClock = formatClock(timestamp);
-  const summary = argsSummary(call.input);
+  const summary = shownText(argsSummary(call.input));
   const hasInput = summary.length > 0;
   const hasDetails = hasInput || (call.output !== undefined && call.output.length > 0);
 
@@ -171,11 +204,13 @@ function LogToolCallRow({
   const [expanded, setExpanded] = useState(false);
   const description = inputField(call.input, 'description');
   const command = inputField(call.input, 'command');
-  const display = (text: string): string =>
-    fullPaths ? text : stripWorktreeCd(text, knownPaths).command;
-  const lead = display(description ?? call.title ?? call.name);
-  const shown = display(command ?? argsSummary(call.input));
   const paths = fullPaths ? [] : knownPaths;
+  const display = (text: string): ShortenedPart[] =>
+    shortenText(fullPaths ? text : stripWorktreeCd(text, knownPaths).command, paths);
+  const lead = display(description ?? call.title ?? call.name);
+  const leadText = shownText(lead);
+  const shown = command !== null ? display(command) : argsSummary(call.input, paths);
+  const shownLine = shownText(shown);
 
   return (
     <div className="flex flex-col py-1.5">
@@ -190,18 +225,18 @@ function LogToolCallRow({
       >
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-baseline gap-2">
-            {lead !== call.name ? (
+            {leadText !== call.name ? (
               <span className="max-w-48 shrink-0 truncate font-mono text-console-11 text-text-tertiary">
                 {call.name}
               </span>
             ) : null}
             <span className="min-w-0 truncate text-console-13 font-medium text-text-primary">
-              <PathText text={lead} knownPaths={paths} />
+              <PathParts parts={lead} />
             </span>
           </span>
-          {shown.length > 0 && shown !== lead ? (
+          {shownLine.length > 0 && shownLine !== leadText ? (
             <span className="min-w-0 truncate font-mono text-console-11 text-text-tertiary">
-              <PathText text={shown} knownPaths={paths} />
+              <PathParts parts={shown} />
             </span>
           ) : null}
         </span>
@@ -248,7 +283,7 @@ function LogCallDetails({
           {command}
         </pre>
       ) : null}
-      <ToolCallDetails call={call} hasInput={argsSummary(call.input).length > 0} />
+      <ToolCallDetails call={call} hasInput={shownText(argsSummary(call.input)).length > 0} />
     </div>
   );
 }
@@ -261,9 +296,13 @@ export function PathText({
   text: string;
   knownPaths: readonly KnownPath[];
 }): ReactElement {
+  return <PathParts parts={shortenText(text, knownPaths)} />;
+}
+
+function PathParts({ parts }: { parts: readonly ShortenedPart[] }): ReactElement {
   return (
     <>
-      {shortenText(text, knownPaths).map((part, idx) =>
+      {parts.map((part, idx) =>
         typeof part === 'string' ? (
           part
         ) : (
