@@ -166,10 +166,18 @@ export async function connectProvider(
     },
     async listModels(request): Promise<ProviderModelList> {
       request.signal.throwIfAborted();
+      const context = descriptor.capabilities.modelCatalogContext
+        ? {
+            cwd: request.cwd,
+            assistantConfig: omitUndefinedFields(request.assistantConfig),
+            protectedEnvKeys: request.protectedEnvKeys,
+            userCredentialEnvKeys: request.userCredentialEnvKeys,
+          }
+        : {};
       return abortable(
         rpc.request(
           '_archon/list_models',
-          listModelsRequestSchema.parse({}),
+          listModelsRequestSchema.parse(context),
           providerModelListSchema
         ),
         request.signal

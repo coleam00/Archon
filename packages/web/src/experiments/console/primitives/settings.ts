@@ -15,6 +15,11 @@ export interface AssistantConfigForm {
   webSearchMode: string;
 }
 
+/** Defaults may still contain a saved effort that the current catalog no longer offers. */
+export type ModelEffortSelection = Pick<TierEntry, 'provider' | 'model'> & {
+  effort?: AssistantConfigForm['modelReasoningEffort'];
+};
+
 export interface TierRowForm {
   provider: TierEntry['provider']; // '' = unset (falls back to the built-in default)
   model: TierEntry['model'];

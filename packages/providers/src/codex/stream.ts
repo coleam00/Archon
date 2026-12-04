@@ -4,7 +4,7 @@
  * parent turn completes and the background work it started has drained.
  */
 import { requireMcpConnections, type McpStatus } from '../mcp/readiness';
-import { BUNDLED_VERSION, createLogger } from '@archon/paths';
+import { createLogger } from '@archon/paths';
 import { sessionPreview, toolCallSchema, truncateToolOutput } from '@archon/provider-contract';
 import {
   mergeTokenUsage,
@@ -15,7 +15,12 @@ import {
 } from '../types';
 import { ClassifiedProviderError, failureResult } from '../shared/failure';
 import type { AppServerConnection, ParamsOf } from './app-server';
-import { withDeliveredCredentialConfig, type CodexLogin, type ThreadParams } from './login';
+import {
+  codexInitializeParams,
+  withDeliveredCredentialConfig,
+  type CodexLogin,
+  type ThreadParams,
+} from './login';
 import { toolResponse, type buildCodexNativeTools } from './native-tools';
 import type { ServerNotification } from './protocol/ServerNotification';
 import { steered, type TurnIds } from './turn-messages';
@@ -490,18 +495,13 @@ function usageAfter(reported: TokenUsage | undefined, usage: TokenUsage): TokenU
  */
 async function openThread(request: TurnRequest): Promise<string> {
   const { connection, nodePlugins, login, tools } = request;
-  const initialized = await connection.request('initialize', {
-    clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
-    // Host tools and external ChatGPT tokens both require Codex's experimental API.
-    capabilities:
-      tools.specs.length || login?.type === 'chatgptAuthTokens'
-        ? { experimentalApi: true, requestAttestation: false }
-        : null,
-  });
+  // Host tools and external ChatGPT tokens both require Codex's experimental API.
+  const initialized = await connection.request(
+    'initialize',
+    codexInitializeParams(tools.specs.length > 0 || login?.type === 'chatgptAuthTokens')
+  );
   connection.notify('initialized');
   if (login) {
-    // The credential stays in this process's memory: the app-server was started with the
-    // ephemeral credential store, so nothing reaches the user's CODEX_HOME.
     await connection.request('account/login/start', login);
   }
 

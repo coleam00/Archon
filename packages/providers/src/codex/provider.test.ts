@@ -3,11 +3,11 @@ import Ajv from 'ajv';
 import * as binaryResolver from './binary-resolver';
 import { overStreams } from '../test/plugin';
 import { createProvider, descriptor } from './index';
-import { describe, test, expect, mock, beforeEach, beforeAll, afterAll } from 'bun:test';
-import { existsSync } from 'fs';
+import { describe, test, expect, mock, beforeEach, afterEach, beforeAll, afterAll } from 'bun:test';
+import { existsSync, realpathSync } from 'fs';
 import { mkdtemp, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { isAbsolute, join, relative } from 'path';
 import type { NativeTool, MessageChunk, ResultChunk, SendQueryOptions } from '../types';
 import { createMockLogger } from '../test/mocks/logger';
 
@@ -197,6 +197,217 @@ beforeEach(() => {
   mockLogger.info.mockClear();
 });
 
+describe('CodexProvider model catalog', () => {
+  const stubBinary = () =>
+    spyOn(binaryResolver, 'resolveCodexBinary').mockResolvedValue({
+      path: 'fixture-codex',
+      pathDirs: [],
+    });
+  let resolver: ReturnType<typeof stubBinary>;
+  beforeEach(() => {
+    resolver = stubBinary();
+  });
+  afterEach(() => resolver.mockRestore());
+
+  test('lists visible app-server models across pages using the supplied subscription', async () => {
+    const { provider, server } = providerWith({
+      modelPages: [
+        {
+          nextCursor: '1',
+          data: [
+            {
+              model: 'gpt-6.2-sol',
+              displayName: 'GPT-6.2 Sol',
+              hidden: false,
+              supportedReasoningEfforts: [
+                { reasoningEffort: 'high' },
+                { reasoningEffort: 'future' },
+              ],
+            },
+            {
+              model: 'hidden',
+              displayName: 'Hidden',
+              hidden: true,
+              supportedReasoningEfforts: [],
+            },
+          ],
+        },
+        {
+          nextCursor: null,
+          data: [
+            {
+              model: 'other',
+              displayName: 'Other',
+              hidden: false,
+              supportedReasoningEfforts: [],
+            },
+          ],
+        },
+      ],
+    });
+    const env = {
+      ARCHON_CODEX_CHATGPT_ACCESS_TOKEN: 'test-subscription',
+      ARCHON_CODEX_CHATGPT_ACCOUNT_ID: 'test-account',
+      CODEX_API_KEY: 'shared-test-key',
+    };
+    expect(
+      await provider.listModels({
+        signal: new AbortController().signal,
+        cwd: '/workspace',
+        env,
+        userCredentialEnvKeys: ['ARCHON_CODEX_CHATGPT_ACCESS_TOKEN'],
+      })
+    ).toEqual({
+      source: 'runtime',
+      models: [
+        { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', effortLevels: ['high'] },
+        { id: 'other', label: 'Other', effortLevels: [] },
+      ],
+    });
+    const [appServer] = server.processes;
+    expect(appServer.methods).toEqual([
+      'initialize',
+      'config/read',
+      'account/login/start',
+      'model/list',
+      'model/list',
+    ]);
+    expect(appServer.requests[2].params).toEqual({
+      type: 'chatgptAuthTokens',
+      accessToken: 'test-subscription',
+      chatgptAccountId: 'test-account',
+    });
+    expect(appServer.args).toContain('cli_auth_credentials_store="ephemeral"');
+    expect(appServer.cwd).toBe('/workspace');
+    expect(appServer.env.CODEX_HOME).toBe(process.env.CODEX_HOME as string);
+    expect(appServer.env.CODEX_API_KEY).toBeUndefined();
+    expect(appServer.stdinEnded).toBeTrue();
+  });
+
+  test('reports no native login before requesting the model catalog', async () => {
+    const { provider, server } = providerWith();
+    expect(
+      await provider.listModels({
+        signal: new AbortController().signal,
+        env: {
+          CODEX_API_KEY: '',
+          ARCHON_CODEX_CHATGPT_ACCESS_TOKEN: '',
+          ARCHON_CODEX_CHATGPT_ACCOUNT_ID: '',
+        },
+      })
+    ).toEqual({ source: 'runtime', status: 'not_connected', models: [] });
+    expect(server.processes[0].methods).toEqual(['initialize', 'account/read']);
+    expect(server.processes[0].stdinEnded).toBeTrue();
+  });
+
+  test('refuses to query a native custom model provider with a delivered personal credential', async () => {
+    const { provider, server } = providerWith({ modelProvider: 'configured-proxy' });
+    await expect(
+      provider.listModels({
+        signal: new AbortController().signal,
+        env: { CODEX_API_KEY: 'test-personal-key' },
+        userCredentialEnvKeys: ['CODEX_API_KEY'],
+      })
+    ).rejects.toThrow('Personal Codex model discovery requires the native OpenAI provider');
+    expect(server.processes[0].methods).toEqual(['initialize', 'config/read']);
+    expect(server.processes[0].stdinEnded).toBeTrue();
+  });
+
+  test('retains redacted app-server evidence when model discovery fails at startup', async () => {
+    const credential = 'test-catalog-key';
+    const { provider } = providerWith({
+      startupFailure: { code: 2, stderr: `error: catalog startup rejected ${credential}\n` },
+    });
+
+    await expect(
+      provider.listModels({
+        signal: new AbortController().signal,
+        env: { CODEX_API_KEY: credential },
+      })
+    ).rejects.toMatchObject({
+      name: 'ConnectionClosedError',
+      evidence: expect.stringContaining('catalog startup rejected [REDACTED]'),
+    });
+  });
+
+  test('redacts a catalog spawn failure before exposing its message', async () => {
+    const credential = 'test-catalog-key';
+    const { provider } = providerWith({ spawnError: credential });
+
+    await expect(
+      provider.listModels({
+        signal: new AbortController().signal,
+        env: { CODEX_API_KEY: credential },
+      })
+    ).rejects.toThrow(/could not start: spawn .+ \[REDACTED\]/);
+  });
+
+  test('keeps credential-redacted model/list diagnostics outside the public message', async () => {
+    const credential = 'test-catalog-key';
+    const { provider } = providerWith({
+      errors: { 'model/list': { code: -32800, message: `rejected model for ${credential}` } },
+    });
+    await expect(
+      provider.listModels({
+        signal: new AbortController().signal,
+        env: { CODEX_API_KEY: credential },
+      })
+    ).rejects.toMatchObject({
+      name: 'JsonRpcError',
+      method: 'model/list',
+      code: -32800,
+      message: 'model/list failed (JSON-RPC -32800): Codex model discovery request failed.',
+      evidence: 'model/list failed (JSON-RPC -32800): rejected model for [REDACTED]',
+    });
+  });
+
+  test('a slow, successful catalog shutdown exits gracefully', async () => {
+    const server = createFakeAppServer(() => ({ exitsAfterStdinCloseMs: 20 }));
+    const provider = new CodexProvider(server, 1);
+    await expect(
+      provider.listModels({
+        signal: new AbortController().signal,
+        env: { CODEX_API_KEY: 'fixture' },
+      })
+    ).resolves.toEqual({ source: 'runtime', models: [] });
+    expect(server.processes[0].signals).toEqual([]);
+  });
+
+  test('cancellation while waiting for graceful catalog shutdown terminates the process', async () => {
+    const closing = Promise.withResolvers<void>();
+    const terminated = Promise.withResolvers<void>();
+    const server = createFakeAppServer(() => ({ ignoreStdinClose: true }));
+    const provider = new CodexProvider((...args) => {
+      const child = server(...args);
+      child.stdin.once('finish', closing.resolve);
+      child.once('exit', terminated.resolve);
+      return child;
+    }, 1);
+    const controller = new AbortController();
+    const result = provider.listModels({ signal: controller.signal });
+    await closing.promise;
+    controller.abort(new Error('catalog cancelled'));
+    await expect(result).rejects.toThrow('catalog cancelled');
+    await terminated.promise;
+    expect(server.processes[0].signals).toEqual(['SIGTERM']);
+  });
+
+  test('closes the app-server when a model page is cancelled', async () => {
+    const started = Promise.withResolvers<void>();
+    const { provider, server } = providerWith({ deferModelList: () => started.resolve() });
+    const controller = new AbortController();
+    const pending = provider.listModels({
+      signal: controller.signal,
+      env: { CODEX_API_KEY: 'test-personal-key' },
+      userCredentialEnvKeys: ['CODEX_API_KEY'],
+    });
+    await started.promise;
+    controller.abort(new Error('catalog deadline'));
+    await expect(pending).rejects.toThrow('catalog deadline');
+    expect(server.processes[0].stdinEnded).toBeTrue();
+  });
+});
+
 describe('CodexProvider', () => {
   test.each([false, true])(
     'a post-result cleanup failure throws without settling (remote=%s)',
@@ -249,6 +460,7 @@ describe('CodexProvider', () => {
       structuredOutputCorrection: 'same-session',
       requiresAllPropertiesRequired: true,
       envInjection: true,
+      modelCatalogContext: true,
       costControl: false,
       costReporting: false,
       tokenReporting: true,
@@ -1629,7 +1841,30 @@ describe('CodexProvider', () => {
     });
   });
 
-  describe('binary resolution', () => {
+  describe('configured binary paths', () => {
+    let hostPin: string | undefined;
+    beforeEach(() => {
+      hostPin = process.env.CODEX_BIN_PATH;
+      delete process.env.CODEX_BIN_PATH;
+    });
+    afterEach(() => {
+      if (hostPin === undefined) delete process.env.CODEX_BIN_PATH;
+      else process.env.CODEX_BIN_PATH = hostPin;
+    });
+
+    test('resolves relative binary pins against the host when catalog discovery changes cwd', async () => {
+      const binary = await fakeBinary();
+      const { provider, server } = providerWith();
+      await provider.listModels({
+        cwd: '/catalog',
+        signal: new AbortController().signal,
+        assistantConfig: { codexBinaryPath: relative(process.cwd(), binary) },
+      });
+      const launched = server.processes[0].binary;
+      expect(isAbsolute(launched)).toBe(true);
+      expect(realpathSync.native(launched)).toBe(realpathSync.native(binary));
+    });
+
     test('every turn spawns the binary the current pin names, and a missing pin is misconfigured (#3573)', async () => {
       const { provider, server } = providerWith();
       const first = await fakeBinary();
@@ -1645,7 +1880,9 @@ describe('CodexProvider', () => {
       expect(result.failure?.class).toBe('misconfigured');
       expect(server.processes).toHaveLength(2);
     });
+  });
 
+  describe('binary resolution', () => {
     test.each([
       ['ENOENT', 'misconfigured'],
       ['EACCES', 'misconfigured'],

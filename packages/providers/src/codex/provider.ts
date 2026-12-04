@@ -3,17 +3,17 @@
  * `toolFreeStructuredOutputModels`), driven over the `codex app-server`
  * JSON-RPC protocol so a failed turn reports a typed `codexErrorInfo`.
  */
-import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GetAccountResponse } from './protocol/v2/GetAccountResponse';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
 import type {
   CredentialStatus,
   ProviderDiagnostics,
   ProviderLifecycleEvent,
+  ProviderModelList,
+  ProviderModelListRequest,
 } from '@archon/provider-contract';
 import {
   collectCredentialValues,
@@ -37,7 +37,7 @@ import { buildCodexNativeTools } from './native-tools';
 import { CODEX_CAPABILITIES } from './capabilities';
 import { CODEX_CREDENTIAL_ENV } from './credential-env';
 import { type CodexBinary, resolveCodexBinaryWithSource } from './binary-resolver';
-import { BUNDLED_VERSION, createLogger } from '@archon/paths';
+import { createLogger } from '@archon/paths';
 import { closeOpenToolCalls } from '../shared/tool-calls';
 import {
   AppServerConnection,
@@ -48,7 +48,15 @@ import {
   type ProcessGroupOwner,
 } from './app-server';
 import { failureClassOfStop, withModelAccessAdvice } from './turn-error';
-import { codexLaunch, codexLogin, type CodexLogin } from './login';
+import {
+  accountResponseSchema,
+  codexInitializeParams,
+  codexLaunch,
+  codexLogin,
+  codexLoginArgs,
+  type CodexLogin,
+} from './login';
+import { discoverCodexModels } from './model-catalog';
 import {
   buildEffectivePrompt,
   buildOutputSchema,
@@ -69,16 +77,6 @@ function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('provider.codex');
   return cachedLog;
 }
-
-/**
- * The `account/read` fields the login check decides on. The account's own fields (type,
- * plan, email) are left unvalidated, so a Codex that adds an account type, a plan or a
- * field still reads as logged in.
- */
-const accountResponseSchema = z.object({
-  account: z.object({}).nullable(),
-  requiresOpenaiAuth: z.boolean(),
-}) satisfies z.ZodType<Pick<GetAccountResponse, 'requiresOpenaiAuth'>>;
 
 const TOOL_SESSION_MARKER = 'archon-codex-tools';
 const codexSessionId = {
@@ -166,9 +164,7 @@ function appServerArgs(
   modelCatalogPath?: string
 ) {
   return [
-    // An Archon-supplied login stays out of the user's CODEX_HOME; without one Codex
-    // uses the user's own login there.
-    ...(login ? ['-c', 'cli_auth_credentials_store="ephemeral"'] : []),
+    ...codexLoginArgs(login),
     // A user who turned plugins off globally gets an empty `plugin/installed`, so a
     // node that names plugins could not find them. This process serves only this
     // node's thread, and the thread config switches off every plugin it does not name.
@@ -280,6 +276,10 @@ export class CodexProvider implements IAgentProvider {
     private readonly processGroupOwner: ProcessGroupOwner = 'connection'
   ) {}
 
+  listModels(request: ProviderModelListRequest): Promise<ProviderModelList> {
+    return discoverCodexModels(request, this.spawner, this.shutdownGraceMs, this.processGroupOwner);
+  }
+
   async checkCredential(
     request: Parameters<IAgentProvider['checkCredential']>[0]
   ): Promise<CredentialStatus> {
@@ -340,13 +340,7 @@ export class CodexProvider implements IAgentProvider {
     let response: unknown;
     const errors: string[] = [];
     try {
-      await Promise.race([
-        aborted,
-        connection.request('initialize', {
-          clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
-          capabilities: null,
-        }),
-      ]);
+      await Promise.race([aborted, connection.request('initialize', codexInitializeParams())]);
       connection.notify('initialized');
       response = await Promise.race([
         aborted,

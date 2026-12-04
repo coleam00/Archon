@@ -1,6 +1,6 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import type { GlobalConfig, TiersPatch } from '@archon/core';
+import type { TiersPatch } from '@archon/core';
 import { getDatabaseType, loadConfig, toSafeConfig, updateGlobalConfig } from '@archon/core';
 import type { AliasesPatch } from '@archon/core';
 import { ConfigParseError, InvalidConfigError, toSafeProjectConfig } from '@archon/core/config';
@@ -196,7 +196,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
     try {
       const body = getValidatedBody(c, updateAssistantConfigBodySchema);
 
-      const updates: Partial<GlobalConfig> = {};
+      const updates: Parameters<typeof updateGlobalConfig>[0] = {};
       if (body.assistant !== undefined) {
         if (!isRegisteredProvider(body.assistant)) {
           return apiError(c, 400, missingProviderMessage(providerRegistry, body.assistant));

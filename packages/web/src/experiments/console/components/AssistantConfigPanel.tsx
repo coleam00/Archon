@@ -1,21 +1,21 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   SafeConfig,
-  PiModelInfo,
   ProviderInfo,
   ProviderKeyList,
   AssistantConfigForm,
   UserAiPrefs,
 } from '../skills';
-import { useEntity, invalidate } from '../store/cache';
+import { useEntity, reloadAndWaitForCurrent } from '../store/cache';
 import { K } from '../store/keys';
 import { effortOptionsForAgent } from '../lib/model-options';
+import { useSettingsDraft } from '../lib/use-settings-draft';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
 import { SettingsSection } from './SettingsSection';
 import { SELECT_CLASS_COMPACT, SelectShell } from './SettingsFormPrimitives';
-import { ModelPickerField } from './ModelPickerField';
+import { ModelEffortSelect, ModelPickerField } from './ModelPickerField';
 import { UserPrefsLoadFailed, userScopeStatus } from './ScopeToggle';
 
 const WEB_SEARCH_MODES = ['disabled', 'cached', 'live'] as const;
@@ -27,7 +27,11 @@ function readStr(rec: SafeConfig['assistants'][string] | undefined, key: string)
 }
 
 /** Seed editable form state from the saved config + the registered provider list. */
-function seedForm(config: SafeConfig, providers: ProviderInfo[]): AssistantConfigForm {
+function seedForm(
+  config: SafeConfig | undefined,
+  providers: ProviderInfo[] | undefined
+): AssistantConfigForm | null {
+  if (config === undefined || providers === undefined) return null;
   const models: Record<string, string> = {};
   for (const p of providers) models[p.id] = readStr(config.assistants[p.id], 'model');
   const codex = config.assistants.codex;
@@ -45,7 +49,7 @@ function seedForm(config: SafeConfig, providers: ProviderInfo[]): AssistantConfi
  * #1957) but never blocks free text — Archon does not validate model strings
  * (the SDK is the source of truth and ships models faster than we can
  * enumerate them). Saves via PATCH /api/config/assistants
- * → ~/.archon/config.yaml, then invalidates K.config so the form re-seeds from the
+ * → ~/.archon/config.yaml, then waits for the form to reload the
  * persisted values (which also clears the dirty state).
  */
 export function AssistantConfigPanel(): ReactElement {
@@ -58,15 +62,12 @@ export function AssistantConfigPanel(): ReactElement {
     K.userAiPrefs,
     skill.getUserAiPrefs
   );
-  // Agents matrix + Pi catalog for the agent-aware model pickers (#1957).
-  // Both share cache keys with other Settings panels (one fetch per page);
-  // undefined (401/error) just means pickers render without readiness data.
+  // A 401 leaves install settings usable without per-user connection hints.
   const { data: keyData } = useEntity<ProviderKeyList>(
     K.providerConnections,
     skill.listProviderKeys
   );
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
-  const userScope = userScopeStatus(userPrefsError);
+  const userScope = userScopeStatus(userPrefs, userPrefsError);
   const [savingUserDefault, setSavingUserDefault] = useState(false);
   const [userDefaultError, setUserDefaultError] = useState<string | null>(null);
 
@@ -76,18 +77,20 @@ export function AssistantConfigPanel(): ReactElement {
   // "Just me" chat default: provider + optional model pin (#1998), edited as a
   // draft and saved atomically (the server clears any model pin not sent with
   // the provider, so a stale pin can never ride a provider switch).
-  const [userDraft, setUserDraft] = useState<{ provider: string; model: string } | null>(null);
-  const userBaselineRef = useRef('');
-  useEffect(() => {
-    if (userPrefs === undefined) return;
-    const seeded = {
-      provider: userPrefs.defaultProvider ?? '',
-      model: userPrefs.defaultModel ?? '',
-    };
-    setUserDraft(seeded);
-    userBaselineRef.current = JSON.stringify(seeded);
-  }, [userPrefs]);
-  const userDirty = userDraft !== null && JSON.stringify(userDraft) !== userBaselineRef.current;
+  const {
+    value: userDraft,
+    dirty: userDirty,
+    edit: setUserDraft,
+    reset: resetUserDraft,
+  } = useSettingsDraft(
+    'user',
+    userPrefs === undefined
+      ? null
+      : {
+          provider: userPrefs.defaultProvider ?? '',
+          model: userPrefs.defaultModel ?? '',
+        }
+  );
 
   const onUserDefaultSave = async (): Promise<void> => {
     if (userDraft === null) return;
@@ -98,8 +101,8 @@ export function AssistantConfigPanel(): ReactElement {
         userDraft.provider === '' ? null : userDraft.provider,
         userDraft.provider === '' || userDraft.model === '' ? null : userDraft.model
       );
-      if (cancelledRef.current) return;
-      invalidate(K.userAiPrefs); // refetch re-seeds the draft and clears dirty
+      await reloadAndWaitForCurrent(K.userAiPrefs, skill.getUserAiPrefs);
+      if (!cancelledRef.current) resetUserDraft();
     } catch (e: unknown) {
       if (cancelledRef.current) return;
       setUserDefaultError(e instanceof Error ? e.message : 'Failed to save your default.');
@@ -108,14 +111,12 @@ export function AssistantConfigPanel(): ReactElement {
     }
   };
 
-  const [form, setForm] = useState<AssistantConfigForm | null>(null);
-  const baselineRef = useRef('');
-  useEffect(() => {
-    if (config === undefined || providers === undefined) return;
-    const seeded = seedForm(config.config, providers);
-    setForm(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-  }, [config, providers]);
+  const {
+    value: form,
+    dirty,
+    edit,
+    reset,
+  } = useSettingsDraft('install', seedForm(config?.config, providers));
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -136,25 +137,26 @@ export function AssistantConfigPanel(): ReactElement {
     );
   }
 
-  const dirty = JSON.stringify(form) !== baselineRef.current;
-
   const setModel = (id: string, value: string): void => {
-    setForm(f => (f === null ? f : { ...f, models: { ...f.models, [id]: value } }));
+    edit({ ...form, models: { ...form.models, [id]: value } });
   };
   const patch = (partial: Partial<AssistantConfigForm>): void => {
-    setForm(f => (f === null ? f : { ...f, ...partial }));
+    edit({ ...form, ...partial });
   };
 
   const onSave = async (): Promise<void> => {
     setSaving(true);
     setSaveError(null);
     try {
-      await skill.updateAssistantConfig(skill.buildAssistantUpdate(form));
-      invalidate(K.config); // refetch re-seeds the form and clears `dirty`
+      const body = await skill.buildAssistantUpdate(form, config?.config.assistants.codex);
+      await skill.updateAssistantConfig(body);
+      await reloadAndWaitForCurrent(K.config, skill.getConfig);
+      if (!cancelledRef.current) reset();
     } catch (e: unknown) {
-      setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save settings.');
+      if (!cancelledRef.current)
+        setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save settings.');
     } finally {
-      setSaving(false);
+      if (!cancelledRef.current) setSaving(false);
     }
   };
 
@@ -197,19 +199,18 @@ export function AssistantConfigPanel(): ReactElement {
           <ModelPickerField
             key={userDraft.provider}
             agentId={userDraft.provider}
+            scope="user"
             value={userDraft.model}
             onChange={v => {
-              setUserDraft(d => (d === null ? d : { ...d, model: v }));
+              setUserDraft({ ...userDraft, model: v });
             }}
             disabled={savingUserDefault || userDraft.provider === ''}
             placeholder={
               userDraft.provider === '' ? 'inherit (this install)' : 'model — blank = tier default'
             }
-            selectEmptyLabel="tier default"
             ariaLabel="Your default chat model"
             className="min-w-40 flex-1"
             agents={keyData?.agents}
-            piModels={piModels}
           />
           {userDirty ? (
             <button
@@ -230,7 +231,7 @@ export function AssistantConfigPanel(): ReactElement {
   );
 
   return (
-    <SettingsSection title="Defaults">
+    <SettingsSection title="Defaults" disabled={saving || savingUserDefault}>
       {/* Lead combo (#1998): "chat runs on [provider][model]" — the install
           row edits the default assistant + its default model
           (assistants.<p>.model, shared state with the grid row below); saved
@@ -248,6 +249,7 @@ export function AssistantConfigPanel(): ReactElement {
             onChange={e => {
               patch({ assistant: e.target.value });
             }}
+            aria-label="Install default assistant"
             className={`${SELECT_CLASS_COMPACT} py-2.75 pl-3.5 text-console-14`}
           >
             {form.assistant === '' && (
@@ -267,16 +269,15 @@ export function AssistantConfigPanel(): ReactElement {
             // Re-key per agent so picker-internal state never bleeds across a switch.
             key={form.assistant}
             agentId={form.assistant}
+            scope="install"
             value={form.models[form.assistant] ?? ''}
             onChange={v => {
               setModel(form.assistant, v);
             }}
             placeholder="model — blank = tier default"
-            selectEmptyLabel="tier default"
             ariaLabel="Install default chat model"
             className="min-w-40 flex-1"
             agents={keyData?.agents}
-            piModels={piModels}
           />
         )}
       </label>
@@ -319,59 +320,54 @@ export function AssistantConfigPanel(): ReactElement {
               <div className="w-full min-w-0 flex-1">
                 <ModelPickerField
                   agentId={p.id}
+                  scope="install"
                   value={form.models[p.id] ?? ''}
                   onChange={v => {
                     setModel(p.id, v);
                   }}
-                  placeholder="model (e.g. sonnet, gpt-6.1-sol) — blank = inherit"
-                  selectEmptyLabel="inherit"
+                  placeholder="Search or enter a model ID — blank = inherit"
                   ariaLabel={`${p.displayName} default model`}
                   className="w-full"
                   agents={keyData?.agents}
-                  piModels={piModels}
+                  renderEffort={
+                    p.id === 'codex'
+                      ? modelLevels => (
+                          <div className="mt-2.75 flex flex-wrap items-center justify-end gap-5">
+                            <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
+                              <span>effort</span>
+                              <ModelEffortSelect
+                                value={form.modelReasoningEffort}
+                                onChange={modelReasoningEffort => patch({ modelReasoningEffort })}
+                                options={effortOptionsForAgent(p.id, providers, modelLevels) ?? []}
+                                selectClassName={SELECT_CLASS_COMPACT}
+                                ariaLabel="Codex effort"
+                                placeholder="inherit"
+                              />
+                            </label>
+                            <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
+                              <span>web search</span>
+                              <SelectShell>
+                                <select
+                                  value={form.webSearchMode}
+                                  onChange={e => {
+                                    patch({ webSearchMode: e.target.value });
+                                  }}
+                                  className={SELECT_CLASS_COMPACT}
+                                >
+                                  <option value="">inherit</option>
+                                  {WEB_SEARCH_MODES.map(o => (
+                                    <option key={o} value={o}>
+                                      {o}
+                                    </option>
+                                  ))}
+                                </select>
+                              </SelectShell>
+                            </label>
+                          </div>
+                        )
+                      : undefined
+                  }
                 />
-                {p.id === 'codex' ? (
-                  <div className="mt-2.75 flex flex-wrap items-center justify-end gap-5">
-                    <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
-                      <span>effort</span>
-                      <SelectShell>
-                        <select
-                          value={form.modelReasoningEffort}
-                          onChange={e => {
-                            patch({ modelReasoningEffort: e.target.value });
-                          }}
-                          className={SELECT_CLASS_COMPACT}
-                        >
-                          <option value="">inherit</option>
-                          {effortOptionsForAgent('codex', providers)?.map(o => (
-                            <option key={o} value={o}>
-                              {o}
-                            </option>
-                          ))}
-                        </select>
-                      </SelectShell>
-                    </label>
-                    <label className="flex items-center gap-2.25 font-mono text-console-12 text-text-tertiary">
-                      <span>web search</span>
-                      <SelectShell>
-                        <select
-                          value={form.webSearchMode}
-                          onChange={e => {
-                            patch({ webSearchMode: e.target.value });
-                          }}
-                          className={SELECT_CLASS_COMPACT}
-                        >
-                          <option value="">inherit</option>
-                          {WEB_SEARCH_MODES.map(o => (
-                            <option key={o} value={o}>
-                              {o}
-                            </option>
-                          ))}
-                        </select>
-                      </SelectShell>
-                    </label>
-                  </div>
-                ) : null}
               </div>
             </div>
           );
@@ -380,7 +376,9 @@ export function AssistantConfigPanel(): ReactElement {
 
       <div className="mt-4.5 flex items-center justify-end gap-3">
         {saveError !== null ? (
-          <span className="font-mono text-console-11 text-error">{saveError}</span>
+          <span role="alert" className="font-mono text-console-11 text-error">
+            {saveError}
+          </span>
         ) : null}
         <button
           type="button"

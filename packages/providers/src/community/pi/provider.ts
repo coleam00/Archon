@@ -68,6 +68,7 @@ export class PiProvider implements IAgentProvider {
     request: Parameters<NonNullable<IAgentProvider['listModels']>>[0]
   ): Promise<ProviderModelList> {
     return {
+      source: 'catalog',
       models: (await listPiModels(request.signal)).map(model => ({
         id: model.ref,
         label: model.name,

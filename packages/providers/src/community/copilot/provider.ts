@@ -8,14 +8,20 @@
  * streaming bridge off to `bridgeSession` in `event-bridge.ts`.
  *
  * Module-scope invariant: type-only imports from @github/copilot-sdk. All
- * value imports (`CopilotClient`, `approveAll`) happen inside `sendQuery()`
+ * value imports (`CopilotClient`, `approveAll`) happen on demand
  * via dynamic `await import(...)`. `provider-lazy-load.test.ts` asserts this
  * so a future SDK update that reads the filesystem at module load can't
  * break compiled-binary bootstrap.
  */
-import type { CredentialStatus } from '@archon/provider-contract';
+import {
+  clampEffort,
+  isEffortRung,
+  sessionPreview,
+  type CredentialStatus,
+  type ProviderModelList,
+  type ProviderModelListRequest,
+} from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
-import { sessionPreview } from '@archon/provider-contract';
 import type {
   CopilotClientOptions,
   CopilotSession,
@@ -37,8 +43,8 @@ import { resolveSkillDirectories } from '@archon/paths/skills';
 import { augmentPromptForJsonSchema } from '../../shared/structured-output';
 import { COPILOT_CAPABILITIES } from './capabilities';
 import { COPILOT_EFFORTS, parseCopilotConfig, type CopilotProviderDefaults } from './config';
-import { clampEffort } from '@archon/provider-contract';
 import { resolveCopilotBinaryPath } from './binary-resolver';
+import { hostBinaryPath } from '../../shared/binary-resolution';
 import { bridgeSession } from './event-bridge';
 import { closeOpenToolCalls } from '../../shared/tool-calls';
 import { failureClassOfThrown, failureResult } from '../../shared/failure';
@@ -104,6 +110,36 @@ function resolveGenericGitHubToken(env: Record<string, string>): string | undefi
     if (value) return value;
   }
   return undefined;
+}
+
+async function resolveClientOptions(
+  cwd: string,
+  config: CopilotProviderDefaults,
+  requestEnv: Record<string, string> | undefined
+): Promise<{
+  options: CopilotClientOptions;
+  tokenSource: 'copilot-token' | 'generic-token' | 'logged-in-user';
+}> {
+  const env = buildCopilotEnv(requestEnv);
+  const copilotToken = resolveCopilotToken(env);
+  const genericToken =
+    config.useLoggedInUser === false ? resolveGenericGitHubToken(env) : undefined;
+  const token = copilotToken ?? genericToken;
+  const cliPath = await resolveCopilotBinaryPath(config.copilotCliPath);
+  // With no Archon pin the SDK reads its native override from the supplied environment.
+  if (!cliPath && env.COPILOT_CLI_PATH) env.COPILOT_CLI_PATH = hostBinaryPath(env.COPILOT_CLI_PATH);
+  return {
+    tokenSource: copilotToken ? 'copilot-token' : genericToken ? 'generic-token' : 'logged-in-user',
+    options: {
+      workingDirectory: cwd,
+      env,
+      useLoggedInUser: !copilotToken && config.useLoggedInUser !== false,
+      ...(token ? { gitHubToken: token } : {}),
+      ...(cliPath ? { connection: { kind: 'stdio', path: hostBinaryPath(cliPath) } } : {}),
+      ...(config.configDir ? { baseDirectory: config.configDir } : {}),
+      ...(config.logLevel ? { logLevel: config.logLevel } : {}),
+    },
+  };
 }
 
 // ─── Reasoning ──────────────────────────────────────────────────────────────
@@ -403,6 +439,62 @@ export class CopilotProvider implements IAgentProvider {
     return { state: 'not_checked', source: 'native' };
   }
 
+  async listModels(request: ProviderModelListRequest): Promise<ProviderModelList> {
+    const { signal } = request;
+    signal.throwIfAborted();
+    const { options } = await resolveClientOptions(
+      request.cwd ?? process.cwd(),
+      parseCopilotConfig(request.assistantConfig ?? {}),
+      request.env
+    );
+    const { CopilotClient } = await import('@github/copilot-sdk');
+    signal.throwIfAborted();
+    const client = new CopilotClient(options);
+
+    const { promise: cancelled, reject } = Promise.withResolvers<never>();
+    const abort = (): void => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const started = client.start().then(async () => {
+        // forceStop cannot stop a runtime that the SDK is still resolving when we cancel.
+        if (signal.aborted) {
+          try {
+            await client.forceStop();
+          } catch {
+            getLog().warn('copilot.model_catalog_late_stop_failed');
+          }
+        }
+      });
+      await Promise.race([started, cancelled]);
+      const auth = await Promise.race([client.getAuthStatus(), cancelled]);
+      if (!auth.isAuthenticated) return { models: [], status: 'not_connected' };
+      const models = await Promise.race([client.listModels(), cancelled]);
+      return {
+        source: 'runtime',
+        models: models
+          .filter(model => model.policy === undefined || model.policy.state === 'enabled')
+          .map(model => ({
+            id: model.id,
+            label: model.name,
+            effortLevels:
+              model.supportedReasoningEfforts?.filter(isEffortRung) ??
+              (model.capabilities.supports.reasoningEffort === false ? [] : undefined),
+          })),
+      };
+    } finally {
+      let stopped = false;
+      try {
+        if (!signal.aborted)
+          stopped = (await Promise.race([client.stop(), cancelled])).length === 0;
+      } catch {
+        if (!signal.aborted) getLog().warn('copilot.model_catalog_graceful_stop_failed');
+      } finally {
+        signal.removeEventListener('abort', abort);
+        if (!stopped) await client.forceStop();
+      }
+    }
+  }
+
   getType(): string {
     return 'copilot';
   }
@@ -460,10 +552,11 @@ export class CopilotProvider implements IAgentProvider {
     const assistantConfig = requestOptions?.assistantConfig ?? {};
     const copilotConfig = parseCopilotConfig(assistantConfig);
 
-    const mergedEnv = buildCopilotEnv(requestOptions?.env);
-    const copilotToken = resolveCopilotToken(mergedEnv);
-    const genericGithubToken = resolveGenericGitHubToken(mergedEnv);
-    const cliPath = await resolveCopilotBinaryPath(copilotConfig.copilotCliPath);
+    const { options: clientOpts, tokenSource } = await resolveClientOptions(
+      cwd,
+      copilotConfig,
+      requestOptions?.env
+    );
 
     const sdk = await import('@github/copilot-sdk');
     const { CopilotClient: copilotClientCtor, approveAll } = sdk;
@@ -493,34 +586,6 @@ export class CopilotProvider implements IAgentProvider {
       ? augmentPromptForJsonSchema(prompt, outputFormat.schema)
       : prompt;
 
-    const clientOpts: CopilotClientOptions = {
-      workingDirectory: cwd,
-      env: mergedEnv,
-    };
-    // copilot-sdk 1.0: a custom CLI binary rides a stdio runtime connection
-    // (replaces the removed `cliPath` option).
-    if (cliPath) clientOpts.connection = { kind: 'stdio', path: cliPath };
-    // configDir override → baseDirectory (sets COPILOT_HOME on the runtime).
-    if (copilotConfig.configDir) clientOpts.baseDirectory = copilotConfig.configDir;
-    // Auth precedence: see COPILOT_TOKEN_ENV_KEY / GENERIC_GITHUB_TOKEN_ENV_KEYS docs.
-    let tokenSource: 'copilot-token' | 'generic-token' | 'logged-in-user';
-    if (copilotToken) {
-      clientOpts.gitHubToken = copilotToken;
-      clientOpts.useLoggedInUser = false;
-      tokenSource = 'copilot-token';
-    } else if (copilotConfig.useLoggedInUser === false) {
-      if (genericGithubToken) {
-        clientOpts.gitHubToken = genericGithubToken;
-        tokenSource = 'generic-token';
-      } else {
-        tokenSource = 'logged-in-user';
-      }
-      clientOpts.useLoggedInUser = false;
-    } else {
-      clientOpts.useLoggedInUser = true;
-      tokenSource = 'logged-in-user';
-    }
-    if (copilotConfig.logLevel) clientOpts.logLevel = copilotConfig.logLevel;
     const client = new copilotClientCtor(clientOpts);
 
     let session: CopilotSession;

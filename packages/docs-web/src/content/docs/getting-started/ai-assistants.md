@@ -389,6 +389,10 @@ A key that resolves is only usable; only a model request proves the vendor accep
 
 The `small`, `medium` and `large` tiers map to a provider and model. Only `claude` and `codex` have built-in tier defaults; every other provider must configure each tier it uses. Set tiers and `@alias` references in the console's **Model Tiers** and **Model Aliases** sections, with `archon ai tier set` and `archon ai alias set`, or in the `tiers:` and `aliases:` blocks described in [Configuration](/reference/configuration/). These need no encryption key.
 
+The model fields in **Model Tiers**, **Model Aliases**, and **Defaults** open a searchable directory for the selected provider. The field shows whether the results come from a provider connection or a general catalog. A provider can also report which reasoning efforts a model supports. You can enter a model ID by hand when a provider cannot list models, or when you use an ID absent from the returned directory. Project and container settings can affect model access when a run starts.
+
+When you save an explicit reasoning effort, Settings waits for the selected provider's catalog and checks the levels it reports for that model. If the lookup fails, retry it or clear the effort to save the model ID. In Codex Defaults, choosing **inherit** and saving clears the previously configured effort.
+
 When you are signed in to the web UI, those sections and **Defaults** have a **This install / Just me** toggle. Just-me settings are stored in Archon's database and win over the install config for runs and chats you start. The CLI equivalent is `--scope user`:
 
 ```bash

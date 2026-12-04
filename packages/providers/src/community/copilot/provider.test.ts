@@ -8,8 +8,10 @@
  * Runs in its own bun test invocation — mocks @github/copilot-sdk and
  * @archon/paths process-wide.
  */
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
-import type { SessionConfig, SessionEvent } from '@github/copilot-sdk';
+import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { join } from 'node:path';
+import * as binaryResolver from './binary-resolver';
+import type { ModelInfo, SessionConfig, SessionEvent } from '@github/copilot-sdk';
 
 import { createMockLogger } from '../../test/mocks/logger';
 
@@ -103,9 +105,19 @@ const resumeSessionSpy = mock((_id: string, _opts: unknown): Promise<FakeSession
 });
 
 let lastClientOpts: Record<string, unknown> | undefined;
+const modelListSpy = mock(async (): Promise<ModelInfo[]> => []);
+const authSpy = mock(async () => ({ isAuthenticated: true }));
+const stopSpy = mock(async (): Promise<Error[]> => []);
+const forceStopSpy = mock(async () => {});
+const startSpy = mock(async () => {});
 class FakeCopilotClient {
   createSession = createSessionSpy;
   resumeSession = resumeSessionSpy;
+  listModels = modelListSpy;
+  getAuthStatus = authSpy;
+  stop = stopSpy;
+  forceStop = forceStopSpy;
+  start = startSpy;
   constructor(opts: Record<string, unknown>) {
     lastClientOpts = opts;
   }
@@ -122,6 +134,126 @@ mock.module('@github/copilot-sdk', () => ({
 // Provider imports AFTER mocks are installed.
 import { runProviderConformance } from '@archon/provider-contract/conformance';
 import { CopilotProvider, resetCopilotSingleton } from './provider';
+
+describe('CopilotProvider.listModels', () => {
+  beforeEach(() => {
+    createSessionSpy.mockClear();
+    modelListSpy.mockReset();
+    modelListSpy.mockResolvedValue([]);
+    authSpy.mockReset();
+    authSpy.mockResolvedValue({ isAuthenticated: true });
+    stopSpy.mockClear();
+    forceStopSpy.mockClear();
+  });
+
+  test('uses the requested connection and lists eligible models without a session', async () => {
+    const available: ModelInfo = {
+      id: 'a-model',
+      name: 'A model',
+      capabilities: {
+        supports: { vision: false, reasoningEffort: true },
+        limits: { max_context_window_tokens: 1000 },
+      },
+      supportedReasoningEfforts: ['low', 'high'],
+    };
+    modelListSpy.mockResolvedValue([
+      available,
+      { ...available, id: 'blocked', policy: { state: 'disabled', terms: '' } },
+    ]);
+    const models = await new CopilotProvider().listModels({
+      signal: new AbortController().signal,
+      cwd: '/test-settings',
+      env: { COPILOT_GITHUB_TOKEN: 'personal-credential' },
+    });
+    expect(lastClientOpts).toMatchObject({
+      workingDirectory: '/test-settings',
+      gitHubToken: 'personal-credential',
+      useLoggedInUser: false,
+    });
+    expect(models).toEqual({
+      source: 'runtime',
+      models: [{ id: 'a-model', label: 'A model', effortLevels: ['low', 'high'] }],
+    });
+    expect(createSessionSpy).not.toHaveBeenCalled();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('passes the host binary to the SDK when the catalog cwd differs', async () => {
+    const pin = 'tools/copilot';
+    const resolvePin = spyOn(binaryResolver, 'resolveCopilotBinaryPath').mockResolvedValue(pin);
+    try {
+      await new CopilotProvider().listModels({
+        cwd: '/catalog-context',
+        assistantConfig: { copilotCliPath: pin },
+        signal: new AbortController().signal,
+      });
+      expect(resolvePin).toHaveBeenCalledWith(pin);
+      expect(lastClientOpts).toMatchObject({
+        connection: { kind: 'stdio', path: join(process.cwd(), pin) },
+        workingDirectory: '/catalog-context',
+      });
+    } finally {
+      resolvePin.mockRestore();
+    }
+  });
+
+  test('anchors the native SDK pin while preserving its default transport', async () => {
+    const pin = 'tools/native-copilot';
+    await new CopilotProvider().listModels({
+      cwd: '/catalog-context',
+      env: { COPILOT_CLI_PATH: pin },
+      signal: new AbortController().signal,
+    });
+    expect(lastClientOpts?.env).toMatchObject({ COPILOT_CLI_PATH: join(process.cwd(), pin) });
+    expect(lastClientOpts?.connection).toBeUndefined();
+  });
+
+  test('reports missing authentication separately from an empty model catalog', async () => {
+    authSpy.mockResolvedValue({ isAuthenticated: false });
+    expect(
+      await new CopilotProvider().listModels({ signal: new AbortController().signal })
+    ).toEqual({ status: 'not_connected', models: [] });
+    expect(modelListSpy).not.toHaveBeenCalled();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('cancels a pending catalog call and stops its client', async () => {
+    const controller = new AbortController();
+    const querying = Promise.withResolvers<void>();
+    modelListSpy.mockImplementationOnce(() => {
+      querying.resolve();
+      return new Promise(() => {});
+    });
+    const result = new CopilotProvider().listModels({ signal: controller.signal });
+    await querying.promise;
+    controller.abort(new Error('catalog cancelled'));
+    await expect(result).rejects.toThrow('catalog cancelled');
+    expect(forceStopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
+
+  test('stops a runtime that starts after the catalog request was cancelled', async () => {
+    const starting = Promise.withResolvers<void>();
+    const finishStart = Promise.withResolvers<void>();
+    const stoppedAfterStart = Promise.withResolvers<void>();
+    startSpy.mockImplementationOnce(() => {
+      starting.resolve();
+      return finishStart.promise;
+    });
+    const controller = new AbortController();
+    const result = new CopilotProvider().listModels({ signal: controller.signal });
+    await starting.promise;
+    controller.abort(new Error('catalog cancelled'));
+    await expect(result).rejects.toThrow('catalog cancelled');
+    expect(forceStopSpy).toHaveBeenCalledTimes(1);
+
+    forceStopSpy.mockImplementationOnce(async () => stoppedAfterStart.resolve());
+    finishStart.resolve();
+    await stoppedAfterStart.promise;
+    expect(authSpy).not.toHaveBeenCalled();
+    expect(modelListSpy).not.toHaveBeenCalled();
+  });
+});
 
 function evt<T extends SessionEvent['type']>(type: T, data: unknown): SessionEvent {
   return {

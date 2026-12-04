@@ -1,24 +1,23 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   AliasRowForm,
-  PiModelInfo,
   ProviderInfo,
   ProviderKeyList,
-  SafeConfigAliases,
   SettingsScope,
   UserAiPrefs,
 } from '../skills';
-import { useEntity, invalidate } from '../store/cache';
+import { useEntity, reloadAndWaitForCurrent } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
+import { useSettingsDraft } from '../lib/use-settings-draft';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
 import { SettingsSection } from './SettingsSection';
 import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
 import { INPUT_CLASS, SELECT_CLASS, SelectShell } from './SettingsFormPrimitives';
-import { ModelPickerField } from './ModelPickerField';
+import { ModelEffortSelect, ModelPickerField } from './ModelPickerField';
 
 /**
  * Editor for `@custom` model aliases in two scopes: "This install" writes
@@ -44,29 +43,19 @@ export function AliasesPanel(): ReactElement {
     K.providerConnections,
     skill.listProviderKeys
   );
-  // Pi catalog for the model picker's suggestions + cost hints. Best-effort:
-  // the server returns [] when the catalog can't load; an error means no hints.
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
-
-  const userScope = userScopeStatus(userPrefsError);
+  const userScope = userScopeStatus(userPrefs, userPrefsError);
   const [selectedScope, setScope] = useState<SettingsScope>('install');
   // Without per-user prefs the editor is install-only, so it never labels
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
 
-  const [rows, setRows] = useState<AliasRowForm[] | null>(null);
-  const baselineRef = useRef('');
-  const baselineNamesRef = useRef<string[]>([]);
-  useEffect(() => {
-    if (config === undefined) return;
-    if (scope === 'user' && userPrefs === undefined) return;
-    const map =
-      scope === 'user' ? userPrefs?.aliases : (config.config as SafeConfigAliases).aliases;
-    const seeded = skill.seedAliasRows(map);
-    setRows(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-    baselineNamesRef.current = Object.keys(map ?? {});
-  }, [config, userPrefs, scope]);
+  const bindings = scope === 'user' ? userPrefs?.aliases : config?.config.aliases;
+  const {
+    value: rows,
+    dirty,
+    edit,
+    reset,
+  } = useSettingsDraft(scope, skill.seedAliasRows(bindings));
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -90,36 +79,29 @@ export function AliasesPanel(): ReactElement {
     );
   }
 
-  const dirty = JSON.stringify(rows) !== baselineRef.current;
-
   const setRow = (index: number, partial: Partial<AliasRowForm>): void => {
-    setRows(rs => (rs === null ? rs : rs.map((r, i) => (i === index ? { ...r, ...partial } : r))));
+    edit(rows.map((row, i) => (i === index ? { ...row, ...partial } : row)));
   };
   const removeRow = (index: number): void => {
-    setRows(rs => (rs === null ? rs : rs.filter((_, i) => i !== index)));
+    edit(rows.filter((_, i) => i !== index));
   };
   const addRow = (): void => {
-    setRows(rs =>
-      rs === null
-        ? rs
-        : [...rs, { name: '@', provider: providers[0]?.id ?? '', model: '', effort: '' }]
-    );
+    edit([...rows, { name: '@', provider: providers[0]?.id ?? '', model: '', effort: '' }]);
   };
 
   const onSave = async (): Promise<void> => {
     setSaving(true);
     setSaveError(null);
     try {
-      const body = skill.buildAliasesUpdate(rows, baselineNamesRef.current);
+      const body = await skill.buildAliasesUpdate(rows, Object.keys(bindings ?? {}), scope);
       if (scope === 'user') {
         await skill.updateUserAliases(body);
-        if (cancelledRef.current) return;
-        invalidate(K.userAiPrefs);
+        await reloadAndWaitForCurrent(K.userAiPrefs, skill.getUserAiPrefs);
       } else {
         await skill.updateAliases(body);
-        if (cancelledRef.current) return;
-        invalidate(K.config);
+        await reloadAndWaitForCurrent(K.config, skill.getConfig);
       }
+      if (!cancelledRef.current) reset();
     } catch (e: unknown) {
       if (cancelledRef.current) return;
       setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save aliases.');
@@ -129,7 +111,7 @@ export function AliasesPanel(): ReactElement {
   };
 
   return (
-    <SettingsSection title="Model Aliases">
+    <SettingsSection title="Model Aliases" disabled={saving}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <p className="min-w-65 flex-1 text-console-13 leading-relaxed text-text-tertiary">
           Custom <code className="font-mono">@name</code> refs usable in workflow{' '}
@@ -147,7 +129,6 @@ export function AliasesPanel(): ReactElement {
       ) : (
         <div className="flex flex-col gap-2.75">
           {rows.map((row, i) => {
-            const effortOptions = effortOptionsForAgent(row.provider, providers);
             return (
               <div
                 // Index key is intentional: rows are positional edit buffers and
@@ -171,8 +152,10 @@ export function AliasesPanel(): ReactElement {
                       // Carry effort across the switch only when the new agent's
                       // vocabulary accepts it (see ModelTiersPanel).
                       const provider = e.target.value;
+                      if (provider === row.provider) return;
                       setRow(i, {
                         provider,
+                        model: '',
                         effort: normalizeEffortForAgent(provider, row.effort, providers),
                       });
                     }}
@@ -182,47 +165,36 @@ export function AliasesPanel(): ReactElement {
                     {providers.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.displayName}
-                        {providerOptionHint(keyData?.agents, p.id)}
+                        {scope === 'user' ? providerOptionHint(keyData?.agents, p.id) : ''}
                       </option>
                     ))}
                   </select>
                 </SelectShell>
                 <ModelPickerField
-                  // Re-key per agent so picker-internal state never bleeds
-                  // across a provider switch.
-                  key={row.provider}
+                  key={K.providerModelCatalog(row.provider, scope)}
                   agentId={row.provider}
+                  scope={scope}
                   value={row.model}
                   onChange={v => {
                     setRow(i, { model: v });
                   }}
-                  placeholder="model (e.g. opus, gpt-6.1-terra)"
+                  placeholder="Search or enter a model ID"
                   ariaLabel="Model"
                   className="min-w-35 flex-1"
                   agents={keyData?.agents}
-                  piModels={piModels}
+                  renderEffort={modelLevels => {
+                    const options = effortOptionsForAgent(row.provider, providers, modelLevels);
+                    return options === null ? null : (
+                      <ModelEffortSelect
+                        options={options}
+                        value={row.effort}
+                        onChange={effort => setRow(i, { effort })}
+                        ariaLabel="Effort"
+                        className="w-27.5 shrink-0"
+                      />
+                    );
+                  }}
                 />
-                {effortOptions !== null ? (
-                  <SelectShell className="w-27.5 shrink-0">
-                    <select
-                      value={row.effort}
-                      onChange={e => {
-                        setRow(i, {
-                          effort: effortOptions.find(option => option === e.target.value) ?? '',
-                        });
-                      }}
-                      aria-label="Effort"
-                      className={SELECT_CLASS}
-                    >
-                      <option value="">effort</option>
-                      {effortOptions.map(o => (
-                        <option key={o} value={o}>
-                          {o}
-                        </option>
-                      ))}
-                    </select>
-                  </SelectShell>
-                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -249,7 +221,9 @@ export function AliasesPanel(): ReactElement {
         </button>
         <div className="flex items-center gap-3">
           {saveError !== null ? (
-            <span className="font-mono text-console-11 text-error">{saveError}</span>
+            <span role="alert" className="font-mono text-console-11 text-error">
+              {saveError}
+            </span>
           ) : null}
           <button
             type="button"

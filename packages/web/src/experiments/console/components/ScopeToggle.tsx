@@ -1,5 +1,5 @@
 import { type ReactElement } from 'react';
-import type { SettingsScope } from '../skills';
+import type { SettingsScope, UserAiPrefs } from '../skills';
 import { HttpError, errorDetail } from '../lib/http';
 
 /**
@@ -10,12 +10,16 @@ import { HttpError, errorDetail } from '../lib/http';
  * "feature missing" when the server is actually erroring.
  */
 export type UserScopeStatus =
+  | { kind: 'loading' }
   | { kind: 'available' }
   | { kind: 'no-identity' }
   | { kind: 'load-failed'; error: Error };
 
-export function userScopeStatus(prefsError: Error | undefined): UserScopeStatus {
-  if (prefsError === undefined) return { kind: 'available' };
+export function userScopeStatus(
+  prefs: UserAiPrefs | undefined,
+  prefsError: Error | undefined
+): UserScopeStatus {
+  if (prefsError === undefined) return { kind: prefs === undefined ? 'loading' : 'available' };
   if (prefsError instanceof HttpError && prefsError.status === 401) return { kind: 'no-identity' };
   return { kind: 'load-failed', error: prefsError };
 }
@@ -44,6 +48,7 @@ export function UserScopeSlot({
   switch (status.kind) {
     case 'available':
       return <ScopeToggle scope={scope} onChange={onChange} />;
+    case 'loading':
     case 'no-identity':
       return null;
     case 'load-failed':

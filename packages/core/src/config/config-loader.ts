@@ -25,6 +25,7 @@ import type {
   MergedConfig,
   SafeConfig,
   AssistantDefaults,
+  AssistantDefaultsConfig,
   ClaudeProviderDefaults,
   CodexProviderDefaults,
   CopilotProviderDefaults,
@@ -472,7 +473,18 @@ type ProviderCapsPatch = Record<string, number | null>;
 
 type ConcurrencyConfig = NonNullable<GlobalConfig['concurrency']>;
 
-type GlobalConfigUpdates = Partial<Omit<GlobalConfig, 'tiers' | 'aliases' | 'concurrency'>> & {
+type AssistantDefaultsPatch = {
+  [Provider in keyof AssistantDefaultsConfig]:
+    | AssistantDefaultsConfig[Provider]
+    | (Provider extends 'codex'
+        ? Omit<CodexProviderDefaults, 'modelReasoningEffort'> & { modelReasoningEffort: null }
+        : never);
+};
+
+type GlobalConfigUpdates = Partial<
+  Omit<GlobalConfig, 'assistants' | 'tiers' | 'aliases' | 'concurrency'>
+> & {
+  assistants?: AssistantDefaultsPatch;
   tiers?: TiersPatch;
   aliases?: AliasesPatch;
   concurrency?: Omit<ConcurrencyConfig, 'providers'> & { providers?: ProviderCapsPatch };
@@ -608,10 +620,17 @@ function mergeAssistantsUpdate(
   current: GlobalConfig,
   patch: NonNullable<GlobalConfigUpdates['assistants']>
 ): AssistantDefaults {
-  const assistants = mergeAssistantDefaults(
-    mergeAssistantDefaults(getDefaults().assistants, current.assistants),
-    patch
-  );
+  const base = mergeAssistantDefaults(getDefaults().assistants, current.assistants);
+  const { codex, ...others } = patch;
+  const overrides: AssistantDefaultsConfig = others;
+  if (codex?.modelReasoningEffort === null) {
+    const { modelReasoningEffort: _clear, ...fields } = codex;
+    overrides.codex = fields;
+    delete base.codex.modelReasoningEffort;
+  } else if (codex !== undefined) {
+    overrides.codex = codex;
+  }
+  const assistants = mergeAssistantDefaults(base, overrides);
   // mergeAssistantDefaults skips a non-object slot, which would let the
   // built-in default silently replace it. Keep what is on disk for every
   // provider the patch does not touch so validation refuses it.

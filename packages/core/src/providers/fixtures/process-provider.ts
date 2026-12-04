@@ -8,21 +8,29 @@ import {
   serveProvider,
   type ProviderLogSink,
 } from '@archon/provider-contract/plugin';
-import type {
-  ProviderChunk,
-  CredentialStatus,
-  IAgentProvider,
-  ProviderDiagnostics,
-  ProviderModelList,
-  SendQueryOptions,
+import {
+  ProviderDiagnosticError,
+  type ProviderChunk,
+  type CredentialStatus,
+  type IAgentProvider,
+  type ProviderDiagnostics,
+  type ProviderModelList,
+  type SendQueryOptions,
 } from '@archon/provider-contract';
-import { descriptor as fixtureDescriptor, chunks, invalidMessages } from './process-provider-data';
+import {
+  descriptor as fixtureDescriptor,
+  contextualModelCatalogDescriptor,
+  chunks,
+  invalidMessages,
+} from './process-provider-data';
 
 const mode = process.argv[2];
 const descriptor =
   mode === 'pi-gated'
     ? (await import('@archon/providers/pi/descriptor')).descriptor
-    : fixtureDescriptor;
+    : mode === 'catalog-context'
+      ? contextualModelCatalogDescriptor
+      : fixtureDescriptor;
 if (mode === 'mismatch') {
   descriptor.id = process.argv[4] ?? descriptor.id;
   descriptor.version = '2';
@@ -236,15 +244,58 @@ await serveProvider(
                 ],
               };
             },
-      async listModels(): Promise<ProviderModelList> {
-        if (mode === 'hung-models') {
-          setInterval(() => undefined, 1000);
-          return await new Promise<never>(() => undefined);
-        }
-        return {
-          models: [{ id: 'fixture/model', label: 'Fixture model' }, { id: 'fixture/other' }],
-        };
-      },
+      listModels:
+        mode === 'no-models'
+          ? undefined
+          : async ({
+              cwd,
+              assistantConfig,
+              env,
+              protectedEnvKeys,
+              userCredentialEnvKeys,
+            }): Promise<ProviderModelList> => {
+              if (mode === 'hung-models') {
+                setInterval(() => undefined, 1000);
+                return await new Promise<never>(() => undefined);
+              }
+              if (mode === 'catalog-diagnostic') {
+                throw new ProviderDiagnosticError('invalid_model_config', 'private model settings');
+              }
+              if (mode === 'catalog-invalid-diagnostic') {
+                throw new PluginRemoteError(-32603, 'private model settings', {
+                  diagnosticCode: 'private model settings',
+                });
+              }
+              if (mode === 'catalog-context') {
+                const credentialKey = 'ARCHON_TEST_CATALOG_CREDENTIAL';
+                if (
+                  cwd !== '/model-catalog-workspace' ||
+                  assistantConfig?.model !== 'fixture/model' ||
+                  env?.[credentialKey] !== 'fixture-catalog-credential' ||
+                  process.env[credentialKey] !== 'fixture-catalog-credential' ||
+                  protectedEnvKeys?.[0] !== credentialKey ||
+                  userCredentialEnvKeys?.[0] !== credentialKey
+                )
+                  throw new Error('Model catalog did not receive the resolved context');
+                return {
+                  source: 'runtime',
+                  models: [{ id: 'fixture/model', effortLevels: ['low', 'high'] }],
+                };
+              }
+              if (
+                mode === 'catalog-legacy' &&
+                (cwd !== undefined ||
+                  assistantConfig !== undefined ||
+                  env !== undefined ||
+                  protectedEnvKeys !== undefined ||
+                  userCredentialEnvKeys !== undefined ||
+                  process.env.ARCHON_TEST_CATALOG_CREDENTIAL)
+              )
+                throw new Error('Legacy model catalog received contextual credentials');
+              return {
+                models: [{ id: 'fixture/model', label: 'Fixture model' }, { id: 'fixture/other' }],
+              };
+            },
       async checkCredential({ env, signal, execContext, cwd }): Promise<CredentialStatus> {
         if (mode === 'live-eof') return await closeOutput();
         if (

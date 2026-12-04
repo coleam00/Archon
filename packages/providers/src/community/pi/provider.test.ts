@@ -31,6 +31,7 @@ describe('PiProvider contract', () => {
       skills: true,
       sessionResume: true,
       envInjection: true,
+      modelCatalogContext: false,
       structuredOutput: 'best-effort',
       mcp: false,
       hooks: false,
@@ -273,6 +274,14 @@ describe('PiProvider contract', () => {
     }
   );
 
+  test('Pi catalog errors can be distinguished from empty catalogs and retried', async () => {
+    const provider = createProvider();
+    const signal = new AbortController().signal;
+    mockModelRuntimeCreate.mockRejectedValueOnce(new Error('catalog snapshot unavailable'));
+    await expect(provider.listModels({ signal })).rejects.toThrow('catalog snapshot unavailable');
+    expect((await provider.listModels({ signal })).models.length).toBeGreaterThan(0);
+  });
+
   test('Pi information hooks preserve backend status and model lists over streams', async () => {
     process.env.GEMINI_API_KEY = 'p4-backend-secret';
     const request = {
@@ -285,7 +294,8 @@ describe('PiProvider contract', () => {
     expect(diagnostics.checks.map(check => check.status)).toEqual(['ok', 'ok']);
     expect(await remote.diagnose!(request)).toEqual(diagnostics);
     expect(JSON.stringify(diagnostics)).not.toContain('p4-backend-secret');
-    const models = {
+    const models: Awaited<ReturnType<PiProvider['listModels']>> = {
+      source: 'catalog',
       models: [
         {
           id: 'google/gemini-2.5-pro',

@@ -9,6 +9,8 @@ import {
 import { createLogger } from '@archon/paths';
 import {
   buildProviderSubprocessEnv,
+  ProviderDiagnosticError,
+  providerDiagnosticDataSchema,
   providerCredentialInputSchema,
   providerCredentialKeysSchema,
   providerFailureClassSchema,
@@ -386,18 +388,33 @@ export class ProcessAgentProvider implements IAgentProvider {
   async listModels(
     request: Parameters<NonNullable<IAgentProvider['listModels']>>[0]
   ): ReturnType<NonNullable<IAgentProvider['listModels']>> {
+    const options = this.descriptor.capabilities.modelCatalogContext
+      ? { env: request.env, protectedEnvKeys: request.protectedEnvKeys }
+      : {};
     const process = startProcess(
       this.descriptor,
       this.argv,
       this.origin,
       this.exitGraceMs,
-      {},
+      options,
       request.signal
     );
     try {
       return await (await process.connect()).listModels(request);
     } catch (error) {
-      throw await process.failure(error);
+      request.signal.throwIfAborted();
+      const failure = await process.failure(error);
+      if (
+        failure instanceof PluginRemoteError &&
+        error instanceof PluginRemoteError &&
+        error.code === -32603
+      ) {
+        const diagnostic = providerDiagnosticDataSchema.safeParse(error.data);
+        if (diagnostic.success) {
+          throw new ProviderDiagnosticError(diagnostic.data.diagnosticCode);
+        }
+      }
+      throw failure;
     } finally {
       await process.dispose(true);
     }

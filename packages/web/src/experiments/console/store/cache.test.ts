@@ -1,7 +1,17 @@
 import { describe, test, expect } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { subscribeKey, versionOf, get, set, invalidate, useEntity } from './cache';
+import {
+  subscribeKey,
+  versionOf,
+  get,
+  getSettled,
+  set,
+  invalidate,
+  reload,
+  reloadAndWaitForCurrent,
+  useEntity,
+} from './cache';
 
 // The store's Maps are module-level, so every test uses its own unique key —
 // no cross-test state to reset.
@@ -9,6 +19,45 @@ import { subscribeKey, versionOf, get, set, invalidate, useEntity } from './cach
 function flush(): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, 0));
 }
+
+test('a post-save read waits for a newer read that superseded its response', async () => {
+  const key = 'test:overlapping-settings-reads';
+  set(key, 'original');
+  const older = Promise.withResolvers<string>();
+  const newer = Promise.withResolvers<string>();
+  let saved = false;
+  const save = reloadAndWaitForCurrent(key, () => older.promise).then(() => {
+    saved = true;
+  });
+  const refresh = reload(key, () => newer.promise);
+  older.resolve('obsolete');
+  await flush();
+  expect(saved).toBe(false);
+  expect(get(key)).toBe('original');
+
+  newer.resolve('current');
+  await Promise.all([save, refresh]);
+  expect(saved).toBe(true);
+  expect(get(key)).toBe('current');
+});
+
+test('a detached refresh still prevents a save from accepting the old displayed value', async () => {
+  const key = 'test:read-detached-refresh';
+  set(key, 'previous');
+  const unsubscribe = subscribeKey(
+    key,
+    () => {},
+    async () => 'initial'
+  );
+  const updated = Promise.withResolvers<string>();
+  const refreshing = reload(key, () => updated.promise);
+  unsubscribe();
+  expect(get(key)).toBe('previous');
+  expect(getSettled(key)).toBeUndefined();
+  updated.resolve('current');
+  await refreshing;
+  expect(getSettled<string>(key)).toBe('current');
+});
 
 describe('subscribeKey — per-key Map lifecycle (#1933)', () => {
   test('last unsubscribe prunes versions; cache is retained for warm remount', async () => {

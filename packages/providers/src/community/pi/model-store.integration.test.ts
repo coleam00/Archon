@@ -24,10 +24,12 @@
  * same pattern as request-auth.integration.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { listPiModels } from './model-catalog';
 
 interface RealPiSdk {
   ModelRuntime: {
@@ -94,7 +96,7 @@ if (!realSdkAvailable) {
 const STORE_ONLY_MODEL = { provider: 'openrouter', id: 'archon-test/store-only-model' };
 
 describe('dynamic model catalog (models-store.json)', () => {
-  let scratchDir: string | undefined;
+  let scratchDir: string;
   let originalAgentDir: string | undefined;
   let originalOffline: string | undefined;
 
@@ -108,12 +110,12 @@ describe('dynamic model catalog (models-store.json)', () => {
     process.env.PI_OFFLINE = '1';
   });
 
-  afterEach(() => {
-    if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+  afterEach(async () => {
     if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
     if (originalOffline === undefined) delete process.env.PI_OFFLINE;
     else process.env.PI_OFFLINE = originalOffline;
+    if (scratchDir) await removeTempTree(scratchDir);
   });
 
   test.skipIf(!realSdkAvailable)(
@@ -122,7 +124,7 @@ describe('dynamic model catalog (models-store.json)', () => {
       // The store shape the Pi TUI writes: per-provider model lists learned
       // from the provider's live catalog.
       writeFileSync(
-        join(scratchDir as string, 'models-store.json'),
+        join(scratchDir, 'models-store.json'),
         JSON.stringify({
           openrouter: {
             models: [
@@ -155,6 +157,23 @@ describe('dynamic model catalog (models-store.json)', () => {
       expect(model).toBeDefined();
       expect(model?.provider).toBe(STORE_ONLY_MODEL.provider);
       expect(model?.id).toBe(STORE_ONLY_MODEL.id);
+    }
+  );
+
+  test.skipIf(!realSdkAvailable)(
+    'rejects a malformed models.json and recovers after repair',
+    async () => {
+      const modelsPath = join(scratchDir, 'models.json');
+      const signal = new AbortController().signal;
+
+      writeFileSync(modelsPath, '{"providers": {"example": {"apiKey": "private-value"');
+      await expect(listPiModels(signal)).rejects.toMatchObject({
+        diagnosticCode: 'invalid_model_config',
+        message: 'Pi reported an error while loading its model catalog',
+      });
+
+      writeFileSync(modelsPath, '{"providers": {}}');
+      expect((await listPiModels(signal)).length).toBeGreaterThan(0);
     }
   );
 });

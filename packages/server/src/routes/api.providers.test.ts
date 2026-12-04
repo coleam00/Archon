@@ -1,12 +1,22 @@
-import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, mock, spyOn, beforeEach, afterEach } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders, registerOpencodeProvider } from '@archon/providers/in-process';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
-import { EFFORT_LADDER } from '@archon/provider-contract';
+import {
+  EFFORT_LADDER,
+  ProviderDiagnosticError,
+  type ProviderModelList,
+  type ProviderModelListRequest,
+} from '@archon/provider-contract';
+import { PluginRemoteError } from '@archon/provider-contract/plugin';
 import { ConfigParseError, InvalidConfigError } from '@archon/core/config';
+import * as configLoader from '@archon/core/config/config-loader';
+import * as providerKeys from '@archon/core/db/user-provider-key-store';
+import * as users from '@archon/core/db/users';
+import { webAuthHeaderName } from '../auth/config';
 import {
   makeDiscoverWorkflowsMock,
   makeLoaderMock,
@@ -24,6 +34,7 @@ const mockLoadConfig = mock(async () => ({
 }));
 const mockGetDatabaseType = mock(() => 'sqlite' as const);
 const mockUpdateGlobalConfig = mock(async (_updates: unknown) => {});
+const mockApiWarn = mock((_bindings: unknown, _event: string) => undefined);
 
 mock.module('@archon/core', () => ({
   handleMessage: mock(async () => {}),
@@ -69,7 +80,7 @@ mock.module('@archon/paths', () => ({
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),
-    warn: mock(() => undefined),
+    warn: mockApiWarn,
     info: mock(() => undefined),
     debug: mock(() => undefined),
     trace: mock(() => undefined),
@@ -176,6 +187,192 @@ function makeApp(): Hono {
   registerApiRoutes(app, mockWebAdapter, mockLockManager);
   return app;
 }
+
+describe('GET /api/providers/{providerId}/model-catalog', () => {
+  const listModels = mock(
+    async (_request: ProviderModelListRequest): Promise<ProviderModelList> => ({ models: [] })
+  );
+
+  beforeEach(() => {
+    listModels.mockReset();
+    listModels.mockResolvedValue({ models: [] });
+    mockApiWarn.mockClear();
+    const original = getRegistration('codex');
+    const { modelCatalogContext: _context, ...capabilities } = original.capabilities;
+    registerProvider({
+      ...original,
+      id: 'catalog-test',
+      capabilities,
+      factory: () => ({ ...original.factory(), listModels }),
+    });
+  });
+
+  afterEach(() => {
+    clearRegistry();
+    registerBuiltinProviders();
+  });
+
+  test('returns install catalog metadata on a solo install without allowing response caching', async () => {
+    listModels.mockResolvedValue({ models: [{ id: 'gpt-6.2-sol', effortLevels: ['high'] }] });
+    const response = await makeApp().request(
+      '/api/providers/catalog-test/model-catalog?scope=install'
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({
+      status: 'ready',
+      source: 'catalog',
+      credentialScope: 'install',
+      models: [{ id: 'gpt-6.2-sol', effortLevels: ['high'] }],
+    });
+  });
+
+  test('checks identity for the personal catalog before asking the provider', async () => {
+    const response = await makeApp().request(
+      '/api/providers/catalog-test/model-catalog?scope=user'
+    );
+    expect(response.status).toBe(401);
+    expect(listModels).not.toHaveBeenCalled();
+  });
+
+  test('returns a distinct catalog for an authenticated user and reports an unusable personal credential', async () => {
+    const original = getRegistration('codex');
+    registerProvider({
+      ...original,
+      id: 'scoped-catalog-test',
+      factory: () => ({ ...original.factory(), listModels }),
+    });
+    const config = spyOn(configLoader, 'loadConfig').mockResolvedValue({
+      botName: 'Archon',
+      assistant: undefined,
+      assistants: { claude: {}, codex: {} },
+      streaming: {},
+      attentionNotices: [],
+      concurrency: { maxConversations: 10 },
+      workflows: { autoResumeOnQuotaReset: true },
+      commands: { autoLoad: true },
+      defaults: { loadDefaultCommands: true, loadDefaultWorkflows: true },
+    });
+    const user = spyOn(users, 'findOrCreateUserByPlatformIdentity').mockResolvedValue({
+      id: 'catalog-user',
+      display_name: null,
+      email: null,
+      role: 'member',
+      created_at: new Date(0),
+      updated_at: new Date(0),
+    });
+    const connections = spyOn(providerKeys, 'listUserProviderKeys').mockResolvedValue([
+      { provider: 'openai', kind: 'api_key', label: null },
+    ]);
+    const credential = spyOn(providerKeys, 'getDecryptedProviderCredential').mockResolvedValue({
+      state: 'usable',
+      source: 'archon',
+      credential: { kind: 'api_key', apiKey: 'personal-catalog-key' },
+    });
+    listModels.mockImplementation(async request => ({
+      source: 'runtime',
+      models: [
+        { id: request.env?.CODEX_API_KEY === 'personal-catalog-key' ? 'personal' : 'install' },
+      ],
+    }));
+    try {
+      const app = makeApp();
+      const headers = { [webAuthHeaderName()]: 'caller-identity' };
+      const catalog = '/api/providers/scoped-catalog-test/model-catalog';
+      for (const [scope, id] of [
+        ['user', 'personal'],
+        ['install', 'install'],
+      ] as const) {
+        const response = await app.request(`${catalog}?scope=${scope}`, { headers });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          status: 'ready',
+          source: 'runtime',
+          credentialScope: scope,
+          models: [{ id }],
+        });
+      }
+      expect(credential.mock.calls).toEqual([['catalog-user', 'openai']]);
+
+      credential.mockResolvedValueOnce({
+        state: 'unusable',
+        source: 'archon',
+        evidence: 'private evidence',
+      });
+      const failure = await app.request(`${catalog}?scope=user`, { headers });
+      expect(failure.status).toBe(200);
+      expect(await failure.json()).toEqual({
+        status: 'unavailable',
+        reason: 'query_failed',
+      });
+      expect(listModels).toHaveBeenCalledTimes(2);
+    } finally {
+      config.mockRestore();
+      user.mockRestore();
+      connections.mockRestore();
+      credential.mockRestore();
+    }
+  });
+
+  test.each([
+    { error: new Error('vendor returned sample-secret'), diagnostic: {} },
+    {
+      error: new ProviderDiagnosticError('binary_not_executable', 'sample-secret'),
+      diagnostic: { diagnosticCode: 'binary_not_executable' },
+    },
+    {
+      error: new PluginRemoteError(-32603, 'sample-secret', { detail: 'sample-secret' }),
+      diagnostic: { rpcCode: -32603 },
+    },
+  ])('logs only safe catalog failure evidence for $error.name', async ({ error, diagnostic }) => {
+    listModels.mockRejectedValueOnce(error);
+    const response = await makeApp().request(
+      '/api/providers/catalog-test/model-catalog?scope=install'
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: 'unavailable', reason: 'query_failed' });
+    expect(mockApiWarn).toHaveBeenCalledWith(
+      { providerId: 'catalog-test', scope: 'install', reason: 'query_failed', ...diagnostic },
+      'providers.model_catalog_failed'
+    );
+    expect(JSON.stringify(mockApiWarn.mock.calls)).not.toContain('sample-secret');
+  });
+
+  test('cancels the HTTP wait while the underlying provider finishes cleanup', async () => {
+    const controller = new AbortController();
+    const querying = Promise.withResolvers<ProviderModelListRequest>();
+    const cleanup = Promise.withResolvers<ProviderModelList>();
+    listModels.mockImplementationOnce(request => {
+      querying.resolve(request);
+      return cleanup.promise;
+    });
+    const response = makeApp().request('/api/providers/catalog-test/model-catalog?scope=install', {
+      signal: controller.signal,
+    });
+    const request = await querying.promise;
+    try {
+      controller.abort();
+      expect(await (await response).json()).toEqual({
+        status: 'unavailable',
+        reason: 'query_failed',
+      });
+      expect(request.signal.aborted).toBe(true);
+    } finally {
+      cleanup.resolve({ models: [] });
+    }
+  });
+
+  test('refuses unregistered providers and invalid scopes', async () => {
+    const app = makeApp();
+    expect((await app.request('/api/providers/missing/model-catalog?scope=install')).status).toBe(
+      404
+    );
+    expect(
+      (await app.request('/api/providers/catalog-test/model-catalog?scope=other')).status
+    ).toBe(400);
+    expect(listModels).not.toHaveBeenCalled();
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Tests: GET /api/providers
@@ -446,6 +643,18 @@ describe('PATCH /api/config/aliases', () => {
     const res = await patch({ '@fast': { provider: 'claude', model: 'haiku' } });
     expect(res.status).toBe(200);
   });
+});
+
+test('PATCH /api/config/assistants passes an explicit Codex effort clear to the config writer', async () => {
+  mockUpdateGlobalConfig.mockClear();
+  const body = { assistants: { codex: { modelReasoningEffort: null } } };
+  const response = await makeApp().request('/api/config/assistants', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  expect(response.status).toBe(200);
+  expect(mockUpdateGlobalConfig).toHaveBeenCalledWith(body);
 });
 
 // ---------------------------------------------------------------------------
