@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { Link } from 'react-router';
 import type { NodeRun } from '../primitives/event';
 import { formatElapsed, formatRelativeToBaseline, formatClock } from '../lib/format';
@@ -29,6 +29,10 @@ interface NodeDividerProps {
   fanOutOutcome?: NodeRun['fanOutOutcome'];
   /** A `bash:` or `script:` node's stdout. */
   output?: NodeRun['output'];
+  /** A completed node's typed result, shown as `key=value` chips. */
+  structuredOutput?: unknown;
+  /** Tool calls the log shows for this node. */
+  toolCallCount?: number;
   /** A failed node's error. */
   error?: string | null;
   /** A failed node's recorded failure kind, shown beside its error. */
@@ -130,6 +134,11 @@ function formatNodeCost(
   return ` · ${costScope === 'total' ? 'total ' : ''}${costPartial ? 'at least ' : ''}$${amount}`;
 }
 
+function formatToolCallCount(count: number): string {
+  if (count === 0) return '';
+  return ` · ${count.toString()} tool call${count === 1 ? '' : 's'}`;
+}
+
 /** What the node left behind: a failed node's error, a `bash:` or `script:` node's stdout. */
 function NodeResult({
   nodeName,
@@ -164,6 +173,51 @@ function NodeResult({
   );
 }
 
+const RESULT_CHIPS_SHOWN = 4;
+const RESULT_VALUE_MAX = 40;
+
+function compact(value: unknown): string {
+  return typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
+}
+
+/** A node's typed result at a glance: one `key=value` chip per top-level field. */
+function ResultChips({ value }: { value: unknown }): ReactElement | null {
+  const [expanded, setExpanded] = useState(false);
+  if (value === null || value === undefined) return null;
+  const chips: [string | null, string][] =
+    typeof value === 'object' && !Array.isArray(value)
+      ? Object.entries(value).map(([key, field]) => [key, compact(field)])
+      : [[null, compact(value)]];
+  if (chips.length === 0) return null;
+  const shown = expanded ? chips : chips.slice(0, RESULT_CHIPS_SHOWN);
+  const hidden = chips.length - shown.length;
+  return (
+    <div className="ml-17 flex flex-wrap items-center gap-1.5 font-mono text-console-11">
+      {shown.map(([key, text], idx) => (
+        <span
+          key={key ?? idx}
+          title={text.length > RESULT_VALUE_MAX ? text : undefined}
+          className="rounded border border-border/60 bg-surface-inset px-1.5 py-px text-text-secondary"
+        >
+          {key !== null ? <span className="text-text-tertiary">{key}=</span> : null}
+          {text.length > RESULT_VALUE_MAX ? `${text.slice(0, RESULT_VALUE_MAX)}…` : text}
+        </span>
+      ))}
+      {chips.length > RESULT_CHIPS_SHOWN ? (
+        <button
+          type="button"
+          onClick={() => {
+            setExpanded(v => !v);
+          }}
+          className="text-text-tertiary hover:text-text-primary"
+        >
+          {expanded ? 'show fewer' : `+${hidden.toString()} more`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Thin divider heading one DAG node — exactly one per node.
  *   left gutter:  relative timestamp (mono)
@@ -188,6 +242,8 @@ export function NodeDivider({
   skipExpr,
   fanOutOutcome,
   output,
+  structuredOutput,
+  toolCallCount = 0,
   error,
   failureKind,
   showDetail = false,
@@ -259,6 +315,7 @@ export function NodeDivider({
               {` · tokens ${tokenCount.format(tokens.input)} in / ${tokenCount.format(tokens.output)} out`}
             </span>
           ) : null}
+          {formatToolCallCount(toolCallCount)}
         </span>
       </div>
       {hasStopDetail ? (
@@ -279,6 +336,7 @@ export function NodeDivider({
           ) : null}
         </div>
       ) : null}
+      <ResultChips value={structuredOutput} />
       <NodeResult nodeName={nodeName} output={output} error={error} failureKind={failureKind} />
       <FanOutQualifier outcome={fanOutOutcome} />
     </div>

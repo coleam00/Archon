@@ -59,7 +59,7 @@ describe('a bun test process never inherits the operator database', () => {
 
 describe('a bun test process never reads the operator git config', () => {
   it(
-    'gives git a private global config, whatever the shell exports',
+    'gives git a private global config and no automatic maintenance, whatever the shell exports',
     async () => {
       const operatorRoot = mkdtempSync(join(tmpdir(), 'archon-operator-gitconfig-'));
       const operatorConfig = join(operatorRoot, '.gitconfig');
@@ -82,8 +82,12 @@ describe('a bun test process never reads the operator git config', () => {
         expect({ code, stderr }).toMatchObject({ code: 0 });
         const report = stdout.split('\n').find(line => line.includes('gitGlobalConfig'));
         expect(report).toBeDefined();
-        const { gitGlobalConfig } = JSON.parse(report ?? '{}') as { gitGlobalConfig: string };
+        const { gitGlobalConfig, maintenanceAuto } = JSON.parse(report ?? '{}') as {
+          gitGlobalConfig: string;
+          maintenanceAuto: string;
+        };
         expect(gitGlobalConfig).not.toBe(operatorConfig);
+        expect(maintenanceAuto).toBe('false');
         expect(existsSync(operatorConfig)).toBe(false);
         privateConfig = gitGlobalConfig;
       } finally {

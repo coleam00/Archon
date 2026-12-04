@@ -516,7 +516,8 @@ export type RebuiltStart =
 /**
  * A waiting start as `file` builds it now (`bindingReceipt`), keeping the item it was
  * matched for and its recorded checkout hand-off: the intent, or the refusal the receipt
- * would record (an input that does not map).
+ * would record — an input that does not map, or a checkout `file` newly takes that the
+ * stored intent recorded no hand-off for.
  */
 export function rebuiltStart(
   file: OnBinding,
@@ -529,6 +530,16 @@ export function rebuiltStart(
   if (!actor || receipt.itemKey === null)
     return {
       refused: { reason: 'launch_preparation_failed', detail: 'the receipt names no cause' },
+    };
+  if (
+    ('runEnded' in file ? file.runEnded.checkout : file.asksSettled.checkout) !== undefined &&
+    stored.checkoutFrom === undefined
+  )
+    return {
+      refused: {
+        reason: 'checkout_refused',
+        detail: `${file.file} takes a checkout the waiting start recorded no hand-off for`,
+      },
     };
   const built = bindingReceipt(
     file,

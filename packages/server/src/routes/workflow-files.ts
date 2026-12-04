@@ -95,12 +95,14 @@ async function readPackagedFile(
 }
 
 /**
- * A packaged workflow answers to the name it declares. One that does not parse
- * has no declared name, so its file stem or workflow folder stands in, letting
- * GET report why the named workflow is broken.
+ * A packaged workflow answers to the name it declares, including one the parser refused
+ * after reading its name (a named schema the builder cannot resolve). One that does not
+ * parse that far has no declared name, so its file stem or workflow folder stands in,
+ * letting GET report why the named workflow is broken.
  */
 function answersToName(file: RawWorkflowFile, workflowFolder: string, name: string): boolean {
-  if (file.parsed.workflow !== null) return file.parsed.workflow.name === name;
+  const declared = file.parsed.workflow?.name ?? file.parsed.error?.workflowName;
+  if (declared !== undefined) return declared === name;
   return yamlStem(basename(file.absolutePath)) === name || workflowFolder === name;
 }
 

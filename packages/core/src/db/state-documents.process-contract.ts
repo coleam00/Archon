@@ -69,6 +69,7 @@ export async function assertStateProcessRaces(
             stdout: 'pipe',
             stderr: 'pipe',
             env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1' },
+            windowsHide: true,
           }
         );
         const [code, stderr] = await Promise.all([

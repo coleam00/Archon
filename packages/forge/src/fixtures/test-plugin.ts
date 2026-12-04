@@ -53,6 +53,7 @@ if (mode === 'environment') {
   const child = spawn(process.execPath, [join(import.meta.dir, 'heartbeat-process.ts')], {
     stdio: 'ignore',
     detached: process.platform === 'win32',
+    windowsHide: true,
   });
   if (pidFileAt >= 0 && child.pid !== undefined)
     writeFileSync(args[pidFileAt + 1], String(child.pid));

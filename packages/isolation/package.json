@@ -32,6 +32,7 @@
     ],
     [
       "src/providers/worktree-real-git.test.ts",
+      "src/providers/worktree-safety-scan.test.ts",
       "src/worktree-link.test.ts"
     ],
     [
