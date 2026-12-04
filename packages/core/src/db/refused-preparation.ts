@@ -4,14 +4,15 @@
  * run whose end or settled asks caused the start (`recordRefusedStartStop`), in the same
  * transaction, so that run, the item read and attention show the refused start.
  */
+import { ZodError } from 'zod';
 import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
 import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
 import type { FileSettingRefusal } from '@archon/workflows/schemas/pack-settings';
-import { resourceStartBindingIntentSchema } from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
 import type { TransactionQuery as Query } from './resource-slots';
 import { getLog } from './workflow-run-shared';
+import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
 
 type FailedPreparation = Parameters<IResourceStartStore['failStartBindingPreparation']>[0];
 
@@ -30,10 +31,13 @@ export async function failStartBindingPreparation(input: FailedPreparation): Pro
         [input.receiptId, input.bindingId]
       )
     ).rows[0];
-    const intent = resourceStartBindingIntentSchema.safeParse(
-      typeof row?.intent === 'string' ? JSON.parse(row.intent) : row?.intent
-    );
-    if (!intent.success) {
+    // A malformed receipt still rolls the rejection back, as it did before the fallback.
+    const intent = parseStoredJson(row?.intent);
+    let workflow: string;
+    try {
+      workflow = parseStoredResourceStartIntent(intent).launch.workflowName;
+    } catch (error) {
+      if (!(error instanceof ZodError)) throw error;
       // The rejection stands; only the stop that would show it on the item is lost.
       getLog().error(
         { receiptId: input.receiptId, bindingId: input.bindingId },
@@ -42,7 +46,6 @@ export async function failStartBindingPreparation(input: FailedPreparation): Pro
       return true;
     }
     const { receiptId, bindingId } = input;
-    const workflow = intent.data.launch.workflowName;
     await recordRefusedStartStop(query, receiptId, {
       refused: {
         receiptId,

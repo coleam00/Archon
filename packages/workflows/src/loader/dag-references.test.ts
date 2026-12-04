@@ -12,6 +12,7 @@ import { describe, it, expect } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { validateDagStructure } from './dag-structure';
+import { commandBodies } from '../test-utils';
 
 describe('DAG output ref validation', () => {
   // One keyword is enough here: output-ref.test.ts proves the contract each composition
@@ -782,7 +783,7 @@ nodes:
 ${nodes}`;
   const check = (yaml: string, contents: Record<string, string | null>) =>
     validateDagStructure(parseWorkflowYaml(yaml).workflow.nodes, {
-      commandContents: new Map(Object.entries(contents)),
+      commandContents: commandBodies(Object.entries(contents)),
     });
   const loopBody = (bodyNodes: string) =>
     body(`  - id: rounds
@@ -893,10 +894,13 @@ ${bodyNodes}`);
       expect(result.workflows.map(w => w.workflow.name)).toEqual(['missing']);
     });
 
-    it('names a packaged command by its file in the pack', async () => {
-      const flow = join(root(), '.archon', 'workflows', 'demo', 'check');
-      await mkdir(join(flow, 'commands'), { recursive: true });
-      await writeFile(join(flow, 'commands', 'hello.md'), 'Prior: $nosuch.output');
+    it.each(['check', '.shared'])('names the resolved packaged command in %s', async folder => {
+      const pack = join(root(), '.archon', 'workflows', 'demo');
+      const flow = join(pack, 'check');
+      const commands = join(pack, folder, 'commands');
+      await mkdir(flow, { recursive: true });
+      await mkdir(commands, { recursive: true });
+      await writeFile(join(commands, 'hello.md'), 'Prior: $nosuch.output');
       await writeFile(
         join(flow, 'check.yaml'),
         'name: check\ndescription: Packaged.\nnodes:\n  - id: b\n    command: hello\n'
@@ -904,7 +908,7 @@ ${bodyNodes}`);
       const result = await discoverWorkflows(root(), { loadDefaults: false });
       expect(result.errors.map(e => e.error)).toContainEqual(
         expect.stringContaining(
-          "Node 'b' field 'command demo/check/commands/hello.md' references unknown node '$nosuch.output'"
+          `Node 'b' field 'command demo/${folder}/commands/hello.md' references unknown node '$nosuch.output'`
         )
       );
     });

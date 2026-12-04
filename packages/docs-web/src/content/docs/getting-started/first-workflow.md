@@ -41,7 +41,7 @@ A workflow lives in its own folder under `.archon/workflows/<pack>/<workflow>/`,
 └── fixtures/
 ```
 
-`my-team` is the pack name; choose your own. A command or script that `build-change.yaml` names resolves only from its own `commands/` and `scripts/` folders, so two workflows can each have a `fix-tests.md` without colliding.
+`my-team` is the pack name; choose your own. A command or script that `build-change.yaml` names resolves from its own `commands/` and `scripts/` folders first, so two workflows can each have a `fix-tests.md` without colliding. One that several workflows of the pack share can live in the pack's `.shared/commands/` or `.shared/scripts/` instead.
 
 ## Write a command
 
