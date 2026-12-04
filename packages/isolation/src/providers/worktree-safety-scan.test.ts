@@ -17,6 +17,7 @@ import {
   isUnsafeStatusEntry,
   postCheckoutHookExists,
 } from './worktree/setup-lock';
+import { gitListsConfiguredHooks } from './git-hook-support';
 
 const trackTempRoot = trackTempRoots();
 let previousGlobalConfig: string | undefined;
@@ -55,7 +56,9 @@ describe('isUnsafeStatusEntry', () => {
   });
 });
 
-test('detects Git’s Windows executable hook suffix', async () => {
+// The `.exe` check runs only after `git hook list` reports no hook; an older git without
+// `hook list` reports every checkout as hooked before reaching it.
+test.skipIf(!gitListsConfiguredHooks)('detects Git’s Windows executable hook suffix', async () => {
   const root = await repository();
   await writeFile(join(root, '.git', 'hooks', 'post-checkout.exe'), '');
   expect(await postCheckoutHookExists(root, 'win32')).toBe(true);
