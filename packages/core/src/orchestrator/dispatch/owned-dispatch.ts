@@ -42,10 +42,12 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
 
   const requested = await resolveRequestedWorkflow(scope, target.request);
   if (requested === undefined) return;
-  const adoption = await resolveDispatchAdoption(scope);
-  const adoptionLane = adoption?.lane;
+  // Continuation first: a declared adoption beside the conversation's open runs is refused
+  // before the adoption resolver reads the target's worktree or its holder.
   const continuation = await detectContinuation(scope, target.request, requested);
   if (continuation === undefined) return;
+  const adoption = await resolveDispatchAdoption(scope);
+  const adoptionLane = adoption?.lane;
   const { willContinueExistingRun } = continuation;
 
   const executable = await prepareExecutableSource(

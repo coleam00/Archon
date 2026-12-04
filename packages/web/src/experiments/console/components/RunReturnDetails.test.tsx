@@ -101,6 +101,10 @@ describe('RunReturnDetails', () => {
     expect(html).toContain('Answered later');
     expect(html).toContain('historical-wait');
     expect(html.indexOf('Answered later')).toBeLessThan(html.indexOf('Still needs an answer'));
+    expect(html).toContain('>live_open_questions<');
+    expect(html).toContain('>live_open_waits<');
+    expect(html.match(/>open_questions</g)).toHaveLength(1);
+    expect(html.match(/>open_waits</g)).toHaveLength(1);
   });
 
   test('renders authored fields beside a live item read', () => {

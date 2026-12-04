@@ -37,6 +37,11 @@ Workflows live in `.archon/workflows/` relative to the working directory:
 .archon/
 ├── workflows/
 │   └── my-pack/                 # Author-chosen pack name
+│       ├── .shared/
+│       │   ├── commands/
+│       │   │   └── review.md
+│       │   └── schemas/
+│       │       └── review-result.yaml
 │       └── release/             # Author-chosen workflow folder
 │           ├── release.yaml
 │           ├── commands/
@@ -45,9 +50,9 @@ Workflows live in `.archon/workflows/` relative to the working directory:
 │               └── publish.ts
 ```
 
-The two directories form a fixed package boundary: `.archon/workflows/<pack>/<workflow>/`. A packaged workflow contains exactly one YAML definition; a bare `command:` reference resolves only from its own `commands/` directory, and a named `script:` reference from its own `scripts/` directory, then from the pack's [shared scripts](/guides/script-nodes/#share-a-script-between-workflows-of-a-pack) in `<pack>/.shared/scripts/`. Neither falls back to another pack or scope. Included workflows retain their own resource folder, so two workflows may reuse names such as `review.md` without collisions.
+The two directories form a fixed package boundary: `.archon/workflows/<pack>/<workflow>/`. A packaged workflow contains exactly one YAML definition. A `command:` or `loop.command:` first resolves from the workflow's own `commands/` directory, then from the pack's flat `.shared/commands/` directory if the workflow's file is absent. Only absence falls through: an own file that is empty, unreadable, a directory or a dangling link is an error at its own path. Named scripts resolve from the workflow's own `scripts/` directory, then from the pack's [shared scripts](/guides/script-nodes/#share-a-script-between-workflows-of-a-pack) in `.shared/scripts/`. Neither lookup reaches another pack or scope, and a shared command or schema whose real path is outside the pack, through a symlink, is refused. Included workflows retain their own resource folder, so two workflows may reuse names such as `review.md` without collisions.
 
-Scripts from different workflows in one pack can import modules from `<pack>/.shared/`. That directory is reserved for modules, `.md` documents, the pack's `metric-views.json` and [`item-metrics.json`](/guides/metrics/#item-metrics-a-pack-declares), and its shared scripts in `.shared/scripts/`; it holds no workflow definitions. A node reads a document the pack ships through [`$PACK_DIR`](/reference/variables/#pack_dir-the-workflows-own-pack), for example `$PACK_DIR/.shared/policy/triage.md`. Bun and Python use the same pack-relative layout in source checkouts and binary builds. See [Share code within a pack](/guides/script-nodes/#share-code-within-a-pack) for import examples.
+Scripts from different workflows in one pack can import modules from `<pack>/.shared/`. That directory is reserved for modules, `.md` documents, the pack's `metric-views.json` and [`item-metrics.json`](/guides/metrics/#item-metrics-a-pack-declares), its shared scripts in `.shared/scripts/`, its shared commands in `.shared/commands/` and its named output schemas in `.shared/schemas/`; it holds no workflow definitions. The Web UI's workflow builder cannot open a workflow that names a shared schema yet; edit its YAML file instead. A node reads a document the pack ships through [`$PACK_DIR`](/reference/variables/#pack_dir-the-workflows-own-pack), for example `$PACK_DIR/.shared/policy/triage.md`. Bun and Python use the same pack-relative layout in source checkouts and binary builds. See [Share code within a pack](/guides/script-nodes/#share-code-within-a-pack) for import examples.
 
 The same tree works under `~/.archon/workflows/` for home-scoped workflows. Existing flat `.archon/workflows/foo.yaml`, one-level grouped YAML, shared `.archon/commands/`, and shared `.archon/scripts/` remain supported for compatibility.
 
@@ -124,7 +129,7 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 |-------|------|---------|-------------|
 | `provider` | string | inherited | Per-node provider override (any registered provider, e.g. `'claude'`, `'codex'`) |
 | `model` | string | inherited | Per-node model override |
-| `output_format` | object | unset | JSON Schema for structured output. SDK-enforced on Claude/Codex/OpenCode; best-effort on Pi (answered through a `structured_output` tool call, with JSON extracted from the reply as the fallback) and Copilot (schema appended to prompt, JSON extracted + repaired). The parsed output is validated against the schema (every provider); a node that declares `output_format` but returns no schema-valid output **fails** rather than degrading silently. Also valid on `bash:`/`script:` nodes, where the node's own stdout is the payload being certified. See [Result contracts](#result-contracts). |
+| `output_format` | object or schema name | unset | JSON Schema for structured output. SDK-enforced on Claude/Codex/OpenCode; best-effort on Pi (answered through a `structured_output` tool call, with JSON extracted from the reply as the fallback) and Copilot (schema appended to prompt, JSON extracted + repaired). The parsed output is validated against the schema (every provider); a node that declares `output_format` but returns no schema-valid output **fails** rather than degrading silently. Also valid on `bash:`/`script:` nodes, where the node's own stdout is the payload being certified. See [Result contracts](#result-contracts). |
 | `allowed_tools` | string[] | unset | Allow list for the provider's tool filter. Claude and Pi filter built-in tools; Copilot filters every session tool, MCP tools included. See [Tool Restrictions](#allowed_tools-and-denied_tools-for-tool-restrictions). Supported on Claude, Pi and Copilot |
 | `denied_tools` | string[] | unset | Tools to remove from the provider's tool filter, including any `allowed_tools` names. See [Tool Restrictions](#allowed_tools-and-denied_tools-for-tool-restrictions). Supported on Claude, Pi and Copilot |
 | `hooks` | object | unset | Per-node SDK hook callbacks. Claude only. See [Hooks](/guides/hooks/) |
@@ -637,6 +642,14 @@ Assignments suppress word splitting and glob expansion in both regimes. `export 
 :::
 
 ### `output_format` for Structured JSON
+
+In a packaged workflow, `output_format: review-result` loads the schema mapping from
+`<pack>/.shared/schemas/review-result.yaml`. A named schema follows the same validation,
+provider behavior, and type generation as an inline mapping. Use a flat resource name and
+the `.yaml` extension on disk. A schema file that is missing, unreadable, not a mapping or
+not a usable JSON Schema fails only the workflows that name it, with the file's path;
+discovery logs a warning for one that no workflow names. A run captures the pack's shared
+schemas with its source.
 
 Use `output_format` to enforce JSON output from an AI node. For Claude, the schema is passed via the SDK's `outputFormat` option and `structured_output` is used directly. For Codex, the schema is sent as the turn's `outputSchema` and the agent's final JSON message is used. Both ensure clean JSON for `when:` conditions and `$nodeId.output` substitution:
 
@@ -1592,7 +1605,7 @@ Properties worth knowing:
 
 - **Observation, not a ledger.** Entries of a type are ordered by `producedAt` ascending, with ties broken by content path. Each listing freezes the artifacts and metadata observed when it was written; it is not an execution history or a completion-order log, and re-running the same node owner overwrites its sidecar. An agent attempt sees artifacts published **before that attempt started**. Concurrent siblings have no publication-order guarantee; declare `depends_on` to order a producer ahead of its consumer. A plain `loop`'s `until_bash` runs after its agent work, and a `loop_group`'s runs after its body, so each sees the typed artifacts published during that iteration.
 - **Failures stay visible.** `errors` lists every record the read could not turn into an artifact (malformed or foreign-run sidecar, unsafe path, missing or unreadable content). A corrupt sidecar has no trustworthy type, so it never disappears into an empty type list. An absent key means no matching readable metadata; `runId` lets a consumer reject a listing handed to it out of scope.
-- **Everywhere an invocation runs.** The path is delivered in `bash:` and `script:` nodes (as both `$TYPED_ARTIFACTS_FILE` and the `TYPED_ARTIFACTS_FILE` environment variable), agent prompts, loop attempts, and deprecated `approval.on_reject` rework prompts. A prompt that references it in a context with no listing fails rather than substituting an empty string. A `--dry-run` preview has no artifacts and substitutes an empty string instead, so it cannot detect a reference made from a context that never receives a listing.
+- **Everywhere an invocation runs.** The path is delivered in `bash:` and `script:` nodes (as both `$TYPED_ARTIFACTS_FILE` and the `TYPED_ARTIFACTS_FILE` environment variable), agent prompts, loop attempts, and deprecated `approval.on_reject` rework prompts. A prompt that references it in a context with no listing fails rather than substituting an empty string. Dry-run preview/body contexts without listings substitute an empty string, so they cannot detect a reference made from a context that never receives a listing. Executed dry-run `until_bash` probes receive fresh listing files under disposable simulation storage when their outputs are authored or executed. Generated data makes observation paths unavailable; see [fixture execution](/reference/cli/#workflow-test).
 
 Successful bash stdout is retained by default on the completed run as a bounded audit preview in `node_completed.data.node_output`. Output over 32 KiB (32,768 UTF-8 bytes) ends with a truncation marker, and the event also includes `node_output_truncated: true` plus `node_output_original_bytes`. Because stdout is persisted, never print secrets or credentials from bash nodes. This preview is separate from `output_type`: declaring `output_type` opts into a best-effort file sidecar that may contain the full output and is not required for ordinary bash audit retention.
 
@@ -2978,8 +2991,12 @@ values it ignored. To run fresh with different values, abandon the existing run 
 `archon workflow run` always starts fresh, and `archon workflow resume <run-id>` takes no `--input`.
 
 Adoption and supersede declarations are exceptions: if the dispatch would continue an existing run,
-Archon refuses the declaration before continuation or its fresh fallback. The refusal names the
-existing run and tells you to resume or abandon it first, or use a conversation with no open run.
+or list several, Archon refuses the declaration before it resumes or lists any of them. The refusal
+names the existing runs and tells you to resume or abandon them first, or use a conversation with no
+open run. Beside one run the dispatch would only offer to resume, a failed run or one an operator
+paused, a declared start goes ahead as a fresh run without the resume / abandon / force choice, and
+leaves that run as it is. A failed run can itself be the declared target, since it is terminal; a
+paused one cannot, so beside it you declare a different terminal run.
 An accepted fresh supersede records the replaced run ID and `supersede` continuation mode on the
 new run. Adoption and supersede cannot be declared together.
 
@@ -3231,7 +3248,7 @@ bindings:
 ```
 
 A binding sets at most one of `schedule:` (a timer binding, written as a file
-`archon trigger fire --config` reads), `event:` (an entry for the GitHub source plugin's
+`archon trigger fire --binding` reads), `event:` (an entry for the GitHub source plugin's
 `bindings` array), `run_ended:` and `asks_settled:`. With none it is a
 [fire-only binding](/guides/workflow-triggers/#start-a-binding-only-with-trigger-fire): the
 same file as a timer binding without a schedule, started only when a run or an operator fires
@@ -4446,6 +4463,8 @@ Check a workflow before it spends anything:
 - `archon validate workflows <name>` loads it the way a run would and checks its references.
 - `archon workflow run <name> --dry-run --stubs <file>` walks the graph with outputs you supply, without creating a run or calling a provider. `--stubs-init <file>` writes a stub scaffold. See [Deterministic dry-run](/reference/cli/#deterministic-dry-run).
 - `archon workflow test <name>` replays the fixtures in the workflow's `fixtures/` folder and checks each declared outcome.
+
+For multi-round routes, `fixture.iteration-stubs` supplies a nonempty sequence per node, indexed by local loop iteration with the last entry repeating. Ordinary array outputs remain literal. Only fixture `exec-code: true` (or direct dry-run `--exec-code`) executes declared `until_bash` probes; false or omission preserves assumed first-iteration completion. See [Dry-run loop fixtures](/guides/loop-nodes/#dry-run-loop-fixtures) and the [fixture execution modes](/reference/cli/#workflow-test).
 
 [Build your first workflow](/getting-started/first-workflow/) walks through all three. After a run, `archon workflow get <run-id>`, `archon workflow logs <run-id>` and `archon workflow artifacts <run-id>` show what each node did and wrote.
 

@@ -40,7 +40,12 @@ export type ProcessGroupOwner = 'connection' | 'host';
 export type Spawner = (
   command: string,
   args: string[],
-  options: { env: Record<string, string>; stdio: ['pipe', 'pipe', 'pipe']; detached: boolean }
+  options: {
+    env: Record<string, string>;
+    stdio: ['pipe', 'pipe', 'pipe'];
+    detached: boolean;
+    windowsHide: boolean;
+  }
 ) => ChildProcessWithoutNullStreams;
 
 type Method = ClientRequest['method'];
@@ -283,6 +288,7 @@ export class AppServerConnection {
     const child = spawner(binary.path, ['app-server', ...args], {
       env: childEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
       detached: process.platform !== 'win32' && processGroupOwner === 'connection',
     });
     return new AppServerConnection(child, childEnv, protectedEnvKeys, runId, processGroupOwner);

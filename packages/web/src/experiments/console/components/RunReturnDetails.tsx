@@ -3,9 +3,9 @@ import type { Run } from '../primitives/run';
 
 type StructuredEntry = [string, readonly unknown[] | Record<string, unknown>];
 
-/** The terminal return fields the item's live read owns while a run is on an item. */
-const OPEN_QUESTIONS = 'open_questions';
-const OPEN_WAITS = 'open_waits';
+/** Live labels stay distinct from the authored return keys shown beside them. */
+const LIVE_QUESTIONS = 'live_open_questions';
+const LIVE_WAITS = 'live_open_waits';
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -132,7 +132,7 @@ function currentItemEntries(currentItem: Run['currentItem']): StructuredEntry[] 
     overdue: wait.overdue,
   }));
   return [
-    ...(questions.length > 0 ? ([[OPEN_QUESTIONS, questions]] as StructuredEntry[]) : []),
-    ...(waits.length > 0 ? ([[OPEN_WAITS, waits]] as StructuredEntry[]) : []),
+    ...(questions.length > 0 ? ([[LIVE_QUESTIONS, questions]] as StructuredEntry[]) : []),
+    ...(waits.length > 0 ? ([[LIVE_WAITS, waits]] as StructuredEntry[]) : []),
   ];
 }

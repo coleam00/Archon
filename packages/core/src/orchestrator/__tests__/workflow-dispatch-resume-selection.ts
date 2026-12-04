@@ -15,6 +15,7 @@ import {
   mockFindWorkflowRunsByIdPrefix,
   mockGetCodebase,
   mockGetOrCreateConversation,
+  mockGetWorkflowRunDb,
   mockHandleCommand,
   mockHydrateResumableRun,
   mockListCodebases,
@@ -68,7 +69,9 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     { label: 'implicit continuation of a paused run', explicit: false },
     { label: 'explicit resume of a failed run', explicit: true },
   ])('supersede is refused before $label', async ({ explicit }) => {
-    const run = makeResumableRun({ status: explicit ? 'failed' : 'paused' });
+    const run = explicit
+      ? makeResumableRun({ status: 'failed' })
+      : makeResumableRun({ id: 'unrelated-paused', status: 'paused' });
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
     mockHandleCommand.mockResolvedValueOnce(
@@ -87,6 +90,8 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
         `Cannot supersede run '22222222-2222-4222-8222-222222222222': this conversation already continues run '${run.id}' (${run.status}). Resume or abandon that run first`
       )
     );
+    // The implicit candidate is never looked up for resume (#6678).
+    if (!explicit) expect(mockGetWorkflowRunDb).not.toHaveBeenCalledWith(run.id);
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockPrepareWorkflowSource).not.toHaveBeenCalled();

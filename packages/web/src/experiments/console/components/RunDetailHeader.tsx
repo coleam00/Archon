@@ -1,5 +1,5 @@
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
-import { useEffect, useState, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { RunningDot } from './LiveDot';
 import { OwnerObservationHint } from './OwnerObservationHint';
@@ -15,6 +15,7 @@ import {
   ensureUtc,
 } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
+import { useStallClock } from '../lib/use-now';
 import { isRunLive, runElapsedLabel, runStatusLabel, statusTextClass } from '../lib/run-status';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 
@@ -24,27 +25,17 @@ interface RunDetailHeaderProps {
   projectId: string | undefined;
 }
 
-function useLiveElapsed(run: Run, live: boolean): string {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!live) return;
-    const handle = setInterval(() => {
-      tick(n => n + 1);
-    }, 1000);
-    return (): void => {
-      clearInterval(handle);
-    };
-  }, [live]);
-  return formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
-}
-
 export function RunDetailHeader({
   run,
   projectName,
   projectId,
 }: RunDetailHeaderProps): ReactElement {
   const isLive = isRunLive(run);
-  const elapsed = useLiveElapsed(run, isLive);
+  // One clock for the elapsed time, the status label and the stall notice. It keeps
+  // ticking while stall rows show even when the owner is unreachable or unknown, because
+  // the label and the notice both turn on how recent the run's activity is.
+  const now = useStallClock(run, isLive ? 1000 : null);
+  const elapsed = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
   const canOpenIde = !isDocker && run.workingPath !== null && run.workingPath !== '';
@@ -97,11 +88,11 @@ export function RunDetailHeader({
         <span
           className={`text-console-11 font-semibold uppercase tracking-console-label ${statusTextClass[run.status]}`}
         >
-          {runStatusLabel(run)}
+          {runStatusLabel(run, now)}
         </span>
       </div>
 
-      <ToolCallAttentionSection run={run} />
+      <ToolCallAttentionSection run={run} now={now} allowEndTurn />
       <RunOutcomeBadge outcome={run.outcome} terminalRecord={run.terminalRecord} />
 
       {/* Workflow name */}

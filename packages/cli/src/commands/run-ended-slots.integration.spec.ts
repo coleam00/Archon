@@ -43,7 +43,7 @@ describe('a run end on a trigger host', () => {
       );
     try {
       const config = fixture.fireConfig('quick', 'quick', 'pool', 1, HOST, true);
-      expect(await fixture.during(route.trigger, ['trigger', 'fire', '--config', config])).toBe(0);
+      expect(await fixture.during(route.trigger, ['trigger', 'fire', '--binding', config])).toBe(0);
       expect(queued()).toEqual([{ status: 'queued' }]);
       expect(queuedStarts()).toEqual([]);
     } finally {
@@ -71,7 +71,7 @@ describe('a run end on a trigger host', () => {
     try {
       // Another host's start queues behind the held run; nothing drains that host.
       const config = fixture.fireConfig('other', 'quick', 'pool', 1, 'other-host');
-      expect(await fixture.during(route.trigger, ['trigger', 'fire', '--config', config])).toBe(0);
+      expect(await fixture.during(route.trigger, ['trigger', 'fire', '--binding', config])).toBe(0);
       expect(queued()).toEqual([{ status: 'queued' }]);
     } finally {
       writeFileSync(join(fixture.projectRoot, 'release'), '');

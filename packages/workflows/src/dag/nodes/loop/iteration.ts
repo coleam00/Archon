@@ -232,7 +232,9 @@ async function acceptIterationReply(
   // Batch mode: send accumulated output
   const batchContent = structuredText ?? cleanOutput;
   if (ctx.platform.getStreamingMode() === 'batch' && batchContent) {
-    await safeSendMessage(ctx.platform, ctx.conversationId, batchContent, run.msgContext);
+    await safeSendMessage(ctx.platform, ctx.conversationId, batchContent, run.msgContext, {
+      nodeText: { stepName: run.stepName },
+    });
   }
 
   const prevIterationOutput = state.lastOutput;

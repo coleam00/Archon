@@ -53,6 +53,19 @@ const manifestFields = {
    * so a same-named project or global workflow cannot stand in for them.
    */
   unavailable_installed_workflows: z.array(z.string()).optional(),
+  /**
+   * A pack's command and schema files the capture left out because the pack lookup refuses
+   * them (`pack-files.ts`): a symlink out of the pack, a dangling link, a file it cannot
+   * read. Each `path` is capture-relative with `/`. The captured pack reports each one with
+   * its `error`, as the live pack did, so a broken own command never reads as absent and
+   * falls back to the shared one, and the capture never holds bytes from outside a pack.
+   *
+   * Written only when a capture left a file out. An older Archon drops the field when it
+   * parses the manifest, so it computes a different `entryKey` for such a capture and
+   * refuses to resume a run stored with one; a capture that left nothing out keeps the key
+   * every version computes.
+   */
+  unavailable_pack_files: z.array(z.object({ path: z.string(), error: z.string() })).optional(),
 };
 
 /**

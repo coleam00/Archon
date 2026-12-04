@@ -217,18 +217,28 @@ export function readComposedMeta(node: object): ComposedNodeMeta | undefined {
 }
 
 export interface IncludeCommandReadError {
+  kind: 'read_error';
   path: string;
   message: string;
   operation: 'inspect' | 'read';
   cause?: unknown;
 }
 
-export type IncludeCommandContent = string | null | IncludeCommandReadError;
+/**
+ * A command body as include expansion reads it. `found` carries the body and the path it is
+ * reported at (`<name>.md` for a flat command); `null` is a flat command no scope holds; a
+ * packaged command that cannot be used carries the lookup's diagnostic.
+ */
+export type IncludeCommandContent =
+  | { kind: 'found'; path: string; content: string }
+  | IncludeCommandReadError
+  | { kind: 'empty' | 'not_found'; message: string }
+  | null;
 
 export function isIncludeCommandReadError(
   value: IncludeCommandContent | undefined
 ): value is IncludeCommandReadError {
-  return typeof value === 'object' && value !== null;
+  return value?.kind === 'read_error';
 }
 
 /** `structuredClone` a node and re-attach every engine-private payload declared above,

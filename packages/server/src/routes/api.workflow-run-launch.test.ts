@@ -771,6 +771,46 @@ describe('POST /api/workflows/:name/run', () => {
     }
   );
 
+  // The engine refuses a declared adoption beside the conversation's open runs (#6678); it can
+  // only do that when the route hands it the resolved declaration before writing anything.
+  test.each([
+    { mode: 'adopt' as const, field: 'adopt_run_id' },
+    { mode: 'supersede' as const, field: 'supersedes_run_id' },
+  ])(
+    'answers a declared $mode the engine refuses, writing and dispatching nothing',
+    async ({ mode, field }) => {
+      const reason = `Cannot ${mode} run 'run-1-full': this conversation already continues run 'x'.`;
+      mockFindConversationByPlatformId.mockImplementationOnce(async () => ({
+        ...MOCK_CONV,
+        codebase_id: 'cb-uuid-1',
+      }));
+      mockFindWorkflowRunsByIdPrefix.mockImplementationOnce(async ref => [
+        { ...MOCK_COMPLETED_RUN, id: ref + '-full' },
+      ]);
+      // The engine refuses only what it is told: a route that drops the declaration is admitted.
+      mockWorkflowStartRefusal.mockImplementationOnce(async start =>
+        start.declaredContinuation?.stamp.mode === mode &&
+        start.declaredContinuation.run.id === 'run-1-full'
+          ? reason
+          : undefined
+      );
+      mockHandleMessage.mockImplementationOnce(async () => {});
+
+      const { app, mockWebAdapter } = makeApp();
+      const response = await app.request('/api/workflows/fix-issue/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go', [field]: 'run-1' }),
+      });
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: reason });
+      expect(mockHandleMessage).not.toHaveBeenCalled();
+      expect(mockAddMessage).not.toHaveBeenCalled();
+      expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
+    }
+  );
+
   // The route has no start rule of its own: the engine admits this start, so it is dispatched.
   test('dispatches a run with neither a message nor inputs', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
@@ -1601,7 +1641,9 @@ describe('POST /api/workflows/:name/run', () => {
         workflowSupersedesRunId: 'run-2-full',
       });
       expect(mockWorkflowStartRefusal).toHaveBeenLastCalledWith(
-        expect.objectContaining({ adoptRunId: undefined })
+        expect.objectContaining({
+          declaredContinuation: expect.objectContaining({ stamp: { mode: 'supersede' } }),
+        })
       );
 
       mockHandleMessage.mockClear();
@@ -1609,7 +1651,8 @@ describe('POST /api/workflows/:name/run', () => {
       // Refuses only the resolved full id, so a form whose adoption never reaches admission
       // is admitted and fails this test.
       mockWorkflowStartRefusal.mockImplementationOnce(async start =>
-        start.adoptRunId === 'run-1-full'
+        start.declaredContinuation?.stamp.mode === 'adopt' &&
+        start.declaredContinuation.run.id === 'run-1-full'
           ? "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists."
           : undefined
       );

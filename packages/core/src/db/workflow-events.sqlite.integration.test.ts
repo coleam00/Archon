@@ -386,7 +386,7 @@ test.each(['node_failed', 'node_suspended'] as const)(
     );
     const types = ['node_completed', 'node_failed', 'node_suspended'] as const;
     await expect(listEventsForRuns([runId], types, { strict: true })).rejects.toThrow(
-      'Failed to list events for runs'
+      `Event ${runId} of run ${runId} holds data that is not JSON`
     );
     await expect(listWorkflowEvents(runId)).rejects.toThrow();
     expect((await listEventsForRuns([runId], types)).get(runId)?.at(-1)?.data).toEqual({});
