@@ -77,6 +77,7 @@ function listed(run: WorkflowRun): DashboardWorkflowRun {
     ...run,
     codebase_name: null,
     item_key: null,
+    item_title: null,
     platform_type: null,
     worker_platform_id: null,
     parent_platform_id: null,

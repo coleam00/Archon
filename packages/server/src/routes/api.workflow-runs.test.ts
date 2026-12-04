@@ -6,6 +6,10 @@ import {
   mockListDashboardRuns,
   mockGetWorkflowRunByWorkerPlatformId,
   mockListWorkflowEvents,
+  mockListEventsForRuns,
+  mockListLatestEventTimes,
+  mockListLatestAgentMessages,
+  mockGetIsolationEnvironment,
   mockListProviderEvents,
   mockGetConversationById,
   mockObserveRunOwner,
@@ -40,6 +44,7 @@ import {
   startNodeExecution,
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
+import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
 import { describe, test, expect, beforeEach } from 'bun:test';
 import { dirname, join, sep } from 'path';
 import { resolveRunStorageRoot } from '@archon/paths';
@@ -93,7 +98,7 @@ describe('workflow run API cost metadata', () => {
         for (const [wire, schema] of [
           [toApiWorkflowRun(run), apiWorkflowRunSchema],
           [
-            toApiDashboardWorkflowRun(makeDashboardWorkflowRun(run), null),
+            toApiDashboardWorkflowRun(makeDashboardWorkflowRun(run), null, null),
             apiDashboardWorkflowRunSchema,
           ],
         ] as const) {
@@ -1001,6 +1006,22 @@ describe('GET /api/dashboard/runs', () => {
     expect(approval).not.toHaveProperty('decisions');
   });
 
+  test("serves the title of a run's item beside its key, and null for an item with none", async () => {
+    const onItem = { ...makeDashboardWorkflowRun(MOCK_RUNNING_RUN), item_key: 'issue-3' };
+    mockListDashboardRuns.mockImplementationOnce(async () =>
+      makeDashboardRunsResult({
+        runs: [{ ...onItem, item_title: '#3 Version history for jellies' }, onItem],
+      })
+    );
+    const body = z
+      .object({ runs: z.array(apiDashboardWorkflowRunSchema) })
+      .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    expect(body.runs.map(run => [run.item_key, run.item_title])).toEqual([
+      ['issue-3', '#3 Version history for jellies'],
+      ['issue-3', null],
+    ]);
+  });
+
   test("serves each run's owner observation on the dashboard list and the run detail", async () => {
     mockObserveRunOwner.mockImplementation(async (_store, run) =>
       run.status === 'running' ? 'unreachable' : null
@@ -1029,6 +1050,240 @@ describe('GET /api/dashboard/runs', () => {
     } finally {
       mockObserveRunOwner.mockImplementation(async () => null);
     }
+  });
+
+  describe('progress', () => {
+    const nodeEvent = (
+      runId: string,
+      event_type: string,
+      step_name: string,
+      data: Record<string, unknown> = {}
+    ): MockWorkflowEvent => ({
+      id: `${runId}-${event_type}-${step_name}`,
+      workflow_run_id: runId,
+      event_type,
+      step_index: null,
+      step_name,
+      data,
+      created_at: NOW_DATE.toISOString(),
+    });
+    const listProgress = async (): Promise<
+      z.infer<typeof apiDashboardWorkflowRunSchema>['progress'][]
+    > => {
+      const response = await makeApp().app.request('/api/dashboard/runs');
+      expect(response.status).toBe(200);
+      const body = z
+        .object({ runs: z.array(apiDashboardWorkflowRunSchema) })
+        .parse(await response.json());
+      return body.runs.map(run => run.progress);
+    };
+
+    test('serves an active run its steps, last message, branch and last observed time', async () => {
+      const heartbeat = new Date('2026-11-27T10:00:00.000Z');
+      const eventTime = new Date('2026-11-27T10:05:00.000Z');
+      const running = {
+        ...MOCK_RUNNING_RUN,
+        last_activity_at: heartbeat,
+        metadata: {
+          [RUN_GRAPH_METADATA_KEY]: { node_ids: ['plan', 'build'] },
+          isolation_env_id: 'env-1',
+          dispatch: { base_branch: 'dev' },
+        },
+      };
+      const quietLater = {
+        ...running,
+        id: 'run-uuid-9',
+        last_activity_at: eventTime,
+        metadata: {
+          owned_worktree: { envId: 'env-2', creationId: '6f1c2a34-5b6d-4e7f-8a9b-0c1d2e3f4a5b' },
+        },
+      };
+      mockListDashboardRuns.mockImplementationOnce(async () =>
+        makeDashboardRunsResult({
+          runs: [running, MOCK_COMPLETED_RUN, quietLater].map(makeDashboardWorkflowRun),
+        })
+      );
+      // Each active run reads its own node records.
+      for (const _run of [running, quietLater])
+        mockListEventsForRuns.mockImplementationOnce(
+          async runIds =>
+            new Map(
+              runIds.map(id => [
+                id,
+                id === running.id ? [nodeEvent(id, 'node_completed', 'plan')] : [],
+              ])
+            )
+        );
+      mockListLatestEventTimes.mockImplementationOnce(
+        async () =>
+          new Map([
+            [running.id, eventTime],
+            [quietLater.id, heartbeat],
+          ])
+      );
+      mockListLatestAgentMessages.mockImplementationOnce(
+        async () =>
+          new Map([
+            [
+              running.id,
+              { stepName: 'plan', observedAt: '2026-11-27T10:04:00.000Z', text: 'x'.repeat(600) },
+            ],
+            [quietLater.id, null],
+          ])
+      );
+      // Each environment answers with its own branch, whatever order the reads come in.
+      const branches = new Map([
+        ['env-1', 'archon/task-1'],
+        ['env-2', 'archon/task-2'],
+      ]);
+      for (const _environment of branches.keys())
+        mockGetIsolationEnvironment.mockImplementationOnce(async (id: string) => {
+          const branch_name = branches.get(id);
+          return branch_name === undefined ? null : { branch_name };
+        });
+
+      const [active, completed, other] = await listProgress();
+
+      expect(active).toEqual({
+        steps: [
+          { node_id: 'plan', state: 'completed' },
+          { node_id: 'build', state: 'pending' },
+        ],
+        silent_by_design: false,
+        last_observed_at: eventTime.toISOString(),
+        last_message: {
+          node_id: 'plan',
+          at: '2026-11-27T10:04:00.000Z',
+          text: 'x'.repeat(RUN_PROGRESS_MESSAGE_LENGTH),
+          truncated: true,
+        },
+        branch: 'archon/task-1',
+        base_branch: 'dev',
+      });
+      expect(completed).toBeNull();
+      // A run that owns its worktree names its environment in the ownership proof.
+      expect(other).toEqual({
+        steps: [],
+        silent_by_design: false,
+        last_observed_at: eventTime.toISOString(),
+        last_message: null,
+        branch: 'archon/task-2',
+        base_branch: null,
+      });
+    });
+
+    test('serves a run whose node records cannot be read without progress, and the rest with it', async () => {
+      const damaged = { ...MOCK_RUNNING_RUN, id: 'run-uuid-8' };
+      mockListDashboardRuns.mockImplementationOnce(async () =>
+        makeDashboardRunsResult({
+          runs: [damaged, MOCK_RUNNING_RUN].map(makeDashboardWorkflowRun),
+        })
+      );
+      for (const _run of [damaged, MOCK_RUNNING_RUN])
+        mockListEventsForRuns.mockImplementationOnce(
+          async runIds =>
+            new Map(
+              runIds.map(id => [
+                id,
+                [
+                  nodeEvent(
+                    id,
+                    'node_started',
+                    'build',
+                    // Execution metadata with its required keys missing.
+                    id === damaged.id ? { node: { id: 'build', kind: 'exec', runtime: 'sh' } } : {}
+                  ),
+                ],
+              ])
+            )
+        );
+
+      const [unreadable, readable] = await listProgress();
+
+      expect(unreadable).toBeNull();
+      expect(readable?.steps).toEqual([{ node_id: 'build', state: 'running' }]);
+    });
+
+    test('serves each step the model binding its start recorded, and a command none but its mark', async () => {
+      const running = {
+        ...MOCK_RUNNING_RUN,
+        metadata: { [RUN_GRAPH_METADATA_KEY]: { node_ids: ['test', 'implement', 'review'] } },
+      };
+      const startedAt = NOW_DATE.toISOString();
+      const start = (
+        path: string,
+        node: Parameters<typeof startNodeExecution>[0]['node'],
+        binding: Pick<
+          Parameters<typeof startNodeExecution>[0],
+          'provider' | 'model' | 'tier' | 'effort'
+        >
+      ) =>
+        startNodeExecution({
+          runId: running.id,
+          path,
+          node,
+          invocation: newNodeInvocation([], startedAt),
+          now: startedAt,
+          ...binding,
+        });
+      const agent = (id: string) => ({
+        id,
+        kind: 'agent' as const,
+        source: { kind: 'inline' as const, prompt: 'work' },
+      });
+      const records = [
+        finishNodeExecution(
+          start('test', { id: 'test', kind: 'exec', runtime: 'sh', script: 'bun test' }, {}),
+          { status: 'completed' },
+          { durationMs: 10 }
+        ),
+        start('implement', agent('implement'), {
+          provider: 'codex',
+          model: 'gpt-5.5',
+          tier: 'large',
+          effort: 'high',
+        }),
+        // A provider left to pick its own default model records none.
+        start('review', agent('review'), { provider: 'pi' }),
+      ];
+      mockListDashboardRuns.mockImplementationOnce(async () =>
+        makeDashboardRunsResult({ runs: [makeDashboardWorkflowRun(running)] })
+      );
+      mockListEventsForRuns.mockImplementationOnce(
+        async () =>
+          new Map([
+            [
+              running.id,
+              records.map(record => {
+                const { event_type, step_name, data } = serializeNodeStateRecord(record);
+                return nodeEvent(running.id, event_type, step_name, data);
+              }),
+            ],
+          ])
+      );
+
+      const [progress] = await listProgress();
+
+      expect(progress?.steps).toEqual([
+        {
+          node_id: 'test',
+          state: 'completed',
+          command: true,
+          started_at: startedAt,
+          duration_ms: 10,
+        },
+        {
+          node_id: 'implement',
+          state: 'running',
+          started_at: startedAt,
+          provider: 'codex',
+          model: 'gpt-5.5',
+          tier: 'large',
+          effort: 'high',
+        },
+        { node_id: 'review', state: 'running', started_at: startedAt, provider: 'pi' },
+      ]);
+    });
   });
 
   test('returns paginated runs with total and counts', async () => {
