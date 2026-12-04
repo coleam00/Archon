@@ -42,7 +42,7 @@ export interface ObservedItemWait {
   pastDeadline?: true;
 }
 
-const observedLabelReadSchema = z
+export const observedLabelReadSchema = z
   .object({
     bindingId: z.string().min(1),
     repo: z.object({ host: z.string().min(1), path: z.string().min(1) }).strict(),

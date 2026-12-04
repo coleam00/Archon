@@ -13434,6 +13434,7 @@ export interface components {
             path: string;
           };
           label: string;
+          labellers?: string[];
         }[];
         unserved: {
           bindingId: string;
