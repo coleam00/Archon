@@ -25,6 +25,7 @@ import type { DagNode } from '../../../schemas';
 import { workflowDefinitionSchema } from '../../../schemas';
 import { expandWorkflowIncludes } from '../../../include-expander';
 import type { IWorkflowStore } from '../../../store';
+import { commandBodies } from '../../../test-utils';
 
 describe('loop_group body inputs: included blocks, command files and loop variables', () => {
   let testDir: string;
@@ -1362,7 +1363,7 @@ describe('loop_group body inputs: included blocks, command files and loop variab
         [block.name, block],
         [parent.name, parent],
       ]),
-      new Map([['check-pr', 'Check PR [$INPUTS.bound]']])
+      commandBodies([['check-pr', 'Check PR [$INPUTS.bound]']])
     );
     expect(errors).toHaveLength(0);
 
