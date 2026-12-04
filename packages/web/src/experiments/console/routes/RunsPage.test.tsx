@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
+import { RUNS_VIEWS, RunsFeed, type RunsView } from '../components/RunsFeed';
 import { RunsPage, filterRuns } from './RunsPage';
 import { invalidate, set, subscribeKey } from '../store/cache';
 import { K } from '../store/keys';
-import { toRun } from '../primitives/run';
+import { toRun, type Run } from '../primitives/run';
 import { listRunsNeedingAttention } from '../skills/runs';
 
 afterEach(() => {
@@ -208,3 +209,137 @@ test('the Running tab keeps a run that finished while the page was open, and onl
   expect(filterRuns(runs, 'running', '', opened).map(run => run.id)).toEqual(['after-open']);
   expect(filterRuns(runs, 'paused', '', opened)).toEqual([]);
 });
+
+test('search finds a run by what its card leads with: item title, item key or input', () => {
+  const run = (id: string, extra: Record<string, string>) =>
+    toRun({
+      id,
+      workflow_name: 'build',
+      codebase_id: null,
+      status: 'running',
+      started_at: '2026-10-12T00:00:00.000Z',
+      ...extra,
+    });
+  const runs = [
+    run('titled', { item_key: 'issue-3', item_title: '#3 Version history for jellies' }),
+    run('keyed', { item_key: 'issue-12' }),
+    run('input', { user_message: 'Rotate the staging key' }),
+  ];
+  const ids = (query: string) => filterRuns(runs, 'all', query, 0).map(r => r.id);
+  expect(ids('JELLIES')).toEqual(['titled']);
+  expect(ids('issue-12')).toEqual(['keyed']);
+  expect(ids('staging key')).toEqual(['input']);
+  expect(ids('nothing like this')).toEqual([]);
+});
+
+function renderFeed(runs: Run[], expanded: boolean, view: RunsView = 'cards'): string {
+  return renderToStaticMarkup(
+    <MemoryRouter>
+      <RunsFeed
+        runs={runs}
+        showProject={false}
+        draftProject={null}
+        selectedRunId={null}
+        promotedRunIds={new Set()}
+        recentLabel="Finished recently"
+        view={view}
+        expanded={expanded}
+        notice={null}
+      />
+    </MemoryRouter>
+  );
+}
+
+test.each([...RUNS_VIEWS])(
+  'the page-level details setting expands every active run in the %s view, and compact shows none',
+  view => {
+    const running = ['first-run', 'second-run'].map(id =>
+      toRun({
+        id,
+        workflow_name: 'implement',
+        codebase_id: null,
+        status: 'running',
+        started_at: '2026-10-12T00:00:00.000Z',
+      })
+    );
+    expect(renderFeed(running, false, view)).not.toContain('>Cancel<');
+    const expanded = renderFeed(running, true, view);
+    expect(expanded.match(/>Cancel</g)).toHaveLength(2);
+    expect(expanded).toContain('title="first-run"');
+    expect(expanded).toContain('title="second-run"');
+  }
+);
+
+test('the cards view caps its width and the rows view does not', () => {
+  const running = toRun({
+    id: 'only-run',
+    workflow_name: 'implement',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-10-12T00:00:00.000Z',
+  });
+  expect(renderFeed([running], false, 'cards')).toContain('max-w-280');
+  expect(renderFeed([running], false, 'rows')).not.toContain('max-w-280');
+});
+
+test('the runs page starts compact and offers one details switch', () => {
+  set(K.runs('all'), {
+    runs: [
+      toRun({
+        id: 'only-run',
+        workflow_name: 'implement',
+        codebase_id: null,
+        status: 'running',
+        started_at: '2026-10-12T00:00:00.000Z',
+      }),
+    ],
+    total: 1,
+    counts: { all: 1, running: 1, paused: 0, failed: 0, cancelled: 0, completed: 0, pending: 0 },
+  });
+  set(K.runsAttention, { runs: [], degraded: [] });
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunsPage />
+    </MemoryRouter>
+  );
+  expect(html.match(/role="switch"/g)).toHaveLength(1);
+  expect(html).toContain('aria-checked="false"');
+  expect(html).toContain('Show details');
+  expect(html).toContain('data-run-id="only-run"');
+  expect(html).not.toContain('>Cancel<');
+});
+
+test.each([...RUNS_VIEWS])(
+  'in the %s view, finished runs list below the active ones with workflow, outcome, duration and end time',
+  view => {
+    const html = renderFeed(
+      [
+        toRun({
+          id: 'live-run',
+          workflow_name: 'implement',
+          codebase_id: null,
+          status: 'running',
+          started_at: '2026-10-12T00:00:00.000Z',
+        }),
+        toRun({
+          id: 'done-run',
+          workflow_name: 'review',
+          codebase_id: null,
+          status: 'completed',
+          completed_outcome: 'succeeded',
+          started_at: '2026-10-12T00:00:00.000Z',
+          completed_at: '2026-10-12T00:04:12.000Z',
+        }),
+      ],
+      false,
+      view
+    );
+    const finished = html.indexOf('Finished recently');
+    expect(finished).toBeGreaterThan(html.indexOf('data-run-id="live-run"'));
+    expect(html.indexOf('data-run-id="done-run"')).toBeGreaterThan(finished);
+    expect(html).toContain('review');
+    expect(html).toContain('succeeded');
+    expect(html).toContain('04:12');
+    expect(html).toContain('title="Ended ');
+  }
+);
