@@ -1,4 +1,7 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import { dirname } from 'path';
+import { getRunArtifactsDirForRoot, resolveRunStorageRoot } from '@archon/paths';
+import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
@@ -6,6 +9,8 @@ import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
+import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   buildLoopRounds,
   buildRunNodeStates,
@@ -108,6 +113,34 @@ const getProviderEventsRoute = createRoute({
     500: jsonError('Server error'),
   },
 });
+
+type KnownPath = z.infer<typeof workflowRunDetailSchema>['run']['known_paths'][number];
+
+/**
+ * The directories a run's record names, each from the helper that owns its layout. The
+ * artifact kinds come from the same root the artifacts route reads, so a run with no
+ * resolvable storage root gets none of them rather than a guessed path.
+ */
+async function runKnownPaths(
+  run: Pick<WorkflowRun, 'id' | 'working_path' | 'output_root' | 'codebase_id' | 'metadata'>
+): Promise<KnownPath[]> {
+  const paths: KnownPath[] = [];
+  if (run.working_path) paths.push({ kind: 'worktree', path: run.working_path });
+  const codebase = run.codebase_id ? await codebaseDb.getCodebase(run.codebase_id) : null;
+  const root = resolveRunStorageRoot(run, codebase);
+  if (root !== null) {
+    const artifacts = getRunArtifactsDirForRoot(root, run.id);
+    paths.push(
+      { kind: 'run_artifacts', path: artifacts },
+      { kind: 'artifact_runs', path: dirname(artifacts) }
+    );
+  }
+  const source = readWorkflowSourceState(run.metadata);
+  if (source.kind === 'recorded') {
+    paths.push({ kind: 'workflow_source', path: source.record.root });
+  }
+  return paths;
+}
 
 export function registerDashboardRunsRoute(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
@@ -277,6 +310,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           // The console reads node state from here and keeps no fold of its own.
           nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
+          known_paths: await runKnownPaths(run),
         },
         // The console renders each cost's scope from here and keeps no copy of the rule.
         events: events.map(event =>

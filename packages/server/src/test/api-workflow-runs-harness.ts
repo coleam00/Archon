@@ -323,6 +323,7 @@ mock.module('@archon/paths', () => ({
   getStoragePathsForRoot: storagePathsForRootFake,
   getRunArtifactsDirForKey: (key: realStorage.ProjectStorageKey, runId: string): string =>
     join(storageRootFake(key), 'artifacts', 'runs', runId),
+  getRunArtifactsDirForRoot: realStorage.getRunArtifactsDirForRoot,
 }));
 
 mockAllWorkflowModules();
