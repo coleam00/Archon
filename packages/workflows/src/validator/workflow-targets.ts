@@ -1,8 +1,8 @@
 import type { ProviderRegistry } from '@archon/provider-contract';
 import type { DagNode, WorkflowDefinition } from '../schemas';
 import { isWorkflowNode } from '../schemas';
-import { BUNDLED_WORKFLOWS } from '../defaults/bundled-defaults';
-import { parseWorkflow } from '../loader';
+import { BUNDLED_WORKFLOWS, BUNDLED_WORKFLOW_OWNERS } from '../defaults/bundled-defaults';
+import { parseBundledWorkflow } from '../workflow-discovery/scopes';
 import { resolveWorkflowName } from '../router';
 import type { ResourceValidation } from './context';
 
@@ -21,7 +21,12 @@ function getBundledWorkflowDefs(providers: ProviderRegistry): WorkflowDefinition
   if (cached) return cached;
   const defs: WorkflowDefinition[] = [];
   for (const [filename, content] of Object.entries(BUNDLED_WORKFLOWS)) {
-    const { workflow } = parseWorkflow(content, filename, providers);
+    const { workflow } = parseBundledWorkflow(
+      { providers },
+      content,
+      filename,
+      BUNDLED_WORKFLOW_OWNERS[filename]
+    );
     if (workflow) defs.push(workflow);
   }
   bundledWorkflowDefsCache.set(providers, defs);

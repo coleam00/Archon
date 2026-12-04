@@ -150,7 +150,13 @@ export async function readClaudePluginInventory(
     execFile(
       cmd.command,
       cmd.args,
-      { cwd: cmd.cwd, env: cmd.env, timeout: PLUGIN_LIST_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
+      {
+        cwd: cmd.cwd,
+        env: cmd.env,
+        timeout: PLUGIN_LIST_TIMEOUT_MS,
+        maxBuffer: 16 * 1024 * 1024,
+        windowsHide: true,
+      },
       (error, out, err) => {
         if (error) {
           const signal = terminatingSignal(error);

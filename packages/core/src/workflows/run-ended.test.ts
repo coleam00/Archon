@@ -7,6 +7,11 @@ import type { RunEndedFacts } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { providerRegistry } from '@archon/providers';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
+import type {
+  ResourceStartBindingIntent,
+  SourceReceiptInput,
+  TriggerConfig,
+} from '@archon/workflows/schemas/resource-start';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
@@ -14,6 +19,8 @@ import {
   createRunEndedStarts,
   launchProjectKey,
   readTriggerFileHosts,
+  rebuiltStart,
+  type OnBinding,
 } from './run-ended';
 import { runEndedStops } from './run-ended-stops';
 
@@ -50,6 +57,7 @@ function endedRun(fields: Partial<WorkflowRun> = {}): WorkflowRun {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: ITEM.id,
     ...fields,
   };
@@ -84,7 +92,7 @@ function trigger(fields: { cwd?: string; on?: unknown; sourceInstanceId?: string
         inputs: {},
         isolation: { kind: 'default' },
       },
-    },
+    } satisfies TriggerConfig['binding'],
     on: fields.on ?? {
       runEnded: {
         workflowName: 'plan',
@@ -94,6 +102,73 @@ function trigger(fields: { cwd?: string; on?: unknown; sourceInstanceId?: string
     },
   };
 }
+
+describe('rebuilt waiting starts', () => {
+  const config = trigger();
+  const intent: ResourceStartBindingIntent = { ...config.binding, bindingRevision: '1' };
+  const runEnded: OnBinding = {
+    file: 'build.json',
+    sourceInstanceId: config.sourceInstanceId,
+    binding: config.binding,
+    runEnded: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' },
+  };
+  const asksSettled: OnBinding = {
+    file: 'build-after-answers.json',
+    sourceInstanceId: config.sourceInstanceId,
+    binding: config.binding,
+    asksSettled: { workflowName: 'plan', settled: 'answered', checkout: 'asking-run' },
+  };
+  const endedReceipt = {
+    sourceActor: {
+      source: 'archon-run-ended',
+      id: 'ended-run',
+      display: 'planned',
+    } satisfies NonNullable<SourceReceiptInput['sourceActor']>,
+    itemKey: ITEM.key,
+  };
+  const settledReceipt = {
+    sourceActor: {
+      source: 'archon-asks-settled',
+      id: 'asking-run',
+      display: 'answered',
+    } satisfies NonNullable<SourceReceiptInput['sourceActor']>,
+    itemKey: ITEM.key,
+  };
+  const handoff = {
+    runId: 'ended-run',
+    branch: 'archon/build-1',
+    commit: 'a'.repeat(40),
+  };
+  const stored: ResourceStartBindingIntent = { ...intent, checkoutFrom: handoff };
+
+  test('a file that newly takes a checkout is refused when the start recorded no hand-off', () => {
+    expect(rebuiltStart(runEnded, endedReceipt, { inputs: {} }, intent, new Date())).toMatchObject({
+      refused: { reason: 'checkout_refused' },
+    });
+  });
+
+  test('an asks-settled file that newly takes a checkout is refused the same way', () => {
+    expect(
+      rebuiltStart(asksSettled, settledReceipt, { inputs: {} }, intent, new Date())
+    ).toMatchObject({
+      refused: { reason: 'checkout_refused' },
+    });
+  });
+
+  test.each([
+    ['ended', runEnded, endedReceipt],
+    ['asking', asksSettled, settledReceipt],
+  ] as const)('a recorded hand-off still rebuilds on the %s run branch', (_case, file, cause) => {
+    expect(
+      rebuiltStart(file, cause, { inputs: {} }, stored, new Date('2026-12-03T00:00:00.000Z'))
+    ).toMatchObject({
+      intent: {
+        checkoutFrom: handoff,
+        launch: { isolation: { kind: 'worktree', branch: 'archon/build-1' } },
+      },
+    });
+  });
+});
 
 // A binding without `checkout` never reads the ended run's checkout.
 const noCheckout = (): Promise<EndedCheckout> =>
@@ -503,10 +578,16 @@ describe('run-ended starts', () => {
   });
 
   test('a fixed isolation beside checkout: ended-run is refused when the file is read', async () => {
-    const file = trigger({
+    const base = trigger({
       on: { runEnded: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' } },
     });
-    file.binding.launch.isolation = { kind: 'in-place' };
+    const file = {
+      ...base,
+      binding: {
+        ...base.binding,
+        launch: { ...base.binding.launch, isolation: { kind: 'in-place' as const } },
+      },
+    };
     const starts = await triggersWith({ 'build.json': file });
     await expect(starts(facts())).rejects.toThrow('binding.launch.isolation');
   });

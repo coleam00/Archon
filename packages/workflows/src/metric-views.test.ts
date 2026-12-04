@@ -60,6 +60,38 @@ test('a project pack replaces a same-named bundled pack and sits beside other sc
   expect(listing.packs[1]?.names).toEqual({ 'factory.items': 'Items' });
 });
 
+test('a score card declares a mean or median statistic and its unit', async () => {
+  const score = <S extends string>(statistic: S) =>
+    ({
+      shape: 'score',
+      title: statistic,
+      metric: 'factory.minutes',
+      statistic,
+      unit: 'minutes',
+    }) as const;
+  await write(declaration(join(roots.globalWorkflows, 'scores')), {
+    cards: [score('mean'), score('median')],
+  });
+  await write(declaration(join(roots.globalWorkflows, 'unknown-statistic')), {
+    cards: [score('total')],
+  });
+  const { statistic: _statistic, ...withoutStatistic } = score('median');
+  await write(declaration(join(roots.globalWorkflows, 'no-statistic')), {
+    cards: [withoutStatistic],
+  });
+  const { unit: _unit, ...unitless } = score('median');
+  await write(declaration(join(roots.globalWorkflows, 'no-unit')), { cards: [unitless] });
+
+  const listing = await discoverMetricViews(roots);
+  expect(listing.packs.map(({ pack }) => pack)).toEqual(['scores']);
+  expect(listing.packs[0]?.cards).toEqual([score('mean'), score('median')]);
+  expect(listing.errors.map(({ pack }) => pack).sort()).toEqual([
+    'no-statistic',
+    'no-unit',
+    'unknown-statistic',
+  ]);
+});
+
 test('the bundled scope follows the roots config', async () => {
   await write(declaration(join(roots.bundledWorkflows, 'factory')), { cards: [card('Bundled')] });
   expect((await discoverMetricViews(roots)).packs.map(p => p.source)).toEqual(['bundled']);

@@ -2,8 +2,8 @@ import type { RunExecutionMode } from './container-context';
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import { randomUUID } from 'crypto';
-import { mkdir, readdir, rename, rm, stat } from 'fs/promises';
-import { dirname, join } from 'path';
+import { readdir, rm, stat } from 'fs/promises';
+import { join } from 'path';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { releaseUnreadableRunSource } from './source-release';
 import { sourceReleaseNotice } from './deps';
@@ -25,13 +25,14 @@ import {
 import { isContainerRun } from './schemas/workflow-run';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { discoverWorkflowsWithConfig } from './workflow-discovery';
 import {
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
   captureWorkflowSource,
   capturedSourceRoots,
   isSourceReadFailure,
+  publishCapture,
+  resolveRecordedRunSource,
   resolveRunSourceCapture,
   workflowSourceConfigFrom,
   type InstalledPacksRoot,
@@ -50,7 +51,6 @@ export {
   WorkflowSourceUnavailableError,
   capturedSourceRoots,
   loadWorkflowSource,
-  recordSelectedWorkflow,
   resolveRunSourceCapture,
   workflowSourceConfigFrom,
 } from './workflow-source';
@@ -156,11 +156,13 @@ export interface CapturedSourceOwner {
   hold: (prepared: Pick<PreparedWorkflowSource, 'anchor'>) => void;
   /**
    * A run now owns the bytes and their lifetime; stop tracking them. Called by the
-   * caller from `executeWorkflow`'s rename success site (via
-   * `ExecuteWorkflowOptions.capturedSourceOwner`) once the staged capture has been moved
-   * to the run's own source path. Earlier call sites — before the rename — could
-   * leave the staged directory orphaned when the rename itself failed (#2690); adoption
-   * at the rename site means a failed move leaves the wrap's `finally` to reclaim.
+   * caller from `executeWorkflow`'s publish success site (via
+   * `ExecuteWorkflowOptions.capturedSourceOwner`) once the staged capture has been
+   * published at the run's own source path. Earlier call sites — before the publish —
+   * could leave the staged directory orphaned when the move itself failed (#2690);
+   * adoption at the publish site means a failed move leaves the wrap's `finally` to
+   * reclaim. A held path that is a run's link into the source store reclaims only the
+   * link, never the shared entry.
    */
   adopt: () => void;
 }
@@ -214,18 +216,20 @@ export async function withCapturedSource<T>(
  * the same roots.
  */
 export async function resolveContinuationWorkflow(
-  deps: WorkflowDeps,
-  run: Pick<WorkflowRun, 'workflow_name' | 'metadata'>,
+  deps: Pick<WorkflowDeps, 'loadConfig' | 'providers'>,
+  run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'metadata' | 'files_retired_at'>,
   /** Target workspace — owns config; never the source. */
   cwd: string
 ): Promise<ResolvedContinuation | undefined> {
   // Verifies the digest against the value the RUN recorded, and yields the manifest whose
   // `source_config` decides how those bytes resolve. Reading the root without the config
   // is what made a repo with a custom `commands.folder` re-discover a different DAG.
-  const capture = await resolveRunSourceCapture(run.metadata);
+  // A run whose files retention removed throws `RunFilesRetiredError` here.
+  const capture = await resolveRecordedRunSource(run);
   if (!capture) return undefined; // predates capture — the caller keeps live behavior
   const roots = capturedSourceRoots(capture.anchor);
 
+  const { discoverWorkflowsWithConfig } = await import('./workflow-discovery');
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
     deps.loadConfig,
@@ -303,10 +307,11 @@ export async function finalizeWorkflowSource(
     opts.codebaseId
   );
   if (finalRoot === prepared.anchor.root) return prepared;
-  await mkdir(dirname(finalRoot), { recursive: true });
-  await rm(finalRoot, { recursive: true, force: true });
-  await rename(prepared.anchor.root, finalRoot);
-  const anchor = { ...prepared.anchor, root: finalRoot };
+  const key = await publishCapture({
+    staging: prepared.anchor.root,
+    runRoot: finalRoot,
+  });
+  const anchor = { ...prepared.anchor, root: finalRoot, key };
   return {
     ...prepared,
     anchor,
@@ -325,6 +330,7 @@ export function preparedWorkflowSourceRecord(
     captured_at: prepared.manifest.captured_at,
     digest: prepared.manifest.digest,
     source_config: prepared.anchor.config,
+    ...(prepared.anchor.key !== undefined ? { store_key: prepared.anchor.key } : {}),
     file_count: prepared.manifest.file_count,
     byte_count: prepared.manifest.byte_count,
     ...(prepared.definitions !== undefined ? { definitions: prepared.definitions } : {}),
@@ -341,8 +347,7 @@ export function preparedWorkflowSourceRecord(
  *
  *   1. `prepareWorkflowSource(...)`
  *   2. discover with `discoverWorkflowsWithConfig(cwd, loadConfig, prepared.roots)`
- *   3. `recordSelectedWorkflow(prepared.anchor.root, workflow.name)`
- *   4. `executeWorkflow(..., { preparedSource: prepared })`
+ *   3. `executeWorkflow(..., { preparedSource: prepared })`
  *
  * Throws when the source cannot be frozen. There is no degraded mode: a run with no
  * capture has no established executable source.
@@ -389,9 +394,10 @@ export async function prepareWorkflowSource(
   // Staged, not final. The run's source path depends on its registered project
   // identity, which the caller often has not resolved yet at capture time — and looking
   // it up early would duplicate a lookup the run does properly later. Staging under
-  // ARCHON_HOME keeps the capture on the same filesystem, so `executeWorkflow` moves it
-  // to `<workflow-source>/runs/<id>` with a rename once the real path is known. The
-  // bytes never change, so the digest taken here still describes the final capture.
+  // ARCHON_HOME keeps the capture on the same filesystem, so `executeWorkflow` publishes
+  // it into the project's source store with a rename once the real path is known, and
+  // links `<workflow-source>/runs/<id>` to it. The bytes never change, so the digest
+  // taken here still describes the final capture.
   const capture = await captureWorkflowSource({
     sourceRoot: opts.sourceRoot,
     captureRoot: join(archonPaths.getArchonHome(), 'staged-source', runId),
@@ -692,11 +698,12 @@ async function resumeLegacyRunLive(run: SourceRun): Promise<void> {
  * from that capture, so the YAML being executed and the commands and scripts beside it
  * are one consistent set of bytes.
  *
- * Move the staged capture to this run's own source directory, so it stops accumulating in
+ * Publish the staged capture as this run's source directory, so it stops accumulating in
  * a staging directory nothing reclaims. That directory sits BESIDE the run's artifacts,
  * not inside them: `$ARTIFACTS_DIR` is handed to every node and listed as the run's
  * output, and the frozen pack is neither an output nor something a node should reach by
- * that path. Same filesystem, so this is a rename.
+ * that path. It links into the project's shared store, where a run whose bytes match an
+ * earlier run's stores nothing new.
  */
 async function adoptPreparedSource(
   run: SourceRun,
@@ -705,16 +712,18 @@ async function adoptPreparedSource(
   capturedSourceOwner: CapturedSourceOwner | undefined
 ): Promise<RunPhase<WorkflowSourceRoots>> {
   const { deps, workflowRun } = run;
+  let sourceAnchor = preparedSource.anchor;
   try {
     if (preparedSource.anchor.root !== finalCaptureRoot) {
-      // Unlike `artifactsDir`, nothing earlier in the run creates this parent.
-      await mkdir(dirname(finalCaptureRoot), { recursive: true });
-      await rm(finalCaptureRoot, { recursive: true, force: true });
-      await rename(preparedSource.anchor.root, finalCaptureRoot);
+      const key = await publishCapture({
+        staging: preparedSource.anchor.root,
+        runRoot: finalCaptureRoot,
+      });
+      sourceAnchor = { ...preparedSource.anchor, root: finalCaptureRoot, key };
     }
     // The staged capture is now at the run's own source path — the run owns the
     // bytes from this point on. Adopting here (not earlier, at the call site) is
-    // what closes the race in #2690: a rename failure above returns without reaching
+    // what closes the race in #2690: a publish failure above returns without reaching
     // this line, so the wrap's `finally` reclaims the staged directory instead of
     // leaving it to the hourly age-based sweep.
     capturedSourceOwner?.adopt();
@@ -724,11 +733,7 @@ async function adoptPreparedSource(
       `Could not move this run's captured workflow source into place: ${(error as Error).message}`
     );
   }
-  const sourceAnchor = { ...preparedSource.anchor, root: finalCaptureRoot };
-  const sourceRecord = preparedWorkflowSourceRecord({
-    ...preparedSource,
-    anchor: sourceAnchor,
-  });
+  const sourceRecord = preparedWorkflowSourceRecord({ ...preparedSource, anchor: sourceAnchor });
   // Mirror the record onto the IN-MEMORY run as well as the row. `workflowRun` is what
   // gets handed to child, fan-out, and `workflow:` dispatch, and those read the record
   // to find the parent's authoring origin — a stale in-memory copy sends them to the

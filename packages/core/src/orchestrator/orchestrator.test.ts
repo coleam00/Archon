@@ -278,6 +278,13 @@ const providerRegistry: ProviderRegistry = {
   list: () => [],
 };
 
+// Vendor → env-var names, each in pi-ai's order: a read walks the list and a write
+// targets the first name, so the mock says what the generated map says.
+const mockPiEnvVars: Record<string, readonly string[]> = {
+  anthropic: ['ANTHROPIC_API_KEY'],
+  openai: ['OPENAI_API_KEY'],
+};
+
 mock.module('@archon/providers', () => ({
   providerRegistry,
   getRegistration: () => ({
@@ -289,7 +296,9 @@ mock.module('@archon/providers', () => ({
   isRegisteredProvider: mock(() => true),
   getRegisteredProviders: mock(() => []),
   // credentials/delivery (#1955) imports these from '@archon/providers'.
-  PI_PROVIDER_ENV_VARS: { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY' },
+  PI_PROVIDER_ENV_VARS: mockPiEnvVars,
+  piEnvVarNames: (vendor: string): readonly string[] => mockPiEnvVars[vendor] ?? [],
+  primaryPiEnvVar: (vendor: string): string | undefined => mockPiEnvVars[vendor]?.[0],
   PI_AMBIENT_VENDORS: ['amazon-bedrock', 'google-vertex'],
 }));
 
@@ -333,6 +342,7 @@ mock.module('../workflows/store-adapter', () => ({
         adopted_from_run_id: null,
         output_root: null,
         checkout_baseline: null,
+        files_retired_at: null,
         item_id: null,
       }),
       updateWorkflowRun: async () => {},
@@ -526,7 +536,6 @@ mock.module('@archon/workflows/run-source', () => ({
       },
     })
   ),
-  recordSelectedWorkflow: mock(() => Promise.resolve()),
   disposeWorkflowSource: mock(() => Promise.resolve()),
   resolveContinuationWorkflow: mock(() => Promise.resolve(undefined)),
   withCapturedSource: mock((body: Parameters<typeof withObservableCapturedSource>[1]) =>
@@ -1108,6 +1117,30 @@ describe('orchestrator-agent handleMessage', () => {
         category: 'tool_call_formatted',
       });
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', 'Done');
+    });
+
+    test('formats a titled tool call by its name, not its title (#3575 regression)', async () => {
+      mockClient.sendQuery.mockImplementation(async function* () {
+        yield {
+          type: 'tool_call',
+          toolCallId: 'call-2',
+          name: 'Bash',
+          title: 'ls -la',
+          rawInput: { command: 'ls -la' },
+        };
+        yield { type: 'result', sessionId: 'session-id' };
+      });
+
+      await handleMessage(platform, 'chat-456', 'list files', { actor: operator });
+
+      // The formatter mock uppercases whatever it receives as the tool name: the title must
+      // not reach that argument, or the command shows up uppercased in chat.
+      expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', '🔧 BASH', {
+        category: 'tool_call_formatted',
+      });
+      expect(platform.sendMessage).not.toHaveBeenCalledWith('chat-456', '🔧 LS -LA', {
+        category: 'tool_call_formatted',
+      });
     });
   });
 

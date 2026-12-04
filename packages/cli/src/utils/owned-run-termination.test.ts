@@ -215,6 +215,73 @@ posixOnly(
   }
 );
 
+posixOnly(
+  'a disconnected cancel controller releases command settlement instead of stranding the node',
+  async () => {
+    const { startRunLiveOwner, requestRunLiveOwnerStop } = await import(
+      '@archon/core/services/run-live-owner'
+    );
+    const pids = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-released-stop-'))), 'pids');
+    const runId = `released-${crypto.randomUUID()}`;
+    const owner = await startRunLiveOwner(runId, { detachedProcessPid: process.pid });
+    const deregister = registerOwnedRunTermination({
+      store: {
+        getWorkflowRun: async () => null,
+        listWorkflowEvents: async () => [],
+        findChildRuns: async () => [],
+        failWorkflowRun: async () => {
+          throw new Error('Controller owns the terminal write');
+        },
+      },
+      runId,
+      getExecutionClaim: () => null,
+      logModule: 'owned-run-termination.test',
+      liveOwner: owner,
+      detachedProcessOwner: true,
+    });
+    let settled = false;
+    const node = runSubprocess(
+      { kind: 'host' },
+      '/bin/bash',
+      ['-c', `/bin/sleep 30 & echo "$$ $!" > '${pids}'; wait`],
+      { cwd: import.meta.dir, env: {}, retention: { standalone: true }, endTreeOnTimeout: true }
+    ).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    void node.then(() => {
+      settled = true;
+    });
+    try {
+      await waitUntil(
+        'the node pids',
+        () => existsSync(pids) && readFileSync(pids, 'utf8').trim() !== ''
+      );
+      const [root, job] = readFileSync(pids, 'utf8').trim().split(' ').map(Number);
+      strayPids.push(job);
+      // Commit prepares termination (SIGKILL to the node's own group) but never stops the
+      // owner: that is the controller's step, and here the controller disconnects instead.
+      const lease = await requestRunLiveOwnerStop(runId);
+      try {
+        expect((await lease.commit())?.groups).toEqual([{ pgid: root, leaderReaped: false }]);
+        await waitUntil(
+          'the node group to exit',
+          () => !processExists(root) && !processExists(job)
+        );
+        await new Promise<void>(resolve => setTimeout(resolve, 100));
+        expect(settled).toBe(false);
+      } finally {
+        lease.release();
+      }
+      expect(await node).toMatchObject({ signal: 'SIGKILL' });
+    } finally {
+      deregister();
+      await owner.close();
+      await node;
+    }
+  }
+);
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   for (const resumed of [false, true]) {
     test(`${signal} in-flight failure preserves a successor (predecessor resumed: ${resumed})`, async () => {

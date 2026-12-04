@@ -103,7 +103,8 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--supersedes <run-id>',
     description:
-      "Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance.\n" +
+      "Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance,\n" +
+      "and when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.\n" +
       'With no name, start that run again from its record: project, workflow, source, base, inputs and\n' +
       'checkout hand-off; an explicit --base wins over the recorded base',
     owners: [{ command: 'workflow', subcommand: 'run' }],
@@ -130,15 +131,15 @@ export const orderedFlags: FlagHelp[] = [
     spec: '--default-stubs',
     description:
       'Fill missing reached AI, bash, and script nodes with validated placeholders during --dry-run.\n' +
-      'With --exec-code, unstubbed bash/script nodes execute locally instead. Explicit stubs win.\n' +
+      'With --exec-code, unstubbed bash/script nodes execute locally instead. Explicit stubs suppress bodies, not probes.\n' +
       'Reached child workflows need authored stubs unless fan-out items resolve to [].',
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
     spec: '--exec-code',
     description:
-      'Execute trusted unstubbed bash/script nodes locally during --dry-run, even with --default-stubs.\n' +
-      'Explicit stubs win; default is no code execution.',
+      'Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during --dry-run, even with --default-stubs.\n' +
+      'Explicit stubs suppress bodies, not probes; default is no code execution.',
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
@@ -247,7 +248,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--item <key>',
     description:
-      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on",
+      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'workflow', subcommand: 'runs' },
@@ -255,6 +256,7 @@ export const orderedFlags: FlagHelp[] = [
       { command: 'workflow', subcommand: 'end' },
       { command: 'workflow', subcommand: 'merged' },
       { command: 'workflow', subcommand: 'landing' },
+      { command: 'workflow', subcommand: 'change' },
       { command: 'workflow', subcommand: 'title' },
       { command: 'workflow', subcommand: 'priority' },
       { command: 'workflow', subcommand: 'link' },
@@ -279,7 +281,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--open',
     description:
-      "For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded",
+      "For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out",
     owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {

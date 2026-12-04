@@ -67,6 +67,12 @@ const observedLabelReadSchema = z
     bindingId: z.string().min(1),
     repo: z.object({ host: z.string().min(1), path: z.string().min(1) }).strict(),
     label: z.string().min(1),
+    /**
+     * The logins the binding's selector admits as the label's adder, when it admits only
+     * some (none, when empty), for reports. The plugin's match decides; the engine never
+     * filters by it.
+     */
+    labellers: z.array(z.string().min(1)).optional(),
   })
   .strict();
 /** One label a binding of a source starts on: the open issues and pull requests carrying it are listed. */

@@ -1,24 +1,22 @@
 /**
  * The server's reach into the forge seam: where it finds forge plugins and config, and the one
- * read the console needs, whether a change merged. The CLI does not come through here; it
- * builds its own `discoveryOptions` (packages/cli/src/commands/forge.ts).
+ * read the console needs, whether a change merged. Plugins are found as the CLI finds them,
+ * through `hostForgeDiscovery`.
  *
  * Imports only `@archon/forge` and `@archon/paths`, never this package's index, so a host
  * can load it without the chat adapters.
  */
 import { randomUUID } from 'node:crypto';
-import { getPluginsPath } from '@archon/paths';
-import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
 import { dispatchForge } from '@archon/forge/dispatch';
-import { readForgeConfig, sourceForgePlugins } from '@archon/forge/host-plugins';
+import { hostForgeDiscovery } from '@archon/forge/host-plugins';
 import {
   type ForgeRequest,
   type ForgeResponse,
   forgeOperationAuditSchema,
   forgePrRecordSchema,
 } from '@archon/forge/operations';
-import { forgePluginConfigSchema, normalizeHost } from '@archon/forge/plugin-config';
+import { normalizeHost } from '@archon/forge/plugin-config';
 import type { PrRef } from '@archon/forge';
 
 /**
@@ -234,16 +232,15 @@ function asker(options: ForgeHostOptions): Ask {
 }
 
 /**
- * The forge plugins under `archonHome`, discovered once for the process and shared by every
- * lookup, since a discovery runs each plugin's metadata handshake: discovering per lookup
- * stalled a cold server's first read for seconds (#137). Concurrent callers share the one in
- * flight. A discovery that failed, or left a plugin unavailable, is not kept once it settles,
+ * The forge plugins under `env`'s Archon home, discovered once for the process and shared
+ * by every lookup, since a discovery runs each plugin's metadata handshake: discovering per
+ * lookup stalled a cold server's first read for seconds (#137). Concurrent callers share the
+ * one in flight. A discovery that failed, or left a plugin unavailable, is not kept once it settles,
  * so the next lookup discovers again rather than answering `unknown` until a restart. A plugin
  * added or changed after that needs a server restart to be seen: the read is display-only,
  * and runs and the CLI discover for themselves.
  */
 export function forgePluginsOnce(
-  archonHome: string,
   env: NodeJS.ProcessEnv,
   discover: typeof discoverPlugins = discoverPlugins
 ): Discovery {
@@ -253,14 +250,7 @@ export function forgePluginsOnce(
   };
   return () => {
     if (held !== null) return held;
-    const started = readForgeConfig(getArchonConfigPath(archonHome)).then(config =>
-      discover({
-        config: forgePluginConfigSchema.parse(config),
-        env,
-        pluginsDir: getPluginsPath(archonHome),
-        sourcePlugins: sourceForgePlugins(),
-      })
-    );
+    const started = hostForgeDiscovery(env).then(discover);
     held = started;
     started.then(
       found => {

@@ -220,22 +220,6 @@ describe('workflowRunCommand', () => {
     expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('Discovery: root='));
   });
 
-  it('should include suggested workflows in error when workflow not found', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [
-        makeTestWorkflowWithSource({ name: 'assist', description: 'Help' }),
-        makeTestWorkflowWithSource({ name: 'plan', description: 'Plan' }),
-      ],
-      errors: [],
-    });
-
-    const run = workflowRunCommand(createTestWorkflowHost(), '/test/path', 'nonexistent', 'hello');
-    await expect(run).rejects.toThrow('Did you mean:');
-    await expect(run).rejects.toThrow('- assist');
-    await expect(run).rejects.toThrow('- plan');
-  });
-
   it('rejects a non-exact name with suggestions', async () => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({

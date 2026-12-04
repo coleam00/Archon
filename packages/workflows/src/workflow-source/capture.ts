@@ -1,5 +1,5 @@
 import { copyFile, mkdir, rename, rm, stat } from 'fs/promises';
-import { dirname, join } from 'path';
+import { dirname, join, relative, sep } from 'path';
 import * as archonPaths from '@archon/paths';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
@@ -24,8 +24,10 @@ import {
   type InstalledPacksRoot,
 } from './roots';
 import { copyListing, isDirectory, listTree, projectSourceDirs, type TreeListing } from './tree';
-import { sourcePackFiles } from './source-pack';
+import { loadablePackFolder, sourcePackFiles } from './source-pack';
 import { getLog } from './log';
+import { packLookupGaps } from '../pack-files';
+import { readScopePacks } from '../workflow-discovery/pack-layout';
 
 /**
  * Soft ceiling on a capture, in bytes. Exceeding it is NOT an error — a repo is
@@ -51,7 +53,11 @@ interface InstalledCapture {
   jobs: CaptureJob[];
   records: InstalledPluginRecord[];
   unavailableWorkflows: string[];
+  /** Pack files a parent capture already left out of the packs a child copies from it. */
+  unavailablePackFiles: UnavailablePackFile[];
 }
+
+type UnavailablePackFile = NonNullable<WorkflowSourceManifest['unavailable_pack_files']>[number];
 
 /**
  * Freeze `sourceRoot`'s executable source, plus every other statically reachable scope,
@@ -93,16 +99,17 @@ export async function captureWorkflowSource(opts: {
 
   // The bundled scope is not among the jobs: it is this build's own, read once into a
   // {@link BundledScope} and written from there.
-  const jobs = await mutableScopeJobs(sourceRoot, commandFolder);
-  const installed = await installedCapture(
-    opts.installedFrom ?? liveSourceRoots(sourceRoot).installed
-  );
+  const installedFrom = opts.installedFrom ?? liveSourceRoots(sourceRoot).installed;
+  // Decided before any job lists a file, so no walk reads what the pack lookup refuses.
+  const gaps = await packGaps(sourceRoot, installedFrom);
+  const jobs = await mutableScopeJobs(sourceRoot, commandFolder, new Set(gaps.keys()));
+  const installed = await installedCapture(installedFrom);
   jobs.push(...installed.jobs);
 
   const staging = `${captureRoot}.partial`;
   await rm(staging, { recursive: true, force: true });
   try {
-    const manifest = await stageCapture(staging, jobs, installed, {
+    const manifest = await stageCapture(staging, jobs, installed, gaps, {
       origin,
       sourceConfig,
       projectConfig: opts.includeProjectConfig ? join(sourceRoot, PROJECT_CONFIG_FILE) : undefined,
@@ -147,7 +154,8 @@ async function isFile(path: string): Promise<boolean> {
  */
 async function mutableScopeJobs(
   sourceRoot: string,
-  commandFolder: string | undefined
+  commandFolder: string | undefined,
+  skip: ReadonlySet<string>
 ): Promise<CaptureJob[]> {
   const jobs: CaptureJob[] = [];
   for (const dir of projectSourceDirs(commandFolder)) {
@@ -155,7 +163,7 @@ async function mutableScopeJobs(
     if (await isDirectory(from))
       jobs.push({ dest: join(PROJECT_SCOPE_DIR, dir), from, scope: 'project' });
   }
-  const packFiles = await sourcePackFiles(sourceRoot);
+  const packFiles = await sourcePackFiles(sourceRoot, skip);
   if (packFiles !== null) {
     jobs.push({ dest: PROJECT_SCOPE_DIR, from: sourceRoot, scope: 'project', listing: packFiles });
   }
@@ -184,6 +192,7 @@ async function installedCapture(installedFrom: InstalledPacksRoot): Promise<Inst
       unavailableWorkflows: errors.flatMap(error =>
         error.workflowName ? [error.workflowName] : []
       ),
+      unavailablePackFiles: [],
     };
   }
 
@@ -200,7 +209,46 @@ async function installedCapture(installedFrom: InstalledPacksRoot): Promise<Inst
       );
     }
   }
-  return { jobs, records, unavailableWorkflows: parent.unavailable_installed_workflows ?? [] };
+  return {
+    jobs,
+    records,
+    unavailableWorkflows: parent.unavailable_installed_workflows ?? [],
+    unavailablePackFiles: (parent.unavailable_pack_files ?? []).filter(file =>
+      file.path.startsWith(`${INSTALLED_SCOPE_DIR}/`)
+    ),
+  };
+}
+
+/**
+ * The pack lookup files the copy must leave out, by absolute path, with the reason
+ * (`packLookupGaps`), for every pack a capture freezes from live folders: the project's,
+ * the source pack folder, the home scope's and each installed pack. Whichever job's folder
+ * holds a pack, its walk skips these, so a capture never holds bytes from outside a pack,
+ * never drops a broken own command so the captured pack falls back to the shared one, and
+ * never stops on one unreadable file.
+ */
+async function packGaps(
+  sourceRoot: string,
+  installedFrom: InstalledPacksRoot
+): Promise<Map<string, string>> {
+  const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
+  const roots = [
+    ...(await readScopePacks(join(sourceRoot, workflowFolder ?? ''))).packs.map(p => p.path),
+    ...(await readScopePacks(archonPaths.getHomeWorkflowsPath())).packs.map(p => p.path),
+  ];
+  const sourcePack = await loadablePackFolder(sourceRoot);
+  if (sourcePack !== null) roots.push(sourcePack.dir);
+  // A child copying its parent's packs inherits the parent's record instead.
+  if (installedFrom.kind === 'receipts') {
+    roots.push(...(await listInstalledPacks(installedFrom)).packs.map(pack => pack.dir));
+  }
+  const gaps = new Map<string, string>();
+  for (const root of roots) {
+    for (const [packPath, error] of await packLookupGaps(root)) {
+      gaps.set(join(root, ...packPath.split('/')), error);
+    }
+  }
+  return gaps;
 }
 
 /** Populate `staging` and write its manifest. */
@@ -208,16 +256,31 @@ async function stageCapture(
   staging: string,
   jobs: readonly CaptureJob[],
   installed: InstalledCapture,
+  gaps: ReadonlyMap<string, string>,
   source: { origin: string; sourceConfig: WorkflowSourceConfig; projectConfig?: string }
 ): Promise<WorkflowSourceManifest> {
   let fileCount = 0;
   let byteCount = 0;
   const scopesCaptured = new Set<CapturedScope>(jobs.map(j => j.scope));
+  const unavailablePackFiles = [...installed.unavailablePackFiles];
+  const skip = new Set(gaps.keys());
+  for (const [path, error] of gaps) {
+    // Recorded under the job whose folder holds it most closely: the one that copies it.
+    const job = jobs
+      .filter(candidate => archonPaths.isPathInside(candidate.from, path))
+      .sort((a, b) => b.from.length - a.from.length)[0];
+    if (job === undefined) continue;
+    unavailablePackFiles.push({
+      path: join(job.dest, relative(job.from, path)).split(sep).join('/'),
+      error,
+    });
+  }
   await mkdir(staging, { recursive: true });
   for (const job of jobs) {
     const target = join(staging, job.dest);
     await mkdir(dirname(target), { recursive: true });
-    const copied = await copyListing(job.listing ?? (await listTree(job.from)), target);
+    const listing = job.listing ?? (await listTree(job.from, skip));
+    const copied = await copyListing(listing, target);
     fileCount += copied.files;
     byteCount += copied.bytes;
   }
@@ -256,6 +319,13 @@ async function stageCapture(
     ...(installed.unavailableWorkflows.length > 0
       ? { unavailable_installed_workflows: installed.unavailableWorkflows }
       : {}),
+    ...(unavailablePackFiles.length > 0
+      ? {
+          unavailable_pack_files: unavailablePackFiles.sort((a, b) =>
+            a.path < b.path ? -1 : a.path > b.path ? 1 : 0
+          ),
+        }
+      : {}),
   };
   const manifest: WorkflowSourceManifest =
     installed.records.length > 0
@@ -281,19 +351,4 @@ function logCaptured(
     { sourceRoot, captureRoot, fileCount, byteCount, scopes: manifest.scopes },
     'workflow.source_captured'
   );
-}
-
-/**
- * Stamp the selected workflow onto an existing capture.
- *
- * Selection happens after the capture because discovery must read the frozen bytes, not
- * whatever is on disk a moment later. The manifest is excluded from the digest, so
- * rewriting it here cannot invalidate the capture it describes.
- */
-export async function recordSelectedWorkflow(
-  captureRoot: string,
-  workflowName: string
-): Promise<void> {
-  const manifest = await readManifest(captureRoot);
-  await writeManifest(captureRoot, { ...manifest, workflow_name: workflowName });
 }

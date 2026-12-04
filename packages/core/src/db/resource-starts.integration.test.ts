@@ -725,6 +725,65 @@ describe('durable resource starts', () => {
     });
   });
 
+  test('a stored intent drops a future key but still refuses a malformed declared field', async () => {
+    const receiptId = 'bcbcbcbc-bcbc-4cbc-8cbc-bcbcbcbcbcbc';
+    const runId = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+    await acceptStartReceipt({
+      receipt: {
+        id: receiptId,
+        sourceInstanceId: 'timer:history',
+        deliveryId: null,
+        contentDigest: 'local',
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+      },
+      outcome: 'matched',
+      bindings: [
+        {
+          bindingId: 'binding',
+          bindingRevision: '1',
+          hostId: 'host',
+          runAsUserId: '22222222-2222-4222-8222-222222222222',
+          resource: 'repo:history',
+          capacity: 1,
+          overlap: 'queue',
+          launch: {
+            cwd: '/tmp/test',
+            workflowName: 'test',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+      ],
+    });
+    const writeStored = (set: string): void => {
+      const raw = new Database(join(root, 'archon.db'), { readwrite: true });
+      try {
+        raw.run(
+          `UPDATE remote_agent_start_receipt_bindings SET intent = json_set(intent, ${set}) WHERE receipt_id = ?`,
+          [receiptId]
+        );
+      } finally {
+        raw.close();
+      }
+    };
+
+    writeStored("'$.futureField', 'kept in history'");
+    expect((await getStartReceipt(receiptId))?.bindings[0]?.intent?.bindingId).toBe('binding');
+    expect((await listStartReceipts()).map(row => row.id)).toContain(receiptId);
+
+    const { claimStartBindingPreparation } = createWorkflowStore();
+    const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+    expect(await claimStartBindingPreparation(identity)).toBe(true);
+    expect(
+      await completeStartBindingPreparation({ ...identity, launch: launch(runId) })
+    ).toMatchObject({ status: 'admitted' });
+
+    writeStored("'$.hostId', 42");
+    await expect(getStartReceipt(receiptId)).rejects.toThrow();
+  });
+
   test('preparation completion and admission share one commit', async () => {
     const receiptId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     const runId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';

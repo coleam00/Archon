@@ -87,7 +87,7 @@ assistants:
       - project       # Project-level <cwd>/.claude/ (CLAUDE.md, skills, commands, agents)
       - user          # User-level ~/.claude/ (CLAUDE.md, skills, commands, agents)
     # Optional: absolute path to the Claude Code executable. Compiled binaries
-    # find the native installer's ~/.local/bin/claude without it.
+    # find the native installer's ~/.local/bin/claude, then claude on PATH, without it.
     # Accepts the native binary (~/.local/bin/claude from the curl installer),
     # the npm-installed cli.js, or the npm platform-package directory
     # (e.g. @anthropic-ai/claude-code-win32-x64 — auto-expanded to claude/claude.exe).
@@ -149,6 +149,12 @@ concurrency:
   # See "Run limit" below.
   # runs: 6
 
+# Days an ended run keeps its workflow source snapshot, artifacts, log and streamed
+# provider text (global config only). Its row and every other event stay.
+# See "Run-file retention" below.
+# retention:
+#   days: 14  # the default; false turns retention off
+
 # Live tool attention and the provider-limit wait are both on by default.
 workflows:
   toolCallAttentionMs: 1800000  # 30 minutes; 0 disables tool-call advisories
@@ -191,7 +197,7 @@ Invalid assistants config in '/Users/you/.archon/config.yaml':
 
 `archon doctor` reports the same failure as the **Config files** check. To repair `~/.archon/config.yaml` through Archon, change the invalid value from the console settings; any other settings, `archon ai tier set`, or `archon ai alias set` change is refused until that value is fixed, because Archon validates the whole file before writing it. An `assistants:` entry for a provider this install has not registered is ignored, as before — there is no provider to validate it.
 
-The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotices`, `itemTracker` and `concurrency.maxConversations`, fail the same way when their own check refuses a value. So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, `archon doctor`, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. Provider caps are checked differently; see [Provider concurrency caps](#provider-concurrency-caps).
+The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotices`, `itemTracker`, `retention` and `concurrency.maxConversations`, fail the same way when their own check refuses a value. So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, `archon doctor`, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. Provider caps are checked differently; see [Provider concurrency caps](#provider-concurrency-caps).
 
 ## Provider concurrency caps
 
@@ -221,6 +227,93 @@ The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotice
 - **Strict.** A value that is not a positive integer, or a config file that cannot be parsed, refuses every new run with an error naming the file, the key and the problem, instead of running without a limit. A hand start is refused with that error.
 - **One install, one number.** The count covers every Archon process sharing this database. On SQLite that is one machine. Machines that share one PostgreSQL database share one limit.
 - **Database storage only.** `store: files` refuses `concurrency.runs` at startup.
+
+## Run-file retention
+
+`retention.days: N` sets how many days an ended run keeps its files: its frozen workflow
+source (`workflow-source/runs/<run-id>/`, a few megabytes per run with the bundled
+workflows), its artifacts directory (`artifacts/runs/<run-id>/`) and its log
+(`logs/<run-id>.jsonl`), under its project's storage root (see
+[a run's files on disk](/reference/database/#a-runs-files-on-disk)). It is on by default,
+at 14 days. `retention.days: false` turns it off; 0, a negative number, a fraction or any
+other value refuses the config with an error naming the key. It is read from the global
+config only, and fresh at every pass, so a change applies to the next one.
+
+- **What it removes.** Only those three paths. The frozen source path is a link into the
+  project's shared source store (`workflow-source/store/`), so the store entry it names
+  goes only when no other run links to it; a dry run counts that entry the same way and
+  moves nothing. The run's row stays, so
+  `archon workflow runs`, run reads, `--item` reads, open items and asks keep working, and
+  the run shows the status and results it ended with. The row records when the pass
+  claimed its files for removal (`files_retired_at`), before it removes them, so a later
+  pass does not scan it again; a removal that then fails leaves the files it could not
+  remove and the run stays retired.
+- **Its events.** The same pass deletes the run's streamed provider events for good: the
+  `provider_event` rows that hold a block of the agent's reply or reasoning text, or a
+  heartbeat. They are the high-volume part of a run's events, and the node's result is
+  recorded apart from them. Each provider attempt keeps its first event, so a saved
+  provider-history cursor still finds its place and continues to the attempts after it. The
+  pass removes the rest from the events table and from the archive, including rows an
+  earlier deletion moved there while the run's row stayed. Every other event stays: the
+  provider's tool calls, hooks and warnings, rows older Archon versions wrote, node state,
+  the run's result, waits, asks and their answers, attention notices, cleanup warnings and
+  other audit records, so the reads above, resume and the item tracker see what they saw
+  before. An event type Archon adds later stays too, unless it is added to the deleted set.
+  Events go on PostgreSQL too, whose runs keep their files. The file store keeps every
+  event: its event log (`runs/<id>/log.jsonl` under the store) never rewrites a line, and
+  retention does not expire it. That log is not the project transcript (`logs/<run-id>.jsonl`)
+  that retention removes with the run's files. Deletion runs in batches that each examine a
+  few thousand rows in a short transaction, starting where the last one stopped, so a pass
+  over millions of rows does not hold the database against live runs. The freed space
+  becomes reusable by new rows; the database still grows with the events retention keeps
+  and with the archive rows of runs deleted earlier. To shrink an existing file once, see
+  [Reclaiming space](/reference/database/#reclaiming-space).
+- **Which runs.** A run that ended (completed, failed or cancelled) more than `days` days
+  ago, counted from when it ended, so a long run keeps its files for the whole window after
+  it finishes. A run an older Archon ended without recording the time is counted from its
+  latest start. A run is kept, with all its files, when it has not ended, left asks or waits
+  open on its item, has a `workflow:` sub-run that has not ended, or is continued from by a
+  run that has not ended: the guards `workflow cleanup` applies. A run with a path that
+  is a link Archon does not follow (a run directory linked out of `$ARCHON_HOME/workspaces`,
+  or a link of its own other than its frozen-source link into the project's source store),
+  or that holds a link leading out of `$ARCHON_HOME/workspaces`, is kept too, link
+  included, and the path is reported. With a PostgreSQL database (`DATABASE_URL`), retention keeps every run's files
+  and reports each one as kept (`shared_database`): other Archon homes may share the
+  database, and nothing records which home ran a run. A SQLite database and the file store
+  live in this home, so their runs are swept.
+- **When it runs.** `archon serve` runs a pass at startup and then every
+  `CLEANUP_INTERVAL_HOURS` (default 6), with its other cleanup.
+  `archon workflow wake --watch`, the job `archon workflow wake schedule install` installs,
+  runs one at its start and at the same interval, so an install without a server is
+  covered too. The job discards the watch's output, so its last-pass record holds what
+  the latest pass freed, the event rows it removed, each run it kept with why, each run it
+  could not locate and any error, and
+  `archon workflow wake schedule status --json` shows it.
+  `archon workflow cleanup --retention` runs one on demand and lists what it would free,
+  and how many event rows it would remove, before `--yes` removes them.
+  [`archon home status`](/reference/cli/#home-status) shows what the next pass would free
+  beside what each project holds, without removing anything.
+- **Afterwards.** A run whose files were retired cannot be resumed, adopted or recovered by
+  its parent, and its source cannot be read: the refusal says retention retired them, and
+  a resume refusal gives the `archon workflow run --supersedes <run-id>` line that starts
+  it again from its record.
+  Reading its log or artifacts finds nothing.
+- **What it reports.** Each pass logs every run whose files it removed
+  (`run_files.retired`), every run it kept with the reason (`run_files.retention_kept`),
+  every path it could not check or remove (`run_files.retention_removal_failed`, with the
+  run), every run whose files it could not find, with why (`run_files.retention_unlocated`),
+  the event rows it removed (`run_events.retention_removed`), and a total with the event
+  count (`run_files.retention_completed`). An event batch that fails is reported under the
+  path `events`, with the rows removed before it, and the file part still runs. A path
+  that fails is reported and the
+  pass goes on to other runs and projects. A run whose removal failed part way is not
+  counted as cleared, though the bytes that did go are; it stays retired with its row, and
+  what is left stays on disk until `archon workflow cleanup <days>` deletes the row and
+  removes it. A run whose directories could not be checked is not retired,
+  and the next pass tries it again.
+
+`archon workflow cleanup <days>` is separate: it deletes whole runs, rows and events
+included, and is never run on a schedule.
 
 ## Run-scoped configuration
 
@@ -541,7 +634,7 @@ worktree:
 
 Without a remote, nothing is fetched or synced. The selected base (`--base`, `worktree.baseBranch`, or the registered codebase's stored default branch) is used as a local branch; the checkout's current branch is used only when none is set. Creation fails if the selected local branch is missing, a detached HEAD has no selected base, the fallback current branch has no commit, or a `--from` start point does not exist. See [Base branch precedence](/reference/cli/#base-branch-precedence) for the full resolution order.
 
-**Docs path behavior:** The `docs.path` setting controls where the `$DOCS_DIR` variable points. When not configured, `$DOCS_DIR` defaults to `docs/`. Unlike `$BASE_BRANCH`, this variable always has a safe default and never throws an error. Configure it when your documentation lives outside the standard `docs/` directory (e.g., `packages/docs-web/src/content/docs`).
+**Docs path behavior:** In live runs, the `docs.path` setting controls where the `$DOCS_DIR` variable points. When not configured, `$DOCS_DIR` defaults to `docs/`. Unlike `$BASE_BRANCH`, this variable always has a safe default and never throws an error. Configure it when your documentation lives outside the standard `docs/` directory (e.g., `packages/docs-web/src/content/docs`). Dry runs currently resolve `$DOCS_DIR` to `docs/` regardless of `docs.path`; executable fixtures use their scratch checkout. See the [variable reference](/reference/variables/#workflow-variables).
 
 ### Recommended workflows (`recommendedWorkflows`)
 
@@ -763,7 +856,7 @@ Signup uses email + password (no email verification by default). **Signup postur
 | --- | --- | --- |
 | `STALE_THRESHOLD_DAYS` | Days before an inactive worktree is considered stale. Must be a positive integer; invalid values stop startup. | `14` |
 | `MAX_WORKTREES_PER_CODEBASE` | Max worktrees per codebase before auto-cleanup | `25` |
-| `CLEANUP_INTERVAL_HOURS` | How often the background cleanup service runs. Must be a positive integer from 1 to 596 (the runtime timer limit); invalid values stop startup. | `6` |
+| `CLEANUP_INTERVAL_HOURS` | How often the background cleanup service runs, and how often `archon serve` and `archon workflow wake --watch` run a [run-file retention](#run-file-retention) pass. Must be a positive integer from 1 to 596 (the runtime timer limit); invalid values stop startup. | `6` |
 
 ### Docker / Deployment
 
@@ -1000,7 +1093,7 @@ The run waits only when every node that failed in that pass hit a usage limit wi
 
 A rate limit (`rate_limited`, such as HTTP 429) that still refuses a node after its retries takes the same wait. Its deadline is the provider's reset when the failure reports one that is still ahead; otherwise Archon waits a computed backoff of 5 to 15 minutes, jittered so runs limited together do not retry together. Resume the run to try sooner.
 
-Only a provider's typed failure starts the wait; Archon never reads the error text for it. Claude reports a `quota_exhausted` failure, with the reset time, when its subscription window rejects a request or its credit balance runs out. Codex reports `quota_exhausted` when its usage limit is reached, with the reset time of the usage window that is full. Pi does not: its SDK passes Archon only the error text, with no limit signal or reset time, so a Pi run that hits a usage limit fails, and you resume it once the limit reopens. No other provider reports a structured quota signal.
+Only a provider's typed failure class starts the wait; the engine never reads the error text for it. Claude reports a `quota_exhausted` failure, with the reset time, when its subscription window rejects a request or its credit balance runs out. Codex reports `quota_exhausted` when its usage limit is reached, with the reset time of the usage window that is full. Pi does not: its SDK passes Archon only the error text, with no limit signal or reset time. The Pi adapter derives a class from the HTTP status at the start of that text when the SDK writes one there (see [Error classification](/reference/workflow-language/#error-classification)). A Pi usage limit whose text starts with 429 is therefore a `rate_limited` failure, which takes the rate-limit wait above under the same conditions, rather than a `quota_exhausted` one with a reset to wait for. A Pi failure whose text starts any other way, such as a Google error that starts with its JSON body, is `unknown` and does not wait. No other provider reports a structured quota signal.
 
 A run that an older Archon version scheduled under the earlier `quotaMaxAttempts` settings is still `failed` with a scheduled resume, and still wakes at its scheduled time.
 

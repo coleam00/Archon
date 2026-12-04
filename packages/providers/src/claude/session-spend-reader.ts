@@ -130,6 +130,7 @@ export async function readSessionSpendBaseline(
             // Match the host readFile path: long transcripts routinely exceed a fixed cap.
             maxBuffer: Infinity,
             signal: input.signal,
+            windowsHide: true,
           },
           (error, stdout) => (error ? reject(error) : resolve(stdout))
         );

@@ -1,19 +1,31 @@
 // @archon-test-isolated
-import { expect, test } from 'bun:test';
+/**
+ * Detached node ownership across real processes. Each run is launched by a CLI process
+ * that detaches its owner into its own process group, so these cases prove what only
+ * detaching shows: which process groups the owner and the cancelling controller signal,
+ * and that the tree is gone afterwards. The controller (`workflow cancel`) runs in this
+ * test process, which is already separate from the owner; the owner's own signals are
+ * logged by the fixture entry. Termination logic that needs no second process is proven
+ * in packages/workflows/src/detached-node-processes.test.ts and
+ * src/utils/owned-run-termination.test.ts.
+ */
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
-import { requestRunLiveOwnerStop } from '@archon/core/services/run-live-owner';
+import { captureWorkflowCommand } from '../test-support/command';
+import { firstJsonPayload, spyOnJsonStdout } from '../test-support/workflow-harness-output';
 
 const posix = process.platform === 'win32' ? test.skip : test;
-const trackTempRoot = trackTempRoots();
 const exec = promisify(execFile);
 const cli = join(import.meta.dir, 'fixtures/detached-node-cli.ts');
 const worker = join(import.meta.dir, 'fixtures/detached-node-worker.ts');
+/** Fixture roots, removed after all cases: the launched runs outlive a single test. */
+const dirs: string[] = [];
 
 async function until(check: () => boolean | Promise<boolean>): Promise<void> {
   const deadline = Date.now() + 8000;
@@ -33,48 +45,31 @@ function alive(pid: number): boolean {
   }
 }
 
-type FixtureMode =
-  | 'completed'
-  | 'completed-resumed'
-  | 'escaped-redirected'
-  | 'timeout'
-  | 'live'
-  | 'reaped'
-  | 'escaped'
-  | 'escaped-live'
-  | 'overlap-timeout'
-  | 'overlap-buffer';
+type FixtureMode = 'completed' | 'timeout' | 'live' | 'escaped-live';
 
 function commandBody(kind: 'bash' | 'script', mode: FixtureMode, dir: string): string {
   const rootFile = join(dir, 'root');
-  const completed = mode === 'completed' || mode === 'completed-resumed';
-  const exitsAfterSpawn = completed || ['reaped', 'escaped'].includes(mode);
-  const overlap = ['overlap-timeout', 'overlap-buffer'].includes(mode);
-  const role =
-    exitsAfterSpawn || mode === 'escaped-live' || mode === 'escaped-redirected'
-      ? 'grandchild'
-      : 'child';
-  const command = [process.execPath, worker, dir, overlap ? 'stubborn' : role];
-  let afterSpawn = 'await c.exited;';
-  if (completed) afterSpawn = 'c.unref();';
-  else if (exitsAfterSpawn) afterSpawn = 'process.exit(0);';
-  if (mode === 'overlap-buffer')
-    afterSpawn = `while (!require('fs').existsSync(${JSON.stringify(join(dir, 'stubborn'))})) await Bun.sleep(10); process.stdout.write('x'.repeat(2 * 1024 * 1024)); await c.exited;`;
-  const script = `require('fs').writeFileSync(${JSON.stringify(rootFile)}, String(process.pid)); const c = Bun.spawn(${JSON.stringify(command)}, {detached: ${['escaped', 'escaped-live', 'escaped-redirected'].includes(mode)}, stdio: ${JSON.stringify(completed || mode === 'escaped-redirected' ? ['ignore', 'ignore', 'ignore'] : ['ignore', 'inherit', 'inherit'])}}); ${afterSpawn}`;
-  const shell = `echo $$ > '${rootFile}'; ${command.map(arg => `'${arg}'`).join(' ')} ${completed ? '</dev/null >/dev/null 2>&1' : ''} & ${exitsAfterSpawn ? 'exit 0' : 'wait'}`;
+  const completed = mode === 'completed';
+  const role = completed || mode === 'escaped-live' ? 'grandchild' : 'child';
+  const command = [process.execPath, worker, dir, role];
+  const afterSpawn = completed ? 'c.unref();' : 'await c.exited;';
+  const script = `require('fs').writeFileSync(${JSON.stringify(rootFile)}, String(process.pid)); const c = Bun.spawn(${JSON.stringify(command)}, {detached: ${mode === 'escaped-live'}, stdio: ${JSON.stringify(completed ? ['ignore', 'ignore', 'ignore'] : ['ignore', 'inherit', 'inherit'])}}); ${afterSpawn}`;
+  const shell = `echo $$ > '${rootFile}'; ${command.map(arg => `'${arg}'`).join(' ')} ${completed ? '</dev/null >/dev/null 2>&1' : ''} & ${completed ? 'exit 0' : 'wait'}`;
   return kind === 'bash'
     ? `bash: ${JSON.stringify(shell)}`
     : `runtime: bun\n    script: ${JSON.stringify(script)}`;
 }
 
 function workflowYaml(kind: 'bash' | 'script', mode: FixtureMode, dir: string): string {
-  const completed = ['completed', 'completed-resumed'].includes(mode);
   const active = `echo $$ > '${join(dir, 'active')}'; exec /bin/sleep 30`;
-  return `name: test\ndescription: detached command ownership fixture\nnodes:\n  - id: wrapped\n    ${commandBody(kind, mode, dir)}\n${mode === 'timeout' || mode === 'overlap-timeout' ? '    timeout: 1200\n' : ''}${mode === 'completed-resumed' ? '  - id: review\n    depends_on: [wrapped]\n    approval:\n      message: Continue?\n' : ''}${completed ? `  - id: active\n    depends_on: [${mode === 'completed-resumed' ? 'review' : 'wrapped'}]\n    bash: ${JSON.stringify(active)}\n` : ''}`;
+  return `name: test\ndescription: detached command ownership fixture\nnodes:\n  - id: wrapped\n    ${commandBody(kind, mode, dir)}\n${mode === 'timeout' ? '    timeout: 1200\n' : ''}${mode === 'completed' ? `  - id: active\n    depends_on: [wrapped]\n    bash: ${JSON.stringify(active)}\n` : ''}`;
 }
 
+type Signal = { pid: number; signal: string | number };
+
 async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
-  const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-node-cli-')));
+  const dir = mkdtempSync(join(tmpdir(), 'archon-node-cli-'));
+  dirs.push(dir);
   const home = join(dir, 'home');
   const project = join(dir, 'project');
   mkdirSync(home);
@@ -88,287 +83,182 @@ async function launch(kind: 'bash' | 'script', mode: FixtureMode) {
     DATABASE_URL: '',
     ARCHON_SPEC_SIGNAL_LOG: join(dir, 'signals'),
   };
-  const invoke = async (...args: string[]) => {
-    const result = await exec(process.execPath, [cli, ...args], { env, timeout: 15000 });
-    return JSON.parse(result.stdout) as { ok: boolean; runId: string; cleanupWarnings?: string[] };
-  };
-  const receipt = await invoke(
-    'workflow',
-    'run',
-    'test',
-    '--folder',
-    '--detach',
-    '--json',
-    '--cwd',
-    project
+  const launched = await exec(
+    process.execPath,
+    [cli, 'workflow', 'run', 'test', '--folder', '--detach', '--json', '--cwd', project],
+    { env, timeout: 15000 }
   );
+  const receipt = JSON.parse(launched.stdout) as { ok: boolean; runId: string };
   expect(receipt.ok).toBe(true);
   const store = await createFileWorkflowStore({ root: join(home, 'store') });
   const runId = receipt.runId;
   const pid = (role: string) => Number(readFileSync(join(dir, role), 'utf8'));
+  /** Cancel from this process; returns the `--json` result and the signals it sent. */
+  const cancel = async () => {
+    let payload = '';
+    let signals: Signal[] = [];
+    const captured = await captureWorkflowCommand(home, async host => {
+      const { workflowCancelCommand } = await import('../commands/workflow-control');
+      const stdout = spyOnJsonStdout();
+      const kill = spyOn(process, 'kill');
+      try {
+        expect(await workflowCancelCommand(host, runId, true)).toBe(0);
+        payload = firstJsonPayload(stdout);
+        signals = kill.mock.calls.map(([target, signal]) => ({
+          pid: target,
+          signal: signal ?? 'SIGTERM',
+        }));
+      } finally {
+        kill.mockRestore();
+        stdout.mockRestore();
+      }
+    });
+    expect(captured.status).toBe(0);
+    return {
+      result: JSON.parse(payload) as { ok: boolean; cleanupWarnings?: string[] },
+      signals,
+    };
+  };
+  /** Signals the detached owner sent, as logged by the fixture entry. */
+  const ownerSignals = (): Signal[] =>
+    existsSync(join(dir, 'signals'))
+      ? readFileSync(join(dir, 'signals'), 'utf8')
+          .trim()
+          .split('\n')
+          .map(line => JSON.parse(line) as Signal)
+      : [];
   const cleanup = async () => {
-    const row = await store.getWorkflowRun(runId);
-    if (row?.status === 'running')
-      await invoke('workflow', 'cancel', runId, '--json').catch(() => undefined);
-    for (const role of ['root', 'child', 'grandchild', 'stubborn', 'active']) {
+    if ((await store.getWorkflowRun(runId))?.status === 'running')
+      await cancel().catch(() => undefined);
+    for (const role of ['root', 'child', 'grandchild', 'active']) {
       if (existsSync(join(dir, role))) {
         const value = pid(role);
         if (alive(value)) process.kill(value, 'SIGKILL');
       }
     }
   };
-  return { dir, runId, store, invoke, pid, cleanup };
+  return { dir, runId, store, pid, cancel, ownerSignals, cleanup };
 }
 
-for (const kind of ['bash', 'script'] as const) {
-  posix(
-    `detached ${kind} timeout ends the wrapper, child and grandchild before ordinary timeout`,
-    async () => {
-      const run = await launch(kind, 'timeout');
-      try {
-        await until(async () => (await run.store.getWorkflowRun(run.runId))?.status === 'failed');
-        await Bun.sleep(2600);
-        expect(existsSync(join(run.dir, 'marker'))).toBe(false);
-        for (const role of ['root', 'child', 'grandchild'])
-          expect(alive(run.pid(role))).toBe(false);
-        const events = await run.store.listWorkflowEvents(run.runId);
-        expect(
-          events.some(
-            event => event.event_type === 'node_failed' && event.data?.failure_kind === 'timeout'
-          )
-        ).toBe(true);
-      } finally {
-        await run.cleanup();
-      }
-    },
-    15000
-  );
-}
+type Run = Awaited<ReturnType<typeof launch>>;
+let runs: Record<'timeout' | 'live' | 'other' | 'escapedLive' | 'completed', Run>;
+
+// Each launch costs a CLI start plus a detached owner start; start them together.
+beforeAll(async () => {
+  if (process.platform === 'win32') return;
+  const [timeout, live, other, escapedLive, completed] = await Promise.all([
+    launch('bash', 'timeout'),
+    launch('script', 'live'),
+    launch('bash', 'live'),
+    launch('script', 'escaped-live'),
+    launch('bash', 'completed'),
+  ]);
+  runs = { timeout, live, other, escapedLive, completed };
+}, 30000);
+
+afterAll(async () => {
+  if (runs) for (const run of Object.values(runs)) await run.cleanup();
+  for (const dir of dirs) await removeTempTree(dir);
+});
+
+posix(
+  'a detached bash timeout ends the wrapper, child and grandchild',
+  async () => {
+    const run = runs.timeout;
+    await until(async () => (await run.store.getWorkflowRun(run.runId))?.status === 'failed');
+    for (const role of ['root', 'child', 'grandchild']) expect(alive(run.pid(role))).toBe(false);
+    const events = await run.store.listWorkflowEvents(run.runId);
+    expect(
+      events.some(
+        event => event.event_type === 'node_failed' && event.data?.failure_kind === 'timeout'
+      )
+    ).toBe(true);
+  },
+  15000
+);
 
 posix(
   'detached live-node cancellation confirms all descendants gone and isolates another run',
   async () => {
-    const run = await launch('script', 'live');
-    const other = await launch('bash', 'live');
-    try {
-      await until(
-        () => existsSync(join(run.dir, 'grandchild')) && existsSync(join(other.dir, 'grandchild'))
-      );
-      const result = await run.invoke('workflow', 'cancel', run.runId, '--json');
-      expect(result.ok).toBe(true);
-      expect(result.cleanupWarnings?.join(' ')).toContain(
-        'may have left untracked background work'
-      );
-      for (const role of ['root', 'child', 'grandchild']) expect(alive(run.pid(role))).toBe(false);
-      expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
-      expect(alive(other.pid('grandchild'))).toBe(true);
-      expect((await other.store.getWorkflowRun(other.runId))?.status).toBe('running');
-      const events = await run.store.listWorkflowEvents(run.runId);
-      expect(events.some(event => event.event_type === 'workflow_failed')).toBe(false);
-    } finally {
-      await run.cleanup();
-      await other.cleanup();
-    }
+    const { live: run, other } = runs;
+    await until(
+      () => existsSync(join(run.dir, 'grandchild')) && existsSync(join(other.dir, 'grandchild'))
+    );
+    const { result } = await run.cancel();
+    expect(result.ok).toBe(true);
+    expect(result.cleanupWarnings?.join(' ')).toContain('may have left untracked background work');
+    for (const role of ['root', 'child', 'grandchild']) expect(alive(run.pid(role))).toBe(false);
+    expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
+    expect(alive(other.pid('grandchild'))).toBe(true);
+    expect((await other.store.getWorkflowRun(other.runId))?.status).toBe('running');
+    const events = await run.store.listWorkflowEvents(run.runId);
+    expect(events.some(event => event.event_type === 'workflow_failed')).toBe(false);
   },
   20000
 );
 
-posix.each(['reaped', 'escaped', 'escaped-live'] as const)(
-  '%s-node cancellation ends the run, reports held output in result and stored event, and signals only safe groups',
-  async mode => {
-    const run = await launch('script', mode);
-    try {
-      await until(
-        () =>
-          existsSync(join(run.dir, 'grandchild')) &&
-          (mode === 'escaped-live' || !alive(run.pid('root')))
-      );
-      const root = run.pid('root');
-      const survivor = run.pid('grandchild');
-      const result = await run.invoke('workflow', 'cancel', run.runId, '--json');
-      expect(result.ok).toBe(true);
-      expect(alive(survivor)).toBe(true);
-      expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
-      const warning = result.cleanupWarnings?.join('\n') ?? '';
-      expect(warning).toContain("outside the run's process group still holds the node's output");
-      expect(warning).toContain('it was not signalled');
-      expect(warning).toContain("lsof on the run's checkout");
-      expect(warning).not.toContain(`PID ${String(survivor)}`);
-      const cancelled = (await run.store.listWorkflowEvents(run.runId)).find(
-        event => event.event_type === 'workflow_cancelled'
-      );
-      expect(cancelled?.data?.cancel_reason).toBe('operator');
-      expect(cancelled?.data?.reason).toBe(warning);
-      const signals: { pid: number }[] = readFileSync(join(run.dir, 'signals'), 'utf8')
-        .trim()
-        .split('\n')
-        .map(line => JSON.parse(line));
-      expect(signals.filter(signal => signal.pid === -root)).toHaveLength(
-        mode === 'escaped-live' ? 1 : 0
-      );
-      expect(signals.filter(signal => signal.pid === -survivor)).toEqual([]);
-    } finally {
-      await run.cleanup();
-    }
-  },
-  15000
-);
-
 posix(
-  'a disconnected cancel controller releases command settlement instead of stranding the executor',
+  'escaped-live cancellation signals the root group once, never the holder, and reports it without PIDs',
   async () => {
-    const run = await launch('script', 'live');
-    try {
-      await until(() => existsSync(join(run.dir, 'grandchild')));
-      const lease = await requestRunLiveOwnerStop(run.runId);
-      try {
-        const prepared = await lease.commit();
-        expect(prepared?.groups).toHaveLength(1);
-        expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('running');
-      } finally {
-        lease.release();
-      }
-      await until(async () => (await run.store.getWorkflowRun(run.runId))?.status === 'failed');
-      for (const role of ['root', 'child', 'grandchild']) expect(alive(run.pid(role))).toBe(false);
-    } finally {
-      await run.cleanup();
-    }
-  },
-  15000
-);
-
-posix.each(['overlap-timeout', 'overlap-buffer'] as const)(
-  'cancel during %s confirmation ends the run without signalling its reaped group',
-  async mode => {
-    const run = await launch('script', mode);
-    try {
-      await until(() => existsSync(join(run.dir, 'stubborn')) && !alive(run.pid('root')));
-      expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('running');
-      expect(alive(run.pid('stubborn'))).toBe(true);
-      const result = await run.invoke('workflow', 'cancel', run.runId, '--json');
-      expect(result.ok).toBe(true);
-      expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
-      expect(alive(run.pid('stubborn'))).toBe(true);
-      const warning = result.cleanupWarnings?.join('\n');
-      expect(warning).toContain('it was not signalled');
-      expect(
-        (await run.store.listWorkflowEvents(run.runId)).find(
-          event => event.event_type === 'workflow_cancelled'
-        )?.data?.reason
-      ).toBe(warning);
-      const signals: { pid: number; signal: string }[] = readFileSync(
-        join(run.dir, 'signals'),
-        'utf8'
-      )
-        .trim()
-        .split('\n')
-        .map(line => JSON.parse(line));
-      expect(signals.filter(signal => signal.pid === -run.pid('root'))).toEqual([
-        { pid: -run.pid('root'), signal: 'SIGTERM' },
-      ]);
-    } finally {
-      await run.cleanup();
-    }
-  },
-  15000
-);
-
-for (const kind of ['bash', 'script'] as const) {
-  for (const mode of ['completed', 'completed-resumed'] as const) {
-    posix(
-      `cancelling ${mode} after a completed ${kind} node reports possible leftovers without signalling them`,
-      async () => {
-        const run = await launch(kind, mode);
-        let other: Awaited<ReturnType<typeof launch>> | undefined;
-        try {
-          if (mode === 'completed-resumed') {
-            await until(
-              async () => (await run.store.getWorkflowRun(run.runId))?.status === 'paused'
-            );
-            await run.invoke('workflow', 'approve', run.runId, '--detach', '--json');
-          }
-          other = await launch('script', 'live');
-          const unrelated = other;
-          await until(
-            async () =>
-              existsSync(join(run.dir, 'active')) &&
-              existsSync(join(run.dir, 'grandchild')) &&
-              existsSync(join(unrelated.dir, 'grandchild')) &&
-              (await run.store.listWorkflowEvents(run.runId)).some(
-                event => event.event_type === 'node_completed' && event.step_name === 'wrapped'
-              )
-          );
-          const root = run.pid('root');
-          const survivor = run.pid('grandchild');
-          expect(alive(root)).toBe(false);
-          const result = await run.invoke('workflow', 'cancel', run.runId, '--json');
-          expect(result.ok).toBe(true);
-          const warning = result.cleanupWarnings?.join('\n') ?? '';
-          expect(warning).toContain('may have left untracked background work');
-          expect(warning).toContain('No survivor or cleanup is confirmed');
-          expect(warning).toContain("Inspect the run's checkout processes");
-          expect(warning).toContain('lsof');
-          expect(warning).toContain('verify ownership, and stop leftovers');
-          for (const pid of [root, survivor]) expect(warning).not.toContain(String(pid));
-          expect(alive(survivor)).toBe(true);
-          expect(alive(run.pid('active'))).toBe(false);
-          expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
-          const events = await run.store.listWorkflowEvents(run.runId);
-          const cancelled = events.find(event => event.event_type === 'workflow_cancelled');
-          expect(cancelled?.data?.cancel_reason).toBe('operator');
-          expect(cancelled?.data?.warnings).toEqual(result.cleanupWarnings);
-          expect(cancelled?.data?.reason).toBe(warning);
-          expect(events.some(event => event.event_type === 'workflow_failed')).toBe(false);
-          expect((await other.store.getWorkflowRun(other.runId))?.status).toBe('running');
-          expect(alive(other.pid('grandchild'))).toBe(true);
-          const signals: { pid: number; signal: string | number }[] = readFileSync(
-            join(run.dir, 'signals'),
-            'utf8'
-          )
-            .trim()
-            .split('\n')
-            .map(line => JSON.parse(line));
-          const forbidden = [root, survivor, ...['root', 'child', 'grandchild'].map(other.pid)];
-          expect(
-            signals.filter(
-              signal => signal.signal !== 0 && forbidden.includes(Math.abs(signal.pid))
-            )
-          ).toEqual([]);
-        } finally {
-          await run.cleanup();
-          await other?.cleanup();
-        }
-      },
-      20000
+    const run = runs.escapedLive;
+    await until(() => existsSync(join(run.dir, 'grandchild')));
+    const root = run.pid('root');
+    const survivor = run.pid('grandchild');
+    const { result, signals: controller } = await run.cancel();
+    expect(result.ok).toBe(true);
+    expect(alive(survivor)).toBe(true);
+    expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
+    const warning = result.cleanupWarnings?.join('\n') ?? '';
+    expect(warning).toContain("outside the run's process group still holds the node's output");
+    expect(warning).toContain('it was not signalled');
+    expect(warning).not.toContain(`PID ${String(survivor)}`);
+    const cancelled = (await run.store.listWorkflowEvents(run.runId)).find(
+      event => event.event_type === 'workflow_cancelled'
     );
-  }
-}
-
-posix(
-  'a live command with redirected escaped work reports uncertainty in result and event',
-  async () => {
-    const run = await launch('script', 'escaped-redirected');
-    try {
-      await until(() => existsSync(join(run.dir, 'grandchild')));
-      const survivor = run.pid('grandchild');
-      const result = await run.invoke('workflow', 'cancel', run.runId, '--json');
-      expect(result.ok).toBe(true);
-      expect(alive(survivor)).toBe(true);
-      expect(result.cleanupWarnings?.join(' ')).toContain(
-        'may have left untracked background work'
-      );
-      const event = (await run.store.listWorkflowEvents(run.runId)).find(
-        e => e.event_type === 'workflow_cancelled'
-      );
-      expect(event?.data?.warnings).toEqual(result.cleanupWarnings);
-      const signals: { pid: number }[] = readFileSync(join(run.dir, 'signals'), 'utf8')
-        .trim()
-        .split('\n')
-        .map(line => JSON.parse(line));
-      expect(signals.filter(signal => Math.abs(signal.pid) === survivor)).toEqual([]);
-    } finally {
-      await run.cleanup();
-    }
+    expect(cancelled?.data?.cancel_reason).toBe('operator');
+    expect(cancelled?.data?.reason).toBe(warning);
+    const signals = [...run.ownerSignals(), ...controller];
+    expect(signals.filter(signal => signal.pid === -root)).toHaveLength(1);
+    expect(signals.filter(signal => Math.abs(signal.pid) === survivor)).toEqual([]);
   },
   15000
+);
+
+posix(
+  'cancelling after a completed bash node reports possible leftovers without signalling them',
+  async () => {
+    const run = runs.completed;
+    await until(
+      async () =>
+        existsSync(join(run.dir, 'active')) &&
+        existsSync(join(run.dir, 'grandchild')) &&
+        (await run.store.listWorkflowEvents(run.runId)).some(
+          event => event.event_type === 'node_completed' && event.step_name === 'wrapped'
+        )
+    );
+    const root = run.pid('root');
+    const survivor = run.pid('grandchild');
+    expect(alive(root)).toBe(false);
+    const { result, signals: controller } = await run.cancel();
+    expect(result.ok).toBe(true);
+    const warning = result.cleanupWarnings?.join('\n') ?? '';
+    expect(warning).toContain('may have left untracked background work');
+    for (const pid of [root, survivor]) expect(warning).not.toContain(String(pid));
+    expect(alive(survivor)).toBe(true);
+    expect(alive(run.pid('active'))).toBe(false);
+    expect((await run.store.getWorkflowRun(run.runId))?.status).toBe('cancelled');
+    const events = await run.store.listWorkflowEvents(run.runId);
+    const cancelled = events.find(event => event.event_type === 'workflow_cancelled');
+    expect(cancelled?.data?.cancel_reason).toBe('operator');
+    expect(cancelled?.data?.warnings).toEqual(result.cleanupWarnings);
+    expect(cancelled?.data?.reason).toBe(warning);
+    expect(events.some(event => event.event_type === 'workflow_failed')).toBe(false);
+    const signals = [...run.ownerSignals(), ...controller];
+    expect(
+      signals.filter(
+        signal => signal.signal !== 0 && [root, survivor].includes(Math.abs(signal.pid))
+      )
+    ).toEqual([]);
+  },
+  20000
 );

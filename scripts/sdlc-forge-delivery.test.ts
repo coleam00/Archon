@@ -114,6 +114,8 @@ process.exitCode = await forgeCommand(
   {
     env,
     audit: async () => {},
+    // The run is not in a store: a pull request it opens is on no item.
+    recordChange: async () => 'no_item',
   }
 );
 `

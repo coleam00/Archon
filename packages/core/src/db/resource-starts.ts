@@ -36,7 +36,6 @@ import type {
 import {
   sourceReceiptInputSchema,
   preparedWorkflowLaunchSchema,
-  resourceStartBindingIntentSchema,
   checkoutHandoffSchema,
   forgeRefusalSchema,
   type ForgeRefusal,
@@ -71,6 +70,7 @@ import { ensureItem } from './items';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { storableIntent } from './start-receipt-writes';
+import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toHydratedTimestamp } from './timestamps';
@@ -310,10 +310,6 @@ export async function hasStartReceiptForDelivery(
   return found.rows.length > 0;
 }
 
-export function parseStoredJson(value: unknown): unknown {
-  return typeof value === 'string' ? JSON.parse(value) : value;
-}
-
 /**
  * Reverses `storableIntent` in `./start-receipt-writes`.
  *
@@ -323,7 +319,7 @@ export function parseStoredJson(value: unknown): unknown {
  */
 function readStoredIntent(row: Record<string, unknown>): ResourceStartBindingIntent {
   const parsed = {
-    ...resourceStartBindingIntentSchema.parse(parseStoredJson(row.intent)),
+    ...parseStoredResourceStartIntent(parseStoredJson(row.intent)),
     ...storedLimitFields(row.start_limit, row.grants_limit),
   };
   const stored = withEventInputs(
@@ -724,7 +720,7 @@ export async function completeStartBindingPreparation(
       await resetStartBindingPreparation(input, query);
       return { status: 'held', hold };
     }
-    const persisted = resourceStartBindingIntentSchema.parse(parseStoredJson(row.intent));
+    const persisted = parseStoredResourceStartIntent(parseStoredJson(row.intent));
     const { limit, grants } = storedLimitFields(row.start_limit, row.grants_limit);
     const item = await namedItem(query, input, row.item_key);
     const counted = await countStartLimits(query, item, limit, grants, { ...input, persisted });

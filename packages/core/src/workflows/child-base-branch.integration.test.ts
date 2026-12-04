@@ -1,5 +1,6 @@
 // @archon-test-isolated
-import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import * as gitModule from '@archon/git';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,9 @@ import { readRunDispatchMetadata } from '@archon/workflows/schemas/workflow-run'
 import { configureIsolation } from '@archon/isolation';
 import { clearPlatformPolicies, setPlatformPolicies } from '../platforms/registry';
 import { SqliteAdapter, sqliteDialect } from '../db/adapters/sqlite';
+// Worktree creation waits up to a second for the clock to pass before refreshing the index,
+// a speedup for later `git status` calls that changes nothing these tests observe.
+spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
 
 const db = new SqliteAdapter(':memory:');
 mock.module('../db/connection', () => ({
