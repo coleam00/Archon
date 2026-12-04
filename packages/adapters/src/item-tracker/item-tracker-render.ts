@@ -98,7 +98,7 @@ function tableRow(cells: readonly string[]): string {
 
 /** One line, with the table's separator escaped. */
 function cell(value: string): string {
-  return value.replace(/\s+/g, ' ').replaceAll('|', '\\|');
+  return withoutMentions(value.replace(/\s+/g, ' ').replaceAll('|', '\\|'));
 }
 
 /** A marked comment: the marker the upsert finds it by, and its body. */
@@ -246,12 +246,17 @@ export function renderResult(
 
 /** Free text as a Markdown quote, so its own lines cannot become structure. */
 function quote(text: string): string {
-  return text
+  return withoutMentions(text)
     .split(/\r?\n/)
     .map(textLine => `> ${textLine}`)
     .join('\n');
 }
 
 function line(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
+  return withoutMentions(text.replace(/\s+/g, ' ').trim());
+}
+
+/** Keep every free-text `@` from forming a mention, without interpreting Markdown. */
+function withoutMentions(text: string): string {
+  return text.replaceAll('@', '@\u200b');
 }
