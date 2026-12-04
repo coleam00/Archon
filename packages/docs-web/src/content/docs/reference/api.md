@@ -605,12 +605,15 @@ when recorded: the configuration the run resolved then, not the current one. A `
 provider's default model carries no `model`. A started `bash:` or `script:` step carries
 `command: true`; no other step does. `model` is the requested model, not the id the
 provider reports back. `progress.last_observed_at` is the later of the run's heartbeat
-(`last_activity_at`) and the time of its newest event. Some work records neither while it
-runs: a `bash:` or `script:` node, and a `workflow:` node waiting on its child run.
+(`last_activity_at`) and the time of its newest event. Only an agent node and a `loop:` node
+record events while they run. Every other kind records nothing until it ends: a `bash:` or
+`script:` node, a `workflow:` node waiting on its child run, an `approval:` gate, a `wait:`
+node, a `cancel:` node, an `include:` node with `fan_out:`, and a `loop_group:` container.
 `progress.silent_by_design` is `true` while the run has running nodes and all of them, nested
-ones included, are of that kind, so a reader does not take an old `last_observed_at` for a
-stall. `progress.last_message` is the agent message chunk the run stored last, with its node
-and time; it is usually a whole reply block, and the tail of one when the provider flushed the
+ones included, are of those kinds. The Console does not raise its quiet warning for such a run
+because the engine cannot observe these steps, not because the run is healthy: a hung command
+looks the same as a long one. `progress.last_message` is the agent message chunk the run
+stored last, with its node and time; it is usually a whole reply block, and the tail of one when the provider flushed the
 block early. Its text is cut to 500 characters and marked `truncated` when longer.
 `progress.branch` is the branch of the run's worktree or container environment and
 `progress.base_branch` the base branch the run was dispatched with; each is `null` when the

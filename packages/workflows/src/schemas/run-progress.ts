@@ -57,8 +57,12 @@ export const runProgressSchema = z.object({
   last_observed_at: z.string().nullable(),
   /**
    * True while the run has running nodes and none of them, at any depth, records anything
-   * while it runs: a `bash:` or `script:` node, or a `workflow:` node waiting on its child
-   * run. However old `last_observed_at` is, such a run has not stalled.
+   * while it runs. Only an agent node and a `loop:` node record while they run; every other
+   * kind records nothing until it ends: a `bash:` or `script:` node, a `workflow:` node
+   * waiting on its child run, an `approval:` gate, a `wait:` node, a `cancel:` node, an
+   * `include:` node with `fan_out:`, and a `loop_group:` container. A reader suppresses the
+   * quiet warning for such a run because the engine cannot observe these steps, not because
+   * the run is healthy: a hung command looks the same as a long one.
    */
   silent_by_design: z.boolean(),
   /**

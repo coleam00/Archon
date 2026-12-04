@@ -7,8 +7,9 @@ export const QUIET_AFTER_MS = 10 * 60_000;
 /**
  * How long a run has recorded nothing, when that is long enough to flag; null otherwise.
  * Only a live running run is flagged: a paused run shows its wait, and a run whose owner
- * is gone already says so. Nor is a run the server calls silent by design, whose running
- * work records nothing until it ends: a long command or a wait on a child run is no stall.
+ * is gone already says so. Nor is a run the server calls silent by design: its running
+ * steps record nothing until they end, so the engine cannot tell a long command from a hung
+ * one, and the warning would say nothing either way.
  */
 export function runQuietMs(
   run: Pick<Run, 'status' | 'ownerObservation' | 'progress'>,
