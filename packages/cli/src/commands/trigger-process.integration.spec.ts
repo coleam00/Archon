@@ -176,7 +176,7 @@ describe('trigger durable execution', () => {
         cliPath,
         fixture.projectRoot,
         fixture.archonHome,
-        ['trigger', 'fire', '--config', fixture.configPath, ...args],
+        ['trigger', 'fire', '--binding', fixture.configPath, ...args],
         expectSuccess
       );
 
