@@ -394,10 +394,11 @@ a prefix without a selected project is refused. Full IDs select the exact run wi
 lookup; adoption still requires the same project. Unknown or ambiguous targets and non-terminal
 targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors list candidate
 IDs. Targets are checked again when execution begins, since their status can change while queued.
-If the conversation would continue an existing run, either declaration
-is refused before continuation or its fresh fallback. The refusal names the existing run: resume
-it with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or
-use a conversation with no open run. An accepted fresh supersede records the replaced run ID in
+If the conversation holds a run of the same workflow it would continue, or several it would
+list, either declaration returns HTTP 400 before uploads, history writes or queuing, and is
+refused again at execution before any of those runs is resumed. The refusal names the existing
+runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before
+retrying, or use a conversation with no open run. An accepted fresh supersede records the replaced run ID in
 `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
 
 For an execution-time continuation refusal, the launch response still returns HTTP 200 with `accepted: true`.
