@@ -206,6 +206,9 @@ The first version is deliberately under-engineered:
   artifacts. The workflow converges on the project instead of being designed
   up front.
 
+When the workflow is one stage of a pack that hands an item from stage to stage, read
+`stages-and-packs.md` in this folder: outcomes, asks, bindings and `result_of`.
+
 All mechanical detail lives in `node-reference.md` (every node type and field,
 when:/trigger_rule wiring, fixtures) with the full substitution semantics in
 `variables.md` — read both when writing YAML.

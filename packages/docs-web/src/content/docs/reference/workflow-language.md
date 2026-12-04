@@ -2512,7 +2512,7 @@ nodes:
   and still resolve as `$INPUTS.<name>` / `INPUTS_<UPPER_SNAKE>`, they are simply never checked
   against a declaration, because there isn't one.
 - **`returns:`**: the **node id** whose output IS the workflow's result, written
-  `returns: <id>` or `returns: { node: <id>, outcome?: <field>, asks?: <field>, options?: [...], waits?: <field>, final?: [<outcome>], summary?: <field> }`. It selects by id, so it works for any node type
+  `returns: <id>` or `returns: { node: <id>, outcome?: <field>, asks?: <field>, options?: [...], waits?: <field>, ends?: [<outcome>], summary?: <field> }`. It selects by id, so it works for any node type
   and even a **non-sink** node (a node other nodes depend on). For an `include:` block,
   `$blk.output` resolves to the `returns:` node; `depends_on: [blk]` still waits on every
   terminal node. For a `workflow:` sub-run child, the child's terminal output (threaded back as
@@ -2575,30 +2575,14 @@ nodes:
   keep the end from being written: an observing stage (a check after the merge) leaves it
   holding, and a step started on the item opens it, as any new step opens an end.
 
-  Every other ending of a step stops its item. A top-level run on an item, of a workflow that
-  does not declare `observes: true`, stops the item when it completes with an outcome that
-  is not in `returns.ends`, or with no outcome at all, and leaves no ask and no wait. What
-  the outcome is called does not matter, and no timer is involved. The write that completes
-  the run records the stop, and
-  [`archon workflow attention`](/reference/cli/#workflow-attention) lists the item as
-  `stopped` until another step starts on the item, whatever its status, unless the item's
-  [merge is recorded](/reference/cli/#workflow-merged). A stage the run's end starts on the
-  item through a [run-ended binding](/guides/workflow-triggers/), its settled asks or one of
-  its nodes is such a step once its run exists; while the start waits to be prepared (during
-  an install hold too) or in its resource's queue, the stop is held back. A queued start of a
-  stage that declares `observes: true` holds nothing back, and its run is no step, so the
-  stop shows. A start not yet prepared has no role, so it opens an end only once it is
-  prepared as a step. A `linked` binding starts on other items and
-  moves nothing here. A
-  run on no item, an observing run, a run that ended its item, and a run that left an ask or
-  a wait stop nothing. A run whose end does start a binding also stops its item when
-  admission refuses that start at its
-  [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item), or
-  when that start is refused before launch, once the run's own asks and waits are closed; the
-  listing then names the limit or the refusal. `archon validate workflows` warns for each
-  outcome of a step workflow that does not end the item and that no binding its pack
-  declares starts a step on (a binding that starts only an observing stage counts for none), saying when an ask or wait the workflow can leave would keep
-  the item moving instead.
+  Every other ending of a step stops its item: a top-level run on an item, of a workflow that
+  does not declare `observes: true`, that completes with an outcome not in `returns.ends`, or
+  with none, and leaves no ask and no wait, and whose end starts no step on the item.
+  [`archon workflow attention`](/reference/cli/#workflow-attention) lists the item as `stopped`
+  until another step starts on it. [When nothing follows a
+  run](/guides/workflow-triggers/#when-nothing-follows-a-run) gives the full rules, and
+  [Items, stages and bindings](/guides/items-and-stages/#a-stage-ends-with-an-outcome) explains
+  how outcomes, ends and stops fit together.
 
   `returns.final`, which marked an outcome as never stopping its item, was removed. A
   workflow that declares it fails to load with a message naming `returns.ends` and
@@ -2650,8 +2634,8 @@ placeholder stubs, including tolerated `all_done` joins, never decide an outcome
 
 ### Asks: decisions a run leaves on its item
 
-A stage that needs a decision it cannot make finishes its work and leaves an ask, instead of
-pausing mid-run. `returns: { node: decide, asks: asks }` names the property of the returns
+[Items, stages and bindings](/guides/items-and-stages/#asks-and-answers) explains what an ask is
+for and how its answer starts the next stage. `returns: { node: decide, asks: asks }` names the property of the returns
 node's output that holds them. Nothing is inferred from a field's name: a workflow that does
 not declare `asks` keeps an `asks` field as ordinary data.
 
@@ -3156,7 +3140,9 @@ result on its row; a resumed run keeps those values even if the project file cha
 ### Pack bindings
 
 A pack can also declare the [trigger bindings](/guides/workflow-triggers/) it recommends, in a
-top-level `bindings:` block of the same `<pack>/.pack/pack.yaml`. A declaration starts nothing
+top-level `bindings:` block of the same `<pack>/.pack/pack.yaml`. [Items, stages and
+bindings](/guides/items-and-stages/#bindings-connect-the-stages) explains how bindings chain a
+pack's stages; this section is the reference. A declaration starts nothing
 and installs nothing. An operator turns it into binding files for one repository with
 [`archon pack bindings`](/reference/cli/#pack-bindings) and registers each file. The pack
 states what it knows; the command fills in the repository, the execution host, the run-as user

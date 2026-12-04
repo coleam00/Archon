@@ -32,6 +32,7 @@ Route by intent:
 | Find out why a run failed or hangs | `operate/troubleshooting.md` |
 | Set up Archon or change config | `setup/setup-and-config.md` |
 | Author or change a workflow | `authoring/authoring-workflows.md` (then `node-reference.md` and `variables.md` in the same folder) |
+| Write a stage that works on an item, or a pack's `pack.yaml` (outcomes, asks, bindings, `result_of`) | `authoring/stages-and-packs.md` |
 | Improve a node prompt or a run message | `authoring/prompting-mistakes.md` |
 
 - When the intent is clear ("build me a workflow for X", "triage issue #42 with the

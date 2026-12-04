@@ -23,6 +23,9 @@ import nodeReference from '../../../.claude/skills/archon-cli/authoring/node-ref
 import variables from '../../../.claude/skills/archon-cli/authoring/variables.md' with {
   type: 'text',
 };
+import stagesAndPacks from '../../../.claude/skills/archon-cli/authoring/stages-and-packs.md' with {
+  type: 'text',
+};
 import promptingMistakes from '../../../.claude/skills/archon-cli/authoring/prompting-mistakes.md' with {
   type: 'text',
 };
@@ -41,4 +44,5 @@ export const BUNDLED_SKILL_FILES: Record<string, string> = {
   'authoring/node-reference.md': nodeReference,
   'authoring/variables.md': variables,
   'authoring/prompting-mistakes.md': promptingMistakes,
+  'authoring/stages-and-packs.md': stagesAndPacks,
 };

@@ -24,7 +24,7 @@ Each stage works on the issue's [item](/reference/cli/#items), `issue-<n>`, and 
 | `archon-review` | Reviews the code and the tests in parallel, then posts one verdict on the pull request. | `approve`, `return`, `ask` |
 | `archon-land` | Checks the pull request, its checks and its threads, then merges it, sends it back, or asks. | `merged`, `return`, `ask` |
 
-The pack's bindings, installed with [`archon pack bindings sdlc-reference`](/reference/cli/#pack-bindings), start the next stage when a run ends with an outcome or when an operator answers an ask. `archon pack graph sdlc-reference` draws them.
+The pack's bindings, installed with [`archon pack bindings sdlc-reference`](/reference/cli/#pack-bindings), start the next stage when a run ends with an outcome or when an operator answers an ask. `archon pack graph sdlc-reference` draws them. [Items, stages and bindings](/guides/items-and-stages/) explains the model with this pack as its example.
 
 ## Where the files are
 
