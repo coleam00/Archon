@@ -512,6 +512,8 @@ function iterationChunks(
       ...(pass.continuesThread ? { forkSession: false } : {}),
     });
   };
+  // A same-session correction continues the thread this iteration wrote seconds ago; a
+  // stale-resume fallback would start a fresh session holding only the correction text.
   const generator = pass.continuesThread
     ? send(pass.resumeSessionId)
     : withStaleResumeRetry(send, pass.resumeSessionId, {

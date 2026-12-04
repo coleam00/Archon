@@ -425,43 +425,19 @@ describe('workflow-events', () => {
         (caught: unknown) => caught
       );
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toBe('Failed to list events for runs');
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        { errorName: 'SyntaxError', workflowRunId: 'run-a', eventId: 'event-private' },
-        'db.events_for_runs_row_unparseable'
+      expect((error as Error).message).toBe(
+        'Event event-private of run run-a holds data that is not JSON'
       );
       expect(mockLogger.error).toHaveBeenCalledWith(
-        { errorName: 'Error' },
-        'db.events_for_runs_list_failed'
+        { runId: 'run-a', eventId: 'event-private' },
+        'db.workflow_event_data_unreadable'
       );
       expect(mockLogger.error).toHaveBeenCalledTimes(1);
-    });
-
-    test('keeps a malformed row out of tolerant logs and returns empty data', async () => {
-      const privateText = 'PRIVATE_EVENT_TEXT';
-      const data = `{"broken":${privateText}}`;
-      expect(() => JSON.parse(data)).toThrow(privateText);
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          {
-            id: 'event-private',
-            workflow_run_id: 'run-a',
-            step_name: 'plan',
-            event_type: 'node_started',
-            data,
-          },
-        ])
+      const capturedLogs = JSON.stringify(
+        [mockLogger.warn.mock.calls, mockLogger.error.mock.calls],
+        (_key, value: unknown) => (value instanceof Error ? value.message : value)
       );
-      mockLogger.error.mockClear();
-
-      const result = await listEventsForRuns(['run-a'], ['node_started']);
-
-      expect(result.get('run-a')?.[0]?.data).toEqual({});
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        { errorName: 'SyntaxError', eventId: 'event-private', runId: 'run-a' },
-        'db.workflow_event_data_parse_failed'
-      );
-      expect(mockLogger.error).not.toHaveBeenCalled();
+      expect(`${(error as Error).message}\n${capturedLogs}`).not.toContain(privateText);
     });
 
     test('returns an empty map without querying for an empty run list', async () => {
