@@ -71,6 +71,8 @@ export interface Run {
   outcome: RunOutcome;
   terminalRecord: components['schemas']['WorkflowRunDetail']['run']['terminal_record'];
   startedAt: WorkflowRun['started_at'];
+  /** When the run last recorded any event, used to put a silent tool call in context. */
+  lastActivityAt?: WorkflowRun['last_activity_at'];
   /**
    * When the run's current execution phase began: set each time a resume or an answer
    * continues the run, null for a run that has only its first phase.
@@ -166,6 +168,7 @@ type RawWorkflowRun = Pick<
       | 'attention'
       | 'operator_pause'
       | 'parent_run_id'
+      | 'last_activity_at'
       | 'adopted_from_run_id'
     >
   > &
@@ -314,6 +317,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
     startedAt: raw.started_at,
+    lastActivityAt: raw.last_activity_at,
     activePhaseStartedAt: raw.active_phase_started_at ?? null,
     finishedAt: raw.completed_at ?? null,
     workingPath: raw.working_path ?? null,

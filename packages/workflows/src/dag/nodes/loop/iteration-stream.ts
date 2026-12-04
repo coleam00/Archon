@@ -313,7 +313,9 @@ function newAttempt(run: LoopRun, stallMessages: StallMessagePass): StreamedAtte
       if (ctx.platform.getStreamingMode() !== 'stream') return;
       const cleaned = stripCompletionTags(text, node.loop.until);
       if (cleaned) {
-        await safeSendMessage(ctx.platform, ctx.conversationId, cleaned, run.msgContext);
+        await safeSendMessage(ctx.platform, ctx.conversationId, cleaned, run.msgContext, {
+          nodeText: { stepName },
+        });
       }
     },
   });

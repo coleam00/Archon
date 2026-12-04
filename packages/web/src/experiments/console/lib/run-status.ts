@@ -38,9 +38,13 @@ export const statusLabel: Record<RunStatus, string> = {
  * active-run card and the dock with none of them opting in, and without the "System" event
  * toggle that used to be the console's only account of why a run stopped and is off by
  * default.
+ *
+ * `now` matters only to a stalled tool call, whose severity turns on how recent the run's
+ * activity is. A view that also shows the stall notice passes the sample from its
+ * `useStallClock`, so the label and the notice never read two different clocks.
  */
-export function runStatusLabel(run: Run): string {
-  if (run.status === 'running') return runningStatusLabel(run);
+export function runStatusLabel(run: Run, now: number): string {
+  if (run.status === 'running') return runningStatusLabel(run, now);
   if (run.status === 'failed') {
     const stopReason = run.stopReason;
     if (stopReason?.reason !== 'process_terminated') return statusLabel.failed;
@@ -53,9 +57,42 @@ export function runStatusLabel(run: Run): string {
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
 
-// A stalled tool call outranks the owner state: it is the one the operator can act on.
-function runningStatusLabel(run: Run): string {
-  if (run.toolCallAttention?.length) return 'Running · tool call needs attention';
+/** Whether a run shows stalled tool-call rows: only a running run does. */
+export function hasStalledToolCalls(run: Pick<Run, 'status' | 'toolCallAttention'>): boolean {
+  return run.status === 'running' && (run.toolCallAttention?.length ?? 0) > 0;
+}
+
+/**
+ * Whether a stalled call is only informational: the run recorded activity after the tool's
+ * last progress, and that activity is recent enough to explain the silence now.
+ *
+ * `last_activity_at` is a throttled heartbeat. The stream handles a provider event and then
+ * writes the heartbeat, so a heartbeat can land moments after the tool's last progress and
+ * then the run can go quiet for hours. Only activity inside the stall threshold is evidence
+ * of a run that is still moving; older activity is history, not liveness.
+ */
+export function toolCallSilenceIsInformational(
+  run: Pick<Run, 'toolCallAttention' | 'lastActivityAt'>,
+  now: number
+): boolean {
+  const calls = run.toolCallAttention;
+  if (calls === null || calls === undefined || calls.length === 0 || run.lastActivityAt == null)
+    return false;
+  const activityAt = Date.parse(run.lastActivityAt);
+  const activityAge = now - activityAt;
+  return calls.every(
+    call => activityAt > Date.parse(call.lastProgressAt) && activityAge <= call.thresholdMs
+  );
+}
+
+// A stalled tool call outranks the owner state: it is the one the operator can act on —
+// except when the run's own activity explains the silence, which the section calls
+// informational. The label then says what is observed instead of what to act on.
+function runningStatusLabel(run: Run, now: number): string {
+  if (run.toolCallAttention?.length)
+    return toolCallSilenceIsInformational(run, now)
+      ? 'Running · tool calls silent'
+      : 'Running · tool call needs attention';
   if (run.operatorPause?.state === 'requested') return 'Running · pause requested';
   if (run.ownerObservation === 'unreachable') return 'Running · owner not answering';
   if (run.ownerObservation === 'unknown') return 'Running · owner unknown';

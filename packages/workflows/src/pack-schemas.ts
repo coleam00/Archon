@@ -32,6 +32,8 @@ function getLog(): ReturnType<typeof createLogger> {
 export interface PackSchemaCatalog {
   /** The schema folder, as an error names it. */
   readonly folder: string;
+  /** Where the schema of a name is read from, as an error names it. */
+  readonly schemaPath: (name: string) => string;
   readonly entries: ReadonlyMap<string, PackSchemaEntry>;
   /** Why the folder could not be listed, when it could not. */
   readonly folderError?: string;
@@ -55,16 +57,17 @@ function catalogEntry(file: PackFile): PackSchemaEntry | undefined {
 export async function loadPackSchemas(files: PackFiles): Promise<PackSchemaCatalog> {
   if (files.kind === 'embedded') return embeddedPackSchemas(files);
   const folder = packFilePath(files, PACK_SHARED_SCHEMAS_PATH);
+  const schemaPath = (name: string): string => packFilePath(files, sharedSchemaPath(name));
   const listing = await listPackDirectory(files, PACK_SHARED_SCHEMAS_PATH);
   if ('problem' in listing) {
-    return { folder, entries: new Map(), folderError: listing.problem.message };
+    return { folder, schemaPath, entries: new Map(), folderError: listing.problem.message };
   }
   const entries = new Map<string, PackSchemaEntry>();
   for (const name of schemaNames(listing.names)) {
     const entry = catalogEntry(await readPackFile(files, sharedSchemaPath(name)));
     if (entry !== undefined) entries.set(name, entry);
   }
-  return { folder, entries };
+  return { folder, schemaPath, entries };
 }
 
 /** `loadPackSchemas` for a binary's embedded pack, which parsing reads synchronously. */
@@ -78,7 +81,11 @@ export function embeddedPackSchemas(files: EmbeddedPackFiles): PackSchemaCatalog
     const entry = catalogEntry(readEmbeddedPackFile(files, sharedSchemaPath(name)));
     if (entry !== undefined) entries.set(name, entry);
   }
-  return { folder: packFilePath(files, PACK_SHARED_SCHEMAS_PATH), entries };
+  return {
+    folder: packFilePath(files, PACK_SHARED_SCHEMAS_PATH),
+    schemaPath: name => packFilePath(files, sharedSchemaPath(name)),
+    entries,
+  };
 }
 
 function schemaNames(filenames: readonly string[]): string[] {
@@ -145,14 +152,14 @@ function resolveNodeOutputSchema(
   const label = typeof node.id === 'string' ? `Node '${node.id}'` : 'Node';
   if (context === undefined)
     return `${label}: output_format names schema '${name}', but named schemas need a packaged workflow`;
-  const { folder, entries, folderError } = context.schemas;
+  const { folder, schemaPath, entries, folderError } = context.schemas;
   if (!isValidWorkflowFolderSegment(name))
     return `${label}: invalid schema name '${name}': name a file in '${folder}' without its .yaml extension`;
   const entry = entries.get(name);
   if (entry === undefined) {
     return folderError !== undefined
       ? `${label}: schema '${name}' cannot be read: ${folderError}`
-      : `${label}: schema '${name}' not found at '${folder}/${name}.yaml'`;
+      : `${label}: schema '${name}' not found at '${schemaPath(name)}'`;
   }
   if ('error' in entry) return `${label}: ${entry.error}`;
   node.output_format = structuredClone(entry.schema);

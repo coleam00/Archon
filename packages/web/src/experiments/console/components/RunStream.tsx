@@ -1,380 +1,47 @@
-import { useMemo, type ReactElement } from 'react';
-import { MessageItem } from './MessageItem';
-import { ToolCallItem } from './ToolCallItem';
+import { useState, type ReactElement, type ReactNode } from 'react';
+import { MessageItem, MessageMarkdown } from './MessageItem';
+import { PathText, ToolCallItem } from './ToolCallItem';
 import { HookEventItem } from './HookEventItem';
 import { NodeDivider } from './NodeDivider';
 import { ArtifactItem } from './ArtifactItem';
-import type { InlineToolCall, Message } from '../primitives/message';
-import { isSystemCategory } from '../primitives/message';
-import { foldNodeRuns } from '../primitives/event';
-import type {
-  RunEvent,
-  RunNodeState,
-  NodeRun,
-  ArtifactEvent,
-  SystemEvent,
-  ErrorEvent,
-  TextEvent,
-} from '../primitives/event';
-import type { ProviderEvent, ProviderEventRecord, RunProviderEvents } from '../lib/provider-events';
 import { StreamCard } from './StreamCard';
+import type { ArtifactEvent, TextEvent } from '../primitives/event';
+import type { LogEntry, LogFilter, LogSection, Turn, TurnItem } from '../lib/run-log';
+import type { KnownPath } from '../lib/run-paths';
+import { formatCallDuration, formatClock, formatRelativeToBaseline } from '../lib/format';
+import { useStreamContext } from '../lib/stream-context';
 
 interface RunStreamProps {
-  messages: Message[];
-  events: RunEvent[];
-  /** The engine's node states (`run.nodes`); the only source of node status. */
-  nodes: readonly RunNodeState[];
-  /** The run's provider events by node (lib/provider-events.ts). */
-  providerEvents: RunProviderEvents;
-  showToolCalls: boolean;
+  /** The log `buildRunLog` built: sections, folds and node-blind cards, in order. */
+  entries: readonly LogEntry[];
+  filter: LogFilter;
+  /** Surface skip and stop reasons on node headers. */
   showSystem: boolean;
-  /** null shows every node; otherwise restrict the stream to one node's entries. */
-  selectedNodeId: string | null;
+  /** Show commands exactly as recorded, without path tokens. */
+  fullPaths: boolean;
+  knownPaths: readonly KnownPath[];
   /** The run is running or paused, so more entries can still arrive. */
   live: boolean;
-  /** The node a paused run waits at; the engine still reports it as running. */
-  waitingNodeId: string | null;
 }
+
+/** A turn with more calls than this shows the first {@link SHOWN_WHEN_CAPPED}. */
+const ITEMS_CAP = 5;
+const SHOWN_WHEN_CAPPED = 4;
 
 /**
- * Drop messages that carry no signal — no prose, no tool calls, no error.
- * These are usually workflow-plumbing artifacts that render as "(no content)"
- * cards otherwise.
- */
-function isMeaningful(m: Message): boolean {
-  if (m.content.trim().length > 0) return true;
-  if (m.toolCalls.length > 0) return true;
-  if (m.error !== null) return true;
-  return false;
-}
-
-interface SystemRow {
-  label: string;
-  detail: string;
-  timestamp: string;
-}
-
-type TimelineEntry =
-  | { kind: 'message'; key: string; at: number; message: Message }
-  // `nodeId` carries the owning node (provider-event tools) or null (message-inline
-  // tools are node-blind) — used only by the node filter, not for display.
-  | {
-      kind: 'tool';
-      key: string;
-      at: number;
-      call: InlineToolCall;
-      timestamp: string;
-      nodeId: string | null;
-    }
-  | {
-      kind: 'node';
-      key: string;
-      at: number;
-      node: NodeRun;
-      showDetail: boolean;
-      waiting: boolean;
-    }
-  | {
-      kind: 'hook';
-      key: string;
-      at: number;
-      event: Extract<ProviderEvent, { type: 'hook' }>;
-      timestamp: string;
-      nodeId: string;
-    }
-  | { kind: 'text'; key: string; at: number; event: TextEvent }
-  | { kind: 'artifact'; key: string; at: number; event: ArtifactEvent }
-  | { kind: 'system'; key: string; at: number; event: SystemEvent | ErrorEvent }
-  | { kind: 'system_row'; key: string; at: number; row: SystemRow };
-
-interface PairedToolCall {
-  record: ProviderEventRecord;
-  id: string;
-  timestamp: string;
-  /** The node that made the call: the record's `stepName`. */
-  nodeId: string;
-  call: InlineToolCall;
-}
-
-/**
- * One entry per `tool_call`, in emission order, completed by the `tool_call_update`
- * with the same `toolCallId` in the same attempt. Concurrent calls of one tool pair
- * correctly because the id, not the name or the order, joins them. A call with no
- * update yet is still running.
- */
-export function pairProviderToolCalls(providerEvents: RunProviderEvents): PairedToolCall[] {
-  const paired: PairedToolCall[] = [];
-  for (const [stepName, records] of providerEvents) {
-    const byId = new Map<string, PairedToolCall>();
-    for (const record of records) {
-      const { event } = record;
-      const key = JSON.stringify([record.attemptId, 'toolCallId' in event ? event.toolCallId : '']);
-      if (event.type === 'tool_call') {
-        const entry = openedToolCall(record, event, stepName, key);
-        byId.set(key, entry);
-        paired.push(entry);
-      } else if (event.type === 'tool_call_update') {
-        const entry = byId.get(key);
-        if (entry !== undefined) entry.call = completedToolCall(entry, record, event);
-      }
-    }
-  }
-  return paired;
-}
-
-function openedToolCall(
-  record: ProviderEventRecord,
-  event: Extract<ProviderEvent, { type: 'tool_call' }>,
-  stepName: string,
-  key: string
-): PairedToolCall {
-  return {
-    record,
-    id: `${stepName}:${key}`,
-    timestamp: record.observedAt,
-    nodeId: stepName,
-    call: {
-      name: event.title || event.name,
-      input: event.rawInput === undefined ? {} : event.rawInput,
-    },
-  };
-}
-
-function completedToolCall(
-  entry: PairedToolCall,
-  record: ProviderEventRecord,
-  event: Extract<ProviderEvent, { type: 'tool_call_update' }>
-): InlineToolCall {
-  return {
-    ...entry.call,
-    status: event.status,
-    ...(event.output !== undefined ? { output: event.output } : {}),
-    ...(event.outputTruncated === true ? { outputTruncated: true } : {}),
-    ...(event.exitCode !== undefined ? { exitCode: event.exitCode } : {}),
-    // A translated legacy row's time is its row's `created_at`, 1 s apart on
-    // SQLite, so it cannot time a call.
-    ...(record.attemptId !== null
-      ? { durationMs: Date.parse(record.observedAt) - Date.parse(entry.timestamp) }
-      : {}),
-  };
-}
-
-/**
- * The tool calls a run view shows. Provider events record every provider's calls with
- * their node; message-inline calls (`message.metadata.toolCalls`) carry no node and are
- * shown only for a run that recorded no tool events, so no call is shown twice.
- */
-export function runToolCalls(
-  messages: readonly Message[],
-  providerEvents: RunProviderEvents
-): { fromProviderEvents: PairedToolCall[]; showInline: boolean; count: number } {
-  const fromProviderEvents = pairProviderToolCalls(providerEvents);
-  const showInline = fromProviderEvents.length === 0;
-  return {
-    fromProviderEvents,
-    showInline,
-    count: showInline
-      ? messages.reduce((acc, m) => acc + m.toolCalls.length, 0)
-      : fromProviderEvents.length,
-  };
-}
-
-function messageEntries(messages: readonly Message[], showInline: boolean): TimelineEntry[] {
-  const entries: TimelineEntry[] = [];
-  for (const m of messages) {
-    const base = new Date(m.timestamp).getTime();
-    const meaningful = isMeaningful(m);
-    const isSystemy = isSystemCategory(m.category) || m.role === 'system';
-
-    if (isSystemy) {
-      // Framework chatter — surface as a compact system row instead of
-      // rendering as agent prose. Dispatch metadata gets its own row when
-      // present so the workflow name shows up explicitly.
-      if (m.dispatch !== null) {
-        entries.push({
-          kind: 'system_row',
-          key: `sm:dispatch:${m.id}`,
-          at: base,
-          row: {
-            label: 'Workflow dispatch',
-            detail: m.dispatch.workflowName,
-            timestamp: m.timestamp,
-          },
-        });
-      } else {
-        entries.push({
-          kind: 'system_row',
-          key: `sm:${m.id}`,
-          at: base,
-          row: {
-            label: m.category ?? 'System',
-            detail: m.content.split('\n')[0]?.slice(0, 160) ?? '',
-            timestamp: m.timestamp,
-          },
-        });
-      }
-      continue;
-    }
-
-    if (!meaningful) {
-      // Empty / no-signal messages — usually plumbing the SDK emits. Hide
-      // by default; behind System the user gets a noise row to see the
-      // gap that would otherwise be invisible.
-      entries.push({
-        kind: 'system_row',
-        key: `sm:noise:${m.id}`,
-        at: base,
-        row: {
-          label: 'Noise',
-          detail: `${m.role} · no content`,
-          timestamp: m.timestamp,
-        },
-      });
-      continue;
-    }
-
-    entries.push({ kind: 'message', key: `m:${m.id}`, at: base, message: m });
-    if (!showInline) continue;
-    m.toolCalls.forEach((call, idx) => {
-      entries.push({
-        kind: 'tool',
-        key: `t:${m.id}:${idx.toString()}`,
-        // Place tool calls just after the parent message so they appear right
-        // below it but don't collide across sibling messages.
-        at: base + idx + 1,
-        call,
-        timestamp: m.timestamp,
-        // Message-inline tools are node-blind — messages carry no step.
-        nodeId: null,
-      });
-    });
-  }
-  return entries;
-}
-
-function providerEntries(
-  providerEvents: RunProviderEvents,
-  nodeRuns: readonly NodeRun[],
-  toolCalls: readonly PairedToolCall[]
-): TimelineEntry[] {
-  const entries: TimelineEntry[] = [];
-
-  const nodeStatus = new Map(nodeRuns.map(r => [r.nodeId, r.status]));
-  const pairedTools = new Map(toolCalls.map(t => [t.record, t]));
-  for (const [stepName, records] of providerEvents) {
-    for (const record of records) {
-      const t = pairedTools.get(record);
-      if (t !== undefined) {
-        const status = nodeStatus.get(t.nodeId);
-        const unrecorded =
-          t.call.status === undefined && status !== undefined && status !== 'running';
-        entries.push({
-          kind: 'tool',
-          key: `pt:${t.id}`,
-          at: Date.parse(t.timestamp),
-          call: unrecorded ? { ...t.call, outcomeUnrecorded: true } : t.call,
-          timestamp: t.timestamp,
-          nodeId: t.nodeId,
-        });
-      } else if (record.event.type === 'hook') {
-        entries.push({
-          kind: 'hook',
-          key: `ph:${JSON.stringify([stepName, record.attemptId, record.seq])}`,
-          at: Date.parse(record.observedAt),
-          event: record.event,
-          timestamp: record.observedAt,
-          nodeId: stepName,
-        });
-      }
-    }
-  }
-  return entries;
-}
-
-/**
- * Merges conversation messages + workflow events into a single timeline. Tool calls
- * come from {@link runToolCalls}.
- *
- * What we deliberately skip here:
- *   - `approval` events — RunDetailPage renders an inline ApprovalPanel
- *     below the stream instead.
- *   - `text` / `error` events — messages are the source of truth for text;
- *     errors surface via the run status + action bar.
+ * The run log. One section per node, each turn followed by the calls it made, in the
+ * order the engine emitted them (lib/run-log.ts). Approvals render below the stream on
+ * the page, and errors surface in the run status and action bar.
  */
 export function RunStream({
-  messages,
-  events,
-  nodes,
-  providerEvents,
-  showToolCalls,
+  entries,
+  filter,
   showSystem,
-  selectedNodeId,
+  fullPaths,
+  knownPaths,
   live,
-  waitingNodeId,
 }: RunStreamProps): ReactElement | null {
-  // Single source for the folded nodes — consumed by both the timeline (one
-  // divider per node) and the node-filter window so they can't drift.
-  const nodeRuns = useMemo(() => foldNodeRuns(events, nodes), [events, nodes]);
-  const toolCalls = useMemo(
-    () => runToolCalls(messages, providerEvents),
-    [messages, providerEvents]
-  );
-
-  const timeline = useMemo<TimelineEntry[]>(() => {
-    const entries: TimelineEntry[] = [
-      ...messageEntries(messages, toolCalls.showInline),
-      ...providerEntries(providerEvents, nodeRuns, toolCalls.fromProviderEvents),
-    ];
-
-    // One divider per node, positioned at its first transition so it heads that
-    // node's events in the stream.
-    for (const nr of nodeRuns) {
-      entries.push({
-        kind: 'node',
-        key: `n:${nr.nodeId}`,
-        at: new Date(nr.startedAt).getTime(),
-        node: nr,
-        showDetail: showSystem,
-        waiting: nr.nodeId === waitingNodeId && nr.status === 'running',
-      });
-    }
-
-    entries.push(...runEventEntries(events));
-    entries.sort((a, b) => a.at - b.at);
-    return entries;
-  }, [messages, events, nodeRuns, toolCalls, providerEvents, showSystem, waitingNodeId]);
-
-  // The selected node's execution slice `[startedAt, nextNode.startedAt)`. Used as
-  // a positional fallback so node-blind entries (prose, artifacts, system rows, and
-  // message-inline tools of a run with no recorded tool events) still resolve to a
-  // node when filtering.
-  const nodeWindow = useMemo<{ start: number; end: number } | null>(() => {
-    if (selectedNodeId === null) return null;
-    const idx = nodeRuns.findIndex(r => r.nodeId === selectedNodeId);
-    if (idx === -1) return null;
-    const start = new Date(nodeRuns[idx].startedAt).getTime();
-    const next = nodeRuns[idx + 1];
-    return { start, end: next !== undefined ? new Date(next.startedAt).getTime() : Infinity };
-  }, [nodeRuns, selectedNodeId]);
-
-  const visible = timeline.filter(e => {
-    if (e.kind === 'tool' && !showToolCalls) return false;
-    if (e.kind === 'system' && !showSystem) return false;
-    if (e.kind === 'system_row' && !showSystem) return false;
-    // Node filter: isolate one node. Node markers, hooks and tools from provider events
-    // match by identity; every node-blind entry (prose, artifacts, system rows,
-    // legacy message-inline tools) falls back to the node's time window so a
-    // node's whole slice of the timeline stays visible.
-    if (selectedNodeId !== null) {
-      if (e.kind === 'node') return e.node.nodeId === selectedNodeId;
-      if (e.kind === 'hook') return e.nodeId === selectedNodeId;
-      if (e.kind === 'tool' && e.nodeId !== null) return e.nodeId === selectedNodeId;
-      return nodeWindow !== null && e.at >= nodeWindow.start && e.at < nodeWindow.end;
-    }
-    return true;
-  });
-
-  if (visible.length === 0) {
+  if (entries.length === 0) {
     // Only a live run is still waiting for anything; a finished one has its
     // outcome in the lifecycle line below the stream.
     if (!live) return null;
@@ -387,23 +54,96 @@ export function RunStream({
       </div>
     );
   }
-
-  return <div className="flex flex-col">{visible.map(renderTimelineEntry)}</div>;
+  const view: LogView = { filter, showSystem, fullPaths, knownPaths };
+  return <div className="flex flex-col">{entries.map(entry => renderEntry(entry, view))}</div>;
 }
 
-function runEventEntries(events: RunEvent[]): TimelineEntry[] {
-  const entries: TimelineEntry[] = [];
-  for (const e of events) {
-    const at = new Date(e.timestamp).getTime();
-    if (e.kind === 'artifact') {
-      entries.push({ kind: 'artifact', key: `a:${e.id}`, at, event: e });
-    } else if (e.kind === 'text') {
-      entries.push({ kind: 'text', key: `text:${e.id}`, at, event: e });
-    } else if (e.kind === 'system' || e.kind === 'error') {
-      entries.push({ kind: 'system', key: `s:${e.id}`, at, event: e });
+interface LogView {
+  filter: LogFilter;
+  showSystem: boolean;
+  fullPaths: boolean;
+  knownPaths: readonly KnownPath[];
+}
+
+function renderEntry(entry: LogEntry, view: LogView): ReactElement {
+  switch (entry.kind) {
+    case 'section':
+      return <SectionView key={entry.key} section={entry} view={view} />;
+    case 'fold':
+      return <FoldView key={entry.key} sections={entry.sections} view={view} />;
+    case 'message':
+      return (
+        <div key={entry.key} className="flex flex-col gap-2 py-4">
+          {/* The calls stored on a message ran before it was stored, and the card's text did
+              not announce them, so they are log rows ahead of it, as in a section. */}
+          <TurnItems items={entry.items} view={view} keepOpen={false} nested={false} />
+          {view.filter !== 'tools' ? <MessageItem message={entry.message} variant="log" /> : null}
+        </div>
+      );
+    case 'calls':
+      return (
+        <div key={entry.key} className="py-2">
+          <TurnItems items={entry.items} view={view} keepOpen={false} nested={false} />
+        </div>
+      );
+    case 'system': {
+      const ev = entry.event;
+      const isError = ev.kind === 'error';
+      return (
+        <CompactRow
+          key={entry.key}
+          timestamp={ev.timestamp}
+          kind={isError ? 'error' : 'system'}
+          label={isError ? 'Error' : ev.label}
+          detail={isError ? ev.message : ev.detail}
+        />
+      );
     }
+    case 'system_row':
+      return (
+        <CompactRow
+          key={entry.key}
+          timestamp={entry.row.timestamp}
+          kind="system"
+          label={entry.row.label}
+          detail={entry.row.detail}
+        />
+      );
+    default:
+      return (
+        <div key={entry.key} className="py-1">
+          <ContentEventItem event={entry.event} />
+        </div>
+      );
   }
-  return entries;
+}
+
+function CompactRow({
+  timestamp,
+  kind,
+  label,
+  detail,
+}: {
+  timestamp: string;
+  kind: 'error' | 'system';
+  label: string;
+  detail: string;
+}): ReactElement {
+  return (
+    <div className="py-1">
+      <StreamCard
+        timestamp={timestamp}
+        kind={kind}
+        compact
+        label={label}
+        headerRight={
+          detail.length > 0 ? (
+            <span className="truncate font-mono text-console-11 text-text-secondary">{detail}</span>
+          ) : null
+        }
+      />
+    </div>
+  );
 }
 
 function ContentEventItem({ event }: { event: TextEvent | ArtifactEvent }): ReactElement {
@@ -414,94 +154,274 @@ function ContentEventItem({ event }: { event: TextEvent | ArtifactEvent }): Reac
   );
 }
 
-function renderTimelineEntry(entry: TimelineEntry): ReactElement {
-  switch (entry.kind) {
-    case 'message': {
-      return (
-        <div key={entry.key} className="py-4">
-          <MessageItem message={entry.message} variant="log" />
-        </div>
-      );
-    }
-    case 'tool': {
-      return <ToolCallItem key={entry.key} call={entry.call} timestamp={entry.timestamp} />;
-    }
-    case 'hook': {
-      return <HookEventItem key={entry.key} event={entry.event} timestamp={entry.timestamp} />;
-    }
-    case 'node': {
-      return (
-        <NodeDivider
-          key={entry.key}
-          nodeId={entry.node.nodeId}
-          nodeName={entry.node.nodeName}
-          status={entry.node.status}
-          durationMs={entry.node.durationMs}
-          timestamp={entry.node.startedAt}
-          costUsd={entry.node.costUsd}
-          costPartial={entry.node.costPartial}
-          costScope={entry.node.costScope}
-          numTurns={entry.node.numTurns}
-          tokens={entry.node.tokens}
-          stopReason={entry.node.stopReason}
-          skipReason={entry.node.skipReason}
-          skipExpr={entry.node.skipExpr}
-          fanOutOutcome={entry.node.fanOutOutcome}
-          output={entry.node.output}
-          error={entry.node.error}
-          failureKind={entry.node.failureKind}
-          showDetail={entry.showDetail}
-          waiting={entry.waiting}
-        />
-      );
-    }
-    case 'system': {
-      const ev = entry.event;
-      const isError = ev.kind === 'error';
-      const label = isError ? 'Error' : ev.label;
-      const detail = isError ? ev.message : ev.detail;
-      return (
-        <div key={entry.key} className="py-1">
-          <StreamCard
-            timestamp={ev.timestamp}
-            kind={isError ? 'error' : 'system'}
-            compact
-            label={label}
-            headerRight={
-              detail.length > 0 ? (
-                <span className="truncate font-mono text-console-11 text-text-secondary">
-                  {detail}
-                </span>
-              ) : null
-            }
-          />
-        </div>
-      );
-    }
-    case 'system_row': {
-      return (
-        <div key={entry.key} className="py-1">
-          <StreamCard
-            timestamp={entry.row.timestamp}
-            kind="system"
-            compact
-            label={entry.row.label}
-            headerRight={
-              entry.row.detail.length > 0 ? (
-                <span className="truncate font-mono text-console-11 text-text-secondary">
-                  {entry.row.detail}
-                </span>
-              ) : null
-            }
-          />
-        </div>
-      );
-    }
-    default:
-      return (
-        <div key={entry.key} className="py-1">
-          <ContentEventItem event={entry.event} />
-        </div>
-      );
+function RelativeTime({ timestamp }: { timestamp: string }): ReactElement {
+  const { runStartedAt } = useStreamContext();
+  return (
+    <time
+      dateTime={timestamp}
+      title={formatClock(timestamp)}
+      className="w-14 shrink-0 font-mono text-console-12 tabular-nums text-text-tertiary"
+    >
+      {formatRelativeToBaseline(timestamp, runStartedAt)}
+    </time>
+  );
+}
+
+function SectionHeader({ section, view }: { section: LogSection; view: LogView }): ReactElement {
+  const node = section.node;
+  if (node === null) {
+    // A step with recorded events and no node of that id (a loop group's or fan-out's
+    // prefixed step): it has no engine state to show.
+    return (
+      <div className="flex items-center gap-4 border-b border-border/60 py-2.75">
+        <RelativeTime timestamp={section.turns[0]?.timestamp ?? ''} />
+        <span className="font-mono text-console-13 font-semibold text-text-primary">
+          {section.stepName}
+        </span>
+        {section.toolCallCount > 0 ? (
+          <span className="ml-auto font-mono text-console-12 text-text-tertiary">
+            {`${section.toolCallCount.toString()} tool call${section.toolCallCount === 1 ? '' : 's'}`}
+          </span>
+        ) : null}
+      </div>
+    );
   }
+  return (
+    <NodeDivider
+      nodeId={node.nodeId}
+      nodeName={node.nodeName}
+      status={node.status}
+      durationMs={node.durationMs}
+      timestamp={node.startedAt}
+      costUsd={node.costUsd}
+      costPartial={node.costPartial}
+      costScope={node.costScope}
+      numTurns={node.numTurns}
+      tokens={node.tokens}
+      stopReason={node.stopReason}
+      skipReason={node.skipReason}
+      skipExpr={node.skipExpr}
+      fanOutOutcome={node.fanOutOutcome}
+      output={node.output}
+      structuredOutput={node.structuredOutput}
+      toolCallCount={section.toolCallCount}
+      error={node.error}
+      failureKind={node.failureKind}
+      showDetail={view.showSystem}
+      waiting={section.waiting}
+    />
+  );
+}
+
+function SectionView({ section, view }: { section: LogSection; view: LogView }): ReactElement {
+  const worktree = view.knownPaths.find(p => p.kind === 'worktree');
+  const running = section.node?.status === 'running';
+  return (
+    <div className="flex flex-col">
+      <SectionHeader section={section} view={view} />
+      {section.inWorktree && !view.fullPaths && worktree !== undefined ? (
+        <p className="ml-18 py-1.5 text-console-12 text-text-tertiary">
+          Commands run in <PathText text={worktree.path} knownPaths={[worktree]} /> unless they say
+          otherwise
+        </p>
+      ) : null}
+      {section.turns.map((turn, idx) => (
+        <TurnView
+          key={turn.key}
+          turn={turn}
+          view={view}
+          // Live calls stay visible: a running node's last turn never collapses.
+          keepOpen={running && idx === section.turns.length - 1}
+        />
+      ))}
+    </div>
+  );
+}
+
+function TurnView({
+  turn,
+  view,
+  keepOpen,
+}: {
+  turn: Turn;
+  view: LogView;
+  keepOpen: boolean;
+}): ReactElement {
+  return (
+    <div className="flex flex-col py-2">
+      {turn.text !== null && view.filter !== 'tools' ? (
+        <div className="flex items-start gap-4">
+          <RelativeTime timestamp={turn.timestamp} />
+          <div
+            className="min-w-0 flex-1 rounded-console-12 border bg-[color:var(--surface-elevated)] px-4 py-3"
+            style={{ borderColor: 'var(--border)', borderLeft: '3px solid var(--brand-violet)' }}
+          >
+            <MessageMarkdown content={turn.text.trim()} log />
+          </div>
+        </div>
+      ) : null}
+      <TurnItems items={turn.items} view={view} keepOpen={keepOpen} nested={turn.text !== null} />
+    </div>
+  );
+}
+
+function plural(n: number, noun: string): string {
+  return `${n.toString()} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * A turn's calls and hooks, capped when there are many, or one control under "What it said".
+ * `nested` hangs them under the turn's text. A turn with no text (calls before any text, or
+ * the calls between two messages of an older run) did not announce them, so its calls are
+ * rows of the log, each with its time in the gutter.
+ */
+function TurnItems({
+  items,
+  view,
+  keepOpen,
+  nested,
+}: {
+  items: readonly TurnItem[];
+  view: LogView;
+  keepOpen: boolean;
+  nested: boolean;
+}): ReactElement | null {
+  const [expanded, setExpanded] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const first = items[0];
+  if (first === undefined) return null;
+
+  if (view.filter === 'said' && !expanded) {
+    const control = (
+      <button
+        type="button"
+        aria-expanded={false}
+        onClick={() => {
+          setExpanded(true);
+        }}
+        className={nested ? ITEMS_CONTROL : ROW_CONTROL}
+      >
+        {collapsedItemsLabel(items)}
+      </button>
+    );
+    return nested ? control : <GutterRow timestamp={first.timestamp}>{control}</GutterRow>;
+  }
+
+  const capped = items.length > ITEMS_CAP && !keepOpen;
+  const shown = capped && !showAll ? items.slice(0, SHOWN_WHEN_CAPPED) : items;
+  return (
+    <div className="flex flex-col">
+      <div className={nested ? NESTED_ITEMS : 'flex flex-col'}>
+        {shown.map(item => (
+          <TurnItemRow key={item.key} item={item} view={view} nested={nested} />
+        ))}
+      </div>
+      {capped ? (
+        <button
+          type="button"
+          aria-expanded={showAll}
+          onClick={() => {
+            setShowAll(v => !v);
+          }}
+          className={ITEMS_CONTROL}
+        >
+          {showAll ? 'Show fewer' : `Show ${(items.length - SHOWN_WHEN_CAPPED).toString()} more`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+const ROW_CONTROL =
+  'py-1 text-left font-mono text-console-12 text-text-tertiary hover:text-text-primary';
+const ITEMS_CONTROL = `ml-18 ${ROW_CONTROL}`;
+const NESTED_ITEMS = 'ml-18 flex flex-col border-l border-border/60 pl-2';
+
+/** A row of the log: its time in the gutter, then its content. */
+function GutterRow({
+  timestamp,
+  children,
+}: {
+  timestamp: string;
+  children: ReactNode;
+}): ReactElement {
+  return (
+    <div className="flex items-start gap-4">
+      <RelativeTime timestamp={timestamp} />
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+/** What "What it said" shows for a turn's items: the call count and their total time. */
+function collapsedItemsLabel(items: readonly TurnItem[]): string {
+  const tools = items.filter(
+    (item): item is Extract<TurnItem, { kind: 'tool' }> => item.kind === 'tool'
+  );
+  if (tools.length === 0) return plural(items.length, 'hook event');
+  const totalMs = tools.reduce((acc, item) => acc + (item.call.durationMs ?? 0), 0);
+  const total = totalMs > 0 ? ` · ${formatCallDuration(totalMs)}` : '';
+  return `${plural(tools.length, 'tool call')}${total}`;
+}
+
+function TurnItemRow({
+  item,
+  view,
+  nested,
+}: {
+  item: TurnItem;
+  view: LogView;
+  nested: boolean;
+}): ReactElement {
+  // A hook card carries its own time.
+  if (item.kind === 'hook') return <HookEventItem event={item.event} timestamp={item.timestamp} />;
+  const row = (
+    <ToolCallItem
+      call={item.call}
+      timestamp={item.timestamp}
+      variant="log"
+      knownPaths={view.knownPaths}
+      fullPaths={view.fullPaths}
+    />
+  );
+  return nested ? row : <GutterRow timestamp={item.timestamp}>{row}</GutterRow>;
+}
+
+/** Consecutive nodes that were skipped or finished in under 5 s, as one expandable row. */
+function FoldView({
+  sections,
+  view,
+}: {
+  sections: readonly LogSection[];
+  view: LogView;
+}): ReactElement {
+  const skipped = sections.filter(s => s.node?.status === 'skipped').length;
+  const done = sections.length - skipped;
+  const label = [
+    plural(sections.length, 'step'),
+    ...(done > 0 ? [`${done.toString()} done in under 5 s`] : []),
+    ...(skipped > 0 ? [`${skipped.toString()} skipped`] : []),
+  ].join(' · ');
+  return (
+    <details className="border-b border-border/60 py-2">
+      <summary className="flex cursor-pointer list-none items-center gap-4 font-mono text-console-12 text-text-secondary hover:text-text-primary">
+        <RelativeTime timestamp={sections[0]?.node?.startedAt ?? ''} />
+        <span aria-hidden className="flex gap-1">
+          {sections.map(s => (
+            <span
+              key={s.key}
+              title={`${s.node?.nodeName ?? s.stepName}: ${s.node?.status ?? ''}`}
+              className={`h-1.75 w-1.75 rounded-full ${s.node?.status === 'skipped' ? 'bg-text-tertiary/50' : 'bg-success'}`}
+            />
+          ))}
+        </span>
+        <span>{label}</span>
+      </summary>
+      <div className="flex flex-col pt-1">
+        {sections.map(s => (
+          <SectionView key={s.key} section={s} view={view} />
+        ))}
+      </div>
+    </details>
+  );
 }
