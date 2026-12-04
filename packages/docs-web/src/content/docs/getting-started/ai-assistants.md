@@ -242,6 +242,12 @@ Every session starts from `~/.pi/agent/settings.json`, with `<repo>/.pi/settings
 
 Pi keeps its native context-file discovery: `~/.pi/agent/AGENTS.md`, plus `AGENTS.md` or `CLAUDE.md` in the project and its parent directories. `AGENTS.override.md` replaces the ordinary file in the same directory.
 
+### Retries
+
+Pi retries a failed model request inside its own agent loop, under the `retry` block of Pi's own settings; Archon adds no switch of its own. Each attempt shows in the run log as a `pi.auto_retry` warning. A turn that still fails reaches the node with the class justified by the HTTP status at the start of its error text, or as `unknown` when the text starts some other way, and that class decides whether the node's own `retry:` tries again. [Pi retries inside its own runtime](/reference/workflow-language/#pi-retries-inside-its-own-runtime) says which failures Pi retries and how its attempts multiply with the node's, and [the usage-limit wait](/reference/configuration/#workflow-attention-and-continuation-settings) says when a rate-limited run pauses instead of failing.
+
+A local model server that reloads its weights after a restart can outlast Pi's default retry budget; raise `retry.maxRetries` or `retry.baseDelayMs` in Pi's settings for it.
+
 ### Extensions
 
 Pi extensions are packages installed with `pi install npm:<package>`, or your own local files, that hook into the agent's lifecycle. They can add tools, intercept tool calls or block for human review. Archon loads them by default.

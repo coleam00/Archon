@@ -1,5 +1,6 @@
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
+import { printItemLine } from './workflow-run-items';
 import { existsSync, readdirSync, type Dirent } from 'node:fs';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -86,6 +87,7 @@ export async function printStatusRun(
   const age = formatAge(run.started_at);
   console.log(`  ID:     ${run.id}`);
   console.log(`  Name:   ${run.workflow_name}`);
+  printItemLine(run.item_key);
   console.log(`  Path:   ${run.working_path ?? '(none)'}`);
   console.log(`  Status: ${run.status}`);
   // Only a run reported unreachable has a move to name; `unknown` has none.

@@ -155,6 +155,13 @@ export async function recordWakePass(
  * How old the watch/serve record must be before its gone writer counts: a hand watch and
  * serve's scheduler can both write it, and a live co-writer rewrites it within one pass, so
  * the last writer being gone proves nothing until two passes have gone by.
+ *
+ * Accepted window: a waker records only when its pass settles. A second writer that records
+ * and exits while the first is still in a pass longer than this grace leaves the record
+ * naming the gone writer, so `no_waker` is listed while the first is alive. It clears when
+ * that pass settles and the live waker records again, so the false signal can last as long
+ * as the running pass. A future fix is a waker that refreshes its own record during a pass,
+ * which would keep this stored shape.
  */
 export const CO_WRITER_GRACE_MS = 2 * WAKE_PASS_INTERVAL_MS;
 

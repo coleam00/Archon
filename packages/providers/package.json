@@ -1,6 +1,6 @@
 {
   "name": "@archon/providers",
-  "version": "0.17.2",
+  "version": "0.18.0",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -184,6 +184,9 @@
     ],
     [
       "src/community/pi/provider.integration.test.ts"
+    ],
+    [
+      "src/community/pi/retry.integration.test.ts"
     ],
     [
       "src/community/pi/structured-output-tool.integration.test.ts"

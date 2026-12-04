@@ -12,6 +12,7 @@ import { bashInvocation } from './bash-invocation';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   buildSubprocessDockerArgs,
+  execOwnedProcessGroup,
   containerCommandName,
   isSubprocessTimeout,
   NODE_OUTPUT_MAX_BYTES,
@@ -27,6 +28,38 @@ const TEST_OUTPUT_LIMIT = 64 * 1024;
 
 test('a node may write 64 MiB to each stream by default', () => {
   expect(NODE_OUTPUT_MAX_BYTES).toBe(64 * 1024 * 1024);
+});
+
+posixOnly('an owned probe group reports a surviving tree even after root success', async () => {
+  const child = Object.defineProperties(new childProcess.ChildProcess(), {
+    pid: { value: 424242 },
+    stdin: { value: null },
+    stdout: { value: null },
+    stderr: { value: null },
+    stdio: { value: [] },
+  });
+  const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
+  const kill = spyOn(process, 'kill').mockImplementation(() => {
+    throw Object.assign(new Error('cannot confirm process group stopped'), { code: 'EIO' });
+  });
+  try {
+    const pending = execOwnedProcessGroup('mock-probe', [], {
+      cwd: import.meta.dir,
+      env: {},
+      maxBuffer: NODE_OUTPUT_MAX_BYTES,
+    }).then(
+      () => undefined,
+      (error: unknown) => error as RawSubprocessRejection
+    );
+    child.emit('exit', 0, null);
+    child.emit('close', 0, null);
+    const failure = await pending;
+    expect(failure?.treeSurvived).toBe(true);
+    expect(failure && isSubprocessTimeout(failure)).toBe(false);
+  } finally {
+    kill.mockRestore();
+    spawn.mockRestore();
+  }
 });
 
 test.each([

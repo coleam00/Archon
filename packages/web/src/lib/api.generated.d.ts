@@ -7147,6 +7147,7 @@ export interface components {
       /** Format: date-time */
       files_retired_at: string | null;
       codebase_name: string | null;
+      item_key: string | null;
       platform_type: string | null;
       worker_platform_id: string | null;
       parent_platform_id: string | null;
