@@ -35,10 +35,10 @@ export async function selectCredential(
     return { kind: 'missing', message: `credential environment ${names.join(' or ')} is empty` };
   }
   if (github) {
-    // An App refresh runs `gh` in the host environment unless the caller says its
-    // credential environment is a resolved run environment (see DispatchOptions).
-    const ghEnv = refreshApp && appRefreshInCredentialEnv ? credentialEnv : hostEnv;
-    const credential = await readGhCredential(host, credentialEnv, ghEnv, refreshApp);
+    const credential = await readGhCredential(host, credentialEnv, hostEnv, {
+      refreshApp,
+      appRefreshInCredentialEnv,
+    });
     if (credential) return credential;
   }
   if (names.length === 0) return { kind: 'none' };
@@ -51,9 +51,15 @@ export async function selectCredential(
 async function readGhCredential(
   host: string,
   credentialEnv: NodeJS.ProcessEnv,
-  ghEnv: NodeJS.ProcessEnv,
-  refreshApp: boolean
+  hostEnv: NodeJS.ProcessEnv,
+  {
+    refreshApp,
+    appRefreshInCredentialEnv,
+  }: { refreshApp: boolean; appRefreshInCredentialEnv: boolean }
 ): Promise<ResolvedForgeCredential | undefined> {
+  // An App refresh runs `gh` in the host environment unless the caller says its
+  // credential environment is a resolved run environment (see DispatchOptions).
+  const ghEnv = refreshApp && appRefreshInCredentialEnv ? credentialEnv : hostEnv;
   try {
     const { stdout } = await execFileAsync('gh', ['auth', 'token', '--hostname', host], {
       env: {
