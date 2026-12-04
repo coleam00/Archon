@@ -88,3 +88,8 @@ export function readCancelledByNode(
   const parsed = cancelledByNodeSchema.safeParse(metadata?.[CANCELLED_BY_NODE_METADATA_KEY]);
   return parsed.success ? { nodeId: parsed.data.node_id, reason: parsed.data.reason } : undefined;
 }
+
+/** The sentence that reports a run ended by its own `cancel:` node: the node and its reason. */
+export function cancelledByNodeLabel({ nodeId, reason }: CancelledByNode): string {
+  return `Ended by the workflow at node '${nodeId}': ${reason}`;
+}

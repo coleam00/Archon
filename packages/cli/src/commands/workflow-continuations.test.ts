@@ -254,6 +254,26 @@ test('a handed-off continuation is reported with its observed status, not as com
   });
 });
 
+test('a continuation ended by its own cancel node is reported as cancelled_by_node and the pass succeeds', async () => {
+  scan.mockResolvedValue([
+    {
+      runId: 'halted',
+      kind: 'accepted',
+      run: makeTestWorkflowRun(),
+      settled: Promise.resolve({
+        success: true,
+        workflowRunId: 'halted',
+        cancelledByNode: { nodeId: 'stop', reason: 'rejected' },
+      }),
+    },
+  ]);
+  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
+  expect(output[0]).toMatchObject({
+    ok: true,
+    outcomes: [{ runId: 'halted', status: 'cancelled_by_node' }],
+  });
+});
+
 test('a continuation refused for capacity is reported as what it is and the pass succeeds', async () => {
   scan.mockResolvedValue([
     {
