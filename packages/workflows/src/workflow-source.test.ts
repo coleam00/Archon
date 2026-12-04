@@ -616,6 +616,72 @@ describe("a run's own source versus a child's discovery root", () => {
     expect((await resolveRunSourceCapture(metadata))?.anchor.root).toBe(capture!.anchor.root);
   });
 
+  test('CHECK-26 INTEG-7 a captured own command that fails to read never falls back to the shared one', async () => {
+    const { source, target, runArtifacts } = await createSandbox();
+    const pack = join(source, '.archon', 'workflows', 'pack');
+    await mkdir(join(pack, '.shared', 'commands'), { recursive: true });
+    await writeFile(join(pack, '.shared', 'commands', 'local.md'), 'must not fall back');
+    await writeFile(join(pack, 'flow', 'commands', 'local.md'), 'captured local command');
+    await writeFile(
+      join(pack, 'flow', 'flow.yaml'),
+      'name: flow\ndescription: Captured flow\nnodes:\n  - id: local\n    command: local\n'
+    );
+    const capture = await captureWorkflowSource({
+      sourceRoot: source,
+      captureRoot: captureRootIn(runArtifacts),
+    });
+    const capturedOwn = join(
+      capture.anchor.root,
+      'project',
+      '.archon',
+      'workflows',
+      'pack',
+      'flow',
+      'commands',
+      'local.md'
+    );
+    const { RunSourceUnreadableError, loadNodeCommandPrompt } = await import('./dag/node-source');
+    const { formatPackagedResourceReference } = await import('./packaged-workflow');
+    const command = formatPackagedResourceReference(
+      { source: 'project', pack: 'pack', workflow: 'flow' },
+      'local'
+    );
+    const roots = capturedSourceRoots(capture.anchor);
+    const realRead = fs.readFile;
+    const lost = spyOn(fs, 'readFile').mockImplementation((async (path, options) => {
+      if (path === capturedOwn && options === 'utf-8') {
+        throw Object.assign(new Error('captured file disappeared'), {
+          code: 'ENOENT',
+          syscall: 'open',
+          path,
+        });
+      }
+      return realRead(path, options);
+    }) as typeof fs.readFile);
+    try {
+      const runLayers = {
+        cwd: target,
+        deps,
+        workflowSourceRoots: roots,
+        configuredCommandFolder: undefined,
+      };
+      await expect(loadNodeCommandPrompt(runLayers, command, 'local')).rejects.toBeInstanceOf(
+        RunSourceUnreadableError
+      );
+      expect(
+        lost.mock.calls.some(([file, options]) => file === capturedOwn && options === 'utf-8')
+      ).toBe(true);
+      expect(
+        lost.mock.calls.some(
+          ([file, options]) =>
+            String(file).endsWith(join('.shared', 'commands', 'local.md')) && options === 'utf-8'
+        )
+      ).toBe(false);
+    } finally {
+      lost.mockRestore();
+    }
+  });
+
   test('new and pre-change version-1 records both remain readable', async () => {
     const root = await createTempRoot();
     const oldRecord = recorded(root, root);

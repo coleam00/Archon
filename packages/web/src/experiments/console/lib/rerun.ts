@@ -1,6 +1,8 @@
 /**
- * The re-run link: a run's console path with the query the draft card reads to start
- * the same run again (workflow, message, and the declared inputs it was supplied with).
+ * The start-run link: a project's console path with the query the draft card reads to
+ * open itself filled. A re-run carries the run's workflow, message, and the declared
+ * inputs it was supplied with; a link that starts a new run carries only a message and
+ * leaves the workflow to the operator.
  */
 import type { Run } from '../primitives/run';
 
@@ -10,7 +12,8 @@ const MESSAGE = 'message';
 const INPUT_PREFIX = 'input.';
 
 export interface Rerun {
-  workflow: string;
+  /** Null when the link leaves the workflow to the operator. */
+  workflow: string | null;
   message: string | null;
   inputs: Record<string, string>;
 }
@@ -25,6 +28,12 @@ export function rerunPath(
   return `/console/p/${run.projectId}?${params.toString()}`;
 }
 
+/** Opens the project's draft card with `message` filled and no workflow chosen. */
+export function startRunPath(projectId: string, message: string): string {
+  const params = new URLSearchParams({ [RERUN]: '1', [MESSAGE]: message });
+  return `/console/p/${projectId}?${params.toString()}`;
+}
+
 /**
  * The re-run a query asks for, and the query without it, so a reload does not
  * re-trigger it. Null when the query is not a re-run.
@@ -37,8 +46,13 @@ export function takeRerun(params: URLSearchParams): { rerun: Rerun; rest: URLSea
     if (key.startsWith(INPUT_PREFIX)) inputs[key.slice(INPUT_PREFIX.length)] = value;
     else if (key !== RERUN && key !== WORKFLOW && key !== MESSAGE) rest.append(key, value);
   }
+  const workflow = params.get(WORKFLOW);
   return {
-    rerun: { workflow: params.get(WORKFLOW) ?? '', message: params.get(MESSAGE), inputs },
+    rerun: {
+      workflow: workflow === null || workflow === '' ? null : workflow,
+      message: params.get(MESSAGE),
+      inputs,
+    },
     rest,
   };
 }

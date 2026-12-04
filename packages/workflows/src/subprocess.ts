@@ -58,7 +58,7 @@ export type RawSubprocessRejection = Omit<ExecFileException, 'signal'> & {
   /** The owned group deadline expired, independent of the eventual exit code. */
   timedOut?: boolean;
   /**
-   * A node's deadline expired but its process tree could not be ended. That is a failure,
+   * An owned process tree could not be confirmed stopped. That is a failure,
    * never a timeout `on_timeout: skip` could pass over while the tree may still run.
    */
   treeSurvived?: true;
@@ -67,9 +67,9 @@ export type RawSubprocessRejection = Omit<ExecFileException, 'signal'> & {
   /** Spawn's close event includes null when the command exited without a signal. */
   signal?: string | null;
   /**
-   * The node's output passed {@link NODE_OUTPUT_MAX_BYTES}; the kept stream is cut short
-   * and must not be read as complete. `stream` and `receivedBytes` are known only on the
-   * owned-group path: execFile does not say which stream overflowed.
+   * The node's output passed its limit; the kept stream is cut short and must not be read
+   * as complete. `stream` and `receivedBytes` are known only on the owned-group path:
+   * execFile does not say which stream overflowed.
    */
   outputLimit?: OutputLimit;
 };
@@ -245,6 +245,7 @@ function armNodeLifeline(pgid: number, onError: (error: Error) => void): () => v
   const watcher = spawn('/bin/sh', ['-c', NODE_LIFELINE, 'archon-node-lifeline', String(pgid)], {
     detached: true,
     stdio: ['pipe', 'ignore', 'ignore'],
+    windowsHide: true,
   });
   watcher.unref();
   watcher.once('error', onError);
@@ -313,6 +314,8 @@ type SubprocessOptions = {
   env: NodeJS.ProcessEnv;
   protectedEnvKeys?: readonly string[];
   protectedCredentialValues?: readonly string[];
+  /** Per-stream limit; absent means {@link NODE_OUTPUT_MAX_BYTES}. Only tests set it. */
+  outputLimitBytes?: number;
   retention: SubprocessRetention | { standalone: true };
 } & (
   | {
@@ -354,6 +357,7 @@ export async function runSubprocess(
   // the failure path would be the security hole, not a style difference.
   const credentialValues = subprocessCredentialValues(execContext, options);
   const retention = options.retention;
+  const outputLimitBytes = options.outputLimitBytes ?? NODE_OUTPUT_MAX_BYTES;
   // Container env is delivered in argv, while either execution mode can echo a
   // credential in output. Sanitize at the shared boundaries below so every downstream
   // reader — the rejection's consumers and the retained evidence alike — sees the same
@@ -368,9 +372,9 @@ export async function runSubprocess(
               env: options.env,
               input: options.input,
             }),
-            { timeout: options.timeout, input: options.input, maxBuffer: NODE_OUTPUT_MAX_BYTES }
+            { timeout: options.timeout, input: options.input, maxBuffer: outputLimitBytes }
           )
-        : await execHostSubprocess(cmd, args, options, subprocessEnv);
+        : await execHostSubprocess(cmd, args, options, subprocessEnv, outputLimitBytes);
 
     result.stderr = redactCredentialValues(result.stderr, credentialValues);
     // Retention is the EVIDENCE copy, taken from a redacted-then-capped copy of the
@@ -397,7 +401,7 @@ export async function runSubprocess(
     // execFile's overflow message names neither the limit nor the node; the owned group
     // already set `outputLimit`. Branch on the code, never on Node's message text.
     if (raw.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && !raw.outputLimit) {
-      raw.outputLimit = { limitBytes: NODE_OUTPUT_MAX_BYTES };
+      raw.outputLimit = { limitBytes: outputLimitBytes };
       raw.message = describeOutputLimit(raw.outputLimit);
     }
     const rejection = redactSubprocessError(raw, credentialValues);
@@ -443,9 +447,10 @@ function execHostSubprocess(
   cmd: string,
   args: string[],
   options: SubprocessOptions,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  outputLimitBytes: number
 ): Promise<{ stdout: string; stderr: string }> {
-  const shared = { cwd: options.cwd, timeout: options.timeout, env };
+  const shared = { cwd: options.cwd, timeout: options.timeout, env, maxBuffer: outputLimitBytes };
   if (options.ownProcessGroup) return execOwnedProcessGroup(cmd, args, shared);
   const recorded =
     nodeProcessRecorder && (nodeProcessRecorder.mode === 'shared' || options.endTreeOnTimeout);
@@ -461,17 +466,16 @@ function execHostSubprocess(
       },
     });
   }
-  return execFileAsync(cmd, args, {
-    ...shared,
-    input: options.input,
-    maxBuffer: NODE_OUTPUT_MAX_BYTES,
-  });
+  return execFileAsync(cmd, args, { ...shared, input: options.input });
 }
 
 // Explicit <&0 keeps bash from replacing the background watcher's stdin with /dev/null.
 // Only the owner holds the write end; EOF covers even SIGKILL, without signal handlers.
 const SETUP_LIFELINE =
   '{ while IFS= read -r; do :; done; kill -KILL 0; } <&0 >/dev/null 2>&1 &\n"$@" </dev/null';
+// A payload uses a separate pipe; exec preserves the authored shell's exit/signal identity.
+const INPUT_LIFELINE =
+  '{ while IFS= read -r; do :; done; kill -KILL 0; } <&3 >/dev/null 2>&1 &\nexec "$@"';
 const TERMINATION_CONFIRM_MS = 1000;
 
 async function confirmGroupGone(pid: number): Promise<void> {
@@ -520,7 +524,11 @@ type OwnedProcessGroupOptions = {
   cwd: string;
   timeout?: number;
   env: NodeJS.ProcessEnv;
-} & ({ node?: NodeProcessOptions; input?: never } | { node: NodeProcessOptions; input?: string });
+  /** As execFile's: the most each stream may write before the group is ended. */
+  maxBuffer: number;
+  input?: string;
+  node?: NodeProcessOptions;
+};
 
 /** One spawned group, and the evidence its handlers record until it settles. */
 interface OwnedGroup {
@@ -531,8 +539,9 @@ interface OwnedGroup {
   readonly node: NodeProcessOptions | undefined;
   readonly recorder: NodeProcessRecorder | undefined;
   readonly posix: boolean;
-  /** A setup command, run under the watcher that ends its group when the owner's pipe closes. */
-  readonly lifeline: boolean;
+  /** An unrecorded command's watcher ends its group when the owner's pipe closes. */
+  readonly lifeline: false | 'setup' | 'input';
+  readonly maxBuffer: number;
   /** Chunks kept so far, joined once at settle; never more than the limit in total. */
   stdout: StreamOutput;
   stderr: StreamOutput;
@@ -552,7 +561,6 @@ interface StreamOutput {
   received: number;
 }
 
-/** Exported for tests, which mock it where a Windows bash or script node runs through it. */
 export async function execOwnedProcessGroup(
   cmd: string,
   args: string[],
@@ -582,14 +590,23 @@ function spawnOwnedGroup(
 ): OwnedGroup {
   const { node } = options;
   const posix = process.platform !== 'win32';
-  const lifeline = posix && !node;
-  const child = spawn(cmd, lifeline ? ['-c', SETUP_LIFELINE, 'archon-setup', cmd, ...args] : args, {
-    cwd: options.cwd,
-    env: options.env,
-    windowsHide: true,
-    detached: posix,
-    stdio: [lifeline || node ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-  });
+  const lifeline = posix && !node ? (options.input === undefined ? 'setup' : 'input') : false;
+  const inputLifeline = lifeline === 'input';
+  const child = spawn(
+    cmd,
+    lifeline
+      ? ['-c', inputLifeline ? INPUT_LIFELINE : SETUP_LIFELINE, 'archon-setup', cmd, ...args]
+      : args,
+    {
+      cwd: options.cwd,
+      env: options.env,
+      windowsHide: true,
+      detached: posix,
+      stdio: inputLifeline
+        ? ['pipe', 'pipe', 'pipe', 'pipe']
+        : [lifeline || node || options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    }
+  );
   return {
     cmd,
     args,
@@ -599,6 +616,7 @@ function spawnOwnedGroup(
     recorder: node?.recorder,
     posix,
     lifeline,
+    maxBuffer: options.maxBuffer,
     stdout: { chunks: [], received: 0 },
     stderr: { chunks: [], received: 0 },
     timedOut: false,
@@ -630,7 +648,7 @@ function stopGroup(group: OwnedGroup, whole: boolean): void {
     child.kill('SIGTERM');
     return;
   }
-  endTree(group, child.pid, group.node ? 'SIGTERM' : 'SIGKILL');
+  endTree(group, child.pid, group.node || group.lifeline === 'input' ? 'SIGTERM' : 'SIGKILL');
 }
 
 function closeOutput(group: OwnedGroup): void {
@@ -675,16 +693,12 @@ function armAbort(group: OwnedGroup): () => void {
 
 function collectOutput(group: OwnedGroup, stream: 'stdout' | 'stderr', chunk: Buffer): void {
   const output = group[stream];
-  const kept = Math.min(output.received, NODE_OUTPUT_MAX_BYTES);
-  if (kept < NODE_OUTPUT_MAX_BYTES)
-    output.chunks.push(chunk.subarray(0, NODE_OUTPUT_MAX_BYTES - kept));
+  const limit = group.maxBuffer;
+  const kept = Math.min(output.received, limit);
+  if (kept < limit) output.chunks.push(chunk.subarray(0, limit - kept));
   output.received += chunk.length;
-  if (output.received <= NODE_OUTPUT_MAX_BYTES || group.failure) return;
-  const outputLimit = {
-    limitBytes: NODE_OUTPUT_MAX_BYTES,
-    stream,
-    receivedBytes: output.received,
-  };
+  if (output.received <= limit || group.failure) return;
+  const outputLimit = { limitBytes: limit, stream, receivedBytes: output.received };
   // The code stays execFile's, so every reader classifies both paths alike.
   group.failure = Object.assign(new Error(describeOutputLimit(outputLimit)), {
     code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
@@ -706,6 +720,7 @@ function watchChild(group: OwnedGroup, input: string | undefined): void {
     group.exited = true;
     // The watcher ends leftovers from inside its group, without a stale-PID signal.
     child.stdin?.destroy();
+    if (group.lifeline) child.stdio[3]?.destroy();
   });
   if (input !== undefined) {
     child.stdin?.on('error', error => {
@@ -727,6 +742,7 @@ function waitForClose(
 async function releaseGroup(group: OwnedGroup): Promise<void> {
   const { child, recorder } = group;
   child.stdin?.destroy();
+  if (group.lifeline) child.stdio[3]?.destroy();
   await group.termination;
   if (recorder?.mode === 'detached-posix') {
     await recorder.waitForRelease();
@@ -791,7 +807,7 @@ function ownedGroupRejection(
       ...(!failure ? { code: exit.code } : {}),
       signal: exit.signal,
       timedOut,
-      ...(group.node && group.terminationError ? { treeSurvived: true as const } : {}),
+      ...(group.terminationError ? { treeSurvived: true as const } : {}),
       ...(cancelled ? { cancelled: true as const } : {}),
       cmd: `${cmd} ${args.join(' ')}`,
       spawnargs: args,

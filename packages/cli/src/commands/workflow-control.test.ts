@@ -740,7 +740,7 @@ describe('workflowApproveCommand', () => {
       "Approved but failed to resume workflow 'implement': Failed to load codebase 'cb-bad' for workflow run 'run-approve-codebase-error': database offline\n" +
         'Cannot safely discover workflows from the run worktree because project workflow files may be missing.\n' +
         'Fix the codebase lookup problem, then retry.\n' +
-        "The approval was recorded. Run 'bun run cli workflow resume run-approve-codebase-error' to retry."
+        "The approval was recorded. Run 'archon workflow resume run-approve-codebase-error' to retry."
     );
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.objectContaining({ codebaseId: 'cb-bad' }),
@@ -1913,7 +1913,7 @@ describe('workflowRejectCommand', () => {
       "Rejected but failed to resume workflow 'my-approval-workflow': Workflow run 'run-reject-missing-codebase' references codebase 'cb-missing', but that codebase no longer exists.\n" +
         'Cannot safely discover workflows from the run worktree because project workflow files may be missing.\n' +
         'Re-register the project or restore the codebase row, then retry.\n' +
-        "The rejection was recorded. Run 'bun run cli workflow resume run-reject-missing-codebase' to retry."
+        "The rejection was recorded. Run 'archon workflow resume run-reject-missing-codebase' to retry."
     );
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.objectContaining({ runId: 'run-reject-missing-codebase' }),

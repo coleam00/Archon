@@ -80,6 +80,18 @@ const fileUserSchema = userRowSchema.extend({
   platform: identityPlatformSchema,
   platform_user_id: z.string(),
 });
+/**
+ * The file host's registered codebases as on disk, without recovery or the store lock:
+ * the host reads through it after recovering, and an inspection reads it as is.
+ */
+export async function readFileHostCodebases(
+  root: string
+): Promise<z.infer<typeof codebasesSchema>> {
+  const rows = codebasesSchema.parse((await readJson(join(root, 'host/codebases.json'))) ?? []);
+  for (const row of rows) assertAbsoluteDefaultCwd(row.default_cwd, row.name);
+  return rows;
+}
+
 export async function createFileWorkflowHost(
   root: string,
   /** Wraps the store every part of the host shares, before any part captures it. */
@@ -89,11 +101,7 @@ export async function createFileWorkflowHost(
   async function users(): Promise<z.infer<typeof fileUserSchema>[]> {
     return z.array(fileUserSchema).parse((await readJson(join(root, 'host/users.json'))) ?? []);
   }
-  async function codebases(): Promise<z.infer<typeof codebasesSchema>> {
-    const rows = codebasesSchema.parse((await readJson(join(root, 'host/codebases.json'))) ?? []);
-    for (const row of rows) assertAbsoluteDefaultCwd(row.default_cwd, row.name);
-    return rows;
-  }
+  const codebases = () => readFileHostCodebases(root);
   async function environments(): Promise<IsolationEnvironmentRow[]> {
     return isolationSchema.parse((await readJson(join(root, 'host/isolation.json'))) ?? []);
   }

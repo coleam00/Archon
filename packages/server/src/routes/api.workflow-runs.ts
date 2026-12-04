@@ -2,6 +2,7 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
+import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
@@ -14,6 +15,7 @@ import { resolveAuthContext } from './api-request-auth';
 import { registerRunRecordsRoute } from './api.run-records';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
+import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
   dashboardRunsResponseSchema,
@@ -140,11 +142,16 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
         offset,
       });
       const store = createWorkflowStore();
+      const progress = await readDashboardRunProgress(result.runs);
       return c.json({
         ...result,
         runs: await Promise.all(
           result.runs.map(async run =>
-            toApiDashboardWorkflowRun(run, await observeRunOwner(store, run))
+            toApiDashboardWorkflowRun(
+              run,
+              await observeRunOwner(store, run),
+              progress.get(run.id) ?? null
+            )
           )
         ),
       });
@@ -177,11 +184,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const mine = c.req.query('mine') === 'true';
       const userId = mine ? (await resolveAuthContext(c))?.userId : undefined;
 
-      // Open-work inbox (#2747): a status-derived query, not a stored flag —
-      // terminal failed runs with no adopter/successor. Mutually exclusive with
-      // the other filters by contract; the inbox wins when combined.
+      // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
+      // Mutually exclusive with the other filters by contract; the inbox wins when combined.
       if (c.req.query('open') === 'true') {
-        const openRuns = await workflowDb.findOpenWorkRuns({ codebaseId, limit });
+        const openRuns = await readOpenWorkRuns(createWorkflowStore(), { codebaseId, limit });
         return c.json({ runs: openRuns.map(toApiWorkflowRun) });
       }
 

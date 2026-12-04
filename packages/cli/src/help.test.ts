@@ -327,6 +327,7 @@ Commands:
   state <get|put|patch|log|delete|list|claim>
                              Read and audit durable project or install JSON documents
   metrics [name]             Aggregate metric records by name, window and instrument
+  home status                Show what the home holds per project and what the next retention pass frees
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)
   tracker release <project>  Let go of a project's tracker pass held by a process this host cannot prove gone
   forge resolve              Resolve an explicit remote through optional forge plugins
@@ -407,6 +408,10 @@ Commands:
                              Record the branch an item's change lands on. Every fresh run on the item, and on
                              an item part_of it that records none, is cut from it and proposes against it.
                              Recording again replaces it. With --from, first create the branch on the remote
+  workflow change --item <key> --change <ref>
+                             Record the change proposed for an item, such as its pull request URL. A run's end on
+                             the item records a merge the forge reports for it, however it was merged.
+                             Recording again replaces it
   workflow priority --item <key> [--clear]
                              Give an item priority. Its queued starts, and those of items part_of it, go ahead of
                              ordinary queued starts on each resource at the next drain; a held slot is never taken
@@ -498,10 +503,10 @@ Options:
   --stubs-init <path>        Write a dry-run stub scaffold and exit; omits child workflows.
                              Reached child workflows need authored stubs unless fan-out items resolve to [].
   --default-stubs            Fill missing reached AI, bash, and script nodes with validated placeholders during --dry-run.
-                             With --exec-code, unstubbed bash/script nodes execute locally instead. Explicit stubs win.
+                             With --exec-code, unstubbed bash/script nodes execute locally instead. Explicit stubs suppress bodies, not probes.
                              Reached child workflows need authored stubs unless fan-out items resolve to [].
-  --exec-code                Execute trusted unstubbed bash/script nodes locally during --dry-run, even with --default-stubs.
-                             Explicit stubs win; default is no code execution.
+  --exec-code                Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during --dry-run, even with --default-stubs.
+                             Explicit stubs suppress bodies, not probes; default is no code execution.
   --pause-at-gates           Stop a dry-run at approval gates instead of auto-approving
   --providers <ids>          Add comma-separated maintained providers, skipping the setup provider question
   --spawn                    Open setup wizard in a new terminal window (for setup command)
@@ -521,10 +526,10 @@ Options:
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
-  --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded
+  --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
   --limit <n>                For 'workflow runs': max rows (default 20); for 'workflow items': items a page (default 20, at most 100)
   --timeout <seconds>        For 'workflow wait': give up after N seconds (default: wait indefinitely)
   --follow                   For 'workflow logs': stream appended rows until the run ends
@@ -569,6 +574,11 @@ Examples:
   archon plugin add coleam00/Archon/plugins/forge-github
 
 `;
+
+  it("lists --item and --change in 'workflow change --help'", () => {
+    expect(scopedHelpOptions(['workflow', 'change'])).toContain('--item <key>');
+    expect(scopedHelpOptions(['workflow', 'change'])).toContain('--change <ref>');
+  });
 
   it('advertises throughput on the two run-history views', () => {
     expect(scopedHelpOptions(['workflow', 'get'])).toContain('--throughput');

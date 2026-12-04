@@ -27,10 +27,15 @@ import type { WebAdapter } from '../adapters/web';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
+import {
+  createProjectForgeReader,
+  hostForgeAccess,
+  projectCredentialEnv,
+} from '../services/project-forge';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
 import { createOrchestratorDispatch } from './api-message-dispatch';
-import { requireWebUser, resolveAuthContext } from './api-request-auth';
+import { requireWebUser, resolveAuthContext, resolveWebUserId } from './api-request-auth';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
 import { registerCodebaseEnvironmentRoute, registerCodebaseRoutes } from './api.codebases';
@@ -46,6 +51,7 @@ import { registerMessageRoutes } from './api.messages';
 import { registerObservingRoute } from './api.observing';
 import { registerMetricViewsRoute, registerMetricsRoute } from './api.metrics';
 import { registerPackGraphRoute } from './api.packs';
+import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
@@ -213,6 +219,20 @@ export function registerApiRoutes(
   registerConfigRoutes(app);
   registerProviderRoutes(app);
   registerCodebaseEnvironmentRoute(app);
+  registerProjectForgeRoute(app, {
+    getCodebase: codebaseDb.getCodebase,
+    // The read uses the caller's own credential. Where every request must be identified, an
+    // identity that fails to resolve here refuses the read instead of using the shared one.
+    caller: async c =>
+      isApiGateEnabled()
+        ? requireWebUser(c, 'Authentication required')
+        : { userId: await resolveWebUserId(c) },
+    readProjectForge: createProjectForgeReader({
+      ...hostForgeAccess(),
+      credentialEnv: projectCredentialEnv(() => createSqlWorkflowHost().deps),
+      now: () => new Date(),
+    }),
+  });
   registerWebPushRoutes(app, attention);
   registerHealthRoutes(app, { lockManager, activePlatforms, attention, commit });
   return {

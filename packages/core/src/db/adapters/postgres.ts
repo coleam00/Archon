@@ -2,6 +2,7 @@
  * PostgreSQL adapter using pg Pool
  */
 import { createHash } from 'node:crypto';
+import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import type { DbNotificationListener, IDatabase, QueryResult, SqlDialect } from './types';
@@ -120,12 +121,18 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
   readonly dialect = 'postgres' as const;
   readonly sql: SqlDialect = postgresDialect;
 
-  constructor(connectionString: string) {
+  /**
+   * With `readOnly`, every transaction on the pool is read-only, so the server refuses a
+   * write, and the schema is checked instead of converged: a database not at this build's
+   * schema is refused.
+   */
+  constructor(connectionString: string, { readOnly = false }: { readOnly?: boolean } = {}) {
     this.pool = new Pool({
       connectionString,
       max: 10,
       idleTimeoutMillis: 0,
       connectionTimeoutMillis: 10000,
+      ...(readOnly ? { options: '-c default_transaction_read_only=on' } : {}),
     });
 
     this.pool.on('error', err => {
@@ -138,7 +145,31 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
       // with enough context to diagnose. Individual queries will fail with their own errors.
     });
 
-    this.schemaInitPromise = this.initSchema();
+    this.schemaInitPromise = readOnly ? this.checkSchema() : this.initSchema();
+  }
+
+  private async checkSchema(): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // The advisory lock waits out a boot converging the schema, as initSchemaOnce does.
+      await client.query(SCHEMA_LOCK_SQL);
+      const current = await this.schemaIsCurrent(client, schemaFingerprint(getSchemaSQL()));
+      await client.query('COMMIT');
+      if (!current) throw new DatabaseSchemaNotCurrentError('named by DATABASE_URL');
+    } catch (error) {
+      await client.query('ROLLBACK').catch((rollbackError: unknown) => {
+        getLog().error(
+          {
+            err: rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError)),
+          },
+          'db.postgres_schema_check_rollback_failed'
+        );
+      });
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   private async initSchema(): Promise<void> {
