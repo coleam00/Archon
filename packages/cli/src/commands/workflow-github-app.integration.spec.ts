@@ -689,7 +689,7 @@ test('trigger execution in a cold child delivers repository-scoped App credentia
     })
   );
   const { spawnAdmitted, triggerCommand } = await import('./trigger');
-  const fired = await asCli(f, ['trigger', 'fire', '--config', config], () =>
+  const fired = await asCli(f, ['trigger', 'fire', '--binding', config], () =>
     cli(f, host =>
       triggerCommand(
         host,
