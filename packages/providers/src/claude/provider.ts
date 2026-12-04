@@ -61,6 +61,7 @@ import {
 } from './native-auth';
 export { buildRequestSubprocessEnv } from './native-auth';
 import { resolveClaudeBinaryPath, resolveClaudeBinaryWithSource } from './binary-resolver';
+import { hostBinaryPath } from '../shared/binary-resolution';
 import { ClassifiedProviderError } from '../shared/failure';
 import { buildArchonMcpServer, ARCHON_TOOL_SERVER } from './native-tools';
 import { readSessionSpendBaseline } from './session-spend-reader';
@@ -429,9 +430,10 @@ async function* buildQueryOptions(
   const assistantDefaults = parseClaudeConfig(requestOptions?.assistantConfig ?? {});
 
   // Container runs use the runner image's Claude, so never resolve a host binary.
-  const resolvedCliPath = isContainerRun
+  const cliPath = isContainerRun
     ? undefined
     : await resolveClaudeBinaryPath(assistantDefaults.claudeBinaryPath);
+  const resolvedCliPath = cliPath && hostBinaryPath(cliPath);
 
   // A container run gets ONLY the Archon-managed bag + a minimal base — host
   // process.env never crosses the boundary (the isolation invariant); the host

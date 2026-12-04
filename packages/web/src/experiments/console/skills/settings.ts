@@ -1,4 +1,10 @@
-import type { AssistantConfigForm, TiersForm, AliasRowForm } from '../primitives/settings';
+import { validateModelEfforts } from './providers';
+import type {
+  AssistantConfigForm,
+  SettingsScope,
+  TiersForm,
+  AliasRowForm,
+} from '../primitives/settings';
 export type {
   AssistantConfigForm,
   TierRowForm,
@@ -42,27 +48,41 @@ export function getUpdateCheck(): Promise<UpdateCheckResponse> {
   return requestJson('/api/update-check', 'get');
 }
 
+async function buildCodexDefaultsUpdate(
+  form: AssistantConfigForm,
+  model: string,
+  previousCodex?: SafeConfig['assistants'][string]
+): Promise<Record<string, unknown>> {
+  const entry: Record<string, unknown> = {};
+  if (form.modelReasoningEffort !== '') {
+    const savedModel = previousCodex?.model;
+    const effectiveModel = model || (typeof savedModel === 'string' ? savedModel : '');
+    if (effectiveModel !== '')
+      await validateModelEfforts('install', [
+        { provider: 'codex', model: effectiveModel, effort: form.modelReasoningEffort },
+      ]);
+    entry.modelReasoningEffort = form.modelReasoningEffort;
+  } else if (typeof previousCodex?.modelReasoningEffort === 'string') {
+    entry.modelReasoningEffort = null;
+  }
+  if (form.webSearchMode !== '') entry.webSearchMode = form.webSearchMode;
+  return entry;
+}
+
 /**
- * Pure form → PATCH-body transform. Omits a provider's `model` when blank (so we
- * never overwrite a saved model with `''`) and drops a provider entirely when it
- * contributes no fields. Codex additionally carries `modelReasoningEffort` /
- * `webSearchMode` when set.
- *
- * Safety note: the PATCH route validates only provider *ids* and merges the body
- * into config.yaml UNFILTERED — per-field safe-filtering runs on the read path, not
- * the write path. So it matters that this function only ever attaches the codex-only
- * fields to the `codex` entry (it does); it must not leak them onto other providers.
+ * Omits blank model IDs so an empty field preserves the saved model.
+ * An explicit null clears the saved Codex effort so the provider can supply its default.
  */
-export function buildAssistantUpdate(form: AssistantConfigForm): UpdateAssistantConfigBody {
+export async function buildAssistantUpdate(
+  form: AssistantConfigForm,
+  previousCodex?: SafeConfig['assistants'][string]
+): Promise<UpdateAssistantConfigBody> {
   const assistants: Record<string, Record<string, unknown>> = {};
   for (const [providerId, rawModel] of Object.entries(form.models)) {
-    const entry: Record<string, unknown> = {};
     const model = rawModel.trim();
+    const entry: Record<string, unknown> =
+      providerId === 'codex' ? await buildCodexDefaultsUpdate(form, model, previousCodex) : {};
     if (model !== '') entry.model = model;
-    if (providerId === 'codex') {
-      if (form.modelReasoningEffort !== '') entry.modelReasoningEffort = form.modelReasoningEffort;
-      if (form.webSearchMode !== '') entry.webSearchMode = form.webSearchMode;
-    }
     if (Object.keys(entry).length > 0) assistants[providerId] = entry;
   }
 
@@ -87,11 +107,14 @@ export function updateTiers(body: UpdateTiersBody): Promise<ConfigResponse> {
 }
 
 /**
- * Pure form → PATCH body. Only an explicit Default (blank provider) unsets a
+ * Only an explicit Default (blank provider) unsets a
  * tier. A selected provider requires a model ID. The editor sends all three
  * tiers so the per-key-merge route applies sets and unsets in one call.
  */
-export function buildTiersUpdate(form: TiersForm): UpdateTiersBody {
+export async function buildTiersUpdate(
+  form: TiersForm,
+  scope: SettingsScope
+): Promise<UpdateTiersBody> {
   const tiers: UpdateTiersBody['tiers'] = {};
   for (const tier of TIER_ORDER) {
     const row = form[tier];
@@ -106,6 +129,7 @@ export function buildTiersUpdate(form: TiersForm): UpdateTiersBody {
     if (row.effort) entry.effort = row.effort;
     tiers[tier] = entry;
   }
+  await validateModelEfforts(scope, Object.values(tiers));
   return { tiers };
 }
 
@@ -173,16 +197,16 @@ export function aliasNameError(name: string): string | null {
 }
 
 /**
- * Pure form → PATCH body. Validate every row before emitting removals so an
+ * Validate every row before emitting removals so an
  * incomplete rename cannot delete the original alias. Baseline names absent
  * from the completed rows are sent as `null` for removal or rename.
  */
-export function buildAliasesUpdate(
+export async function buildAliasesUpdate(
   rows: AliasRowForm[],
-  baselineNames: readonly string[]
-): UpdateAliasesBody {
-  const aliases: UpdateAliasesBody['aliases'] = {};
-  for (const [index, row] of rows.entries()) {
+  baselineNames: readonly string[],
+  scope: SettingsScope
+): Promise<UpdateAliasesBody> {
+  const entries = rows.map((row, index): [string, TierEntry] => {
     const name = row.name.trim();
     const provider = row.provider.trim();
     const model = row.model.trim();
@@ -193,8 +217,13 @@ export function buildAliasesUpdate(
     if (nameError !== null) throw new Error(nameError);
     const entry: TierEntry = { provider, model };
     if (row.effort) entry.effort = row.effort;
-    aliases[name] = entry;
-  }
+    return [name, entry];
+  });
+  await validateModelEfforts(
+    scope,
+    entries.map(([, entry]) => entry)
+  );
+  const aliases: UpdateAliasesBody['aliases'] = Object.fromEntries(entries);
   for (const name of baselineNames) {
     if (!Object.hasOwn(aliases, name)) aliases[name] = null;
   }

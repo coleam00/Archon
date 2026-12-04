@@ -7,6 +7,7 @@ import {
 import { CODEX_EFFORTS } from './config';
 import {
   AppServerConnection,
+  ConnectionClosedError,
   JsonRpcError,
   type Spawner,
   type ProcessGroupOwner,
@@ -145,23 +146,36 @@ export async function discoverCodexModels(
       protectedEnvKeys: request.protectedEnvKeys,
       processGroupOwner,
     });
-    let catalog: ProviderModelList;
-    let end: Awaited<ReturnType<AppServerConnection['shutdown']>>;
     try {
-      catalog = await readCodexModelCatalog(connection, aborted, login, delivered, request.cwd);
-    } finally {
-      end = await Promise.race([aborted, connection.shutdown(shutdownGraceMs)]);
+      const catalog = await readCodexModelCatalog(
+        connection,
+        aborted,
+        login,
+        delivered,
+        request.cwd
+      );
+      const end = await Promise.race([aborted, connection.shutdown()]);
+      if (end.kind !== 'exited' || end.code !== 0 || end.signal !== null) {
+        throw connection.closedError(end);
+      }
+      return catalog;
+    } catch (error) {
+      // A deadline can also arrive while waiting for a successful read's graceful exit.
+      await Promise.race([aborted, connection.shutdown(shutdownGraceMs)]);
+      throw error;
     }
-    if (end.kind !== 'exited' || end.code !== 0 || end.signal !== null) {
-      throw connection.closedError(end);
-    }
-    return catalog;
   } catch (error) {
     signal.throwIfAborted();
+    // A normal process exit has a structured message and already keeps redacted stderr separately.
+    if (error instanceof ConnectionClosedError && error.end.kind === 'exited') throw error;
     const secrets = collectCredentialValues(env, request.protectedEnvKeys);
     if (error instanceof JsonRpcError) {
-      // Keep the protocol code but suppress vendor text, which can carry credentials.
-      throw new JsonRpcError(error.method, error.code, 'Codex model discovery request failed.');
+      throw new JsonRpcError(
+        error.method,
+        error.code,
+        'Codex model discovery request failed.',
+        redactCredentialValues(error.message, secrets)
+      );
     }
     throw new Error(
       redactCredentialValues(error instanceof Error ? error.message : String(error), secrets)

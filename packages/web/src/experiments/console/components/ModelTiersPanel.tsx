@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
-import { prefetchProviderModels } from '../skills/providers';
 import type {
   ProviderInfo,
   ProviderKeyList,
@@ -12,10 +11,11 @@ import type {
   UserAiPrefs,
 } from '../skills';
 import { TIER_ORDER } from '../skills';
-import { useEntity, invalidate } from '../store/cache';
+import { useEntity, reloadAndWaitForCurrent } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
+import { useSettingsDraft } from '../lib/use-settings-draft';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
 import { SettingsSection } from './SettingsSection';
@@ -75,21 +75,14 @@ export function ModelTiersPanel(): ReactElement {
     skill.listProviderKeys
   );
 
-  const userScope = userScopeStatus(userPrefsError);
+  const userScope = userScopeStatus(userPrefs, userPrefsError);
   const [selectedScope, setScope] = useState<SettingsScope>('install');
   // Without per-user prefs the editor is install-only, so it never labels
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
 
-  const [form, setForm] = useState<TiersForm | null>(null);
-  const baselineRef = useRef('');
-  useEffect(() => {
-    if (config === undefined) return;
-    if (scope === 'user' && userPrefs === undefined) return;
-    const seeded = scope === 'user' ? seedTiers(userPrefs?.tiers) : seedTiers(config.config.tiers);
-    setForm(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-  }, [config, userPrefs, scope]);
+  const bindings = scope === 'user' ? userPrefs?.tiers : config?.config.tiers;
+  const { value: form, dirty, edit, reset } = useSettingsDraft(scope, seedTiers(bindings));
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -114,26 +107,24 @@ export function ModelTiersPanel(): ReactElement {
   }
 
   const cfg = config.config;
-  const dirty = JSON.stringify(form) !== baselineRef.current;
 
   const setRow = (t: TierName, partial: Partial<TierRowForm>): void => {
-    setForm(f => (f === null ? f : { ...f, [t]: { ...f[t], ...partial } }));
+    edit({ ...form, [t]: { ...form[t], ...partial } });
   };
 
   const onSave = async (): Promise<void> => {
     setSaving(true);
     setSaveError(null);
     try {
-      const body = skill.buildTiersUpdate(form);
+      const body = await skill.buildTiersUpdate(form, scope);
       if (scope === 'user') {
         await skill.updateUserTiers(body);
-        if (cancelledRef.current) return;
-        invalidate(K.userAiPrefs); // refetch re-seeds the form and clears `dirty`
+        await reloadAndWaitForCurrent(K.userAiPrefs, skill.getUserAiPrefs);
       } else {
         await skill.updateTiers(body);
-        if (cancelledRef.current) return;
-        invalidate(K.config); // refetch re-seeds the form and clears `dirty`
+        await reloadAndWaitForCurrent(K.config, skill.getConfig);
       }
+      if (!cancelledRef.current) reset();
     } catch (e: unknown) {
       if (cancelledRef.current) return;
       setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save tiers.');
@@ -143,7 +134,7 @@ export function ModelTiersPanel(): ReactElement {
   };
 
   return (
-    <SettingsSection title="Model Tiers">
+    <SettingsSection title="Model Tiers" disabled={saving}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <p className="min-w-65 flex-1 text-console-13 leading-relaxed text-text-tertiary">
           Bundled workflows resolve <code className="font-mono">small</code> /{' '}
@@ -175,10 +166,9 @@ export function ModelTiersPanel(): ReactElement {
                     // hides for agents where tier effort doesn't route).
                     const provider = e.target.value;
                     if (provider === row.provider) return;
-                    prefetchProviderModels(provider, scope);
                     setRow(tier, {
                       provider,
-                      model: provider === '' ? row.model : '',
+                      model: '',
                       effort: normalizeEffortForAgent(provider, row.effort, providers),
                     });
                   }}

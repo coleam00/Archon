@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import { BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
 import {
   appendBinaryCandidateHint,
+  appendBinaryPath,
   classifyBinaryPath,
   type BinaryPathKind,
 } from '../shared/binary-resolution';
@@ -68,7 +69,7 @@ function validateAndExpand(
   if (kind === 'file') return rawPath;
   let message: string;
   if (kind === 'directory') {
-    const candidate = join(rawPath, CLAUDE_BINARY_NAME);
+    const candidate = appendBinaryPath(rawPath, CLAUDE_BINARY_NAME);
     if (pathKind(candidate) === 'file') return candidate;
     message =
       `${pin.sourceLabel} is set to "${rawPath}", which is a directory, but it does not contain ${CLAUDE_BINARY_NAME}.\n` +

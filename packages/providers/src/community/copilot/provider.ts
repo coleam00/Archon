@@ -44,6 +44,7 @@ import { augmentPromptForJsonSchema } from '../../shared/structured-output';
 import { COPILOT_CAPABILITIES } from './capabilities';
 import { COPILOT_EFFORTS, parseCopilotConfig, type CopilotProviderDefaults } from './config';
 import { resolveCopilotBinaryPath } from './binary-resolver';
+import { hostBinaryPath } from '../../shared/binary-resolution';
 import { bridgeSession } from './event-bridge';
 import { closeOpenToolCalls } from '../../shared/tool-calls';
 import { failureClassOfThrown, failureResult } from '../../shared/failure';
@@ -125,6 +126,8 @@ async function resolveClientOptions(
     config.useLoggedInUser === false ? resolveGenericGitHubToken(env) : undefined;
   const token = copilotToken ?? genericToken;
   const cliPath = await resolveCopilotBinaryPath(config.copilotCliPath);
+  // With no Archon pin the SDK reads its native override from the supplied environment.
+  if (!cliPath && env.COPILOT_CLI_PATH) env.COPILOT_CLI_PATH = hostBinaryPath(env.COPILOT_CLI_PATH);
   return {
     tokenSource: copilotToken ? 'copilot-token' : genericToken ? 'generic-token' : 'logged-in-user',
     options: {
@@ -132,7 +135,7 @@ async function resolveClientOptions(
       env,
       useLoggedInUser: !copilotToken && config.useLoggedInUser !== false,
       ...(token ? { gitHubToken: token } : {}),
-      ...(cliPath ? { connection: { kind: 'stdio', path: cliPath } } : {}),
+      ...(cliPath ? { connection: { kind: 'stdio', path: hostBinaryPath(cliPath) } } : {}),
       ...(config.configDir ? { baseDirectory: config.configDir } : {}),
       ...(config.logLevel ? { logLevel: config.logLevel } : {}),
     },
@@ -452,7 +455,17 @@ export class CopilotProvider implements IAgentProvider {
     const abort = (): void => reject(signal.reason);
     signal.addEventListener('abort', abort, { once: true });
     try {
-      await Promise.race([client.start(), cancelled]);
+      const started = client.start().then(async () => {
+        // forceStop cannot stop a runtime that the SDK is still resolving when we cancel.
+        if (signal.aborted) {
+          try {
+            await client.forceStop();
+          } catch {
+            getLog().warn('copilot.model_catalog_late_stop_failed');
+          }
+        }
+      });
+      await Promise.race([started, cancelled]);
       const auth = await Promise.race([client.getAuthStatus(), cancelled]);
       if (!auth.isAuthenticated) return { models: [], status: 'not_connected' };
       const models = await Promise.race([client.listModels(), cancelled]);

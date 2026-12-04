@@ -53,13 +53,21 @@ export type ParamsOf<M extends Method> = Extract<ClientRequest, { method: M }>['
 
 /** A JSON-RPC error response. `code` is the protocol's; the message is Codex's prose. */
 export class JsonRpcError extends Error {
+  readonly #evidence?: string;
+
   constructor(
     readonly method: string,
     readonly code: number,
-    message: string
+    message: string,
+    evidence?: string
   ) {
     super(`${method} failed (JSON-RPC ${String(code)}): ${message}`);
     this.name = 'JsonRpcError';
+    this.#evidence = evidence;
+  }
+
+  get evidence(): string {
+    return this.#evidence ?? this.message;
   }
 }
 

@@ -20,6 +20,8 @@ import { dirname, join } from 'node:path';
 import { BUNDLED_IS_BINARY, getArchonHome, createLogger } from '@archon/paths';
 import {
   appendBinaryCandidateHint,
+  appendBinaryPath,
+  hostBinaryPath,
   classifyBinaryPath,
   type BinaryPathKind,
 } from '../shared/binary-resolution';
@@ -102,7 +104,7 @@ function validateAndExpand(rawPath: string, pin: CodexBinaryPin): string {
 
   let message: string;
   if (kind === 'directory') {
-    const executablePath = join(rawPath, CODEX_BINARY_NAME);
+    const executablePath = appendBinaryPath(rawPath, CODEX_BINARY_NAME);
     if (pathKind(executablePath) === 'file') return executablePath;
     message =
       `${pin.sourceLabel} is set to "${rawPath}", which is a directory, but it does not contain ${CODEX_BINARY_NAME}.\n` +
@@ -253,7 +255,7 @@ export function resolveBundledCodexBinary(): CodexBinary {
  */
 export async function resolveCodexBinary(configCodexBinaryPath?: string): Promise<CodexBinary> {
   const pinned = await resolveCodexBinaryPath(configCodexBinaryPath);
-  return pinned ? { path: pinned, pathDirs: [] } : resolveBundledCodexBinary();
+  return pinned ? { path: hostBinaryPath(pinned), pathDirs: [] } : resolveBundledCodexBinary();
 }
 
 /**
