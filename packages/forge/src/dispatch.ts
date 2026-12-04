@@ -598,6 +598,39 @@ function refused(
   return { ok: false, error, remedy: remedy(error.kind, plugin, tokenEnvOverride) };
 }
 
+/** Where a dispatch of an operation on a repository reads its credential from. */
+export interface RepoCredentialSource {
+  /**
+   * The repository's own host, as the plugin is asked to reach it, such as `github.com` or
+   * `github.com:443`. Where a credential is sent depends on this, not on the claim.
+   */
+  repository: string;
+  /** The claim whose plugin serves the repository; it chooses the plugin and the names. */
+  claim: string;
+  plugin: DiscoveredPlugin;
+  /** The variables the credential is read from, in the order dispatch tries them. */
+  names: readonly string[];
+  /** The `token_env` from Archon's config that replaced the plugin's own names, if any. */
+  override?: string;
+}
+
+/**
+ * The plugin and credential variables a dispatch of an operation on `repo` selects, so a
+ * caller that builds the credential environment fills exactly the names dispatch reads.
+ * `undefined` when no plugin claims the repository.
+ */
+export function repoCredentialSource(
+  repo: RepoRef,
+  discovery: PluginDiscovery
+): RepoCredentialSource | undefined {
+  const repository = normalizeHost(repo.host);
+  const claim = repoClaim(repo, repository);
+  const plugin = discovery.byHost.get(claim);
+  if (plugin === undefined) return undefined;
+  const { names, override } = credentialEnvNames(plugin, discovery, claim);
+  return { repository, claim, plugin, names, ...(override ? { override } : {}) };
+}
+
 /**
  * The operator's next step for an `unsupported_op` or `no_credential` refusal of a read of
  * `repo`: the one `checkForgeAccess` gives for the plugin and credential that read selects.
@@ -607,14 +640,9 @@ export function readRefusalRemedy(
   repo: RepoRef,
   discovery: PluginDiscovery
 ): string | undefined {
-  const host = repoClaim(repo, normalizeHost(repo.host));
-  const plugin = discovery.byHost.get(host);
-  if (plugin === undefined) return undefined;
-  return remedy(
-    kind,
-    plugin,
-    kind === 'no_credential' ? credentialEnvNames(plugin, discovery, host).override : undefined
-  );
+  const source = repoCredentialSource(repo, discovery);
+  if (source === undefined) return undefined;
+  return remedy(kind, source.plugin, kind === 'no_credential' ? source.override : undefined);
 }
 
 function remedy(

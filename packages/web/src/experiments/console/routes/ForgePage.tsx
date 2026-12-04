@@ -476,7 +476,7 @@ function ActivityFeed({
     segments.push({ filter: 'issue', label: 'Issues', count: stats.issues_open });
   // A refresh can drop the list the chosen segment showed; its empty line would then be false.
   const shown = segments.some(segment => segment.filter === filter) ? filter : 'all';
-  // "None open" may name only the lists the forge sent: an omitted list is unknown, not empty.
+  // The empty line names only the lists the forge sent: an omitted list is unknown, not empty.
   const listed = segments.filter(
     segment => segment.filter !== 'all' && (shown === 'all' || segment.filter === shown)
   );
