@@ -15,7 +15,8 @@ export async function selectCredential(
   github: boolean,
   host: string,
   credentialEnv: NodeJS.ProcessEnv,
-  hostEnv: NodeJS.ProcessEnv
+  hostEnv: NodeJS.ProcessEnv,
+  appRefreshInCredentialEnv = false
 ): Promise<ResolvedForgeCredential> {
   // The App-owned PATH shim refreshes installation tokens per operation. Preserve
   // its dispatch token so the shim recognizes App mode; personal tokens bypass it.
@@ -34,7 +35,10 @@ export async function selectCredential(
     return { kind: 'missing', message: `credential environment ${names.join(' or ')} is empty` };
   }
   if (github) {
-    const credential = await readGhCredential(host, credentialEnv, hostEnv, refreshApp);
+    // An App refresh runs `gh` in the host environment unless the caller says its
+    // credential environment is a resolved run environment (see DispatchOptions).
+    const ghEnv = refreshApp && appRefreshInCredentialEnv ? credentialEnv : hostEnv;
+    const credential = await readGhCredential(host, credentialEnv, ghEnv, refreshApp);
     if (credential) return credential;
   }
   if (names.length === 0) return { kind: 'none' };
@@ -47,14 +51,9 @@ export async function selectCredential(
 async function readGhCredential(
   host: string,
   credentialEnv: NodeJS.ProcessEnv,
-  hostEnv: NodeJS.ProcessEnv,
+  ghEnv: NodeJS.ProcessEnv,
   refreshApp: boolean
 ): Promise<ResolvedForgeCredential | undefined> {
-  // An App credential comes from the shim the credential environment puts first on PATH,
-  // with the App markers the shim reads. The host's PATH would reach the host's own login
-  // wherever the two environments differ, as they do for the Console's forge read. Any
-  // other `gh` read is the host's login, with every token key cleared.
-  const ghEnv = refreshApp ? credentialEnv : hostEnv;
   try {
     const { stdout } = await execFileAsync('gh', ['auth', 'token', '--hostname', host], {
       env: {
@@ -63,7 +62,9 @@ async function readGhCredential(
         // Windows a spread `Path` holds the same value.
         PATH: envPath(ghEnv) ?? '',
         ...Object.fromEntries(GH_ENTERPRISE_TOKEN_KEYS.map(key => [key, ''])),
-        ...(refreshApp ? {} : Object.fromEntries(GH_DOTCOM_TOKEN_KEYS.map(key => [key, '']))),
+        ...Object.fromEntries(
+          GH_DOTCOM_TOKEN_KEYS.map(key => [key, refreshApp ? credentialEnv[key] : ''])
+        ),
       },
       timeout: 30_000,
       maxBuffer: 1024 * 1024,

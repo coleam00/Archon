@@ -160,6 +160,13 @@ interface DispatchOptions {
   config?: ForgePluginConfig;
   env?: NodeJS.ProcessEnv;
   credentialEnv?: NodeJS.ProcessEnv;
+  /**
+   * `credentialEnv` is a run environment Archon resolved, so a GitHub App refresh runs the
+   * `gh` shim on its PATH with its App markers. By default the refresh runs in `env`: a
+   * caller such as `archon forge` layers the repository's `.archon/.env` into
+   * `credentialEnv`, and that layer must not pick the executable or the App's port.
+   */
+  appRefreshInCredentialEnv?: boolean;
   discovery?: PluginDiscovery;
   /** Passed to `discoverPlugins`; the host owns where installed plugins live. */
   pluginsDir?: string;
@@ -360,7 +367,14 @@ function pluginCredential(
 ): Promise<OperationCredential> {
   const env = options.env ?? process.env;
   const { names, github } = credentialEnvNames(plugin, discovery, selectedHost);
-  return selectCredential(names, github, selectedHost, options.credentialEnv ?? env, env);
+  return selectCredential(
+    names,
+    github,
+    selectedHost,
+    options.credentialEnv ?? env,
+    env,
+    options.appRefreshInCredentialEnv
+  );
 }
 
 /**

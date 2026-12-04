@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { rootLogger, setLogSink } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type {
@@ -686,26 +687,37 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
   ] as const;
 
   test.skipIf(process.platform === 'win32').each(SERVER_GH)(
-    'with the refresh shim, the read takes the shim token, never the server gh (%s)',
+    'with the refresh shim, the read takes the shim token, never the server gh, and logs no token (%s)',
     async (_label, serverGh) => {
-      const forge = await withArchonPort('3090', () =>
-        appWorld(REFRESHED, serverGh)(codebases.archon, 'ada')
-      );
+      // Every level reaches the sink, so a token logged at debug is caught too.
+      const logs: string[] = [];
+      const level = rootLogger.level;
+      rootLogger.level = 'trace';
+      setLogSink(line => logs.push(line));
+      let forge: ProjectForge;
+      try {
+        forge = await withArchonPort('3090', () =>
+          appWorld(REFRESHED, serverGh)(codebases.archon, 'ada')
+        );
+      } finally {
+        setLogSink(undefined);
+        rootLogger.level = level;
+      }
       expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
       for (const secret of [INSTALLATION, REFRESHED, HOST_LOGIN]) {
         expect(JSON.stringify(forge)).not.toContain(secret);
+        expect(logs.join('')).not.toContain(secret);
       }
     }
   );
 
-  test.each(SERVER_GH)(
-    'without the refresh shim, the read takes the installation token from the environment (%s)',
-    async (_label, serverGh) => {
-      const forge = await withArchonPort(undefined, () =>
-        appWorld(INSTALLATION, serverGh)(codebases.archon, 'ada')
-      );
-      expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
-      expect(JSON.stringify(forge)).not.toContain(INSTALLATION);
-    }
-  );
+  // The installation token is the credential the plugin accepts; the server's own login
+  // would be refused.
+  test('without the refresh shim, the read takes the installation token from the environment', async () => {
+    const forge = await withArchonPort(undefined, () =>
+      appWorld(INSTALLATION, true)(codebases.archon, 'ada')
+    );
+    expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
+    expect(JSON.stringify(forge)).not.toContain(INSTALLATION);
+  });
 });

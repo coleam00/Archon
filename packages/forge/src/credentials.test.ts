@@ -38,7 +38,8 @@ async function read(
   path = root,
   metadataTokens = ['GITHUB_TOKEN', 'GH_TOKEN'],
   host = 'github.com',
-  pathKey = 'PATH'
+  pathKey = 'PATH',
+  appRefreshInCredentialEnv?: boolean
 ) {
   writeFileSync(join(root, 'expected'), expected);
   writeFileSync(join(root, 'token-env'), JSON.stringify(metadataTokens));
@@ -67,6 +68,7 @@ async function read(
         GH_CONFIG_DIR: root,
       },
       credentialEnv: env,
+      appRefreshInCredentialEnv,
     }
   );
 }
@@ -174,23 +176,44 @@ test('redacts a CLI token echoed by the plugin from responses and audit', async 
   expect(JSON.stringify(result)).not.toContain('cli-secret');
 });
 
-test('App-owned installation credentials refresh through the credential environment gh shim on every operation', async () => {
+test('App-owned installation credentials refresh through the run gh shim on every operation', async () => {
   const env = {
     GH_TOKEN: 'ghs_expired',
     GITHUB_TOKEN: 'ghs_expired',
+    ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
+    ARCHON_PORT: '3090',
+  };
+  for (let operation = 0; operation < 2; operation++) {
+    const result = await read(env, 'cli-secret', 'app');
+    expect(result.response.ok).toBe(true);
+    expect(result.credentialSource).toBe('gh auth token');
+    expect(readFileSync(join(root, 'calls'), 'utf8')).toContain('auth');
+  }
+});
+
+test('a caller whose credential environment is a resolved run environment refreshes through its shim', async () => {
+  const env = {
+    GH_TOKEN: 'ghs_expired',
     ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
     ARCHON_PORT: '3090',
     PATH: root,
     HOME: root,
     GH_CONFIG_DIR: root,
   };
-  for (let operation = 0; operation < 2; operation++) {
-    // The host's PATH has no gh: the shim is found only through the credential environment.
-    const result = await read(env, 'cli-secret', 'app', undefined, join(root, 'missing-bin'));
-    expect(result.response.ok).toBe(true);
-    expect(result.credentialSource).toBe('gh auth token');
-    expect(readFileSync(join(root, 'calls'), 'utf8')).toContain('auth');
-  }
+  // The host's PATH has no gh: the shim is found only through the credential environment.
+  const result = await read(
+    env,
+    'cli-secret',
+    'app',
+    undefined,
+    join(root, 'missing-bin'),
+    undefined,
+    undefined,
+    undefined,
+    true
+  );
+  expect(result.response.ok).toBe(true);
+  expect(result.credentialSource).toBe('gh auth token');
 });
 
 test('personal tokens and credential scrubs never use App refresh or the host login', async () => {
