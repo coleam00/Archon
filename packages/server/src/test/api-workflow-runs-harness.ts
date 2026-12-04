@@ -1,8 +1,6 @@
 /**
- * Shared scaffolding for the run-route tests: the module mocks, fakes, fixtures and
- * `makeApp`. Importing this module installs the mocks, so a test file imports it before
- * anything that reads a mocked module. Describes assign the mocked auth session and
- * ARCHON_HOME through the setters, since an imported binding cannot be assigned.
+ * Shared run-route test scaffolding. Import this before anything reads its module mocks;
+ * use the setters for the auth session and ARCHON_HOME.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { mock, beforeAll } from 'bun:test';
@@ -84,6 +82,7 @@ export const mockFindWorkflowRunsByIdPrefix = mock<IWorkflowStore['findWorkflowR
   async () => []
 );
 export const mockGetWorkflowRun = mock(async (_id: string) => null as null | MockWorkflowRun);
+export const mockUpdateWorkflowRunMetadataIfRunning = mock(async () => true);
 export const mockListDueWorkflowContinuations = mock<
   IWorkflowStore['listDueWorkflowContinuations']
 >(async () => []);
@@ -423,6 +422,7 @@ mock.module('@archon/core/db/workflows', () => ({
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
   getWorkflowRunForAttention: mockGetWorkflowRun,
+  updateWorkflowRunMetadataIfRunning: mockUpdateWorkflowRunMetadataIfRunning,
   findChildRuns: mockFindChildRuns,
   cancelWorkflowRun: mockCancelWorkflowRun,
   deleteWorkflowRun: mockDeleteWorkflowRun,

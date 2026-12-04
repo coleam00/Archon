@@ -20,7 +20,7 @@ import { RunStepList, RunStepStrip } from './RunStepStrip';
 import { runDetailPath, type Run } from '../primitives/run';
 import { runActivity } from '../lib/run-view';
 import { isRunLive, runStatusLabel, statusTextClass } from '../lib/run-status';
-import { useNow } from '../lib/use-now';
+import { useStallClock } from '../lib/use-now';
 
 /**
  * One grid template for the header and every row, so the columns line up: dot | Item |
@@ -142,7 +142,7 @@ function ActiveRunRow({
   expanded: boolean;
 }): ReactElement {
   const navigate = useNavigate();
-  const now = useNow(30_000);
+  const now = useStallClock(run, 30_000);
   const isLive = isRunLive(run);
   const activity = runActivity(run, now);
   const quietMinutes = activity?.kind === 'quiet' ? activity.minutes : null;
@@ -219,12 +219,12 @@ function ActiveRunRow({
           {run.status === 'running' ? (
             <RunActivityText activity={activity} />
           ) : (
-            <span className={statusTextClass[run.status]}>{runStatusLabel(run)}</span>
+            <span className={statusTextClass[run.status]}>{runStatusLabel(run, now)}</span>
           )}
         </span>
       </div>
       <div className="px-3.5 pb-2.5 empty:hidden sm:pl-10.5">
-        <RunAttention run={run} inputPromoted={inputPromoted} />
+        <RunAttention run={run} now={now} inputPromoted={inputPromoted} />
       </div>
       {expanded ? <RunRowDetails run={run} isLive={isLive} quietMinutes={quietMinutes} /> : null}
     </div>

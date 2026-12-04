@@ -9,6 +9,8 @@ import type { components } from '@/lib/api.generated';
 
 type DashboardRunsResponse = components['schemas']['DashboardRunsResponse'];
 export type RunCounts = DashboardRunsResponse['counts'];
+export type EndTurnStalls =
+  paths['/api/workflows/runs/{runId}/end-turn']['post']['requestBody']['content']['application/json']['stalls'];
 
 function normalizeCounts(c: Partial<RunCounts>): RunCounts {
   return {
@@ -74,6 +76,15 @@ export async function getRun(
 
 export async function cancelRun(id: string): Promise<void> {
   await requestJson('/api/workflows/runs/{runId}/cancel', 'post', { params: { runId: id } });
+}
+
+/** Records a request to end stalled tool turns; resolves to the server's account of it. */
+export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise<string> {
+  const res = await requestJson('/api/workflows/runs/{runId}/end-turn', 'post', {
+    params: { runId: id },
+    body: { stalls },
+  });
+  return res.message;
 }
 
 type RespondWorkflowRunBody = components['schemas']['RespondWorkflowRunBody'];
