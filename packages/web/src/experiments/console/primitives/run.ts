@@ -24,6 +24,21 @@ export interface Run {
   id: WorkflowRun['id'];
   projectId: WorkflowRun['codebase_id'];
   projectName: components['schemas']['DashboardWorkflowRun']['codebase_name'];
+  /**
+   * The item this run is on, as its key reads in that item's project
+   * (`owner/repo#123`). Null or absent for a run on none, including a `workflow:`
+   * sub-run, which belongs to its item through its parent, and for a run this
+   * client assembled rather than read from a dashboard payload.
+   */
+  itemKey?: components['schemas']['DashboardWorkflowRun']['item_key'];
+  /** What that item is called, as recorded. Null or absent when nobody titled it. */
+  itemTitle?: components['schemas']['DashboardWorkflowRun']['item_title'];
+  /**
+   * What an active run is doing, as the dashboard list serves it. Null or absent for a run
+   * that is not running or paused, one whose node records the server could not read, and
+   * one this client did not read from a dashboard list.
+   */
+  progress?: components['schemas']['DashboardWorkflowRun']['progress'];
   /** Total USD cost from the agent SDK. Populated for completed Claude runs;
    *  Pi/Codex runs may not report cost. Null when the run hasn't recorded any. */
   costUsd: number | null;
@@ -56,6 +71,8 @@ export interface Run {
   outcome: RunOutcome;
   terminalRecord: components['schemas']['WorkflowRunDetail']['run']['terminal_record'];
   startedAt: WorkflowRun['started_at'];
+  /** When the run last recorded any event, used to put a silent tool call in context. */
+  lastActivityAt?: WorkflowRun['last_activity_at'];
   /**
    * When the run's current execution phase began: set each time a resume or an answer
    * continues the run, null for a run that has only its first phase.
@@ -68,7 +85,6 @@ export interface Run {
   /** The inputs the run was invoked with, by name; a re-run restores these. */
   suppliedInputs?: Readonly<WorkflowRun['supplied_inputs']>;
   activeNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['active_nodes']>;
-  lastTool?: string | null;
   toolCallAttention?: NonNullable<WorkflowRunMetadata['tool_call_attention']>;
   /**
    * Pending human gate. Null once the gate is resolved (see gateResolved).
@@ -110,6 +126,8 @@ export interface Run {
    * affordance in the console so a sub-run isn't mistaken for an orphan top-level run.
    */
   parentRunId?: WorkflowRun['parent_run_id'];
+  /** The run this one continues or supersedes; null for a run that began fresh. */
+  adoptedFromRunId?: WorkflowRun['adopted_from_run_id'];
 }
 
 /**
@@ -150,16 +168,21 @@ type RawWorkflowRun = Pick<
       | 'attention'
       | 'operator_pause'
       | 'parent_run_id'
+      | 'last_activity_at'
+      | 'adopted_from_run_id'
     >
   > &
   Partial<
     Pick<
       DashboardWorkflowRun,
       | 'codebase_name'
+      | 'item_key'
+      | 'item_title'
       | 'platform_type'
       | 'active_nodes'
       | 'worker_platform_id'
       | 'owner_observation'
+      | 'progress'
     >
   > &
   Partial<Pick<DetailRun, 'conversation_platform_id' | 'terminal_record'>>;
@@ -244,6 +267,7 @@ function readRunProvenance(raw: RawWorkflowRun) {
     workerPlatformId: raw.worker_platform_id ?? null,
     origin: normalizeOrigin(raw.platform_type),
     parentRunId: raw.parent_run_id ?? null,
+    adoptedFromRunId: raw.adopted_from_run_id ?? null,
   };
 }
 
@@ -283,6 +307,9 @@ export function toRun(raw: RawWorkflowRun): Run {
     id: raw.id,
     costUsd: readCost(raw.metadata),
     workflow: raw.workflow_name,
+    itemKey: raw.item_key ?? null,
+    itemTitle: raw.item_title ?? null,
+    progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
@@ -290,13 +317,13 @@ export function toRun(raw: RawWorkflowRun): Run {
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
     startedAt: raw.started_at,
+    lastActivityAt: raw.last_activity_at,
     activePhaseStartedAt: raw.active_phase_started_at ?? null,
     finishedAt: raw.completed_at ?? null,
     workingPath: raw.working_path ?? null,
     userMessage: raw.user_message ?? '',
     suppliedInputs: raw.supplied_inputs ?? {},
     activeNodes,
-    lastTool: null,
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
     ...readCurrentPause(raw),
     stopReason: raw.metadata?.stop_reason ?? null,

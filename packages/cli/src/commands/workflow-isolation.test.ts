@@ -22,6 +22,7 @@ import {
   folderRunsInContainer,
   resolveContainerBackendConfig,
   hasUnresolvedWriteback,
+  warnPreservedContainer,
 } from './workflow-isolation';
 
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
@@ -45,6 +46,20 @@ describe('hasUnresolvedWriteback (H2 teardown-preserve decision)', () => {
   it('false for a run that never raised a write-back gate', () => {
     expect(hasUnresolvedWriteback({ isolation: 'container' })).toBe(false);
     expect(hasUnresolvedWriteback(undefined)).toBe(false);
+  });
+});
+
+describe('warnPreservedContainer', () => {
+  it('advises archon workflow resume, not bun run cli', () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      warnPreservedContainer('env-1', 'run-1');
+      const warning = errorSpy.mock.calls.flat().join('\n');
+      expect(warning).toContain('`archon workflow resume run-1` retries the apply');
+      expect(warning).not.toContain('bun run cli');
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
 
@@ -1466,6 +1481,9 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
         branchName: 'my-feature',
       });
       expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining("not based on 'dev'"));
+      expect(consoleWarnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Recreate with: archon complete feature-old --force')
+      );
       expect(isolationDb.updateMetadata).toHaveBeenCalledWith(
         'env-1',
         {

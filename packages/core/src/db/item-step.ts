@@ -9,8 +9,9 @@
  * - End: only a step opens an end or refuses `workflow end`. An unprepared start opens it once
  *   it is prepared and queued as a step, or once its run exists.
  * - Stop: a start the stopped run caused, on that run's own item, holds the stop back while
- *   it is a step or unprepared; an observer holds nothing. Once its run exists, `stepRun`
- *   decides.
+ *   it is a step; an observer holds nothing. An unprepared start on the item holds the stop
+ *   back whoever caused it, because the item is waiting for that start, not for a decision.
+ *   Once its run exists, `stepRun` decides.
  */
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import {

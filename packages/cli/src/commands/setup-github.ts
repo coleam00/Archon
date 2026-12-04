@@ -218,6 +218,7 @@ async function offerGhAuthLogin(): Promise<void> {
   });
   if (isCancel(runGhLogin) || !runGhLogin) return;
   // spawnSync with inherited stdio so the OAuth prompt reaches the terminal.
+  // windows-hide-exempt: the OAuth prompt is meant to be visible in the operator's terminal.
   const ghLoginResult = spawnSync('gh', ['auth', 'login'], { stdio: 'inherit' });
   if (ghLoginResult.error) {
     log.warning(

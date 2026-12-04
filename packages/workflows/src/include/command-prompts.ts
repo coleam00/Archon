@@ -142,13 +142,19 @@ function compileBlockCommand(
       error: `Node '${includeNode.id}': included workflow '${child.name}' node '${nodePath}' uses command '${commandName}', but its body could not be resolved during composition through the package-owned, project/configured, user, or enabled bundled command scopes. Included commands must resolve before a fresh execution so their references and declared inputs can be compiled safely.`,
     };
   }
-  if (content.trim().length === 0) {
+  if (content.kind !== 'found') {
+    return {
+      error: `Node '${includeNode.id}': included workflow '${child.name}' node '${nodePath}' command '${commandName}': ${content.message}`,
+    };
+  }
+  const body = content.content;
+  if (body.trim().length === 0) {
     return {
       error: `Node '${includeNode.id}': included workflow '${child.name}' node '${nodePath}' command '${commandName}' is empty. Included commands must contain a non-whitespace prompt body.`,
     };
   }
 
-  const prompt = resolveIncludeOutputAliases(node, content);
+  const prompt = resolveIncludeOutputAliases(node, body);
   const offendingRef = firstRefOutsideScope(prompt, scope);
   if (offendingRef !== undefined) {
     return {

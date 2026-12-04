@@ -109,7 +109,8 @@ describe('gh shim activation', () => {
       {}
     );
     expect(environment.envVars?.GH_CONFIG_DIR).toContain('archon-gh-scrubbed-');
-    expect(environment.envVars?.GIT_CONFIG_PARAMETERS).toBe("'credential.helper='");
+    // Appended after the git settings the process inherited (the test runner sets one).
+    expect(environment.envVars?.GIT_CONFIG_PARAMETERS).toEndWith("'credential.helper='");
     // Only secrets are protected: protecting the scrub's config values would redact
     // them, and every `credential.helper` mention, from node output.
     expect(environment.protectedEnvKeys).toEqual([

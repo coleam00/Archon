@@ -10,6 +10,7 @@ import {
   inlinePrompt,
 } from './include-expander.fixtures';
 import { readComposedMeta, readForwardedFanOutWith } from './compiled-command';
+import { commandBodies } from './test-utils';
 
 describe('expandWorkflowIncludes — with input mapping', () => {
   test('inlines literals, preserves caller refs, and still namespaces internal refs', () => {
@@ -958,7 +959,7 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
     workflows: Map<string, ReturnType<typeof wf>>,
     commands: [string, string | null][] = []
   ): Record<string, readonly string[] | undefined> => {
-    const result = expandWorkflowIncludes(workflows, new Map(commands));
+    const result = expandWorkflowIncludes(workflows, commandBodies(commands));
     expect(result.errors).toHaveLength(0);
     return Object.fromEntries(
       [...result.workflows].map(([name, w]) => [name, w.pack?.fileSettingReads])

@@ -766,6 +766,9 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS refusal
 -- the count is derived from these rows, so no counter has to agree with them.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS grants_limit TEXT;
+-- A fire's own choices for its starts (`trigger fire --config`, `--model`), kept beside
+-- `intent` because an older binary parses that column strictly.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_overrides TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 
@@ -1168,6 +1171,11 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_conversation
   ON remote_agent_workflow_runs(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_status
   ON remote_agent_workflow_runs(status);
+-- The dashboard lists one codebase's runs newest first, and counts them by status.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started
+  ON remote_agent_workflow_runs(codebase_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status
+  ON remote_agent_workflow_runs(codebase_id, status);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv
   ON remote_agent_workflow_runs(parent_conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id
