@@ -80,6 +80,12 @@ function renderEntry(entry: LogEntry, view: LogView): ReactElement {
           {view.filter !== 'tools' ? <MessageItem message={entry.message} variant="log" /> : null}
         </div>
       );
+    case 'calls':
+      return (
+        <div key={entry.key} className="py-2">
+          <TurnItems items={entry.items} view={view} keepOpen={false} nested={false} />
+        </div>
+      );
     case 'system': {
       const ev = entry.event;
       const isError = ev.kind === 'error';

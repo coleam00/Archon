@@ -264,6 +264,30 @@ test('an older run whose calls are stored only on its messages draws them as log
   expect(controls.every(isLogRow)).toBe(true);
 });
 
+test('a stored record with calls and no text draws its calls and no empty Agent card', async () => {
+  // Web persistence can open a segment with a tool call before any text arrives.
+  const older: Omit<RunLogInput, 'filter'> = {
+    ...input,
+    providerEvents: new Map(),
+    messages: [
+      stored('m1', '', '2026-10-02T10:00:20.000Z', [
+        { name: 'Bash', input: { description: 'Bash it' } },
+      ]),
+    ],
+  };
+  const log = buildRunLog({ ...older, filter: 'all' });
+  expect(log.messageCount).toBe(0);
+  expect(log.entries.some(e => e.kind === 'message')).toBe(false);
+
+  const all = await mountRun(older, 'all');
+  expect(all.textContent).not.toContain('Agent');
+  expect(isLogRow(callRow(all, 'Bash it'))).toBe(true);
+
+  const said = await mountRun(older, 'said');
+  expect(said.textContent).not.toContain('Agent');
+  expect(isLogRow(button(said, '1 tool call'))).toBe(true);
+});
+
 test('the toolbar filter selects what the log shows', async () => {
   const chosen: LogFilter[] = [];
   mounted = await mount(

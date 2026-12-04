@@ -261,6 +261,8 @@ export type LogEntry =
   | { kind: 'fold'; key: string; sections: LogSection[] }
   /** A node-blind conversation message, with its inline calls when the run recorded no tool events. */
   | { kind: 'message'; key: string; at: number; message: Message; items: TurnItem[] }
+  /** The calls stored on a node-blind message that has no text and no error. */
+  | { kind: 'calls'; key: string; at: number; items: TurnItem[] }
   | { kind: 'text'; key: string; at: number; event: TextEvent }
   | { kind: 'artifact'; key: string; at: number; event: ArtifactEvent }
   | { kind: 'system'; key: string; at: number; event: SystemEvent | ErrorEvent }
@@ -484,10 +486,15 @@ function inlineItems(m: Message, showInline: boolean): TurnItem[] {
   }));
 }
 
+/** The message has something of its own to show beside any calls stored on it. */
+function hasProse(m: Message): boolean {
+  return m.content.trim().length > 0;
+}
+
 function messageTurn(m: Message, showInline: boolean): Turn {
   return {
     key: `m:${m.id}`,
-    text: m.content,
+    text: hasProse(m) ? m.content : null,
     timestamp: m.timestamp,
     items: inlineItems(m, showInline),
   };
@@ -505,15 +512,22 @@ function olderMessageTurns(m: Message, showInline: boolean): Turn[] {
   return [{ key: `calls:m:${m.id}`, text: null, timestamp: m.timestamp, items }, said];
 }
 
-/** A node-blind message: a system row, a card, or nothing when the card would be empty. */
+/**
+ * A node-blind message: a system row, a card with the calls stored on it, or those calls
+ * alone when it has no text and no error. Web persistence can open a segment with a tool
+ * call before any text, so a stored record can be calls only; it draws no empty card and
+ * is not a message.
+ */
 function messageEntry(m: Message, showInline: boolean): LogEntry[] {
   const at = timeOf(m.timestamp);
   if (isSystemCategory(m.category) || m.role === 'system') return [systemRow(m, at)];
   const items = inlineItems(m, showInline);
-  // With no text, no error and none of its calls drawn (they come from provider events),
-  // the card would be empty.
-  if (m.content.trim().length === 0 && m.error === null && items.length === 0) return [];
-  return [{ kind: 'message', key: `m:${m.id}`, at, message: m, items }];
+  if (hasProse(m) || m.error !== null) {
+    return [{ kind: 'message', key: `m:${m.id}`, at, message: m, items }];
+  }
+  // Its calls come from provider events, or there are none: nothing to draw.
+  if (items.length === 0) return [];
+  return [{ kind: 'calls', key: `calls:m:${m.id}`, at, items }];
 }
 
 /**
