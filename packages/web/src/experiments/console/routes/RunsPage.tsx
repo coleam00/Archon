@@ -3,9 +3,9 @@ import { useNavigate, useParams } from 'react-router';
 import { EmptyState } from '../components/EmptyState';
 import { FilterChips, FILTER_ORDER, type Filter } from '../components/FilterChips';
 import { RUNS_VIEWS, RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
+import { RunsViewControls } from '../components/RunsViewControls';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { PendingInputBanner } from '../components/PendingInputBanner';
-import { SegmentedControl } from '../factory/ui/SegmentedControl';
 import { useBrowserPreference } from '../lib/browser-preference';
 import { usePendingInput } from '../lib/pending-input';
 import { invalidate, useEntity } from '../store/cache';
@@ -142,17 +142,12 @@ export function RunsPage(): ReactElement {
         <div className="-mb-px min-w-0 flex-1 overflow-x-auto pb-px">
           <FilterChips value={filter} onChange={setFilter} counts={counts} />
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <SegmentedControl
-            label="Runs view"
-            active={view}
-            segments={[
-              { key: 'cards', label: 'Cards', onSelect: () => setView('cards') },
-              { key: 'rows', label: 'Rows', onSelect: () => setView('rows') },
-            ]}
-          />
-          <DetailsSwitch on={details === 'on'} onChange={on => setDetails(on ? 'on' : 'off')} />
-        </div>
+        <RunsViewControls
+          view={view}
+          onViewChange={setView}
+          expanded={details === 'on'}
+          onExpandedChange={on => setDetails(on ? 'on' : 'off')}
+        />
       </div>
 
       {pending.error !== undefined ? (
@@ -223,46 +218,6 @@ export function useRunsRefresh(scope: Scope, hasRunning: boolean): void {
       clearInterval(timer);
     };
   }, [scope, hasRunning]);
-}
-
-/** The one switch that expands every active run, in either view; there is none per run. */
-function DetailsSwitch({
-  on,
-  onChange,
-}: {
-  on: boolean;
-  onChange: (on: boolean) => void;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      onClick={() => {
-        onChange(!on);
-      }}
-      className={`inline-flex shrink-0 items-center gap-2 rounded-lg border bg-surface-inset px-2.5 py-1 text-console-11 transition-colors hover:bg-surface-hover hover:text-text-primary ${
-        on ? 'text-text-primary' : 'text-text-secondary'
-      }`}
-      // Inline because the console scope's wildcard border-color rule repaints Tailwind
-      // border utilities (see theme.css).
-      style={{ borderColor: 'var(--border)' }}
-    >
-      <span
-        aria-hidden
-        className={`relative h-3.5 w-6 rounded-full transition-colors ${
-          on ? 'bg-accent-bright' : 'bg-surface-elevated'
-        }`}
-      >
-        <span
-          className={`absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full transition-transform ${
-            on ? 'translate-x-2.5 bg-white' : 'bg-text-secondary'
-          }`}
-        />
-      </span>
-      Show details
-    </button>
-  );
 }
 
 interface SearchElsewhereHintProps {

@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type ReactElement } from 'react';
 import { RunCard } from '../components/RunCard';
-import { RUNS_VIEWS, RunsFeed, type RunsView } from '../components/RunsFeed';
-import { SegmentedControl } from '../factory/ui/SegmentedControl';
+import { RunsFeed, type RunsView } from '../components/RunsFeed';
+import { RunsViewControls } from '../components/RunsViewControls';
 import { buildDemoRuns } from './preview-runs';
 import { ProjectTile } from '../components/ProjectTile';
 import { OriginBadge } from '../components/OriginBadge';
@@ -188,35 +188,18 @@ function BuilderPreview(): ReactElement {
 const NO_PROMOTED_RUNS: ReadonlySet<string> = new Set();
 
 /** The Runs page's feed over sample runs, in both views, compact or with details. */
-function RunsFeedPreview(): ReactElement {
+export function RunsFeedPreview(): ReactElement {
   const [runs] = useState(buildDemoRuns);
   const [view, setView] = useState<RunsView>('cards');
   const [expanded, setExpanded] = useState(false);
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <SegmentedControl
-          label="Runs view"
-          active={view}
-          segments={RUNS_VIEWS.map(key => ({
-            key,
-            label: key === 'cards' ? 'Cards' : 'Rows',
-            onSelect: (): void => {
-              setView(key);
-            },
-          }))}
-        />
-        <label className="flex items-center gap-1.5 text-console-12 text-text-secondary">
-          <input
-            type="checkbox"
-            checked={expanded}
-            onChange={(e): void => {
-              setExpanded(e.target.checked);
-            }}
-          />
-          Show details
-        </label>
-      </div>
+      <RunsViewControls
+        view={view}
+        onViewChange={setView}
+        expanded={expanded}
+        onExpandedChange={setExpanded}
+      />
       <RunsFeed
         runs={runs}
         showProject={false}
