@@ -1185,9 +1185,14 @@ archon workflow resume <run-id> [--detach] [--json]
 | `--detach` | Continue in a background child. See [Detached control verbs](#detached-control-verbs). |
 | `--json` | Only check that the run is resumable; do not execute. |
 
-For a run left `running`, resume asks its owner first, as [`cancel`](#workflow-cancel) does. A live owner, or one on another host or user, refuses the resume.
+For a run left `running`, resume first checks that nothing still executes it. It refuses, leaving the run unchanged, when:
 
-A `cancelled` run, or one that failed before its checkout existed, is refused with `archon workflow run --supersedes <run-id>` to start it again (`restartCommand` under `--json`). A sub-run gets no such command; resume or abandon its parent.
+- its owner, or the owner of any run above a sub-run, answers on this host (`live_owner`). Resume once that process is gone; cancelling it ends the run for good;
+- its recorded owner is on another host or ran as another user (`owner_unreachable`). Resume from that host and user, or abandon the run if its process is gone.
+
+A run with no recorded owner and nothing answering resumes. A run paused at an attention wait that needs a choice is refused (`awaiting_answer`); use [`workflow answer`](#workflow-answer).
+
+A `cancelled` run, a run whose files retention removed, and one that failed before its checkout existed are refused with `archon workflow run --supersedes <run-id>` to start it again (`restartCommand` under `--json`). A sub-run gets no such command; resume or abandon its parent.
 
 ### `workflow cancel`
 
@@ -1206,9 +1211,11 @@ archon workflow cancel <run-id> | --item <key> [--all-runs] [--json]
 archon workflow cancel --item issue-42
 ```
 
-- A pending run no process holds is recorded `cancelled` and never starts. A start still `queued` has no run; use `archon trigger withdraw <request-id>`.
-- A run another live process owns (`--detach`, trigger-started) is stopped with its process tree, then recorded.
-- A running run whose owner does not answer is refused; use [`abandon`](#workflow-abandon). A foreground `workflow run` or a run in another server must be stopped there.
+- A pending run no process is starting is recorded `cancelled` and never starts. If a live process on this host is starting it, or answers for a run above it, cancel refuses (`starting`); cancel again once it runs. A start still `queued` has no run; use `archon trigger withdraw <request-id>`.
+- Cancel sees only starters on this host. On machines that share one database, a starter on another machine is invisible, so its pending run can be recorded `cancelled` while that machine starts it.
+- A run this process executes, or a sub-run with no owner of its own whose root run's owner answers, stops at its next status check.
+- A run another live process owns (`--detach`, trigger-started) is stopped with its process tree, then recorded. A container run whose container cannot be confirmed is refused unchanged.
+- A running run whose owner does not answer is refused (`no_owner_answered`); if its process is gone, use [`abandon`](#workflow-abandon). A foreground `workflow run` or an Archon server cannot be stopped from here; stop it there.
 - Paused and failed runs cannot be cancelled; abandon them.
 
 `cleanupWarnings` lists what cancel could not confirm, such as possible leftover background work or a failed container reclaim. Inspect processes using the checkout (`lsof`) before reusing it.
@@ -1223,7 +1230,7 @@ Exit codes: 0 cancelled, 1 refused. `resume` and `abandon` use the same contract
 
 ### `workflow abandon`
 
-Mark a paused, failed or orphaned run `cancelled`, stopping a live owner on this host first, and remove the worktree Archon created for it.
+Mark a run that has not completed `cancelled`, stopping a live owner on this host first, and remove the worktree Archon created for it. Abandon a `cancelled` run again to retry a worktree removal that failed.
 
 ```bash
 archon workflow abandon <run-id> | --item <key> [--all-runs] [--json]
@@ -1234,9 +1241,9 @@ archon workflow abandon <run-id> | --item <key> [--all-runs] [--json]
 | `--item <key>` | Abandon the item's `pending`, `running` or `paused` run. |
 | `--all-runs` | With `--item`: act on every match. |
 
-- With no owner answering, it records `cancelled` and prints the recorded host, pid and last activity. An owner that answers but cannot be stopped refuses the abandon.
-- Removal is forced: uncommitted and ignored files go. A branch with its own commits, or one the launch named, is kept.
-- A checkout another run uses, or one this run did not create, is kept with a reason. A failed removal is a warning; run `abandon` again to retry.
+- With no owner answering, it records `cancelled` and prints the recorded host, pid and last activity. A process on another host or user keeps running. An owner that answers but cannot be stopped refuses the abandon.
+- Removal discards uncommitted work. The branch is deleted only when Archon generated and created it and it holds no commit of its own; a branch the launch named, or one with commits, is kept.
+- The checkout is kept, with a reason, when another run can still claim it, when this run did not create it, when its recorded owner is on another host or user or unrecorded, or when a sub-run's owner cannot be accounted for. A failed removal is a warning; run `abandon` again to retry.
 - Abandoning a parent cancels its unfinished sub-runs. Abandoning a child its parent waits on reports `blockedParentRunId`.
 - It prints `archon workflow run --supersedes <run-id>` to start the run again.
 
@@ -1865,7 +1872,7 @@ While held, fires and hand-offs record receipts but admit nothing, `trigger drai
 
 ### `pack graph`
 
-Show a pack's stages, their outcomes and the [run-ended](/guides/workflow-triggers/#start-a-stage-when-a-run-on-an-item-ends) and [asks-settled](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered) arrows between them in this install. [Items, stages and bindings](/guides/items-and-stages/) explains stages and bindings.
+Show a pack's stages, their outcomes and the [run-ended](/guides/workflow-triggers/#start-a-stage-when-a-run-on-an-item-ends) and [asks-settled](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered) arrows between them in this install. [Items, stages and bindings](/guides/items-and-stages/#see-it-all) explains stages and bindings.
 
 ```bash
 archon pack graph <pack> [--workflow-source <dir>] [--json]
@@ -1881,7 +1888,7 @@ archon pack graph <pack> [--workflow-source <dir>] [--json]
 
 ### `pack bindings`
 
-Write the [bindings a pack declares](/reference/workflow-language/#pack-bindings) as files for one repository. Registers and schedules nothing.
+Write the [bindings a pack declares](/reference/workflow-language/#pack-bindings) as files for one repository. Registers and schedules nothing. See [Bindings connect the stages](/guides/items-and-stages/#bindings-connect-the-stages).
 
 ```bash
 archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <id>] [--run-as <user-id>] [--cwd <dir>]
