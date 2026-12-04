@@ -11,6 +11,7 @@ import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
+import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
@@ -209,8 +210,11 @@ async function admitFromServer(
             return;
           let message: string;
           let resultRunId: string;
-          if (result.success) {
-            if (!('summary' in result) || result.summary === undefined) return;
+          if ('cancelledByNode' in result) {
+            message = cancelledByNodeLabel(result.cancelledByNode);
+            resultRunId = result.workflowRunId;
+          } else if (result.success) {
+            if (result.summary === undefined) return;
             message = result.summary;
             resultRunId = result.workflowRunId;
           } else {
