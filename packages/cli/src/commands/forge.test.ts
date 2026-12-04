@@ -1,11 +1,12 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getPluginsPath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { sourceForgePlugins } from '@archon/forge/host-plugins';
 import { renderHelp } from '../help';
+import { loadCliEnv } from '../load-cli-env';
 import { forgeCommand } from './forge';
 import {
   forgeAuditResponse,
@@ -878,6 +879,60 @@ test('forge check under a source checkout answers for the source GitHub plugin',
   });
   expect(code).toBe(0);
 });
+
+// The repository's .archon/.env is layered into the credential environment, so it must not
+// pick the App port the refresh shim talks to: the shim runs in the trusted environment.
+test.skipIf(process.platform === 'win32')(
+  "an App run's forge check refreshes through the shim with the trusted App markers, not the repository's",
+  async () => {
+    const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-app-refresh-')));
+    const home = join(root, 'home');
+    const shim = join(root, 'shim');
+    const checkout = join(root, 'checkout');
+    for (const dir of [home, shim, join(checkout, '.archon')]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(checkout, '.archon', '.env'), 'ARCHON_PORT=3000\n');
+    const received = join(root, 'received');
+    writeFileSync(
+      join(shim, 'gh'),
+      `#!/bin/sh\necho "$ARCHON_PORT $ARCHON_GITHUB_APP_REPO" > "${received}"\necho ghs_refreshed\n`
+    );
+    chmodSync(join(shim, 'gh'), 0o755);
+    // What an App run hands the CLI it spawns: the shim first on PATH, the App markers and
+    // the installation token.
+    const env: NodeJS.ProcessEnv = {
+      HOME: home,
+      ARCHON_HOME: home,
+      PATH: shim,
+      ARCHON_PORT: '3090',
+      ARCHON_GITHUB_APP_REPO: 'acme/archon',
+      GH_TOKEN: 'ghs_installation',
+    };
+    const trustedEnv = await loadCliEnv(checkout, { env });
+    expect(env.ARCHON_PORT).toBe('3000');
+
+    const output: unknown[] = [];
+    const code = await forgeCommand(
+      'check',
+      {
+        data: JSON.stringify({ host: 'github.com', operations: ['resolve:subject'] }),
+        trustedEnv,
+      },
+      {
+        env,
+        readConfig: async () => ({ scanPath: false }),
+        write: async value => {
+          output.push(value);
+        },
+      }
+    );
+    expect(output[0]).toMatchObject({
+      ok: true,
+      result: { op: 'check', value: { credentialSource: 'gh auth token' } },
+    });
+    expect(code).toBe(0);
+    expect(readFileSync(received, 'utf8').trim()).toBe('3090 acme/archon');
+  }
+);
 
 test('forge check carries the GitHub plugin remedy for a missing credential', async () => {
   const home = homeWithUnusableInstalledGithubPlugin();
