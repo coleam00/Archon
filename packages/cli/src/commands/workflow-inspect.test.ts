@@ -502,6 +502,29 @@ describe('workflowStatusCommand', () => {
     expect(printed).not.toContain('/workflow ');
   });
 
+  it('names the item an active run is on, right after its name', async () => {
+    mockListDashboardRuns.mockResolvedValueOnce(
+      statusRuns([
+        {
+          id: 'run-item',
+          workflow_name: 'implement',
+          working_path: '/path/to/worktree',
+          status: 'running',
+          started_at: new Date(),
+          active_nodes: [],
+          item_key: 'acme/web#7',
+        },
+      ])
+    );
+
+    await workflowStatusCommand(createTestWorkflowHost(), '/test/path', { all: true });
+
+    const lines = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
+    const name = lines.findIndex((line: string) => /^\s*Name:\s+implement$/.test(line));
+    expect(name).toBeGreaterThanOrEqual(0);
+    expect(lines[name + 1]).toMatch(/^\s*Item:\s+acme\/web#7$/);
+  });
+
   it('prints the complete active run layout with fixed age and active nodes', async () => {
     const now = spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-23T12:00:00Z'));
     try {

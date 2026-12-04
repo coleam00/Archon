@@ -31,7 +31,11 @@ export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { parseRemoteUrl } from './remote-url';
-import { httpsDefaultPortRemoteHost, matchesForgeOperationResponse } from './response-match';
+import {
+  httpsDefaultPortRemoteHost,
+  matchesForgeOperationResponse,
+  mismatchedResultField,
+} from './response-match';
 
 export type ForgeOperationAudit = z.infer<typeof forgeOperationAuditSchema>;
 export interface ForgeDispatchResult {
@@ -675,9 +679,13 @@ async function runOperation(
     response.value.ok !== (outcome.exitCode === 0) ||
     !matchesForgeOperationResponse(request, response.value, plugin.metadata, hosts.repository)
   ) {
+    const field = mismatchedResultField(request, response.value);
     return errorResponse(
       request,
-      { kind: 'invalid_response', message: 'forge plugin returned an invalid response' },
+      {
+        kind: 'invalid_response',
+        message: `forge plugin returned an invalid response${field ? `: result field \`${field}\` does not answer the request` : ''}`,
+      },
       lost
     );
   }

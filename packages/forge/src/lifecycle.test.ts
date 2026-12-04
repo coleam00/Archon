@@ -61,6 +61,47 @@ async function dispatch(
   return dispatchForge(request, { discovery, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
 }
 
+describe('a create that names its labels', () => {
+  const labelled = {
+    operationId: 'create-labels',
+    op: 'workitem.create',
+    repo: ref.repo,
+    title: 'A title',
+    body: `${marker}\nA body`,
+    marker,
+    labels: ['ready', 'engine'],
+  } satisfies ForgeRequest;
+
+  test('is answered with them, and an answer that lacks any is not believed', async () => {
+    // Another writer's label on the item does not make the answer wrong.
+    const applied = await dispatch(labelled);
+    expect(applied.response).toMatchObject({
+      ok: true,
+      result: {
+        op: 'workitem.create',
+        value: { outcome: 'applied', labels: ['ready', 'engine', 'triaged'] },
+      },
+    });
+    // A recovered item is held to the same answer: `applied` means the item carries them.
+    for (const mode of ['drop-labels', 'first-label', 'recovery-unlabelled']) {
+      const dropped = await dispatch(labelled, mode);
+      expect(dropped.response).toMatchObject({
+        ok: false,
+        error: { kind: 'invalid_response', message: expect.stringContaining('`labels`') },
+        mutation: { op: 'workitem.create', outcome: 'outcome_unknown' },
+      });
+    }
+  });
+
+  test('recovers an item it created before that carries them', async () => {
+    const recovered = await dispatch(labelled, 'recovery');
+    expect(recovered.response).toMatchObject({
+      ok: true,
+      result: { value: { changed: false, labels: ['ready', 'engine', 'triaged'] } },
+    });
+  });
+});
+
 describe('mutation evidence at the dispatch boundary', () => {
   test('accepts an applied result that answers the request', async () => {
     const result = await dispatch(edit);

@@ -41,7 +41,7 @@ async function lstatSum(path: string): Promise<number> {
   return total;
 }
 
-test('a file store is inspected with its size and every committed event row, placed by recorded root or by codebase', async () => {
+test("a file store is inspected with its size and every committed event row, placed by recorded root or by codebase, and a deleted run's on the store line", async () => {
   const host = await createFileWorkflowHost(getFileStoreRoot());
   const store = host.deps.store;
   const codebase = await host.records.codebases.createCodebase({
@@ -67,6 +67,15 @@ test('a file store is inspected with its size and every committed event row, pla
   const eventsA = (await store.listWorkflowEvents(a.id)).length;
   const eventsB = (await store.listWorkflowEvents(b.id)).length;
   expect(eventsA).not.toBe(eventsB);
+  // Run C recorded A's root but was deleted: the archive keeps its rows for the feed, and
+  // with no run row they belong to no project.
+  const c = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  await store.updateWorkflowRun(c.id, { output_root: recordedRoot });
+  await store.createWorkflowEvent({ workflow_run_id: c.id, event_type: 'workflow_started' });
+  await store.cancelWorkflowRun(c.id);
+  const eventsC = (await store.listWorkflowEvents(c.id)).length;
+  await host.operations.deleteWorkflowRun(c.id, { kind: 'operator' });
+  expect(eventsC).toBeGreaterThan(0);
 
   const inspection = await openStoreForInspection();
   if ('absent' in inspection) throw new Error('file store absent');
@@ -75,7 +84,7 @@ test('a file store is inspected with its size and every committed event row, pla
   expect(storage.paths).toEqual([getFileStoreRoot()]);
   expect(storage.bytes).toBe(await lstatSum(getFileStoreRoot()));
   expect(storage.bytes).toBeGreaterThan(0);
-  expect(storage.events).toBe(eventsA + eventsB);
+  expect(storage.events).toBe(eventsA + eventsB + eventsC);
   expect(storage.eventsByOwner).toContainEqual({
     output_root: recordedRoot,
     codebase_id: null,
@@ -86,9 +95,14 @@ test('a file store is inspected with its size and every committed event row, pla
     codebase_id: codebase.id,
     events: eventsB,
   });
+  expect(storage.eventsByOwner).toContainEqual({
+    output_root: null,
+    codebase_id: null,
+    events: eventsC,
+  });
 
   const report = await readHomeReport(inspection);
   const events = Object.fromEntries(report.projects.map(project => [project.key, project.events]));
   expect(events).toEqual({ 'owner/by-root': eventsA, 'owner/by-codebase': eventsB });
-  expect(report.store.unattributedEvents).toBe(0);
+  expect(report.store.unattributedEvents).toBe(eventsC);
 });

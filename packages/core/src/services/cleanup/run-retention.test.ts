@@ -199,21 +199,28 @@ test('a run holding a link whose target is missing, through a directory relocate
   await symlink(join(outside, 'gone'), join(projectRoot, 'dl'));
   const chained = join(getRunArtifactsDirForRoot(projectRoot, id(2)), 'chained');
   await symlink(join(realRoot, 'dl', 'x'), chained);
-  // Run 3 steps up out of a directory link: `..` applies to where the link really leads, so
-  // the missing `gone` is outside, though the spelling's `..` would put it back in the repo.
-  await writeRunFiles(projectRoot, id(3));
-  await mkdir(join(outside, 'sub'));
-  await symlink(join(outside, 'sub'), join(projectRoot, 'hop'));
-  const parentRelative = join(getRunArtifactsDirForRoot(projectRoot, id(3)), 'up');
-  await symlink(`${join(realRoot, 'hop')}/../gone`, parentRelative);
-  // Run 4 names a file as a directory: nothing past it exists, so a `..` after it cannot
-  // step back, through `back`, into the repo.
-  await writeRunFiles(projectRoot, id(4));
-  await writeFile(join(outside, 'sub', 'file'), 'not a directory');
-  await symlink(realRoot, join(outside, 'sub', 'back'));
-  const blocked = join(getRunArtifactsDirForRoot(projectRoot, id(4)), 'blocked');
-  await symlink(`${join(realRoot, 'hop', 'file')}/../back/gone`, blocked);
-  const runs = [1, 2, 3, 4];
+  const links = [dangling, chained];
+  // Runs 3 and 4 need POSIX `..`, which steps up from where a link really leads. Windows
+  // applies `..` to the spelling, so there these targets really are in the repo.
+  const posix = process.platform !== 'win32';
+  if (posix) {
+    // Run 3 steps up out of a directory link: `..` applies to where the link really leads,
+    // so the missing `gone` is outside, though the spelling's `..` would put it back in the repo.
+    await writeRunFiles(projectRoot, id(3));
+    await mkdir(join(outside, 'sub'));
+    await symlink(join(outside, 'sub'), join(projectRoot, 'hop'));
+    const parentRelative = join(getRunArtifactsDirForRoot(projectRoot, id(3)), 'up');
+    await symlink(`${join(realRoot, 'hop')}/../gone`, parentRelative);
+    // Run 4 names a file as a directory: nothing past it exists, so a `..` after it cannot
+    // step back, through `back`, into the repo.
+    await writeRunFiles(projectRoot, id(4));
+    await writeFile(join(outside, 'sub', 'file'), 'not a directory');
+    await symlink(realRoot, join(outside, 'sub', 'back'));
+    const blocked = join(getRunArtifactsDirForRoot(projectRoot, id(4)), 'blocked');
+    await symlink(`${join(realRoot, 'hop', 'file')}/../back/gone`, blocked);
+    links.push(parentRelative, blocked);
+  }
+  const runs = posix ? [1, 2, 3, 4] : [1, 2];
   const { store, claims } = storeOf({ eligible: runs.map(n => run(n)), kept: [] });
 
   const dry = await runRetentionPass(store, { days: 14, apply: false });
@@ -225,8 +232,7 @@ test('a run holding a link whose target is missing, through a directory relocate
   const applied = await runRetentionPass(store, { days: 14, apply: true });
   expect(claims).toEqual([]);
   expect(applied.projects).toEqual([]);
-  for (const link of [dangling, chained, parentRelative, blocked])
-    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+  for (const link of links) expect((await lstat(link)).isSymbolicLink()).toBe(true);
 });
 
 test('on PostgreSQL every eligible run keeps its files and is reported as a shared database', async () => {
