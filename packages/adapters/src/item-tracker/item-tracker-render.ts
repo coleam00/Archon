@@ -247,7 +247,7 @@ export function renderResult(
 /** Free text as a Markdown quote, so its own lines cannot become structure. */
 function quote(text: string): string {
   return withoutMentions(text)
-    .split('\n')
+    .split(/\r?\n/)
     .map(textLine => `> ${textLine}`)
     .join('\n');
 }
