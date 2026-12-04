@@ -17,7 +17,9 @@ afterEach(async () => {
   unmount = undefined;
 });
 
-test("the preview feed uses the Runs page's Cards | Rows toggle and Show details switch", async () => {
+const SAMPLE_TITLE = 'A worktree whose creation times out in a large repository is left behind';
+
+test('the preview lays its sample runs out as cards, expands them with Show details, and lists them as rows', async () => {
   const mounted = await mount(
     <MemoryRouter>
       <RunsFeedPreview />
@@ -32,10 +34,14 @@ test("the preview feed uses the Runs page's Cards | Rows toggle and Show details
   expect(details?.textContent).toBe('Show details');
   expect(rows).toBeDefined();
 
-  expect(root.querySelector('article')?.textContent).not.toContain('Cancel');
+  const sample = (): Element | null => root.querySelector('[data-run-id="demo-running-1"]');
+  expect(sample()?.tagName).toBe('ARTICLE');
+  expect(sample()?.textContent).toContain(SAMPLE_TITLE);
+  expect(sample()?.textContent).not.toContain('Cancel');
   await act(async () => details?.click());
-  expect(root.querySelector('article')?.textContent).toContain('Cancel');
+  expect(sample()?.textContent).toContain('Cancel');
 
   await act(async () => rows?.click());
   expect(root.querySelector('article')).toBeNull();
+  expect(sample()?.textContent).toContain(SAMPLE_TITLE);
 });
