@@ -399,7 +399,10 @@ If the conversation holds a run of the same workflow it would continue, or sever
 list, either declaration returns HTTP 400 before uploads, history writes or queuing, and is
 refused again at execution before any of those runs is resumed. The refusal names the existing
 runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before
-retrying, or use a conversation with no open run. An accepted fresh supersede records the replaced run ID in
+retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
+resume, a failed run or one an operator paused, the declaration starts a fresh run and leaves that run
+as it is. A failed run can itself be the target, since it is terminal; a paused one cannot, so declare
+a different terminal run. An accepted fresh supersede records the replaced run ID in
 `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
 
 For an execution-time continuation refusal, the launch response still returns HTTP 200 with `accepted: true`.

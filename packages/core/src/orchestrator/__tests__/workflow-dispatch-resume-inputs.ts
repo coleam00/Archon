@@ -170,6 +170,30 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     }
   );
 
+  // Beside one failed run the dispatch starts the declared run rather than offering the failed
+  // one (#6691), so admission admits it too, including a declaration of that failed run.
+  test.each(['adopt', 'supersede'] as const)(
+    'run-route admission admits a declared %s of the one failed run',
+    async mode => {
+      mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+      mockStartWorkflow.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
+      const failed = makeResumableRun({ id: 'open-failed', status: 'failed' });
+      mockListResumableRunsByParentConversation.mockReturnValueOnce(Promise.resolve([failed]));
+
+      const refusal = await workflowStartRefusal({
+        conversationId: 'conv-1',
+        conversation: makeDispatchConversation(),
+        workflowName: 'test-workflow',
+        inputs: undefined,
+        declaredContinuation: { run: failed, stamp: { mode } },
+        actor: operator,
+      });
+
+      expect(refusal).toBeUndefined();
+      expect(mockListResumableRunsByParentConversation).toHaveBeenCalledTimes(1);
+    }
+  );
+
   test('tells the caller when supplied inputs could not be applied to an auto-resumed run', async () => {
     // The resume replays its own row's inputs; values supplied on this call cannot
     // reach it. Accepting them and silently running something else is the failure this

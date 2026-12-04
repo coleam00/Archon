@@ -12,6 +12,8 @@ import {
   makeResumableRun,
   mockAdoptedEnvironment,
   mockAdoptionMetadata,
+  mockCancelResumableRunsForConversation,
+  mockCancelWorkflowRun,
   mockCloseRunLiveOwner,
   mockDiscoverWorkflowsWithConfig,
   mockDispatchBackgroundWorkflow,
@@ -28,12 +30,14 @@ import {
   mockPrepareWorkflowSource,
   mockResolveWorkflowAdoption,
   mockResolveWorkflowSourceRoot,
+  mockUpdateWorkflowRun,
   mockStartRunLiveOwner,
   mockUpdateConversation,
   mockValidateAndResolveIsolation,
   operator,
   resetDispatchMocks,
 } from '../../test/orchestrator-agent-harness';
+import * as resumePrompt from '../dispatch/resume-prompt';
 import { handleMessage } from '../orchestrator-agent';
 
 export function setupRoutingTests() {
@@ -687,18 +691,6 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     mockListResumableRunsByParentConversation.mockReturnValueOnce(
       Promise.resolve(runs.map(run => makeResumableRun(run)))
     );
-    mockResolveWorkflowAdoption.mockImplementationOnce(() =>
-      Promise.resolve({
-        adoptedRun: makeResumableRun({
-          id: '11111111-1111-4111-8111-111111111111',
-          status: 'completed',
-        }),
-        lane: {
-          kind: 'reuse-worktree',
-          environment: makeIsolationEnvironment({ working_path: '/wt/adopted' }),
-        },
-      })
-    );
 
     const platform = makeForegroundPlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
@@ -719,6 +711,163 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
   });
+
+  // A declared adopt or supersede is a fresh start (#6691): beside one failed run of the
+  // workflow, which a plain start would offer as a resume / abandon / force choice, it starts
+  // the declared run. That includes declaring the failed run itself.
+  const COMPLETED_RUN_ID = '11111111-1111-4111-8111-111111111111';
+  const FAILED_RUN_ID = '22222222-2222-4222-8222-222222222222';
+  // Whether the dispatch built the resume / abandon / force offer, whatever its wording.
+  const offersResume = async (dispatch: () => Promise<void>): Promise<boolean> => {
+    const offer = spyOn(resumePrompt, 'buildFailedRunResumePrompt');
+    try {
+      await dispatch();
+      return offer.mock.calls.length > 0;
+    } finally {
+      offer.mockRestore();
+    }
+  };
+  // The run beside the declared start keeps its row: nothing cancels, fails or updates it.
+  const expectRunUntouched = (id: string): void => {
+    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+    expect(mockCancelResumableRunsForConversation).not.toHaveBeenCalled();
+    expect(mockFailPreparedRun.mock.calls.filter(([runId]) => runId === id)).toHaveLength(0);
+    expect(mockUpdateWorkflowRun.mock.calls.filter(([runId]) => runId === id)).toHaveLength(0);
+  };
+  test.each([
+    { label: 'adopt of another run', mode: 'adopt' as const, target: COMPLETED_RUN_ID },
+    { label: 'adopt of that failed run', mode: 'adopt' as const, target: FAILED_RUN_ID },
+    { label: 'supersede of that failed run', mode: 'supersede' as const, target: FAILED_RUN_ID },
+  ])(
+    'a declared $label beside one failed run starts it in the foreground',
+    async ({ mode, target }) => {
+      mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+      mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+      mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
+      const failed = makeResumableRun({ id: FAILED_RUN_ID, status: 'failed' });
+      mockListResumableRunsByParentConversation.mockResolvedValueOnce([failed]);
+      const declared =
+        target === failed.id ? failed : makeResumableRun({ id: target, status: 'completed' });
+      if (mode === 'adopt')
+        mockResolveWorkflowAdoption.mockResolvedValueOnce({
+          adoptedRun: declared,
+          lane: {
+            kind: 'reuse-worktree',
+            environment: makeIsolationEnvironment({ working_path: '/wt/adopted' }),
+          },
+        });
+
+      const offered = await offersResume(() =>
+        handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+          actor: operator,
+          ...(mode === 'adopt'
+            ? { workflowAdoptRunId: target }
+            : { workflowSupersedesRunId: target }),
+        })
+      );
+
+      expect(offered).toBe(false);
+      // The failed run is neither resumed, claimed nor changed: the start is a fresh run.
+      expectRunUntouched(failed.id);
+      expect(mockHydrateResumableRun).not.toHaveBeenCalled();
+      expect(mockStartRunLiveOwner).not.toHaveBeenCalledWith(failed.id);
+      expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
+      const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
+      const opts = callArgs[callArgs.length - 1] as {
+        adoptedFromRunId?: string;
+        continuationMode?: string;
+      };
+      expect(opts.adoptedFromRunId).toBe(target);
+      expect(opts.continuationMode).toBe(mode);
+      if (mode === 'adopt') expect(callArgs[3]).toBe('/wt/adopted');
+    }
+  );
+
+  // An operator pause ends only on an explicit resume, so a plain start offers that run rather
+  // than continuing it. A declared start beside it is a fresh run too: no menu, no resume.
+  test('a declared adopt beside one operator-paused run starts it in the foreground', async () => {
+    mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+    mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
+    const paused = makeResumableRun({
+      id: 'operator-paused',
+      status: 'paused',
+      metadata: {
+        pause_cause: 'operator',
+        operator_pause: {
+          requested: { by: null, via: 'cli', at: '2026-10-05T12:00:00.000Z' },
+          pausedAt: '2026-10-05T12:01:00.000Z',
+        },
+      },
+    });
+    mockListResumableRunsByParentConversation.mockResolvedValueOnce([paused]);
+    mockResolveWorkflowAdoption.mockResolvedValueOnce({
+      adoptedRun: makeResumableRun({ id: COMPLETED_RUN_ID, status: 'completed' }),
+      lane: {
+        kind: 'reuse-worktree',
+        environment: makeIsolationEnvironment({ working_path: '/wt/adopted' }),
+      },
+    });
+
+    const offered = await offersResume(() =>
+      handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+        actor: operator,
+        workflowAdoptRunId: COMPLETED_RUN_ID,
+      })
+    );
+
+    expect(offered).toBe(false);
+    expectRunUntouched(paused.id);
+    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
+    expect(mockStartRunLiveOwner).not.toHaveBeenCalledWith(paused.id);
+    expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
+    const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
+    const opts = callArgs[callArgs.length - 1] as {
+      adoptedFromRunId?: string;
+      continuationMode?: string;
+    };
+    expect(callArgs[3]).toBe('/wt/adopted');
+    expect(opts.adoptedFromRunId).toBe(COMPLETED_RUN_ID);
+    expect(opts.continuationMode).toBe('adopt');
+  });
+
+  // The run route's path: it is the only surface that forwards a declaration, and its web
+  // adapter dispatches in the background. The start goes out with its declaration rather than
+  // being answered with the menu.
+  test.each(['adopt', 'supersede'] as const)(
+    'a declared %s of the one failed run is dispatched in the background',
+    async mode => {
+      mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+      mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+      mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
+      const failed = makeResumableRun({ id: FAILED_RUN_ID, status: 'failed' });
+      mockListResumableRunsByParentConversation.mockResolvedValueOnce([failed]);
+      if (mode === 'adopt')
+        mockResolveWorkflowAdoption.mockResolvedValueOnce({
+          adoptedRun: failed,
+          lane: {
+            kind: 'reuse-worktree',
+            environment: makeIsolationEnvironment({ working_path: '/wt/adopted' }),
+          },
+        });
+
+      const offered = await offersResume(() =>
+        handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+          actor: operator,
+          ...(mode === 'adopt'
+            ? { workflowAdoptRunId: failed.id }
+            : { workflowSupersedesRunId: failed.id }),
+        })
+      );
+
+      expect(offered).toBe(false);
+      expectRunUntouched(failed.id);
+      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
+      const [ctx] = mockDispatchBackgroundWorkflow.mock.calls[0] ?? [];
+      expect(ctx?.declaredContinuation?.run.id).toBe(failed.id);
+      expect(ctx?.declaredContinuation?.stamp.mode).toBe(mode);
+    }
+  );
 
   // The paused run holds the adopted worktree, so the adoption resolver would answer with its
   // holder ("let it finish"). The shared conflict answers first, and the resolver never runs.
