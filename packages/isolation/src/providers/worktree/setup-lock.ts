@@ -108,7 +108,8 @@ export async function postCheckoutHookExists(
       getLog().warn({ repoPath, err: error }, 'worktree.hook_probe_inconclusive');
       return true;
     }
-    // No selected hooks and an unknown subcommand on older Git both exit 1.
+    // No selected hooks exits 1. Older Git exits 129 for the unknown subcommand,
+    // which the inconclusive-probe branch above already handles as unsafe.
     // Confirm the legacy hook path before allowing the missing-index shortcut.
   }
 
