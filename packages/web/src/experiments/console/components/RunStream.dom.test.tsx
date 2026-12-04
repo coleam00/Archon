@@ -156,21 +156,57 @@ test('a log row opens onto the full recorded command', async () => {
   expect(container.textContent).toContain(command);
 });
 
+/** A message as an engine stored it before it marked its sends. */
+const stored = (
+  id: string,
+  content: string,
+  timestamp: string,
+  toolCalls: Message['toolCalls'] = []
+): Message => ({
+  id,
+  role: 'assistant',
+  content,
+  timestamp,
+  toolCalls,
+  error: null,
+  category: null,
+  dispatch: null,
+  workflowResult: null,
+  nodeText: null,
+  engineNotice: false,
+});
+
+async function mountRun(run: Omit<RunLogInput, 'filter'>, filter: LogFilter): Promise<HTMLElement> {
+  await mounted?.unmount();
+  const log = buildRunLog({ ...run, filter });
+  mounted = await mount(
+    <StreamContextProvider value={{ runStartedAt: '2026-10-02T10:00:00.000Z' }}>
+      <RunStream
+        entries={log.entries}
+        filter={filter}
+        showSystem={false}
+        fullPaths={false}
+        knownPaths={[]}
+        live={false}
+      />
+    </StreamContextProvider>
+  );
+  return mounted.container;
+}
+
+/** A log row has its own time in the gutter beside it; a nested call hangs on a guide line. */
+const isLogRow = (el: Element | null | undefined): boolean =>
+  el != null &&
+  el.closest('.border-l') === null &&
+  el.parentElement?.previousElementSibling?.tagName === 'TIME';
+
+/** The tool row whose text holds `label`, as the element `isLogRow` reads. */
+const callRow = (container: HTMLElement, label: string): Element | null | undefined =>
+  [...container.querySelectorAll('button')].find(b => b.textContent?.includes(label))
+    ?.parentElement;
+
 test('an older run draws the calls between its messages as log rows, not under the message before them', async () => {
   // Recorded before the engine marked its sends: the turns between messages have no text.
-  const stored = (id: string, content: string, timestamp: string): Message => ({
-    id,
-    role: 'assistant',
-    content,
-    timestamp,
-    toolCalls: [],
-    error: null,
-    category: null,
-    dispatch: null,
-    workflowResult: null,
-    nodeText: null,
-    engineNotice: false,
-  });
   const call = (seq: number, name: string, second: number): ProviderEventRecord => ({
     runId: 'r1',
     stepName: 'implement',
@@ -189,36 +225,43 @@ test('an older run draws the calls between its messages as log rows, not under t
       ['implement', [call(0, 'Read', 5), call(1, 'Grep', 6), call(2, 'Bash', 20)]],
     ]),
   };
-  const mountOlder = async (filter: LogFilter): Promise<HTMLElement> => {
-    await mounted?.unmount();
-    const log = buildRunLog({ ...older, filter });
-    mounted = await mount(
-      <StreamContextProvider value={{ runStartedAt: '2026-10-02T10:00:00.000Z' }}>
-        <RunStream
-          entries={log.entries}
-          filter={filter}
-          showSystem={false}
-          fullPaths={false}
-          knownPaths={[]}
-          live={false}
-        />
-      </StreamContextProvider>
-    );
-    return mounted.container;
-  };
-  // A log row has its own time in the gutter beside it; a nested call hangs on a guide line.
-  const isLogRow = (el: Element): boolean =>
-    el.closest('.border-l') === null &&
-    el.parentElement?.previousElementSibling?.tagName === 'TIME';
-
-  const all = await mountOlder('all');
+  const all = await mountRun(older, 'all');
   const text = all.textContent ?? '';
   expect(text.indexOf('I will read the issue.')).toBeLessThan(text.indexOf('Bash it'));
-  const bash = [...all.querySelectorAll('button')].find(b => b.textContent?.includes('Bash it'));
-  expect(isLogRow(bash?.parentElement as Element)).toBe(true);
+  expect(isLogRow(callRow(all, 'Bash it'))).toBe(true);
 
-  const said = await mountOlder('said');
+  const said = await mountRun(older, 'said');
   expect(isLogRow(button(said, '1 tool call'))).toBe(true);
+});
+
+test('an older run whose calls are stored only on its messages draws them as log rows too', async () => {
+  // No provider-event calls: each call is in the metadata of the message stored after it.
+  // `m0` falls before any node, so it stays a card; `m1` is a turn of `implement`.
+  const older: Omit<RunLogInput, 'filter'> = {
+    ...input,
+    providerEvents: new Map(),
+    messages: [
+      stored('m0', 'Setting up.', '2026-10-02T10:00:01.000Z', [
+        { name: 'Glob', input: { description: 'Glob it' } },
+      ]),
+      stored('m1', 'Done.', '2026-10-02T10:00:20.000Z', [
+        { name: 'Bash', input: { description: 'Bash it' } },
+      ]),
+    ],
+  };
+
+  const all = await mountRun(older, 'all');
+  const text = all.textContent ?? '';
+  expect(text.indexOf('Bash it')).toBeLessThan(text.indexOf('Done.'));
+  expect(isLogRow(callRow(all, 'Bash it'))).toBe(true);
+  expect(isLogRow(callRow(all, 'Glob it'))).toBe(true);
+
+  const said = await mountRun(older, 'said');
+  const controls = [...said.querySelectorAll('button')].filter(
+    b => b.textContent === '1 tool call'
+  );
+  expect(controls).toHaveLength(2);
+  expect(controls.every(isLogRow)).toBe(true);
 });
 
 test('the toolbar filter selects what the log shows', async () => {

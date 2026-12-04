@@ -73,9 +73,11 @@ function renderEntry(entry: LogEntry, view: LogView): ReactElement {
       return <FoldView key={entry.key} sections={entry.sections} view={view} />;
     case 'message':
       return (
-        <div key={entry.key} className="py-4">
+        <div key={entry.key} className="flex flex-col gap-2 py-4">
+          {/* The calls stored on a message ran before it was stored, and the card's text did
+              not announce them, so they are log rows ahead of it, as in a section. */}
+          <TurnItems items={entry.items} view={view} keepOpen={false} nested={false} />
           {view.filter !== 'tools' ? <MessageItem message={entry.message} variant="log" /> : null}
-          <TurnItems items={entry.items} view={view} keepOpen={false} nested />
         </div>
       );
     case 'system': {

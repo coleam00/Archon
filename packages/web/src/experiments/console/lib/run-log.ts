@@ -452,7 +452,8 @@ function placeMessages(
     if (step === undefined) {
       messages.push(...messageEntry(m, showInline));
     } else if (!isEmpty(m) && !(providerText && stepHasText(input.providerEvents, step))) {
-      messageTurns.set(step, [...(messageTurns.get(step) ?? []), messageTurn(m, showInline)]);
+      const turns = providerText ? [messageTurn(m, showInline)] : olderMessageTurns(m, showInline);
+      messageTurns.set(step, [...(messageTurns.get(step) ?? []), ...turns]);
     }
   }
   return { messageTurns, messages };
@@ -490,6 +491,18 @@ function messageTurn(m: Message, showInline: boolean): Turn {
     timestamp: m.timestamp,
     items: inlineItems(m, showInline),
   };
+}
+
+/**
+ * An older run's message, with the calls stored on it beside it and not under it, as
+ * `sideBySide` places calls from provider events: they were stored with the message, after
+ * they ran, so they come first as a turn with no text.
+ */
+function olderMessageTurns(m: Message, showInline: boolean): Turn[] {
+  const items = inlineItems(m, showInline);
+  const said: Turn = { key: `m:${m.id}`, text: m.content, timestamp: m.timestamp, items: [] };
+  if (items.length === 0) return [said];
+  return [{ key: `calls:m:${m.id}`, text: null, timestamp: m.timestamp, items }, said];
 }
 
 /** A node-blind message: a system row, a card, or nothing when the card would be empty. */
