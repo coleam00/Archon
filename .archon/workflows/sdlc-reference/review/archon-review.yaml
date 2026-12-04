@@ -1,0 +1,92 @@
+name: archon-review
+description: |
+  Review one built change. Two reviewers read it at the same time, one for the code and
+  one for the tests, and a verdict node weighs what they found: approve it, send it back
+  to its builder, or ask an operator. The verdict is posted on the pull request.
+
+  Starts when a build ends `built`, on the commit it pushed, or by hand on the change's
+  branch: `archon workflow run archon-review --item issue-<n> --input issue=<n> --branch <branch>`.
+  `approve` starts the land stage; `return` sends the change back to its builder.
+
+model: ['@review', large]
+mutates_checkout: false
+
+inputs:
+  issue:
+    description: The number of the issue whose change this is.
+  repo_host:
+    default: ""
+    description: The host of the issue's repository. Empty means the checkout's `origin` remote.
+  repo_path:
+    default: ""
+    description: The issue's repository on its host. Empty means the checkout's `origin` remote.
+  answers:
+    default: "None."
+    description: Every answer an operator gave on this item, oldest first.
+  build:
+    result_of: archon-build
+    description: What the build ended with, including the pull request and the commit it pushed.
+  plan:
+    result_of: archon-plan
+    description: The plan the build followed, when the item was planned.
+  earlier:
+    result_of: archon-review
+    description: What the last review of this item ended with, on an earlier round. `null` on the first.
+
+returns:
+  node: verdict
+  outcome: outcome
+  asks: asks
+  summary: summary
+  # The options every ask of this stage offers. The asks-settled bindings in
+  # `.pack/pack.yaml` route on these ids, so the agent picks one but never invents one.
+  options:
+    - { id: send-back, does: 'The builder continues the change with your answer and the review report, and it is reviewed again.', cost: 'One more build and review round.' }
+    - { id: take-as-is, does: 'The change goes to the land stage as it is, with the open findings named in the review.', cost: 'The findings stay in the change.' }
+    - { id: stop, does: 'Nothing more runs. An operator finishes or closes the change by hand.', cost: 'The item stops here unless someone takes it on.' }
+
+nodes:
+  # The two reviewers depend on nothing, so they run in parallel. Each returns its
+  # findings as structured output, which the verdict reads as `$code.output` and
+  # `$tests.output`.
+  - id: code
+    command: review-code
+    output_format: &findings
+      type: object
+      additionalProperties: false
+      properties:
+        findings:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              severity: { type: string, enum: [blocking, note] }
+              title: { type: string }
+              where: { type: string, description: 'path:line, or the empty string.' }
+              evidence: { type: string }
+              fix: { type: string, description: 'What would resolve it.' }
+            required: [severity, title, where, evidence, fix]
+        summary: { type: string }
+      required: [findings, summary]
+
+  - id: tests
+    command: review-tests
+    output_format: *findings
+
+  # The verdict waits for both reviewers. With the default trigger rule it runs only when
+  # both succeeded: a reviewer that failed fails the run, and the item shows as stopped,
+  # instead of a verdict that never saw half the review.
+  - id: verdict
+    command: review-verdict
+    depends_on: [code, tests]
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [approve, return, ask] }
+        head: { type: string, description: 'The full commit reviewed.' }
+        pull_request: { type: string, description: 'The URL of the pull request reviewed.' }
+        summary: { type: string, description: 'The verdict, with the count of blocking findings and notes.' }
+        report: { type: string, description: 'The absolute path of review.md.' }
+      required: [outcome, head, pull_request, summary, report]

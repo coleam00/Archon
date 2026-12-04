@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- The bundled SDLC pack is now `sdlc-reference`, a five-stage reference pack (`archon-triage`, `archon-plan`, `archon-build`, `archon-review`, `archon-land`) written for operators to read and copy when they build their own workflows. Each stage is one workflow on the issue's item that ends with an outcome or an ask, and the pack's bindings start the next stage. It has no scripts and one setting, `ci`. It works end to end, but it is not the factory to run as it is: the recommended factory is [archon-software-factory](https://github.com/dynamous-community/archon-software-factory) (`archon plugin add dynamous-community/archon-software-factory`).
+  - **The queue-based `sdlc` pack moved.** The pack that shipped up to 0.18.0 (intake, the build and merge queues, `archon-ship`, `archon-deliver` and the others) installs with `archon plugin add Wirasm/archon-sdlc-pack@v0.18.0`, unchanged. Its README says how to move an install onto it: finish or abandon in-flight runs, rename `.archon/packs/sdlc.yaml` to `.archon/packs/Wirasm.archon-sdlc-pack.yaml`, and write and register its bindings again.
+  - **To use the reference pack instead,** remove the old SDLC trigger files (`archon trigger check` lists them), set `ci` in `.archon/packs/sdlc-reference.yaml`, and run `archon pack bindings sdlc-reference --repo <host>/<owner>/<name>`. A maintainer adding the label `archon-triage` to an issue is the only intake.
+  - **The land stage asks before every merge** unless the project's `.archon/sdlc/policy/land.md` names what may merge without asking.
+  - The pack's test shard and its root scripts are removed: `bun run test --plan pack`, `-f pack-tests=true`, `generate:workflow-output-types` and `check:workflow-output-types`.
+
 ### Fixed
 
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)

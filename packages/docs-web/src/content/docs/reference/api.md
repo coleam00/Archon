@@ -277,7 +277,7 @@ Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 #### Get a Workflow
 
 ```bash
-curl http://localhost:3090/api/workflows/archon-investigate
+curl http://localhost:3090/api/workflows/archon-triage
 ```
 
 Query parameters:
@@ -376,12 +376,12 @@ runs. The list, detail, by-worker, and dashboard run endpoints preserve both fie
 
 ```bash
 # JSON (no attachments)
-curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
+curl -X POST http://localhost:3090/api/workflows/build-change/run \
   -H "Content-Type: application/json" \
-  -d '{"message": "Why does login fail after a password reset?", "conversationId": "conv-123"}'
+  -d '{"message": "Fix login failing after a password reset", "conversationId": "conv-123"}'
 
 # multipart (with file attachments — max 5 files, ≤10 MB each)
-curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
+curl -X POST http://localhost:3090/api/workflows/build-change/run \
   -F "conversationId=conv-123" \
   -F "message=Investigate this trace" \
   -F "files=@stacktrace.txt" \
@@ -885,9 +885,9 @@ CONV_ID=$(curl -s -X POST http://localhost:3090/api/conversations \
   -d '{"codebaseId": "your-codebase-id"}' | jq -r '.conversationId')
 
 # 2. Start the workflow
-curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
+curl -X POST http://localhost:3090/api/workflows/build-change/run \
   -H "Content-Type: application/json" \
-  -d "{\"message\": \"Why does login fail after a password reset?\", \"conversationId\": \"$CONV_ID\"}"
+  -d "{\"message\": \"Fix login failing after a password reset\", \"conversationId\": \"$CONV_ID\"}"
 
 # 3. Monitor via SSE
 curl -N http://localhost:3090/api/stream/$CONV_ID

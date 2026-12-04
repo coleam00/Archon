@@ -92,17 +92,15 @@ Repository runs get their own git worktree by default, so several can work on on
 
 ## A software factory: issue in, merged PR out
 
-The bundled `sdlc` pack is a working factory for a repository:
+The software factory is a workflow pack that turns issues into merged pull requests: a maintainer labels an issue, and the factory triages it, plans it, builds it, reviews it and lands it, asking you only when a decision is yours. It lives in its own repository, [archon-software-factory](https://github.com/dynamous-community/archon-software-factory), maintained daily by Rasmus Widing:
 
-1. **You open an issue.** `archon-intake` checks it against the current code and decides what it needs: a plan, an investigation, straight to delivery, or a maintainer's look.
-2. **The build queue picks it up.** `archon-build-queue` takes a ready issue, writes the brief and runs `archon-ship`: plan, implement, review through specialist lenses, fix the findings, wait for CI. It stops at a pull request whose review says Ready, asking once for any check no round can run, or at one a maintainer's `ready` answer hands on; the merge gate checks either the same way.
-3. **The merge queue lands it.** `archon-merge-queue` merges the clear ready pull requests that merge cleanly, through a gate that checks the review verdict and CI at the head commit and that the base branch is not red. The queue judges open review threads itself and sends a pull request that conflicts back to the build queue.
-4. **You answer what's unclear.** A scope question, a schema change or a stuck round becomes one attention item with a recommendation. Your answer is written into the issue as the new scope.
-5. **Nothing found along the way is lost.** `archon-discoveries` reads what runs noticed outside their task and files it, tracks it on an existing issue, or drops it.
+```bash
+archon plugin add dynamous-community/archon-software-factory
+```
 
 Archon builds Archon: of the 524 pull requests merged into this repository between 1 and 19 October 2026, Archon runs built 363.
 
-You start the queues by hand or bind them to a schedule or issue events with a [trigger](https://archon.diy/guides/workflow-triggers/). The pack binds nothing by default. The pack reaches GitHub through the forge plugin (`archon plugin add coleam00/Archon/plugins/forge-github`); see [the forge path](https://archon.diy/reference/forge/#use-the-forge-path-in-the-sdlc-pack). [The SDLC factory](https://archon.diy/getting-started/sdlc-factory/) introduces it and links its setup guide, and [SDLC pack workflows](https://archon.diy/reference/sdlc-workflows/) describes every workflow in it.
+Archon also bundles a small reference pack, [`sdlc-reference`](.archon/workflows/sdlc-reference/README.md): five stages (triage, plan, build, review, land) that work end to end and are written to be read. It is how to learn to build your own pack, not a factory to run as it is. Copy it and adapt it. The queue-based `sdlc` pack that shipped with Archon up to 0.18.0 lives on at [Wirasm/archon-sdlc-pack](https://github.com/Wirasm/archon-sdlc-pack).
 
 ## Build any factory
 

@@ -1,4 +1,4 @@
 {
-  "$comment": "Only listed packs ship. sdlc is the maintained reference pack. Client, maintainer, experimental and test workflows are project content.",
-  "packs": ["sdlc"]
+  "$comment": "Only listed packs ship. sdlc-reference is the reference pack operators copy to build their own. Client, maintainer, experimental and test workflows are project content.",
+  "packs": ["sdlc-reference"]
 }

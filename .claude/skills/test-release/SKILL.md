@@ -238,7 +238,7 @@ git commit -q --allow-empty -m init
 **Pass criteria:**
 
 - Exit code 0
-- Output lists the bundled `sdlc` pack workflows: archon-triage, archon-investigate, archon-plan, archon-implement, archon-pr, archon-review, archon-deliver, archon-ship
+- Output lists the bundled `sdlc-reference` pack workflows: archon-triage, archon-plan, archon-build, archon-review, archon-land
 - No errors about missing workflow files or JSON parse failures
 
 **Common failures:**
@@ -254,7 +254,7 @@ binary from `CLAUDE_BIN_PATH`, then `assistants.claude.claudeBinaryPath` in
 `~/.archon/config.yaml`, then the native installer's path (`~/.local/bin/claude`), then `claude` on PATH. Run
 `"$BINARY" provider add claude` first (see Test 2).
 
-Use a one-node workflow in `$TESTREPO`, not a bundled one: every bundled `sdlc` workflow needs
+Use a one-node workflow in `$TESTREPO`, not a bundled one: every bundled `sdlc-reference` workflow needs
 a forge remote and refuses a repository without one (`no_forge_remote`), which is not what
 this test is about.
 
@@ -410,7 +410,7 @@ This catches regressions in the isolation subsystem that would not surface from 
 ### Test 5b — The forge plugin from this release installs and serves GitHub
 
 The release workflow builds `archon-forge-github` for every platform and attaches it to the
-release, but no other test runs it. Every bundled `sdlc` workflow and the software factory
+release, but no other test runs it. Every bundled `sdlc-reference` workflow and the software factory
 pack reach GitHub only through it. Pin the tag: without one, `plugin add` installs the
 latest release's plugin, which is not the one under test when you check an older release.
 
@@ -519,8 +519,8 @@ Binary path:  /opt/homebrew/Cellar/archon/0.3.1/bin/archon
 Dev binary:   /Users/rasmus/.bun/bin/archon → ../install/.../cli.ts (unchanged)
 
   [PASS]  Test 1  version reports 0.3.1, Build: binary, commit abc1234
-  [PASS]  Test 2  workflow list returned 21 bundled workflows
-  [PASS]  Test 3  workflow run archon-investigate produced output
+  [PASS]  Test 2  workflow list returned 5 bundled workflows
+  [PASS]  Test 3  workflow run hello produced output
   [PASS]  Test 4  env-leak guard stripped exactly the planted key
   [PASS]  Test 5  isolation list executed without errors
   [PASS]  Cleanup brew uninstall + untap clean, dev binary unchanged

@@ -1,0 +1,55 @@
+name: archon-triage
+description: |
+  Decide what one issue needs next: a plan, a build, answers from its author, or nothing.
+  Changes nothing in the checkout. Writes to the issue only to ask its author questions,
+  say what it waits on, or close it.
+
+  Starts when a maintainer adds the label `archon-triage` to an issue, or by hand:
+  `archon workflow run archon-triage --item issue-<n> --input issue=<n>`.
+
+# A model alias, then a tier as the fallback: `@triage` when the operator defined that
+# alias, otherwise whatever the `medium` tier runs on. The pack never names a model.
+model: ['@triage', medium]
+
+# Triage reads the checkout and changes nothing in it, so the engine gives it no worktree.
+mutates_checkout: false
+
+# Inputs come from the binding that started the run, or from `--input` by hand.
+inputs:
+  issue:
+    description: The number of the issue to triage.
+  repo_host:
+    default: ""
+    description: The host of the issue's repository, such as github.com. Empty means the checkout's `origin` remote.
+  repo_path:
+    default: ""
+    description: The issue's repository on its host, such as acme/widgets. Empty means the checkout's `origin` remote.
+  answers:
+    default: "None."
+    description: Every answer an operator gave on this item, oldest first.
+
+# The run's result is the `triage` node's output.
+# - `outcome` is the field the bindings in `.pack/pack.yaml` route on.
+# - `asks` names where the run's questions for an operator are; the engine adds that
+#   field to the node's output, so the schema below does not declare it.
+# - `ends` lists the outcomes after which the item is done until someone starts it again.
+#   Any other outcome that no binding follows leaves the item stopped, and
+#   `archon workflow attention` lists it.
+# - `summary` is what an operator sees on the item.
+returns: { node: triage, outcome: outcome, asks: asks, ends: [questions, blocked, close], summary: summary }
+
+nodes:
+  - id: triage
+    command: triage
+    # The agent must answer in this shape. The engine checks it, so a run never ends
+    # with an outcome no binding knows.
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum: [plan, build, questions, blocked, close, ask, not_triaged]
+        summary: { type: string, description: 'A few sentences: the decision and the evidence that decided it.' }
+        report: { type: string, description: 'The absolute path of triage.md.' }
+      required: [outcome, summary, report]

@@ -1,0 +1,48 @@
+name: archon-plan
+description: |
+  Turn one issue whose outcome is clear into a plan a builder can follow without asking:
+  the approach, the alternatives it beat, the steps and how to prove them. When the issue
+  is a bug with an unknown cause, find the cause first. Changes nothing in the checkout.
+
+  Starts when triage routes an issue `plan`, when the build finds the plan cannot deliver,
+  or by hand: `archon workflow run archon-plan --item issue-<n> --input issue=<n>`.
+  `planned` starts the build.
+
+model: ['@planner', large]
+mutates_checkout: false
+
+inputs:
+  issue:
+    description: The number of the issue to plan.
+  repo_host:
+    default: ""
+    description: The host of the issue's repository. Empty means the checkout's `origin` remote.
+  repo_path:
+    default: ""
+    description: The issue's repository on its host. Empty means the checkout's `origin` remote.
+  answers:
+    default: "None."
+    description: Every answer an operator gave on this item, oldest first.
+  # `result_of` reads what an earlier stage on the same item returned, as JSON. Nothing
+  # has to pass it along: the engine finds the latest run of that workflow on the item,
+  # and gives `null` when there is none.
+  triage:
+    result_of: archon-triage
+    description: What triage concluded about the issue.
+  build:
+    result_of: archon-build
+    description: What the last build ended with, when it sent the item back to planning.
+
+returns: { node: plan, outcome: outcome, asks: asks, summary: summary }
+
+nodes:
+  - id: plan
+    command: plan
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [planned, ask] }
+        summary: { type: string, description: 'A few sentences: the approach chosen, or the decision that blocks it.' }
+        report: { type: string, description: 'The absolute path of plan.md.' }
+      required: [outcome, summary, report]

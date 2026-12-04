@@ -1,291 +1,114 @@
 ---
 name: archon-cli-queues
-description: Drive the SDLC pack's queues by hand: intake, the build queue, the merge queue and the discoveries drain. Their inputs, what each run does, the decisions they raise and how to answer them. Read when launching or tending any of them.
+description: Drive the bundled sdlc-reference pack: its five stages, running a stage by hand on an issue's item, following the item, answering what a stage asks, round limits, and installing the bindings that chain the stages. Read when running or tending the reference pack.
 ---
 
-# Driving the SDLC queues
+# Driving the SDLC reference pack
 
-The bundled SDLC pack turns issues into merged pull requests through four queue
-workflows. Each run does one step and stops only for a decision it cannot make:
-
-| Workflow | One run |
-|---|---|
-| `archon-intake` | Records an issue event and triages that issue, or the best waiting one when it does not wait. The verdict becomes the item's stage and a route label. |
-| `archon-build-queue` | Claims the best waiting triaged item, or the one `number` names, and takes it to a pull request whose review says Ready, one round per run. |
-| `archon-merge-queue` | Decides one issue's pull request, the one the build queue finished: merges it through a gate, returns it, asks, or ends waiting for its checks. |
-| `archon-discoveries` | Decides the out-of-scope findings finished runs recorded: file, track, drop or ask. |
-
-https://archon.diy/guides/sdlc-operations/ is the full operator manual. This
-reference covers launching and tending the queues by hand.
-
-## Reading what a stage decided
-
-A stage's decision is on the issue's work item, not on the run:
+Archon bundles one workflow pack, `sdlc-reference`. It turns a labelled issue into a
+merged pull request, but it is a reference implementation for operators learning to
+build their own packs, not the recommended factory. For a factory to run as it is, use
+`dynamous-community/archon-software-factory`, which ships its own skill:
 
 ```bash
-archon state get work/<issue>
+archon plugin add dynamous-community/archon-software-factory
+archon skill add ~ --pack dynamous-community/archon-software-factory
 ```
 
-- `value.stage`: intake's result. A route (`deliver`, `plan`, `investigate`,
-  `continue`, `split`) or a stage that waits (`needs_maintainer`, `needs_contract`,
-  `blocked`, `close`).
-- `value.facts.build.status`: the build queue's. `next`, `asking`, `ready` or `parked`.
-- `value.facts.merge.status`: the merge queue's. `waiting`, `asking`, `merged`,
-  `returned` or `parked`.
+The queue-based `sdlc` pack that shipped up to 0.18.0 lives at
+`Wirasm/archon-sdlc-pack` (`archon plugin add Wirasm/archon-sdlc-pack@v0.18.0`).
 
-`archon workflow get <run-id>` shows the run's status and artifacts, not the decision.
+The pack's README owns setup and operation:
+`https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference`.
 
-The stages do not start each other. After intake routes an item, start the build
-queue. After a build ends `ready`, start the merge stage on the same item. Bindings do this on a
-schedule once the operator installs them.
+## The stages
 
-Rough durations, so a slow run is not mistaken for a hang: intake about 2 minutes, a
-build round 15 to 40 minutes, a merge run about 2 minutes. These are typical, not
-limits.
+Each stage is one workflow that works on the issue's item, `issue-<number>`, and ends
+with an outcome. When a decision belongs to an operator, it ends with an ask on the item.
 
-## Setting up the pack
+| Workflow | One run | Ends with |
+|---|---|---|
+| `archon-triage` | Checks the issue against the code and decides what it needs next. May ask its author questions or close a duplicate. | `plan`, `build`; `questions`, `blocked`, `close` (the item is done for now); `ask`; `not_triaged` |
+| `archon-plan` | Chooses the approach and the steps, and how to prove them. | `planned`; `ask` |
+| `archon-build` | Builds, pushes and opens a draft pull request. Fixes it when it comes back, in the same session. | `built`; `replan`; `ask` |
+| `archon-review` | Code and test reviewers in parallel, then one verdict posted on the pull request. | `approve`; `return`; `ask` |
+| `archon-land` | Checks the pull request, its checks and threads, then merges it, sends it back, or asks. | `merged`; `return`; `ask` |
 
-The pack's own README holds the setup guide: ordered steps, each with a check and a fix,
-written for an agent doing the setup for a user. Read it before anything else and follow
-it in order. It marks every decision that is the user's with **Ask the user**, and says
-which commands write to the tracker, start a run or enable a schedule: ask before those.
+With the bindings installed, a label `archon-triage` on an issue starts triage, and each
+outcome starts the next stage. `archon pack graph sdlc-reference` draws the chain.
 
-- In an Archon source checkout: `.archon/workflows/sdlc/README.md`, section "Set up the
-  pack".
-- Otherwise, on GitHub:
-  `https://raw.githubusercontent.com/coleam00/Archon/dev/.archon/workflows/sdlc/README.md`
-  for a source install, or the same path on `main` for a released binary.
+## Running a stage by hand
 
-Run the setup from a clone of the repository the pack will work on, not from the Archon
-checkout. The README's "Choose the models" section lists every step's model alias with
-the commands to set one; walk the user through it only when they ask to change models.
-
-## Before the first run
-
-- `archon forge check --data '{"remote":"<checkout remote URL>","operations":["pr.view","pr.merge"]}'`
-  must pass in the checkout (or let the engine check forge access automatically when the
-  run starts; see https://archon.diy/reference/forge/#check-forge-access-before-a-run-spends). It
-  proves the pack can reach the repository through the forge plugin
-  (`archon plugin add coleam00/Archon/plugins/forge-github`).
-- `.archon/sdlc/policy/maintainers.json` on the default branch lists the forge logins
-  whose issues are triaged and whose review comments count. Without the file
-  every author is an outsider: intake labels their issues `archon-needs-maintainer`
-  and runs no agent.
-- The forge account the pack's review runs post as must also be on
-  `maintainers.json`. The merge queue counts only a review comment a listed
-  maintainer wrote; with no trusted review, no verdict is Ready and nothing merges.
-- The merge gate requires green CI at the pull request's head. A repository with no
-  CI checks reads as `none`, not green, so nothing merges there until the project sets
-  `ci: none` in `.archon/packs/sdlc.yaml` (the pack README's setup guide, "Choose the pack settings"): delivery
-  then runs the full validation itself, and the gate requires it to have passed at the
-  head instead.
-- Policy documents at `.archon/sdlc/policy/<topic>.md` add to the pack's defaults
-  rather than replacing them. Where a line in the project's file conflicts with the
-  default, the project's line wins.
-- An answered run continues only when something picks it up: a running `archon serve`,
-  or the wake timer (`archon workflow wake schedule install`: a launchd job, systemd user
-  timer or Task Scheduler task, by platform). Without either,
-  an answered run waits forever and holds its place in its queue.
-- The pack installs no trigger bindings. Nothing runs on its own until the operator
-  adds one. `archon pack bindings sdlc --repo <host>/<owner>/<name> --host <host-id>
-  --run-as <user-id> --out <dir>` writes the recommended binding per queue as files and
-  registers nothing (`archon pack bindings --help`); until then, launch by hand.
-
-## Inputs
-
-Launch from the repository's checkout, detached. Every queue works on the repository
-the forge plugin resolves the checkout's remote to: its only remote, or `origin`. In a
-checkout whose `origin` is a fork, or that has several remotes and no `origin`, pass
-`--input repo_host=github.com --input repo_path=<owner>/<repo>`. A binding always
-passes both.
+Every stage runs by hand on an item. Launch from a clone of the repository the pack
+works on:
 
 ```bash
-archon workflow run archon-intake --input number=<issue> --detach
-archon workflow run archon-build-queue --detach
-archon workflow run archon-merge-queue --item issue-<issue> --detach
-archon workflow run archon-discoveries --detach
+archon workflow run archon-triage --item issue-<n> --input issue=<n>
 ```
 
-The build queue also takes a message saying what to build, when `number` is empty:
-`archon workflow run archon-build-queue "build the retry fix from #123" --detach`. An
-agent resolves it to one issue to claim, a choice between issues (an attention
-item labelled `kind: pick`), new work it files and hands to intake (the run builds nothing), or a
-refusal with its reason.
+Without bindings, start each next stage the same way. A stage that continues the change
+(review, land, and build after it came back) runs on its branch: add
+`--branch <head-branch>`.
 
-Optional inputs, with their defaults in each workflow's YAML:
-
-- `archon-intake`: `action` (`opened` by default; `edited`, `reopened`, or `added`
-  for a label), `label` and `label_actor` for a label event, and `build_queue_binding`
-  (the binding file a routed item's build-queue run is fired through).
-- `archon-build-queue`: `number` (the issue to build; empty claims the item the
-  message names, or the first in order), `orders_only` (`true` claims only members of
-  an open work order), `revisit_blocked` (`true`: a run that names no item also sends
-  blocked items that no longer look blocked back to intake), `round_limit` (default
-  `3`), the rounds after which a run that wants another also judges whether the rounds
-  converge, and `build_queue_binding` (the binding file follow-up rounds fire).
-- `archon-merge-queue`: `merge_method` (`squash` or `merge`) and `retriage_merged`
-  (`true`: an issue still open after its pull request merged goes back to intake). It
-  takes no issue number: the run is on the issue's item, `--item issue-<issue>`.
-- `archon-discoveries`: `since` and `until` (ISO-8601) and `limit` (default `20` runs
-  per pass).
-
-Intake, the merge queue and the discoveries drain never change their checkout. They
-create no worktree and run in the launch checkout as it stands, so launch them from a
-checkout that tracks the default branch. The build queue changes its checkout, so each
-run gets its own worktree on a run-named branch. A completed round removes that
-worktree when it is clean and every commit is on a remote, and keeps the branch;
-otherwise the run names the path and what removing it would lose.
-
-## Intake
-
-Run intake once per issue event. For a new issue, `--input number=<issue>` is enough.
-
-An edit or a plain rerun does not re-triage a maintainer's issue that was already
-triaged. To re-triage one, add the `archon-triage` label on the forge and launch the
-label event, naming who added it:
+## Following an item
 
 ```bash
-archon workflow run archon-intake --input number=<issue> \
-  --input action=added --input label=archon-triage --input label_actor=<maintainer-login> --detach
+archon workflow runs --item issue-<n>          # every run, its outcome, open asks
+archon workflow runs --item issue-<n> --json   # the same, with each run's result
 ```
 
-`label_actor` must be on `maintainers.json`. The same event with a listed maintainer
-promotes an outside author's issue. `archon-triage` is the only label that requests a
-triage: route labels such as `archon-ready` are written by the pack, and adding one by
-hand starts nothing.
+Each stage's result names its report by path (`triage.md`, `plan.md`, `build.md`,
+`land.md`).
 
-Read the result from the issue's labels:
+## Answering what a stage asks
 
-- `archon-ready`, `archon-plan` or `archon-investigate`: routed to the build queue.
-- `archon-needs-contract`: no route can start from the body. Triage's questions are in
-  a comment on the issue; answer them in the body, then re-triage.
-- `archon-blocked`: a prerequisite or a decision must land first. Re-triage once it
-  has.
-- `archon-close`: a duplicate or already delivered. Intake closes it when the triage
-  policy allows.
-- `archon-needs-maintainer`: an outside author's issue, waiting for promotion.
-
-## Build queue
-
-A run claims the waiting item that sorts first and works it for one round. To build
-a chosen issue, name it:
+An ask is on the item, with no paused run behind it:
 
 ```bash
-archon workflow run archon-build-queue --input number=<issue> --detach
+archon workflow attention
+archon workflow answer --ref ask:<id> --choose <option>
 ```
 
-A named issue that cannot be claimed refuses the run before any agent, with the
-reason: it has no work item, another run holds it, or it does not wait for the build
-queue. Launch one run per item you want worked at the same time; the launch's
-`--config` decides which provider builds it.
+With the bindings installed, the answer starts the next stage, so you don't relaunch:
 
-A round ends one of three ways, recorded on the item:
+- An ask from triage, plan or build starts that same stage again, with every answer on
+  the item as decisions made.
+- An ask from review offers `send-back` (the builder continues with your answer, and the
+  change is reviewed again), `take-as-is` (land takes the change with its open findings)
+  and `stop` (nothing more runs; finish or close the change by hand).
+- An ask from land offers `land` (approves the pull request at the commit the ask
+  names; land runs again and merges it if nothing changed), `send-back` and `stop`.
 
-- `done`: the pull request's latest review says Ready at its head. The merge queue
-  takes it from there. When only a check no round can run is left, the run asks once
-  for it instead. A pull request already reviewed Ready at its head is marked
-  ready without another round.
-- `continue`: the issue already answers what stopped the round, and the correction
-  stays inside the issue's shape (one that adds machinery the issue does not name asks
-  instead). A pull request that changed nothing material since its last
-  review never continues; the round ends as done or ask. The run starts the
-  item's next round at once by firing the binding file `build_queue_binding` names,
-  with the item's `number`. With no binding set, or when the fire is skipped or
-  refused, the item waits for the next queue run and the run's summary says why.
-  That round's first review continues from the review the earlier round published:
-  it checks those findings and reads what changed since, not the whole pull request.
-- `ask`: the run ends `asked` and leaves one ask on the issue's item. Answer it with
-  `archon workflow answer --ref ask:<id>`; the answer starts the issue's next build run
-  through the `build-after-answer` binding.
+The default land policy asks before every merge, so expect a land ask on every item
+unless the project's `.archon/sdlc/policy/land.md` says what may merge without asking.
 
-An item the merge queue returns waits for a new build round, with the merge queue's
-brief. A re-triage after the queue's last decision starts the item over.
+Answer as `managing-runs.md` ("Answering a decision well") describes. When the
+recommendation fits the user's standing direction, answer it yourself; when it is
+unclear or risky, bring it to the user with the ask's own summary.
 
-Do not resume a failed build-queue run once a later build-queue run has released its
-claim. A run that names no item releases every finished run's claim, whichever item it
-then picks. A run named for the same `number` releases it too; one named for a
-different `number` leaves it alone. A resume skips the completed `facts` node that
-claimed the item, so the resumed run works the whole round, then its `apply` refuses
-because the item is no longer claimed by it. Launch a fresh run with
-`--input number=<issue>` instead.
+## Round limits
 
-## Merge queue
+A change goes back to its builder at most three times from review and three times from
+land, counted again after a new plan. A plan sent back by the build is planned again at
+most twice. Past a limit the engine starts nothing and `archon workflow attention` lists
+the item, so an operator decides.
 
-A merge run decides one issue's pull request, on the issue's item, and merges it
-through a gate that requires a Ready verdict for the head, green CI there (or, under
-`ci: none`, a passing recorded validation) and a default branch whose CI is not red. A
-pull request that merges cleanly into the default branch merges, even when it is behind.
-The stage never pushes, pauses or waits for CI: a conflict goes back to the build queue,
-and pull requests merge one at a time. The engine admits one merge run per item.
+## Installing the bindings
 
-A verdict counts only at the head it reviewed: after a push, the pull request goes
-back to the build queue for a new round.
-
-A run ends with one outcome, which `archon workflow runs --item issue-<issue>` shows:
-
-- `merged`, or `merged_retriage` when it also sent a still-open issue back to intake.
-- `returned`: the build queue's next round starts from the run's brief.
-- `waiting`: its checks still run, or the default branch is red. The run holds nothing.
-  A completed check at the commit it waits on starts the stage again, and so does the
-  backstop (`archon-merge-pick`, every 30 minutes by default) for anything no event
-  reports, such as a resolved review thread.
-- `asked`: one ask is open on the item.
-- `parked`: work on the item stopped until the build queue readies it again.
-
-A run merges a clear pull request on its own, unless the project's `merge_lane` setting is `manual` or the pull request changes a path its `protected_paths` setting matches: then it is asked about and merges only once approved at its head. An unclear one, such as a very large
-change, is asked about too. The ask is on the item, with no paused run behind it: answer it with
-`archon workflow answer --ref ask:<id> --choose <option> --text "<why>"`, where the option is `merge`,
-`return` or `park`. A merge ask has exactly those three; an answer with text and no option starts nothing. A red default branch asks nobody: nothing merges, and the run's summary names the failing checks, the
-pull requests merged since green and the suspect.
-
-A `merge` answer approves the pull request at the head it asked about, and the run the
-answer starts merges it once the gate passes. The approval carries to a later head only when the agent
-judges that everything since is merges of the default branch and their conflict
-resolutions, and the verdict is Ready at the later head. A `return` hands the item
-back to the build queue, whose next round then starts. A `park` stops work on the item until the build queue readies it again.
-
-## Discoveries drain
-
-Each pass decides the records of up to `limit` finished runs, oldest first. Repeat
-passes until one finds nothing queued: its `decide` node is skipped
-(`archon workflow get <run-id> --verbose --json`). Stop early when a pass pauses with a
-`stage: discoveries` item, and answer it first.
-
-Issues a pass files carry no labels. Run intake on each one to triage it.
-
-## Answering queue decisions
-
-Queue items follow one shape: what is being decided, why it matters, the
-recommendation with its evidence and what would change it, the choices and what each
-does, and what happens if nobody answers. Answer them as `managing-runs.md`
-("Answering a decision well") describes:
+Follow the README's "Run it" section. Ask the user before anything that writes to the
+tracker or the repository, starts a run, or registers a binding.
 
 ```bash
-archon workflow respond <run-id> <choice> "<reason>" --detach
+archon plugin add coleam00/Archon/plugins/forge-github   # for github.com
+archon pack bindings sdlc-reference --repo github.com/<owner>/<name>
+archon trigger add <file>       # each run-ended and asks-settled file it printed
+archon trigger check
 ```
 
-The build queue and merge items owned by a build write the ruling into the issue
-body as a dated "Current scope" section, and later rounds work from it. Write the reason as a ruling a later round can act on: what is in scope,
-what is not, and why. An answer that
-continues an item (a build `continue`, a merge `merge` or `return`) starts the follow-up
-run at once through the binding file the answered run was given, so you don't relaunch.
-A run launched by hand without those binding inputs starts no follow-up: launch the
-next run yourself.
+`pack bindings` prints where the label binding goes. An install that receives no
+webhooks reads labels by polling; `archon workflow wake schedule install` keeps it
+running.
 
-- When the recommendation fits the user's standing direction, answer it yourself.
-- When it is unclear, risky or not decided by anything the user has said, bring it to
-  the user with the item's own summary.
-- `other` exists on every build item. Use it when no declared choice fits, and say
-  exactly what to do instead. A merge ask has no `other`: choose the nearest of its
-  three options and say what you want in the text.
-
-## Merging by hand
-
-A pull request the queues did not deliver has no work item, so the merge queue does
-not take it. To merge one yourself:
-
-1. Read the review verdict and the open review threads, including automated
-   reviewers' inline comments.
-2. Merge at the head you read: `gh pr merge <n> --squash --match-head-commit <sha>`.
-   A push since your read makes the merge fail instead of landing unreviewed code.
-3. Update your checkout to the new default branch.
+The one setting is `ci` (`forge` or `none`) in `.archon/packs/sdlc-reference.yaml`.
+Policy text at `.archon/sdlc/policy/<name>.md` (`triage.md`, `land.md`, `asks.md`) adds
+to the pack's defaults; where they conflict, the project's wins.

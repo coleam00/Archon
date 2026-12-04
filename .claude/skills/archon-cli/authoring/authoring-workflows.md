@@ -7,8 +7,8 @@ description: Design and write an Archon workflow: outcome-first decomposition, g
 
 Design and write an Archon workflow — for code work, business operations, or any
 governed process. The method is outcome-first; the mechanics follow from it.
-Exemplars: the bundled SDLC pack
-(https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc) — read a pack
+Exemplars: the bundled SDLC reference pack
+(https://github.com/coleam00/Archon/tree/dev/.archon/workflows/sdlc-reference) — read a pack
 YAML before writing your own.
 Archon is not code-only: triage an inbox of tickets, reconcile accounts,
 screen applicants, keep CRM records honest — the same node types, gates, and
@@ -28,13 +28,13 @@ Work through these questions in order, with the user where marked:
 3. **Reuse check.** Which of the USER'S OWN workflows already do part of this?
    (`archon workflow list`, then read their YAML.) Compose those via `include:`.
 
-   **The bundled sdlc pack is NOT a component library.** Its workflows exist to
+   **The bundled sdlc-reference pack is NOT a component library.** Its workflows exist to
    teach how good workflows are written — read them as worked examples of gate
    placement, prompt contracts, and fixture discipline, never `include:` them
    into a user workflow by default. Their prompts and gates are deliberately
    general so they fit any project; a user workflow composed out of them inherits
    that generality and loses the specificity that made it valuable. If the user
-   asks for "something like archon-ship but for my repo", write a new workflow in
+   asks for "something like the SDLC reference pack but for my repo", write a new workflow in
    their project's terms, using the pack only as the craft reference.
 4. **Primitives.** Thinking in primitives is right: name the small jobs that
    compose into the outcome — investigate, decide, implement, verify, publish;
@@ -183,8 +183,9 @@ acts on it.
   runtime: bun
 ```
 
-Test at the same seams. A script gets a test at its tool boundary: it writes an issue
-once, reads back a pushed head, merges only what was approved. Agent judgment is
+Test at the same seams. A script that keeps a rule worth testing gets a test at its
+tool boundary: it writes an issue once, reads back a pushed head, merges only what was
+approved. The bundled SDLC reference pack has no scripts and no tests. Agent judgment is
 checked by outcome, through dry-run fixtures (`archon workflow test`) and real runs,
 never by a test that pins a prompt's wording, the YAML's shape or the route a run
 takes. Do not retest what the engine owns (`when:`, includes, loops, output
