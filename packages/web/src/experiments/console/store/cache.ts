@@ -27,20 +27,19 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 type Listener = () => void;
+type Loader = () => Promise<unknown>;
 
 const cache = new Map<string, unknown>();
-const listeners = new Map<string, Set<Listener>>();
+const listeners = new Map<string, Map<Listener, Loader | undefined>>();
 const errors = new Map<string, Error>();
-const inflight = new Map<string, Promise<unknown>>();
-const loaders = new Map<string, () => Promise<unknown>>();
+const inflight = new Map<string, Promise<void>>();
 const pendingRevalidation = new Set<string>();
 // Per-key change counter. `useEntity` snapshots THIS (not the cached value), so a
 // subscriber re-renders on every mutation — including the error transition, where
 // the value stays `undefined` and a value-identity snapshot would bail out and
 // never surface `error` (e.g. a 401 panel would hang on "Loading…").
 const versions = new Map<string, number>();
-// Retained across unsubscribe to allow warm settles; invalidate releases it
-// together with cache/errors so abandoned loads cannot resurrect a purged key.
+// Tracks the current load through settlement, even when its last subscriber detaches.
 const latestLoad = new Map<string, symbol>();
 
 function notify(key: string): void {
@@ -52,7 +51,7 @@ function notify(key: string): void {
   const subs = listeners.get(key);
   if (subs === undefined) return;
   versions.set(key, versionOf(key) + 1);
-  for (const l of subs) l();
+  for (const listener of subs.keys()) listener();
 }
 
 /**
@@ -78,6 +77,7 @@ export function reload(key: string, loader: () => Promise<unknown>): Promise<voi
       notify(key); // surface the error; any stale value stays in cache
     })
     .finally(() => {
+      if (latestLoad.get(key) === token) latestLoad.delete(key);
       // Only clear the entry if it's still THIS load's promise — a newer load
       // for the key may already own `inflight[key]`.
       if (inflight.get(key) === p) {
@@ -89,16 +89,41 @@ export function reload(key: string, loader: () => Promise<unknown>): Promise<voi
   return p;
 }
 
-function ensureLoad(key: string): void {
-  if (cache.has(key) || inflight.has(key)) return;
-  const loader = loaders.get(key);
-  if (loader === undefined) return;
-  void reload(key, loader);
+/** Keep a saving editor locked until a newer read of the same settings has also settled. */
+export async function reloadAndWaitForCurrent(key: string, loader: Loader): Promise<void> {
+  let current: Promise<void> | undefined = reload(key, loader);
+  while (current !== undefined) {
+    await current;
+    current = inflight.get(key);
+  }
 }
 
-/** Start a read after a user action, before a subscriber opens the result. */
-export function prefetch(key: string, loader: () => Promise<unknown>): void {
-  if (!cache.has(key) && !inflight.has(key)) void reload(key, loader);
+function activeLoader(key: string): Loader | undefined {
+  let latest: Loader | undefined;
+  for (const loader of listeners.get(key)?.values() ?? []) {
+    if (loader !== undefined) latest = loader;
+  }
+  return latest;
+}
+
+/** Join a pending read or load a cold key before validating a group of cached values. */
+export function loadIfNeeded(key: string, loader: Loader): Promise<void> | undefined {
+  return inflight.get(key) ?? (cache.has(key) ? undefined : reload(key, loader));
+}
+
+/** A refetch can leave the old value visible to the UI while a save needs a settled value. */
+export function getSettled<T>(key: string): T | undefined {
+  if (latestLoad.has(key)) return undefined;
+  const error = errors.get(key);
+  if (error) throw error;
+  return cache.get(key) as T | undefined;
+}
+
+function ensureLoad(key: string): void {
+  if (cache.has(key) || inflight.has(key)) return;
+  const loader = activeLoader(key);
+  if (loader === undefined) return;
+  void reload(key, loader);
 }
 
 export function get(key: string): unknown {
@@ -124,16 +149,15 @@ export function patch(key: string, updater: (prev: unknown) => unknown): void {
  * flashing to `undefined`/empty on every refresh. That flash, at SSE/poll
  * cadence, made live message updates flicker and never settle.
  *
- * If no subscriber is registered (no loader), drop the entry so the next mount
- * fetches fresh.
+ * Without an active loader, discard the entry and notify any passive observers.
  */
 function revalidate(key: string): void {
-  const loader = loaders.get(key);
+  const loader = activeLoader(key);
   if (loader === undefined) {
-    cache.delete(key);
-    errors.delete(key);
-    versions.delete(key); // fully release the key — nothing subscribes, so nothing snapshots it
+    const hadData = cache.delete(key);
+    const hadError = errors.delete(key);
     latestLoad.delete(key);
+    if (hadData || hadError) notify(key);
     return;
   }
   if (inflight.has(key)) {
@@ -150,7 +174,7 @@ export function invalidate(keyPrefix: string, options: { discardData?: boolean }
 
   // Include abandoned loads so their late results cannot resurrect a purged key.
   const toRefresh = new Set<string>();
-  for (const keys of [cache.keys(), errors.keys(), loaders.keys(), latestLoad.keys()]) {
+  for (const keys of [cache.keys(), errors.keys(), listeners.keys(), latestLoad.keys()]) {
     for (const key of keys) {
       if (matches(key)) toRefresh.add(key);
     }
@@ -193,22 +217,23 @@ export interface SubscribeOptions {
 export function subscribeKey(
   key: string,
   onStoreChange: Listener,
-  loader: () => Promise<unknown>,
+  loader: Loader | undefined,
   options: SubscribeOptions = {}
 ): () => void {
   let subs = listeners.get(key);
   if (subs === undefined) {
-    subs = new Set();
+    subs = new Map();
     listeners.set(key, subs);
   }
-  const first = subs.size === 0;
-  subs.add(onStoreChange);
+  const first = activeLoader(key) === undefined;
+  subs.set(onStoreChange, loader);
 
-  loaders.set(key, loader);
-  if (options.revalidateOnSubscribe === true && first && cache.has(key) && !inflight.has(key)) {
-    void reload(key, loader);
-  } else {
-    ensureLoad(key);
+  if (loader !== undefined) {
+    if (options.revalidateOnSubscribe === true && first && cache.has(key) && !inflight.has(key)) {
+      void reload(key, loader);
+    } else {
+      ensureLoad(key);
+    }
   }
 
   return (): void => {
@@ -217,7 +242,6 @@ export function subscribeKey(
     remainingSubs.delete(onStoreChange);
     if (remainingSubs.size === 0) {
       listeners.delete(key);
-      loaders.delete(key);
       // Drop the change counter too — with no subscribers nothing snapshots it,
       // and `useSyncExternalStore` only compares snapshots for change, so a
       // remount starting back at 0 behaves identically. Without this the
@@ -228,6 +252,8 @@ export function subscribeKey(
       // above); `invalidate()` releases them for subscriber-less keys via
       // `revalidate`'s no-loader branch.
       versions.delete(key);
+    }
+    if (loader !== undefined && activeLoader(key) === undefined) {
       // Detach any in-flight load. Promises aren't cancellable, so it keeps
       // running and may still warm the cache for a future remount (guarded by
       // its `latestLoad` token), but dropping it from `inflight` here means a resubscribe
@@ -256,8 +282,8 @@ export interface EntityView<T> {
 }
 
 /**
- * Subscribe to a keyed entity. On first subscribe (or after `refetch`),
- * invokes `loader`. Updates propagate to all subscribers via `notify`.
+ * Subscribe to a keyed entity. With `load: false` the subscriber observes other
+ * reads and invalidations without starting its own. Updates reach all subscribers.
  *
  * Uses `useSyncExternalStore` so React reads a consistent snapshot and commits
  * the latest value — the previous manual `useState(n => n + 1)` subscription
@@ -269,18 +295,20 @@ export interface EntityView<T> {
 export function useEntity<T>(
   key: string | undefined,
   loader: () => Promise<T>,
-  options: SubscribeOptions = {}
+  options: SubscribeOptions & { load?: boolean } = {}
 ): EntityView<T> {
   const loaderRef = useRef(loader);
   loaderRef.current = loader;
-  const { revalidateOnSubscribe } = options;
+  const { revalidateOnSubscribe, load = true } = options;
 
   const subscribe = useCallback(
     (onStoreChange: () => void): (() => void) => {
       if (key === undefined) return () => undefined;
-      return subscribeKey(key, onStoreChange, () => loaderRef.current(), { revalidateOnSubscribe });
+      return subscribeKey(key, onStoreChange, load ? () => loaderRef.current() : undefined, {
+        revalidateOnSubscribe,
+      });
     },
-    [key, revalidateOnSubscribe]
+    [key, load, revalidateOnSubscribe]
   );
 
   // Snapshot the per-key version counter (a number bumped on every `notify`), not

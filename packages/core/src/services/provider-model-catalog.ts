@@ -2,6 +2,8 @@ import { homedir } from 'node:os';
 import {
   consumesStoredCredential,
   providerModelListSchema,
+  providerModelSchema,
+  providerModelSourceSchema,
   type ProviderModelListRequest,
 } from '@archon/provider-contract';
 import { PluginRemoteError } from '@archon/provider-contract/plugin';
@@ -20,9 +22,9 @@ export const providerCatalogScopeSchema = z.enum(['install', 'user']);
 export const providerModelCatalogResultSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('ready'),
-    source: providerModelListSchema.shape.source.unwrap(),
+    source: providerModelSourceSchema,
     credentialScope: providerCatalogScopeSchema,
-    models: providerModelListSchema.shape.models,
+    models: z.array(providerModelSchema),
   }),
   z.object({ status: z.literal('not_connected') }),
   z.object({ status: z.literal('unsupported') }),
@@ -40,7 +42,7 @@ async function prepareCatalogRequest(
   signal: AbortSignal
 ): Promise<
   | { request: ProviderModelListRequest; credentialScope: CatalogScope['scope'] }
-  | Extract<CatalogResult, { status: 'not_connected' | 'unavailable' }>
+  | Extract<CatalogResult, { status: 'unavailable' }>
 > {
   const request: ProviderModelListRequest = { signal };
   const install = { request, credentialScope: 'install' } as const;
@@ -59,13 +61,13 @@ async function prepareCatalogRequest(
   // A missing connection inherits the install login. A failed connection must surface
   // before it can accidentally list models for a different account.
   if (!record || record.stored.state === 'not_connected') return install;
-  if (record.stored.state === 'check_failed')
-    return { status: 'unavailable', reason: 'query_failed' };
   if (
     record.stored.state !== 'usable' ||
+    // A refresh can return a live token even after another grant replaced the stored one.
+    record.stored.storedStatus !== undefined ||
     !consumesStoredCredential(registration.credentials, vendor, record.stored.credential.kind)
   ) {
-    return { status: 'not_connected' };
+    return { status: 'unavailable', reason: 'query_failed' };
   }
 
   const { env } = deliverCredential(record.provider, record.stored.credential);
@@ -99,7 +101,11 @@ export async function discoverProviderModelCatalog(
   try {
     const catalog = providerModelListSchema.parse(await provider.listModels(prepared.request));
     signal.throwIfAborted();
-    if (catalog.status === 'not_connected') return { status: 'not_connected' };
+    if (catalog.status === 'not_connected') {
+      return prepared.credentialScope === 'user'
+        ? { status: 'unavailable', reason: 'query_failed' }
+        : { status: 'not_connected' };
+    }
     return {
       status: 'ready',
       source: registration.capabilities.modelCatalogContext

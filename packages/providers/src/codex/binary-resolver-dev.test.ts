@@ -3,6 +3,10 @@
  * Separate file because binary-mode tests mock BUNDLED_IS_BINARY=true.
  */
 import { afterEach, beforeEach, describe, test, expect, mock, spyOn } from 'bun:test';
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { createMockLogger } from '../test/mocks/logger';
 
 mock.module('@archon/paths', () => ({
@@ -44,6 +48,28 @@ describe('resolveCodexBinaryPath (dev mode)', () => {
       source: 'config',
     });
   });
+
+  test.skipIf(process.platform === 'win32')(
+    'anchors file and directory pins without rewriting symlink traversal',
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'archon-codex-pin-'));
+      try {
+        await mkdir(join(root, 'package', 'bin'), { recursive: true });
+        await symlink('package/bin', join(root, 'current'));
+        await writeFile(join(root, 'package', 'launcher'), 'selected binary');
+        await symlink('launcher', join(root, 'package', 'codex'));
+        const relativeDir = `${relative(process.cwd(), root)}/current/..`;
+        for (const pin of [relativeDir, `${relativeDir}/codex`]) {
+          const { path } = await resolver.resolveCodexBinary(pin);
+          expect(isAbsolute(path)).toBe(true);
+          expect(path.endsWith('/current/../codex')).toBe(true);
+          expect(await readFile(path, 'utf8')).toBe('selected binary');
+        }
+      } finally {
+        await removeTempTree(root);
+      }
+    }
+  );
 
   test('environment pin takes precedence over config', async () => {
     process.env.CODEX_BIN_PATH = process.execPath;

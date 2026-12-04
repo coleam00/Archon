@@ -1,4 +1,5 @@
 /** Centralized cache key constructors. Refactoring key shape = one file. */
+import type { SettingsScope } from '../primitives/settings';
 
 /** A scope is either the literal 'all' or a project id. Encoded as a string. */
 export type Scope = string;
@@ -7,8 +8,7 @@ export const ALL_SCOPE = 'all';
 export const scopeKey = (scope: Scope): string =>
   scope === ALL_SCOPE ? 'all' : `project:${scope}`;
 
-const providerModelCatalogs = (scope: 'install' | 'user'): string =>
-  `provider-model-catalogs:${scope}`;
+const providerModelCatalogs = (scope: SettingsScope): string => `provider-model-catalogs:${scope}`;
 
 export const K = {
   projects: 'projects' as const,
@@ -64,7 +64,7 @@ export const K = {
   githubConnection: 'github-connection' as const,
   providerConnections: 'provider-connections' as const,
   providerModelCatalogs,
-  providerModelCatalog: (providerId: string, scope: 'install' | 'user'): string =>
+  providerModelCatalog: (providerId: string, scope: SettingsScope): string =>
     `${providerModelCatalogs(scope)}:${encodeURIComponent(providerId)}`,
   userAiPrefs: 'user-ai-prefs' as const,
   piModels: 'pi-models' as const,

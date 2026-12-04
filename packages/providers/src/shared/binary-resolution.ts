@@ -1,6 +1,19 @@
 import { statSync } from 'node:fs';
+import { format, parse, resolve, sep } from 'node:path';
 
 export type BinaryPathKind = 'file' | 'directory' | 'missing';
+
+/** Append a binary path without collapsing a symlink followed by `..`. */
+export function appendBinaryPath(directory: string, tail: string): string {
+  return format({ root: parse(directory).root, dir: directory, base: tail }).replaceAll('/', sep);
+}
+
+/** Child runtimes may spawn in another cwd. Anchor the spelling the host checked,
+ * retaining both filesystem traversal and the name of a symlinked launcher. */
+export function hostBinaryPath(path: string): string {
+  const root = parse(path).root;
+  return appendBinaryPath(resolve(root), path.slice(root.length));
+}
 
 export function classifyBinaryPath(
   path: string,

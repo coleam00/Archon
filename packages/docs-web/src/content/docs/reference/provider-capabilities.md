@@ -86,7 +86,7 @@ for the background-start admission and observation cutoff rules.
 | Turn count reporting | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Resolved model reporting | ✅ | ❌ | ✅ | ✅ | ❌ |
 | Effort control (`effort`) | ✅ | ✅ | ❌ | ✅ | ✅ |
-| Model catalog with scoped credentials | ✅ | ✅ | Unknown | Unknown | ✅ |
+| Model catalog with scoped credentials | ✅ | ✅ | ❌ | ❌ | ✅ |
 | Fallback model (`fallbackModel`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Sandbox (`sandbox`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Setting sources (`settingSources`) | ✅ | ❌ | ❌ | ❌ | ❌ |

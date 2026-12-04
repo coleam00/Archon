@@ -2118,94 +2118,125 @@
       }
     },
     "ProviderListModelsResponse": {
-      "type": "object",
-      "properties": {
-        "source": {
-          "type": "string",
-          "enum": [
-            "runtime",
-            "catalog"
-          ]
-        },
-        "status": {
-          "type": "string",
-          "const": "not_connected"
-        },
-        "models": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "label": {
-                "type": "string"
-              },
-              "effortLevels": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "minimal",
-                    "low",
-                    "medium",
-                    "high",
-                    "xhigh",
-                    "max",
-                    "ultra",
-                    "persistent"
-                  ]
-                }
-              },
-              "details": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "not": {}
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "runtime",
+                "catalog"
+              ]
+            },
+            "models": {
+              "type": "array",
+              "items": {
                 "type": "object",
                 "properties": {
-                  "provider": {
+                  "id": {
                     "type": "string"
                   },
-                  "modelId": {
+                  "label": {
                     "type": "string"
                   },
-                  "reasoning": {
-                    "type": "boolean"
+                  "effortLevels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max",
+                        "ultra",
+                        "persistent"
+                      ]
+                    }
                   },
-                  "cost": {
+                  "details": {
                     "type": "object",
                     "properties": {
-                      "input": {
-                        "type": "number"
+                      "provider": {
+                        "type": "string"
                       },
-                      "output": {
+                      "modelId": {
+                        "type": "string"
+                      },
+                      "reasoning": {
+                        "type": "boolean"
+                      },
+                      "cost": {
+                        "type": "object",
+                        "properties": {
+                          "input": {
+                            "type": "number"
+                          },
+                          "output": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "input",
+                          "output"
+                        ]
+                      },
+                      "contextWindow": {
                         "type": "number"
                       }
                     },
                     "required": [
-                      "input",
-                      "output"
+                      "provider",
+                      "modelId",
+                      "reasoning",
+                      "cost",
+                      "contextWindow"
                     ]
-                  },
-                  "contextWindow": {
-                    "type": "number"
                   }
                 },
                 "required": [
-                  "provider",
-                  "modelId",
-                  "reasoning",
-                  "cost",
-                  "contextWindow"
+                  "id"
                 ]
               }
+            }
+          },
+          "required": [
+            "models"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "not_connected"
             },
-            "required": [
-              "id"
-            ]
-          }
+            "source": {
+              "type": "string",
+              "enum": [
+                "runtime",
+                "catalog"
+              ]
+            },
+            "models": {
+              "minItems": 0,
+              "maxItems": 0,
+              "type": "array",
+              "items": {
+                "not": {}
+              }
+            }
+          },
+          "required": [
+            "status",
+            "models"
+          ]
         }
-      },
-      "required": [
-        "models"
       ]
     },
     "schema0": {

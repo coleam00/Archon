@@ -31,6 +31,7 @@ describe('PiProvider contract', () => {
       skills: true,
       sessionResume: true,
       envInjection: true,
+      modelCatalogContext: false,
       structuredOutput: 'best-effort',
       mcp: false,
       hooks: false,
