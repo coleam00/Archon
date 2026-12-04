@@ -12,6 +12,8 @@ import { parseWorkflow } from './loader';
 import { qualifyWorkflowResources } from './packaged-workflow';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import { writeFakeBundle } from './test-fake-bundle';
+import { commandBodies } from './test-utils';
+import type { IncludeCommandContent } from './compiled-command';
 
 registerBuiltinProviders();
 
@@ -91,7 +93,9 @@ function resolve(yaml: string): ResolvedWorkflow {
 function resolveProjectCopy(
   bundledKey: string,
   name: string,
-  commands: ReadonlyMap<string, string> = new Map(Object.entries(BUNDLED_COMMANDS)),
+  commands: ReadonlyMap<string, IncludeCommandContent> = commandBodies(
+    Object.entries(BUNDLED_COMMANDS)
+  ),
   edit: (yaml: string) => string = yaml => yaml
 ): ResolvedWorkflow {
   const rawByName = new Map<string, WorkflowDefinition>();

@@ -16,6 +16,7 @@ import { providerEventRecordSchema as engineProviderEventRecordSchema } from '@a
  */
 import { z } from '@hono/zod-openapi';
 import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
+import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
 import { itemReadSchema } from '@archon/workflows/item-read';
@@ -299,6 +300,17 @@ export const workflowRunDetailSchema = z
         description:
           'Each round of each loop_group the run has entered, in order: the body nodes it reached, with state, timing and output. Absent when the run ran no loop.',
       }),
+      known_paths: z
+        .array(
+          z.object({
+            kind: z.enum(['worktree', 'run_artifacts', 'artifact_runs', 'workflow_source']),
+            path: z.string(),
+          })
+        )
+        .openapi({
+          description:
+            "Directories the run's record names, for display only: derived per request and never stored, so a client can shorten them in the run log. `worktree` is the run's working path, `run_artifacts` its artifacts directory, `artifact_runs` the directory that holds the artifacts of the project's runs, and `workflow_source` its captured workflow source. A kind is absent when the run does not record that directory.",
+        }),
     }),
     events: z.array(workflowEventSchema),
   })
@@ -437,6 +449,11 @@ export const resetWorkflowNodeSessionsResponseSchema = z
   })
   .openapi('ResetWorkflowNodeSessionsResponse');
 
+export const runProgressSchema = engineRunProgressSchema.openapi('RunProgress', {
+  description:
+    'What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch.',
+});
+
 /** Dashboard enriched workflow run (wire shape with ISO string dates). */
 export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
   .extend({
@@ -445,6 +462,11 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
     owner_observation: ownerObservationSchema,
+    /**
+     * Null for a run that is not running or paused, on the attention list, and for a run
+     * whose node records could not be read.
+     */
+    progress: runProgressSchema.nullable(),
     started_at: z.string(),
     active_phase_started_at: z.string().nullable(),
     completed_at: z.string().nullable(),

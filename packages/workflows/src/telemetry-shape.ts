@@ -11,14 +11,21 @@ import {
 } from '@archon/paths';
 import { basename } from 'node:path';
 import {
-  BUNDLED_COMMANDS,
   BUNDLED_WORKFLOWS,
   BUNDLED_WORKFLOW_OWNERS,
   BUNDLED_WORKFLOW_PATHS,
 } from './defaults/bundled-defaults';
 import { expandWorkflowIncludes } from './include-expander';
-import { parseWorkflow } from './loader';
-import { qualifyWorkflowResources, unqualifiedResourceName } from './packaged-workflow';
+import { collectFileBackedCommandNames } from './command-file';
+import { resolveEmbeddedPackagedCommand } from './packaged-command';
+import { commandContent } from './workflow-discovery/command-scan';
+import type { IncludeCommandContent } from './compiled-command';
+import { parseBundledWorkflow } from './workflow-discovery/scopes';
+import {
+  parsePackagedResourceReference,
+  qualifyWorkflowResources,
+  unqualifiedResourceName,
+} from './packaged-workflow';
 import type { DagNode } from './schemas/dag-node';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import { telemetryNodeType } from './telemetry-node-type';
@@ -108,7 +115,7 @@ interface BundledSignature {
 
 /**
  * The bundled workflows as shipped: parsed, pack-owned resources qualified, and includes
- * expanded against the shipped command bodies (`BUNDLED_COMMANDS`). A copy is compared
+ * expanded against the shipped command bodies, own and shared. A copy is compared
  * with what Archon ships, not with this install's command overrides: an override changes
  * the prompts the copy runs, so such a copy is truthfully `modified`. Built once per
  * registry, in memory. A bundled workflow that fails to parse with the supplied registry
@@ -122,15 +129,20 @@ function getBundledSignatures(providers: ProviderRegistry): readonly BundledSign
   const rawByName = new Map<string, WorkflowDefinition>();
   for (const [key, content] of Object.entries(BUNDLED_WORKFLOWS)) {
     const path = BUNDLED_WORKFLOW_PATHS[key];
-    const { workflow } = parseWorkflow(content, path ? basename(path) : `${key}.yaml`, providers);
-    if (!workflow || rawByName.has(workflow.name)) continue;
     const owner = BUNDLED_WORKFLOW_OWNERS[key];
+    const { workflow } = parseBundledWorkflow(
+      { providers },
+      content,
+      path ? basename(path) : `${key}.yaml`,
+      owner
+    );
+    if (!workflow || rawByName.has(workflow.name)) continue;
     if (owner) qualifyWorkflowResources(workflow, { source: 'bundled', ...owner });
     rawByName.set(workflow.name, workflow);
   }
   const { workflows } = expandWorkflowIncludes(
     rawByName,
-    new Map(Object.entries(BUNDLED_COMMANDS))
+    collectBundledCommands(rawByName.values())
   );
   const signatures = [...workflows.values()].map(workflow => ({
     name: workflow.name,
@@ -139,6 +151,26 @@ function getBundledSignatures(providers: ProviderRegistry): readonly BundledSign
   }));
   bundledSignatures.set(providers, signatures);
   return signatures;
+}
+
+function collectBundledCommands(
+  workflows: Iterable<WorkflowDefinition>
+): ReadonlyMap<string, IncludeCommandContent> {
+  const commands = new Map<string, IncludeCommandContent>();
+  for (const workflow of workflows) {
+    for (const name of collectFileBackedCommandNames(workflow.nodes)) {
+      if (commands.has(name)) continue;
+      // Every bundled command a build ships is packaged; a flat name resolves to nothing.
+      const packaged = parsePackagedResourceReference(name);
+      commands.set(
+        name,
+        packaged === null
+          ? null
+          : commandContent(resolveEmbeddedPackagedCommand(packaged), packaged)
+      );
+    }
+  }
+  return commands;
 }
 
 function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {

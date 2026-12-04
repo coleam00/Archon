@@ -128,13 +128,13 @@ if (mode === 'relay' || mode === 'relay-approve') {
           "const fs = require('node:fs');",
           "const path = require('node:path');",
           'const dir = process.argv[1];',
-          `const child = spawn(process.execPath, ['-e', ${JSON.stringify(idle)}, dir], { detached: true, stdio: 'ignore' });`,
+          `const child = spawn(process.execPath, ['-e', ${JSON.stringify(idle)}, dir], { detached: true, stdio: 'ignore', windowsHide: true });`,
           "fs.writeFileSync(path.join(dir, 'grandchild'), String(child.pid));",
           'process.exit(0);',
         ].join('\n'),
         dir,
       ],
-      { stdio: 'ignore' }
+      { stdio: 'ignore', windowsHide: true }
     );
     intermediate.on('error', error => {
       throw error;
@@ -163,7 +163,11 @@ if (mode === 'relay' || mode === 'relay-approve') {
   } else if (mode === 'spawner') {
     const kidsDir = join(dir, 'kids');
     const loop = (): void => {
-      const child = spawn(process.execPath, ['-e', idle, dir], { detached: true, stdio: 'ignore' });
+      const child = spawn(process.execPath, ['-e', idle, dir], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
       writeFileSync(join(kidsDir, String(child.pid)), '');
       setTimeout(loop, 10);
     };
@@ -198,6 +202,7 @@ ${mode === 'nested-approve' ? '    depends_on: [review]\n' : ''}    runtime: bun
       [import.meta.path, runId, dir, mode === 'nested-approve' ? 'relay-approve' : 'relay'],
       {
         stdio: 'ignore',
+        windowsHide: true,
       }
     );
     relay.on('error', error => {

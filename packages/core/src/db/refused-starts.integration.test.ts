@@ -182,6 +182,39 @@ test('a start refused in preparation names its reason and detail until the bindi
   expect(await refused()).toEqual([]);
 });
 
+test('a corrupt stored intent rolls back, while a schema fault still records the rejection', async () => {
+  const failed = await claimed(intent());
+  const writeIntent = (stored: string) =>
+    getDatabase().query(
+      'UPDATE remote_agent_start_receipt_bindings SET intent = $1 WHERE receipt_id = $2',
+      [stored, failed.receiptId]
+    );
+  const refuse = () =>
+    store().failStartBindingPreparation({
+      ...failed,
+      error: 'launch_preparation_failed',
+      retryable: false,
+      refusal: 'launch_preparation_failed',
+    });
+  const status = async () => {
+    const row = await getDatabase().query<{ preparation_status: string }>(
+      'SELECT preparation_status FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
+      [failed.receiptId]
+    );
+    return row.rows[0]?.preparation_status;
+  };
+
+  // Malformed JSON is outside the fallback: the rejection and its item stop both roll back.
+  await writeIntent('{');
+  await expect(refuse()).rejects.toThrow();
+  expect(await status()).toBe('preparing');
+
+  // A schema fault is the fallback's subject: the rejection stands without its item stop.
+  await writeIntent('{"bindingId":"build"}');
+  expect(await refuse()).toBe(true);
+  expect(await status()).toBe('rejected');
+});
+
 test('a start a run caused is shown on that run, and a source rejection with no item nowhere', async () => {
   const run = await store().createWorkflowRun({
     workflow_name: 'plan',

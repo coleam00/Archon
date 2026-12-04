@@ -8,6 +8,8 @@ The full list of variables, with the scope each one works in, is the
 [Variable Reference](https://archon.diy/reference/variables/). Read it before using a
 variable this page does not explain. The rules below are the ones authors get wrong.
 
+Dry runs currently use `docs/` for `$DOCS_DIR` regardless of `docs.path`; executable fixtures resolve it under their scratch checkout.
+
 ## Where Variables Are Substituted
 
 - **Command files** (`.archon/commands/*.md`) — the core set (`$ARGUMENTS`/`$USER_MESSAGE`, `$WORKFLOW_ID`, `$ARTIFACTS_DIR`, `$BASE_BRANCH`, `$DOCS_DIR`, `$CONTEXT` family), plus `$nodeId.output[.field]` when the command runs as a DAG node. A command file referenced by `loop.command` or a `loop_group` body receives the same populated loop variables as an inline loop prompt. Ordinary DAG command nodes receive `''` for loop/rejection variables. `$REJECTION_REASON` is populated only in an `approval.on_reject` prompt

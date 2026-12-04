@@ -69,6 +69,27 @@ const MD_COMPONENTS: Components = {
   ),
 };
 
+/** A message's markdown body. `log` is the run log's mono styling. */
+export function MessageMarkdown({ content, log }: { content: string; log: boolean }): ReactElement {
+  return (
+    <div
+      className={
+        log
+          ? 'max-w-none font-mono text-console-12 leading-[1.7] text-text-secondary'
+          : 'max-w-none text-console-15 leading-[1.62] text-text-primary'
+      }
+    >
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        rehypePlugins={[rehypeHighlight]}
+        components={MD_COMPONENTS}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 const ERROR_BLOCK = (msg: string): ReactElement => (
   <div className="mt-2 rounded border border-error/40 bg-error/10 px-2 py-1.5 font-mono text-console-12 text-error">
     {msg}
@@ -169,23 +190,7 @@ export function MessageItem({ message, variant = 'chat' }: MessageItemProps): Re
                 : { borderColor: 'var(--border)' }
             }
           >
-            {content.length > 0 ? (
-              <div
-                className={
-                  log
-                    ? 'max-w-none font-mono text-console-12 leading-[1.7] text-text-secondary'
-                    : 'max-w-none text-console-15 leading-[1.62] text-text-primary'
-                }
-              >
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm, remarkBreaks]}
-                  rehypePlugins={[rehypeHighlight]}
-                  components={MD_COMPONENTS}
-                >
-                  {content}
-                </ReactMarkdown>
-              </div>
-            ) : null}
+            {content.length > 0 ? <MessageMarkdown content={content} log={log} /> : null}
             {message.error !== null ? ERROR_BLOCK(message.error.message) : null}
           </div>
         </div>

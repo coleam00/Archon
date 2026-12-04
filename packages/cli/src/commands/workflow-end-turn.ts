@@ -1,5 +1,5 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { planEndTurn } from '@archon/workflows/end-turn-request';
+import { requestEndTurn } from '@archon/core/operations/end-turn';
 
 import { writeJsonLine } from '../utils/stdout';
 import { resolveRunIdArg } from './workflow-shared';
@@ -10,6 +10,8 @@ const REFUSALS = {
   unreadable_attention: 'Run attention is unreadable. Inspect it with archon workflow get',
   nothing_stalled:
     'Run has no stalled tools or background work to end. Inspect it with archon workflow get',
+  stalls_changed:
+    'The stalled tools changed since this request was prepared. Inspect them with archon workflow get and retry',
 } as const;
 
 export async function workflowEndTurnCommand(
@@ -21,19 +23,15 @@ export async function workflowEndTurnCommand(
   let runId = runIdArg;
   try {
     runId = await resolveRunIdArg(host, runIdArg, cwd);
-    const run = await host.deps.store.getWorkflowRun(runId);
-    const plan = run ? planEndTurn(run) : ({ kind: 'refused', reason: 'not_found' } as const);
-    if (
-      plan.kind === 'refused' ||
-      !(await host.deps.store.updateWorkflowRunMetadataIfRunning(runId, plan.metadata))
-    ) {
-      const refusal = plan.kind === 'refused' ? plan.reason : 'not_running';
+    const result = await requestEndTurn(host.deps.store, runId);
+    if (result.kind === 'refused') {
+      const refusal = result.reason;
       const error = `${REFUSALS[refusal]}: ${runId}`;
       if (json) await writeJsonLine({ ok: false, runId, action: 'end_turn', error: refusal });
       else console.error(error);
       return 1;
     }
-    const nodes = [...new Set(plan.calls.map(call => call.nodeId))];
+    const { nodes } = result;
     if (json) {
       await writeJsonLine({ ok: true, runId, action: 'end_turn', requestRecorded: true, nodes });
     } else {

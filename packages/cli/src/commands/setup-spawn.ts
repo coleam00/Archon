@@ -18,6 +18,7 @@ async function trySpawn(
 ): Promise<boolean> {
   try {
     return await new Promise<boolean>(resolve => {
+      // windows-hide-exempt: `archon setup --spawn` exists to open a terminal window for the operator.
       const child = spawn(command, args, options);
       child.once('error', () => resolve(false));
       child.once('spawn', () => {

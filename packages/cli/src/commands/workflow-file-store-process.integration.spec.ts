@@ -440,7 +440,7 @@ nodes:
       },
     })
   );
-  const fired = await cli(f, ['trigger', 'fire', '--config', config]);
+  const fired = await cli(f, ['trigger', 'fire', '--binding', config]);
   expect(fired, fired.output + fired.error).toMatchObject({ code: 0 });
   const receipt = JSON.parse(fired.output) as {
     bindings: [{ disposition: { status: string; runId?: string } }];

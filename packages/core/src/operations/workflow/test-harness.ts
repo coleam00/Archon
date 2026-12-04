@@ -251,6 +251,8 @@ export function makeDashboardRun(
   return {
     ...makePausedRun(),
     codebase_name: 'Archon',
+    item_key: null,
+    item_title: null,
     platform_type: 'cli',
     worker_platform_id: null,
     parent_platform_id: null,
