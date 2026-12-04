@@ -1,7 +1,7 @@
 /**
  * Item naming in the joined run reads, on both SQL stores: a run carries the key of the item
- * its own `item_id` names, and a run on no item, including a `workflow:` sub-run of a run on
- * one, carries none. Called from each backend's conformance test with its harness factory,
+ * its own `item_id` names, and that item's title once one is recorded; a run on no item,
+ * including a `workflow:` sub-run of a run on one, carries neither. Called from each backend's conformance test with its harness factory,
  * after `makeSqlConformanceHarness` has routed the store to that backend's database.
  */
 import { expect, test } from 'bun:test';
@@ -31,9 +31,26 @@ export function describeRunItemListingConformance(
         onItem.id,
       ]);
 
+      const untitled = (await store.listWorkflowRuns()).runs;
+      expect(untitled.find(run => run.id === onItem.id)).toMatchObject({
+        item_key: 'acme/web#7',
+        item_title: null,
+      });
+
+      await store.recordItemTitle({
+        projectKey: 'acme/web',
+        key: 'acme/web#7',
+        title: '#7 Version history',
+      });
       const listed = (await store.listWorkflowRuns()).runs;
-      expect(listed.find(run => run.id === onItem.id)?.item_key).toBe('acme/web#7');
-      expect(listed.find(run => run.id === child.id)?.item_key).toBeNull();
+      expect(listed.find(run => run.id === onItem.id)).toMatchObject({
+        item_key: 'acme/web#7',
+        item_title: '#7 Version history',
+      });
+      expect(listed.find(run => run.id === child.id)).toMatchObject({
+        item_key: null,
+        item_title: null,
+      });
 
       // The paused-run read the attention queue uses joins the item the same way.
       for (const id of [onItem.id, child.id]) {
@@ -44,8 +61,14 @@ export function describeRunItemListingConformance(
       }
       const { listAttentionQueueRows } = await import('./workflow-run-lists');
       const paused = splitAttentionRead(await listAttentionQueueRows()).values;
-      expect(paused.find(run => run.id === onItem.id)?.item_key).toBe('acme/web#7');
-      expect(paused.find(run => run.id === child.id)?.item_key).toBeNull();
+      expect(paused.find(run => run.id === onItem.id)).toMatchObject({
+        item_key: 'acme/web#7',
+        item_title: '#7 Version history',
+      });
+      expect(paused.find(run => run.id === child.id)).toMatchObject({
+        item_key: null,
+        item_title: null,
+      });
     } finally {
       await harness.close();
     }

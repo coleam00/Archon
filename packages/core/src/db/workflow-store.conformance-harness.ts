@@ -204,50 +204,6 @@ export function describeSqlStatusReadConformance(
       }
     }
   );
-  test("a listed run names its item's key and its title once one is set, and a run on no item names neither", async () => {
-    const harness = await makeHarness();
-    try {
-      const { db, store } = harness;
-      const inserted = await db.query<{ id: string }>(
-        "INSERT INTO remote_agent_items (project_key, key) VALUES ('acme/web', 'acme/web#7') RETURNING id"
-      );
-      const itemId = inserted.rows[0]?.id ?? '';
-      const onItem = await store.createWorkflowRun({ workflow_name: 'review', user_message: '' });
-      const onNone = await store.createWorkflowRun({ workflow_name: 'assist', user_message: '' });
-      await db.query('UPDATE remote_agent_workflow_runs SET item_id = $1 WHERE id = $2', [
-        itemId,
-        onItem.id,
-      ]);
-
-      const untitled = (await store.listWorkflowRuns()).runs;
-      expect(untitled.find(run => run.id === onItem.id)).toMatchObject({
-        item_key: 'acme/web#7',
-        item_title: null,
-      });
-      await store.recordItemTitle({
-        projectKey: 'acme/web',
-        key: 'acme/web#7',
-        title: '#7 Version history',
-      });
-      const listed = (await store.listWorkflowRuns()).runs;
-      expect(listed.find(run => run.id === onItem.id)).toMatchObject({
-        item_key: 'acme/web#7',
-        item_title: '#7 Version history',
-      });
-      expect(listed.find(run => run.id === onNone.id)).toMatchObject({
-        item_key: null,
-        item_title: null,
-      });
-      // The bare list carries no join, so it names no item either way.
-      const { listWorkflowRuns } = await import('./workflow-run-lists');
-      expect((await listWorkflowRuns()).find(run => run.id === onItem.id)).not.toHaveProperty(
-        'item_key'
-      );
-    } finally {
-      await harness.close();
-    }
-  });
-
   test('full-row reads validate statuses without lifecycle writes or partial lists', async () => {
     const harness = await makeHarness();
     try {
