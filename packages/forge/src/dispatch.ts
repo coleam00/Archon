@@ -600,8 +600,13 @@ function refused(
 
 /** Where a dispatch of an operation on a repository reads its credential from. */
 export interface RepoCredentialSource {
-  /** The claim whose plugin serves the repository, which is the host the credential is for. */
-  host: string;
+  /**
+   * The repository's own host, as the plugin is asked to reach it, such as `github.com` or
+   * `github.com:443`. Where a credential is sent depends on this, not on the claim.
+   */
+  repository: string;
+  /** The claim whose plugin serves the repository; it chooses the plugin and the names. */
+  claim: string;
   plugin: DiscoveredPlugin;
   /** The variables the credential is read from, in the order dispatch tries them. */
   names: readonly string[];
@@ -610,19 +615,20 @@ export interface RepoCredentialSource {
 }
 
 /**
- * The plugin, host and credential variables a dispatch of an operation on `repo` selects,
- * so a caller that builds the credential environment fills exactly the names dispatch
- * reads, for the host it reads them for. `undefined` when no plugin claims the repository.
+ * The plugin and credential variables a dispatch of an operation on `repo` selects, so a
+ * caller that builds the credential environment fills exactly the names dispatch reads.
+ * `undefined` when no plugin claims the repository.
  */
 export function repoCredentialSource(
   repo: RepoRef,
   discovery: PluginDiscovery
 ): RepoCredentialSource | undefined {
-  const host = repoClaim(repo, normalizeHost(repo.host));
-  const plugin = discovery.byHost.get(host);
+  const repository = normalizeHost(repo.host);
+  const claim = repoClaim(repo, repository);
+  const plugin = discovery.byHost.get(claim);
   if (plugin === undefined) return undefined;
-  const { names, override } = credentialEnvNames(plugin, discovery, host);
-  return { host, plugin, names, ...(override ? { override } : {}) };
+  const { names, override } = credentialEnvNames(plugin, discovery, claim);
+  return { repository, claim, plugin, names, ...(override ? { override } : {}) };
 }
 
 /**

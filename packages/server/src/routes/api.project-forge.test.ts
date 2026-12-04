@@ -530,10 +530,10 @@ const readWith = (
   });
 
 /**
- * Which credential a read hands its plugin, through the real per-user resolver and
- * dispatch's real credential selection. Only `resolve` is faked. The plugin is a real
- * process that reports the token it received as the overview's description, and a
- * refused credential never starts it.
+ * Which credential a read hands its plugin, through the real per-user resolver and the real
+ * `dispatchForge` for `resolve` and the overview. The plugin is a real process that keeps
+ * the remote's authority as written (`github.com:443` stays so) and reports the token it
+ * received as the overview's description. A refused credential never starts it.
  */
 describe('the credential of a project forge read', () => {
   const USER_TOKEN = 'ada-personal-github-com-token';
@@ -569,17 +569,29 @@ describe('the credential of a project forge read', () => {
   /**
    * Installed github.com, GitLab and GitHub Enterprise plugins, each declaring `GH_TOKEN`
    * (the GitLab one too, a GitHub-style name on another forge), with `config` standing in
-   * for Archon's `forge.hosts` and `forge.plugins` token_env settings.
+   * for Archon's `forge.hosts` and `forge.plugins` token_env settings. `githubClaim` is the
+   * host the github.com plugin claims.
    */
   function world(
     users: { perUser: boolean; tokens?: Record<string, string> },
-    config: { hosts?: Record<string, string>; plugins?: Record<string, string> } = {}
+    config: {
+      hosts?: Record<string, string>;
+      plugins?: Record<string, string>;
+      githubClaim?: string;
+    } = {}
   ) {
     const root = tempRoot(mkdtempSync(join(tmpdir(), 'project-forge-credential-')));
     const plugin = join(root, 'plugin.ts');
     writeFileSync(
       plugin,
       `const input = await Bun.stdin.json();
+const [name, version, forge] = process.argv.slice(2);
+const answer = result => process.stdout.write(JSON.stringify({ operationId: input.operationId, ok: true, result }));
+if (input.op === 'resolve') {
+  const [, authority, repoPath] = /^https:\\/\\/([^/]+)\\/(.+?)(?:\\.git)?$/.exec(input.remote);
+  answer({ op: 'resolve', value: { kind: 'resolved', forge, repo: { host: authority.toLowerCase(), path: repoPath }, plugin: { name, version } } });
+  process.exit(0);
+}
 const labels = ${JSON.stringify(LABELS)};
 const { host, path } = input.repo;
 const value = {
@@ -590,13 +602,14 @@ const value = {
   since: input.since,
   description: labels[process.env.ARCHON_FORGE_TOKEN ?? ''] ?? 'an unknown token',
 };
-process.stdout.write(JSON.stringify({ operationId: input.operationId, ok: true, result: { op: 'repo.overview', value } }));
+answer({ op: 'repo.overview', value });
 `
     );
-    const plugins = [github, gitlab, enterprise].map(metadata => ({
+    const githubHosts = { ...github, hosts: [config.githubClaim ?? 'github.com'] };
+    const plugins = [githubHosts, gitlab, enterprise].map(metadata => ({
       metadata,
       command: process.execPath,
-      args: [plugin],
+      args: [plugin, metadata.name, metadata.version, metadata.forge],
       source: metadata.name,
       origin: 'source' as const,
     }));
@@ -624,7 +637,12 @@ process.stdout.write(JSON.stringify({ operationId: input.operationId, ok: true, 
       }),
       serverEnv
     );
-    const read = readWith(discovery, serverEnv, credentialEnv);
+    const read = createProjectForgeReader({
+      discover: async () => discovery,
+      dispatch: (request, options) => dispatchForge(request, { ...options, env: serverEnv }),
+      credentialEnv,
+      now: () => new Date(NOW),
+    });
     /** The token the plugin received, or the refusal when dispatch never started it. */
     return async (host: string, userId: string): Promise<string | { refused: string }> => {
       const forge = await read(codebase(host), userId);
@@ -643,9 +661,31 @@ process.stdout.write(JSON.stringify({ operationId: input.operationId, ok: true, 
     );
   });
 
+  test.each([
+    ['a bare github.com claim', 'github.com'],
+    ['an explicit github.com:443 claim', 'github.com:443'],
+  ])(
+    "a connected user's read of an https://github.com:443 remote carries their token through %s",
+    async (_label, githubClaim) => {
+      expect(await world(connected, { githubClaim })('github.com:443', 'ada')).toBe(
+        LABELS[USER_TOKEN]
+      );
+      const configured = world(connected, { githubClaim, plugins: { github: 'ACME_TOKEN' } });
+      expect(await configured('github.com:443', 'ada')).toBe(LABELS[USER_TOKEN]);
+    }
+  );
+
   test('a user with no token of their own is refused, never handed the configured shared token', async () => {
-    const read = world({ perUser: true }, { plugins: { github: 'ACME_TOKEN' } });
-    expect(await read('github.com', 'ada')).toEqual({ refused: 'no_credential' });
+    // The org-fallback opt-in, read from the process environment, would keep the shared token.
+    const saved = process.env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK;
+    process.env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK = 'false';
+    try {
+      const read = world({ perUser: true }, { plugins: { github: 'ACME_TOKEN' } });
+      expect(await read('github.com', 'ada')).toEqual({ refused: 'no_credential' });
+    } finally {
+      if (saved === undefined) delete process.env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK;
+      else process.env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK = saved;
+    }
   });
 
   test("a GitLab read never receives the user's GitHub token, even under a GitHub-style name", async () => {

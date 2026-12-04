@@ -11,6 +11,7 @@ import {
   type RepoCredentialSource,
 } from '@archon/forge/dispatch';
 import { hostForgeDiscovery } from '@archon/forge/host-plugins';
+import { GITHUB_COM_HOST, parseGitHubHost } from '@archon/git';
 import {
   resolveUserGithubIdentityEnv,
   resolveWorkflowGithubEnvironment,
@@ -74,10 +75,12 @@ export function hostForgeAccess(
  *
  * On a GitHub-family read where a per-user identity applies to the caller, the environment
  * holds only the variables dispatch reads for this read (`source.names`, which include a
- * configured `token_env`), each set to the user's own token when the read is for
- * github.com, where that token is valid, and empty otherwise. Empty means refused: dispatch
- * never borrows the host's login for a name that is present. So a user with no token, or a
- * read for a GitHub Enterprise host, gets neither the shared token nor a github.com one.
+ * configured `token_env`), each set to the user's own token when the repository is on
+ * github.com, where that token is valid, and empty otherwise. Whether it is on github.com
+ * is the GitHub host rule's answer for the repository's host, so `github.com:443` counts
+ * whichever claim served it. Empty means refused: dispatch never borrows the host's login
+ * for a name that is present. So a user with no token, or a read for a GitHub Enterprise
+ * host, gets neither the shared token nor a github.com one.
  *
  * Without a per-user identity (per-user GitHub off, no user, or the opted-in org fallback)
  * a GitHub read gets what a run would: the shared environment under the App installation
@@ -90,10 +93,12 @@ export function projectCredentialEnv(
   return async (codebase, userId, source) => {
     if (source.plugin.metadata.forge !== 'github') return env;
     const host = deps();
-    const identity = await resolveUserGithubIdentityEnv(host, userId);
-    if (Object.keys(identity).length > 0) {
-      const own = source.host === 'github.com' ? (identity.GH_TOKEN ?? '') : '';
-      return Object.fromEntries(source.names.map(name => [name, own]));
+    // The user's token, '' for the scrub, or undefined when no per-user identity applies.
+    const token = (await resolveUserGithubIdentityEnv(host, userId)).GH_TOKEN;
+    if (token !== undefined) {
+      const githubCom =
+        parseGitHubHost(`https://${source.repository}`)?.host === GITHUB_COM_HOST.host;
+      return Object.fromEntries(source.names.map(name => [name, githubCom ? token : '']));
     }
     const { envVars = {} } = await resolveWorkflowGithubEnvironment(host, codebase, userId, {
       envVars: {},
