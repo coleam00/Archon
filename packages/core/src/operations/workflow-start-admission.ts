@@ -8,7 +8,7 @@ import {
   readContinuation,
 } from '../orchestrator/dispatch/request';
 import type { DispatchScope } from '../orchestrator/dispatch/scope';
-import type { Conversation, WorkflowRequest } from '../types';
+import type { Conversation } from '../types';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import type { RunActor } from './run-authorization';
 import type { ResolvedRunContinuation } from './workflow-continuation';
@@ -48,10 +48,7 @@ export interface WorkflowStart {
  */
 export async function workflowStartRefusal(start: WorkflowStart): Promise<string | undefined> {
   const { conversation, workflowName, actor, declaredContinuation } = start;
-  const codebase = conversation?.codebase_id
-    ? await codebaseDb.getCodebase(conversation.codebase_id)
-    : null;
-  const scope = conversation && codebase ? { conversation, codebase } : undefined;
+  const scope = await projectScope(conversation);
   const judgesGates = await judgesGatesHere(declaredContinuation, scope);
   if (!judgesGates && !(declaredContinuation && scope)) return undefined;
 
@@ -65,8 +62,14 @@ export async function workflowStartRefusal(start: WorkflowStart): Promise<string
   const request = command.workflow;
   if (request?.kind !== 'start') return judgesGates ? command.message : undefined;
 
-  const runs = scope && (await openRunsAnswer(scope, request, declaredContinuation));
-  if (runs) return runs.refusal;
+  if (scope) {
+    // The dispatch answers a start beside open runs itself, except a declared continuation,
+    // which it refuses there; refuse that one here, before anything is written.
+    const read = await readContinuation(scope, request, request.definition);
+    if (dispatchAnswersContinuation(read)) {
+      return declaredContinuationConflict(read, declaredContinuation);
+    }
+  }
   if (!judgesGates) return undefined;
   const verdict = await judgeSignatureGates(
     {
@@ -80,20 +83,14 @@ export async function workflowStartRefusal(start: WorkflowStart): Promise<string
   return verdict.ok ? undefined : verdict.reason;
 }
 
-/**
- * What the conversation's open runs of this workflow decide about the start: a refusal for a
- * declared continuation beside them, no refusal when the dispatch continues or lists them
- * itself, or `undefined` when they decide nothing.
- */
-async function openRunsAnswer(
-  scope: Pick<DispatchScope, 'conversation' | 'codebase'>,
-  request: Extract<WorkflowRequest, { kind: 'start' }>,
-  declared: ResolvedRunContinuation | undefined
-): Promise<{ refusal: string | undefined } | undefined> {
-  const read = await readContinuation(scope, request, request.definition);
-  const conflict = declared && declaredContinuationConflict(read, declared);
-  if (conflict) return { refusal: conflict };
-  return dispatchAnswersContinuation(read) ? { refusal: undefined } : undefined;
+/** The conversation with its project, or `undefined` when it has none to read runs in. */
+async function projectScope(
+  conversation: Conversation | null
+): Promise<Pick<DispatchScope, 'conversation' | 'codebase'> | undefined> {
+  const codebase = conversation?.codebase_id
+    ? await codebaseDb.getCodebase(conversation.codebase_id)
+    : null;
+  return conversation && codebase ? { conversation, codebase } : undefined;
 }
 
 /** Whether admission judges the signature gates, or leaves them to the dispatch. */

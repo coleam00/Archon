@@ -134,6 +134,13 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         { id: 'open-failed', status: 'failed' as const },
       ],
     },
+    {
+      mode: 'supersede' as const,
+      runs: [
+        { id: 'open-paused', status: 'paused' as const },
+        { id: 'open-failed', status: 'failed' as const },
+      ],
+    },
   ])(
     'run-route admission refuses a declared $mode beside $runs.length open run(s)',
     async ({ mode, runs }) => {

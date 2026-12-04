@@ -126,7 +126,7 @@ export async function detectContinuation(
   const read = await readContinuation(scope, request, workflow);
   // Checked before any candidate is listed or resumed, so a declared start never touches
   // the conversation's other runs.
-  const conflict = declaredContinuation && declaredContinuationConflict(read, declaredContinuation);
+  const conflict = declaredContinuationConflict(read, declaredContinuation);
   if (conflict) throw new WorkflowAdoptionError(conflict);
   if (read.kind === 'ambiguous') {
     getLog().info(
@@ -161,15 +161,17 @@ export async function detectContinuation(
 
 /**
  * Why a start that declares another run's continuation cannot go ahead in this conversation,
- * or `undefined` when it can. Adopt and supersede start a fresh run, and every continuation
- * path forwards only its resume context, so a declaration beside a run the dispatch would
- * continue, or beside several it would list, would be dropped. Read-only: the run route asks
- * before it writes anything, and the dispatch asks again before it lists or resumes a run.
+ * or `undefined` when it can or declares none. Adopt and supersede start a fresh run, and
+ * every continuation path forwards only its resume context, so a declaration beside a run the
+ * dispatch would continue, or beside several it would list, would be dropped. Read-only: the
+ * run route asks before it writes anything, and the dispatch asks again before it lists or
+ * resumes a run.
  */
 export function declaredContinuationConflict(
   read: ContinuationRead,
-  declared: ResolvedRunContinuation
+  declared: ResolvedRunContinuation | undefined
 ): string | undefined {
+  if (declared === undefined) return undefined;
   const { mode } = declared.stamp;
   const refusal = `Cannot ${mode} run '${declared.run.id}': this conversation`;
   if (read.kind === 'ambiguous') {
