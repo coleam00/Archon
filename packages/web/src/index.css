@@ -108,6 +108,17 @@
   --radius-3xl: calc(var(--radius) + 12px);
   --radius-4xl: calc(var(--radius) + 16px);
   --animate-slide-up: slide-up 0.25s ease-out;
+  /* A running step's stripe slides one stripe period (two 14px bands) per cycle. */
+  --animate-step-stripe: step-stripe 1.2s linear infinite;
+}
+
+@keyframes step-stripe {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 28px 0;
+  }
 }
 
 @keyframes slide-up {

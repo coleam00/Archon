@@ -394,10 +394,11 @@ a prefix without a selected project is refused. Full IDs select the exact run wi
 lookup; adoption still requires the same project. Unknown or ambiguous targets and non-terminal
 targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors list candidate
 IDs. Targets are checked again when execution begins, since their status can change while queued.
-If the conversation would continue an existing run, either declaration
-is refused before continuation or its fresh fallback. The refusal names the existing run: resume
-it with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or
-use a conversation with no open run. An accepted fresh supersede records the replaced run ID in
+If the conversation holds a run of the same workflow it would continue, or several it would
+list, either declaration returns HTTP 400 before uploads, history writes or queuing, and is
+refused again at execution before any of those runs is resumed. The refusal names the existing
+runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before
+retrying, or use a conversation with no open run. An accepted fresh supersede records the replaced run ID in
 `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
 
 For an execution-time continuation refusal, the launch response still returns HTTP 200 with `accepted: true`.
@@ -587,6 +588,37 @@ nodes remain separate entries. The compatibility fields `current_step_name` and
 `current_step_status` are populated only when exactly one node is active, and are `null` for zero
 or multiple active nodes. `total_steps` is `null`; observed lifecycle events do not define the
 workflow's total node count. This state describes node lifecycle, not process-owner liveness.
+
+Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
+`null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
+has titled it (`archon workflow title` sets it). The key is opaque: nothing derives a title or
+a link from it, and the title is served as it was recorded. A `workflow:` child run records no
+item of its own, so both fields are `null` on it even though it works on its root run's item;
+read them from the root run.
+
+A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of
+`GET /api/runs/attention`, and for a run whose node records could not be read. `progress.steps`
+lists one entry per top-level node of the run's recorded graph, in authored order, with its
+state, once it has started its start time, and its duration once it has ended. A started step
+also carries the `provider`, `model`, `tier` and `effort` its latest start recorded, each only
+when recorded: the configuration the run resolved then, not the current one. A `bash:`,
+`script:` or `workflow:` step runs no model and carries none, and an agent step left to its
+provider's default model carries no `model`. A started `bash:` or `script:` step carries
+`command: true`; no other step does. `model` is the requested model, not the id the
+provider reports back. `progress.last_observed_at` is the later of the run's heartbeat
+(`last_activity_at`) and the time of its newest event. Only an agent node and a `loop:` node
+record events while they run. Every other kind records nothing until it ends: a `bash:` or
+`script:` node, a `workflow:` node waiting on its child run, an `approval:` gate, a `wait:`
+node, a `cancel:` node, an `include:` node with `fan_out:`, and a `loop_group:` container.
+`progress.silent_by_design` is `true` while the run has running nodes and all of them, nested
+ones included, are of those kinds. The Console does not raise its quiet warning for such a run
+because the engine cannot observe these steps, not because the run is healthy: a hung command
+looks the same as a long one. `progress.last_message` is the agent message chunk the run
+stored last, with its node and time; it is usually a whole reply block, and the tail of one when the provider flushed the
+block early. Its text is cut to 500 characters and marked `truncated` when longer.
+`progress.branch` is the branch of the run's worktree or container environment and
+`progress.base_branch` the base branch the run was dispatched with; each is `null` when the
+run recorded none.
 
 Process-owner liveness is `owner_observation`, which dashboard runs and the run in
 `GET /api/workflows/runs/{runId}` carry. The server observes it per request, by the rule

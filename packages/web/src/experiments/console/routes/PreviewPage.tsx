@@ -1,5 +1,8 @@
 import { useState, type CSSProperties, type ReactElement } from 'react';
 import { RunCard } from '../components/RunCard';
+import { RunsFeed, type RunsView } from '../components/RunsFeed';
+import { RunsViewControls } from '../components/RunsViewControls';
+import { buildDemoRuns } from './preview-runs';
 import { ProjectTile } from '../components/ProjectTile';
 import { OriginBadge } from '../components/OriginBadge';
 import { BuilderPage } from '../builder/BuilderPage';
@@ -38,7 +41,6 @@ const SAMPLE_RUNS: Run[] = [
     workflow: 'plan',
     status: 'running',
     activeNodes: ['plan/draft'],
-    lastTool: 'read_file',
   },
   {
     ...baseRun,
@@ -183,6 +185,36 @@ function BuilderPreview(): ReactElement {
   );
 }
 
+const NO_PROMOTED_RUNS: ReadonlySet<string> = new Set();
+
+/** The Runs page's feed over sample runs, in both views, compact or with details. */
+export function RunsFeedPreview(): ReactElement {
+  const [runs] = useState(buildDemoRuns);
+  const [view, setView] = useState<RunsView>('cards');
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="flex flex-col gap-3">
+      <RunsViewControls
+        view={view}
+        onViewChange={setView}
+        expanded={expanded}
+        onExpandedChange={setExpanded}
+      />
+      <RunsFeed
+        runs={runs}
+        showProject={false}
+        draftProject={null}
+        selectedRunId={null}
+        promotedRunIds={NO_PROMOTED_RUNS}
+        recentLabel="Finished recently"
+        view={view}
+        expanded={expanded}
+        notice={null}
+      />
+    </div>
+  );
+}
+
 export function PreviewPage(): ReactElement {
   return (
     <div className="flex h-full flex-col overflow-y-auto">
@@ -196,6 +228,10 @@ export function PreviewPage(): ReactElement {
       <main className="mx-auto flex w-full max-w-250 flex-col gap-10 px-6 py-8">
         <Section title="Workflow Builder · fixture-backed">
           <BuilderPreview />
+        </Section>
+
+        <Section title="Runs feed · sample runs">
+          <RunsFeedPreview />
         </Section>
 
         <Section title="Run cards · every status">

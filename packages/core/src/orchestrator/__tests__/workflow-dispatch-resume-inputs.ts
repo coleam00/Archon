@@ -64,7 +64,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       conversation: makeDispatchConversation(),
       workflowName: 'test-workflow',
       inputs: undefined,
-      adoptRunId: undefined,
+      declaredContinuation: undefined,
       actor: operator,
     };
     const prepare = (): void => {
@@ -105,12 +105,70 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockResolveWorkflowSourceRoot.mockResolvedValueOnce('/repos/test-repo');
     expect(await workflowStartRefusal(start)).toBeUndefined();
-    // An adopting start is the dispatch's to judge: its branch can carry its own workflow.
-    expect(await workflowStartRefusal({ ...start, adoptRunId: 'run-to-adopt' })).toBeUndefined();
+    // An adopting start's gates are the dispatch's to judge: its branch can carry its own workflow.
+    prepare();
+    expect(
+      await workflowStartRefusal({
+        ...start,
+        declaredContinuation: {
+          run: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
+          stamp: { mode: 'adopt' },
+        },
+      })
+    ).toBeUndefined();
     // Asking changes nothing: no run is resumed, started or queued.
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
   });
+
+  // A start that declares another run's continuation starts fresh, so the dispatch refuses it
+  // where the conversation would continue a run or list several (#6678). The run route must
+  // give that refusal before it saves the message or attachments, not answer "accepted".
+  test.each([
+    { mode: 'adopt' as const, runs: [{ id: 'open-paused', status: 'paused' as const }] },
+    { mode: 'supersede' as const, runs: [{ id: 'open-paused', status: 'paused' as const }] },
+    {
+      mode: 'adopt' as const,
+      runs: [
+        { id: 'open-paused', status: 'paused' as const },
+        { id: 'open-failed', status: 'failed' as const },
+      ],
+    },
+    {
+      mode: 'supersede' as const,
+      runs: [
+        { id: 'open-paused', status: 'paused' as const },
+        { id: 'open-failed', status: 'failed' as const },
+      ],
+    },
+  ])(
+    'run-route admission refuses a declared $mode beside $runs.length open run(s)',
+    async ({ mode, runs }) => {
+      mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+      mockStartWorkflow.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
+      mockListResumableRunsByParentConversation.mockReturnValueOnce(
+        Promise.resolve(runs.map(run => makeResumableRun(run)))
+      );
+
+      const refusal = await workflowStartRefusal({
+        conversationId: 'conv-1',
+        conversation: makeDispatchConversation(),
+        workflowName: 'test-workflow',
+        inputs: undefined,
+        declaredContinuation: {
+          run: makeResumableRun({ id: 'declared-target', status: 'completed' }),
+          stamp: { mode },
+        },
+        actor: operator,
+      });
+
+      expect(refusal).toContain(`Cannot ${mode} run 'declared-target'`);
+      for (const run of runs) expect(refusal).toContain(run.id);
+      expect(mockHydrateResumableRun).not.toHaveBeenCalled();
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    }
+  );
 
   test('tells the caller when supplied inputs could not be applied to an auto-resumed run', async () => {
     // The resume replays its own row's inputs; values supplied on this call cannot

@@ -21,6 +21,7 @@ import {
   mockGetCodebase,
   mockGetCurrentBranchStrict,
   mockGetOrCreateConversation,
+  mockGetWorkflowRunDb,
   mockHandleCommand,
   mockHydrateResumableRun,
   mockLogger,
@@ -666,14 +667,25 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
-  test('adopt is refused when the conversation already continues a resumable run', async () => {
+  // An adopting start never touches the conversation's other runs: it is refused before any of
+  // them is resumed (#6678), and several of them are not listed as a choice the start replaced.
+  test.each([
+    { label: 'a paused run', runs: [{ id: 'unrelated-paused', status: 'paused' as const }] },
+    {
+      label: 'several resumable runs',
+      runs: [
+        { id: 'unrelated-paused', status: 'paused' as const },
+        { id: 'unrelated-failed', status: 'failed' as const },
+      ],
+    },
+  ])('adopt is refused in a conversation holding $label', async ({ runs }) => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(
       Promise.resolve(fixture.makeWorkflowResult({ args: 'test message' }))
     );
     mockListResumableRunsByParentConversation.mockReturnValueOnce(
-      Promise.resolve([makeResumableRun({ status: 'paused' })])
+      Promise.resolve(runs.map(run => makeResumableRun(run)))
     );
     mockResolveWorkflowAdoption.mockImplementationOnce(() =>
       Promise.resolve({
@@ -695,10 +707,55 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     });
 
     // handleMessage funnels dispatch refusals into its user-facing error notice.
-    expect(platform.sendMessage).toHaveBeenCalledWith(
-      'conv-1',
-      expect.stringContaining('already continues run')
-    );
+    const sent = platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
+    expect(sent).toContain("Cannot adopt run '11111111-1111-4111-8111-111111111111'");
+    for (const run of runs) expect(sent).toContain(run.id);
+    // The open runs are not offered as a choice the declaration was traded for.
+    expect(sent).not.toContain('Name the one to continue');
+    // No unrelated run is looked up to resume, claimed or executed.
+    for (const run of runs) expect(mockGetWorkflowRunDb).not.toHaveBeenCalledWith(run.id);
+    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
+    expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+  });
+
+  // The paused run holds the adopted worktree, so the adoption resolver would answer with its
+  // holder ("let it finish"). The shared conflict answers first, and the resolver never runs.
+  test('adopt beside a paused run holding the target worktree gets the shared refusal', async () => {
+    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
+    mockListResumableRunsByParentConversation.mockReturnValueOnce(
+      Promise.resolve([
+        makeResumableRun({ id: 'holder-paused', status: 'paused', working_path: '/wt/adopted' }),
+      ])
+    );
+    const resolveAdoption = mockResolveWorkflowAdoption.getMockImplementation();
+    if (!resolveAdoption) throw new Error('Missing adoption implementation');
+    mockResolveWorkflowAdoption.mockClear();
+    mockResolveWorkflowAdoption.mockRejectedValue(
+      new Error(
+        "Cannot adopt run '11111111-1111-4111-8111-111111111111': its worktree at '/wt/adopted' " +
+          "is held by live run 'holder-paused' (paused). Let it finish first."
+      )
+    );
+    try {
+      const platform = makeForegroundPlatform();
+      await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+        actor: operator,
+        workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
+      });
+
+      const sent = platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
+      expect(sent).toContain(
+        "Cannot adopt run '11111111-1111-4111-8111-111111111111': this conversation already continues run 'holder-paused'"
+      );
+      expect(sent).not.toContain('Let it finish');
+      expect(mockResolveWorkflowAdoption).not.toHaveBeenCalled();
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    } finally {
+      mockResolveWorkflowAdoption.mockImplementation(resolveAdoption);
+    }
   });
 }
