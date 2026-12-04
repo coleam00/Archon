@@ -139,7 +139,10 @@ mock.module('@archon/core/db/workflows', () => ({
   getWorkflowRunsByIds: mock(async () => []),
   getWorkflowRunForAttention: mock(async () => null),
 }));
-mock.module('@archon/core/db/workflow-events', () => ({}));
+mock.module('@archon/core/db/workflow-events', () => ({
+  listLatestEventTimes: mock(async () => new Map()),
+  listLatestAgentMessages: mock(async () => new Map()),
+}));
 mock.module('@archon/core/db/messages', () => ({}));
 
 const mockListCodebases = mock(async () => [{ default_cwd: '/tmp/project' }]);
@@ -926,6 +929,35 @@ describe('GET /api/workflows/:name', () => {
       expect(await response.text()).toContain('Workflow file is invalid');
     } finally {
       await rm(testDir, { recursive: true, force: true });
+    }
+  });
+
+  test('finds a refused packaged workflow by its declared name when folder and file differ', async () => {
+    const testDir = join(tmpdir(), `wf-get-named-schema-${Date.now()}`);
+    const packageDir = join(testDir, '.archon', 'workflows', 'author-pack', 'some-folder');
+    await mkdir(packageDir, { recursive: true });
+    await writeFile(join(packageDir, 'some-file.yaml'), 'name: declared\nnodes: []\n');
+
+    try {
+      const app = createTestApp();
+      registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+      mockListCodebases.mockImplementationOnce(async () => [{ default_cwd: testDir }]);
+      // The loader names a refusal it raised after reading the workflow's name.
+      mockParseWorkflow.mockReturnValueOnce({
+        workflow: null,
+        error: {
+          filename: 'some-file.yaml',
+          workflowName: 'declared',
+          error: "Node 'check': named schemas need a packaged workflow",
+          errorType: 'validation_error',
+        },
+      });
+
+      const response = await app.request(`/api/workflows/declared?cwd=${testDir}`);
+      expect(response.status).toBe(500);
+      expect(await response.text()).toContain('named schemas need a packaged workflow');
+    } finally {
+      await removeTempTree(testDir);
     }
   });
 

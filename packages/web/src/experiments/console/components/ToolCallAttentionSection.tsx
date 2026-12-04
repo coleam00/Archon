@@ -6,7 +6,7 @@ import { toolCallSilenceIsInformational } from '../lib/run-status';
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import { useToolCallAttentionTick } from './useToolCallAttentionTick';
+import { useNow } from '../lib/use-now';
 
 export function ToolCallAttentionSection({
   run,
@@ -24,7 +24,7 @@ export function ToolCallAttentionSection({
   const [notice, setNotice] = useState<{ runId: string; text: string } | null>(null);
   const calls = run.status === 'running' ? (run.toolCallAttention ?? []) : [];
   const shown = notice?.runId === run.id ? notice.text : null;
-  useToolCallAttentionTick(run);
+  useNow(1000);
   if (calls.length === 0)
     return shown === null ? null : (
       <div className="w-full px-4 py-2 text-xs text-text-secondary">

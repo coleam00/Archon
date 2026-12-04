@@ -58,7 +58,7 @@ export type RawSubprocessRejection = Omit<ExecFileException, 'signal'> & {
   /** The owned group deadline expired, independent of the eventual exit code. */
   timedOut?: boolean;
   /**
-   * A node's deadline expired but its process tree could not be ended. That is a failure,
+   * An owned process tree could not be confirmed stopped. That is a failure,
    * never a timeout `on_timeout: skip` could pass over while the tree may still run.
    */
   treeSurvived?: true;
@@ -245,6 +245,7 @@ function armNodeLifeline(pgid: number, onError: (error: Error) => void): () => v
   const watcher = spawn('/bin/sh', ['-c', NODE_LIFELINE, 'archon-node-lifeline', String(pgid)], {
     detached: true,
     stdio: ['pipe', 'ignore', 'ignore'],
+    windowsHide: true,
   });
   watcher.unref();
   watcher.once('error', onError);
@@ -472,6 +473,9 @@ function execHostSubprocess(
 // Only the owner holds the write end; EOF covers even SIGKILL, without signal handlers.
 const SETUP_LIFELINE =
   '{ while IFS= read -r; do :; done; kill -KILL 0; } <&0 >/dev/null 2>&1 &\n"$@" </dev/null';
+// A payload uses a separate pipe; exec preserves the authored shell's exit/signal identity.
+const INPUT_LIFELINE =
+  '{ while IFS= read -r; do :; done; kill -KILL 0; } <&3 >/dev/null 2>&1 &\nexec "$@"';
 const TERMINATION_CONFIRM_MS = 1000;
 
 async function confirmGroupGone(pid: number): Promise<void> {
@@ -522,7 +526,9 @@ type OwnedProcessGroupOptions = {
   env: NodeJS.ProcessEnv;
   /** As execFile's: the most each stream may write before the group is ended. */
   maxBuffer: number;
-} & ({ node?: NodeProcessOptions; input?: never } | { node: NodeProcessOptions; input?: string });
+  input?: string;
+  node?: NodeProcessOptions;
+};
 
 /** One spawned group, and the evidence its handlers record until it settles. */
 interface OwnedGroup {
@@ -533,8 +539,8 @@ interface OwnedGroup {
   readonly node: NodeProcessOptions | undefined;
   readonly recorder: NodeProcessRecorder | undefined;
   readonly posix: boolean;
-  /** A setup command, run under the watcher that ends its group when the owner's pipe closes. */
-  readonly lifeline: boolean;
+  /** An unrecorded command's watcher ends its group when the owner's pipe closes. */
+  readonly lifeline: false | 'setup' | 'input';
   readonly maxBuffer: number;
   /** Chunks kept so far, joined once at settle; never more than the limit in total. */
   stdout: StreamOutput;
@@ -555,7 +561,6 @@ interface StreamOutput {
   received: number;
 }
 
-/** Exported for tests, which mock it where a Windows bash or script node runs through it. */
 export async function execOwnedProcessGroup(
   cmd: string,
   args: string[],
@@ -585,14 +590,23 @@ function spawnOwnedGroup(
 ): OwnedGroup {
   const { node } = options;
   const posix = process.platform !== 'win32';
-  const lifeline = posix && !node;
-  const child = spawn(cmd, lifeline ? ['-c', SETUP_LIFELINE, 'archon-setup', cmd, ...args] : args, {
-    cwd: options.cwd,
-    env: options.env,
-    windowsHide: true,
-    detached: posix,
-    stdio: [lifeline || node ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-  });
+  const lifeline = posix && !node ? (options.input === undefined ? 'setup' : 'input') : false;
+  const inputLifeline = lifeline === 'input';
+  const child = spawn(
+    cmd,
+    lifeline
+      ? ['-c', inputLifeline ? INPUT_LIFELINE : SETUP_LIFELINE, 'archon-setup', cmd, ...args]
+      : args,
+    {
+      cwd: options.cwd,
+      env: options.env,
+      windowsHide: true,
+      detached: posix,
+      stdio: inputLifeline
+        ? ['pipe', 'pipe', 'pipe', 'pipe']
+        : [lifeline || node || options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    }
+  );
   return {
     cmd,
     args,
@@ -634,7 +648,7 @@ function stopGroup(group: OwnedGroup, whole: boolean): void {
     child.kill('SIGTERM');
     return;
   }
-  endTree(group, child.pid, group.node ? 'SIGTERM' : 'SIGKILL');
+  endTree(group, child.pid, group.node || group.lifeline === 'input' ? 'SIGTERM' : 'SIGKILL');
 }
 
 function closeOutput(group: OwnedGroup): void {
@@ -706,6 +720,7 @@ function watchChild(group: OwnedGroup, input: string | undefined): void {
     group.exited = true;
     // The watcher ends leftovers from inside its group, without a stale-PID signal.
     child.stdin?.destroy();
+    if (group.lifeline) child.stdio[3]?.destroy();
   });
   if (input !== undefined) {
     child.stdin?.on('error', error => {
@@ -727,6 +742,7 @@ function waitForClose(
 async function releaseGroup(group: OwnedGroup): Promise<void> {
   const { child, recorder } = group;
   child.stdin?.destroy();
+  if (group.lifeline) child.stdio[3]?.destroy();
   await group.termination;
   if (recorder?.mode === 'detached-posix') {
     await recorder.waitForRelease();
@@ -791,7 +807,7 @@ function ownedGroupRejection(
       ...(!failure ? { code: exit.code } : {}),
       signal: exit.signal,
       timedOut,
-      ...(group.node && group.terminationError ? { treeSurvived: true as const } : {}),
+      ...(group.terminationError ? { treeSurvived: true as const } : {}),
       ...(cancelled ? { cancelled: true as const } : {}),
       cmd: `${cmd} ${args.join(' ')}`,
       spawnargs: args,

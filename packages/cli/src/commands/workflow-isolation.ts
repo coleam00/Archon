@@ -43,6 +43,7 @@ import {
   getLog,
   type WorkflowRunOptions,
 } from './workflow-shared';
+import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 
 /**
  * Default runner image when `.archon/config.yaml > container.image` is unset.
@@ -695,7 +696,7 @@ export async function warnOnReusedWorktree(
       );
       console.warn(
         `Warning: Worktree '${existingEnv.branch_name}' is not based on '${configuredBase}'. ` +
-          `Recreate with: bun run cli complete ${existingEnv.branch_name} --force`
+          `Recreate with: archon complete ${existingEnv.branch_name} --force`
       );
     }
   } catch (e) {
@@ -733,7 +734,7 @@ export function warnPreservedContainer(envId: string, runId: string | undefined)
   console.error(
     '\nWARNING: the write-back did not complete — the container + overlay volume are ' +
       'PRESERVED so your changes are not lost. ' +
-      `\`bun run cli workflow resume ${runId ?? '<run-id>'}\` retries the apply unless an ` +
+      `\`${CLI_WORKFLOW_SURFACE.formatWorkflowCommand(`resume ${runId ?? '<run-id>'}`)}\` retries the apply unless an ` +
       "earlier apply's outcome was never recorded; then resume refuses and the run failure " +
       'explains how to reconcile. Reclaim manually via ' +
       '`docker ps -a --filter label=diy.archon.managed=true`.'

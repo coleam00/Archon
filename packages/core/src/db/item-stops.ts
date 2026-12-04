@@ -35,7 +35,8 @@ import { getLog } from './workflow-run-shared';
  * status, ends the stop, and so does one deleted since (`moved_on_at` on the item, recorded
  * by the delete). A stage the run's end, settled asks or nodes started on its item is such a
  * step once its run exists; until then the store adapter holds the stop back while that start
- * is a step or unprepared (`listItemStarts`), so whether anything followed is never decided at
+ * is a step or unprepared, and holds it back for any unprepared start on the item whatever
+ * caused it (`listItemStarts`), so whether anything followed is never decided at
  * completion, and a run that observes the item leaves the stop listed. A run that still
  * has an open ask is not listed: the ask is in attention and is what needs someone, and the
  * stop shows once it closes. Nor is one with an open wait, unless its stop names a refused

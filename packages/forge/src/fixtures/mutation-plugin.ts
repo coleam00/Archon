@@ -274,19 +274,29 @@ else {
   };
   const replies = {
     ...readHandlers,
-    'workitem.create': () =>
-      answer(repo, {
-        changed: mode !== 'recovery',
+    'workitem.create': () => {
+      const recovery = mode === 'recovery' || mode === 'recovery-unlabelled';
+      return answer(repo, {
+        changed: !recovery,
         workitem: {
           ref: { repo, number: ref.number },
           kind: 'issue',
           url: `https://forge.example/${repo.path}/issues/${String(ref.number)}`,
-          state: mode === 'recovery' ? 'closed' : 'open',
+          state: recovery ? 'closed' : 'open',
         },
+        // The item as read back: the requested labels plus one another writer added, all of
+        // them dropped, or only the first.
+        ...(input.labels && mode !== 'drop-labels' && mode !== 'recovery-unlabelled'
+          ? {
+              labels:
+                mode === 'first-label' ? input.labels.slice(0, 1) : [...input.labels, 'triaged'],
+            }
+          : {}),
         markerDigest: digest(input.marker ?? ''),
-        titleDigest: digest(mode === 'recovery' ? 'edited' : (input.title ?? '')),
-        bodyDigest: digest(mode === 'recovery' ? 'edited' : (input.body ?? '')),
-      }),
+        titleDigest: digest(recovery ? 'edited' : (input.title ?? '')),
+        bodyDigest: digest(recovery ? 'edited' : (input.body ?? '')),
+      });
+    },
     'workitem.labels.set': () =>
       answer(ref, {
         workitem: {

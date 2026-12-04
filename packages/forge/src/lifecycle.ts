@@ -139,8 +139,13 @@ export const workItemCreateRequestSchema = requestBase
     title: text,
     body: text,
     marker: oneLine('marker').describe(
-      "Chosen for this one item and used by no other; a create that repeats a marker returns the item it first created. The body's first line must be this marker."
+      "Chosen for this one item and used by no other. A create that repeats a marker reads the item it first created without writing: it returns that item with changed:false, unless the request names labels the item no longer carries, when it is refused with conflict naming them. The body's first line must be this marker."
     ),
+    labels: labelNamesSchema
+      .optional()
+      .describe(
+        'Names of labels sent in the create request itself. Every name must exist already. A fresh create answers applied only when the issue reads back with all of them; if the forge drops them it is unverified and the unlabelled issue can remain. A create that recovers an issue never adds labels: it answers applied when the issue carries them all and is refused otherwise.'
+      ),
   })
   .refine(
     value => value.body.split(/\r?\n/, 1)[0] === value.marker,
@@ -727,6 +732,10 @@ export const mutationResultSchemas = [
       markerDigest: text,
       titleDigest: text,
       bodyDigest: text,
+      // The item's labels as read back, fresh or recovered. Must hold every name the request
+      // named; a plugin that predates the field then fails the response check rather than
+      // dropping them.
+      labels: labelNamesSchema.optional(),
     }),
   }),
   z.object({

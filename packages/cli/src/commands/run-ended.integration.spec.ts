@@ -39,7 +39,7 @@ describe('a run-ended binding', () => {
       const inputs = join(fixture.root, `inputs-${plan}.json`);
       writeFileSync(inputs, JSON.stringify({ plan, issue: 'Fix the login page' }));
       await fixture.cli(route.trigger, [
-        ...['trigger', 'fire', '--config', fireA],
+        ...['trigger', 'fire', '--binding', fireA],
         ...['--item', 'issue-1', '--inputs', inputs],
       ]);
       // The fire handed A to an executor, and nothing has run yet.

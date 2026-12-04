@@ -41,6 +41,7 @@ export function resolveFromPath(): string | undefined {
     const output = _execFileSync(lookupCmd, [executable], {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     }).trim();
     const first = output.split(/\r?\n/)[0]?.trim();
     return first || undefined;
