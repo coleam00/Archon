@@ -153,6 +153,7 @@ describe('detached run control integration', () => {
         detached: true,
         stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
         env: { ...process.env, [DETACHED_RESUME_RECEIPT_ENV]: '1' },
+        windowsHide: true,
       });
       const exit = waitForExit(child);
       try {
@@ -187,6 +188,7 @@ describe('detached run control integration', () => {
       const child = spawn(process.execPath, ['-e', `process.exit(${String(code)})`], {
         detached: true,
         stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
+        windowsHide: true,
       });
       const pipe = child.stdio[3];
       if (!pipe || !('readable' in pipe)) throw new Error('Missing receipt pipe');

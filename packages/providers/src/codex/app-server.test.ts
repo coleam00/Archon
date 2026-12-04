@@ -764,7 +764,9 @@ describe('Codex native credential check', () => {
     ).toEqual([]);
   });
   test('an abort stops an unanswered account read', async () => {
-    expect(await check({ deferAccountRead: () => undefined })).toMatchObject({
+    expect(
+      await check({ deferAccountRead: () => undefined }, AbortSignal.timeout(20))
+    ).toMatchObject({
       state: 'check_failed',
     });
   });

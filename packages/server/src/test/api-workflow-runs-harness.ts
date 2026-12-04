@@ -95,6 +95,9 @@ type ListWorkflowRunsOptions = Parameters<
 export const mockListWorkflowRuns = mock<
   (_options?: ListWorkflowRunsOptions) => Promise<MockWorkflowRun[]>
 >(async () => []);
+export const mockFindOpenWorkRuns = mock<
+  typeof import('@archon/core/db/workflows')['findOpenWorkRuns']
+>(async () => []);
 export const mockListAttentionQueueRows = mock(
   async (): Promise<AttentionRead<DashboardWorkflowRun>[]> => []
 );
@@ -412,6 +415,7 @@ mock.module('@archon/core/db/workflows', () => ({
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   listWorkflowRuns: mockListWorkflowRuns,
+  findOpenWorkRuns: mockFindOpenWorkRuns,
   listDashboardRuns: mockListDashboardRuns,
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
@@ -518,9 +522,10 @@ mock.module('@archon/core/db/item-landings', () => ({
 }));
 type ItemEndsDb = typeof import('@archon/core/db/item-ends');
 export const mockRecordItemEnd = mock<ItemEndsDb['recordItemEnd']>(unexpected('recordItemEnd'));
+export const mockGetHoldingItemEnd = mock<ItemEndsDb['getHoldingItemEnd']>(async () => null);
 mock.module('@archon/core/db/item-ends', () => ({
   ...unusedItemEnds,
-  getHoldingItemEnd: mock(async () => null),
+  getHoldingItemEnd: mockGetHoldingItemEnd,
   recordItemEnd: mockRecordItemEnd,
 }));
 
@@ -659,6 +664,7 @@ export const MOCK_RUNNING_RUN = {
   adopted_from_run_id: null,
   output_root: null,
   checkout_baseline: null,
+  files_retired_at: null,
   item_id: null,
 } satisfies MockWorkflowRun;
 
@@ -688,6 +694,7 @@ export function makeDashboardWorkflowRun(run: WorkflowRun): DashboardWorkflowRun
   return {
     ...run,
     codebase_name: null,
+    item_key: null,
     platform_type: null,
     worker_platform_id: null,
     parent_platform_id: null,

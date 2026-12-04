@@ -183,6 +183,11 @@ export async function ensureArchonWorkspacesPath(): Promise<string> {
   return path;
 }
 
+/** Where the file store (`store: files`) keeps its history: `<ARCHON_HOME>/store`. */
+export function getFileStoreRoot(): string {
+  return join(getArchonHome(), 'store');
+}
+
 /**
  * Get the global worktrees directory (~/.archon/worktrees/).
  * Used as the legacy fallback for repos not registered under workspaces/.

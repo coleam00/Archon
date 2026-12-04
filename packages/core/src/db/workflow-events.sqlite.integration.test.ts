@@ -320,7 +320,7 @@ test.each(['provider events', 'attention notices'] as const)(
   }
 );
 
-test('dashboard reports the latest durable parallel-agent total rather than the latest timestamp', async () => {
+test('dashboard reports agent outcomes and the latest durable parallel-agent total rather than the latest timestamp', async () => {
   const runId = 'order-dashboard';
   await db.query(
     `INSERT INTO remote_agent_workflow_runs
@@ -339,9 +339,24 @@ test('dashboard reports the latest durable parallel-agent total rather than the 
       [`${runId}-${id}`, runId, JSON.stringify({ totalAgents: total }), timestamp]
     );
   }
+  for (const [id, eventType] of [
+    ['done', 'parallel_agent_completed'],
+    ['failed-a', 'parallel_agent_failed'],
+    ['failed-b', 'parallel_agent_failed'],
+  ] as const) {
+    await db.query(
+      `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, data)
+       VALUES ($1, $2, $3, '{}')`,
+      [`${runId}-${id}`, runId, eventType]
+    );
+  }
   const { listDashboardRuns } = await import('./workflow-run-lists');
   const dashboard = await listDashboardRuns();
-  expect(dashboard.runs.find(run => run.id === runId)?.agents_total).toBe(3);
+  expect(dashboard.runs.find(run => run.id === runId)).toMatchObject({
+    agents_completed: 1,
+    agents_failed: 2,
+    agents_total: 3,
+  });
 });
 
 test.each(['node_failed', 'node_suspended'] as const)(

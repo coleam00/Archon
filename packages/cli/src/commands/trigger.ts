@@ -16,6 +16,7 @@ import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-end
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { observeStartExecutor } from '@archon/core/services/run-attention-watch';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
+import { readRunItemId } from '@archon/workflows/item-of-run';
 import { parseInputAssignments } from '@archon/workflows/workflow-inputs';
 import {
   awaitingExecution,
@@ -34,7 +35,6 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { releaseQueuedLaunchSource } from '@archon/core/workflows/queued-launch-source';
-import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { drainFailureReasons } from '../utils/install-hosts';
 import { writeJsonLine } from '../utils/stdout';
@@ -46,7 +46,7 @@ import { registerOwnedRunTermination } from '../utils/owned-run-termination';
 import { addTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { fireConfig } from '../triggers/fire-binding-check';
-import { resolveCliUserId } from './auth';
+import { cliRunAsUser } from '../utils/cli-run-as';
 import { readCallingNode } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
@@ -106,12 +106,7 @@ export type TriggerDispatch = (
 ) => Promise<StartedExecutor | null>;
 
 async function triggerWhoami(host: WorkflowHost): Promise<void> {
-  const cliId = resolveCliUserId();
-  if (!cliId)
-    throw new Error('Could not determine your CLI identity. Set ARCHON_USER_ID or $USER.');
-  const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
-  if (!user) throw new FileStoreUnsupportedError('trigger identities');
-  await writeJsonLine({ runAsUserId: user.id, cliIdentity: cliId });
+  await writeJsonLine(await cliRunAsUser(host.records.users));
 }
 
 /**
@@ -221,10 +216,8 @@ async function inheritedItemKey(
 ): Promise<string | undefined> {
   const caller = requestingRun(sourceActor);
   if (!caller) return undefined;
-  const root =
-    (await host.deps.store.getRunAncestry(caller.runId)).at(-1) ??
-    (await host.deps.store.getWorkflowRun(caller.runId));
-  const item = root?.item_id ? await host.deps.store.getItem(root.item_id) : null;
+  const itemId = await readRunItemId(host.deps.store, caller.runId);
+  const item = itemId === null ? null : await host.deps.store.getItem(itemId);
   if (!item) return undefined;
   const project = await registeredProjectKeyForPath(cwd, host.records.codebases);
   if (project === null)

@@ -184,6 +184,12 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_item_wait_subject_columns_failed',
     apply: addItemWaitSubjectColumns,
   },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
+    apply: addFilesRetiredAtColumn,
+  },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
 ];
 
@@ -311,6 +317,14 @@ function addWorkflowRunColumns(db: Database): void {
   );
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv ON remote_agent_workflow_runs(parent_conversation_id)'
+  );
+  // The dashboard lists one codebase's runs newest first and counts them by status: this pair
+  // turns the listing's scan into a search and lets the counts read one index alone.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started ON remote_agent_workflow_runs(codebase_id, started_at)'
+  );
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
   );
 }
 
@@ -549,6 +563,13 @@ function addItemColumns(db: Database): void {
 function addCompletedOutcomeColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_runs').has('completed_outcome')) {
     db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN completed_outcome TEXT');
+  }
+}
+
+// When run-file retention removed a run's files; see migrations/000_combined.sql.
+function addFilesRetiredAtColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_workflow_runs').has('files_retired_at')) {
+    db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN files_retired_at TEXT');
   }
 }
 

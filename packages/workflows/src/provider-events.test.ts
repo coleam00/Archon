@@ -193,6 +193,28 @@ describe('createProviderEventHandler', () => {
     expect(sent).toEqual(['⚠️ Open the link']);
   });
 
+  test('streams a titled tool call under its name, with the title case intact (#3575 regression)', async () => {
+    const sent: string[] = [];
+    const platform: IWorkflowPlatform = {
+      sendMessage: mock(async (_conversationId: string, message: string) => {
+        sent.push(message);
+      }),
+      getStreamingMode: () => 'stream',
+      getPlatformType: () => 'test',
+    };
+    const { handler } = await makeHandler({ platform });
+
+    await handler.handle({
+      type: 'tool_call',
+      toolCallId: 'a',
+      name: 'Bash',
+      title: 'cat "$U"/status.json',
+      rawInput: { command: 'cat "$U"/status.json' },
+    });
+
+    expect(sent).toEqual(['🔧 BASH\ncat "$U"/status.json']);
+  });
+
   test('surfaces a failed MCP server only when the node configured it', async () => {
     const { handler, sent } = await makeHandler({ configuredMcpServers: ['github'] });
 

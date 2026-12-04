@@ -9,6 +9,7 @@ import {
 import { hasGitMarker, runGit } from '../checkout-observation';
 import { isReservedScopeDirName } from '../workflow-discovery/pack-layout';
 import { isDirectory, listTree, type TreeFile, type TreeListing } from './tree';
+import { directoryPackFiles, isLookupResourcePath, scanPackLookup } from '../pack-files';
 
 /**
  * A pack's own folder given as the workflow source: the folder whose root holds a
@@ -20,6 +21,8 @@ import { isDirectory, listTree, type TreeFile, type TreeListing } from './tree';
 export interface SourcePackFolder {
   /** The manifest `name`: the pack's key in the project scope. */
   readonly name: string;
+  /** The manifest `owner`, when it declares the pack's published `<owner>/<name>`. */
+  readonly owner?: string;
   /** The folder itself, holding `archon-plugin.json`. */
   readonly dir: string;
 }
@@ -75,12 +78,12 @@ export async function sourcePackFolder(dir: string): Promise<SourcePackFolder | 
     return null;
   const parsed = workflowPackManifestSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Invalid ${file}: ${describeIssues(parsed.error)}`);
-  const { name } = parsed.data;
+  const { name, owner } = parsed.data;
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
   const nested = join(dir, workflowFolder, name);
   if (!isReservedScopeDirName(name) && (await isDirectory(nested)))
     throw new AmbiguousSourcePackError(name, file, nested);
-  return { name, dir };
+  return { name, dir, ...(owner !== undefined ? { owner } : {}) };
 }
 
 /**
@@ -101,7 +104,10 @@ export async function loadablePackFolder(dir: string): Promise<SourcePackFolder 
  * The files a run's capture freezes from `dir` when it is a pack folder, or null when it is
  * not one. That is what an install of the folder would hold: in a git checkout, the tracked
  * files plus untracked ones git does not ignore, so a root `.env`, `node_modules` or build
- * output stay out; outside git, the whole tree. It never holds the folder's own `.archon/`,
+ * output stay out; outside git, the whole tree. In git, the pack lookup's resource files
+ * are exactly the ones `scanPackLookup` finds, in their on-disk spelling, ignored or not:
+ * so a run uses the prompt and schema live lookup picked, never a stale spelling git still
+ * lists or a file the lookup refused. It never holds the folder's own `.archon/`,
  * whose source directories the capture freezes as for any project. The copy step drops
  * `.env` files from this listing as from every capture job.
  *
@@ -109,21 +115,31 @@ export async function loadablePackFolder(dir: string): Promise<SourcePackFolder 
  * freezes only the manifest, so the captured read reports the load error live discovery
  * reports, and the project's other workflows still start.
  */
-export async function sourcePackFiles(dir: string): Promise<TreeListing | null> {
+export async function sourcePackFiles(
+  dir: string,
+  /** Absolute paths the pack lookup refuses, left out with everything below them. */
+  skip: ReadonlySet<string> = new Set()
+): Promise<TreeListing | null> {
   let pack: SourcePackFolder | null;
   try {
     pack = await sourcePackFolder(dir);
   } catch {
     // Discovery reports this same failure as a load error for the pack, from the copy.
-    return listingOf(dir, [PLUGIN_MANIFEST_FILE]);
+    return listingOf(dir, [PLUGIN_MANIFEST_FILE], skip);
   }
   if (pack === null) return null;
   const relPaths = hasGitMarker(dir)
-    ? await gitPackFiles(dir)
-    : (await listTree(dir)).files.map(file => file.relPath);
+    ? [
+        ...(await gitPackFiles(dir)).filter(path => !isLookupResourcePath(path)),
+        ...(await scanPackLookup(directoryPackFiles(dir))).found.map(file => file.packPath),
+      ]
+    : (await listTree(dir, skip)).files.map(file => file.relPath);
   return listingOf(
     dir,
-    relPaths.filter(path => path.split(/[\\/]/)[0] !== '.archon')
+    [...new Set(relPaths.map(path => join(path)))].filter(
+      path => path.split(/[\\/]/)[0] !== '.archon'
+    ),
+    skip
   );
 }
 
@@ -146,9 +162,15 @@ async function gitPackFiles(dir: string): Promise<string[]> {
  * A listing of `relPaths` under `dir`. A path gone since git listed it (a tracked file
  * deleted in the checkout) is skipped; a directory (a submodule) is listed whole.
  */
-async function listingOf(dir: string, relPaths: readonly string[]): Promise<TreeListing> {
+async function listingOf(
+  dir: string,
+  relPaths: readonly string[],
+  skip: ReadonlySet<string>
+): Promise<TreeListing> {
   const files: TreeFile[] = [];
-  for (const relPath of relPaths) files.push(...(await filesAt(dir, relPath)));
+  for (const relPath of relPaths) {
+    if (!isSkipped(dir, relPath, skip)) files.push(...(await filesAt(dir, relPath, skip)));
+  }
   const dirs = new Set<string>(['']);
   for (const { relPath } of files) {
     for (let parent = dirname(relPath); parent !== '.'; parent = dirname(parent)) dirs.add(parent);
@@ -157,7 +179,20 @@ async function listingOf(dir: string, relPaths: readonly string[]): Promise<Tree
 }
 
 /** The files at one listed path: none when it is gone, every file under a directory. */
-async function filesAt(dir: string, relPath: string): Promise<TreeFile[]> {
+/** Whether `relPath`, or a folder above it, is a path the capture leaves out. */
+function isSkipped(dir: string, relPath: string, skip: ReadonlySet<string>): boolean {
+  for (let path = join(dir, relPath); path !== dir; path = dirname(path)) {
+    if (skip.has(path)) return true;
+    if (dirname(path) === path) break;
+  }
+  return false;
+}
+
+async function filesAt(
+  dir: string,
+  relPath: string,
+  skip: ReadonlySet<string>
+): Promise<TreeFile[]> {
   const absPath = join(dir, relPath);
   let info: Awaited<ReturnType<typeof stat>>;
   try {
@@ -168,6 +203,6 @@ async function filesAt(dir: string, relPath: string): Promise<TreeFile[]> {
   }
   if (info.isFile()) return [{ relPath, absPath, size: info.size, mtimeMs: info.mtimeMs }];
   if (!info.isDirectory()) return [];
-  const nested = await listTree(absPath);
+  const nested = await listTree(absPath, skip);
   return nested.files.map(file => ({ ...file, relPath: join(relPath, file.relPath) }));
 }

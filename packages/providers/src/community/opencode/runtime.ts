@@ -1,4 +1,5 @@
 import { createLogger } from '@archon/paths';
+import { archonCliShimPath } from '@archon/paths/cli-command';
 import { execSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
@@ -61,14 +62,32 @@ async function startEmbeddedOpencode(
     delete process.env.OPENCODE_SERVER_USERNAME;
   }
 
-  // The SDK binds startup signals for the process lifetime; caller cancellation
-  // belongs to acquisition and sessions, while the final release owns shutdown.
-  return await createOpencode({
-    hostname: '127.0.0.1',
-    port: startupPort,
-    timeout: OPENCODE_START_TIMEOUT_MS,
-    config: buildEmbeddedServerConfig(startupPort),
-  });
+  // The server runs every OpenCode agent's shell, and it takes no per-node environment,
+  // so `archon` there reaches this engine only if the server itself starts with the
+  // engine's archon shim first on PATH. The shim is per process, not per node, so it is
+  // safe to share. The SDK spawns from `process.env` (it takes no env option) synchronously
+  // inside `createOpencode`, so the search path is laid over `process.env` for that call
+  // only and restored before anything else runs. runtime-launch-env.test.ts pins that ordering.
+  const shimPath = archonCliShimPath(process.env);
+  const saved = shimPath === undefined ? undefined : process.env[shimPath[0]];
+  if (shimPath) process.env[shimPath[0]] = shimPath[1];
+  let started: ReturnType<typeof createOpencode>;
+  try {
+    // The SDK binds startup signals for the process lifetime; caller cancellation
+    // belongs to acquisition and sessions, while the final release owns shutdown.
+    started = createOpencode({
+      hostname: '127.0.0.1',
+      port: startupPort,
+      timeout: OPENCODE_START_TIMEOUT_MS,
+      config: buildEmbeddedServerConfig(startupPort),
+    });
+  } finally {
+    if (shimPath) {
+      if (saved === undefined) delete process.env[shimPath[0]];
+      else process.env[shimPath[0]] = saved;
+    }
+  }
+  return await started;
 }
 
 export interface OpencodeClientLike {
@@ -122,7 +141,7 @@ function findProcessByPort(port: number): number | undefined {
     if (process.platform === 'win32') {
       const result = execSync(
         `powershell.exe -Command "(Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue).OwningProcess"`,
-        { encoding: 'utf8', timeout: 5000 }
+        { encoding: 'utf8', timeout: 5000, windowsHide: true }
       ).trim();
       const pid = parseInt(result, 10);
       return pid && !isNaN(pid) ? pid : undefined;
@@ -131,6 +150,7 @@ function findProcessByPort(port: number): number | undefined {
         encoding: 'utf8',
         timeout: 5000,
         shell: '/bin/sh',
+        windowsHide: true,
       }).trim();
       const pid = parseInt(result, 10);
       return pid && !isNaN(pid) ? pid : undefined;
@@ -143,7 +163,7 @@ function findProcessByPort(port: number): number | undefined {
 function killProcess(pid: number): void {
   try {
     if (process.platform === 'win32') {
-      execSync(`taskkill /F /PID ${pid}`, { timeout: 5000 });
+      execSync(`taskkill /F /PID ${pid}`, { timeout: 5000, windowsHide: true });
     } else {
       process.kill(pid, 'SIGKILL');
     }

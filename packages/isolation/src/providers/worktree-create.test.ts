@@ -21,7 +21,9 @@ import {
   mockRm,
   prRequest,
   ranGit,
+  REPO,
   readWorktreeLockSpy,
+  readWorktreeRegistrationSpy,
   realGit,
   refreshWorktreeIndexSpy,
   resetWorktreeMocks,
@@ -45,6 +47,7 @@ import type { IIsolationStore } from '../store';
 import { classifyIsolationError } from '../errors';
 import { IsolationResolver } from '../resolver';
 import { WorktreeProvider } from './worktree';
+import { refuseUnappliedStartPoint } from './worktree/adopt';
 
 let provider: WorktreeProvider;
 beforeEach(() => {
@@ -177,6 +180,27 @@ describe('a new checkout', () => {
     expect(env.resolvedBaseBranch).toBeUndefined();
     expect(gitCalls().some(args => args.includes('branch') && args.includes('-f'))).toBe(false);
     expect(gitCalls()).toContainEqual([...LOCKED_ADD, 'archon/issue-42']);
+  });
+
+  test("refuses to add an existing branch's checkout when Git's worktree list cannot be read", async () => {
+    // The adoption lookup reads a list; the registration check before the add reads it
+    // through the real reader, which waits out a concurrent writer and then gives up.
+    readWorktreeRegistrationSpy.mockImplementation(realGit.readWorktreeRegistration);
+    const gitMessage = 'fatal: bad config line 1 in file /test/.gitconfig';
+    execSpy.mockImplementation(async (_cmd, args) => {
+      if (args.includes('list')) {
+        throw new git.GitFailure(
+          'unclassified',
+          gitMessage,
+          Object.assign(new Error(gitMessage), { code: 128 })
+        );
+      }
+      return { stdout: args.includes('rev-parse') ? 'existing-branch-sha\n' : '', stderr: '' };
+    });
+
+    await expect(provider.create(issueRequest)).rejects.toThrow(gitMessage);
+    expect(listWorktreesSpy).toHaveBeenCalled();
+    expect(gitCalls().some(args => args.includes('worktree') && args.includes('add'))).toBe(false);
   });
 
   test.each<IsolationRequest>([
@@ -395,8 +419,29 @@ describe('task branches', () => {
     );
   });
 
+  test("refuses an exact existing task branch when Git's worktree list cannot be read for adoption", async () => {
+    // Only the adoption lookup fails; every later list and registration read succeeds.
+    const gitMessage = 'fatal: bad config line 1 in file /test/.gitconfig';
+    listWorktreesSpy.mockRejectedValueOnce(
+      new git.GitFailure(
+        'unclassified',
+        gitMessage,
+        Object.assign(new Error(gitMessage), { code: 128 })
+      )
+    );
+
+    await expect(provider.create(existingLivePr)).rejects.toThrow(gitMessage);
+    expect(listWorktreesSpy).toHaveBeenCalledTimes(1);
+    expect(gitCalls().some(args => args.includes('worktree') && args.includes('add'))).toBe(false);
+  });
+
   test("does not remove another attempt's worktree when add fails", async () => {
-    execSpy.mockRejectedValueOnce(new Error('checkout interrupted'));
+    execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
+      if (args.includes('worktree') && args.includes('add')) {
+        throw new Error('checkout interrupted');
+      }
+      return { stdout: '', stderr: '' };
+    });
     mockAccess.mockRejectedValueOnce(errno('ENOENT')).mockResolvedValue(undefined);
     readWorktreeLockSpy.mockResolvedValue({
       reason: 'archon: worktree setup in progress: other-attempt',
@@ -774,7 +819,9 @@ describe('fork PRs', () => {
     });
   });
 
-  test.each(['already exists', 'cannot lock ref: unable to update local ref'])(
+  // The text is never classified, so any wording takes the same path; each retry waits
+  // 250 ms more, so one wording is enough.
+  test.each(['cannot lock ref: unable to update local ref'])(
     'a fork fetch failure containing %s never deletes a branch and has bounded retries',
     async text => {
       const error = new git.GitFailure(
@@ -1643,4 +1690,70 @@ describe('infrastructure failures through the resolver', () => {
       }
     });
   }
+});
+
+describe('reusing a checkout for a task with a start point', () => {
+  const worktree = git.toWorktreePath('/worktrees/factory-x');
+  const answer = (args: string[]): { stdout: string; stderr: string } => {
+    if (args.includes('rev-parse')) return { stdout: `${'f'.repeat(40)}\n`, stderr: '' };
+    if (args.includes('merge-base')) return { stdout: `${'b'.repeat(40)}\n`, stderr: '' };
+    return { stdout: '', stderr: '' };
+  };
+
+  test('accepts a start point already in the checkout history', async () => {
+    const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(true);
+    execSpy.mockImplementation(async (_cmd, args) => answer(args));
+    try {
+      await refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'main');
+      expect(ancestor).toHaveBeenCalledWith(worktree, 'f'.repeat(40));
+    } finally {
+      ancestor.mockRestore();
+    }
+  });
+
+  test('refuses a start point outside the checkout history and names the shared base', async () => {
+    const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
+    execSpy.mockImplementation(async (_cmd, args) => answer(args));
+    try {
+      const failure = await rejection(
+        refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'main')
+      );
+      expect(failure).toMatchObject({ kind: 'branch_exists' });
+      expect(failure.message).toContain(`based on ${'b'.repeat(12)}`);
+      // The start point resolves in the canonical repository: inside the worktree, HEAD
+      // would name the worktree's own commits and always pass.
+      expect(gitCalls()).toContainEqual([
+        '-C',
+        REPO,
+        'rev-parse',
+        '--verify',
+        '--end-of-options',
+        'main^{commit}',
+      ]);
+    } finally {
+      ancestor.mockRestore();
+    }
+  });
+
+  test('refuses a start point that shares no history with the checkout', async () => {
+    const ancestor = spyOn(git, 'isAncestorOf').mockResolvedValue(false);
+    execSpy.mockImplementation(async (_cmd, args) => {
+      if (args.includes('merge-base'))
+        throw new git.GitFailure(
+          'unclassified',
+          'no merge base',
+          Object.assign(new Error('no merge base'), { code: 1 })
+        );
+      return answer(args);
+    });
+    try {
+      const failure = await rejection(
+        refuseUnappliedStartPoint(REPO, worktree, 'factory/x', 'unrelated')
+      );
+      expect(failure).toMatchObject({ kind: 'branch_exists' });
+      expect(failure.message).toContain('shares no history with --from');
+    } finally {
+      ancestor.mockRestore();
+    }
+  });
 });

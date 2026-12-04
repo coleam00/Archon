@@ -81,6 +81,10 @@ const keyClassifications = {
     kind: 'unavailable',
     reason: 'the item tracker is install-scoped and has no per-run consumer',
   },
+  retention: {
+    kind: 'unavailable',
+    reason: 'run-file retention is install-scoped and has no per-run consumer',
+  },
   concurrency: {
     kind: 'unavailable',
     reason: 'conversation concurrency is process-scoped and has no per-run consumer',

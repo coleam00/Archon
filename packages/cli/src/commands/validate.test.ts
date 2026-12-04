@@ -188,6 +188,40 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
+  test.each([
+    ['declares an owner', { owner: 'acme', name: 'example' }, 'example', 'acme.example'],
+    ['declares none', undefined, 'acme.example', 'example'],
+  ])(
+    'warns, naming both files, when a pack that %s has its settings under another key',
+    async (_case, published, written, expected) => {
+      const entry = discoverPackWorkflow();
+      const { published: _none, ...pack } = entry.workflow.pack!;
+      entry.workflow.pack = published ? { ...pack, published } : pack;
+      const packs = join(validationCwd, '.archon', 'packs');
+      await mkdir(packs, { recursive: true });
+      await writeFile(join(packs, `${written}.yaml`), 'settings:\n  invocation: x\n');
+      const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+      const warnings = async (): Promise<{ field: string; message: string }[]> => {
+        write.mockClear();
+        await validateWorkflowsCommand(validationCwd, 'packed', true);
+        const output = JSON.parse(String(write.mock.calls[0]?.[0]));
+        return output.results[0].issues.filter((i: { level: string }) => i.level === 'warning');
+      };
+      try {
+        const [warning, ...rest] = await warnings();
+        expect(rest).toEqual([]);
+        expect(warning?.field).toBe('pack_settings');
+        expect(warning?.message).toContain(join('.archon', 'packs', `${expected}.yaml`));
+        expect(warning?.message).toContain(join('.archon', 'packs', `${written}.yaml`));
+
+        await writeFile(join(packs, `${expected}.yaml`), '');
+        expect(await warnings()).toEqual([]);
+      } finally {
+        write.mockRestore();
+      }
+    }
+  );
+
   test('warns about a declared forge operation no installed plugin advertises', async () => {
     const entry = discoverPackWorkflow();
     entry.workflow.pack = {

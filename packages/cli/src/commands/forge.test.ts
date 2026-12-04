@@ -1,11 +1,12 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getPluginsPath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { sourceForgePlugins } from '@archon/forge/host-plugins';
 import { renderHelp } from '../help';
+import { loadCliEnv } from '../load-cli-env';
 import { forgeCommand } from './forge';
 import {
   forgeAuditResponse,
@@ -879,6 +880,60 @@ test('forge check under a source checkout answers for the source GitHub plugin',
   expect(code).toBe(0);
 });
 
+// The repository's .archon/.env is layered into the credential environment, so it must not
+// pick the App port the refresh shim talks to: the shim runs in the trusted environment.
+test.skipIf(process.platform === 'win32')(
+  "an App run's forge check refreshes through the shim with the trusted App markers, not the repository's",
+  async () => {
+    const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-app-refresh-')));
+    const home = join(root, 'home');
+    const shim = join(root, 'shim');
+    const checkout = join(root, 'checkout');
+    for (const dir of [home, shim, join(checkout, '.archon')]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(checkout, '.archon', '.env'), 'ARCHON_PORT=3000\n');
+    const received = join(root, 'received');
+    writeFileSync(
+      join(shim, 'gh'),
+      `#!/bin/sh\necho "$ARCHON_PORT $ARCHON_GITHUB_APP_REPO" > "${received}"\necho ghs_refreshed\n`
+    );
+    chmodSync(join(shim, 'gh'), 0o755);
+    // What an App run hands the CLI it spawns: the shim first on PATH, the App markers and
+    // the installation token.
+    const env: NodeJS.ProcessEnv = {
+      HOME: home,
+      ARCHON_HOME: home,
+      PATH: shim,
+      ARCHON_PORT: '3090',
+      ARCHON_GITHUB_APP_REPO: 'acme/archon',
+      GH_TOKEN: 'ghs_installation',
+    };
+    const trustedEnv = await loadCliEnv(checkout, { env });
+    expect(env.ARCHON_PORT).toBe('3000');
+
+    const output: unknown[] = [];
+    const code = await forgeCommand(
+      'check',
+      {
+        data: JSON.stringify({ host: 'github.com', operations: ['resolve:subject'] }),
+        trustedEnv,
+      },
+      {
+        env,
+        readConfig: async () => ({ scanPath: false }),
+        write: async value => {
+          output.push(value);
+        },
+      }
+    );
+    expect(output[0]).toMatchObject({
+      ok: true,
+      result: { op: 'check', value: { credentialSource: 'gh auth token' } },
+    });
+    expect(code).toBe(0);
+    expect(readFileSync(received, 'utf8').trim()).toBe('3090 acme/archon');
+  }
+);
+
 test('forge check carries the GitHub plugin remedy for a missing credential', async () => {
   const home = homeWithUnusableInstalledGithubPlugin();
   const output: unknown[] = [];
@@ -1181,4 +1236,96 @@ test('an already-merged refusal whose item write fails says so and exits 2', asy
     itemRecord: { recorded: false, reason: 'write_failed' },
   });
   expect(result.stderr).toHaveLength(1);
+});
+
+async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws', changed = true) {
+  const recorded: unknown[] = [];
+  const output: unknown[] = [];
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    const code = await forgeCommand(
+      'pr.create',
+      {
+        data: JSON.stringify({
+          repo: mergeRef.repo,
+          headRepo: mergeRef.repo,
+          head: 'feat/x',
+          headRevision: 'b'.repeat(40),
+          base: 'dev',
+          title: 'Ship it',
+          body: '',
+          draft: false,
+        }),
+      },
+      {
+        readConfig: async () => ({}),
+        env,
+        dispatch: async request => {
+          const response: ForgeResponse = {
+            operationId: request.operationId,
+            ok: true,
+            result: {
+              op: 'pr.create',
+              value: {
+                target: mergeRef.repo,
+                outcome: 'applied',
+                changed,
+                pr: { ...mergedPr, state: 'open' },
+              },
+            },
+          };
+          const plugin = { name: 'test', version: '1' };
+          return {
+            response,
+            plugin,
+            audit: {
+              operationId: request.operationId,
+              operation: request.op,
+              target: mergeRef.repo,
+              plugin,
+              result: forgeAuditResponse(response),
+              retries: 0,
+              durationMs: 1,
+            },
+          };
+        },
+        audit: async () => undefined,
+        recordChange: async (runId, change) => {
+          if (record === 'throws') throw new Error('store unavailable');
+          recorded.push({ runId, change });
+          return 'recorded';
+        },
+        write: async value => {
+          output.push(value);
+        },
+      }
+    );
+    const lines = stderr.mock.calls.map(([line]) => String(line));
+    return { code, recorded, output, stderr: lines };
+  } finally {
+    stderr.mockRestore();
+  }
+}
+
+test("a pull request a run opens or finds open is recorded as its item's change; outside a run it is not", async () => {
+  const inRun = await runCreate({ WORKFLOW_ID: 'run-1' });
+  expect(inRun.code).toBe(0);
+  expect(inRun.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
+  expect(inRun.output).toEqual([expect.objectContaining({ ok: true })]);
+  // A run that finds its pull request already open gets `changed: false`; it is the same change.
+  const found = await runCreate({ WORKFLOW_ID: 'run-1' }, undefined, false);
+  expect(found.code).toBe(0);
+  expect(found.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
+  const outside = await runCreate({});
+  expect(outside.code).toBe(0);
+  expect(outside.recorded).toEqual([]);
+});
+
+test('a change that cannot be recorded keeps the opened pull request on stdout and exits 2', async () => {
+  const result = await runCreate({ WORKFLOW_ID: 'run-1' }, 'throws');
+  expect(result.code).toBe(2);
+  expect(result.output).toEqual([
+    expect.objectContaining({ ok: true, result: expect.objectContaining({ op: 'pr.create' }) }),
+  ]);
+  expect(result.stderr.join('')).toContain('store unavailable');
 });

@@ -12,6 +12,9 @@ import { executeDagWorkflow } from '../../../dag-executor';
 import { listAttentionQueue } from '../../../attention-queue';
 import { dagNodeSchema } from '../../../schemas';
 import { createMockDeps, createMockPlatform, dagOptions, mockSendQueryDag } from '../../test-utils';
+import { skipFsyncInThisFile } from '../../../file-store/test-utils';
+
+skipFsyncInThisFile();
 
 const variants = ['gate group', 'interactive group', 'interactive loop'] as const;
 const failingVariants = [...variants, 'skipped gate group'] as const;

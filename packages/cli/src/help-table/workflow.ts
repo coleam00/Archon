@@ -33,6 +33,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'status',
       spec: 'workflow status',
       description: 'Show running/paused workflows for this project',
+      scopedFlags: [{ spec: '--lost', description: 'Only runs whose owner process is gone' }],
     },
     {
       command: 'workflow',
@@ -354,6 +355,13 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
+      subcommand: 'result',
+      spec: 'workflow result <run-id> --project-of <run-id>',
+      description:
+        "A run's returned result and outcome, read only in the project of the run\n--project-of names (archon:script runResult())",
+    },
+    {
+      command: 'workflow',
       subcommand: 'merged',
       spec: 'workflow merged --item <key> --change <ref> --at <ISO>',
       description:
@@ -399,6 +407,20 @@ export const workflowHelp: HelpGroup = {
           description:
             "Create the branch on the remote from this commit or branch (<remote>/main for the\nremote's tip) before recording; an existing branch is left as it is",
         },
+      ],
+    },
+    {
+      command: 'workflow',
+      subcommand: 'change',
+      spec: 'workflow change --item <key> --change <ref>',
+      description:
+        "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged.\nRecording again replaces it",
+      scopedFlags: [
+        {
+          spec: '--item-of <run-id>',
+          description: 'In place of --item: the item the run is on, in its own project',
+        },
+        { spec: '--change <ref>', description: 'The change, such as its pull request URL' },
       ],
     },
     {
@@ -548,8 +570,13 @@ export const workflowHelp: HelpGroup = {
             'Instead, list files of runs that have no row (deleted earlier), older than 6 hours',
         },
         {
+          spec: '--retention',
+          description:
+            'Instead, list the files and streamed provider event rows of runs that ended more than retention.days ago, which retention removes while keeping their rows and every other event',
+        },
+        {
           spec: '--yes',
-          description: 'With --orphans, remove the listed files',
+          description: 'With --orphans or --retention, remove what is listed',
         },
       ],
     },

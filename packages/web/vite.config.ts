@@ -25,7 +25,10 @@ export default defineConfig(({ mode }) => {
   // Get short git commit hash (fallback to 'unknown' if git unavailable)
   let gitCommit = 'unknown';
   try {
-    gitCommit = execSync('git rev-parse --short HEAD', { cwd: path.resolve(__dirname, '../..') })
+    gitCommit = execSync('git rev-parse --short HEAD', {
+      cwd: path.resolve(__dirname, '../..'),
+      windowsHide: true,
+    })
       .toString()
       .trim();
   } catch {

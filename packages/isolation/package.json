@@ -1,6 +1,6 @@
 {
   "name": "@archon/isolation",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -32,6 +32,7 @@
     ],
     [
       "src/providers/worktree-real-git.test.ts",
+      "src/providers/worktree-safety-scan.test.ts",
       "src/worktree-link.test.ts"
     ],
     [
