@@ -23,48 +23,43 @@ interface ToolCallItemProps {
 /** A call slower than this is marked in the log. */
 export const SLOW_CALL_MS = 5000;
 
-/** A string argument longer than this, as shown, is cut. */
-const ARG_CHARS = 48;
-
-/**
- * The first two arguments as `key="value"`. Known paths become tokens before a value is
- * cut, so a Read or Grep of a long worktree path keeps its file name.
- */
-function argsSummary(
-  input: InlineToolCall['input'],
-  knownPaths: readonly KnownPath[] = []
-): ShortenedPart[] {
+/** The chat row's preview: the first two arguments as `key="value"`, each string cut at 48. */
+function argsSummary(input: InlineToolCall['input']): string {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-    return [(JSON.stringify(input) ?? '').slice(0, 80)];
+    return (JSON.stringify(input) ?? '').slice(0, 80);
   }
   const entries: [string, unknown][] = Object.entries(input);
-  const parts: ShortenedPart[] = [];
-  entries.slice(0, 2).forEach(([key, value], idx) => {
-    parts.push(`${idx > 0 ? ' ' : ''}${key}=`);
-    if (typeof value === 'string') {
-      parts.push('"', ...cutShown(shortenText(value, knownPaths), ARG_CHARS), '"');
-    } else {
-      parts.push(JSON.stringify(value));
-    }
+  const parts = entries.slice(0, 2).map(([key, value]) => {
+    const rendered =
+      typeof value === 'string'
+        ? `"${value.length > 48 ? `${value.slice(0, 48)}…` : value}"`
+        : JSON.stringify(value);
+    return `${key}=${rendered}`;
   });
-  if (entries.length > 2) parts.push(` +${(entries.length - 2).toString()}`);
-  return parts;
+  if (entries.length > 2) parts.push(`+${(entries.length - 2).toString()}`);
+  return parts.join(' ');
 }
 
-/** `parts` cut to `max` characters as shown, where a path counts as its token. */
-function cutShown(parts: readonly ShortenedPart[], max: number): ShortenedPart[] {
-  const kept: ShortenedPart[] = [];
-  let left = max;
-  for (const part of parts) {
-    const shown = shownText([part]);
-    if (shown.length > left) {
-      kept.push(`${typeof part === 'string' ? part.slice(0, left) : ''}…`);
-      return kept;
-    }
-    kept.push(part);
-    left -= shown.length;
+/**
+ * The log row's preview: the first two arguments in full, with the run's known paths as
+ * tokens, nested ones included (a Codex `file_change` carries its paths in an array). The
+ * row's CSS clips the line, so nothing is cut here.
+ */
+function argParts(
+  input: InlineToolCall['input'],
+  knownPaths: readonly KnownPath[]
+): ShortenedPart[] {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    return shortenText(JSON.stringify(input) ?? '', knownPaths);
   }
-  return kept;
+  const entries: [string, unknown][] = Object.entries(input);
+  const parts = entries
+    .slice(0, 2)
+    .map(
+      ([key, value]) => `${key}=${typeof value === 'string' ? `"${value}"` : JSON.stringify(value)}`
+    );
+  if (entries.length > 2) parts.push(`+${(entries.length - 2).toString()}`);
+  return shortenText(parts.join(' '), knownPaths);
 }
 
 /** The text `parts` show: each known path as its token. */
@@ -86,7 +81,7 @@ function ChatToolCallRow({ call, timestamp }: ToolCallItemProps): ReactElement {
   const { runStartedAt } = useStreamContext();
   const displayed = formatRelativeToBaseline(timestamp, runStartedAt);
   const wallClock = formatClock(timestamp);
-  const summary = shownText(argsSummary(call.input));
+  const summary = argsSummary(call.input);
   const hasInput = summary.length > 0;
   const hasDetails = hasInput || (call.output !== undefined && call.output.length > 0);
 
@@ -209,7 +204,7 @@ function LogToolCallRow({
     shortenText(fullPaths ? text : stripWorktreeCd(text, knownPaths).command, paths);
   const lead = display(description ?? call.title ?? call.name);
   const leadText = shownText(lead);
-  const shown = command !== null ? display(command) : argsSummary(call.input, paths);
+  const shown = command !== null ? display(command) : argParts(call.input, paths);
   const shownLine = shownText(shown);
 
   return (
@@ -283,7 +278,7 @@ function LogCallDetails({
           {command}
         </pre>
       ) : null}
-      <ToolCallDetails call={call} hasInput={shownText(argsSummary(call.input)).length > 0} />
+      <ToolCallDetails call={call} hasInput={argsSummary(call.input).length > 0} />
     </div>
   );
 }
