@@ -42,17 +42,30 @@ function workerScript(): URL {
   return new URL(withBasePath('/attention-sw.js'), window.location.href);
 }
 
+type ScopeHolder =
+  | { kind: 'none' }
+  | { kind: 'own'; registration: ServiceWorkerRegistration }
+  | { kind: 'foreign'; scriptURL: string };
+
 /**
- * This UI's worker registration. Another app on the same origin can register a
- * worker whose scope covers this page, so the scope and script must both match.
+ * What holds this UI's worker scope. Another app on the same origin can register a
+ * worker at the same scope, so the scope and script must both match before push
+ * reads, writes or replaces that registration. A registration at an enclosing scope
+ * does not hold this scope.
  */
-async function ownRegistration(): Promise<ServiceWorkerRegistration | undefined> {
+async function scopeHolder(): Promise<ScopeHolder> {
   const script = workerScript();
   const scope = new URL('.', script).href;
   const registration = await navigator.serviceWorker.getRegistration(scope);
   const worker = registration?.active ?? registration?.waiting ?? registration?.installing;
-  if (registration?.scope !== scope || worker?.scriptURL !== script.href) return undefined;
-  return registration;
+  if (registration?.scope !== scope || !worker) return { kind: 'none' };
+  if (worker.scriptURL !== script.href) return { kind: 'foreign', scriptURL: worker.scriptURL };
+  return { kind: 'own', registration };
+}
+
+async function ownRegistration(): Promise<ServiceWorkerRegistration | undefined> {
+  const holder = await scopeHolder();
+  return holder.kind === 'own' ? holder.registration : undefined;
 }
 
 /**
@@ -119,6 +132,14 @@ export async function enableBrowserPush(): Promise<void> {
       throw new Error(
         'Notifications are blocked. Allow them in this browser’s site settings to enable push.'
       );
+    const holder = await scopeHolder();
+    if (holder.kind === 'foreign') {
+      update({
+        enabled: false,
+        error: `Another service worker (${holder.scriptURL}) already uses this page's scope. Remove it or serve Archon under its own path to enable push.`,
+      });
+      return;
+    }
     const { publicKey } = await getWebPushKey();
     const registration = await navigator.serviceWorker.register(workerScript().href);
     await activeWorker(registration);

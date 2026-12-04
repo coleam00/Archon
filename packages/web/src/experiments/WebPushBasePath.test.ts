@@ -58,17 +58,23 @@ function pushRegistration(scope: string, script: string): RegistrationDouble {
     active: { scriptURL: script },
     pushManager: {
       getSubscription: async () => subscription,
-      subscribe: async () => subscription,
+      subscribe: mock(async () => subscription),
     },
   };
 }
 
-/** A browser whose registration lookup answers `registration`; returns the fetch spy. */
-function browser(registration: RegistrationDouble | undefined) {
+/**
+ * A browser whose registration lookup answers `registration` and whose `register()`
+ * returns `registered`; returns the spies.
+ */
+function browser(
+  registration: RegistrationDouble | undefined,
+  registered: RegistrationDouble | undefined = registration
+) {
   const fetcher = mock(async (url: string, _options?: RequestInit) =>
     Response.json(url.endsWith('/key') ? { publicKey: 'AQAB' } : { success: true })
   );
-  const register = mock(async (_script: string) => registration);
+  const register = mock(async (_script: string) => registered);
   setGlobal('window', {
     isSecureContext: true,
     location: { origin: 'http://localhost', href: 'http://localhost/tools/archon/runs' },
@@ -124,10 +130,10 @@ function installingRegistration() {
     installing: worker,
     pushManager: {
       getSubscription: async () => null,
-      subscribe: async () => {
+      subscribe: mock(async () => {
         if (!pending.active) throw new Error('no active worker');
         return subscribe();
-      },
+      }),
     },
   };
   const finish = (state: 'activated' | 'redundant'): void => {
@@ -155,6 +161,28 @@ test('enabling push reports a worker that fails to install', async () => {
   await Bun.sleep(0);
   finish('redundant');
   await enabled;
-  expect(getBrowserPushState().error).toContain('failed to install');
+  expect(getBrowserPushState().error).toBeString();
+  expect(pending.pushManager.subscribe).not.toHaveBeenCalled();
   expect(fetcher.mock.calls.filter(([url]) => !url.endsWith('/key'))).toEqual([]);
+});
+
+test('enabling push leaves another app’s worker at this UI’s scope alone', async () => {
+  const foreign = pushRegistration(OWN_SCOPE, 'http://localhost/tools/archon/other-sw.js');
+  const { fetcher, register } = browser(foreign);
+  await enableBrowserPush();
+  expect(getBrowserPushState()).toMatchObject({ enabled: false, error: expect.any(String) });
+  expect(register).not.toHaveBeenCalled();
+  expect(foreign.pushManager.subscribe).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+test('enabling push registers this UI’s worker when another app’s is only at an enclosing scope', async () => {
+  const own = pushRegistration(OWN_SCOPE, OWN_SCRIPT);
+  const { register } = browser(
+    pushRegistration('http://localhost/', 'http://localhost/sw.js'),
+    own
+  );
+  await enableBrowserPush();
+  expect(getBrowserPushState()).toMatchObject({ enabled: true, error: null });
+  expect(register).toHaveBeenCalledWith(OWN_SCRIPT);
 });

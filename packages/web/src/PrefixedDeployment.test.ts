@@ -145,6 +145,8 @@ describe('the app under a base path', () => {
         const url = input instanceof Request ? input.url : String(input);
         requested.push(url);
         const path = new URL(url, 'http://localhost').pathname;
+        // A request that misses the prefix would 404 behind a path-routing proxy.
+        if (!path.startsWith('/tools/archon/')) return new Response(null, { status: 404 });
         if (path.endsWith('/api/auth/status')) return Response.json({ enabled: authEnabled });
         if (path.endsWith('/api/auth/get-session')) return Response.json(null);
         if (path.endsWith('/api/health')) return Response.json(HEALTH);
