@@ -62,7 +62,8 @@ function browser(registration: ReturnType<typeof pushRegistration> | undefined) 
     serviceWorker: {
       getRegistration: async () => registration,
       register,
-      ready: Promise.resolve(),
+      // Page-level readiness may belong to a root registration, not this UI's.
+      ready: Promise.resolve(pushRegistration('http://localhost/', 'http://localhost/sw.js')),
     },
   });
   setGlobal('fetch', fetcher);
@@ -93,4 +94,50 @@ test('enabling push registers the worker under the base path', async () => {
   expect(getBrowserPushState()).toMatchObject({ enabled: true, error: null });
   expect(register).toHaveBeenCalledWith(OWN_SCRIPT);
   for (const [url] of fetcher.mock.calls) expect(url).toStartWith('/tools/archon/api/');
+});
+
+/** This UI's registration while its worker installs; `subscribe()` needs it active. */
+function installingRegistration() {
+  const registration = pushRegistration(OWN_SCOPE, OWN_SCRIPT);
+  const worker = Object.assign(new EventTarget(), { state: 'installing', scriptURL: OWN_SCRIPT });
+  const subscribe = registration.pushManager.subscribe;
+  const pending = {
+    ...registration,
+    active: null as typeof registration.active | null,
+    installing: worker,
+    pushManager: {
+      getSubscription: async () => null,
+      subscribe: async () => {
+        if (!pending.active) throw new Error('no active worker');
+        return subscribe();
+      },
+    },
+  };
+  const finish = (state: 'activated' | 'redundant'): void => {
+    worker.state = state;
+    if (state === 'activated') pending.active = registration.active;
+    worker.dispatchEvent(new Event('statechange'));
+  };
+  return { pending, finish };
+}
+
+test('enabling push waits for this UI’s worker to activate before subscribing', async () => {
+  const { pending, finish } = installingRegistration();
+  browser(pending as unknown as ReturnType<typeof pushRegistration>);
+  const enabled = enableBrowserPush();
+  await Bun.sleep(0);
+  finish('activated');
+  await enabled;
+  expect(getBrowserPushState()).toMatchObject({ enabled: true, error: null });
+});
+
+test('enabling push reports a worker that fails to install', async () => {
+  const { pending, finish } = installingRegistration();
+  const { fetcher } = browser(pending as unknown as ReturnType<typeof pushRegistration>);
+  const enabled = enableBrowserPush();
+  await Bun.sleep(0);
+  finish('redundant');
+  await enabled;
+  expect(getBrowserPushState().error).toContain('failed to install');
+  expect(fetcher.mock.calls.filter(([url]) => !url.endsWith('/key'))).toEqual([]);
 });

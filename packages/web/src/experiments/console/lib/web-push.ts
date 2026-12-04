@@ -55,6 +55,27 @@ async function ownRegistration(): Promise<ServiceWorkerRegistration | undefined>
   return registration;
 }
 
+/**
+ * Resolve once `registration` has an active worker, which `subscribe()` needs. Page-level
+ * `navigator.serviceWorker.ready` can resolve to another registration whose scope covers
+ * this page, so it is not a signal for this one.
+ */
+function activeWorker(registration: ServiceWorkerRegistration): Promise<void> {
+  const worker = registration.installing ?? registration.waiting;
+  if (registration.active || !worker) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const settle = (): void => {
+      if (worker.state === 'activated') resolve();
+      else if (worker.state === 'redundant')
+        reject(new Error('The notification worker failed to install. Try again.'));
+      else return;
+      worker.removeEventListener('statechange', settle);
+    };
+    worker.addEventListener('statechange', settle);
+    settle();
+  });
+}
+
 function subscriptionBody(subscription: PushSubscription): Parameters<typeof subscribeWebPush>[0] {
   const json = subscription.toJSON();
   if (!json.keys?.p256dh || !json.keys.auth)
@@ -100,7 +121,7 @@ export async function enableBrowserPush(): Promise<void> {
       );
     const { publicKey } = await getWebPushKey();
     const registration = await navigator.serviceWorker.register(workerScript().href);
-    await navigator.serviceWorker.ready;
+    await activeWorker(registration);
     const key = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), char =>
       char.charCodeAt(0)
     );

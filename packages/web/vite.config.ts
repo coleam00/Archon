@@ -3,7 +3,7 @@ import { execSync } from 'child_process';
 import { readFileSync } from 'fs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type UserConfig } from 'vite';
 
 export function resolveApiPort(
   loadedEnv: Record<string, string>,
@@ -12,7 +12,7 @@ export function resolveApiPort(
   return loadedEnv.PORT ?? runtimeEnv.VITE_API_PORT ?? '3090';
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode }): UserConfig => {
   // Load env from repo root so PORT from .env remains available outside the root dev launcher.
   const env = loadEnv(mode, path.resolve(__dirname, '../..'), '');
   const apiPort = resolveApiPort(env);
@@ -33,9 +33,8 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    base: '/',
     experimental: {
-      renderBuiltUrl: (_filename: string, { hostType }: { hostType: 'js' | 'css' | 'html' }) =>
+      renderBuiltUrl: (_filename, { hostType }) =>
         hostType === 'html' ? undefined : { relative: true },
     },
     plugins: [react(), tailwindcss()],

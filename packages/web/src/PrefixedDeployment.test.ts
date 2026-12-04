@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { build, type InlineConfig, preview, type PreviewServer } from 'vite';
+import { detailFixture } from './experiments/console/primitives/run.test-fixtures';
+import type { ConfigResponse, HealthResponse } from './experiments/console/skills/settings';
 
 // One real production build, checked the two ways it is served: as built (Vite
 // preview, or Archon at the root) and under ARCHON_BASE_PATH (Archon prefixes
@@ -31,6 +33,38 @@ beforeAll(async () => {
 afterAll(async () => {
   await server?.close();
 });
+
+// A run whose page opens its conversation's stream.
+const RUN = {
+  ...detailFixture,
+  run: { ...detailFixture.run, conversation_platform_id: 'web-conversation-1' },
+};
+
+// What the Settings page's System panel reads; values only this test would print.
+const HEALTH: HealthResponse = {
+  status: 'ok',
+  adapter: 'prefix-test-adapter',
+  concurrency: {
+    active: 0,
+    queuedTotal: 0,
+    maxConcurrent: 5,
+    oldestActiveAgeMs: null,
+    oldestQueuedAgeMs: null,
+  },
+  runningWorkflows: 0,
+  is_docker: false,
+  is_wsl: false,
+};
+const CONFIG: ConfigResponse = {
+  database: 'prefix-test-db',
+  config: {
+    botName: 'Archon',
+    assistants: {},
+    streaming: {},
+    concurrency: { maxConversations: 5 },
+    defaults: { loadDefaultCommands: true, loadDefaultWorkflows: true },
+  },
+};
 
 function documentUrls(html: string): string[] {
   return [...html.matchAll(/\s(?:src|href)="([^"]+)"/g)].map(match => match[1] ?? '');
@@ -100,6 +134,7 @@ describe('the app under a base path', () => {
       Element: dom.Element,
       Node: dom.Node,
       MutationObserver: dom.MutationObserver,
+      ResizeObserver: dom.ResizeObserver,
       getComputedStyle: dom.getComputedStyle.bind(dom),
       requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
       cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
@@ -112,6 +147,12 @@ describe('the app under a base path', () => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path.endsWith('/api/auth/status')) return Response.json({ enabled: authEnabled });
         if (path.endsWith('/api/auth/get-session')) return Response.json(null);
+        if (path.endsWith('/api/health')) return Response.json(HEALTH);
+        if (path.endsWith('/api/config')) return Response.json(CONFIG);
+        if (path.endsWith(`/api/workflows/runs/${RUN.run.id}`)) return Response.json(RUN);
+        if (path.endsWith('/provider-events')) return Response.json({ events: [] });
+        if (path.endsWith('/artifacts')) return Response.json({ files: [] });
+        if (path.endsWith('/messages')) return Response.json([]);
         return Response.json({});
       },
     });
@@ -162,8 +203,12 @@ describe('the app under a base path', () => {
     expect(requested.some(url => url.includes('/api/stream/'))).toBe(true);
     expect(requested.some(url => url.includes('/api/dashboard/'))).toBe(true);
     expect(requested.filter(url => !underBasePath(url))).toEqual([]);
-    const hrefs = links().map(link => link.getAttribute('href') ?? '');
-    expect(hrefs.filter(href => !underBasePath(href))).toEqual([]);
+    // Every root-relative URL the page renders: links, the sidebar logo, avatars.
+    const pageUrls = [...document.querySelectorAll('[href^="/"], [src^="/"]')].map(
+      element => element.getAttribute('href') ?? element.getAttribute('src') ?? ''
+    );
+    expect(pageUrls.filter(url => url.endsWith('/favicon.png')).length).toBeGreaterThan(0);
+    expect(pageUrls.filter(url => !underBasePath(url))).toEqual([]);
     const settings = links().find(link => link.getAttribute('href')?.endsWith('/settings'));
     const { act } = await import('react');
     await act(async () => {
@@ -171,6 +216,25 @@ describe('the app under a base path', () => {
     });
     await settle(() => location.pathname.endsWith('/settings'));
     expect(location.pathname).toBe('/tools/archon/console/settings');
+    // A render crash also changes the pathname; the page's content proves it rendered.
+    const pageText = (): string | undefined => document.body.textContent ?? undefined;
+    await settle(() => pageText()?.includes(HEALTH.adapter) ?? false);
+    expect(pageText()).toContain('running workflows');
+    expect(pageText()).toContain(HEALTH.adapter);
+    expect(pageText()).toContain(CONFIG.database);
+    unmount();
+  });
+
+  test('a run’s conversation stream opens under the base path', async () => {
+    authEnabled = false;
+    const unmount = await render(`/tools/archon/console/r/${RUN.run.id}`);
+    const stream = `/tools/archon/api/stream/${RUN.run.conversation_platform_id}`;
+    await settle(() => requested.includes(stream));
+    expect(requested).toContain(stream);
+    // The run page itself rendered, not an error boundary in its place.
+    await settle(() => document.body.textContent?.includes(RUN.run.workflow_name) ?? false);
+    expect(document.body.textContent).toContain(RUN.run.workflow_name);
+    expect(requested.filter(url => !underBasePath(url))).toEqual([]);
     unmount();
   });
 });
