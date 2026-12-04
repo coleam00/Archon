@@ -56,15 +56,16 @@ describe('isUnsafeStatusEntry', () => {
   });
 });
 
-// The `.exe` check runs only after `git hook list` reports no hook; an older git without
-// `hook list` reports every checkout as hooked before reaching it. Git for Windows finds a
-// `.exe` hook itself, so there `hook list` reports it whatever platform the probe is told.
-test.skipIf(!gitListsConfiguredHooks)('detects Git’s Windows executable hook suffix', async () => {
-  const root = await repository();
-  await writeFile(join(root, '.git', 'hooks', 'post-checkout.exe'), '');
-  expect(await postCheckoutHookExists(root, 'win32')).toBe(true);
-  expect(await postCheckoutHookExists(root, 'darwin')).toBe(process.platform === 'win32');
-});
+// Git for Windows finds a `.exe` hook itself, and the probe relies on that. Only Windows
+// can show it; an older git without `hook list` reports every checkout as hooked anyway.
+test.skipIf(process.platform !== 'win32' || !gitListsConfiguredHooks)(
+  'counts a Windows .exe post-checkout hook as a hook',
+  async () => {
+    const root = await repository();
+    await writeFile(join(root, '.git', 'hooks', 'post-checkout.exe'), '');
+    expect(await postCheckoutHookExists(root)).toBe(true);
+  }
+);
 
 describe('findUnsafeContent', () => {
   test('returns the changes reason for mixed untracked and modified work', async () => {

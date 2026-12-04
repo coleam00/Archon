@@ -93,10 +93,7 @@ export async function addLockedWorktree(
   );
 }
 
-export async function postCheckoutHookExists(
-  repoPath: string,
-  platform = process.platform
-): Promise<boolean> {
+export async function postCheckoutHookExists(repoPath: string): Promise<boolean> {
   try {
     await execFileAsync('git', ['-C', repoPath, 'hook', 'list', '-z', 'post-checkout'], {
       timeout: GIT_OPERATION_TIMEOUT_MS,
@@ -109,7 +106,8 @@ export async function postCheckoutHookExists(
       return true;
     }
     // No selected hooks exits 1. Older Git exits 129 for the unknown subcommand,
-    // which the inconclusive-probe branch above already handles as unsafe.
+    // which the inconclusive-probe branch above already handles as unsafe. Git for
+    // Windows finds a `.exe` hook itself, so that suffix needs no check of its own.
     // Confirm the legacy hook path before allowing the missing-index shortcut.
   }
 
@@ -119,8 +117,7 @@ export async function postCheckoutHookExists(
       ['-C', repoPath, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/post-checkout'],
       { timeout: GIT_OPERATION_TIMEOUT_MS }
     );
-    const hook = stdout.trim();
-    return (await pathExists(hook)) || (platform === 'win32' && pathExists(`${hook}.exe`));
+    return await pathExists(stdout.trim());
   } catch (error) {
     getLog().warn({ repoPath, err: error }, 'worktree.hook_probe_inconclusive');
     return true;
