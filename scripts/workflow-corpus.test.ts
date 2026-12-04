@@ -121,7 +121,7 @@ test(
   async () => {
     const { findings, files } = await validateCorpus(repo, 'claude');
     expect(files.length).toBeGreaterThan(0);
-    expect(files.some(file => file.startsWith('sdlc/'))).toBe(true);
+    expect(files.some(file => file.startsWith('sdlc-reference/'))).toBe(true);
     expect(findings).toEqual([]);
   },
   testTimeout(Math.max(5_000, corpusFiles.length * 200))

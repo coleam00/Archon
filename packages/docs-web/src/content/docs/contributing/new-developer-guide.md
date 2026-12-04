@@ -87,12 +87,12 @@ Run workflows directly from your terminal without needing the server:
 │ $ bun run cli workflow list                                     │
 │                                                                 │
 │ Available workflows in .archon/workflows/:                     │
-│   - archon-ship                  Issue to reviewed PR           │
-│   - archon-investigate           Prove a root cause             │
+│   - archon-triage                Route an issue to its stage    │
+│   - archon-plan                  Plan the change                │
 │   - archon-review                Parallel PR review             │
 │                                                                 │
-│ $ bun run cli workflow run archon-investigate "What does the    │
-│   orchestrator do?"                                             │
+│ $ bun run cli workflow run archon-triage --item issue-42 \      │
+│   --input issue=42                                              │
 │                                                                 │
 │ 🔧 READ                                                         │
 │ Reading:                                                        │
@@ -249,7 +249,7 @@ When you send a message, an AI "router" decides what to do:
 │                                                                         │
 │   USER MESSAGE                           ROUTER DECISION                │
 │                                                                         │
-│   "fix this issue"          ───────▶     archon-ship                   │
+│   "triage this issue"       ───────▶     archon-triage                 │
 │   "review this PR"          ───────▶     archon-review                 │
 │   "what does X do?"         ───────▶     answered directly, no workflow│
 │                                                                         │
@@ -264,7 +264,7 @@ When you send a message, an AI "router" decides what to do:
 │                                       │                                 │
 │                                       ▼                                 │
 │                    ┌─────────────────────────────────────┐             │
-│                    │ invoke_workflow: archon-ship        │             │
+│                    │ invoke_workflow: archon-triage      │             │
 │                    └─────────────────────────────────────┘             │
 │                                                                         │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -274,7 +274,7 @@ When you send a message, an AI "router" decides what to do:
 
 ## Available Workflows
 
-The table below lists the key workflows in the bundled `sdlc` pack. All bundled workflows are prefixed with `archon-`. Run `bun run cli workflow list` to see the full current list.
+The table below lists some of the workflows in the bundled `sdlc-reference` pack. All bundled workflows are prefixed with `archon-`. Run `bun run cli workflow list` to see the full current list.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -282,18 +282,18 @@ The table below lists the key workflows in the bundled `sdlc` pack. All bundled 
 │   WORKFLOW                              TRIGGER PHRASES    WHAT IT DOES │
 │                                                                         │
 │   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ archon-ship               "fix this issue"        Triage +       │  │
-│   │                           "implement #42"         deliver a PR   │  │
+│   │ archon-triage             "triage this issue"     Judge and      │  │
+│   │                           "what does #42 need"    route an issue │  │
 │   └─────────────────────────────────────────────────────────────────┘  │
 │                                                                         │
 │   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ archon-review             "review this PR"        Parallel       │  │
-│   │                           "is this ready"         review lenses  │  │
+│   │ archon-review             "review this PR"        Code and test  │  │
+│   │                           "is this ready"         review         │  │
 │   └─────────────────────────────────────────────────────────────────┘  │
 │                                                                         │
 │   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ archon-deliver            "deliver this plan"     Implement +    │  │
-│   │                           "take this to a PR"     PR + review    │  │
+│   │ archon-build              "build this issue"      Implement +    │  │
+│   │                           "take this to a PR"     draft PR       │  │
 │   └─────────────────────────────────────────────────────────────────┘  │
 │                                                                         │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -303,52 +303,28 @@ The table below lists the key workflows in the bundled `sdlc` pack. All bundled 
 
 ## Parallel Agents: The PR Review Example
 
-A quick route agent picks which specialist lenses the change earns, and `archon-review` runs them in fresh sessions as shown below. The code lens uses the configured `large` model tier.
+`archon-review` runs two reviewers in parallel, one for the code and one for the tests, each in a fresh session. A third node reads both and posts one verdict.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                                                                         │
-│   USER: "review this PR"                                               │
-│                                                                         │
+│   ┌──────────────────────┐          ┌──────────────────────┐            │
+│   │ code                 │          │ tests                │            │
+│   │ Bugs, correctness    │          │ Missing or weak      │            │
+│   │                      │          │ proof                │            │
+│   └──────────┬───────────┘          └───────────┬──────────┘            │
+│              │                                  │                       │
+│              └────────────────┬─────────────────┘                       │
+│                               ▼                                         │
 │   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ Step 1: scope + route          Resolve the PR, its diff, the    │  │
-│   │                                contract, and which lenses run   │  │
-│   └─────────────────────────────────────────────────────────────────┘  │
-│                              │                                          │
-│                              ▼                                          │
-│   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ Step 2: PARALLEL LENSES (each in a fresh session)               │  │
-│   │                                                                 │  │
-│   │   ┌──────────────┐  ┌──────────────┐  ┌──────────────┐         │  │
-│   │   │ code         │  │ seams        │  │ ux           │         │  │
-│   │   │              │  │              │  │ (when a UI   │         │  │
-│   │   │ Bugs,        │  │ Contracts    │  │  changes)    │         │  │
-│   │   │ correctness  │  │ that drift   │  │ Clear, honest│         │  │
-│   │   └──────────────┘  └──────────────┘  └──────────────┘         │  │
-│   │                                                                 │  │
-│   │   ┌──────────────┐  ┌──────────────┐  ┌──────────────┐         │  │
-│   │   │ tests        │  │ errors       │  │ docs         │         │  │
-│   │   │              │  │              │  │ (when docs   │         │  │
-│   │   │ Missing      │  │ Visibility & │  │  change)     │         │  │
-│   │   │ coverage     │  │ containment  │  │ Stale docs   │         │  │
-│   │   └──────────────┘  └──────────────┘  └──────────────┘         │  │
-│   │                                                                 │  │
-│   └─────────────────────────────────────────────────────────────────┘  │
-│                              │                                          │
-│                              ▼                                          │
-│   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ Step 3: synthesize             Combine findings into one verdict│  │
-│   └─────────────────────────────────────────────────────────────────┘  │
-│                              │                                          │
-│                              ▼                                          │
-│   ┌─────────────────────────────────────────────────────────────────┐  │
-│   │ Step 4: publish                Post one review comment on the PR│  │
+│   │ verdict          Combine findings, post one comment on the PR,  │  │
+│   │                  end approve, return or ask                     │  │
 │   └─────────────────────────────────────────────────────────────────┘  │
 │                                                                         │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-Review never edits code. Fixing findings belongs to `archon-implement`, or to `archon-deliver`, which runs review and corrections in a loop.
+Review never edits code. Fixing findings belongs to `archon-build`, which continues the change in its own session when a review returns it.
 
 ---
 

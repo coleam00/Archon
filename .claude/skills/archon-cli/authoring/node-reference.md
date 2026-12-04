@@ -16,6 +16,7 @@ inputs:                      # declared signature; callers pass via --input name
     default: ""
     description: Optional work override; prompts read $ARGUMENTS explicitly for fallback
 returns: { node: implement, outcome: green }  # result node; `outcome` names a required boolean or string enum
+                             # a stage also names asks, ends, summary, options: see stages-and-packs.md
 worktree:
   enabled: true              # pin worktree isolation. Bounds git files ONLY —
                              # not ~/.archon, env vars, database, or sessions

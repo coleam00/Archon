@@ -8,12 +8,10 @@ import { join, relative } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { archonCliInvocation } from '@archon/paths/cli-command';
 import { bunTestCommand, bunTestEnv } from './bun-test-command';
 import {
   planRequestedRuns,
   planShard,
-  rootTestEnv,
   planStepCommand,
   ROOT_TEST_PLAN,
   type RootTestStep,
@@ -50,17 +48,14 @@ describe('planRequestedRuns', () => {
     expect(runs[0].args).toEqual(['./scripts/test-inventory.test.ts']);
   });
 
-  test.each(['.archon/scripts', '.archon/scripts/', 'scripts', 'scripts/'])(
-    'routes the root-owned directory %s',
-    selector => {
-      expect(planRequestedRuns([selector])).toEqual([
-        {
-          owner: { label: 'the repository root', cwd: REPO_ROOT },
-          args: [`./${selector.replace(/\/$/, '')}`],
-        },
-      ]);
-    }
-  );
+  test.each(['scripts', 'scripts/'])('routes the root-owned directory %s', selector => {
+    expect(planRequestedRuns([selector])).toEqual([
+      {
+        owner: { label: 'the repository root', cwd: REPO_ROOT },
+        args: [`./${selector.replace(/\/$/, '')}`],
+      },
+    ]);
+  });
 
   test.each([
     'scriptsx',
@@ -174,7 +169,6 @@ describe('testSetFiles', () => {
     write('packages/a/src/unmarked.test.ts', '');
     write('packages/a/src/scheduled.test.ts', `${SCHEDULED_TEST_DIRECTIVE}\n`);
     write('scripts/marked.test.ts', `${WINDOWS_TEST_DIRECTIVE}\n`);
-    write('.archon/scripts/__tests__/unmarked.test.ts', '');
 
     expect(testSetFiles('windows', root)).toEqual([
       'packages/a/src/marked.test.ts',
@@ -195,19 +189,13 @@ describe('testSetRuns', () => {
       JSON.stringify({ scripts: { test: PACKAGE_TEST_RUNNER } })
     );
     const runs = testSetRuns(
-      [
-        'packages/a/src/x.test.ts',
-        'packages/a/src/y.test.ts',
-        'scripts/s.test.ts',
-        '.archon/scripts/__tests__/p.test.ts',
-      ],
+      ['packages/a/src/x.test.ts', 'packages/a/src/y.test.ts', 'scripts/s.test.ts'],
       'scheduled',
       root
     );
     expect(runs.map(({ owner, args }) => ({ label: owner.label, args }))).toEqual([
       { label: 'packages/a', args: ['--scheduled'] },
       { label: 'scripts', args: ['./scripts/s.test.ts'] },
-      { label: '.archon/scripts', args: ['./.archon/scripts/__tests__/p.test.ts'] },
     ]);
   });
 
@@ -225,7 +213,7 @@ describe('testSetRuns', () => {
 });
 
 describe('planShard', () => {
-  test.each(['cli', 'core', 'packages', 'scripts', 'pack'] as const)(
+  test.each(['cli', 'core', 'packages', 'scripts'] as const)(
     '--plan %s selects that shard',
     shard => {
       expect(planShard(['--plan', shard])).toBe(shard);
@@ -236,22 +224,13 @@ describe('planShard', () => {
     'rejects the malformed request %j',
     requested => {
       expect(() => planShard(requested)).toThrow(
-        'Usage: bun run test --plan <cli|core|packages|scripts|pack>'
+        'Usage: bun run test --plan <cli|core|packages|scripts>'
       );
     }
   );
 
   test.each([[[]], [['scripts/']], [['-t', '--plan']]])('leaves %j to the router', requested => {
     expect(planShard(requested)).toBeUndefined();
-  });
-});
-
-describe('rootTestEnv', () => {
-  test("names this checkout's CLI for pack tests, even when a host CLI is inherited", () => {
-    expect(JSON.parse(rootTestEnv({}).ARCHON_CLI_COMMAND ?? '')).toEqual(archonCliInvocation());
-    expect(
-      JSON.parse(rootTestEnv({ ARCHON_CLI_COMMAND: '["archon"]' }).ARCHON_CLI_COMMAND ?? '')
-    ).toEqual(archonCliInvocation());
   });
 });
 
@@ -355,7 +334,7 @@ describe('repo-tests exit codes', () => {
     const { exitCode, stderr } = invoke(['--plan', 'nope']);
 
     expect(exitCode).toBe(1);
-    expect(stderr).toContain('Usage: bun run test --plan <cli|core|packages|scripts|pack>');
+    expect(stderr).toContain('Usage: bun run test --plan <cli|core|packages|scripts>');
   });
 
   test('propagates a failing run instead of reporting success', () => {

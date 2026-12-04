@@ -1,0 +1,57 @@
+name: archon-build
+description: |
+  Build one issue's change, commit it, push it and open a draft pull request. When the
+  review, the land stage or an operator sends the change back, continue it in the same
+  agent session, on the same branch.
+
+  Starts when triage or the plan hands the issue on, when a later stage sends the change
+  back, or by hand: `archon workflow run archon-build --item issue-<n> --input issue=<n>`.
+  `built` starts the review on the commit it pushed.
+
+model: ['@implementer', large]
+
+# This stage changes the checkout, so the engine gives each run a worktree on its own
+# branch. A run started by a binding with `checkout: ended-run` continues on the branch
+# the earlier run left.
+
+inputs:
+  issue:
+    description: The number of the issue to build.
+  repo_host:
+    default: ""
+    description: The host of the issue's repository. Empty means the checkout's `origin` remote.
+  repo_path:
+    default: ""
+    description: The issue's repository on its host. Empty means the checkout's `origin` remote.
+  answers:
+    default: "None."
+    description: Every answer an operator gave on this item, oldest first.
+  returned:
+    default: "null"
+    description: What the stage that sent the change back returned, as JSON. `null` on a first build.
+  plan:
+    result_of: archon-plan
+    description: The latest plan of the item.
+  triage:
+    result_of: archon-triage
+    description: What triage concluded about the item.
+
+returns: { node: build, outcome: outcome, asks: asks, summary: summary }
+
+nodes:
+  # The first build and every later fix are this one node on purpose. `context: same`
+  # continues the session this node last had on the item, so a fix starts with
+  # everything the builder already learned. A second node would start from nothing.
+  - id: build
+    command: build
+    context: same
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [built, ask, replan] }
+        pull_request: { type: string, description: 'The URL of the pull request. Empty when none was opened.' }
+        head: { type: string, description: 'The full commit pushed. Empty when nothing was pushed.' }
+        summary: { type: string, description: 'A few sentences: what changed, what stands, what blocks.' }
+        report: { type: string, description: 'The absolute path of build.md.' }
+      required: [outcome, pull_request, head, summary, report]

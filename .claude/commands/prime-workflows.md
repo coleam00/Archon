@@ -56,8 +56,8 @@ inside this package.
 
 ### 8. See What Workflows Are Available
 
-List the bundled `sdlc` pack (one folder per workflow, embedded into the binary):
-!`ls .archon/workflows/sdlc/`
+List the bundled `sdlc-reference` pack (one folder per workflow, embedded into the binary):
+!`ls .archon/workflows/sdlc-reference/`
 
 List the other repo workflows:
 !`ls .archon/workflows/`
@@ -91,6 +91,6 @@ Summarize (under 250 words):
 - `$1`, `$2`, `$ARGUMENTS`, `$PLAN`, `$ARTIFACTS_DIR`, `$WORKFLOW_ID`, `$BASE_BRANCH`
 
 ### Bundled Workflows
-- List the `sdlc` pack workflows and their purposes
+- List the `sdlc-reference` pack workflows and their purposes
 
 ### Recent Changes

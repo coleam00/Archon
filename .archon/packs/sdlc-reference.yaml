@@ -1,0 +1,3 @@
+# This repository's values for the SDLC reference pack's settings (`.archon/workflows/sdlc-reference/.pack/pack.yaml`).
+settings:
+  ci: forge

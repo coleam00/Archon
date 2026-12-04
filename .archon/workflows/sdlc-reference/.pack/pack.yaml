@@ -1,0 +1,200 @@
+# The pack's settings, forge needs and bindings. The workflows are the stages; this file
+# is how they connect. Nothing here starts a run: `archon pack bindings sdlc-reference`
+# writes one trigger file per binding for one repository, and `archon trigger add`
+# registers each. The README says how.
+
+# Settings. A project sets them in `.archon/packs/sdlc-reference.yaml`, under `settings:`,
+# and every workflow of the pack reads them as inputs (`$INPUTS.ci`). Everything else a
+# project has an opinion about is policy text in `.archon/sdlc/policy/`, not a setting.
+inputs:
+  ci:
+    type: enum
+    values: [forge, none]
+    default: forge
+    description: >-
+      What proves a change before it lands. forge: the checks the forge runs on the pull
+      request. none: the project has no CI, so the land stage runs the project's full
+      validation on the pull request's head itself.
+
+# The forge operations the agents call. The engine checks them before a run of any pack
+# workflow starts: the project's forge plugin must offer every one, with a credential that
+# works. `repository` names the inputs a run names its repository in.
+forge:
+  repository: { host: repo_host, path: repo_path }
+  operations:
+    - workitem.view
+    - workitem.comments
+    - workitem.search
+    - workitem.comment.upsert
+    - workitem.close
+    - pr.view
+    - pr.create
+    - pr.ready
+    - pr.merge
+    - pr.merge-state
+    - pr.threads
+    - checks.state
+    - checks.logs
+
+# How the stages chain. Every stage works on the issue's item, `issue-<number>`, and ends
+# with an outcome.
+#
+# - A `run_ended` binding starts the next stage when a run ends with the outcome it names.
+# - An `asks_settled` binding starts a stage when the questions a run left on the item are
+#   answered; `option` picks the binding by the option the operator chose.
+# - `answers: { item: answers }` gives every stage every answer given on the item so far.
+# - `checkout: ended-run` (or `asking-run`) starts the stage in the checkout the earlier
+#   run left, so the change stays on one branch from build to land.
+# - `resource` and `capacity` limit how many runs of a stage run at once; land runs one
+#   at a time, so each change is judged against a branch that has the one before it.
+# - `limit` caps how often a change goes back to its builder. Past it the engine starts
+#   nothing and lists the item in `archon workflow attention`.
+bindings:
+  # Intake: a maintainer adds the label `archon-triage` to an issue. An issue nobody
+  # labelled reaches no agent.
+  triage-on-label:
+    workflow: archon-triage
+    resource: sdlc-triage
+    capacity: 3
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+      predicates:
+        - { field: label.name, equals: archon-triage }
+        - { field: subject.kind, equals: issue }
+    item: { field: subject.number, prefix: issue- }
+    inputs:
+      issue: { event: subject.number }
+      repo_host: { repo: host }
+      repo_path: { repo: path }
+  triage-after-answers:
+    workflow: archon-triage
+    resource: sdlc-triage
+    capacity: 3
+    overlap: queue
+    asks_settled: { workflow: archon-triage, settled: answered }
+    inputs: &next
+      issue: { input: issue }
+      repo_host: { repo: host }
+      repo_path: { repo: path }
+      answers: { item: answers }
+
+  # Plan: triage found the outcome clear but the approach open, or the build found that
+  # the plan cannot deliver. A plan sent back by the build is planned again at most twice.
+  plan-after-triage:
+    workflow: archon-plan
+    resource: sdlc-plan
+    capacity: 3
+    overlap: queue
+    run_ended: { workflow: archon-triage, outcome: plan }
+    inputs: *next
+  plan-after-answers:
+    workflow: archon-plan
+    resource: sdlc-plan
+    capacity: 3
+    overlap: queue
+    asks_settled: { workflow: archon-plan, settled: answered }
+    inputs: *next
+  plan-after-build:
+    workflow: archon-plan
+    resource: sdlc-plan
+    capacity: 3
+    overlap: queue
+    limit: { starts: 2 }
+    run_ended: { workflow: archon-build, outcome: replan }
+    inputs: *next
+
+  # Build: from triage when the work is small and specified, or from the plan.
+  build-after-triage:
+    workflow: archon-build
+    resource: sdlc-build
+    capacity: 3
+    overlap: queue
+    run_ended: { workflow: archon-triage, outcome: build }
+    inputs: *next
+  build-after-plan:
+    workflow: archon-build
+    resource: sdlc-build
+    capacity: 3
+    overlap: queue
+    run_ended: { workflow: archon-plan, outcome: planned }
+    inputs: *next
+  build-after-answers:
+    workflow: archon-build
+    resource: sdlc-build
+    capacity: 3
+    overlap: queue
+    asks_settled: { workflow: archon-build, settled: answered, checkout: asking-run }
+    inputs: *next
+
+  # A change sent back goes to the same builder, in its own session and on its own
+  # branch, with the result of the stage that sent it back as `returned`. Three rounds
+  # back from each stage, counted again after a new plan.
+  build-after-review:
+    workflow: archon-build
+    resource: sdlc-build
+    capacity: 3
+    overlap: queue
+    limit: { starts: 3, reset_on: archon-plan }
+    run_ended: { workflow: archon-review, outcome: return, checkout: ended-run }
+    inputs: &returned
+      issue: { input: issue }
+      repo_host: { repo: host }
+      repo_path: { repo: path }
+      answers: { item: answers }
+      returned: { result: "" }
+  build-after-review-answers:
+    workflow: archon-build
+    resource: sdlc-build
+    capacity: 3
+    overlap: queue
+    asks_settled: { workflow: archon-review, settled: answered, option: send-back, checkout: asking-run }
+    inputs: *returned
+  build-after-land:
+    workflow: archon-build
+    resource: sdlc-build
+    capacity: 3
+    overlap: queue
+    limit: { starts: 3, reset_on: archon-plan }
+    run_ended: { workflow: archon-land, outcome: return, checkout: ended-run }
+    inputs: *returned
+  build-after-land-answers:
+    workflow: archon-build
+    resource: sdlc-build
+    capacity: 3
+    overlap: queue
+    asks_settled: { workflow: archon-land, settled: answered, option: send-back, checkout: asking-run }
+    inputs: *returned
+
+  # Review every build, on the commit it pushed.
+  review-after-build:
+    workflow: archon-review
+    resource: sdlc-review
+    capacity: 3
+    overlap: queue
+    run_ended: { workflow: archon-build, outcome: built, checkout: ended-run }
+    inputs: *next
+
+  # Land, one change at a time.
+  land-after-review:
+    workflow: archon-land
+    resource: sdlc-land
+    capacity: 1
+    overlap: queue
+    run_ended: { workflow: archon-review, outcome: approve, checkout: ended-run }
+    inputs: *next
+  land-after-review-answers:
+    workflow: archon-land
+    resource: sdlc-land
+    capacity: 1
+    overlap: queue
+    asks_settled: { workflow: archon-review, settled: answered, option: take-as-is, checkout: asking-run }
+    inputs: *next
+  land-after-answers:
+    workflow: archon-land
+    resource: sdlc-land
+    capacity: 1
+    overlap: queue
+    asks_settled: { workflow: archon-land, settled: answered, option: land, checkout: asking-run }
+    inputs: *next

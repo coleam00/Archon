@@ -49,7 +49,7 @@ Verify your Archon setup. Runs a checklist of common failure points: installed p
 archon doctor
 ```
 
-Doctor does not check forge access for the bundled SDLC pack. The engine checks it when a run of a pack workflow starts, and [`archon forge check`](/reference/forge/#check-forge-access-before-a-run-spends) answers the same question without starting one. See [Use the forge path in the SDLC pack](/reference/forge/#use-the-forge-path-in-the-sdlc-pack).
+Doctor does not check forge access for the bundled `sdlc-reference` pack. The engine checks it when a run of a pack workflow starts, and [`archon forge check`](/reference/forge/#check-forge-access-before-a-run-spends) answers the same question without starting one. See [Use the forge path in the SDLC reference pack](/reference/forge/#use-the-forge-path-in-the-sdlc-reference-pack).
 
 Without a resolved default provider, doctor checks discoverable workflows using the runtime provider resolver. If a workflow needs a default, doctor fails and names `archon ai default <provider>` and `archon setup`. Workflows that explicitly select their providers remain supported without a default. When every workflow file loads and no workflow needs a provider (including an empty workflow set), a healthy empty provider inventory is skipped. Otherwise, no registered providers fails and prints `archon provider add <claude|codex|pi>`. The Workflow files check discovers workflows whether or not a default provider is set and fails naming each file that does not load. Broken installed plugins still fail. Stale maintained plugins fail with their installed and CLI versions and the reinstall command.
 
@@ -250,7 +250,7 @@ archon skill add /path/to/project
 ```
 
 The unified skill covers running and watching workflows, answering runs that need a
-decision, driving the SDLC pack's queues, setup and configuration, authoring, and
+decision, driving the SDLC reference pack, setup and configuration, authoring, and
 prompt guidance. It is also installed automatically during
 `archon setup`. The former `skill install` verb is a deprecated alias that prints a warning.
 
@@ -482,7 +482,7 @@ Run a workflow with an optional user message, which the workflow reads as `$ARGU
 
 ```bash
 # Basic usage
-archon workflow run archon-investigate --cwd /path/to/repo "Why does the export job time out?"
+archon workflow run build-change --cwd /path/to/repo "Fix the export job timeout"
 
 # With isolation
 archon workflow run archon-plan --cwd /path/to/repo --branch feature-x "Add caching"
@@ -505,8 +505,8 @@ archon workflow run issue-to-pr --cwd /path/to/repo \
   --model large=openai/gpt-5.6 "fix #2482"
 
 # Continue the exact estate left by a terminal run
-archon workflow run archon-ship --cwd /path/to/repo \
-  --adopt 6d5066ca-47b4-4ee8-8d1d-2f3db8039190 "finish the delivery"
+archon workflow run archon-build --cwd /path/to/repo --item issue-42 --input issue=42 \
+  --adopt 6d5066ca-47b4-4ee8-8d1d-2f3db8039190
 ```
 
 Except on an execution handoff, foreground completion and failure output prints the run's recorded cost and input and output tokens, even with `--quiet`:
@@ -621,10 +621,10 @@ The layer is sparse: omitted settings keep their normal lower-layer values. In `
 
 ```bash
 # Author in ~/dev/archon (uncommitted), run against a clean checkout elsewhere
-archon workflow run archon-implement \
+archon workflow run archon-build \
   --workflow-source ~/dev/archon \
   --cwd ~/checkouts/archon-target \
-  "implement the plan"
+  --item issue-42 --input issue=42
 ```
 
 `--workflow-source` takes a checkout root, the directory that contains `.archon/`, or [a pack's own folder](#a-pack-folder-as-the-source). The workflow named on the command line must resolve from that directory's `.archon/workflows` (a pack in `.archon/workflows/<pack>/` counts). If it does not, the run is refused before it starts. The error names the directory searched, and the scope the name would otherwise have resolved from when another scope has it. Archon never silently runs a bundled, global, or installed workflow of the same name in its place. Commands, scripts, and `include:` or `workflow:` children the named workflow uses may still resolve from your home-scoped or bundled source as usual, so a source can override some of a pack's files only if it holds the pack's named workflow. A run that resolves from the source records `project` as its `metadata.dispatch.source`.
@@ -684,11 +684,11 @@ archon workflow run archon-triage --cwd /path/to/repo \
 Generate a starting stub file when a composed workflow has many nodes, then keep the values that drive the path you want to test and manually add any required child-workflow stubs:
 
 ```bash
-archon workflow run archon-deliver --cwd /path/to/repo \
+archon workflow run archon-review --cwd /path/to/repo \
   --dry-run --stubs-init stubs.yaml
 
 # After editing the generated YAML and adding required child-workflow stubs:
-archon workflow run archon-deliver --cwd /path/to/repo \
+archon workflow run archon-review --cwd /path/to/repo \
   --dry-run --stubs stubs.yaml --default-stubs
 ```
 
@@ -777,7 +777,7 @@ cut-from, so pairing the two flags splits them:
 
 ```bash
 # Branch off release/2.0, but open the PR against dev
-archon workflow run archon-implement --from origin/release/2.0 --base dev "Backport the fix"
+archon workflow run archon-build --item issue-42 --input issue=42 --from origin/release/2.0 --base dev
 ```
 
 `--from` is handed to `git worktree add` verbatim, so a remote ref such as
@@ -3391,11 +3391,11 @@ See the [metrics guide](/guides/metrics/) for how to emit them.
 archon metrics
 archon metrics factory.prs_merged --since 7d
 archon metrics factory.prs_merged --since 2026-10-01 --until 2026-10-22 --json
-archon metrics sdlc.tests_unprotective --subject https://github.com/acme/widgets/pull/12
+archon metrics acme.tests_unprotective --subject https://github.com/acme/widgets/pull/12
 archon metrics --project acme/widgets
-archon metrics sdlc.pr_merge_rate --since 60d --compare 2026-10-15T09:30:00Z
-archon metrics sdlc.pr_merge_rate --since 60d --by-model ship__deliver__rounds.review__code
-archon metrics sdlc.issues_merged --since 30d --by-dimension route
+archon metrics acme.pr_merge_rate --since 60d --compare 2026-10-15T09:30:00Z
+archon metrics acme.pr_merge_rate --since 60d --by-model review__code
+archon metrics acme.issues_merged --since 30d --by-dimension route
 ```
 
 The window is `[--since, --until)`. `--until` defaults to now and takes an ISO date or a
@@ -3628,7 +3628,7 @@ archon pack bindings <pack> \
 
 Only `--repo` is required. `--host`, `--run-as`, `--cwd` and `--out` each have a default on one machine, and the command prints every value it chose, one line per defaulted flag (`--json` carries them as `defaulted`, keyed `host`, `runAs`, `cwd` and `out`, each `{ "value", "from" }`). A flag you pass always wins.
 
-- `<pack>` is the pack's folder name (`sdlc`), or `<owner>.<name>` for an installed pack. It is discovered from `--cwd` as a run there would find it, so a project's copy of a pack wins over the bundled one. With `--workflow-source`, it is discovered from there instead, including [a pack's own folder](#a-pack-folder-as-the-source). The output names the copy it read and any other copy in reach, as `pack graph` does; `--json` carries them as `loaded` and `otherCopies`.
+- `<pack>` is the pack's folder name (`sdlc-reference`), or `<owner>.<name>` for an installed pack. It is discovered from `--cwd` as a run there would find it, so a project's copy of a pack wins over the bundled one. With `--workflow-source`, it is discovered from there instead, including [a pack's own folder](#a-pack-folder-as-the-source). The output names the copy it read and any other copy in reach, as `pack graph` does; `--json` carries them as `loaded` and `otherCopies`.
 - `--repo` is the repository the bindings act on, such as `github.com/acme/widgets`.
 - `--host` is the execution host the starts are assigned to: the server's trigger host, or the host you pass to `trigger drain`. The default is the host the server on this machine drains: `ARCHON_TRIGGER_HOST` when this install sets it (in the environment or `~/.archon/.env`), and otherwise this machine's host name. Both read the same default, so a server started with no setting runs the starts these bindings write. A host ID is a label each binding carries: `trigger fire` drains the host its file names, and a run end drains every host the triggers directory names, so the default also matches this machine's other starts. Pass `--host` or set `ARCHON_TRIGGER_HOST` when the host name is not stable, such as a macOS `.local` name that changes with the network.
 - `--run-as` is the Archon user the runs act as. The default is your user, the one `archon trigger whoami` prints, created on first use. The command does not check that an explicit user exists; `trigger schedule install` and a webhook delivery do.
@@ -3644,15 +3644,14 @@ A timer binding is written as a complete `trigger fire --config` file. A fire-on
 
 ```bash
 # In a checkout of acme/widgets: every other value is defaulted and printed
-archon pack bindings sdlc --repo github.com/acme/widgets
+archon pack bindings sdlc-reference --repo github.com/acme/widgets
 
 # Every value named, for a host and checkout other than this one
-archon pack bindings sdlc --repo github.com/acme/widgets --host build-host-1 \
+archon pack bindings sdlc-reference --repo github.com/acme/widgets --host build-host-1 \
   --run-as 2a568f73-e217-40ca-b17d-a784d19fd43a --cwd /srv/archon/widgets --out /srv/archon/bindings
-# the build-queue path the command printed; another repository's file names a different one
-BINDING=/srv/archon/bindings/sdlc-acme-widgets-build-queue-0297fdfa94d5.json
-archon trigger fire --config "$BINDING"
-archon trigger schedule install --config "$BINDING"
+# a run-ended path the command printed; another repository's file names a different one
+archon trigger add /srv/archon/bindings/sdlc-reference-acme-widgets-build-after-plan-planned-0297fdfa94d5.json
+archon trigger check
 ```
 
 ### `forge`
@@ -3663,7 +3662,7 @@ archon trigger schedule install --config "$BINDING"
 
 A Bun `script:` node calls these operations through `forge(op, request)` from the `archon:script` module; see [`script types`](#script-types).
 
-See [Forge operations](/reference/forge/) for request shapes, plugin configuration, credentials and audit behavior. The bundled SDLC pack reaches the forge only through a plugin that implements every operation it needs. See [Use the forge path in the SDLC pack](/reference/forge/#use-the-forge-path-in-the-sdlc-pack).
+See [Forge operations](/reference/forge/) for request shapes, plugin configuration, credentials and audit behavior. The bundled `sdlc-reference` pack reaches the forge only through a plugin that implements every operation it needs. See [Use the forge path in the SDLC reference pack](/reference/forge/#use-the-forge-path-in-the-sdlc-reference-pack).
 
 ## Global options
 
@@ -3707,7 +3706,7 @@ When project registration fails, the command fails with the registration error, 
 
 ```bash
 archon project list
-archon workflow run archon-investigate --project owner/repo --cwd /other/clone --no-worktree "Investigate the failing build"
+archon workflow run build-change --project owner/repo --cwd /other/clone --no-worktree "Fix the failing build"
 ```
 
 `--project` selects the run's registered identity, managed project environment variables, artifacts and logs. For an ordinary fresh run, `--cwd` supplies workflow source, launch configuration and in-place execution. Adoption retains its existing lane, source and configuration rules. `--workflow-source` can still override the authoring directory. With isolation enabled, execution and worktree creation use the registered checkout, including its remote/ref operations and worktree configuration; branches that exist only in the separate clone are not available there. Use `--no-worktree` to execute in the launch clone. This selector applies only to fresh `workflow run` invocations, requires a registered repository, and does not register a second clone. Unknown, ambiguous, or deleted selections fail before launch.
