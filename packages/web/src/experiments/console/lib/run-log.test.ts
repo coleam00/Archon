@@ -445,6 +445,17 @@ describe('buildRunLog', () => {
     }
   });
 
+  test('an older run with no prose at all keeps a calls-only record inside its node', () => {
+    // No mark and no prose: the run reads as one that draws provider text, and it has none.
+    const implement = node('implement', 0, 'completed', 60_000);
+    const log = build([implement], {
+      messages: [message('m1', '', 20, { toolCalls: [{ name: 'Bash', input: {} }] })],
+    });
+    expect(shape(log.entries)).toEqual([{ section: 'implement', turns: [[null, 'Bash']] }]);
+    const section = log.entries[0];
+    expect(section?.kind === 'section' ? section.toolCallCount : 0).toBe(1);
+  });
+
   test('an engine notice stays a card in its node’s window, between the sections', () => {
     const plan = node('plan', 0, 'failed', 30_000);
     const report = node('report', 60, 'completed', 20_000);

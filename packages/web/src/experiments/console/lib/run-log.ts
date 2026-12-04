@@ -438,7 +438,9 @@ function sectionsAndMessages(
  * Each conversation message, as a turn of the step it belongs to or as an entry of its own.
  * In a run that draws provider text, a marked relay belongs to its step, and is left out
  * when that step recorded text of its own. In an older run, an agent message belongs to
- * the node whose window holds it (`nodeAt`).
+ * the node whose window holds it (`nodeAt`). A record of only stored calls goes to its node
+ * by that window in either run: it carries no mark, and a run whose conversation holds no
+ * prose at all reads as one that draws provider text.
  */
 function placeMessages(
   input: RunLogInput,
@@ -450,11 +452,17 @@ function placeMessages(
   const messageTurns = new Map<string, Turn[]>();
   const messages: LogEntry[] = [];
   for (const m of input.messages) {
-    const step = providerText ? relayStep(m, steps) : olderRelayStep(m, nodeRuns);
+    const step = providerText
+      ? (relayStep(m, steps) ?? callsOnlyStep(m, nodeRuns))
+      : olderRelayStep(m, nodeRuns);
+    // A relay's text is left out when its step recorded text; stored calls never are.
+    const drawnFromEvents = providerText && hasProse(m);
     if (step === undefined) {
       messages.push(...messageEntry(m, showInline));
-    } else if (!isEmpty(m) && !(providerText && stepHasText(input.providerEvents, step))) {
-      const turns = providerText ? [messageTurn(m, showInline)] : olderMessageTurns(m, showInline);
+    } else if (!isEmpty(m) && !(drawnFromEvents && stepHasText(input.providerEvents, step))) {
+      const turns = (
+        providerText ? [messageTurn(m, showInline)] : olderMessageTurns(m, showInline)
+      ).filter(t => t.text !== null || t.items.length > 0);
       messageTurns.set(step, [...(messageTurns.get(step) ?? []), ...turns]);
     }
   }
@@ -470,8 +478,13 @@ function relayStep(m: Message, steps: ReadonlySet<string>): string | undefined {
  * its node by time; one with an error stays a card.
  */
 function olderRelayStep(m: Message, nodeRuns: readonly NodeRun[]): string | undefined {
-  const agentRecord = couldBeUnmarkedRelay(m) || isStoredCallsOnly(m);
-  if (!agentRecord || m.error !== null) return undefined;
+  if (!couldBeUnmarkedRelay(m) || m.error !== null) return callsOnlyStep(m, nodeRuns);
+  return nodeAt(nodeRuns, timeOf(m.timestamp))?.nodeId;
+}
+
+/** The node whose window holds a record of only stored calls. */
+function callsOnlyStep(m: Message, nodeRuns: readonly NodeRun[]): string | undefined {
+  if (!isStoredCallsOnly(m) || m.error !== null) return undefined;
   return nodeAt(nodeRuns, timeOf(m.timestamp))?.nodeId;
 }
 
