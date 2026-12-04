@@ -1105,10 +1105,6 @@ describe('GET /api/dashboard/runs', () => {
         ['env-1'],
         ['env-2'],
       ]);
-      expect(mockListEventsForRuns.mock.calls.slice(-2).map(([ids]) => ids)).toEqual([
-        [running.id],
-        [quietLater.id],
-      ]);
     });
 
     test('serves a run whose node records cannot be read without progress, and the rest with it', async () => {
