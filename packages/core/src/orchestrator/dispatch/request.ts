@@ -144,6 +144,13 @@ export async function detectContinuation(
     return undefined;
   }
   const { explicitResumeRequested, willContinueExistingRun } = read;
+  // Past the conflict check, a declared start continues nothing: it is a fresh run. The one
+  // run it would not continue (a failed or operator-paused run) is dropped here, so the
+  // dispatch neither offers the resume / abandon / force menu, which would drop the
+  // declaration, nor resumes that run (#6691).
+  if (declaredContinuation) {
+    return { resumableRun: null, explicitResumeRequested, willContinueExistingRun: false };
+  }
   let resumableRun = read.resumableRun;
 
   if (willContinueExistingRun && resumableRun) {
