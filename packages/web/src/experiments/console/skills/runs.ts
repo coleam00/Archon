@@ -4,6 +4,7 @@ export type { ListRunsOptions, RunsAttention } from '../primitives/run';
 import { requestJson, buildApiUrl } from '../lib/http';
 import { isItemAsk, toOwnerLostHolders, toRun, type Run } from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
+import type { KnownPath } from '../lib/run-paths';
 import type { components } from '@/lib/api.generated';
 
 type DashboardRunsResponse = components['schemas']['DashboardRunsResponse'];
@@ -63,12 +64,13 @@ export async function listGlobalCounts(): Promise<RunCounts> {
 
 export async function getRun(
   id: string
-): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[] }> {
+): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[]; knownPaths: KnownPath[] }> {
   const res = await requestJson('/api/workflows/runs/{runId}', 'get', { params: { runId: id } });
   return {
     run: toRun(res.run),
     events: res.events.map(toRunEvent),
     nodes: res.run.nodes,
+    knownPaths: res.run.known_paths,
   };
 }
 

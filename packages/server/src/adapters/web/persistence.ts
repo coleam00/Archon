@@ -72,6 +72,9 @@ export class MessagePersistence {
     // 2. Previous segment has tool calls (text after tool = new message in live view)
     // 3. This is a workflow status message (🚀/✅ should be its own bubble)
     // 4. Previous segment was a workflow status (next text should be separate)
+    // 5. The relayed node text changes owner (another node's text, or an engine notice
+    //    after a relay): a segment keeps its first send's metadata, so merging them
+    //    would mislabel the rest. Chat text is never marked, so chat is unaffected.
     const needsNewSegment =
       !lastSeg ||
       segmentDirective === 'new' ||
@@ -79,7 +82,8 @@ export class MessagePersistence {
         (lastSeg.toolCalls.length > 0 ||
           isWorkflowStatus ||
           lastSeg.metadata?.category === 'workflow_status' ||
-          lastSeg.metadata?.category === 'workflow_dispatch_status'));
+          lastSeg.metadata?.category === 'workflow_dispatch_status' ||
+          metadata?.nodeText?.stepName !== lastSeg.metadata?.nodeText?.stepName));
 
     if (needsNewSegment) {
       buf.segments.push({

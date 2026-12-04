@@ -56,14 +56,16 @@ describe('isUnsafeStatusEntry', () => {
   });
 });
 
-// The `.exe` check runs only after `git hook list` reports no hook; an older git without
-// `hook list` reports every checkout as hooked before reaching it.
-test.skipIf(!gitListsConfiguredHooks)('detects Git’s Windows executable hook suffix', async () => {
-  const root = await repository();
-  await writeFile(join(root, '.git', 'hooks', 'post-checkout.exe'), '');
-  expect(await postCheckoutHookExists(root, 'win32')).toBe(true);
-  expect(await postCheckoutHookExists(root, 'darwin')).toBe(false);
-});
+// Git for Windows finds a `.exe` hook itself, and the probe relies on that. Only Windows
+// can show it; an older git without `hook list` reports every checkout as hooked anyway.
+test.skipIf(process.platform !== 'win32' || !gitListsConfiguredHooks)(
+  'counts a Windows .exe post-checkout hook as a hook',
+  async () => {
+    const root = await repository();
+    await writeFile(join(root, '.git', 'hooks', 'post-checkout.exe'), '');
+    expect(await postCheckoutHookExists(root)).toBe(true);
+  }
+);
 
 describe('findUnsafeContent', () => {
   test('returns the changes reason for mixed untracked and modified work', async () => {
@@ -85,7 +87,9 @@ describe('findUnsafeContent', () => {
     const index = join(gitDir.trim(), 'index');
     await rm(index);
     await symlink(index, index);
-    await expect(findUnsafeContent(root, true)).rejects.toThrow(/ELOOP|too many/i);
+    // Treated as absent, the scan would be skipped and resolve null. Read, it fails; git's
+    // error differs by platform (ELOOP on POSIX, ENOSYS on Windows), so any rejection counts.
+    await expect(findUnsafeContent(root, true)).rejects.toThrow();
   });
 
   test(
