@@ -7873,6 +7873,7 @@ export interface components {
       );
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
+      cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
       total_cost_usd?: number;
     } & {
       [key: string]: unknown;
@@ -8136,6 +8137,10 @@ export interface components {
         | 'outcome_unknown';
       /** @enum {string} */
       signal?: 'SIGINT' | 'SIGTERM';
+    };
+    CancelledByNodeMetadata: {
+      node_id: string;
+      reason: string;
     };
     /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
     RunProgress: {
@@ -9252,6 +9257,10 @@ export interface components {
         startedAt: string;
         /** Format: date-time */
         completedAt: string | null;
+        cancelledByNode: {
+          nodeId: string;
+          reason: string;
+        } | null;
         observes: boolean;
         cause:
           | {
@@ -10303,6 +10312,10 @@ export interface components {
           startedAt: string;
           /** Format: date-time */
           completedAt: string | null;
+          cancelledByNode: {
+            nodeId: string;
+            reason: string;
+          } | null;
           observes: boolean;
           cause:
             | {

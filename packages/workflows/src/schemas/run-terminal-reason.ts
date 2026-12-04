@@ -72,20 +72,23 @@ export type RunStopReason = z.infer<typeof runStopReasonSchema>;
  */
 export const CANCELLED_BY_NODE_METADATA_KEY = 'cancelled_by_node';
 
-/** Non-strict on purpose, like `runStopReasonSchema`: a newer binary may add a field. */
-const cancelledByNodeSchema = z.object({ node_id: z.string(), reason: z.string() });
+/**
+ * The key's value as the record holds it. Non-strict on purpose, like `runStopReasonSchema`:
+ * a newer binary may add a field.
+ */
+export const cancelledByNodeMetadataSchema = z.object({ node_id: z.string(), reason: z.string() });
 
 /** The node that ended a run, and the reason it gave. */
-export interface CancelledByNode {
-  nodeId: string;
-  reason: string;
-}
+export const cancelledByNodeSchema = z.object({ nodeId: z.string(), reason: z.string() });
+export type CancelledByNode = z.infer<typeof cancelledByNodeSchema>;
 
 /** The node and reason of a run ended by its own `cancel:` node; undefined for every other run. */
 export function readCancelledByNode(
   metadata: Record<string, unknown> | undefined
 ): CancelledByNode | undefined {
-  const parsed = cancelledByNodeSchema.safeParse(metadata?.[CANCELLED_BY_NODE_METADATA_KEY]);
+  const parsed = cancelledByNodeMetadataSchema.safeParse(
+    metadata?.[CANCELLED_BY_NODE_METADATA_KEY]
+  );
   return parsed.success ? { nodeId: parsed.data.node_id, reason: parsed.data.reason } : undefined;
 }
 

@@ -42,6 +42,7 @@ const run = (id: string, startedAt: string): ItemRead['runs'][number] => ({
   outcome: 'ask',
   startedAt,
   completedAt: startedAt,
+  cancelledByNode: null,
   cause: null,
   awaitingExecution: null,
   startLimit: null,
