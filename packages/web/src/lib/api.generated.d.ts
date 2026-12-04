@@ -3144,7 +3144,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The run stopped or its attention became unreadable */
+        /** @description The run stopped, its stalls changed, or its attention became unreadable */
         409: {
           headers: {
             [name: string]: unknown;

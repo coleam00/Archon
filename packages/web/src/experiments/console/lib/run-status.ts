@@ -53,13 +53,6 @@ export function runStatusLabel(run: Run): string {
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
 
-/** The newest progress any of a run's stalled calls recorded, if it has any. */
-export function latestToolProgress(
-  calls: NonNullable<Run['toolCallAttention']>
-): string | undefined {
-  return calls.map(call => call.lastProgressAt).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-}
-
 /**
  * Whether a stalled call is only informational: the run recorded activity after the tool's
  * last progress, and that activity is recent enough to explain the silence now.
@@ -73,15 +66,13 @@ export function toolCallSilenceIsInformational(
   run: Pick<Run, 'toolCallAttention' | 'lastActivityAt'>
 ): boolean {
   const calls = run.toolCallAttention;
-  if (calls === null || calls === undefined || calls.length === 0) return false;
-  const progressAt = latestToolProgress(calls);
-  if (progressAt === undefined || run.lastActivityAt == null) return false;
+  if (calls === null || calls === undefined || calls.length === 0 || run.lastActivityAt == null)
+    return false;
   const activityAt = Date.parse(run.lastActivityAt);
-  if (!(activityAt > Date.parse(progressAt))) return false;
-  // Use the strictest configured threshold the stalls carry: the classification must not
-  // downgrade a stall whose owner asked to hear about silence sooner.
-  const thresholdMs = Math.min(...calls.map(call => call.thresholdMs));
-  return Date.now() - activityAt <= thresholdMs;
+  const activityAge = Date.now() - activityAt;
+  return calls.every(
+    call => activityAt > Date.parse(call.lastProgressAt) && activityAge <= call.thresholdMs
+  );
 }
 
 // A stalled tool call outranks the owner state: it is the one the operator can act on —

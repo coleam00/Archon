@@ -1,7 +1,12 @@
-import { expect, test } from 'bun:test';
+import { expect, jest, setSystemTime, test } from 'bun:test';
 import { act, useState, type ReactElement } from 'react';
+import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { toRun } from '../primitives/run';
+import { set, invalidate } from '../store/cache';
+import { K } from '../store/keys';
+import type { HealthResponse } from '../skills/settings';
+import { ActiveRunCard } from './ActiveRunCard';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 
 const { mount, settle } = await installDom();
@@ -63,6 +68,44 @@ test('recent run activity downgrades the notice without calling the run hung', a
   }
 });
 
+test('the running card header and notice cross the recency threshold together', async () => {
+  jest.useFakeTimers();
+  const start = new Date('2026-12-04T12:00:00.000Z');
+  setSystemTime(start);
+  const activityAt = new Date(start.getTime() - 29 * 60_000).toISOString();
+  const base = stalledRun(activityAt);
+  const run = {
+    ...base,
+    toolCallAttention: [
+      {
+        ...stalledCall,
+        startedAt: new Date(start.getTime() - 60 * 60_000).toISOString(),
+        lastProgressAt: new Date(start.getTime() - 60 * 60_000).toISOString(),
+        raisedAt: activityAt,
+      },
+    ],
+  };
+  set(K.health, { is_docker: true } as HealthResponse);
+  const mounted = await mount(
+    <MemoryRouter>
+      <ActiveRunCard run={run} />
+    </MemoryRouter>
+  );
+  try {
+    expect(mounted.container.textContent).toContain('Running · tool calls silent');
+    expect(mounted.container.textContent).toContain('recorded activity more recently');
+    setSystemTime(new Date(start.getTime() + 2 * 60_000));
+    await act(async () => jest.advanceTimersByTime(1000));
+    expect(mounted.container.textContent).toContain('Running · tool call needs attention');
+    expect(mounted.container.textContent).toContain('Tool calls have not reported progress');
+  } finally {
+    await mounted.unmount();
+    invalidate(K.health);
+    jest.useRealTimers();
+    setSystemTime();
+  }
+});
+
 test('a silent stall stays a warning, and the run activity is stated once', async () => {
   const secondCall = {
     ...stalledCall,
@@ -105,6 +148,34 @@ test('a stale confirmation closes the prompt and keeps the server refusal visibl
     await settle();
     expect(statusText(mounted.container)).toContain(
       'The stalled tool calls changed since this request was prepared.'
+    );
+    expect(() => button(mounted.container, 'Record end-turn request')).toThrow();
+    expect(button(mounted.container, 'End stalled turn…')).toBeDefined();
+  } finally {
+    globalThis.fetch = originalFetch;
+    await mounted.unmount();
+  }
+});
+
+test('a cleared-stall refusal also closes the confirmation', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async () =>
+      Response.json(
+        { error: 'Run has no stalled tools or background work to end' },
+        { status: 400 }
+      ),
+    { preconnect: originalFetch.preconnect }
+  );
+  const mounted = await mount(
+    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
+  );
+  try {
+    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    await act(async () => button(mounted.container, 'Record end-turn request').click());
+    await settle();
+    expect(statusText(mounted.container)).toContain(
+      'Run has no stalled tools or background work to end'
     );
     expect(() => button(mounted.container, 'Record end-turn request')).toThrow();
     expect(button(mounted.container, 'End stalled turn…')).toBeDefined();

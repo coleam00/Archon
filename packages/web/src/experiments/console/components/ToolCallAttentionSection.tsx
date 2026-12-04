@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import type { Run } from '../primitives/run';
 import { elapsedSince, formatElapsed } from '../lib/format';
 import { HttpError, errorDetail } from '../lib/http';
@@ -6,6 +6,7 @@ import { toolCallSilenceIsInformational } from '../lib/run-status';
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
+import { useToolCallAttentionTick } from './useToolCallAttentionTick';
 
 export function ToolCallAttentionSection({
   run,
@@ -14,28 +15,16 @@ export function ToolCallAttentionSection({
   run: Run;
   allowEndTurn?: boolean;
 }): ReactElement | null {
-  const [, tick] = useState(0);
-  const [confirming, setConfirming] = useState(false);
   // The identities the operator saw when confirmation opened. A refetch that swaps them goes
   // to the server as a changed confirmation, not as a request for whatever is there now.
-  const [confirmed, setConfirmed] = useState<
-    { streamId: string; toolCallId: string; raisedAt: string }[]
-  >([]);
+  const [confirmed, setConfirmed] = useState<skill.EndTurnStalls | null>(null);
   const [busy, setBusy] = useState(false);
   // Kept per run so a stale notice never appears on another run, and so the
   // server's account survives the refetch that clears the stall list.
   const [notice, setNotice] = useState<{ runId: string; text: string } | null>(null);
   const calls = run.status === 'running' ? (run.toolCallAttention ?? []) : [];
   const shown = notice?.runId === run.id ? notice.text : null;
-  useEffect(() => {
-    if (calls.length === 0) return;
-    const timer = setInterval(() => {
-      tick(n => n + 1);
-    }, 1000);
-    return (): void => {
-      clearInterval(timer);
-    };
-  }, [calls.length]);
+  useToolCallAttentionTick(run);
   if (calls.length === 0)
     return shown === null ? null : (
       <div className="w-full px-4 py-2 text-xs text-text-secondary">
@@ -45,6 +34,7 @@ export function ToolCallAttentionSection({
     );
   const activityAfterProgress = toolCallSilenceIsInformational(run);
   const endTurn = async (): Promise<void> => {
+    if (confirmed === null) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -52,7 +42,7 @@ export function ToolCallAttentionSection({
         runId: run.id,
         text: await skill.endTurnRequest(run.id, confirmed),
       });
-      setConfirming(false);
+      setConfirmed(null);
       invalidate('runs');
       invalidate(K.run(run.id));
     } catch (error) {
@@ -60,12 +50,10 @@ export function ToolCallAttentionSection({
         runId: run.id,
         text: errorDetail(error),
       });
-      // The server refused this snapshot because the stalls changed. Keep the refusal,
-      // refresh the rows, and close the confirmation so the rejected snapshot cannot be
-      // submitted again without a fresh look at what is stalled now.
-      if (error instanceof HttpError && error.status === 409) {
-        setConfirming(false);
-        setConfirmed([]);
+      // Any server refusal ends this confirmation. Keep the message, refresh the rows,
+      // and require a fresh snapshot instead of resubmitting the rejected one.
+      if (error instanceof HttpError) {
+        setConfirmed(null);
         invalidate('runs');
         invalidate(K.run(run.id));
       }
@@ -99,7 +87,7 @@ export function ToolCallAttentionSection({
       ))}
       {allowEndTurn ? (
         <div className="mt-1">
-          {confirming ? (
+          {confirmed !== null ? (
             <div className="flex flex-wrap items-center gap-2">
               <span>
                 Record a request to end all stalled turns and their commands? The run itself keeps
@@ -116,7 +104,7 @@ export function ToolCallAttentionSection({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setConfirming(false)}
+                onClick={() => setConfirmed(null)}
                 className="rounded border border-border px-2 py-0.5 hover:bg-surface-hover disabled:opacity-50"
               >
                 Keep waiting
@@ -133,7 +121,6 @@ export function ToolCallAttentionSection({
                     raisedAt,
                   }))
                 );
-                setConfirming(true);
               }}
               className="rounded border border-border px-2 py-0.5 hover:bg-surface-hover"
             >

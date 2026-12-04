@@ -18,6 +18,7 @@ import { RunOutcomeBadge } from './RunOutcomeBadge';
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
+import { useToolCallAttentionTick } from './useToolCallAttentionTick';
 
 /** Present + non-empty — narrows `string | null | undefined` to `string`. */
 const hasValue = (v: string | null | undefined): v is string => v != null && v !== '';
@@ -142,6 +143,7 @@ function RunCardHeader({
 }): ReactElement {
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
+  useToolCallAttentionTick(run);
   const elapsed = formatElapsed(elapsedSince(run.startedAt));
   const ideWorkingPath =
     !isDocker && hasValue(run.workingPath) && !run.id.startsWith('demo-') ? run.workingPath : null;

@@ -149,7 +149,7 @@ const requestEndTurnRoute = createRoute({
     400: jsonError('Run has no stalled tools or background work to end'),
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
-    409: jsonError('The run stopped or its attention became unreadable'),
+    409: jsonError('The run stopped, its stalls changed, or its attention became unreadable'),
     500: jsonError('Server error'),
   },
 });
