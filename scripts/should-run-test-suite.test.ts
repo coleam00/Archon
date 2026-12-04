@@ -1063,11 +1063,7 @@ describe('a scheduled run', () => {
   const HEAD = 'dev-head';
   const RUNS = `actions/workflows/test.yml/runs?event=schedule&head_sha=${HEAD}&status=completed`;
   const RUN_URL = 'https://github.com/coleam00/Archon/actions/runs/9';
-  const SCHEDULED_MODES: Mode[] = [
-    'windows-full-suite',
-    'scheduled-tests',
-    'pack-fixtures',
-  ];
+  const SCHEDULED_MODES: Mode[] = ['windows-full-suite', 'scheduled-tests', 'pack-fixtures'];
   const OTHER_MODES: Mode[] = ['suite', 'workspace', 'full-matrix', 'docker-build', 'serve-binary'];
 
   const coverage = (answer: unknown) =>

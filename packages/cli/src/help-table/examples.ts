@@ -20,11 +20,11 @@ export const orderedExamples: ExampleHelp[] = [
     owner: { command: 'workflow', subcommand: 'run' },
   },
   {
-    text: 'archon workflow run archon-investigate --no-worktree --item issue-42 --input issue=42',
+    text: 'archon workflow run archon-plan --no-worktree --item issue-42 --input issue=42',
     owner: { command: 'workflow', subcommand: 'run' },
   },
   {
-    text: 'archon workflow run archon-investigate --folder --item issue-42 --input issue=42',
+    text: 'archon workflow run archon-plan --folder --item issue-42 --input issue=42',
     owner: { command: 'workflow', subcommand: 'run' },
   },
   {
@@ -32,7 +32,7 @@ export const orderedExamples: ExampleHelp[] = [
     owner: { command: 'workflow', subcommand: 'run' },
   },
   {
-    text: 'archon workflow run archon-investigate --item issue-42 --input issue=42 --dry-run --stubs ./stubs.yaml --json',
+    text: 'archon workflow run archon-plan --item issue-42 --input issue=42 --dry-run --stubs ./stubs.yaml --json',
     owner: { command: 'workflow', subcommand: 'run' },
   },
   { text: 'archon workflow runs --json', owner: { command: 'workflow', subcommand: 'runs' } },

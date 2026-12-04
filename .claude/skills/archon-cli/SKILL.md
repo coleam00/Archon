@@ -2,12 +2,12 @@
 name: archon-cli
 description: |
   Drive Archon through its CLI: run AI workflows on a repo, watch and answer the runs
-  that need a decision, drive the SDLC pack (label intake, its stages from triage to
-  land, the asks they leave, its bindings), set up Archon or change its config, and author and validate workflows.
+  that need a decision, drive the bundled SDLC reference pack (its five stages from
+  triage to land, the asks they leave, its bindings), set up Archon or change its config, and author and validate workflows.
   Use when the user says "use archon", "run archon", "archon workflow", "fix issue #N
   with archon", "have archon review this PR", "what's running / check run <id>",
   "approve/reject/answer/cancel/resume that run", "triage this issue with the SDLC
-  pack", "install the SDLC bindings", "set up archon", "configure archon", "change my archon config",
+  reference pack", "install the sdlc-reference bindings", "set up archon", "configure archon", "change my archon config",
   "create a workflow", "author a workflow", or asks how to write a better Archon prompt.
   NOT for: doing the coding work yourself. Archon delegates it to isolated runs.
 argument-hint: "[workflow | run-id | intent]"
@@ -27,15 +27,15 @@ Route by intent:
 | Run a workflow on real work | `operate/running.md` |
 | Inspect, answer, cancel or resume runs | `operate/managing-runs.md` |
 | Set up or run the software factory (the recommended factory pack, `dynamous-community/archon-software-factory`) | its README's setup guide (https://github.com/dynamous-community/archon-software-factory), then the pack's own skill (`setup/setup-and-config.md`, "Install the skills") |
-| Set up the SDLC pack on a project | the pack README's setup guide (see `operate/queues.md`, "Setting up and installing the bindings"), then `operate/queues.md` |
-| Drive the SDLC pack, or answer its asks | `operate/queues.md` |
+| Set up the bundled SDLC reference pack on a project | the pack README (see `operate/queues.md`, "Installing the bindings"), then `operate/queues.md` |
+| Drive the SDLC reference pack, or answer its asks | `operate/queues.md` |
 | Find out why a run failed or hangs | `operate/troubleshooting.md` |
 | Set up Archon or change config | `setup/setup-and-config.md` |
 | Author or change a workflow | `authoring/authoring-workflows.md` (then `node-reference.md` and `variables.md` in the same folder) |
 | Improve a node prompt or a run message | `authoring/prompting-mistakes.md` |
 
 - When the intent is clear ("build me a workflow for X", "triage issue #42 with the
-  SDLC pack"), go straight to the reference. Do not ask.
+  SDLC reference pack"), go straight to the reference. Do not ask.
 - When it is ambiguous, ask which of these the user wants.
 - On a machine where `archon doctor` fails, start with `setup/setup-and-config.md`.
 

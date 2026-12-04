@@ -548,10 +548,10 @@ Examples:
   archon workflow run archon-triage --item issue-42 --input issue=42
   archon workflow run archon-plan --cwd /path/to/repo --item issue-42 --input issue=42
   archon workflow run archon-land --item issue-42 --input issue=42 --branch feature-auth
-  archon workflow run archon-investigate --no-worktree --item issue-42 --input issue=42
-  archon workflow run archon-investigate --folder --item issue-42 --input issue=42
+  archon workflow run archon-plan --no-worktree --item issue-42 --input issue=42
+  archon workflow run archon-plan --folder --item issue-42 --input issue=42
   archon workflow run archon-triage --item issue-42 --input issue=42 --detach
-  archon workflow run archon-investigate --item issue-42 --input issue=42 --dry-run --stubs ./stubs.yaml --json
+  archon workflow run archon-plan --item issue-42 --input issue=42 --dry-run --stubs ./stubs.yaml --json
   archon workflow runs --json
   archon workflow get <run-id> --json
   archon workflow artifacts <run-id> plan.md

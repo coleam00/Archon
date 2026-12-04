@@ -270,8 +270,8 @@ scratch PostgreSQL you started for it. With no server named it exits before conn
 not read `DATABASE_URL` from `.env`. A statement that applies cleanly to a fresh install can
 abort the whole apply on an upgrade, and nothing before that job catches it.
 
-**SDLC workflows**: We do not accept pull requests from outside contributors
-that change `.archon/workflows/sdlc/`. Open an issue instead and describe the
+**The SDLC reference pack**: We do not accept pull requests from outside contributors
+that change `.archon/workflows/sdlc-reference/`. Open an issue instead and describe the
 problem or change you want the maintainers to consider. Maintainers change the
 pack through pull requests that deliver an accepted issue.
 

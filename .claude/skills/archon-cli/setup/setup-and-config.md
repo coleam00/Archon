@@ -20,9 +20,9 @@ person needs them, else to Config files. Only set up what is actually broken.
 
 The first run in a checkout Archon has not seen registers the project before it
 starts. On an install with many projects that takes a few seconds.
-To set up the SDLC pack on a project, read `../operate/queues.md` ("Setting up and
-installing the bindings"): it points at the pack README's setup guide, which is the
-source of truth.
+To set up the bundled SDLC reference pack on a project, read `../operate/queues.md`
+("Installing the bindings"): it points at the pack README, which is the source of
+truth.
 
 ## Install
 
@@ -141,7 +141,7 @@ archon auth github                  # GitHub identity via device flow
 ## The forge plugin
 
 "Forge" is Archon's connection to the code host (GitHub): pack workflows read and
-write issues and pull requests through a forge plugin. The SDLC pack and the
+write issues and pull requests through a forge plugin. The SDLC reference pack and the
 software factory need it, plus a GitHub credential (`gh auth login`, or `GH_TOKEN`
 or `GITHUB_TOKEN`):
 

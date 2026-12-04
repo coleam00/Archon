@@ -17,7 +17,7 @@ From the multi-repo root, run any workflow with `--folder`. The first run regist
 
 ```bash
 cd ~/platform          # contains auth-service/, billing-service/, ... — with or without git at the root
-archon workflow run archon-investigate --folder "How do these services call each other?"
+archon workflow run build-change --folder "Make the services share one auth client"
 # → Registered folder project "platform" (~/platform)
 # → Folder project — running in place (no worktree isolation).
 ```

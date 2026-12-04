@@ -169,8 +169,8 @@ tiers:
   small: { provider: pi, model: minimax-m3 }
 
 # Model aliases — custom refs. Project workflows can name one directly; a bundled
-# workflow names one in a preference list that ends in a tier, such as the SDLC pack's
-# '@implementer' or '@reviewer', so an unset alias falls back to that tier.
+# workflow names one in a preference list that ends in a tier, such as the SDLC reference
+# pack's '@implementer' or '@review', so an unset alias falls back to that tier.
 aliases:
   '@reasoning': { provider: claude, model: opus, effort: max }
 

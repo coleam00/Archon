@@ -134,8 +134,8 @@ required, and an undeclared name is refused.
 archon workflow run archon-triage --item issue-42 --input issue=42 --detach
 ```
 
-Inputs and a message can be combined. Every SDLC stage takes the issue as `issue` and
-runs on its item; `queues.md` lists how to start each one.
+Inputs and a message can be combined. Every SDLC reference stage takes the issue as `issue` and
+runs on its item; `queues.md` says how to start each one.
 
 ## Monitoring
 
@@ -177,10 +177,7 @@ wait B` sleeps on A while B pauses unattended).
 **Status is not verdict.** A `completed` run can carry a negative `outcome`. Read it
 with `get --json`, find the report under `leave_behind.artifactFiles`, and use a
 separate `get --verbose --json` call for node summaries. Read the report before
-telling the user what the run concluded. For the bundled SDLC workflows the report
-may list discoveries: findings outside the run's scope. The run records them but
-files nothing; `archon-discoveries` decides and files them once the item's change lands
-(see `queues.md`).
+telling the user what the run concluded.
 
 ## Continuing finished work
 

@@ -43,15 +43,16 @@ Docker, source installs and older x64 CPUs without AVX2 are covered in [Installa
 
 ## 3. Run a workflow
 
-In any git repository:
+In a clone of a GitHub repository, with an open issue to try it on:
 
 ```bash
 cd your-project
+archon plugin add coleam00/Archon/plugins/forge-github
 archon workflow list
-archon workflow run archon-investigate "Why does the login test fail?"
+archon workflow run archon-triage --item issue-<n> --input issue=<n>
 ```
 
-`archon-investigate` traces the question through your code until it can prove the answer, and leaves the repository as it found it. The run streams to your terminal and ends with its report.
+`archon-triage` checks the issue against your code and decides what it needs next. It reads the checkout without changing it, but it may comment on the issue or close a duplicate. It reaches GitHub through the forge plugin, using your `gh auth login` (or `GH_TOKEN`). The run streams to your terminal and ends with its report.
 
 ## 4. Read the result
 
@@ -106,10 +107,10 @@ BRIEF
 archon workflow run archon-triage --item issue-<n> --input issue=<n> --detach
 ```
 
-`archon-triage` is the first stage of the bundled `sdlc` pack: it judges the issue and routes it to investigate, plan, build or split. With the pack's bindings installed, each stage starts the next one, up to a merged pull request; without them, start each stage the same way. The pack reaches GitHub through the forge plugin, so run `archon plugin add coleam00/Archon/plugins/forge-github` first; your `gh auth login` (or `GH_TOKEN`) is the credential it uses. `--detach` starts the run in the background and returns at once.
+`archon-triage` is the first stage of the bundled `sdlc-reference` pack: it routes the issue to plan or build, or asks its author questions. With the pack's bindings installed, each stage starts the next one, up to a merged pull request; without them, start each stage the same way. `--detach` starts the run in the background and returns at once.
 
 ## Next steps
 
 - [Build your first workflow](/getting-started/first-workflow/)
-- [The SDLC factory](/getting-started/sdlc-factory/): the bundled software factory, from issue to merge
+- [Software factory](/getting-started/sdlc-factory/): the recommended factory and the bundled reference pack
 - [Configuration](/getting-started/configuration/): project settings and environment variables

@@ -1,4 +1,0 @@
-# This repository's values for the SDLC pack's settings (`.archon/workflows/sdlc/.pack/pack.yaml`).
-settings:
-  ci: forge
-  land_policy: .archon/sdlc/policy/merge.md

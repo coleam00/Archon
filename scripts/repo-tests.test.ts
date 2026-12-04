@@ -189,11 +189,7 @@ describe('testSetRuns', () => {
       JSON.stringify({ scripts: { test: PACKAGE_TEST_RUNNER } })
     );
     const runs = testSetRuns(
-      [
-        'packages/a/src/x.test.ts',
-        'packages/a/src/y.test.ts',
-        'scripts/s.test.ts',
-      ],
+      ['packages/a/src/x.test.ts', 'packages/a/src/y.test.ts', 'scripts/s.test.ts'],
       'scheduled',
       root
     );

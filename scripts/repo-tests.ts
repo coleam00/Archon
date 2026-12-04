@@ -80,12 +80,12 @@ export function planStepCommand(step: RootTestStep, root = REPO_ROOT): string[] 
   if (step.kind === 'root') {
     const files = rootStepFiles(step, root);
     const scheduled = new Set(selectTestSetFiles(root, files, 'scheduled'));
-    if (scheduled.size === 0) return rootTestCommand(step.selectors);
+    if (scheduled.size === 0) return bunTestCommand(step.selectors);
     const kept = files.filter(file => !scheduled.has(file));
     // `bun test` with no path would run every test under the repository root.
     if (kept.length === 0)
       throw new Error(`Every test under ${step.selectors.join(' ')} is scheduled-only`);
-    return rootTestCommand(kept.map(file => `./${file}`));
+    return bunTestCommand(kept.map(file => `./${file}`));
   }
   // A negated filter alone already leaves out the root package, so no `'*'` goes beside it.
   const solo = ROOT_TEST_PLAN.flatMap((other: RootTestStep): string[] =>

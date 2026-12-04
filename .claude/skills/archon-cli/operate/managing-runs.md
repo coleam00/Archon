@@ -88,7 +88,7 @@ unclear, risky, or outside what they have told you.
 2. Choose one of the declared choices. When none fits and the item offers `other`,
    choose it and say what to do instead.
 3. Give a reason in the text. Workflows record the answer's text with the decision,
-   and the SDLC pack hands every answer on an item to every later stage on it, oldest
+   and the SDLC reference pack hands every answer on an item to every later stage on it, oldest
    first, as a decision already made. A bare choice teaches the next run nothing.
 4. Answer detached, so the continuation does not run in your shell:
 
@@ -316,31 +316,6 @@ result. When some slots did not complete, `workflow get <run-id>` prints a
 
 Report outcomes with their evidence: "completed, review verdict ready:false —
 2 findings remain, report at <path>" beats "done".
-
-## Discoveries: the SDLC pack's out-of-scope findings
-
-A convention of the bundled SDLC workflows (`archon-investigate`, `archon-plan`,
-`archon-build`, `archon-review`), not of workflows in general. They and the review lenses
-record proven findings that fall outside the run's accepted scope as discovery records
-instead of blocking findings: raw per-producer files at
-`<artifacts>/discoveries/*.json` (records of `title`, `claim`, `evidence`, `relation:
-unrelated | scope_conflict | note`, `source_node`), consolidated by the review into
-the verdict's `discoveries` records and a readable `discoveries.md`.
-
-The run that found them files nothing. Its terminal report counts them and names their files, and
-once the item's change lands, `archon-discoveries` decides every discovery the item's
-runs recorded: file an issue with a full brief, track it on the open issue that already
-covers it, drop it with a reason, or ask an operator. Let that stage decide them rather
-than filing discoveries by hand (see `queues.md`).
-
-When the user asks about one run's discoveries before a drain has run:
-
-1. When the report's Discoveries line counts any, open
-   `discoveries.md` (find it through `leave_behind.artifactFiles`).
-2. On a failed run, also check the raw `discoveries/*.json` records: consolidation
-   runs late, so a run that died mid-flight can hold records no report mentions.
-3. Tell the user what the run found. Do not re-litigate the verdict from them:
-   `unrelated` and `note` records never affected the run's readiness.
 
 ## When a run looks wrong
 

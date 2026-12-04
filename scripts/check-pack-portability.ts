@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 
-/** The bundled SDLC pack: every file under it must work for any project. */
-export const PACK_ROOT = '.archon/workflows/sdlc';
+/** The bundled SDLC reference pack: every file under it must work for any project. */
+export const PACK_ROOT = '.archon/workflows/sdlc-reference';
 
 /**
  * References that name this repository's owners, trackers or vendors. A project
@@ -18,14 +18,18 @@ const LEAKS: readonly { readonly pattern: RegExp; readonly what: string }[] = [
 ];
 
 /**
- * The one exception: the maintained GitHub forge plugin's install id names the
- * repository that publishes it, which is the same for every project. It may appear as
- * the whole install command in the setup guide.
+ * The exceptions, each the same for every project and each only in the README: the
+ * maintained GitHub forge plugin's install command, and the link to the queue-based SDLC
+ * pack that shipped bundled up to 0.18.0, which now lives in its own repository.
  */
 const ALLOWED: readonly { readonly file: string; readonly line: RegExp }[] = [
   {
     file: `${PACK_ROOT}/README.md`,
     line: /^archon plugin add coleam00\/Archon\/plugins\/forge-github$/,
+  },
+  {
+    file: `${PACK_ROOT}/README.md`,
+    line: /^ {2}\[Wirasm\/archon-sdlc-pack\]\(https:\/\/github\.com\/Wirasm\/archon-sdlc-pack\)\.$/,
   },
 ];
 

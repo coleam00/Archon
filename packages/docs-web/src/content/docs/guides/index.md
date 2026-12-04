@@ -39,9 +39,9 @@ Support varies by provider. See the [provider capability matrix](/reference/prov
 
 ## Bundled Workflows
 
-Archon ships the `sdlc` workflow pack, a software factory from an incoming issue to a merged pull request. [The SDLC factory](/getting-started/sdlc-factory/) introduces it and points at its setup guide, and [SDLC pack workflows](/reference/sdlc-workflows/) describes each workflow.
+Archon ships the `sdlc-reference` workflow pack, a five-stage reference for building your own pack that takes an issue to a merged pull request. [SDLC reference pack](/reference/sdlc-workflows/) describes it. For a factory to run as it is, see [Software factory](/getting-started/sdlc-factory/).
 
-To customize the pack, copy the whole `.archon/workflows/sdlc/` folder from the Archon repository into your project's `.archon/workflows/` and modify it -- same-named workflows override the bundled ones. Copy the pack rather than one workflow folder: its stages hand work to each other through the bindings in `sdlc/.pack/pack.yaml` and share policy documents in `sdlc/.shared/policy/`. The pack's README has a short section on building a pack of your own the same way.
+To build on the pack, copy the whole `.archon/workflows/sdlc-reference/` folder from the Archon repository into your project's `.archon/workflows/` and modify it. Copy the pack rather than one workflow folder: its stages hand work to each other through the bindings in `sdlc-reference/.pack/pack.yaml` and share policy documents in `sdlc-reference/.shared/policy/`. The pack's README says how to make it yours.
 
 ## Advanced
 

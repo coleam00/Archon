@@ -1,0 +1,61 @@
+name: archon-land
+description: |
+  Land one reviewed pull request. Reads the pull request, its checks and its threads now,
+  judges it against the project's land policy, and merges it pinned to the commit it
+  checked, sends it back to its builder, or asks an operator. The forge records the merge
+  on the item.
+
+  Starts when a review approves, when an operator takes a change as it is or answers
+  `land`, or by hand on the change's branch:
+  `archon workflow run archon-land --item issue-<n> --input issue=<n> --branch <branch>`.
+
+model: ['@merge', large]
+mutates_checkout: false
+
+# The pack's settings (`.pack/pack.yaml`) reach every workflow of the pack as inputs, so
+# the prompt reads the project's `ci` setting as `$INPUTS.ci` without declaring it here.
+
+inputs:
+  issue:
+    description: The number of the issue whose change this is.
+  repo_host:
+    default: ""
+    description: The host of the repository. Empty means the checkout's `origin` remote.
+  repo_path:
+    default: ""
+    description: The repository on its host. Empty means the checkout's `origin` remote.
+  answers:
+    default: "None."
+    description: Every answer an operator gave on this item, oldest first.
+  review:
+    result_of: archon-review
+    description: What the latest review ended with, including the commit it reviewed.
+  earlier:
+    result_of: archon-land
+    description: What the last land run on this item ended with. An ask it left names the commit an answer approves.
+
+returns:
+  node: land
+  outcome: outcome
+  asks: asks
+  # A merged change finishes the item.
+  ends: [merged]
+  summary: summary
+  options:
+    - { id: land, does: 'Approves the pull request at the commit the question names. The land stage runs again and merges it if nothing changed since.', cost: 'The change lands on the branch everyone builds on.' }
+    - { id: send-back, does: 'The builder continues the change with your answer, and it is reviewed again.', cost: 'One more build, review and land round.' }
+    - { id: stop, does: 'Nothing more runs. An operator merges or closes the change by hand.', cost: 'The item stops here unless someone takes it on.' }
+
+nodes:
+  - id: land
+    command: land
+    output_format:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [merged, return, ask] }
+        pull_request: { type: string, description: 'The URL of the pull request.' }
+        head: { type: string, description: 'The full commit the decision is about.' }
+        summary: { type: string, description: 'The decision and the facts behind it, in a few sentences an operator can check.' }
+        report: { type: string, description: 'The absolute path of land.md.' }
+      required: [outcome, pull_request, head, summary, report]
