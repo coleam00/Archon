@@ -65,3 +65,9 @@ export const runStopReasonSchema = z.object({
   signal: runStopSignalSchema.optional(),
 });
 export type RunStopReason = z.infer<typeof runStopReasonSchema>;
+
+/**
+ * Metadata key for a run ended by its own `cancel:` node: which node, and the reason it gave.
+ * The store writes it in the update that cancels the run, only when that cancellation wins.
+ */
+export const CANCELLED_BY_NODE_METADATA_KEY = 'cancelled_by_node';

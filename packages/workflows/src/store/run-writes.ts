@@ -2,7 +2,10 @@ import { hostname } from 'node:os';
 import { serializeNodeStateRecord } from '../node-record-serialization';
 import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { PAUSE_CAUSE_METADATA_KEY, type PauseCause } from '../schemas/pause-cause';
-import type { RunCancelReason } from '../schemas/run-terminal-reason';
+import {
+  CANCELLED_BY_NODE_METADATA_KEY,
+  type RunCancelReason,
+} from '../schemas/run-terminal-reason';
 import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
 import {
   OPERATOR_PAUSE_METADATA_KEY,
@@ -169,6 +172,31 @@ export function sourceReleaseMetadata(
     continuation_retry_at: release.retryAt,
     [PAUSE_CAUSE_METADATA_KEY]: 'source_release' satisfies PauseCause,
   };
+}
+
+/**
+ * What a won cancellation merges into the run's metadata: the ending `cancel:` node, if any.
+ * A store merges it only into a run that had not failed, so a run another writer failed first
+ * ends as a plain cancel that names no node.
+ */
+export function cancelledByNodeMetadata(
+  event: WorkflowCancellationEventDetails | undefined
+): Record<string, unknown> {
+  if (event?.cancel_reason !== 'halt_node' || event.step_name === undefined) return {};
+  return {
+    [CANCELLED_BY_NODE_METADATA_KEY]: { node_id: event.step_name, reason: event.reason ?? '' },
+  };
+}
+
+/**
+ * `cancelledByNodeMetadata` as the JSON a SQL store merges: one patch for a `cancel:` node,
+ * none for every other cancel, whose update leaves the run's metadata untouched.
+ */
+export function cancelledByNodePatch(
+  event: WorkflowCancellationEventDetails | undefined
+): string[] {
+  const metadata = cancelledByNodeMetadata(event);
+  return CANCELLED_BY_NODE_METADATA_KEY in metadata ? [JSON.stringify(metadata)] : [];
 }
 
 /** The row every store's source release commits with its write. */

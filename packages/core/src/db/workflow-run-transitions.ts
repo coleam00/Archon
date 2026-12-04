@@ -11,7 +11,7 @@ import {
   mutableRunMetadata,
   SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/run-metadata';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { type IWorkflowStore, cancelledByNodePatch } from '@archon/workflows/store';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import {
   claimedFailureStatuses,
@@ -614,16 +614,16 @@ export async function cancelWorkflowRun(
   event?: WorkflowCancellationEventDetails,
   options?: { pendingOnly?: true }
 ): Promise<{ cancelled: boolean }> {
-  const dialect = getDialect();
+  const byNode = cancelledByNodePatch(event);
   let result: Awaited<ReturnType<IDatabase['query']>>;
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
       const update = await query(
         `UPDATE remote_agent_workflow_runs
-         SET status = 'cancelled', completed_at = ${dialect.now()}
-         WHERE id = $1 AND status NOT IN (${CANCELLATION_NOOP_WORKFLOW_STATUSES.map((_, index) => `$${index + 2}`).join(', ')})${options?.pendingOnly ? " AND status = 'pending'" : ''}`,
-        [id, ...CANCELLATION_NOOP_WORKFLOW_STATUSES]
+         SET status = 'cancelled', completed_at = ${getDialect().now()}${byNode.length > 0 ? `, metadata = CASE WHEN status = 'failed' THEN metadata ELSE ${getDialect().jsonMerge('metadata', 2)} END` : ''}
+         WHERE id = $1 AND status NOT IN (${CANCELLATION_NOOP_WORKFLOW_STATUSES.map((_, index) => `$${index + 2 + byNode.length}`).join(', ')})${options?.pendingOnly ? " AND status = 'pending'" : ''}`,
+        [id, ...byNode, ...CANCELLATION_NOOP_WORKFLOW_STATUSES]
       );
       if ((update.rowCount ?? 0) > 0) {
         const { step_name, ...data } = event ?? {};
