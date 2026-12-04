@@ -66,13 +66,15 @@ async function installTimer(request: ScheduleRequest, target: NativeScheduleTarg
   const bindingId = config.binding.bindingId;
   if (!config.schedule)
     throw new Error(
-      `Binding '${bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --config ${shellQuote(configPath)}`
+      `Binding '${bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellQuote(configPath)}`
     );
   await request.assertKnownRunAsUser();
   const [executable, ...prefix] = cliProgramArguments();
   await installNativeSchedule(
     {
       id: target.id,
+      // `--config`, not `--binding`: the job an earlier release installed under this id spells
+      // it that way, and a reinstall compares the definitions before replacing one.
       programArguments: [executable, ...prefix, 'trigger', 'fire', '--config', configPath],
       workingDirectory: config.binding.launch.cwd,
       archonHome: target.archonHome,

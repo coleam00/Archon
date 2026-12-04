@@ -128,6 +128,25 @@ export async function githubRequest(
   }
 }
 
+const repositorySchema = z.object({
+  html_url: z.url(),
+  // Absent for some tokens; the write then answers for the permission.
+  permissions: z.object({ push: z.boolean() }).optional(),
+});
+
+/**
+ * The repository as the token sees it. `permissions.push` is false when GitHub says the token
+ * cannot push, which matters before a write GitHub would otherwise accept and quietly cut down.
+ */
+export async function readRepository(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef
+): Promise<z.infer<typeof repositorySchema>> {
+  const { root, path } = location(repo);
+  return repositorySchema.parse(await githubRequest(fetchImpl, token, `${root}/repos/${path}`));
+}
+
 export async function githubPages<T>(
   fetchImpl: Fetch,
   token: string,

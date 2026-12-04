@@ -15,6 +15,7 @@ import { resolveWorkflow } from './graph-plan';
 import type { CapturedSourceOwner } from './run-source';
 import type { IWorkflowStore, WorkflowEventInput } from './store';
 import type { WorkflowEventRow } from './schemas/workflow-event';
+import type { IncludeCommandContent } from './compiled-command';
 
 const DEFAULT_NODE = { id: 'default', command: 'test-command' };
 
@@ -211,4 +212,16 @@ export function workflowStoreDouble<S extends object = IWorkflowStore>(
   }
   // Sound: every key the copy lacks resolves through the prototype's fallback.
   return double as NotInferred<S>;
+}
+
+/** Include-expansion command bodies from plain text, as a flat command scope finds them. */
+export function commandBodies(
+  entries: Iterable<readonly [string, string | null]>
+): Map<string, IncludeCommandContent> {
+  return new Map(
+    [...entries].map(([name, content]) => [
+      name,
+      content === null ? null : { kind: 'found', path: `${name}.md`, content },
+    ])
+  );
 }

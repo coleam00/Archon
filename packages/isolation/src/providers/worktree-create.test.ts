@@ -436,7 +436,12 @@ describe('task branches', () => {
   });
 
   test("does not remove another attempt's worktree when add fails", async () => {
-    execSpy.mockRejectedValueOnce(new Error('checkout interrupted'));
+    execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
+      if (args.includes('worktree') && args.includes('add')) {
+        throw new Error('checkout interrupted');
+      }
+      return { stdout: '', stderr: '' };
+    });
     mockAccess.mockRejectedValueOnce(errno('ENOENT')).mockResolvedValue(undefined);
     readWorktreeLockSpy.mockResolvedValue({
       reason: 'archon: worktree setup in progress: other-attempt',

@@ -69,11 +69,15 @@ async function checkNativeKeyHelper(
           'check-credential',
           settings.apiKeyHelper,
         ],
-        { signal: request.signal },
+        { signal: request.signal, windowsHide: true },
         onResult
       );
     } else {
-      exec(settings.apiKeyHelper, { cwd: request.cwd, env, signal: request.signal }, onResult);
+      exec(
+        settings.apiKeyHelper,
+        { cwd: request.cwd, env, signal: request.signal, windowsHide: true },
+        onResult
+      );
     }
   });
 }

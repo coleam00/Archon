@@ -173,7 +173,7 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 | PATCH | `/api/codebases/{id}` | Rename a codebase |
 | DELETE | `/api/codebases/{id}` | Delete a codebase after container cleanup |
 | GET | `/api/codebases/{id}/environments` | List isolation environments for a codebase |
-| GET | `/api/codebases/{id}/forge` | The codebase's repository on its forge, as `ProjectForge`: `none` for a folder, a remote no forge plugin claims, or a remote whose plugin does not declare `repo.overview`, `unresolved` with the error when the forge could not be determined, or `forge` with the plugin that answered and its [`repo.overview`](/reference/forge/#work-item-writes), which is `ok` with the facts and counts or `failed` with the error kind and a remedy. A successful read answers the same codebase and user for 60 seconds from when it arrives, and a request made while a read is in flight joins it. `?refresh=true` reads the forge again inside that time and later requests get its answer; refreshes that arrive together share one read, however long it takes, and a refresh that fails leaves nothing cached. The read uses the caller's own forge credential, as a run for that user would: with per-user GitHub on, a user with no connected token gets a `no_credential` failure, never the server's shared credential, including one a configured `token_env` names. Where web authentication is required a caller whose identity cannot be resolved gets 401, or 503 when the identity backend is unavailable, rather than a read with a shared one |
+| GET | `/api/codebases/{id}/forge` | The codebase's repository on its forge, as `ProjectForge`: `none` for a folder, a remote no forge plugin claims, or a remote whose plugin does not declare `repo.overview`, `unresolved` with the error when the forge could not be determined, or `forge` with the plugin that answered and its [`repo.overview`](/reference/forge/#work-item-writes), which is `ok` with the facts and counts or `failed` with the error kind and a remedy. A successful read answers the same codebase and user for 60 seconds from when it arrives, and a request made while a read is in flight joins it, except a refresh, which joins only another refresh. `?refresh=true` reads the forge again inside that time and later requests get its answer; refreshes that arrive together share one read, however long it takes, and a refresh that fails leaves nothing cached. The read uses the caller's own forge credential. With per-user GitHub on, a GitHub-family read of a github.com repository (including one addressed as `github.com:443`) uses only the caller's own github.com token, under whichever variable the read selects, including a configured `token_env`. A connected user's read for another GitHub host such as GitHub Enterprise gets a `no_credential` failure, never the server's shared credential nor a github.com token. So does a user with no connected token, unless `ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK` is set, which gives them the server's shared credential as it does a run. A read on another forge takes its credential from the server's environment and never receives the caller's GitHub token, even under a GitHub-style variable such as `GH_TOKEN`. Where web authentication is required a caller whose identity cannot be resolved gets 401, or 503 when the identity backend is unavailable, rather than a read with a shared one |
 | POST | `/api/codebases/base-branch` | Inspect the remote default branch without registering a project |
 | GET | `/api/codebases/{id}/config` | Get a codebase's merged config (defaults, global and its `.archon/config.yaml`) with secrets removed; `envKeys` lists its `env:` key names only |
 | GET | `/api/codebases/{id}/env` | List a codebase's environment variable keys (values are never returned) |
@@ -575,8 +575,11 @@ Query parameters include status filters, date ranges, and pagination. Used by th
 contains an unsupported persisted status. Counts cover the filtered set before the status
 filter and pagination, so a bad row can fail the request even when it is outside the selected
 status or page. The response is HTTP 500 (`Failed to list dashboard runs`), with no partial
-list or counts. Server logs record `WorkflowStatusReadError` with an offending run ID and
-exact stored value; the HTTP error does not include those details.
+list or counts. Server logs record `WorkflowStatusReadError` with the exact stored value and,
+when the server can still find one, an offending run ID. The counts group by status without
+reading a run, so the server looks up a run with the unsupported status only when it rejects.
+If that lookup fails or the run was deleted in between, `workflowRunId` is `null`. The HTTP
+error does not include those details.
 
 Each run includes `active_nodes`, ordered by unresolved `node_started` event order. Completion,
 failure, and both skip lifecycle events remove a node; `node_suspended` keeps it active; a retrying start adds it again. Concurrent
@@ -584,6 +587,37 @@ nodes remain separate entries. The compatibility fields `current_step_name` and
 `current_step_status` are populated only when exactly one node is active, and are `null` for zero
 or multiple active nodes. `total_steps` is `null`; observed lifecycle events do not define the
 workflow's total node count. This state describes node lifecycle, not process-owner liveness.
+
+Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
+`null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
+has titled it (`archon workflow title` sets it). The key is opaque: nothing derives a title or
+a link from it, and the title is served as it was recorded. A `workflow:` child run records no
+item of its own, so both fields are `null` on it even though it works on its root run's item;
+read them from the root run.
+
+A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of
+`GET /api/runs/attention`, and for a run whose node records could not be read. `progress.steps`
+lists one entry per top-level node of the run's recorded graph, in authored order, with its
+state, once it has started its start time, and its duration once it has ended. A started step
+also carries the `provider`, `model`, `tier` and `effort` its latest start recorded, each only
+when recorded: the configuration the run resolved then, not the current one. A `bash:`,
+`script:` or `workflow:` step runs no model and carries none, and an agent step left to its
+provider's default model carries no `model`. A started `bash:` or `script:` step carries
+`command: true`; no other step does. `model` is the requested model, not the id the
+provider reports back. `progress.last_observed_at` is the later of the run's heartbeat
+(`last_activity_at`) and the time of its newest event. Only an agent node and a `loop:` node
+record events while they run. Every other kind records nothing until it ends: a `bash:` or
+`script:` node, a `workflow:` node waiting on its child run, an `approval:` gate, a `wait:`
+node, a `cancel:` node, an `include:` node with `fan_out:`, and a `loop_group:` container.
+`progress.silent_by_design` is `true` while the run has running nodes and all of them, nested
+ones included, are of those kinds. The Console does not raise its quiet warning for such a run
+because the engine cannot observe these steps, not because the run is healthy: a hung command
+looks the same as a long one. `progress.last_message` is the agent message chunk the run
+stored last, with its node and time; it is usually a whole reply block, and the tail of one when the provider flushed the
+block early. Its text is cut to 500 characters and marked `truncated` when longer.
+`progress.branch` is the branch of the run's worktree or container environment and
+`progress.base_branch` the base branch the run was dispatched with; each is `null` when the
+run recorded none.
 
 Process-owner liveness is `owner_observation`, which dashboard runs and the run in
 `GET /api/workflows/runs/{runId}` carry. The server observes it per request, by the rule

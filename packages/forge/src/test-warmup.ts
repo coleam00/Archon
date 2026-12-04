@@ -11,7 +11,10 @@ import { spawn } from 'node:child_process';
 
 beforeAll(async () => {
   await new Promise<void>(resolve => {
-    const child = spawn(process.execPath, ['-e', '0'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['-e', '0'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
     child.stdin.end();
     child.stdout.resume();
     child.stderr.resume();

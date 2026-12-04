@@ -90,6 +90,7 @@ export const dryRunTraceEntrySchema = z.discriminatedUnion('state', [
   dryRunTraceBaseSchema.extend({
     state: z.literal('failed'),
     reason: z.string(),
+    kind: z.literal('operational').optional(),
   }),
   dryRunTraceBaseSchema.extend({
     state: z.literal('paused'),
