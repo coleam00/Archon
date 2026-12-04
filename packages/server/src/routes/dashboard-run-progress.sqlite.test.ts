@@ -9,7 +9,10 @@ import { RUN_GRAPH_METADATA_KEY } from '@archon/workflows/schemas/terminal-recor
 
 const { SqliteAdapter, sqliteDialect } = await import('@archon/core/db/adapters/sqlite');
 const db = new SqliteAdapter(':memory:');
+// Read before the mock replaces it: only the pool and dialect are rerouted, the rest stays real.
+const realConnection = await import('@archon/core/db/connection');
 mock.module('@archon/core/db/connection', () => ({
+  ...realConnection,
   pool: db,
   getDatabase: () => db,
   getDialect: () => sqliteDialect,
