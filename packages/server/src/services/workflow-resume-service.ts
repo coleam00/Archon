@@ -210,7 +210,7 @@ async function admitFromServer(
           let message: string;
           let resultRunId: string;
           if (result.success) {
-            if (result.summary === undefined) return;
+            if (!('summary' in result) || result.summary === undefined) return;
             message = result.summary;
             resultRunId = result.workflowRunId;
           } else {

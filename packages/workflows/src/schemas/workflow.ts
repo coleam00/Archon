@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { WORKFLOW_SOURCES } from '@archon/paths/workflow-source';
 import type { deadlineWaitCursor } from '../store';
 import type { WorkflowRunStatus } from './workflow-run';
+import type { CancelledByNode } from './run-terminal-reason';
 import {
   dagNodeSchema,
   effortLevelSchema,
@@ -475,6 +476,12 @@ export type LoadCommandResult =
  */
 export type WorkflowExecutionResult =
   | { success: true; workflowRunId: string; summary?: string }
+  | {
+      success: true;
+      workflowRunId: string;
+      /** The run's own `cancel:` node ended it: the ending the workflow chose, not a failure. */
+      cancelledByNode: CancelledByNode;
+    }
   | {
       success: false;
       workflowRunId?: string;

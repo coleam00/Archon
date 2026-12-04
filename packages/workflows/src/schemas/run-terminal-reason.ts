@@ -71,3 +71,20 @@ export type RunStopReason = z.infer<typeof runStopReasonSchema>;
  * The store writes it in the update that cancels the run, only when that cancellation wins.
  */
 export const CANCELLED_BY_NODE_METADATA_KEY = 'cancelled_by_node';
+
+/** Non-strict on purpose, like `runStopReasonSchema`: a newer binary may add a field. */
+const cancelledByNodeSchema = z.object({ node_id: z.string(), reason: z.string() });
+
+/** The node that ended a run, and the reason it gave. */
+export interface CancelledByNode {
+  nodeId: string;
+  reason: string;
+}
+
+/** The node and reason of a run ended by its own `cancel:` node; undefined for every other run. */
+export function readCancelledByNode(
+  metadata: Record<string, unknown> | undefined
+): CancelledByNode | undefined {
+  const parsed = cancelledByNodeSchema.safeParse(metadata?.[CANCELLED_BY_NODE_METADATA_KEY]);
+  return parsed.success ? { nodeId: parsed.data.node_id, reason: parsed.data.reason } : undefined;
+}
