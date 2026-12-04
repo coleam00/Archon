@@ -31,12 +31,22 @@ const originalArchonHome = process.env.ARCHON_HOME;
 const originalDatabaseUrl = process.env.DATABASE_URL;
 let root = '';
 
-function launch(): PreparedWorkflowLaunch {
+function launch({
+  codebaseId = CODEBASE_ID,
+  cwd,
+}: {
+  codebaseId?: string;
+  cwd?: string;
+} = {}): PreparedWorkflowLaunch {
   const id = crypto.randomUUID();
   return {
     version: 2,
-    run: { id, workflow_name: 'test', codebase_id: CODEBASE_ID, user_message: '', metadata: {} },
-    execution: { cwd: `/tmp/test/${id}`, conversationId: id, isolation: { kind: 'in-place' } },
+    run: { id, workflow_name: 'test', codebase_id: codebaseId, user_message: '', metadata: {} },
+    execution: {
+      cwd: cwd ?? `/tmp/test/${id}`,
+      conversationId: id,
+      isolation: { kind: 'in-place' },
+    },
   };
 }
 
@@ -186,17 +196,37 @@ describe('install hold', () => {
       (await store.listStoppedItemRuns()).flatMap(entry => ('id' in entry ? [entry.id] : []));
     expect(await stopped()).toEqual([run.id]);
 
+    const holder = launch();
+    expect(
+      await store.admitResourceStart({
+        resource: 'pool',
+        capacity: 1,
+        hostId: 'host',
+        overlap: 'queue',
+        launch: holder,
+      })
+    ).toMatchObject({ status: 'admitted' });
+
     // Waiting before preparation, the start names the item: the item reads once, as held, not
     // a held start beside the stale stop. Preparing it keeps that true.
     const receiptId = await accept(store, binding(project), 'issue-2');
+    await store.setInstallHold({ setBy: 'operator' });
     expect(await stopped()).toEqual([]);
+    expect(await bindingStatus(receiptId)).toEqual({ status: 'pending', owner: null });
+
+    await store.liftInstallHold();
     const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
     await store.claimStartBindingPreparation(identity);
     expect(await stopped()).toEqual([]);
 
-    // Prepared, it is a queued start nothing linked to a run caused: the old stop is what the
-    // item needs again until that start's run exists.
-    await store.completeStartBindingPreparation({ ...identity, launch: launch() });
+    // Prepared on the item's own project with the resource held, it is a queued start nothing
+    // linked to a run caused: the old stop is what the item needs again until that start's run
+    // exists.
+    const prepared = launch({ codebaseId: codebase.id, cwd: project });
+    expect(
+      await store.completeStartBindingPreparation({ ...identity, launch: prepared })
+    ).toMatchObject({ status: 'queued', requestId: prepared.run.id });
+    expect(await store.getWorkflowRun(prepared.run.id)).toBeNull();
     expect(await stopped()).toEqual([run.id]);
   });
 
@@ -379,7 +409,7 @@ describe('install hold', () => {
           overlap: 'queue',
           launch: prepared,
         });
-      const holders = Array.from({ length: capacity }, launch);
+      const holders = Array.from({ length: capacity }, () => launch());
       for (const holder of holders) await direct(holder);
       const older = launch();
       expect(await direct(older)).toMatchObject({ status: 'queued' });
