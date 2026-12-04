@@ -52,6 +52,8 @@ import {
   mockUpdateConversation,
   mockUpdateSession,
   mockUpdateWorkflowRun,
+  mockCancelWorkflowRun,
+  mockCancelResumableRunsForConversation,
 } from './orchestrator-agent-db-mocks';
 import { makeConfig, makeConversation, makeRun } from './orchestrator-agent-fixtures';
 import {
@@ -472,8 +474,9 @@ mock.module('../workflows/store-adapter', () => ({
       getWorkflowRun: mockGetWorkflowRunDb,
       findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
       createWorkflowRun: mockCreateWorkflowRun,
-      updateWorkflowRun: async () => {},
+      updateWorkflowRun: mockUpdateWorkflowRun,
       failWorkflowRun: mockFailPreparedRun,
+      cancelWorkflowRun: mockCancelWorkflowRun,
     },
     sealRunConfig: (_layer: unknown, source: unknown) => ({
       version: 1,
@@ -503,6 +506,8 @@ mock.module('../db/workflows', () => ({
   getWorkflowRunForAttention: mockGetWorkflowRunDb,
   listResumableRunsByParentConversation: mockListResumableRunsByParentConversation,
   updateWorkflowRun: mockUpdateWorkflowRun,
+  cancelWorkflowRun: mockCancelWorkflowRun,
+  cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
   resolveApprovalGate: mockResolveApprovalGate,
   resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
   findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
@@ -734,6 +739,8 @@ export function resetDispatchMocks(): void {
   );
   mockUpdateWorkflowRun.mockClear();
   mockUpdateWorkflowRun.mockImplementation(() => Promise.resolve());
+  mockCancelWorkflowRun.mockClear();
+  mockCancelResumableRunsForConversation.mockClear();
   mockResolveApprovalGate.mockClear();
   mockResolveApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
   mockHandleCommand.mockReset();

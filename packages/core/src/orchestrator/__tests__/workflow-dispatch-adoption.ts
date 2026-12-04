@@ -12,6 +12,8 @@ import {
   makeResumableRun,
   mockAdoptedEnvironment,
   mockAdoptionMetadata,
+  mockCancelResumableRunsForConversation,
+  mockCancelWorkflowRun,
   mockCloseRunLiveOwner,
   mockDiscoverWorkflowsWithConfig,
   mockDispatchBackgroundWorkflow,
@@ -28,12 +30,14 @@ import {
   mockPrepareWorkflowSource,
   mockResolveWorkflowAdoption,
   mockResolveWorkflowSourceRoot,
+  mockUpdateWorkflowRun,
   mockStartRunLiveOwner,
   mockUpdateConversation,
   mockValidateAndResolveIsolation,
   operator,
   resetDispatchMocks,
 } from '../../test/orchestrator-agent-harness';
+import * as resumePrompt from '../dispatch/resume-prompt';
 import { handleMessage } from '../orchestrator-agent';
 
 export function setupRoutingTests() {
@@ -713,6 +717,23 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
   // the declared run. That includes declaring the failed run itself.
   const COMPLETED_RUN_ID = '11111111-1111-4111-8111-111111111111';
   const FAILED_RUN_ID = '22222222-2222-4222-8222-222222222222';
+  // Whether the dispatch built the resume / abandon / force offer, whatever its wording.
+  const offersResume = async (dispatch: () => Promise<void>): Promise<boolean> => {
+    const offer = spyOn(resumePrompt, 'buildFailedRunResumePrompt');
+    try {
+      await dispatch();
+      return offer.mock.calls.length > 0;
+    } finally {
+      offer.mockRestore();
+    }
+  };
+  // The run beside the declared start keeps its row: nothing cancels, fails or updates it.
+  const expectRunUntouched = (id: string): void => {
+    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+    expect(mockCancelResumableRunsForConversation).not.toHaveBeenCalled();
+    expect(mockFailPreparedRun.mock.calls.filter(([runId]) => runId === id)).toHaveLength(0);
+    expect(mockUpdateWorkflowRun.mock.calls.filter(([runId]) => runId === id)).toHaveLength(0);
+  };
   test.each([
     { label: 'adopt of another run', mode: 'adopt' as const, target: COMPLETED_RUN_ID },
     { label: 'adopt of that failed run', mode: 'adopt' as const, target: FAILED_RUN_ID },
@@ -736,17 +757,18 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
           },
         });
 
-      const platform = makeForegroundPlatform();
-      await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-        actor: operator,
-        ...(mode === 'adopt'
-          ? { workflowAdoptRunId: target }
-          : { workflowSupersedesRunId: target }),
-      });
+      const offered = await offersResume(() =>
+        handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+          actor: operator,
+          ...(mode === 'adopt'
+            ? { workflowAdoptRunId: target }
+            : { workflowSupersedesRunId: target }),
+        })
+      );
 
-      const sent = platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
-      expect(sent).not.toContain('Found a prior');
-      // The failed run is neither resumed nor claimed: the start is a fresh run.
+      expect(offered).toBe(false);
+      // The failed run is neither resumed, claimed nor changed: the start is a fresh run.
+      expectRunUntouched(failed.id);
       expect(mockHydrateResumableRun).not.toHaveBeenCalled();
       expect(mockStartRunLiveOwner).not.toHaveBeenCalledWith(failed.id);
       expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
@@ -787,15 +809,15 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       },
     });
 
-    const platform = makeForegroundPlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      actor: operator,
-      workflowAdoptRunId: COMPLETED_RUN_ID,
-    });
+    const offered = await offersResume(() =>
+      handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+        actor: operator,
+        workflowAdoptRunId: COMPLETED_RUN_ID,
+      })
+    );
 
-    const sent = platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
-    expect(sent).not.toContain('Found a prior');
-    expect(sent).not.toContain(`resume ${paused.id}`);
+    expect(offered).toBe(false);
+    expectRunUntouched(paused.id);
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockStartRunLiveOwner).not.toHaveBeenCalledWith(paused.id);
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
@@ -809,8 +831,9 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(opts.continuationMode).toBe('adopt');
   });
 
-  // The console's path: the same start on a background-default adapter is dispatched with its
-  // declaration rather than answered with the menu.
+  // The run route's path: it is the only surface that forwards a declaration, and its web
+  // adapter dispatches in the background. The start goes out with its declaration rather than
+  // being answered with the menu.
   test.each(['adopt', 'supersede'] as const)(
     'a declared %s of the one failed run is dispatched in the background',
     async mode => {
@@ -828,16 +851,17 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
           },
         });
 
-      const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-        actor: operator,
-        ...(mode === 'adopt'
-          ? { workflowAdoptRunId: failed.id }
-          : { workflowSupersedesRunId: failed.id }),
-      });
+      const offered = await offersResume(() =>
+        handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+          actor: operator,
+          ...(mode === 'adopt'
+            ? { workflowAdoptRunId: failed.id }
+            : { workflowSupersedesRunId: failed.id }),
+        })
+      );
 
-      const sent = platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
-      expect(sent).not.toContain('Found a prior');
+      expect(offered).toBe(false);
+      expectRunUntouched(failed.id);
       expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
       const [ctx] = mockDispatchBackgroundWorkflow.mock.calls[0] ?? [];
       expect(ctx?.declaredContinuation?.run.id).toBe(failed.id);
