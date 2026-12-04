@@ -53,14 +53,16 @@ export type { WorkflowEventRow } from '../schemas/workflow-event';
  * Parse a row's `data` JSON defensively. A single malformed row must not abort a
  * whole batch — for the dashboard poller that would freeze the cursor and stop
  * all live updates (the same query keeps re-throwing). Bad data degrades to `{}`.
+ * The warning carries only the run and row ids: the parser's message quotes the text it
+ * choked on, and event data can hold what a person or an agent wrote.
  */
 function parseEventRow(row: WorkflowEventRow): WorkflowEventRow {
   if (typeof row.data !== 'string') return row;
   try {
     return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
-  } catch (err) {
+  } catch {
     getLog().warn(
-      { err: err as Error, eventId: row.id, runId: row.workflow_run_id },
+      { eventId: row.id, runId: row.workflow_run_id },
       'db.workflow_event_data_parse_failed'
     );
     return { ...row, data: {} };
