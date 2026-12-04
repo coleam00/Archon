@@ -301,6 +301,34 @@ export async function listActiveWorkflowNodeIds(
 }
 
 /**
+ * A strict read met a row whose data is not JSON. Its message is fixed: the parser's own
+ * message quotes the text it choked on, and event data can hold what a person or an agent
+ * wrote, so neither the log line nor this error carries it. The run and row ids locate it.
+ */
+class UnreadableEventDataError extends Error {
+  override name = 'UnreadableEventDataError';
+  constructor(
+    readonly runId: string,
+    readonly eventId: string
+  ) {
+    super(`Event ${eventId} of run ${runId} holds data that is not JSON`);
+  }
+}
+
+function parseEventDataStrict(row: WorkflowEventRow): WorkflowEventRow {
+  if (typeof row.data !== 'string') return row;
+  try {
+    return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
+  } catch {
+    getLog().error(
+      { runId: row.workflow_run_id, eventId: row.id },
+      'db.workflow_event_data_unreadable'
+    );
+    throw new UnreadableEventDataError(row.workflow_run_id, row.id);
+  }
+}
+
+/**
  * Rows of the given event types, data included, for several runs in one query: each
  * run's rows in durable event order, and an entry (possibly empty) for every requested run.
  * Legacy rows without a sequence precede sequenced rows, ordered by timestamp then id. A
@@ -322,13 +350,13 @@ export async function listEventsForRuns(
       [...workflowRunIds, ...eventTypes]
     );
     for (const row of result.rows) {
-      const parsed = options.strict
-        ? { ...row, data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data }
-        : parseEventRow(row);
+      const parsed = options.strict ? parseEventDataStrict(row) : parseEventRow(row);
       byRun.get(row.workflow_run_id)?.push(parsed);
     }
     return byRun;
   } catch (error) {
+    // Already logged by id, and its message names no event text: pass it up as it is.
+    if (error instanceof UnreadableEventDataError) throw error;
     getLog().error({ err: error as Error }, 'db.events_for_runs_list_failed');
     throw new Error(`Failed to list events for runs: ${(error as Error).message}`);
   }

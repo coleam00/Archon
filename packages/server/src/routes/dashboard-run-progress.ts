@@ -39,7 +39,12 @@ async function readRunSteps(
     });
     return buildRunSteps(run, events.get(run.id) ?? []);
   } catch (error) {
-    getLog().error({ err: error, runId: run.id }, 'dashboard_run_progress_failed');
+    // The reason by its class only: a reader's message can quote the record it rejected,
+    // and event data can hold what a person or an agent wrote. The run id locates it.
+    getLog().error(
+      { runId: run.id, reason: error instanceof Error ? error.name : typeof error },
+      'dashboard_run_progress_failed'
+    );
     return null;
   }
 }
