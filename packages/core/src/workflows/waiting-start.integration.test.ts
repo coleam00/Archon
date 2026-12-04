@@ -5,6 +5,7 @@
  * queue and prepared again, or refused on its item when the file no longer starts it.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -13,7 +14,11 @@ import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
-import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
+import {
+  asksCheckoutMetadata,
+  type CheckoutHandoff,
+  type PreparedWorkflowLaunch,
+} from '@archon/workflows/schemas/resource-start';
 import {
   readWorkflowRunConfigMetadata,
   WORKFLOW_RUN_CONFIG_METADATA_KEY,
@@ -61,13 +66,13 @@ afterEach(async () => {
 });
 
 /** The started stage, declaring `inputs` (each required). */
-async function stage(inputs: string[]): Promise<void> {
+async function stage(inputs: string[], worktree = false): Promise<void> {
   const declared = inputs.length
     ? `inputs:\n${inputs.map(name => `  ${name}: { required: true }\n`).join('')}`
     : '';
   await writeFile(
     join(project, '.archon/workflows/stage-b.yaml'),
-    `name: stage-b\ndescription: B\n${declared}worktree:\n  enabled: false\nnodes:\n  - id: b\n    bash: echo b\n`
+    `name: stage-b\ndescription: B\n${declared}${worktree ? '' : 'worktree:\n  enabled: false\n'}nodes:\n  - id: b\n    bash: echo b\n`
   );
 }
 
@@ -112,10 +117,26 @@ const afterA = (inputs: Record<string, unknown>) => ({
   runEnded: { workflowName: 'stage-a', outcome: 'done', inputs },
 });
 
-async function setup() {
+async function setup(kind: 'folder' | 'repo' = 'folder') {
   const host = createSqlWorkflowHost();
   const store = host.deps.store;
-  const { codebaseId } = await registerFolder(host.records.codebases, project, 'project');
+  if (kind === 'repo') {
+    execFileSync('git', ['init', '-b', 'main', project]);
+    execFileSync('git', ['-C', project, 'config', 'user.email', 'test@example.com']);
+    execFileSync('git', ['-C', project, 'config', 'user.name', 'Test']);
+    execFileSync('git', ['-C', project, 'commit', '--allow-empty', '-m', 'init']);
+  }
+  const codebaseId =
+    kind === 'repo'
+      ? (
+          await host.records.codebases.createCodebase({
+            name: 'project',
+            default_cwd: project,
+            default_branch: 'main',
+            kind,
+          })
+        ).id
+      : (await registerFolder(host.records.codebases, project, 'project')).codebaseId;
   const started: string[] = [];
   const pass = () =>
     drainResourceStartHost({
@@ -490,8 +511,17 @@ const askOf = (question: string): ItemAsk => ({
 });
 
 /** Close the one ask a new `plan` run leaves on its item, and return the receipt it starts. */
-async function settleAsk({ store, runs }: Setup, question = 'Keep the flag?'): Promise<string> {
-  const run = await store.createWorkflowRun({ ...runs, workflow_name: 'plan' });
+async function settleAsk(
+  { store, runs }: Setup,
+  question = 'Keep the flag?',
+  handoff?: CheckoutHandoff
+): Promise<string> {
+  const run = await store.createWorkflowRun({
+    ...runs,
+    ...(handoff ? { id: handoff.runId } : {}),
+    workflow_name: 'plan',
+    ...(handoff ? { metadata: asksCheckoutMetadata({ handoff, worktree: project }) } : {}),
+  });
   await store.claimPendingWorkflowRun(run.id);
   await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
     asks: [askOf(question)],
@@ -555,5 +585,41 @@ test('a pending start of settled asks whose file newly takes a checkout without 
   const stopped = await store.listStoppedItemRuns();
   expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
     refused: [expect.objectContaining({ reason: 'checkout_refused' })],
+  });
+});
+
+test('a pending start of settled asks keeps the hand-off its asking run recorded', async () => {
+  const setupped = await setup('repo');
+  const { store } = setupped;
+  await stage(['notes'], true);
+  const settled = (inputs: Record<string, unknown>) => ({
+    asksSettled: {
+      workflowName: 'plan',
+      settled: 'any',
+      inputs,
+      checkout: 'asking-run' as const,
+    },
+  });
+  await trigger(settled({ notes: { answers: true } }), 5, 'stage-b', {
+    isolation: { kind: 'default' },
+  });
+  const handoff = {
+    runId: crypto.randomUUID(),
+    branch: 'archon/plan-1',
+    commit: 'b'.repeat(40),
+  };
+  const receiptId = await settleAsk(setupped, 'Keep the flag?', handoff);
+
+  await stage(['notes', 'decision'], true);
+  await trigger(settled({ notes: { answers: true }, decision: { answers: true } }), 5, 'stage-b', {
+    isolation: { kind: 'default' },
+  });
+  await setupped.pass();
+
+  const [binding] = (await store.getStartReceipt(receiptId))?.bindings ?? [];
+  expect(binding?.disposition?.status).toBe('admitted');
+  expect(binding?.intent).toMatchObject({
+    checkoutFrom: handoff,
+    launch: { isolation: { kind: 'worktree', branch: handoff.branch } },
   });
 });
