@@ -607,10 +607,10 @@ export function storedWorkflowName(launch: unknown): string | null {
     const parsed = storedWorkflowNameSchema.safeParse(parseStoredJson(launch));
     return parsed.success ? parsed.data.run.workflow_name : null;
   } catch {
+    // Malformed JSON: the item read reports the start without its workflow.
     return null;
   }
 }
-
 export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
      SELECT r.id, r.resource_key, r.host_id, r.launch, r.created_at, r.queue_position,
        ${queueRankSql('r')} AS queue_rank,
@@ -620,7 +620,6 @@ export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
        FROM remote_agent_resource_start_requests r
       WHERE r.item_id = $1 AND r.status = 'queued'
       ORDER BY ${queueOrderSql('r')}`;
-
 export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemStart[]> {
   const result = await getDatabase().query<{
     id: string;
@@ -636,10 +635,11 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
   return result.rows.map(row => ({
     requestId: row.id,
     workflow: storedWorkflowName(row.launch),
-    role: launchRunsStep(row.launch) ? 'step' : 'observer',
+    role: launchRunsStep(row.launch),
     resource: row.resource_key,
     hostId: row.host_id,
     queuedAt: toHydratedTimestamp(row.created_at).toISOString(),
+    // Postgres returns COUNT(*) as a string.
     ahead: Number(row.ahead),
     blockedBy:
       unreadable.find(

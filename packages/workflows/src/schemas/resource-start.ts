@@ -9,6 +9,7 @@ import {
   wakeInputSourceSchema,
 } from './binding-input-source';
 import { itemLinkKindSchema } from './item-link';
+import { queuedItemRoleSchema } from './item-role';
 import { itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
@@ -243,7 +244,6 @@ const resourceBlockerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run'), id: z.string().uuid() }),
   z.object({ kind: z.literal('request'), id: z.string().uuid() }),
 ]);
-
 export const resourceStartDispositionSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('admitted'),
@@ -266,13 +266,14 @@ export const resourceStartDispositionSchema = z.discriminatedUnion('status', [
  * behind is `ahead`: the queued starts of the same resource and host ahead of it in queue
  * order (priority items' starts first, each group oldest first), read when the item is read;
  * at 0 it waits for a free slot on `resource`. A drain admits one host's requests in queue
- * order. It is not a promise; a start whose checkout is held is passed over. The queued blocker
- * is not refreshed. `workflow` is null when the stored launch does not read.
+ * order. It is not a promise; a start whose checkout is held is passed over. The blocker a
+ * request recorded when it queued is not listed: drains do not refresh it.
+ * `workflow` is null when the stored launch does not read.
  */
 export const queuedItemStartSchema = z.object({
   requestId: z.string(),
   workflow: z.string().nullable(),
-  role: z.enum(['step', 'observer']),
+  role: queuedItemRoleSchema,
   resource: z.string(),
   hostId: z.string(),
   queuedAt: z.string().datetime(),
@@ -284,7 +285,6 @@ export const queuedItemStartSchema = z.object({
   blockedBy: z.string().nullable(),
 });
 export type QueuedItemStart = z.infer<typeof queuedItemStartSchema>;
-
 /**
  * The install hold: while it is set, admission admits no new run from any source, and
  * every start it holds back waits for the lift. `setBy` is the CLI identity that set it.

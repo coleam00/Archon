@@ -2558,6 +2558,7 @@ declare module 'archon:script' {
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
       readonly workflow: string | null;
+      readonly role: 'step' | 'observer';
       readonly resource: string;
       readonly hostId: string;
       readonly queuedAt: string;
@@ -3396,6 +3397,7 @@ declare module 'archon:script' {
       readonly queued: ReadonlyArray<{
         readonly requestId: string;
         readonly workflow: string | null;
+        readonly role: 'step' | 'observer';
         readonly resource: string;
         readonly hostId: string;
         readonly queuedAt: string;
