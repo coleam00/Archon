@@ -307,10 +307,7 @@ export async function listActiveWorkflowNodeIds(
  */
 class UnreadableEventDataError extends Error {
   override name = 'UnreadableEventDataError';
-  constructor(
-    readonly runId: string,
-    readonly eventId: string
-  ) {
+  constructor(runId: string, eventId: string) {
     super(`Event ${eventId} of run ${runId} holds data that is not JSON`);
   }
 }

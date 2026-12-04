@@ -1068,10 +1068,16 @@ describe('GET /api/dashboard/runs', () => {
             [quietLater.id, null],
           ])
       );
-      for (const branch_name of ['archon/task-1', 'archon/task-2']) {
-        mockGetIsolationEnvironment.mockImplementationOnce(async () => ({ branch_name }));
-      }
-      const environmentReads = mockGetIsolationEnvironment.mock.calls.length;
+      // Each environment answers with its own branch, whatever order the reads come in.
+      const branches = new Map([
+        ['env-1', 'archon/task-1'],
+        ['env-2', 'archon/task-2'],
+      ]);
+      for (const _environment of branches.keys())
+        mockGetIsolationEnvironment.mockImplementationOnce(async (id: string) => {
+          const branch_name = branches.get(id);
+          return branch_name === undefined ? null : { branch_name };
+        });
 
       const [active, completed, other] = await listProgress();
 
@@ -1101,10 +1107,6 @@ describe('GET /api/dashboard/runs', () => {
         branch: 'archon/task-2',
         base_branch: null,
       });
-      expect(mockGetIsolationEnvironment.mock.calls.slice(environmentReads)).toEqual([
-        ['env-1'],
-        ['env-2'],
-      ]);
     });
 
     test('serves a run whose node records cannot be read without progress, and the rest with it', async () => {
