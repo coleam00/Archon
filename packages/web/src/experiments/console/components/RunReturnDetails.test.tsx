@@ -53,7 +53,7 @@ describe('RunReturnDetails', () => {
     }
   });
 
-  test("shows the item's live state instead of terminal history when a run is on an item", () => {
+  test("keeps authored returns when the item's live attention is empty", () => {
     const record = terminalRecord({
       availability: 'available',
       node_id: 'plan',
@@ -62,14 +62,24 @@ describe('RunReturnDetails', () => {
         open_waits: [{ event: 'historical-wait' }],
       },
     });
-    // The item lists neither, so the return's question was answered and its wait met or
-    // withdrawn: neither may read as still open.
-    const settled = renderToStaticMarkup(
+    const html = renderToStaticMarkup(
       <RunReturnDetails terminalRecord={record} currentItem={noCurrentWork} />
     );
-    expect(settled).not.toContain('Answered later');
-    expect(settled).not.toContain('historical-wait');
+    expect(html).toContain('Answered later');
+    expect(html).toContain('historical-wait');
+    expect(html).toContain('Structured workflow output');
+    expect(html).not.toContain('Live item attention');
+  });
 
+  test("renders the item's live attention separately from authored returns", () => {
+    const record = terminalRecord({
+      availability: 'available',
+      node_id: 'plan',
+      value: {
+        open_questions: ['Answered later'],
+        open_waits: [{ event: 'historical-wait' }],
+      },
+    });
     const currentItem = {
       questions: [{ message: 'Still needs an answer' }],
       waits: [
@@ -87,11 +97,13 @@ describe('RunReturnDetails', () => {
     );
     expect(html).toContain('Still needs an answer');
     expect(html).toContain('still-open');
-    expect(html).not.toContain('Answered later');
-    expect(html).not.toContain('historical-wait');
+    expect(html).toContain('Live item attention');
+    expect(html).toContain('Answered later');
+    expect(html).toContain('historical-wait');
+    expect(html.indexOf('Answered later')).toBeLessThan(html.indexOf('Still needs an answer'));
   });
 
-  test('keeps a historical field the live state has no channel for', () => {
+  test('renders authored fields beside a live item read', () => {
     const record = terminalRecord({
       availability: 'available',
       node_id: 'plan',
@@ -108,7 +120,7 @@ describe('RunReturnDetails', () => {
     );
     expect(html).toContain('findings');
     expect(html).toContain('count');
-    expect(html).not.toContain('Answered later');
+    expect(html).toContain('Answered later');
   });
 
   test.each([undefined, null])(

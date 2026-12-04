@@ -1,10 +1,11 @@
 import { expect, mock, test } from 'bun:test';
-import { toBranchName } from '@archon/git';
+import { GitFailure, toBranchName } from '@archon/git';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import {
   makeCodebase,
   makeDispatchConversation,
   makeForegroundPlatform,
+  makeIsolationEnvironment,
   makePlatform,
   makeResumableRun,
   mockCloseRunLiveOwner,
@@ -170,6 +171,38 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       }
     }
   );
+
+  test('run-route admission verifies a reused worktree before admitting it', async () => {
+    const { verifyWorktreeOwnership } = await import('@archon/git');
+    const environment = makeIsolationEnvironment({ working_path: '/wt/adopted' });
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockStartWorkflow.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
+    mockResolveWorkflowAdoption.mockResolvedValueOnce({
+      adoptedRun: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
+      lane: { kind: 'reuse-worktree', environment },
+    });
+    const owned = (verifyWorktreeOwnership as ReturnType<typeof mock>).mockRejectedValueOnce(
+      new GitFailure('adoption_refused', 'Cannot adopt /wt/adopted: not this repository.')
+    );
+
+    try {
+      const refusal = await workflowStartRefusal({
+        conversationId: 'conv-1',
+        conversation: makeDispatchConversation(),
+        workflowName: 'test-workflow',
+        inputs: undefined,
+        adoptRunId: 'run-to-adopt',
+        actor: operator,
+      });
+
+      expect(refusal).toBe('Cannot adopt /wt/adopted: not this repository.');
+      expect(mockDiscoverWorkflowsWithConfig).not.toHaveBeenCalled();
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    } finally {
+      owned.mockClear();
+    }
+  });
 
   test('tells the caller when supplied inputs could not be applied to an auto-resumed run', async () => {
     // The resume replays its own row's inputs; values supplied on this call cannot

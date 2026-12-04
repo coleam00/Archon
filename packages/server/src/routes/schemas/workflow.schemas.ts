@@ -18,7 +18,7 @@ import { z } from '@hono/zod-openapi';
 import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
-import { itemReadSchema } from '@archon/workflows/item-read';
+import { itemOpenWaitSchema, itemReadSchema } from '@archon/workflows/item-read';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
@@ -280,12 +280,12 @@ const runCurrentItemSchema = z
   .object({
     questions: z.array(z.object({ message: z.string() })),
     waits: z.array(
-      z.object({
-        event: z.string(),
-        about: z.string(),
-        workflow: z.string(),
-        deadline: z.string().datetime(),
-        overdue: z.boolean(),
+      itemOpenWaitSchema.pick({
+        event: true,
+        about: true,
+        workflow: true,
+        deadline: true,
+        overdue: true,
       })
     ),
   })

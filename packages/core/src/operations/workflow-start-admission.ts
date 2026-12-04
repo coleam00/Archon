@@ -1,3 +1,4 @@
+import { GitFailure, toRepoPath, toWorktreePath, verifyWorktreeOwnership } from '@archon/git';
 import { providerRegistry } from '@archon/providers';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../config/config-loader';
@@ -11,7 +12,11 @@ import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { createWorkflowDeps } from '../workflows/store-adapter';
 import type { RunActor } from './run-authorization';
 import { judgeAdoptionLaneWorkflow } from './adoption-lane-workflow';
-import { resolveWorkflowAdoption, WorkflowAdoptionError } from './workflow-adoption';
+import {
+  resolveRegisteredWorktree,
+  resolveWorkflowAdoption,
+  WorkflowAdoptionError,
+} from './workflow-adoption';
 
 /** One start by workflow name, as the run route receives it. */
 export interface WorkflowStart {
@@ -40,9 +45,12 @@ async function discoverAt(cwd: string): Promise<readonly ResolvedWorkflow[]> {
  * The shared adoption resolver, then the worktree policy judged on the definition the
  * adopted lane executes: the reused worktree's or the adopted branch's own, or for a lane
  * with no source of its own, `workflow` as `startWorkflow` resolved it for the dispatch.
+ * A reused worktree is verified as the registered one before anything reads it, and the
+ * signature gates judge that same definition, as the dispatch does after capture.
  */
 async function adoptionRefusal(
   adoptedRunId: string,
+  start: WorkflowStart,
   codebase: Codebase,
   workflow: ResolvedWorkflow
 ): Promise<string | undefined> {
@@ -60,10 +68,35 @@ async function adoptionRefusal(
       codebasePath: codebase?.default_cwd,
       codebaseKind: codebase?.kind ?? null,
     });
-    await judgeAdoptionLaneWorkflow(adoption, codebase?.default_cwd, workflow, discoverAt);
-    return undefined;
+    if (adoption.lane.kind === 'reuse-worktree') {
+      if (!codebase)
+        throw new WorkflowAdoptionError(
+          `Cannot adopt run '${adoptedRunId}': the target project is unknown.`
+        );
+      const environment = await resolveRegisteredWorktree(sqlIsolation, adoption.lane);
+      await verifyWorktreeOwnership(
+        toWorktreePath(environment.working_path),
+        toRepoPath(codebase.default_cwd)
+      );
+    }
+    const laneWorkflow = await judgeAdoptionLaneWorkflow(
+      adoption,
+      codebase?.default_cwd,
+      workflow,
+      discoverAt
+    );
+    const verdict = await judgeSignatureGates(
+      {
+        conversationId: start.conversationId,
+        userId: start.actor.kind === 'user' ? start.actor.userId : undefined,
+        options: { inputs: start.inputs },
+      },
+      laneWorkflow,
+      false
+    );
+    return verdict.ok ? undefined : verdict.reason;
   } catch (error) {
-    if (error instanceof WorkflowAdoptionError) return error.message;
+    if (error instanceof WorkflowAdoptionError || error instanceof GitFailure) return error.message;
     throw error;
   }
 }
@@ -108,7 +141,7 @@ export async function workflowStartRefusal(start: WorkflowStart): Promise<string
   const request = command.workflow;
   if (request?.kind !== 'start') return command.message;
   if (start.adoptRunId !== undefined) {
-    return adoptionRefusal(start.adoptRunId, codebase, request.definition);
+    return adoptionRefusal(start.adoptRunId, start, codebase, request.definition);
   }
 
   if (conversation && codebase) {

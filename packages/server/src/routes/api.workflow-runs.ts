@@ -163,12 +163,15 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
 
 async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> {
   if (
+    run.codebase_id === null ||
     run.adopted_from_run_id === null ||
     readContinuationMode(run.metadata) === CONTINUATION_MODES.supersede
   )
     return null;
   const predecessor = await workflowDb.getWorkflowRun(run.adopted_from_run_id);
-  return predecessor?.codebase_id === run.codebase_id ? predecessor.id : null;
+  return predecessor?.codebase_id === run.codebase_id && predecessor.codebase_id !== null
+    ? predecessor.id
+    : null;
 }
 
 export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
@@ -282,6 +285,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const adoptedBy = adoptingRuns
         .filter(
           adopter =>
+            run.codebase_id !== null &&
             adopter.codebase_id === run.codebase_id &&
             readContinuationMode(adopter.metadata) !== CONTINUATION_MODES.supersede
         )

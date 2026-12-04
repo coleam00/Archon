@@ -1257,4 +1257,38 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
       }
     }
   );
+
+  test('returns no lineage when the run has no project', async () => {
+    const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+    const current = {
+      ...MOCK_COMPLETED_RUN,
+      id: 'run-child',
+      codebase_id: null,
+      adopted_from_run_id: 'run-parent',
+      metadata: { continuation: { mode: 'adopt' } },
+    };
+    mockGetWorkflowRun.mockImplementation(async id =>
+      id === 'run-child' ? current : { ...MOCK_COMPLETED_RUN, id: 'run-parent', codebase_id: null }
+    );
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    mockFindAdoptingRuns.mockResolvedValueOnce([
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-adopter',
+        codebase_id: null,
+        metadata: { continuation: { mode: 'adopt' } },
+      },
+    ]);
+
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-child');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      run: { continued_from_run_id: string | null; adopted_by: string[] };
+    };
+    expect(body.run.continued_from_run_id).toBeNull();
+    expect(body.run.adopted_by).toEqual([]);
+    // The predecessor is never read: a null project proves no lineage by itself.
+    expect(mockGetWorkflowRun).not.toHaveBeenCalledWith('run-parent');
+  });
 });

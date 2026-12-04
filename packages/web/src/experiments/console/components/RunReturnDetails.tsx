@@ -47,9 +47,10 @@ function formatStructuredItem(item: unknown): string {
 }
 
 /**
- * Renders non-empty structured non-string fields (such as array return fields like
- * `open_questions`) verbatim in authored order without prose parsing or field-name
- * special-casing. Returns null when the terminal return carries no such fields.
+ * Renders the terminal record's non-empty structured non-string fields (such as array
+ * return fields like `open_questions`) verbatim in authored order, and the item's live
+ * attention separately. Authored fields are the run's own record; a live item read is
+ * current state, so neither channel suppresses the other.
  */
 export function RunReturnDetails({
   terminalRecord,
@@ -58,24 +59,30 @@ export function RunReturnDetails({
   terminalRecord?: Run['terminalRecord'];
   currentItem?: Run['currentItem'];
 }): ReactElement | null {
-  const historical = extractStructuredReturnEntries(terminalRecord);
-  const current = currentItemEntries(currentItem);
-  // A run on an item shows that item's live state: a historical question or wait the item
-  // no longer lists was answered or withdrawn, and must not read as still open.
-  const entries = [
-    ...historical.filter(
-      ([key]) =>
-        currentItem === null ||
-        currentItem === undefined ||
-        (key !== OPEN_QUESTIONS && key !== OPEN_WAITS)
-    ),
-    ...current,
-  ];
-  if (entries.length === 0) return null;
+  const authored = extractStructuredReturnEntries(terminalRecord);
+  const live = currentItemEntries(currentItem);
+  if (authored.length === 0 && live.length === 0) return null;
 
   return (
+    <>
+      {authored.length > 0 ? (
+        <ReturnEntries label="Structured workflow output" entries={authored} />
+      ) : null}
+      {live.length > 0 ? <ReturnEntries label="Live item attention" entries={live} /> : null}
+    </>
+  );
+}
+
+function ReturnEntries({
+  label,
+  entries,
+}: {
+  label: string;
+  entries: StructuredEntry[];
+}): ReactElement {
+  return (
     <section
-      aria-label="Structured workflow output"
+      aria-label={label}
       className="mt-3 space-y-3 rounded-lg border border-border bg-surface-elevated px-4 py-3"
     >
       {entries.map(([key, value]) => (
