@@ -1040,15 +1040,17 @@ describe('GET /api/dashboard/runs', () => {
           runs: [running, MOCK_COMPLETED_RUN, quietLater].map(makeDashboardWorkflowRun),
         })
       );
-      mockListEventsForRuns.mockImplementationOnce(
-        async runIds =>
-          new Map(
-            runIds.map(id => [
-              id,
-              id === running.id ? [nodeEvent(id, 'node_completed', 'plan')] : [],
-            ])
-          )
-      );
+      // Each active run reads its own node records.
+      for (const _run of [running, quietLater])
+        mockListEventsForRuns.mockImplementationOnce(
+          async runIds =>
+            new Map(
+              runIds.map(id => [
+                id,
+                id === running.id ? [nodeEvent(id, 'node_completed', 'plan')] : [],
+              ])
+            )
+        );
       mockListLatestEventTimes.mockImplementationOnce(
         async () =>
           new Map([
@@ -1103,7 +1105,10 @@ describe('GET /api/dashboard/runs', () => {
         ['env-1'],
         ['env-2'],
       ]);
-      expect(mockListEventsForRuns.mock.calls.at(-1)?.[0]).toEqual([running.id, quietLater.id]);
+      expect(mockListEventsForRuns.mock.calls.slice(-2).map(([ids]) => ids)).toEqual([
+        [running.id],
+        [quietLater.id],
+      ]);
     });
 
     test('serves a run whose node records cannot be read without progress, and the rest with it', async () => {
@@ -1113,23 +1118,24 @@ describe('GET /api/dashboard/runs', () => {
           runs: [damaged, MOCK_RUNNING_RUN].map(makeDashboardWorkflowRun),
         })
       );
-      mockListEventsForRuns.mockImplementationOnce(
-        async runIds =>
-          new Map(
-            runIds.map(id => [
-              id,
-              [
-                nodeEvent(
-                  id,
-                  'node_started',
-                  'build',
-                  // Execution metadata with its required keys missing.
-                  id === damaged.id ? { node: { id: 'build', kind: 'exec', runtime: 'sh' } } : {}
-                ),
-              ],
-            ])
-          )
-      );
+      for (const _run of [damaged, MOCK_RUNNING_RUN])
+        mockListEventsForRuns.mockImplementationOnce(
+          async runIds =>
+            new Map(
+              runIds.map(id => [
+                id,
+                [
+                  nodeEvent(
+                    id,
+                    'node_started',
+                    'build',
+                    // Execution metadata with its required keys missing.
+                    id === damaged.id ? { node: { id: 'build', kind: 'exec', runtime: 'sh' } } : {}
+                  ),
+                ],
+              ])
+            )
+        );
 
       const [unreadable, readable] = await listProgress();
 

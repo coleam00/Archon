@@ -366,37 +366,47 @@ export interface LatestAgentMessage {
  * provider events to show its last message. It is one chunk as stored: a provider that
  * flushes a reply block early continues it in later chunks, and this returns only the
  * last of them.
+ *
+ * A run whose provider events cannot be read (SQLite's `json_extract` rejects a malformed
+ * row, or the chunk fails the provider-event reader) is logged with its id and reads as
+ * null, so one damaged run costs only its own message, not every listed run's.
  */
 export async function listLatestAgentMessages(
   workflowRunIds: readonly string[]
 ): Promise<Map<string, LatestAgentMessage | null>> {
-  const eventType = getDialect().jsonText('data', 'event.type');
   const entries = await Promise.all(
     workflowRunIds.map(async (runId): Promise<[string, LatestAgentMessage | null]> => {
-      const result = await pool.query<WorkflowEventRow>(
-        `SELECT * FROM remote_agent_workflow_events
-         WHERE workflow_run_id = $1 AND event_type = 'provider_event'
-           AND ${eventType} = 'agent_message_chunk'
-         ORDER BY COALESCE(event_order, 0) DESC, created_at DESC, id DESC
-         LIMIT 1`,
-        [runId]
-      );
-      const [record] = readProviderEventRows(
-        runId,
-        result.rows.map(row => ({
-          ...parseEventRow(row),
-          created_at: toHydratedTimestamp(row.created_at).toISOString(),
-        }))
-      );
-      return [
-        runId,
-        record?.event.type === 'agent_message_chunk'
-          ? { stepName: record.stepName, observedAt: record.observedAt, text: record.event.text }
-          : null,
-      ];
+      try {
+        return [runId, await readLatestAgentMessage(runId)];
+      } catch (error) {
+        getLog().error({ err: error as Error, runId }, 'db.latest_agent_message_read_failed');
+        return [runId, null];
+      }
     })
   );
   return new Map(entries);
+}
+
+async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage | null> {
+  const eventType = getDialect().jsonText('data', 'event.type');
+  const result = await pool.query<WorkflowEventRow>(
+    `SELECT * FROM remote_agent_workflow_events
+     WHERE workflow_run_id = $1 AND event_type = 'provider_event'
+       AND ${eventType} = 'agent_message_chunk'
+     ORDER BY COALESCE(event_order, 0) DESC, created_at DESC, id DESC
+     LIMIT 1`,
+    [runId]
+  );
+  const [record] = readProviderEventRows(
+    runId,
+    result.rows.map(row => ({
+      ...parseEventRow(row),
+      created_at: toHydratedTimestamp(row.created_at).toISOString(),
+    }))
+  );
+  return record?.event.type === 'agent_message_chunk'
+    ? { stepName: record.stepName, observedAt: record.observedAt, text: record.event.text }
+    : null;
 }
 
 export async function getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot> {
