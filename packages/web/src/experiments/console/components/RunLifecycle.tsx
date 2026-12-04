@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { runPhaseStart, type Run } from '../primitives/run';
-import { statusTextClass } from '../lib/run-status';
+import { ENDED_BY_WORKFLOW_LABEL, statusTextClass, workflowEnding } from '../lib/run-status';
 import { formatElapsed, elapsedSince, formatCost, formatDateTime, ensureUtc } from '../lib/format';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 
@@ -50,6 +50,7 @@ export function RunFinishedLine({ run }: { run: Run }): ReactElement | null {
   // without this the log ends on a bare "Failed".
   const record = run.status === 'failed' ? run.terminalRecord : null;
   const failure = record?.first_failed_node == null ? (record?.error ?? null) : null;
+  const ending = workflowEnding(run);
 
   return (
     <>
@@ -58,7 +59,9 @@ export function RunFinishedLine({ run }: { run: Run }): ReactElement | null {
         <span aria-hidden className={statusTextClass[run.status]}>
           {GLYPH[run.status]}
         </span>
-        <span className={`font-medium ${statusTextClass[run.status]}`}>{LABEL[run.status]}</span>
+        <span className={`font-medium ${statusTextClass[run.status]}`}>
+          {ending === null ? LABEL[run.status] : ENDED_BY_WORKFLOW_LABEL}
+        </span>
         <RunOutcomeBadge outcome={run.outcome} terminalRecord={run.terminalRecord} />
         <span className="font-mono text-text-tertiary">
           in {duration}
@@ -73,6 +76,17 @@ export function RunFinishedLine({ run }: { run: Run }): ReactElement | null {
           </p>
           <p className="mt-1 whitespace-pre-wrap font-mono text-console-12 text-text-primary [overflow-wrap:anywhere]">
             {failure}
+          </p>
+        </div>
+      ) : null}
+      {/* Not an alert and not in error colours: the workflow ended the run as its author meant. */}
+      {ending !== null ? (
+        <div className="mt-2 rounded border border-border/60 px-4 py-3">
+          <p className="text-console-10 font-semibold uppercase tracking-console-label text-text-tertiary">
+            Why it ended
+          </p>
+          <p className="mt-1 whitespace-pre-wrap font-mono text-console-12 text-text-primary [overflow-wrap:anywhere]">
+            {`At node '${ending.nodeId}': ${ending.reason}`}
           </p>
         </div>
       ) : null}

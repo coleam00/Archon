@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { Window } from 'happy-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { RunActionBar } from './RunActionBar';
@@ -210,4 +211,24 @@ test('a run that failed at launch offers Re-run and no Resume', () => {
   );
   expect(html).not.toContain('Resume');
   expect(html).toContain('Re-run');
+});
+
+test('a run ended by its own cancel node, with no project to re-run in, says the workflow ended it', () => {
+  const run = toRun({
+    id: 'ended-by-node',
+    workflow_name: 'implement',
+    codebase_id: null,
+    status: 'cancelled',
+    started_at: '2026-10-12T00:00:00.000Z',
+    metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
+  });
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  expect(document.body.textContent).toContain(
+    'This run was ended by the workflow. Choose a project to start a new run.'
+  );
 });

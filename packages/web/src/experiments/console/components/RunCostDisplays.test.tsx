@@ -50,3 +50,21 @@ for (const display of displays) {
     expect(html).not.toContain('Total agent cost');
   });
 }
+
+test('the result card of a run ended by its own cancel node says the workflow ended it', () => {
+  const run = toRun({
+    ...detailFixture.run,
+    status: 'cancelled',
+    outcome: null,
+    completed_outcome: null,
+    metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
+  });
+  set(K.run(run.id), { run, nodes: [] });
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <ConsoleWorkflowResultCard runId={run.id} workflowName={run.workflow} summary="Finished" />
+    </MemoryRouter>
+  );
+  expect(html).toContain('Ended by the workflow');
+  expect(html).not.toContain('Workflow cancelled');
+});
