@@ -399,6 +399,16 @@ test.each(['running', 'paused'] as const)('a %s card names its whole item key', 
   );
 });
 
-test('a card for a run on no item names no key', () => {
-  expect(render(noItemRun, true)).not.toContain('issue-42');
+/** The labels of the expanded card's internals rows, in order. */
+function internalLabels(run: Run): string[] {
+  const document = new Window().document;
+  document.body.innerHTML = render(run, true);
+  const internals = document.body.querySelector('[data-run-internals]');
+  if (internals === null) throw new Error('expanded card rendered no internals');
+  return [...internals.children].map(row => row.firstElementChild?.textContent ?? '');
+}
+
+test('an expanded card for a run on no item has no Item row', () => {
+  expect(internalLabels(titledRun)).toContain('Item');
+  expect(internalLabels(noItemRun)).not.toContain('Item');
 });

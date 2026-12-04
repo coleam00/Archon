@@ -188,7 +188,7 @@ function RunInternals({
     !isDocker && hasValue(run.workingPath) && !run.id.startsWith('demo-') ? run.workingPath : null;
   const baseBranch = run.progress?.base_branch;
   return (
-    <div className="mt-2.5 grid gap-x-7 gap-y-0.75 sm:grid-cols-2">
+    <div data-run-internals className="mt-2.5 grid gap-x-7 gap-y-0.75 sm:grid-cols-2">
       <Internal label="Run">
         {facts.run} · {run.workflow}
       </Internal>
