@@ -493,8 +493,9 @@ describe('GET /api/codebases/{id}/forge', () => {
 });
 
 /**
- * A reader whose `resolve` is faked to `acme/archon` on github.com, while every other op goes
- * through the real `dispatchForge` with `serverEnv` as the server's own environment.
+ * A reader whose `resolve` is faked to the remote's host and path and the plugin claiming
+ * that host, while every other op goes through the real `dispatchForge` with `serverEnv` as
+ * the server's own environment.
  */
 const readWith = (
   discovery: PluginDiscovery,
@@ -503,106 +504,169 @@ const readWith = (
 ) =>
   createProjectForgeReader({
     discover: async () => discovery,
-    dispatch: (request, options) =>
-      request.op === 'resolve'
-        ? Promise.resolve({
-            response: {
-              operationId: request.operationId,
-              ok: true,
-              result: {
-                op: 'resolve',
-                value: {
-                  kind: 'resolved',
-                  forge: 'github',
-                  repo: { host: 'github.com', path: 'acme/archon' },
-                  plugin: { name: 'github', version: '1' },
-                },
-              },
+    dispatch: (request, options) => {
+      if (request.op !== 'resolve') return dispatchForge(request, { ...options, env: serverEnv });
+      const { host, pathname } = new URL(request.remote ?? '');
+      const plugin = discovery.byHost.get(host)?.metadata;
+      if (plugin === undefined) throw new Error(`no test plugin claims ${host}`);
+      return Promise.resolve({
+        response: {
+          operationId: request.operationId,
+          ok: true,
+          result: {
+            op: 'resolve',
+            value: {
+              kind: 'resolved',
+              forge: plugin.forge,
+              repo: { host, path: pathname.slice(1).replace(/\.git$/, '') },
+              plugin: { name: plugin.name, version: plugin.version },
             },
-          })
-        : dispatchForge(request, { ...options, env: serverEnv }),
+          },
+        },
+      });
+    },
     credentialEnv,
     now: () => new Date(NOW),
   });
 
 /**
- * The credential through the real per-user resolver and dispatch's real credential
- * selection: only `resolve` is faked, and a refused credential never starts the plugin.
+ * Which credential a read hands its plugin, through the real per-user resolver and
+ * dispatch's real credential selection. Only `resolve` is faked. The plugin is a real
+ * process that reports the token it received as the overview's description, and a
+ * refused credential never starts it.
  */
 describe('the credential of a project forge read', () => {
-  const SHARED = 'shared-secret-from-the-server-env';
-  const serverEnv = { ACME_TOKEN: SHARED, GH_TOKEN: 'shared-gh-token' };
-  const workflowDeps =
-    (perUser: boolean, tokens: Record<string, string> = {}) =>
-    () => ({
-      isPerUserGitHubEnabled: () => perUser,
-      getUserGithubToken: async (userId: string) => tokens[userId],
-      store: { getCodebase: async () => null },
-    });
-  const discovery: PluginDiscovery = (() => {
-    const plugin = {
-      metadata: github,
-      command: 'unused',
-      args: [],
-      source: 'github',
+  const USER_TOKEN = 'ada-personal-github-com-token';
+  const SHARED_GH = 'shared-gh-token-from-the-server-env';
+  const SHARED = 'shared-acme-token-from-the-server-env';
+  // Dispatch redacts the token from the plugin's answer, so the plugin reports a label.
+  const LABELS = {
+    [USER_TOKEN]: 'user token',
+    [SHARED_GH]: 'shared GH_TOKEN',
+    [SHARED]: 'shared ACME_TOKEN',
+    '': 'no token',
+  };
+  const tempRoot = trackTempRoots();
+  const serverEnv: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !/^(GH|GITHUB)_(ENTERPRISE_)?TOKEN$/i.test(key))
+    ),
+    GH_TOKEN: SHARED_GH,
+    ACME_TOKEN: SHARED,
+  };
+  const enterprise = {
+    ...github,
+    name: 'github-enterprise',
+    hosts: ['github.acme.example'],
+    display: { name: 'GitHub Enterprise' },
+  } satisfies PluginMetadata;
+  const codebase = (host: string): ProjectCodebase => ({
+    id: host,
+    kind: 'repo',
+    repository_url: `https://${host}/acme/archon.git`,
+  });
+
+  /**
+   * Installed github.com, GitLab and GitHub Enterprise plugins, each declaring `GH_TOKEN`
+   * (the GitLab one too, a GitHub-style name on another forge), with `config` standing in
+   * for Archon's `forge.hosts` and `forge.plugins` token_env settings.
+   */
+  function world(
+    users: { perUser: boolean; tokens?: Record<string, string> },
+    config: { hosts?: Record<string, string>; plugins?: Record<string, string> } = {}
+  ) {
+    const root = tempRoot(mkdtempSync(join(tmpdir(), 'project-forge-credential-')));
+    const plugin = join(root, 'plugin.ts');
+    writeFileSync(
+      plugin,
+      `const input = await Bun.stdin.json();
+const labels = ${JSON.stringify(LABELS)};
+const { host, path } = input.repo;
+const value = {
+  ...${JSON.stringify(overviewOf('host', 'path'))},
+  repo: input.repo,
+  url: \`https://\${host}/\${path}\`,
+  name: path,
+  since: input.since,
+  description: labels[process.env.ARCHON_FORGE_TOKEN ?? ''] ?? 'an unknown token',
+};
+process.stdout.write(JSON.stringify({ operationId: input.operationId, ok: true, result: { op: 'repo.overview', value } }));
+`
+    );
+    const plugins = [github, gitlab, enterprise].map(metadata => ({
+      metadata,
+      command: process.execPath,
+      args: [plugin],
+      source: metadata.name,
       origin: 'source' as const,
-    };
-    return {
-      plugins: [plugin],
+    }));
+    const discovery: PluginDiscovery = {
+      plugins,
       unavailable: [],
-      byHost: new Map([['github.com', plugin]]),
-      hostConfig: new Map(),
-      // A custom token_env on the server, which the per-user scrub does not know.
-      pluginTokenEnv: new Map([['github', 'ACME_TOKEN']]),
+      byHost: new Map(plugins.flatMap(p => p.metadata.hosts.map(host => [host, p]))),
+      hostConfig: new Map(
+        Object.entries(config.hosts ?? {}).map(([host, token_env]) => [
+          host,
+          {
+            plugin: plugins.find(p => p.metadata.hosts.includes(host))?.metadata.name ?? '',
+            args: [],
+            token_env,
+          },
+        ])
+      ),
+      pluginTokenEnv: new Map(Object.entries(config.plugins ?? {})),
     };
-  })();
+    const credentialEnv = projectCredentialEnv(
+      () => ({
+        isPerUserGitHubEnabled: () => users.perUser,
+        getUserGithubToken: async (userId: string) => users.tokens?.[userId],
+        store: { getCodebase: async () => null },
+      }),
+      serverEnv
+    );
+    const read = readWith(discovery, serverEnv, credentialEnv);
+    /** The token the plugin received, or the refusal when dispatch never started it. */
+    return async (host: string, userId: string): Promise<string | { refused: string }> => {
+      const forge = await read(codebase(host), userId);
+      if (forge.kind !== 'forge') throw new Error(`expected a forge, got ${forge.kind}`);
+      if (forge.overview.status === 'failed') return { refused: forge.overview.error.kind };
+      return forge.overview.value.description ?? '';
+    };
+  }
+
+  const connected = { perUser: true, tokens: { ada: USER_TOKEN } };
+
+  test("a connected user's github.com read carries their own token, under a configured token_env too", async () => {
+    expect(await world(connected)('github.com', 'ada')).toBe(LABELS[USER_TOKEN]);
+    expect(await world(connected, { plugins: { github: 'ACME_TOKEN' } })('github.com', 'ada')).toBe(
+      LABELS[USER_TOKEN]
+    );
+  });
 
   test('a user with no token of their own is refused, never handed the configured shared token', async () => {
-    const read = readWith(
-      discovery,
-      serverEnv,
-      projectCredentialEnv(workflowDeps(true), serverEnv)
-    );
-    const forge = await read(codebases.archon, 'ada');
-    expect(forge).toMatchObject({
-      kind: 'forge',
-      overview: { status: 'failed', error: { kind: 'no_credential' } },
-    });
-    expect(JSON.stringify(forge)).not.toContain(SHARED);
+    const read = world({ perUser: true }, { plugins: { github: 'ACME_TOKEN' } });
+    expect(await read('github.com', 'ada')).toEqual({ refused: 'no_credential' });
   });
 
-  const githubRead = { forge: 'github', host: 'github.com', tokenEnv: ['GH_TOKEN', 'ACME_TOKEN'] };
-
-  test("a connected user's read carries their own token, under the configured token_env too", async () => {
-    const credential = projectCredentialEnv(workflowDeps(true, { ada: 'ada-token' }), serverEnv);
-    const env = await credential(codebases.archon, 'ada', githubRead);
-    expect(env.GH_TOKEN).toBe('ada-token');
-    expect(env.ACME_TOKEN).toBe('ada-token');
-    expect(JSON.stringify(env)).not.toContain(SHARED);
-    // The user's token is a github.com token: another GitHub host gets neither it nor the shared one.
-    const enterprise = await credential(codebases.archon, 'ada', {
-      ...githubRead,
-      host: 'github.acme.example',
-    });
-    expect(enterprise.ACME_TOKEN).toBe('');
+  test("a GitLab read never receives the user's GitHub token, even under a GitHub-style name", async () => {
+    // The GitLab plugin reads GH_TOKEN, and per-user GitHub governs GitHub only: the server's value.
+    expect(await world(connected)('gitlab.example', 'ada')).toBe(LABELS[SHARED_GH]);
+    expect(await world({ perUser: true })('gitlab.example', 'bob')).toBe(LABELS[SHARED_GH]);
   });
 
-  test('per-user GitHub governs only GitHub: another forge keeps the shared credential', async () => {
-    const env = await projectCredentialEnv(workflowDeps(true), { GITLAB_TOKEN: SHARED })(
-      codebases.lab,
-      'ada',
-      { forge: 'gitlab', host: 'gitlab.example', tokenEnv: ['GITLAB_TOKEN'] }
+  test('a GitHub Enterprise read never receives a github.com token, nor the shared one', async () => {
+    const declared = await world(connected)('github.acme.example', 'ada');
+    const configured = await world(connected, { hosts: { 'github.acme.example': 'ACME_TOKEN' } })(
+      'github.acme.example',
+      'ada'
     );
-    expect(env.GITLAB_TOKEN).toBe(SHARED);
+    expect(declared).toEqual({ refused: 'no_credential' });
+    expect(configured).toEqual({ refused: 'no_credential' });
   });
 
   test('with per-user GitHub off, the shared environment is the credential, as it is for a run', async () => {
-    const env = await projectCredentialEnv(workflowDeps(false), serverEnv)(
-      codebases.archon,
-      'ada',
-      githubRead
-    );
-    expect(env.ACME_TOKEN).toBe(SHARED);
+    const read = world({ perUser: false }, { plugins: { github: 'ACME_TOKEN' } });
+    expect(await read('github.com', 'ada')).toBe(LABELS[SHARED]);
   });
 });
 
