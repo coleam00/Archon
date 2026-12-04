@@ -761,6 +761,54 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     }
   );
 
+  // An operator pause ends only on an explicit resume, so a plain start offers that run rather
+  // than continuing it. A declared start beside it is a fresh run too: no menu, no resume.
+  test('a declared adopt beside one operator-paused run starts it in the foreground', async () => {
+    mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+    mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
+    const paused = makeResumableRun({
+      id: 'operator-paused',
+      status: 'paused',
+      metadata: {
+        pause_cause: 'operator',
+        operator_pause: {
+          requested: { by: null, via: 'cli', at: '2026-10-05T12:00:00.000Z' },
+          pausedAt: '2026-10-05T12:01:00.000Z',
+        },
+      },
+    });
+    mockListResumableRunsByParentConversation.mockResolvedValueOnce([paused]);
+    mockResolveWorkflowAdoption.mockResolvedValueOnce({
+      adoptedRun: makeResumableRun({ id: COMPLETED_RUN_ID, status: 'completed' }),
+      lane: {
+        kind: 'reuse-worktree',
+        environment: makeIsolationEnvironment({ working_path: '/wt/adopted' }),
+      },
+    });
+
+    const platform = makeForegroundPlatform();
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      actor: operator,
+      workflowAdoptRunId: COMPLETED_RUN_ID,
+    });
+
+    const sent = platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
+    expect(sent).not.toContain('Found a prior');
+    expect(sent).not.toContain(`resume ${paused.id}`);
+    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
+    expect(mockStartRunLiveOwner).not.toHaveBeenCalledWith(paused.id);
+    expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
+    const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
+    const opts = callArgs[callArgs.length - 1] as {
+      adoptedFromRunId?: string;
+      continuationMode?: string;
+    };
+    expect(callArgs[3]).toBe('/wt/adopted');
+    expect(opts.adoptedFromRunId).toBe(COMPLETED_RUN_ID);
+    expect(opts.continuationMode).toBe('adopt');
+  });
+
   // The console's path: the same start on a background-default adapter is dispatched with its
   // declaration rather than answered with the menu.
   test.each(['adopt', 'supersede'] as const)(
