@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { EmptyState } from '../components/EmptyState';
 import { FilterChips, FILTER_ORDER, type Filter } from '../components/FilterChips';
 import { RUNS_VIEWS, RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
@@ -7,7 +7,6 @@ import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { PendingInputBanner } from '../components/PendingInputBanner';
 import { SegmentedControl } from '../factory/ui/SegmentedControl';
 import { useBrowserPreference } from '../lib/browser-preference';
-import { buildDemoRuns } from '../lib/demo-runs';
 import { usePendingInput } from '../lib/pending-input';
 import { invalidate, useEntity } from '../store/cache';
 import { K, type Scope } from '../store/keys';
@@ -33,31 +32,6 @@ const EMPTY_COUNTS: RunCounts = {
   cancelled: 0,
   pending: 0,
 };
-
-function mergeCounts(a: RunCounts, b: RunCounts): RunCounts {
-  return {
-    all: a.all + b.all,
-    running: a.running + b.running,
-    paused: a.paused + b.paused,
-    failed: a.failed + b.failed,
-    completed: a.completed + b.completed,
-    cancelled: a.cancelled + b.cancelled,
-    pending: a.pending + b.pending,
-  };
-}
-
-function countsFromRuns(runs: Run[]): RunCounts {
-  const out: RunCounts = { ...EMPTY_COUNTS };
-  for (const r of runs) {
-    out.all += 1;
-    if (r.status === 'running') out.running += 1;
-    else if (r.status === 'paused') out.paused += 1;
-    else if (r.status === 'failed') out.failed += 1;
-    else if (r.status === 'completed') out.completed += 1;
-    else if (r.status === 'cancelled') out.cancelled += 1;
-  }
-  return out;
-}
 
 /**
  * The runs a tab shows. The Running tab also keeps a run that finished after
@@ -95,8 +69,6 @@ export function filterRuns(
 export function RunsPage(): ReactElement {
   const { projectId } = useParams<{ projectId?: string }>();
   const scope: Scope = projectId ?? 'all';
-  const [searchParams] = useSearchParams();
-  const demoMode = searchParams.get('demo') === '1';
 
   // Default to `running` — where the user's attention belongs. Completed is a
   // retrospective view, not the first thing to see.
@@ -124,21 +96,13 @@ export function RunsPage(): ReactElement {
     () => (scope === 'all' ? Promise.resolve(null) : skill.getProject(scope))
   );
 
-  const realRuns = data?.runs ?? [];
-  const realCounts = data?.counts ?? EMPTY_COUNTS;
+  const allRuns = useMemo(() => data?.runs ?? [], [data]);
+  const counts = data?.counts ?? EMPTY_COUNTS;
   useRunsRefresh(
     scope,
-    realRuns.some(run => run.status === 'running')
+    allRuns.some(run => run.status === 'running')
   );
 
-  const demoRuns = useMemo(
-    () => (demoMode ? buildDemoRuns(scope, project?.name ?? null) : []),
-    [demoMode, scope, project?.name]
-  );
-  const demoCounts = useMemo(() => countsFromRuns(demoRuns), [demoRuns]);
-
-  const allRuns = [...demoRuns, ...realRuns];
-  const counts = demoMode ? mergeCounts(realCounts, demoCounts) : realCounts;
   // Whole seconds, because the server's finish times carry no finer resolution.
   const [watchingSince] = useState(() => Math.floor(Date.now() / 1000) * 1000);
   const runs = useMemo(
@@ -152,7 +116,7 @@ export function RunsPage(): ReactElement {
     [allRuns, query, watchingSince]
   );
 
-  const pending = usePendingInput(demoRuns, scope);
+  const pending = usePendingInput(scope);
   const selectedRunId = useRunsKeymap(runs, setFilter, searchRef);
 
   const scopedProject = scope !== 'all' && project !== undefined ? project : null;
@@ -164,7 +128,6 @@ export function RunsPage(): ReactElement {
       <RunsHeader
         scope={scope}
         project={project}
-        demoMode={demoMode}
         query={query}
         onQueryChange={setQuery}
         searchRef={searchRef}
@@ -226,8 +189,8 @@ export function RunsPage(): ReactElement {
           }}
         />
         <RunsFeedBody
-          feedError={demoMode ? undefined : error}
-          loading={loading && !demoMode}
+          feedError={error}
+          loading={loading}
           filter={filter}
           scope={scope}
           runs={runs}
@@ -401,7 +364,7 @@ function useRunsKeymap(
         label: 'Open selected',
         when: (): boolean => selectedRun !== null,
         run: (): void => {
-          if (selectedRun !== null && !selectedRun.id.startsWith('demo-')) {
+          if (selectedRun !== null) {
             navigate(runDetailPath(selectedRun));
           }
         },
@@ -439,7 +402,6 @@ function useRunsKeymap(
 interface RunsHeaderProps {
   scope: Scope;
   project: Project | null | undefined;
-  demoMode: boolean;
   query: string;
   onQueryChange: (query: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
@@ -448,7 +410,6 @@ interface RunsHeaderProps {
 function RunsHeader({
   scope,
   project,
-  demoMode,
   query,
   onQueryChange,
   searchRef,
@@ -461,11 +422,6 @@ function RunsHeader({
           <h1 className="truncate text-base font-medium text-text-primary">{heading}</h1>
           <p className="text-xs text-text-tertiary">
             {scope === 'all' ? 'Every run, across every project.' : (project?.path ?? 'Loading…')}
-            {demoMode ? (
-              <span className="ml-2 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 font-mono text-console-10 uppercase tracking-widest text-warning">
-                demo mocks on
-              </span>
-            ) : null}
           </p>
         </div>
         <div
@@ -512,7 +468,7 @@ function RunsHeader({
 }
 
 interface RunsFeedBodyProps extends Omit<RunsFeedProps, 'showProject' | 'recentLabel' | 'notice'> {
-  /** The feed's load error; demo mode passes none, since its mocks render regardless. */
+  /** The feed's load error, if it failed. */
   feedError: Error | undefined;
   loading: boolean;
   filter: Filter;

@@ -1,5 +1,8 @@
 import { useState, type CSSProperties, type ReactElement } from 'react';
 import { RunCard } from '../components/RunCard';
+import { RUNS_VIEWS, RunsFeed, type RunsView } from '../components/RunsFeed';
+import { SegmentedControl } from '../factory/ui/SegmentedControl';
+import { buildDemoRuns } from './preview-runs';
 import { ProjectTile } from '../components/ProjectTile';
 import { OriginBadge } from '../components/OriginBadge';
 import { BuilderPage } from '../builder/BuilderPage';
@@ -182,6 +185,53 @@ function BuilderPreview(): ReactElement {
   );
 }
 
+const NO_PROMOTED_RUNS: ReadonlySet<string> = new Set();
+
+/** The Runs page's feed over sample runs, in both views, compact or with details. */
+function RunsFeedPreview(): ReactElement {
+  const [runs] = useState(buildDemoRuns);
+  const [view, setView] = useState<RunsView>('cards');
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <SegmentedControl
+          label="Runs view"
+          active={view}
+          segments={RUNS_VIEWS.map(key => ({
+            key,
+            label: key === 'cards' ? 'Cards' : 'Rows',
+            onSelect: (): void => {
+              setView(key);
+            },
+          }))}
+        />
+        <label className="flex items-center gap-1.5 text-console-12 text-text-secondary">
+          <input
+            type="checkbox"
+            checked={expanded}
+            onChange={(e): void => {
+              setExpanded(e.target.checked);
+            }}
+          />
+          Show details
+        </label>
+      </div>
+      <RunsFeed
+        runs={runs}
+        showProject={false}
+        draftProject={null}
+        selectedRunId={null}
+        promotedRunIds={NO_PROMOTED_RUNS}
+        recentLabel="Finished recently"
+        view={view}
+        expanded={expanded}
+        notice={null}
+      />
+    </div>
+  );
+}
+
 export function PreviewPage(): ReactElement {
   return (
     <div className="flex h-full flex-col overflow-y-auto">
@@ -195,6 +245,10 @@ export function PreviewPage(): ReactElement {
       <main className="mx-auto flex w-full max-w-250 flex-col gap-10 px-6 py-8">
         <Section title="Workflow Builder · fixture-backed">
           <BuilderPreview />
+        </Section>
+
+        <Section title="Runs feed · sample runs">
+          <RunsFeedPreview />
         </Section>
 
         <Section title="Run cards · every status">

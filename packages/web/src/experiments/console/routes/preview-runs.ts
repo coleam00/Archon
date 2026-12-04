@@ -1,24 +1,21 @@
 import type { Run } from '../primitives/run';
-import type { Scope } from '../store/keys';
 
 type Progress = NonNullable<Run['progress']>;
 type Step = Progress['steps'][number];
 
 /**
- * Demo runs injected when `?demo=1` is in the URL. Lets us eyeball the run views in
- * context against whatever real runs exist: the running ones cover every state a running
- * run can be drawn in (a titled item mid-way, parallel steps on two models, a quiet run, a
- * shell command with no message, and a run that has only just started). Ids start with
- * `demo-` so opening one, and its actions, are no-ops.
+ * Sample runs for the preview route (`/console/_preview`), never for the real Runs page.
+ * The running ones cover every state a running run can be drawn in (a titled item mid-way,
+ * parallel steps on two models, a quiet run, a shell command with no message, and a run
+ * that has only just started). Ids start with `demo-` so opening one, and its actions, are
+ * no-ops.
  */
-export function buildDemoRuns(scope: Scope, projectName: string | null): Run[] {
+export function buildDemoRuns(): Run[] {
   const now = Date.now();
   const iso = (secondsAgo: number): string => new Date(now - secondsAgo * 1000).toISOString();
-  const project = scope === 'all' ? 'archon-core' : scope;
-  const projName = projectName ?? 'archon-core';
   const base = {
-    projectId: project,
-    projectName: projName,
+    projectId: 'archon-core',
+    projectName: 'archon-core',
     costUsd: null as number | null,
     conversationId: null as string | null,
     conversationPlatformId: null as string | null,

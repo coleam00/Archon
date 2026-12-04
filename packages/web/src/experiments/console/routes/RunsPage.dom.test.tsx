@@ -35,7 +35,7 @@ afterEach(async () => {
   invalidate('runs');
 });
 
-async function mount(): Promise<HTMLElement> {
+async function mount(url = '/'): Promise<HTMLElement> {
   await unmount?.();
   set(K.runs('all'), {
     runs: [titledRun],
@@ -44,7 +44,7 @@ async function mount(): Promise<HTMLElement> {
   });
   set(K.runsAttention, { runs: [], ownerLost: [], degraded: [] });
   const mounted = await mountTree(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[url]}>
       <RunsPage />
     </MemoryRouter>
   );
@@ -96,4 +96,12 @@ test('"Show details" expands the runs in both views and is remembered', async ()
   root = await mount();
   expect(detailsSwitch(root)?.getAttribute('aria-checked')).toBe('true');
   expect(headings(root)).toEqual(['Steps', 'Last message', 'Run']);
+});
+
+test('the Runs page lists only real runs, whatever its URL asks for', async () => {
+  const root = await mount('/?demo=1');
+  const shown = [...root.querySelectorAll('[data-run-id]')].map(el =>
+    el.getAttribute('data-run-id')
+  );
+  expect(shown).toEqual([titledRun.id]);
 });
