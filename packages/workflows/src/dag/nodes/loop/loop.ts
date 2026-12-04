@@ -46,6 +46,7 @@ import { attemptSpend } from '../../../run-budget';
 import {
   failLoopNode,
   loopSpend,
+  providerNotCalled,
   type LoopResume,
   type LoopRun,
   type LoopState,
@@ -249,6 +250,7 @@ function initialLoopState(
   return {
     execution: resumedExecution,
     lastStartedIteration: resume.startIteration - 1,
+    providerCalled: false,
     sessionId: resume.gate?.sessionId ?? undefined,
     stopReason:
       resumedExecution.spend.stopReason.source === 'provider'
@@ -429,6 +431,7 @@ async function runSettledLoopIteration(
     getLog().error({ err: error, nodeId: node.id, iteration: i }, 'loop_node.execution_failed');
     const failed = await failLoopNode(ctx, node.id, state, message, {
       failureKind: 'unknown',
+      providerNotCalled: providerNotCalled(run, state),
       ...loopSpend(state),
       loopIterations: state.lastStartedIteration,
       data: { iteration: i },

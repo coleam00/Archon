@@ -984,7 +984,7 @@ describe('workflowGetCommand', () => {
   it.each([
     ['default', false, false],
     ['verbose', true, false],
-    ['raw events', false, true],
+    ['raw events', true, true],
   ])('adds recorded coverage to JSON in the %s mode', async (_mode, verbose, rawEvents) => {
     const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
       '../test-support/workflow-store'
@@ -1011,6 +1011,7 @@ describe('workflowGetCommand', () => {
     stdoutSpy.mockClear();
     expect(await workflowGetCommand(host, run.id, true, verbose, undefined, rawEvents)).toBe(0);
     const body = JSON.parse(firstJsonPayload(stdoutSpy));
+    if (rawEvents) expect(Array.isArray(body.events)).toBe(true);
     const usage = runUsageReportSchema.parse(body.usage);
     expect(usage.totals).toEqual({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
     expect(usage.coverage.inputTokens).toEqual({

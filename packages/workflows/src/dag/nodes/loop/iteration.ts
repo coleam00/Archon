@@ -43,6 +43,7 @@ import {
   failLoopNode,
   logIterationEventError,
   loopSpend,
+  providerNotCalled,
   type LoopRun,
   type LoopState,
 } from './loop-state';
@@ -157,6 +158,7 @@ async function stopBeforeIteration(
   );
   return failLoopNode(ctx, node.id, state, `Workflow ${effectiveStatus}`, {
     failureKind: 'cancelled',
+    providerNotCalled: providerNotCalled(run, state),
     ...loopSpend(state),
     loopIterations: i - 1,
     data: { status: effectiveStatus, iteration: i },

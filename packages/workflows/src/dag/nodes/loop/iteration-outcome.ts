@@ -13,6 +13,7 @@ import {
   failLoopNode,
   logIterationEventError,
   loopSpend,
+  providerNotCalled,
   type LoopRun,
   type LoopState,
 } from './loop-state';
@@ -71,6 +72,7 @@ export async function retryOrFail(
       `Loop iteration ${String(i)} failed: ${failure.error}`,
       {
         failureKind: failure.failureKind,
+        providerNotCalled: providerNotCalled(run, state),
         ...(failure.providerFailure !== undefined
           ? { providerFailure: failure.providerFailure }
           : {}),

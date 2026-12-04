@@ -378,4 +378,54 @@ describe('usage reconciles across node shape × completion path', () => {
       });
     }
   });
+
+  it('excludes a loop prompt that cannot resolve $BASE_BRANCH from the measured population', async () => {
+    scriptProvider(1);
+    const store = sharedStore();
+    const runId = 'run-unresolved-base-branch-loop-failure';
+    const nodes: DagNode[] = [
+      {
+        id: 'paid',
+        kind: 'agent',
+        source: { kind: 'inline', prompt: 'work' },
+        depends_on: [],
+      },
+      {
+        id: 'unresolved-loop',
+        kind: 'loop',
+        loop: {
+          prompt: 'iterate on $BASE_BRANCH',
+          until: 'APPROVED',
+          max_iterations: 1,
+          fresh_context: false,
+        },
+        depends_on: ['paid'],
+      },
+    ];
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        baseBranch: '',
+        workflow: { name: 'unresolved-base-branch-loop-failure', nodes },
+        workflowRun: makeWorkflowRun(runId),
+      })
+    );
+
+    expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
+    const fold = foldDagUsage(persistedEvents(store), runId);
+    const result = buildRunUsageReport(
+      { id: runId, metadata: serializeRunUsage(countedUsage(fold)) },
+      fold
+    );
+    expect(result.totals).toEqual({ usd: 0.01, inputTokens: 10, outputTokens: 1 });
+    for (const metric of USAGE_METRICS) {
+      expect(result.coverage[metric]).toEqual({
+        state: 'complete',
+        recordedNodes: 1,
+        expectedNodes: 1,
+        gaps: [],
+      });
+    }
+  });
 });

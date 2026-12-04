@@ -129,20 +129,14 @@ function aiObservation(observation: DagUsageObservation, loopPaths: ReadonlySet<
   );
 }
 
-function exclusion(
-  observation: DagUsageObservation
-): 'skipped' | 'replayed' | 'not_applicable' | undefined {
-  if (observation.eventType === 'node_skipped') return 'skipped';
-  if (observation.eventType === 'node_skipped_prior_success') return 'replayed';
+function bothAxesNotApplicable(observation: DagUsageObservation): boolean {
   const spend = observation.measurement;
-  if (
+  return (
     spend?.tokens.source === 'unavailable' &&
     spend.tokens.reason === 'not_applicable' &&
     spend.costUsd.source === 'unavailable' &&
     spend.costUsd.reason === 'not_applicable'
-  )
-    return 'not_applicable';
-  return undefined;
+  );
 }
 
 function executedObservation(observation: DagUsageObservation): boolean {
@@ -160,8 +154,8 @@ function measurementEligibleObservation(
 ): boolean {
   return (
     aiObservation(observation, loopPaths) &&
-    exclusion(observation) === undefined &&
     executedObservation(observation) &&
+    !bothAxesNotApplicable(observation) &&
     observation.accounting !== 'aggregate' &&
     observation.accounting !== 'amendment'
   );
@@ -561,38 +555,41 @@ function buildMetricEvidence(
       .map(([childId]) => childId)
   );
   // One pass over the child reports, after attribution decides which are opaque.
-  const childPopulation: UsageNodeIdentity[] = [];
-  const childGaps: EvidenceGap[] = [];
-  const childLimitations: UsageLimitation[] = [];
-  const childPartial: UsageNodeIdentity[] = [];
-  const childRecorded: UsageNodeIdentity[] = [];
-  let childAiNodesUnknown = false;
-  for (const report of child.reports) {
-    const childEvidence = report.evidence;
-    if (!opaque.has(report.childId)) contributors.push(...childEvidence.contributors);
-    childPopulation.push(...childEvidence.population);
-    childGaps.push(...childEvidence.gaps);
-    childLimitations.push(...childEvidence.limitations);
-    childPartial.push(...childEvidence.partial);
-    childRecorded.push(...childEvidence.recordedNodes);
-    childAiNodesUnknown ||= childEvidence.aiNodes === null;
-  }
   const population = uniqueNodes(
     [...observations, ...unfinished].map(observation => ({
       runId: run.id,
       path: observation.path,
     }))
   );
-  population.push(...childPopulation);
-  const gaps: EvidenceGap[] = [
-    ...evidence.gaps,
-    ...childGaps,
+  const gaps: EvidenceGap[] = [...evidence.gaps];
+  const partialNodes: UsageNodeIdentity[] = [...evidence.partial];
+  const legacyRecorded = allContributions(fold.usageContributions).flatMap(contribution => {
+    const observation = contribution.evidence;
+    return observation !== undefined &&
+      aiObservation(observation, loopPaths) &&
+      observation.measurement === undefined &&
+      validUsageAmount(metric, contributionAmount(contribution, metric))
+      ? [{ runId: run.id, path: observation.path }]
+      : [];
+  });
+  const recordedNodes: UsageNodeIdentity[] = [...evidence.recordedNodes, ...legacyRecorded];
+  let childAiNodesUnknown = false;
+  for (const report of child.reports) {
+    const childEvidence = report.evidence;
+    if (!opaque.has(report.childId)) contributors.push(...childEvidence.contributors);
+    population.push(...childEvidence.population);
+    gaps.push(...childEvidence.gaps);
+    limitations.push(...childEvidence.limitations);
+    partialNodes.push(...childEvidence.partial);
+    recordedNodes.push(...childEvidence.recordedNodes);
+    childAiNodesUnknown ||= childEvidence.aiNodes === null;
+  }
+  gaps.push(
     ...unfinished.map(observation => ({
       node: { runId: run.id, path: observation.path },
       reason: 'unfinished_execution' as const,
-    })),
-  ];
-  limitations.push(...childLimitations);
+    }))
+  );
   // A row the reader could not decode may be any node, so it leaves the population unknown. An
   // unreadable or contradicted figure on a node the fold already counted hides no node.
   const aiNodes =
@@ -620,27 +617,14 @@ function buildMetricEvidence(
   }
   if (totals[metric] === null) contributors = [];
   const uniqueContributors = uniqueNodes(contributors);
-  const partial = wrapperPartial(run.id, fold, metric, [...evidence.partial, ...childPartial]);
-  const legacyRecorded = allContributions(fold.usageContributions).flatMap(contribution => {
-    const observation = contribution.evidence;
-    return observation !== undefined &&
-      aiObservation(observation, loopPaths) &&
-      observation.measurement === undefined &&
-      validUsageAmount(metric, contributionAmount(contribution, metric))
-      ? [{ runId: run.id, path: observation.path }]
-      : [];
-  });
-  const recordedNodes = uniqueNodes([
-    ...evidence.recordedNodes,
-    ...legacyRecorded,
-    ...childRecorded,
-  ]);
+  const partial = wrapperPartial(run.id, fold, metric, partialNodes);
+  const uniqueRecordedNodes = uniqueNodes(recordedNodes);
   return {
     state: coverageState(totals[metric], aiNodes, uniqueContributors, gaps, partial, limitations),
     aiNodes,
     population,
     contributors: uniqueContributors,
-    recordedNodes,
+    recordedNodes: uniqueRecordedNodes,
     gaps,
     partial,
     limitations,
