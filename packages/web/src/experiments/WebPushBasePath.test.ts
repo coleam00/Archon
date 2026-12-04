@@ -30,8 +30,25 @@ function setGlobal(name: string, value: unknown): void {
 const OWN_SCOPE = 'http://localhost/tools/archon/';
 const OWN_SCRIPT = 'http://localhost/tools/archon/attention-sw.js';
 
-function pushRegistration(scope: string, script: string) {
-  const subscription = {
+interface SubscriptionDouble {
+  endpoint: string;
+  toJSON(): { keys: { p256dh: string; auth: string } };
+  unsubscribe(): Promise<boolean>;
+}
+
+/** The part of a ServiceWorkerRegistration push reads; `active` is null while installing. */
+interface RegistrationDouble {
+  scope: string;
+  active: { scriptURL: string } | null;
+  installing?: EventTarget & { state: string; scriptURL: string };
+  pushManager: {
+    getSubscription(): Promise<SubscriptionDouble | null>;
+    subscribe(): Promise<SubscriptionDouble>;
+  };
+}
+
+function pushRegistration(scope: string, script: string): RegistrationDouble {
+  const subscription: SubscriptionDouble = {
     endpoint: `https://push.example${new URL(script).pathname}`,
     toJSON: () => ({ keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) } }),
     unsubscribe: mock(async () => true),
@@ -47,7 +64,7 @@ function pushRegistration(scope: string, script: string) {
 }
 
 /** A browser whose registration lookup answers `registration`; returns the fetch spy. */
-function browser(registration: ReturnType<typeof pushRegistration> | undefined) {
+function browser(registration: RegistrationDouble | undefined) {
   const fetcher = mock(async (url: string, _options?: RequestInit) =>
     Response.json(url.endsWith('/key') ? { publicKey: 'AQAB' } : { success: true })
   );
@@ -101,9 +118,9 @@ function installingRegistration() {
   const registration = pushRegistration(OWN_SCOPE, OWN_SCRIPT);
   const worker = Object.assign(new EventTarget(), { state: 'installing', scriptURL: OWN_SCRIPT });
   const subscribe = registration.pushManager.subscribe;
-  const pending = {
+  const pending: RegistrationDouble = {
     ...registration,
-    active: null as typeof registration.active | null,
+    active: null,
     installing: worker,
     pushManager: {
       getSubscription: async () => null,
@@ -123,7 +140,7 @@ function installingRegistration() {
 
 test('enabling push waits for this UI’s worker to activate before subscribing', async () => {
   const { pending, finish } = installingRegistration();
-  browser(pending as unknown as ReturnType<typeof pushRegistration>);
+  browser(pending);
   const enabled = enableBrowserPush();
   await Bun.sleep(0);
   finish('activated');
@@ -133,7 +150,7 @@ test('enabling push waits for this UI’s worker to activate before subscribing'
 
 test('enabling push reports a worker that fails to install', async () => {
   const { pending, finish } = installingRegistration();
-  const { fetcher } = browser(pending as unknown as ReturnType<typeof pushRegistration>);
+  const { fetcher } = browser(pending);
   const enabled = enableBrowserPush();
   await Bun.sleep(0);
   finish('redundant');
