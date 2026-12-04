@@ -265,27 +265,40 @@ test('an older run whose calls are stored only on its messages draws them as log
 });
 
 test('a stored record with calls and no text draws its calls and no empty Agent card', async () => {
-  // Web persistence can open a segment with a tool call before any text arrives.
+  // Web persistence can open a segment with a tool call before any text arrives. `m0` falls
+  // before any node, `m1` inside `implement`, which it joins.
   const older: Omit<RunLogInput, 'filter'> = {
     ...input,
     providerEvents: new Map(),
     messages: [
+      stored('m0', '', '2026-10-02T10:00:01.000Z', [
+        { name: 'Glob', input: { description: 'Glob it' } },
+      ]),
       stored('m1', '', '2026-10-02T10:00:20.000Z', [
         { name: 'Bash', input: { description: 'Bash it' } },
       ]),
+      stored('m2', 'Done.', '2026-10-02T10:00:30.000Z'),
     ],
   };
   const log = buildRunLog({ ...older, filter: 'all' });
-  expect(log.messageCount).toBe(0);
+  // Only "Done." counts, and it is a turn of `implement`, not a card.
+  expect(log.messageCount).toBe(1);
   expect(log.entries.some(e => e.kind === 'message')).toBe(false);
+  const implement = log.entries.find(e => e.kind === 'section');
+  expect(implement?.kind === 'section' ? implement.turns.flatMap(t => t.items).length : 0).toBe(1);
 
   const all = await mountRun(older, 'all');
   expect(all.textContent).not.toContain('Agent');
   expect(isLogRow(callRow(all, 'Bash it'))).toBe(true);
+  expect(isLogRow(callRow(all, 'Glob it'))).toBe(true);
 
   const said = await mountRun(older, 'said');
   expect(said.textContent).not.toContain('Agent');
-  expect(isLogRow(button(said, '1 tool call'))).toBe(true);
+  const controls = [...said.querySelectorAll('button')].filter(
+    b => b.textContent === '1 tool call'
+  );
+  expect(controls).toHaveLength(2);
+  expect(controls.every(isLogRow)).toBe(true);
 });
 
 test('the toolbar filter selects what the log shows', async () => {

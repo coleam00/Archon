@@ -465,10 +465,25 @@ function relayStep(m: Message, steps: ReadonlySet<string>): string | undefined {
   return m.nodeText !== null && steps.has(m.nodeText.stepName) ? m.nodeText.stepName : undefined;
 }
 
-/** An older run's agent message belongs to its node by time; one with an error stays a card. */
+/**
+ * An older run's agent message, or a record of only the calls the agent made, belongs to
+ * its node by time; one with an error stays a card.
+ */
 function olderRelayStep(m: Message, nodeRuns: readonly NodeRun[]): string | undefined {
-  if (!couldBeUnmarkedRelay(m) || m.error !== null) return undefined;
+  const agentRecord = couldBeUnmarkedRelay(m) || isStoredCallsOnly(m);
+  if (!agentRecord || m.error !== null) return undefined;
   return nodeAt(nodeRuns, timeOf(m.timestamp))?.nodeId;
+}
+
+/** An unmarked agent record with calls and no text: web persistence opened it with a call. */
+function isStoredCallsOnly(m: Message): boolean {
+  return (
+    m.role === 'assistant' &&
+    !isEngineMarked(m) &&
+    !isSystemCategory(m.category) &&
+    !hasProse(m) &&
+    m.toolCalls.length > 0
+  );
 }
 
 function stepHasText(providerEvents: RunProviderEvents, step: string): boolean {
@@ -507,9 +522,10 @@ function messageTurn(m: Message, showInline: boolean): Turn {
  */
 function olderMessageTurns(m: Message, showInline: boolean): Turn[] {
   const items = inlineItems(m, showInline);
-  const said: Turn = { key: `m:${m.id}`, text: m.content, timestamp: m.timestamp, items: [] };
-  if (items.length === 0) return [said];
-  return [{ key: `calls:m:${m.id}`, text: null, timestamp: m.timestamp, items }, said];
+  const calls: Turn[] =
+    items.length > 0 ? [{ key: `calls:m:${m.id}`, text: null, timestamp: m.timestamp, items }] : [];
+  if (!hasProse(m)) return calls;
+  return [...calls, { key: `m:${m.id}`, text: m.content, timestamp: m.timestamp, items: [] }];
 }
 
 /**
