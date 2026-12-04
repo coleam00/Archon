@@ -891,11 +891,43 @@ test('the surveyed strip lists key, title and verdict, and the board filter narr
       ['issue-7', 'Needs human'],
       ['issue-6', 'Skip'],
     ]);
+    expect(strip()?.textContent).toContain('Title of issue-7');
     expect(board.container.querySelector('[data-set-aside]')).toBeNull();
     await type('issue-6');
     expect(rows()).toEqual([['issue-6', 'Skip']]);
     await type('nothing matches');
     expect(strip()).toBeNull();
+  } finally {
+    await board.unmount();
+  }
+});
+
+test('clearing a zero-match filter keeps Set aside open', async () => {
+  seedBoard([item('issue-4', 'retired', 'queued')]);
+  set(K.packGraph('web', 'flow'), graph);
+  const board = await mountBoard(nothingFetched);
+  const strip = () => board.container.querySelector('[data-set-aside]');
+  const type = async (text: string): Promise<void> => {
+    const input = board.container.querySelector('input[aria-label="Filter items"]');
+    if (input === null) throw new Error('Expected the filter');
+    await board.act(async () => {
+      Object.getOwnPropertyDescriptor(board.dom.HTMLInputElement.prototype, 'value')?.set?.call(
+        input,
+        text
+      );
+      input.dispatchEvent(new board.dom.Event('input', { bubbles: true }));
+    });
+  };
+  try {
+    await board.act(async () => {
+      (strip()?.querySelector('button') as unknown as HTMLElement).click();
+    });
+    expect(strip()?.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
+    await type('nothing matches');
+    expect(strip()).toBeNull();
+    await type('');
+    expect(strip()?.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
+    expect(strip()?.querySelector('[data-item]')?.getAttribute('data-item')).toBe('issue-4');
   } finally {
     await board.unmount();
   }

@@ -55,8 +55,10 @@ function Strip<Entry extends { read: ItemRead }>({
   entries: readonly Entry[];
   row: (entry: Entry) => StripRow;
   runOf: (entry: Entry) => ItemRead['runs'][number] | undefined;
-}): ReactElement {
+}): ReactElement | null {
   const [open, setOpen] = useState(false);
+  // Stay mounted while a filter hides every row so clearing it preserves the open state.
+  if (entries.length === 0) return null;
   return (
     <section {...STRIP_ATTR[kind].section} className="mb-6 flex flex-col gap-3">
       <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-3">
@@ -167,7 +169,6 @@ export function SetAsideStrip({
   projectId: string;
   entries: readonly SetAside[];
 }): ReactElement | null {
-  if (entries.length === 0) return null;
   return (
     <Strip
       kind="set-aside"
@@ -199,7 +200,6 @@ export function SurveyedStrip({
   projectId: string;
   entries: readonly Surveyed[];
 }): ReactElement | null {
-  if (entries.length === 0) return null;
   return (
     <Strip
       kind="surveyed"

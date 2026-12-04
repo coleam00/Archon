@@ -103,28 +103,27 @@ export function runOutcomeWords(
 }
 
 /**
- * The outcome words of `read`'s runs, under the pack the item is read under (`packOf`), or
- * under the pack `verdictRun` recorded when one is named; `packs` null while the board has read none.
+ * The outcome words of `read`'s runs under the pack the item is read under (`packOf`).
  * Every board surface that words an outcome binds it here.
  */
 export function outcomeWordsFor(
   packs: ReadonlyMap<string, CardPack> | null,
-  read: ItemRead,
-  verdictRun?: ItemRead['runs'][number]
+  read: ItemRead
 ): OutcomeWords {
-  const pack =
-    packs === null
-      ? null
-      : verdictRun === undefined
-        ? packOf(packs, read)
-        : packOfRun(packs, verdictRun);
+  const pack = packs === null ? null : packOf(packs, read);
   return (run, outcome) => runOutcomeWords(pack, run, outcome);
+}
+
+/** Outcome words bound to each run's own recorded pack, with the pack map read once. */
+export function outcomeWordsForRun(packs: ReadonlyMap<string, CardPack> | null): OutcomeWords {
+  return (run, outcome) =>
+    runOutcomeWords(packs === null ? null : packOfRun(packs, run), run, outcome);
 }
 
 /** The pack a run recorded, or the one whose graph places its workflow; null when none does. */
 function packOfRun(
   packs: ReadonlyMap<string, CardPack>,
-  run: ItemRead['runs'][number]
+  run: Pick<ItemRead['runs'][number], 'workflow' | 'pack'>
 ): CardPack | null {
   if (run.pack !== null) return packs.get(run.pack.key) ?? null;
   for (const pack of packs.values()) if (viewWorkflow(pack, run) !== null) return pack;
@@ -140,12 +139,8 @@ export function packOf(packs: ReadonlyMap<string, CardPack>, read: ItemRead): Ca
   const standing = read.standing.pack === null ? undefined : packs.get(read.standing.pack);
   if (standing !== undefined) return standing;
   for (const run of [...read.runs].sort(byStart).reverse()) {
-    if (run.pack !== null) {
-      const recorded = packs.get(run.pack.key);
-      if (recorded !== undefined) return recorded;
-      continue;
-    }
-    for (const pack of packs.values()) if (viewWorkflow(pack, run) !== null) return pack;
+    const recorded = packOfRun(packs, run);
+    if (recorded !== null) return recorded;
   }
   return null;
 }

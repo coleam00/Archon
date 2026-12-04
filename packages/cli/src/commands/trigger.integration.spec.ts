@@ -452,6 +452,7 @@ describe('trigger CLI durable execution', () => {
       {
         requestId: follow.id,
         workflow: 'item-proof',
+        role: 'step',
         resource: 'item:resource',
         hostId: fixture.hostId,
         queuedAt: expect.any(String),

@@ -60,15 +60,17 @@ export interface SetAside {
 /**
  * Whether the item is backlog and not set aside: every run recorded on it observes the item,
  * no step of its own ever ran, and no step start waits on it. The role is the run's recorded
- * `observes` fact, not an inference from `standing.runId`; a queued, held or refused start is
- * a step's, whether or not it has a run row yet. Once a step runs, a start waits or is
- * refused, an operator ends the item, or its change merges, it is set aside or on the board.
- * A work order and its members are ordered work, never backlog.
+ * `observes` fact, not an inference from `standing.runId`. A queued start uses the role its
+ * prepared launch recorded, so an observer rerun keeps the earlier verdict. Unprepared and
+ * skipped starts stay out, as does the engine's real `refused_start` question. A work order
+ * and its members are ordered work, never backlog.
  */
 export function isSurveyedBacklog(read: ItemRead): boolean {
   if (isOrder(read) || orderOf(read) !== undefined) return false;
   if (read.ended !== null || read.merged !== null) return false;
-  if (read.queued.length > 0 || read.held.length > 0 || read.skipped.length > 0) return false;
+  if (read.questions.some(question => question.kind === 'refused_start')) return false;
+  if (read.held.length > 0 || read.skipped.length > 0) return false;
+  if (read.queued.some(start => start.role === 'step')) return false;
   return read.runs.length > 0 && read.runs.every(run => run.observes);
 }
 
@@ -157,14 +159,11 @@ export interface Surveyed {
 
 /**
  * The items only a survey has read, newest survey first: the ones `isSurveyedBacklog` names,
- * with the verdict run's outcome worded by `wordsFor` (`outcomeWordsFor`), or the verdict run's
+ * with the verdict run's outcome worded by `wordsFor` (`outcomeWordsForRun`), or the verdict run's
  * status while none has an outcome. `wordsFor` names the run so the words come from the pack
  * that run recorded. They are backlog, not set aside, and no board group or number counts them.
  */
-export function projectSurveyed(
-  items: readonly ItemRead[],
-  wordsFor: (read: ItemRead, run: ItemRead['runs'][number]) => OutcomeWords
-): Surveyed[] {
+export function projectSurveyed(items: readonly ItemRead[], wordsFor: OutcomeWords): Surveyed[] {
   return items
     .flatMap(read => {
       const run = isSurveyedBacklog(read) ? latestSurveyRun(read) : null;
@@ -174,9 +173,7 @@ export function projectSurveyed(
           read,
           run,
           verdict:
-            run.outcome === null
-              ? SURVEY_STATUS_WORDS[run.status]
-              : wordsFor(read, run)(run, run.outcome),
+            run.outcome === null ? SURVEY_STATUS_WORDS[run.status] : wordsFor(run, run.outcome),
           at: run.completedAt ?? run.startedAt,
         },
       ];

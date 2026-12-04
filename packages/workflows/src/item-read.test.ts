@@ -430,6 +430,7 @@ describe('reading an item', () => {
     const queued = (requestId: string) => ({
       requestId,
       workflow: 'review',
+      role: 'step' as const,
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T09:35:00.000Z',
@@ -732,6 +733,7 @@ describe('reading an item', () => {
                   {
                     requestId: 'admitted',
                     workflow: 'deliver',
+                    role: 'step',
                     resource: 'build',
                     hostId: 'host',
                     queuedAt: '2026-11-01T11:05:00.000Z',
@@ -905,6 +907,7 @@ describe('reading an item', () => {
     const queued = (requestId: string, workflow: string) => ({
       requestId,
       workflow,
+      role: 'step' as const,
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T12:02:00.000Z',

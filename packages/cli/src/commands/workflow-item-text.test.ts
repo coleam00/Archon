@@ -33,6 +33,7 @@ const read: ItemRead = {
     {
       requestId: 'b6f1c2d4-0000-4000-8000-000000000001',
       workflow: 'review',
+      role: 'step',
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T09:35:00.000Z',

@@ -9,6 +9,7 @@ import {
   cardProgress,
   itemMatches,
   outcomeWordsFor,
+  outcomeWordsForRun,
   resultKeys,
   runsToRead,
   viewWorkflow,
@@ -361,7 +362,7 @@ describe('outcome words', () => {
     // The item stands on pack B, so its own words are B's.
     expect(outcomeWordsFor(packs, read)(survey, 'ready')).toBe('Ready to archive');
     // The named verdict run is pack A's, so its outcome is worded by pack A.
-    expect(outcomeWordsFor(packs, read, survey)(survey, 'ready')).toBe('Ready to order');
-    expect(outcomeWordsFor(packs, read, observer)(observer, 'ready')).toBe('Ready to archive');
+    expect(outcomeWordsForRun(packs)(survey, 'ready')).toBe('Ready to order');
+    expect(outcomeWordsForRun(packs)(observer, 'ready')).toBe('Ready to archive');
   });
 });

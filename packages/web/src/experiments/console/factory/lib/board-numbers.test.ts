@@ -17,8 +17,10 @@ function item(
     outcome?: string;
     observes?: boolean;
     queued?: boolean;
+    queuedRole?: 'step' | 'observer';
     held?: boolean;
     skipped?: boolean;
+    refused?: boolean;
   } = {}
 ): ItemRead {
   const starts = rest.starts ?? ['2026-11-20 10:00:00'];
@@ -33,10 +35,10 @@ function item(
       outcome: rest.outcome ?? null,
       observes: rest.observes ?? false,
     })),
-    queued: rest.queued === true ? [{}] : [],
+    queued: rest.queued === true ? [{ role: rest.queuedRole ?? 'step' }] : [],
     held: rest.held === true ? [{}] : [],
     skipped: rest.skipped === true ? [{}] : [],
-    questions: [],
+    questions: rest.refused === true ? [{ kind: 'refused_start' }] : [],
     links: rest.links ?? [],
     merged: rest.mergedAt === undefined ? null : { at: rest.mergedAt },
     ended: null,
@@ -45,6 +47,7 @@ function item(
 
 /** Words every outcome by a marker, so a test sees `howItEnded` used them. */
 const words = (): OutcomeWords => (_run, outcome) => `words for ${outcome}`;
+const surveyWords = words();
 
 /**
  * An item only an observing run has touched: its one run recorded `observes` and finished with
@@ -173,7 +176,7 @@ test('an item only a survey read is backlog with its verdict, not set aside, new
   const early = surveyed('early', 'hold', '2026-11-20 10:00:00');
   expect(isSurveyedBacklog(late)).toBe(true);
   expect(projectSetAside([late, early], words)).toEqual([]);
-  expect(projectSurveyed([late, early], words)).toEqual([
+  expect(projectSurveyed([late, early], surveyWords)).toEqual([
     { read: late, run: late.runs[0], verdict: 'words for drop', at: '2026-11-21 10:00:00' },
     { read: early, run: early.runs[0], verdict: 'words for hold', at: '2026-11-20 10:00:00' },
   ]);
@@ -184,7 +187,7 @@ test('an item only a survey read is backlog with its verdict, not set aside, new
 test('an item a step ran is set aside at rest, never backlog', () => {
   const ran = item('ran', 'resting', { outcome: 'drop' });
   expect(isSurveyedBacklog(ran)).toBe(false);
-  expect(projectSurveyed([ran], words)).toEqual([]);
+  expect(projectSurveyed([ran], surveyWords)).toEqual([]);
   expect(projectSetAside([ran], words).map(entry => entry.read.item.key)).toEqual(['ran']);
 });
 
@@ -202,7 +205,7 @@ test('a survey still running is backlog with its state, not set aside', () => {
   };
   expect(isSurveyedBacklog(running)).toBe(true);
   expect(projectSetAside([running], words)).toEqual([]);
-  expect(projectSurveyed([running], words)).toEqual([
+  expect(projectSurveyed([running], surveyWords)).toEqual([
     { read: running, run: running.runs[0], verdict: 'Surveying', at: '2026-11-22 10:00:00' },
   ]);
 });
@@ -220,7 +223,7 @@ test('a survey rerun in progress keeps the verdict the previous run left', () =>
       run.id === 'r1' ? { ...run, completedAt: null, status: 'running', outcome: null } : run
     ),
   };
-  expect(projectSurveyed([rerunning], words)).toEqual([
+  expect(projectSurveyed([rerunning], surveyWords)).toEqual([
     {
       read: rerunning,
       run: rerunning.runs[0],
@@ -250,7 +253,7 @@ test('a failed survey rerun reads as failed, not the verdict the earlier run lef
         : run
     ),
   };
-  expect(projectSurveyed([failed], words)).toEqual([
+  expect(projectSurveyed([failed], surveyWords)).toEqual([
     {
       read: failed,
       run: failed.runs[1],
@@ -271,7 +274,7 @@ test('a terminal survey with no outcome reads its state, not an earlier verdict'
     observes: true,
     status: 'completed',
   });
-  const entries = projectSurveyed([failed, completed], words);
+  const entries = projectSurveyed([failed, completed], surveyWords);
   expect(entries.map(entry => [entry.read.item.key, entry.run.status])).toEqual([
     ['failed-survey', 'failed'],
     ['completed-survey', 'completed'],
@@ -302,14 +305,14 @@ test('the verdict is worded from the run the projection selected', () => {
     ],
   };
   const seen: string[] = [];
-  const packWords = (_read: ItemRead, run: ItemRead['runs'][number]): OutcomeWords => {
-    seen.push(run.id);
-    return (_of, outcome) => `${run.pack?.key ?? 'none'}:${outcome}`;
+  const packWords: OutcomeWords = (run, outcome) => {
+    seen.push(run.pack?.key ?? 'none');
+    return `${run.pack?.key ?? 'none'}:${outcome}`;
   };
   expect(projectSurveyed([read], packWords)).toMatchObject([
     { run: read.runs[0], verdict: 'pack-a:ready' },
   ]);
-  expect(seen).toEqual(['r0']);
+  expect(seen).toEqual(['pack-a']);
 });
 
 test('a survey item an operator ended is set aside, never backlog', () => {
@@ -327,7 +330,7 @@ test('a survey item an operator ended is set aside, never backlog', () => {
     ended: end,
   };
   expect(isSurveyedBacklog(ended)).toBe(false);
-  expect(projectSurveyed([ended], words)).toEqual([]);
+  expect(projectSurveyed([ended], surveyWords)).toEqual([]);
   expect(projectSetAside([ended], words).map(entry => entry.read.item.key)).toEqual(['ended']);
 });
 
@@ -349,7 +352,7 @@ test('a surveyed item an order started is no longer backlog', () => {
     runs: [...read.runs, step],
   };
   expect(isSurveyedBacklog(ordered)).toBe(false);
-  expect(projectSurveyed([ordered], words)).toEqual([]);
+  expect(projectSurveyed([ordered], surveyWords)).toEqual([]);
   expect(packBoard([ordered], 'flow', NOW).moving.map(entry => entry.item.key)).toEqual([
     'ordered',
   ]);
@@ -394,17 +397,35 @@ test('a queued or held step start keeps a surveyed item on the board, not in bac
     item('held-start', 'queued', { observes: true, held: true }),
   ]) {
     expect(isSurveyedBacklog(read)).toBe(false);
-    expect(projectSurveyed([read], words)).toEqual([]);
+    expect(projectSurveyed([read], surveyWords)).toEqual([]);
     expect(
       projectSetAside([], words, [{ read, why: 'On no stage' }]).map(entry => entry.read.item.key)
     ).toEqual([read.item.key]);
   }
 });
 
+test('a queued observer rerun keeps its earlier verdict and stays out of Set aside', () => {
+  const rerun = item('observer-rerun', 'queued', {
+    observes: true,
+    outcome: 'drop',
+    queued: true,
+    queuedRole: 'observer',
+  });
+  expect(isSurveyedBacklog(rerun)).toBe(true);
+  expect(projectSurveyed([rerun], surveyWords).map(entry => entry.verdict)).toEqual([
+    'words for drop',
+  ]);
+  expect(
+    projectSetAside([], words, [{ read: rerun, why: 'On no stage' }]).map(
+      entry => entry.read.item.key
+    )
+  ).toEqual([]);
+});
+
 test('a refused start keeps a surveyed item in the decision group, not in backlog', () => {
-  const refused = item('refused', 'failed', { observes: true, skipped: true });
+  const refused = item('refused', 'stopped', { observes: true, refused: true });
   expect(isSurveyedBacklog(refused)).toBe(false);
-  expect(projectSurveyed([refused], words)).toEqual([]);
+  expect(projectSurveyed([refused], surveyWords)).toEqual([]);
   expect(packBoard([refused], 'flow', NOW).decide.map(read => read.item.key)).toEqual(['refused']);
 });
 
@@ -414,7 +435,7 @@ test('a work order and its members are never observed backlog', () => {
     item('member', 'resting', { observes: true, links: [partOfOrder] }),
   ]) {
     expect(isSurveyedBacklog(read)).toBe(false);
-    expect(projectSurveyed([read], words)).toEqual([]);
+    expect(projectSurveyed([read], surveyWords)).toEqual([]);
   }
 });
 
@@ -424,7 +445,7 @@ test('an observer-only merged item stays merged and out of the observed projecti
     mergedAt: daysAgo(1),
   });
   expect(isSurveyedBacklog(merged)).toBe(false);
-  expect(projectSurveyed([merged], words)).toEqual([]);
+  expect(projectSurveyed([merged], surveyWords)).toEqual([]);
   expect(packBoard([merged], 'flow', NOW).merged.recent.map(read => read.item.key)).toEqual([
     'observed-merged',
   ]);
