@@ -333,7 +333,6 @@ let appServers: { pid: number | undefined; stderr: string }[] = [];
 
 /** Starts app-server as the provider would, recording its start, exit and stderr. */
 const recordingSpawner: Spawner = (command, args, options) => {
-  // windows-hide-exempt: the provider's own spawn sets windowsHide.
   const child = spawn(command, args, options);
   const server = { pid: child.pid, stderr: '' };
   appServers.push(server);

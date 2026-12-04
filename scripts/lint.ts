@@ -41,8 +41,8 @@ export interface LintScope {
 
 /**
  * Every lint check, run whole without a scope. With one, check-mock-modules reads only the
- * mocking files under the scope's directories, and check-workflow-persistence runs only when a
- * package that holds its consumers or the persistence they must not reach is in scope. Every
+ * mocking files under the scope's directories, and check-workflow-persistence runs only when
+ * a package that holds its consumers or the persistence they must not reach is in scope. Every
  * other check costs little and stays whole.
  */
 export function lintSteps(scope?: LintScope): LintStep[] {
