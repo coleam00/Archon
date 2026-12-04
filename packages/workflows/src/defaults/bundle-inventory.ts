@@ -238,8 +238,6 @@ async function collectSharedFiles(
   ownScripts: ReadonlyMap<string, ReadonlySet<string>>
 ): Promise<void> {
   const shared = join(packRoot, PACK_SHARED_DIRECTORY);
-  // Spelled exactly, as the pack lookup and the embedded records key it.
-  if (!(await readdir(packRoot)).includes(PACK_SHARED_DIRECTORY)) return;
   if (!(await isDirectory(shared))) return;
   const seen = new Set<string>();
   for (const path of await sharedFiles(packRoot, shared)) {

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chmod, mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -226,6 +226,23 @@ test.skipIf(process.platform === 'win32')(
     expect(shipped.map(file => file.content)).toEqual(['linked shared prompt\n']);
   }
 );
+
+test('generation still ships a shared script from a folder spelled in another case', async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-case-script-')));
+  await writeTree(root, {
+    'workflows/selected/flow/main.yaml': 'name: main\n',
+    'workflows/selected/.SHARED/scripts/check.ts': 'export {};\n',
+  });
+  // Scripts keep the platform's directory lookup, as script discovery reads them live.
+  const live = await readFile(join(root, 'workflows/selected/.shared/scripts/check.ts')).then(
+    () => true,
+    () => false
+  );
+  const files = await collectBundleSources(join(root, 'workflows'), ['selected']);
+  expect(
+    files.some(file => file.relativePath === 'workflows/selected/.shared/scripts/check.ts')
+  ).toBe(live);
+});
 
 test('generation ships no shared prompt from a folder spelled in another case', async () => {
   const root = track(await mkdtemp(join(tmpdir(), 'archon-bundle-case-')));

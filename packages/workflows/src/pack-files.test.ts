@@ -4,7 +4,7 @@
  * file, a run's capture reports the same way, and neither reads past the pack.
  */
 import { afterAll, describe, expect, mock, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from 'fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rename, symlink, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
@@ -238,37 +238,83 @@ test.skipIf(!posixPermissions || !caseInsensitive)(
   }
 );
 
-test('a source pack in git keeps an ignored own prompt in its capture, as live lookup reads it', async () => {
+/** A source pack folder `kit` in a fresh git repository, with `files` written and added. */
+async function gitPack(files: Record<string, string>) {
   const dir = tempRoot(await mkdtemp(join(tmpdir(), 'archon-git-pack-')));
-  const files: Record<string, string> = {
-    'archon-plugin.json': JSON.stringify({
-      schemaVersion: 1,
-      kind: 'workflow-pack',
-      name: 'kit',
-      description: 'd',
-      entrypoints: { flow: 'flow/flow.yaml' },
-    }),
-    '.gitignore': 'flow/commands/\n',
-    'flow/flow.yaml': flow('flow', { command: 'check' }),
-    'flow/commands/check.md': 'ignored own prompt',
-    '.shared/commands/check.md': 'shared prompt',
+  const manifest = {
+    schemaVersion: 1,
+    kind: 'workflow-pack',
+    name: 'kit',
+    description: 'd',
+    entrypoints: { flow: 'flow/flow.yaml' },
   };
-  for (const [path, text] of Object.entries(files)) {
+  for (const [path, text] of Object.entries({
+    'archon-plugin.json': JSON.stringify(manifest),
+    'flow/flow.yaml': flow('flow', { command: 'check' }),
+    ...files,
+  })) {
     await mkdir(dirname(join(dir, path)), { recursive: true });
     await writeFile(join(dir, path), text);
   }
-  expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: dir }).exitCode).toBe(0);
+  const git = (...args: string[]) =>
+    expect(Bun.spawnSync(['git', ...args], { cwd: dir }).exitCode).toBe(0);
+  git('init', '-q');
   const check = parsePackagedResourceReference(
     formatPackagedResourceReference({ source: 'project', pack: 'kit', workflow: 'flow' }, 'check')
   )!;
-  const own = { kind: 'found', content: 'ignored own prompt' };
-  expect(await resolvePackagedCommand(liveSourceRoots(dir), check)).toMatchObject(own);
-  const captured = await captureWorkflowSource({
-    sourceRoot: dir,
-    captureRoot: join(tempRoot(await mkdtemp(join(tmpdir(), 'archon-git-cap-'))), 'capture'),
+  const captured = async () => {
+    const capture = await captureWorkflowSource({
+      sourceRoot: dir,
+      captureRoot: join(tempRoot(await mkdtemp(join(tmpdir(), 'archon-git-cap-'))), 'capture'),
+    });
+    return resolvePackagedCommand(capturedSourceRoots(capture.anchor), check);
+  };
+  return { dir, git, live: () => resolvePackagedCommand(liveSourceRoots(dir), check), captured };
+}
+
+describe('a source pack in git freezes the lookup files live lookup picks', () => {
+  test('an own prompt git ignores', async () => {
+    const pack = await gitPack({
+      '.gitignore': 'flow/commands/\n',
+      'flow/commands/check.md': 'ignored own prompt',
+      '.shared/commands/check.md': 'shared prompt',
+    });
+    const own = { kind: 'found', content: 'ignored own prompt' };
+    expect(await pack.live()).toMatchObject(own);
+    expect(await pack.captured()).toMatchObject(own);
   });
-  expect(await resolvePackagedCommand(capturedSourceRoots(captured.anchor), check)).toMatchObject(
-    own
+
+  test.skipIf(!caseInsensitive)('an own prompt renamed in case since git listed it', async () => {
+    const pack = await gitPack({
+      'flow/commands/Check.md': 'own prompt',
+      '.shared/commands/check.md': 'shared prompt',
+    });
+    pack.git('add', '-A');
+    await rename(
+      join(pack.dir, 'flow/commands/Check.md'),
+      join(pack.dir, 'flow/commands/check.md')
+    );
+    const own = { kind: 'found', content: 'own prompt' };
+    expect(await pack.live()).toMatchObject(own);
+    expect(await pack.captured()).toMatchObject(own);
+  });
+
+  test.skipIf(!caseInsensitive || !posixPermissions)(
+    'a shared link out of the pack, renamed in case since git listed it',
+    async () => {
+      const pack = await gitPack({});
+      const outside = tempRoot(await mkdtemp(join(tmpdir(), 'archon-git-outside-')));
+      await writeFile(join(outside, 'check.md'), 'outside prompt');
+      await mkdir(join(pack.dir, '.shared/commands'), { recursive: true });
+      await symlink(join(outside, 'check.md'), join(pack.dir, '.shared/commands/check.md'));
+      pack.git('add', '-A');
+      await rename(
+        join(pack.dir, '.shared/commands/check.md'),
+        join(pack.dir, '.shared/commands/Check.md')
+      );
+      expect(await pack.live()).toMatchObject({ kind: 'not_found' });
+      expect(await pack.captured()).toMatchObject({ kind: 'not_found' });
+    }
   );
 });
 

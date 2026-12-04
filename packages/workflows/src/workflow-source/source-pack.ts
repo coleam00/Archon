@@ -9,7 +9,7 @@ import {
 import { hasGitMarker, runGit } from '../checkout-observation';
 import { isReservedScopeDirName } from '../workflow-discovery/pack-layout';
 import { isDirectory, listTree, type TreeFile, type TreeListing } from './tree';
-import { directoryPackFiles, scanPackLookup } from '../pack-files';
+import { directoryPackFiles, isLookupResourcePath, scanPackLookup } from '../pack-files';
 
 /**
  * A pack's own folder given as the workflow source: the folder whose root holds a
@@ -104,9 +104,10 @@ export async function loadablePackFolder(dir: string): Promise<SourcePackFolder 
  * The files a run's capture freezes from `dir` when it is a pack folder, or null when it is
  * not one. That is what an install of the folder would hold: in a git checkout, the tracked
  * files plus untracked ones git does not ignore, so a root `.env`, `node_modules` or build
- * output stay out; outside git, the whole tree. Either way it holds every file the pack
- * lookup can select (`scanPackLookup`), ignored or not, so a run uses the prompt and
- * schema live lookup picked rather than falling back to a shared one. It never holds the folder's own `.archon/`,
+ * output stay out; outside git, the whole tree. In git, the pack lookup's resource files
+ * are exactly the ones `scanPackLookup` finds, in their on-disk spelling, ignored or not:
+ * so a run uses the prompt and schema live lookup picked, never a stale spelling git still
+ * lists or a file the lookup refused. It never holds the folder's own `.archon/`,
  * whose source directories the capture freezes as for any project. The copy step drops
  * `.env` files from this listing as from every capture job.
  *
@@ -129,7 +130,7 @@ export async function sourcePackFiles(
   if (pack === null) return null;
   const relPaths = hasGitMarker(dir)
     ? [
-        ...(await gitPackFiles(dir)),
+        ...(await gitPackFiles(dir)).filter(path => !isLookupResourcePath(path)),
         ...(await scanPackLookup(directoryPackFiles(dir))).found.map(file => file.packPath),
       ]
     : (await listTree(dir, skip)).files.map(file => file.relPath);

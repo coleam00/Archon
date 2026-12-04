@@ -337,6 +337,27 @@ export async function scanPackLookup(
   return { found, refused };
 }
 
+/**
+ * Whether `packPath` names a lookup resource (a shared command, a named schema, or a
+ * workflow's own command) in any letter case. A listing taken elsewhere, such as Git's,
+ * drops these and takes the found ones from `scanPackLookup`, in their on-disk spelling, so
+ * it cannot hold a file the lookup refused or a stale spelling of one it found.
+ */
+export function isLookupResourcePath(packPath: string): boolean {
+  const [first = '', second = '', name = '', ...rest] = packPath
+    .replaceAll('\\', '/')
+    .toLowerCase()
+    .split('/');
+  if (rest.length > 0 || name === '') return false;
+  if (first === PACK_SHARED_DIRECTORY) {
+    return (
+      (second === 'commands' && name.endsWith('.md')) ||
+      (second === 'schemas' && name.endsWith('.yaml'))
+    );
+  }
+  return !first.startsWith('.') && second === 'commands' && name.endsWith('.md');
+}
+
 async function packFolders(root: string): Promise<string[]> {
   try {
     return (await readdir(root)).filter(entry => !entry.startsWith('.')).sort();
