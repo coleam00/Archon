@@ -318,6 +318,14 @@ function addWorkflowRunColumns(db: Database): void {
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv ON remote_agent_workflow_runs(parent_conversation_id)'
   );
+  // The dashboard lists one codebase's runs newest first and counts them by status: this pair
+  // turns the listing's scan into a search and lets the counts read one index alone.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started ON remote_agent_workflow_runs(codebase_id, started_at)'
+  );
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
+  );
 }
 
 function addSessionColumns(db: Database): void {

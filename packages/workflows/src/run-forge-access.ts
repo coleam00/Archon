@@ -370,6 +370,7 @@ export async function forgeThroughCli(
         stdout: 'pipe',
         stderr: 'ignore',
         timeout: CHECK_TIMEOUT_MS,
+        windowsHide: true,
       });
     } catch (error) {
       return {

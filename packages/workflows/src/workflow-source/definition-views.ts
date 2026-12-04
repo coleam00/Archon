@@ -97,6 +97,7 @@ export function readBlobs(repo: string, oids: readonly string[]): Promise<Map<st
     const child = spawn('git', ['-C', repo, 'cat-file', '--batch'], {
       env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];

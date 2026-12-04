@@ -12,13 +12,17 @@ import {
 } from '@archon/workflows/run-credential-env';
 import type { ProjectForge } from '../routes/schemas/forge.schemas';
 
+type DispatchOptions = NonNullable<Parameters<typeof dispatchForge>[1]>;
+
 export type ProjectCodebase = Pick<Codebase, 'id' | 'kind' | 'repository_url'>;
 
 export interface ProjectForgeDeps {
   discover: () => Promise<PluginDiscovery>;
   dispatch: (
     request: ForgeRequest,
-    options: { discovery: PluginDiscovery; credentialEnv?: NodeJS.ProcessEnv }
+    options: Pick<DispatchOptions, 'credentialEnv' | 'appRefreshInCredentialEnv'> & {
+      discovery: PluginDiscovery;
+    }
   ) => Promise<Pick<ForgeDispatchResult, 'response'>>;
   /** The environment the forge credential is read from for this project and user. */
   credentialEnv: (
@@ -172,7 +176,9 @@ async function readProjectForge(
         repo: forge.repo,
         since: new Date(deps.now().getTime() - SINCE_MS).toISOString(),
       },
-      { discovery, credentialEnv }
+      // The credential environment is the project's resolved run environment, so a GitHub
+      // App refresh goes through the shim a run of this project uses, not the server's `gh`.
+      { discovery, credentialEnv, appRefreshInCredentialEnv: true }
     )
   ).response;
   if (!overview.ok) {

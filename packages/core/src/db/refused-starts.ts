@@ -13,7 +13,7 @@ import { getDatabase } from './connection';
 import { heldIntent } from './install-hold';
 import { launchRunsStep, stepRun } from './item-step';
 import { causingRun } from './item-stops';
-import { parseStoredJson } from './resource-starts';
+import { parseStoredJson } from './stored-intent';
 import { toHydratedTimestamp } from './timestamps';
 import { getLog } from './workflow-run-shared';
 

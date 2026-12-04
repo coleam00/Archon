@@ -40,6 +40,7 @@ import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import * as gitModule from '@archon/git';
 
 import { WorktreeProvider } from './worktree';
+import { postCheckoutHookExists } from './worktree/setup-lock';
 import type { IsolationRequest } from '../types';
 import {
   isKnownIsolationError,
@@ -94,14 +95,19 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 
 const trackConfigRoot = trackTempRoots();
 let previousGlobalConfig: string | undefined;
+let previousSystemConfig: string | undefined;
 beforeEach(async () => {
   previousGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
+  previousSystemConfig = process.env.GIT_CONFIG_SYSTEM;
   const home = trackConfigRoot(await mkdtemp(join(tmpdir(), 'archon-worktree-config-')));
   process.env.GIT_CONFIG_GLOBAL = join(home, '.gitconfig');
+  process.env.GIT_CONFIG_SYSTEM = join(home, 'gitconfig-system');
 });
 afterEach(() => {
   if (previousGlobalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
   else process.env.GIT_CONFIG_GLOBAL = previousGlobalConfig;
+  if (previousSystemConfig === undefined) delete process.env.GIT_CONFIG_SYSTEM;
+  else process.env.GIT_CONFIG_SYSTEM = previousSystemConfig;
 });
 
 describe('missing registered project directory', () => {
@@ -308,6 +314,96 @@ describe('WorktreeProvider against real git', () => {
     expect(await readFile(join(path, 'README.md'), 'utf-8')).toBe('hidden-work');
     expect(await registeredWorktrees()).toContain(resolve(path));
     expect(await lockReasonOf(path)).toMatch(/^archon: worktree setup in progress: .+/);
+  });
+
+  test('preserves hook output when the hook removes the index', async () => {
+    const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      '#!/bin/sh\ngd=$(git rev-parse --absolute-git-dir)\nrm "$gd/index"\nprintf hook-work > notes.txt\necho missing-index-hook-failure >&2\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected hook failure');
+    expect(error.message).toContain('missing-index-hook-failure');
+    expect(await readFile(join(worktreePath, 'notes.txt'), 'utf8')).toBe('hook-work');
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+  });
+
+  test('preserves output when a configured hook removes the index', async () => {
+    const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
+    await git(repoPath, 'config', 'hook.provider.event', 'post-checkout');
+    await git(
+      repoPath,
+      'config',
+      'hook.provider.command',
+      'gd=$(git rev-parse --absolute-git-dir); rm "$gd/index"; printf configured-work > notes.txt; echo configured-hook-failure >&2; exit 42'
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected configured hook failure');
+    expect(error.message).toContain('configured-hook-failure');
+    expect(await readFile(join(worktreePath, 'notes.txt'), 'utf8')).toBe('configured-work');
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+  });
+
+  test.skipIf(process.platform === 'win32')(
+    'allows worktree creation when the hook probe is inconclusive',
+    async () => {
+      await git(repoPath, 'config', 'core.hooksPath', '/dev/null');
+      expect(await postCheckoutHookExists(repoPath)).toBe(true);
+
+      const created = await provider.create(request);
+      expect(await readFile(join(created.workingPath, 'README.md'), 'utf8')).toBe('# fixture\n');
+      expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
+    }
+  );
+
+  test.each(['staged', 'renamed'])('preserves %s work left by a failing hook', async kind => {
+    const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      kind === 'staged'
+        ? '#!/bin/sh\nprintf staged-work > README.md\ngit add README.md\necho staged-hook-failure >&2\nexit 42\n'
+        : '#!/bin/sh\ngit mv README.md renamed.md\necho rename-hook-failure >&2\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected hook failure');
+    expect(existsSync(worktreePath)).toBe(true);
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+    if (kind === 'staged') {
+      expect(await readFile(join(worktreePath, 'README.md'), 'utf8')).toBe('staged-work');
+    } else {
+      expect(existsSync(join(worktreePath, 'renamed.md'))).toBe(true);
+    }
+  });
+
+  test('does not let a safe tracked deletion hide a later modification', async () => {
+    const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
+    await git(repoPath, 'checkout', '-q', TASK_BRANCH);
+    await writeFile(join(repoPath, '0-delete-me'), 'tracked\n');
+    await git(repoPath, 'add', '0-delete-me');
+    await git(repoPath, 'commit', '-qm', 'add deletion fixture');
+    await git(repoPath, 'checkout', '-q', 'main');
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      '#!/bin/sh\nrm 0-delete-me\nprintf modified > README.md\necho mixed-status-hook-failure >&2\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected hook failure');
+    const status = await git(worktreePath, 'status', '--porcelain', '-z');
+    const records = status.split('\0');
+    const deletion = records.findIndex(record => record === ' D 0-delete-me');
+    const modification = records.findIndex(record => record === ' M README.md');
+    expect(deletion).toBeGreaterThanOrEqual(0);
+    expect(modification).toBeGreaterThan(deletion);
+    expect(await readFile(join(worktreePath, 'README.md'), 'utf8')).toBe('modified');
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
   });
 
   test('a failed setup keeps what it wrote and refuses to reuse the checkout', async () => {

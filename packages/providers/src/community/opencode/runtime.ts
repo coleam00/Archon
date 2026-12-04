@@ -141,7 +141,7 @@ function findProcessByPort(port: number): number | undefined {
     if (process.platform === 'win32') {
       const result = execSync(
         `powershell.exe -Command "(Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue).OwningProcess"`,
-        { encoding: 'utf8', timeout: 5000 }
+        { encoding: 'utf8', timeout: 5000, windowsHide: true }
       ).trim();
       const pid = parseInt(result, 10);
       return pid && !isNaN(pid) ? pid : undefined;
@@ -150,6 +150,7 @@ function findProcessByPort(port: number): number | undefined {
         encoding: 'utf8',
         timeout: 5000,
         shell: '/bin/sh',
+        windowsHide: true,
       }).trim();
       const pid = parseInt(result, 10);
       return pid && !isNaN(pid) ? pid : undefined;
@@ -162,7 +163,7 @@ function findProcessByPort(port: number): number | undefined {
 function killProcess(pid: number): void {
   try {
     if (process.platform === 'win32') {
-      execSync(`taskkill /F /PID ${pid}`, { timeout: 5000 });
+      execSync(`taskkill /F /PID ${pid}`, { timeout: 5000, windowsHide: true });
     } else {
       process.kill(pid, 'SIGKILL');
     }
