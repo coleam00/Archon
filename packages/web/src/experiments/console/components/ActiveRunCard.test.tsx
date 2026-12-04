@@ -330,10 +330,11 @@ test('a running card displays overdue tools without offering resume', () => {
       },
     ],
   });
-  expect(html).toContain('Work remains running');
+  expect(html).toContain('tool call needs attention');
   expect(html).toContain('bun test [REDACTED]');
   expect(html).toContain('no progress');
   expect(html).not.toContain('Resume');
+  expect(html).not.toContain('End stalled turn');
 });
 
 test('promoting an attention wait replaces its inline actions with the banner pointer', () => {
