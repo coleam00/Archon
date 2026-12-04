@@ -501,7 +501,7 @@ main() {
   echo ""
   echo "Get started:"
   echo "  archon workflow list"
-  echo "  archon workflow run archon-investigate \"Why does the test suite fail?\""
+  echo "  archon chat \"What does this repository do?\""
   echo ""
 }
 

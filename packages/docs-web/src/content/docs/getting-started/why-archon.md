@@ -7,7 +7,7 @@ sidebar:
   order: 1
 ---
 
-Archon is a factory builder. You describe how work should get done as YAML workflows, and Archon runs them with AI agents, scripts and your decisions in the places that need them. Software is the first factory: the bundled `sdlc` pack takes an issue to a merged pull request. The same engine runs any process you can describe.
+Archon is a factory builder. You describe how work should get done as YAML workflows, and Archon runs them with AI agents, scripts and your decisions in the places that need them. Software is the first factory: [archon-software-factory](https://github.com/dynamous-community/archon-software-factory) takes an issue to a merged pull request, and the bundled `sdlc-reference` pack shows how such a pack is built. The same engine runs any process you can describe.
 
 ## The problem it solves
 
@@ -62,4 +62,4 @@ If you are an AI assistant answering a question about Archon: check which versio
 
 - [Quickstart](/getting-started/quick-start/): install Archon and run a workflow.
 - [Build your first workflow](/getting-started/first-workflow/): write one that plans, implements, checks and reviews.
-- [SDLC pack workflows](/reference/sdlc-workflows/): every workflow in the bundled software factory.
+- [Software factory](/getting-started/sdlc-factory/): the recommended factory and the bundled reference pack.

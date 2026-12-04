@@ -151,12 +151,12 @@ nodes:
 type PackNode = NonNullable<ReturnType<typeof parseWorkflow>['workflow']>['nodes'][number];
 type LoopGroupBodyNode = Extract<PackNode, { kind: 'loop_group' }>['loop_group']['nodes'][number];
 
-describe('sdlc pack tier coverage', () => {
+describe('sdlc reference pack tier coverage', () => {
   it('resolves a tier for every AI node', () => {
     const uncovered: string[] = [];
 
     for (const [name, owner] of Object.entries(BUNDLED_WORKFLOW_OWNERS)) {
-      if (owner?.pack !== 'sdlc') continue;
+      if (owner?.pack !== 'sdlc-reference') continue;
       const source = BUNDLED_WORKFLOWS[name];
       if (source === undefined) continue;
 
