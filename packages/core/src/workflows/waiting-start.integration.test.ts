@@ -5,6 +5,7 @@
  * queue and prepared again, or refused on its item when the file no longer starts it.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -13,7 +14,11 @@ import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
-import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
+import {
+  asksCheckoutMetadata,
+  type CheckoutHandoff,
+  type PreparedWorkflowLaunch,
+} from '@archon/workflows/schemas/resource-start';
 import {
   readWorkflowRunConfigMetadata,
   WORKFLOW_RUN_CONFIG_METADATA_KEY,
@@ -61,13 +66,13 @@ afterEach(async () => {
 });
 
 /** The started stage, declaring `inputs` (each required). */
-async function stage(inputs: string[]): Promise<void> {
+async function stage(inputs: string[], worktree = false): Promise<void> {
   const declared = inputs.length
     ? `inputs:\n${inputs.map(name => `  ${name}: { required: true }\n`).join('')}`
     : '';
   await writeFile(
     join(project, '.archon/workflows/stage-b.yaml'),
-    `name: stage-b\ndescription: B\n${declared}worktree:\n  enabled: false\nnodes:\n  - id: b\n    bash: echo b\n`
+    `name: stage-b\ndescription: B\n${declared}${worktree ? '' : 'worktree:\n  enabled: false\n'}nodes:\n  - id: b\n    bash: echo b\n`
   );
 }
 
@@ -76,7 +81,11 @@ async function trigger(
   on: Record<string, unknown>,
   capacity = 5,
   source = 'stage-b',
-  where: { file?: string; hostId?: string } = {}
+  where: {
+    file?: string;
+    hostId?: string;
+    isolation?: Record<string, unknown>;
+  } = {}
 ): Promise<void> {
   await mkdir(getTriggersPath(), { recursive: true });
   await writeFile(
@@ -96,7 +105,7 @@ async function trigger(
           cwd: project,
           workflowName: 'stage-b',
           inputs: {},
-          isolation: { kind: 'in-place' },
+          isolation: where.isolation ?? { kind: 'in-place' },
         },
       },
       on,
@@ -108,10 +117,26 @@ const afterA = (inputs: Record<string, unknown>) => ({
   runEnded: { workflowName: 'stage-a', outcome: 'done', inputs },
 });
 
-async function setup() {
+async function setup(kind: 'folder' | 'repo' = 'folder') {
   const host = createSqlWorkflowHost();
   const store = host.deps.store;
-  const { codebaseId } = await registerFolder(host.records.codebases, project, 'project');
+  if (kind === 'repo') {
+    execFileSync('git', ['init', '-b', 'main', project]);
+    execFileSync('git', ['-C', project, 'config', 'user.email', 'test@example.com']);
+    execFileSync('git', ['-C', project, 'config', 'user.name', 'Test']);
+    execFileSync('git', ['-C', project, 'commit', '--allow-empty', '-m', 'init']);
+  }
+  const codebaseId =
+    kind === 'repo'
+      ? (
+          await host.records.codebases.createCodebase({
+            name: 'project',
+            default_cwd: project,
+            default_branch: 'main',
+            kind,
+          })
+        ).id
+      : (await registerFolder(host.records.codebases, project, 'project')).codebaseId;
   const started: string[] = [];
   const pass = () =>
     drainResourceStartHost({
@@ -244,10 +269,11 @@ async function holdPool({ store, codebaseId }: Setup): Promise<() => Promise<voi
 async function queueB(
   setupped: Setup,
   metadata: Record<string, unknown> = {},
-  issue = 'Fix the login page'
+  issue = 'Fix the login page',
+  isolation: Record<string, unknown> = { kind: 'in-place' }
 ) {
   await stage(['issue']);
-  await trigger(afterA({ issue: { input: 'issue' } }), 1);
+  await trigger(afterA({ issue: { input: 'issue' } }), 1, 'stage-b', { isolation });
   const release = await holdPool(setupped);
   const receiptId = await endA(setupped, issue, metadata);
   await setupped.pass();
@@ -383,6 +409,39 @@ test('a queued start whose file changed is prepared again, even when its inputs 
   expect(setupped.started).toHaveLength(1);
 });
 
+test('a queued start whose file newly takes a checkout without a hand-off is refused on its item', async () => {
+  const setupped = await setup();
+  const { receiptId, release } = await queueB(setupped, {}, 'Fix the login page', {
+    kind: 'default',
+  });
+  await trigger(
+    {
+      runEnded: {
+        workflowName: 'stage-a',
+        outcome: 'done',
+        inputs: { issue: { input: 'issue' } },
+        checkout: 'ended-run',
+      },
+    },
+    1,
+    'stage-b',
+    { isolation: { kind: 'default' } }
+  );
+  await release();
+  await setupped.pass();
+
+  expect(await stageRuns()).toEqual([]);
+  expect(setupped.started).toEqual([]);
+  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: expect.any(String),
+  });
+  const stopped = await setupped.store.listStoppedItemRuns();
+  expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
+    refused: [expect.objectContaining({ reason: 'checkout_refused' })],
+  });
+});
+
 test("a start's file is the one registering its source on its host", async () => {
   const setupped = await setup();
   const { receiptId, release } = await queueB(setupped);
@@ -451,18 +510,21 @@ const askOf = (question: string): ItemAsk => ({
   artifacts: [],
 });
 
-test('a pending start of settled asks is rebuilt from the answers when its file changed', async () => {
-  const setupped = await setup();
-  const { store, runs } = setupped;
-  await stage(['notes']);
-  const settled = (inputs: Record<string, unknown>) => ({
-    asksSettled: { workflowName: 'plan', settled: 'any', inputs },
+/** Close the one ask a new `plan` run leaves on its item, and return the receipt it starts. */
+async function settleAsk(
+  { store, runs }: Setup,
+  question = 'Keep the flag?',
+  handoff?: CheckoutHandoff
+): Promise<string> {
+  const run = await store.createWorkflowRun({
+    ...runs,
+    ...(handoff ? { id: handoff.runId } : {}),
+    workflow_name: 'plan',
+    ...(handoff ? { metadata: asksCheckoutMetadata({ handoff, worktree: project }) } : {}),
   });
-  await trigger(settled({ notes: { answers: true } }));
-  const run = await store.createWorkflowRun({ ...runs, workflow_name: 'plan' });
   await store.claimPendingWorkflowRun(run.id);
   await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
-    asks: [askOf('Keep the flag?')],
+    asks: [askOf(question)],
   });
   const [ask] = await store.listItemAsks(String(run.item_id));
   if (!ask || !('id' in ask)) throw new Error('no ask');
@@ -475,6 +537,17 @@ test('a pending start of settled asks is rebuilt from the answers when its file 
   });
   const receiptId = closed.kind === 'closed' ? closed.startReceipts[0]?.receipt.id : undefined;
   if (!receiptId) throw new Error(`the settlement started nothing: ${JSON.stringify(closed)}`);
+  return receiptId;
+}
+
+test('a pending start of settled asks is rebuilt from the answers when its file changed', async () => {
+  const setupped = await setup();
+  await stage(['notes']);
+  const settled = (inputs: Record<string, unknown>) => ({
+    asksSettled: { workflowName: 'plan', settled: 'any', inputs },
+  });
+  await trigger(settled({ notes: { answers: true } }));
+  const receiptId = await settleAsk(setupped);
 
   await stage(['decision']);
   await trigger(settled({ decision: { answers: true } }));
@@ -483,4 +556,70 @@ test('a pending start of settled asks is rebuilt from the answers when its file 
   const { status, inputs } = await startedInputs(setupped, receiptId);
   expect(status).toBe('admitted');
   expect(inputs).toMatchObject({ decision: expect.stringContaining('Keep the flag?') });
+});
+
+test('a pending start of settled asks whose file newly takes a checkout without a hand-off is refused', async () => {
+  const setupped = await setup();
+  const { store } = setupped;
+  await stage(['notes']);
+  const settled = (checkout?: 'asking-run') => ({
+    asksSettled: {
+      workflowName: 'plan',
+      settled: 'any',
+      inputs: { notes: { answers: true } },
+      ...(checkout === undefined ? {} : { checkout }),
+    },
+  });
+  await trigger(settled(), 5, 'stage-b', { isolation: { kind: 'default' } });
+  const receiptId = await settleAsk(setupped);
+  // Only the checkout changes: the receipt keeps its revision and its revisioned file's mapping.
+  await trigger(settled('asking-run'), 5, 'stage-b', { isolation: { kind: 'default' } });
+  await setupped.pass();
+
+  expect(await stageRuns()).toEqual([]);
+  expect(setupped.started).toEqual([]);
+  expect((await store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: expect.any(String),
+  });
+  const stopped = await store.listStoppedItemRuns();
+  expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
+    refused: [expect.objectContaining({ reason: 'checkout_refused' })],
+  });
+});
+
+test('a pending start of settled asks keeps the hand-off its asking run recorded', async () => {
+  const setupped = await setup('repo');
+  const { store } = setupped;
+  await stage(['notes'], true);
+  const settled = (inputs: Record<string, unknown>) => ({
+    asksSettled: {
+      workflowName: 'plan',
+      settled: 'any',
+      inputs,
+      checkout: 'asking-run' as const,
+    },
+  });
+  await trigger(settled({ notes: { answers: true } }), 5, 'stage-b', {
+    isolation: { kind: 'default' },
+  });
+  const handoff = {
+    runId: crypto.randomUUID(),
+    branch: 'archon/plan-1',
+    commit: 'b'.repeat(40),
+  };
+  const receiptId = await settleAsk(setupped, 'Keep the flag?', handoff);
+
+  await stage(['notes', 'decision'], true);
+  await trigger(settled({ notes: { answers: true }, decision: { answers: true } }), 5, 'stage-b', {
+    isolation: { kind: 'default' },
+  });
+  await setupped.pass();
+
+  const [binding] = (await store.getStartReceipt(receiptId))?.bindings ?? [];
+  expect(binding?.disposition?.status).toBe('admitted');
+  expect(binding?.intent).toMatchObject({
+    checkoutFrom: handoff,
+    launch: { isolation: { kind: 'worktree', branch: handoff.branch } },
+  });
 });
