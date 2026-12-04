@@ -20,7 +20,6 @@ import {
 } from '../workflow-discovery/pack-layout';
 import { getRuntimeForExtension } from '../script-runtime';
 import { directoryPackFiles, scanPackLookup, packSchemaName } from '../pack-files';
-import { parsePackSchema } from '../pack-schema-entry';
 import { ITEM_METRICS_FILE } from '../schemas/item-metric';
 import { METRIC_VIEWS_FILE } from '../schemas/metric-view';
 import type { BundledScriptPack } from './bundled-script-pack';
@@ -280,6 +279,9 @@ async function collectLookupFiles(
   workflows: readonly string[]
 ): Promise<void> {
   const { found, refused } = await scanPackLookup(directoryPackFiles(packRoot), workflows);
+  // Loaded here, not at the top: capture reaches this module from commands that read no
+  // workflow definition, and those must not load Ajv (check:cli-import-boundary).
+  const { parsePackSchema } = await import('../pack-schema-entry');
   if (refused.size > 0) throw new Error([...refused.values()].join('\n'));
   for (const file of found) {
     const relativePath = `workflows/${pack}/${file.packPath}`;
