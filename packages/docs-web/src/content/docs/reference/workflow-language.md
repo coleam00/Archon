@@ -2991,8 +2991,12 @@ values it ignored. To run fresh with different values, abandon the existing run 
 `archon workflow run` always starts fresh, and `archon workflow resume <run-id>` takes no `--input`.
 
 Adoption and supersede declarations are exceptions: if the dispatch would continue an existing run,
-Archon refuses the declaration before continuation or its fresh fallback. The refusal names the
-existing run and tells you to resume or abandon it first, or use a conversation with no open run.
+or list several, Archon refuses the declaration before it resumes or lists any of them. The refusal
+names the existing runs and tells you to resume or abandon them first, or use a conversation with no
+open run. Beside one run the dispatch would only offer to resume, a failed run or one an operator
+paused, a declared start goes ahead as a fresh run without the resume / abandon / force choice, and
+leaves that run as it is. A failed run can itself be the declared target, since it is terminal; a
+paused one cannot, so beside it you declare a different terminal run.
 An accepted fresh supersede records the replaced run ID and `supersede` continuation mode on the
 new run. Adoption and supersede cannot be declared together.
 

@@ -14,6 +14,8 @@ const message = (overrides: Partial<Message> = {}): Message => ({
   category: null,
   dispatch: null,
   workflowResult: null,
+  nodeText: null,
+  engineNotice: false,
   ...overrides,
 });
 

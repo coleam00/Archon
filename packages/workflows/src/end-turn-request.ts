@@ -18,6 +18,9 @@ export const endTurnRequestSchema = z.object({
     .min(1),
 });
 
+/** The identity of one observed stall, independent of wall clocks. */
+export type StallIdentity = z.infer<typeof endTurnRequestSchema>['stalls'][number];
+
 type EndTurnMetadata = {
   [END_TURN_REQUEST_METADATA_KEY]: z.infer<typeof endTurnRequestSchema>;
 };

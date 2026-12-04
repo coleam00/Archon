@@ -221,9 +221,12 @@ function PausedRunSection({
  */
 export function RunAttention({
   run,
+  now,
   inputPromoted,
 }: {
   run: Run;
+  /** The owning card's or row's `useStallClock` sample, shared with its status label. */
+  now: number;
   /**
    * Promoted runs show a pointer instead of duplicating the banner's actions.
    * Dismissing the banner restores the inline controls.
@@ -235,7 +238,7 @@ export function RunAttention({
     <>
       <OwnerObservationHint run={run} className="mt-1" />
       <OperatorPauseHint run={run} className="mt-1" />
-      <ToolCallAttentionSection run={run} />
+      <ToolCallAttentionSection run={run} now={now} />
       <PausedRunSection run={run} inputPromoted={inputPromoted} actions={attentionActions} />
     </>
   );
