@@ -9,6 +9,7 @@ import { installDom, type Mounted } from '../factory/test-dom.test-helpers';
 import type { ProviderEventRecord } from '../lib/provider-events';
 import { buildRunLog, type LogFilter, type RunLogInput } from '../lib/run-log';
 import type { NodeTransitionEvent } from '../primitives/event';
+import type { Message } from '../primitives/message';
 
 const { mount } = await installDom();
 // Loaded after the window exists: react-dom reads it when it loads.
@@ -153,6 +154,71 @@ test('a log row opens onto the full recorded command', async () => {
   expect(container.textContent).not.toContain(command);
   await act(async () => container.querySelector('button')?.click());
   expect(container.textContent).toContain(command);
+});
+
+test('an older run draws the calls between its messages as log rows, not under the message before them', async () => {
+  // Recorded before the engine marked its sends: the turns between messages have no text.
+  const stored = (id: string, content: string, timestamp: string): Message => ({
+    id,
+    role: 'assistant',
+    content,
+    timestamp,
+    toolCalls: [],
+    error: null,
+    category: null,
+    dispatch: null,
+    workflowResult: null,
+    nodeText: null,
+    engineNotice: false,
+  });
+  const call = (seq: number, name: string, second: number): ProviderEventRecord => ({
+    runId: 'r1',
+    stepName: 'implement',
+    attemptId: 'a1',
+    seq,
+    observedAt: `2026-10-02T10:00:${second.toString()}.000Z`,
+    event: { type: 'tool_call', toolCallId: name, name, rawInput: { description: `${name} it` } },
+  });
+  const older: Omit<RunLogInput, 'filter'> = {
+    ...input,
+    messages: [
+      stored('m1', 'I will read the issue.', '2026-10-02T10:00:10.000Z'),
+      stored('m2', 'The tree is clean.', '2026-10-02T10:00:30.000Z'),
+    ],
+    providerEvents: new Map([
+      ['implement', [call(0, 'Read', 5), call(1, 'Grep', 6), call(2, 'Bash', 20)]],
+    ]),
+  };
+  const mountOlder = async (filter: LogFilter): Promise<HTMLElement> => {
+    await mounted?.unmount();
+    const log = buildRunLog({ ...older, filter });
+    mounted = await mount(
+      <StreamContextProvider value={{ runStartedAt: '2026-10-02T10:00:00.000Z' }}>
+        <RunStream
+          entries={log.entries}
+          filter={filter}
+          showSystem={false}
+          fullPaths={false}
+          knownPaths={[]}
+          live={false}
+        />
+      </StreamContextProvider>
+    );
+    return mounted.container;
+  };
+  // A log row has its own time in the gutter beside it; a nested call hangs on a guide line.
+  const isLogRow = (el: Element): boolean =>
+    el.closest('.border-l') === null &&
+    el.parentElement?.previousElementSibling?.tagName === 'TIME';
+
+  const all = await mountOlder('all');
+  const text = all.textContent ?? '';
+  expect(text.indexOf('I will read the issue.')).toBeLessThan(text.indexOf('Bash it'));
+  const bash = [...all.querySelectorAll('button')].find(b => b.textContent?.includes('Bash it'));
+  expect(isLogRow(bash?.parentElement as Element)).toBe(true);
+
+  const said = await mountOlder('said');
+  expect(isLogRow(button(said, '1 tool call'))).toBe(true);
 });
 
 test('the toolbar filter selects what the log shows', async () => {

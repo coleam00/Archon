@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import { MessageItem, MessageMarkdown } from './MessageItem';
 import { PathText, ToolCallItem } from './ToolCallItem';
 import { HookEventItem } from './HookEventItem';
@@ -75,7 +75,7 @@ function renderEntry(entry: LogEntry, view: LogView): ReactElement {
       return (
         <div key={entry.key} className="py-4">
           {view.filter !== 'tools' ? <MessageItem message={entry.message} variant="log" /> : null}
-          <TurnItems items={entry.items} view={view} keepOpen={false} />
+          <TurnItems items={entry.items} view={view} keepOpen={false} nested />
         </div>
       );
     case 'system': {
@@ -252,7 +252,7 @@ function TurnView({
           </div>
         </div>
       ) : null}
-      <TurnItems items={turn.items} view={view} keepOpen={keepOpen} />
+      <TurnItems items={turn.items} view={view} keepOpen={keepOpen} nested={turn.text !== null} />
     </div>
   );
 }
@@ -261,42 +261,51 @@ function plural(n: number, noun: string): string {
   return `${n.toString()} ${noun}${n === 1 ? '' : 's'}`;
 }
 
-/** A turn's calls and hooks, capped when there are many, or one control under "What it said". */
+/**
+ * A turn's calls and hooks, capped when there are many, or one control under "What it said".
+ * `nested` hangs them under the turn's text. A turn with no text (calls before any text, or
+ * the calls between two messages of an older run) did not announce them, so its calls are
+ * rows of the log, each with its time in the gutter.
+ */
 function TurnItems({
   items,
   view,
   keepOpen,
+  nested,
 }: {
   items: readonly TurnItem[];
   view: LogView;
   keepOpen: boolean;
+  nested: boolean;
 }): ReactElement | null {
   const [expanded, setExpanded] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  if (items.length === 0) return null;
+  const first = items[0];
+  if (first === undefined) return null;
 
   if (view.filter === 'said' && !expanded) {
-    return (
+    const control = (
       <button
         type="button"
         aria-expanded={false}
         onClick={() => {
           setExpanded(true);
         }}
-        className={ITEMS_CONTROL}
+        className={nested ? ITEMS_CONTROL : ROW_CONTROL}
       >
         {collapsedItemsLabel(items)}
       </button>
     );
+    return nested ? control : <GutterRow timestamp={first.timestamp}>{control}</GutterRow>;
   }
 
   const capped = items.length > ITEMS_CAP && !keepOpen;
   const shown = capped && !showAll ? items.slice(0, SHOWN_WHEN_CAPPED) : items;
   return (
     <div className="flex flex-col">
-      <div className="ml-18 flex flex-col border-l border-border/60 pl-2">
+      <div className={nested ? NESTED_ITEMS : 'flex flex-col'}>
         {shown.map(item => (
-          <TurnItemRow key={item.key} item={item} view={view} />
+          <TurnItemRow key={item.key} item={item} view={view} nested={nested} />
         ))}
       </div>
       {capped ? (
@@ -315,8 +324,26 @@ function TurnItems({
   );
 }
 
-const ITEMS_CONTROL =
-  'ml-18 py-1 text-left font-mono text-console-12 text-text-tertiary hover:text-text-primary';
+const ROW_CONTROL =
+  'py-1 text-left font-mono text-console-12 text-text-tertiary hover:text-text-primary';
+const ITEMS_CONTROL = `ml-18 ${ROW_CONTROL}`;
+const NESTED_ITEMS = 'ml-18 flex flex-col border-l border-border/60 pl-2';
+
+/** A row of the log: its time in the gutter, then its content. */
+function GutterRow({
+  timestamp,
+  children,
+}: {
+  timestamp: string;
+  children: ReactNode;
+}): ReactElement {
+  return (
+    <div className="flex items-start gap-4">
+      <RelativeTime timestamp={timestamp} />
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
 
 /** What "What it said" shows for a turn's items: the call count and their total time. */
 function collapsedItemsLabel(items: readonly TurnItem[]): string {
@@ -329,9 +356,18 @@ function collapsedItemsLabel(items: readonly TurnItem[]): string {
   return `${plural(tools.length, 'tool call')}${total}`;
 }
 
-function TurnItemRow({ item, view }: { item: TurnItem; view: LogView }): ReactElement {
+function TurnItemRow({
+  item,
+  view,
+  nested,
+}: {
+  item: TurnItem;
+  view: LogView;
+  nested: boolean;
+}): ReactElement {
+  // A hook card carries its own time.
   if (item.kind === 'hook') return <HookEventItem event={item.event} timestamp={item.timestamp} />;
-  return (
+  const row = (
     <ToolCallItem
       call={item.call}
       timestamp={item.timestamp}
@@ -340,6 +376,7 @@ function TurnItemRow({ item, view }: { item: TurnItem; view: LogView }): ReactEl
       fullPaths={view.fullPaths}
     />
   );
+  return nested ? row : <GutterRow timestamp={item.timestamp}>{row}</GutterRow>;
 }
 
 /** Consecutive nodes that were skipped or finished in under 5 s, as one expandable row. */
