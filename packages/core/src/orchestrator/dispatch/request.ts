@@ -1,7 +1,4 @@
-import {
-  CONTINUATION_MODES,
-  continuationInheritsEstate,
-} from '@archon/workflows/schemas/workflow-run';
+import { continuationInheritsEstate } from '@archon/workflows/schemas/workflow-run';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import * as sqlWorkflow from '@archon/core/db/workflows';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
@@ -11,6 +8,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowDb from '../../db/workflows';
 import { RunActionForbiddenError } from '../../operations/run-authorization';
 import { resolveWorkflowAdoption, WorkflowAdoptionError } from '../../operations/workflow-adoption';
+import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 import type { WorkflowRequest } from '../../types';
 import { resolveRunWorkflow } from '../../workflows/resolve-run-workflow';
 import { createSqlWorkflowOperations } from '../../workflows/sql-host';
@@ -126,6 +124,10 @@ export async function detectContinuation(
   // worktree, no clone, no AI — so it is safe to do before gating. Its inputs
   // (`conversation.id`, `codebase.id`) are parameters and nothing in the dispatch mutates them.
   const read = await readContinuation(scope, request, workflow);
+  // Checked before any candidate is listed or resumed, so a declared start never touches
+  // the conversation's other runs.
+  const conflict = declaredContinuation && declaredContinuationConflict(read, declaredContinuation);
+  if (conflict) throw new WorkflowAdoptionError(conflict);
   if (read.kind === 'ambiguous') {
     getLog().info(
       {
@@ -154,34 +156,34 @@ export async function detectContinuation(
       return undefined;
     }
   }
-
-  // Adoption and continuation are mutually exclusive: both decide where the run
-  // executes and which estate it inherits, and every continuation path forwards
-  // only the resume context — an adopted id would be validated above and then silently
-  // dropped. Refuse the combination up front, mirroring the CLI's adopt/resume guard.
-  if (
-    declaredContinuation?.stamp.mode === CONTINUATION_MODES.adopt &&
-    willContinueExistingRun &&
-    resumableRun
-  ) {
-    throw new WorkflowAdoptionError(
-      `Cannot adopt run '${declaredContinuation.run.id}': this conversation already continues ` +
-        `run '${resumableRun.id}' (${resumableRun.status}). Resume or abandon that run ` +
-        'first, or declare the adoption from a conversation with no open run.'
-    );
-  }
-  if (
-    declaredContinuation?.stamp.mode === CONTINUATION_MODES.supersede &&
-    willContinueExistingRun &&
-    resumableRun
-  ) {
-    throw new WorkflowAdoptionError(
-      `Cannot supersede run '${declaredContinuation.run.id}': this conversation already continues ` +
-        `run '${resumableRun.id}' (${resumableRun.status}). Resume or abandon that run ` +
-        'first, or declare the supersede from a conversation with no open run.'
-    );
-  }
   return { resumableRun, explicitResumeRequested, willContinueExistingRun };
+}
+
+/**
+ * Why a start that declares another run's continuation cannot go ahead in this conversation,
+ * or `undefined` when it can. Adopt and supersede start a fresh run, and every continuation
+ * path forwards only its resume context, so a declaration beside a run the dispatch would
+ * continue, or beside several it would list, would be dropped. Read-only: the run route asks
+ * before it writes anything, and the dispatch asks again before it lists or resumes a run.
+ */
+export function declaredContinuationConflict(
+  read: ContinuationRead,
+  declared: ResolvedRunContinuation
+): string | undefined {
+  const { mode } = declared.stamp;
+  const refusal = `Cannot ${mode} run '${declared.run.id}': this conversation`;
+  if (read.kind === 'ambiguous') {
+    const open = read.candidates.map(run => `'${run.id}' (${run.status})`).join(', ');
+    return (
+      `${refusal} has several open runs of this workflow: ${open}. Abandon them first, ` +
+      `or declare the ${mode} from a conversation with no open run.`
+    );
+  }
+  if (!read.willContinueExistingRun || !read.resumableRun) return undefined;
+  return (
+    `${refusal} already continues run '${read.resumableRun.id}' (${read.resumableRun.status}). ` +
+    `Resume or abandon that run first, or declare the ${mode} from a conversation with no open run.`
+  );
 }
 
 /**

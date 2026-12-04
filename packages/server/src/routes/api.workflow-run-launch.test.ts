@@ -764,6 +764,45 @@ describe('POST /api/workflows/:name/run', () => {
     }
   );
 
+  // The engine refuses a declared adoption beside the conversation's open runs (#6678); it can
+  // only do that when the route hands it the resolved declaration before writing anything.
+  test('answers a declared adoption the engine refuses, writing and dispatching nothing', async () => {
+    const reason = "Cannot adopt run 'run-1-full': this conversation already continues run 'x'.";
+    mockFindConversationByPlatformId.mockImplementationOnce(async () => ({
+      ...MOCK_CONV,
+      codebase_id: 'cb-uuid-1',
+    }));
+    mockFindWorkflowRunsByIdPrefix.mockImplementationOnce(async ref => [
+      { ...MOCK_COMPLETED_RUN, id: ref + '-full' },
+    ]);
+    mockWorkflowStartRefusal.mockResolvedValueOnce(reason);
+
+    const { app, mockWebAdapter } = makeApp();
+    const response = await app.request('/api/workflows/fix-issue/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        conversationId: 'web-test-abc',
+        message: 'Go',
+        adopt_run_id: 'run-1',
+      }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: reason });
+    expect(mockWorkflowStartRefusal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        declaredContinuation: {
+          run: expect.objectContaining({ id: 'run-1-full' }),
+          stamp: { mode: 'adopt' },
+        },
+      })
+    );
+    expect(mockHandleMessage).not.toHaveBeenCalled();
+    expect(mockAddMessage).not.toHaveBeenCalled();
+    expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
+  });
+
   // The route has no start rule of its own: the engine admits this start, so it is dispatched.
   test('dispatches a run with neither a message nor inputs', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
