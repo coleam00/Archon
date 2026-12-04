@@ -70,6 +70,7 @@ export function probeNpmRoot(): string | null {
     const out = execSync('npm root -g', {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     }).trim();
     return out || null;
   } catch {
@@ -83,6 +84,7 @@ export function probeWhichClaude(): string | null {
     const resolved = execSync(`${checkCmd} claude`, {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
     }).trim();
     // On Windows, `where` can return multiple lines — take the first.
     const first = resolved.split(/\r?\n/)[0]?.trim();

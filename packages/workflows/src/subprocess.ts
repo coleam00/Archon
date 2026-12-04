@@ -245,6 +245,7 @@ function armNodeLifeline(pgid: number, onError: (error: Error) => void): () => v
   const watcher = spawn('/bin/sh', ['-c', NODE_LIFELINE, 'archon-node-lifeline', String(pgid)], {
     detached: true,
     stdio: ['pipe', 'ignore', 'ignore'],
+    windowsHide: true,
   });
   watcher.unref();
   watcher.once('error', onError);
