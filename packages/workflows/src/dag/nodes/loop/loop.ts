@@ -46,7 +46,6 @@ import { attemptSpend } from '../../../run-budget';
 import {
   failLoopNode,
   loopSpend,
-  providerNotCalled,
   type LoopResume,
   type LoopRun,
   type LoopState,
@@ -190,7 +189,6 @@ export async function executeLoopNode(
     );
     return failLoopNode(ctx, node.id, state, errorMsg, {
       failureKind: 'config',
-      providerNotCalled: resume.gate === undefined,
       ...loopSpend(state),
     });
   }
@@ -250,7 +248,8 @@ function initialLoopState(
   return {
     execution: resumedExecution,
     lastStartedIteration: resume.startIteration - 1,
-    providerCalled: false,
+    // A resumed gate follows a provider-backed iteration and carries its spend forward.
+    providerCalled: resume.gate !== undefined,
     sessionId: resume.gate?.sessionId ?? undefined,
     stopReason:
       resumedExecution.spend.stopReason.source === 'provider'
@@ -318,14 +317,7 @@ async function resolveLoopPromptTemplate(
   const loop = node.loop;
   if (typeof resume.gate?.commandSnapshot === 'string') return resume.gate.commandSnapshot;
   if (typeof loop.command === 'string') {
-    return resolveCommandPromptTemplate(
-      ctx,
-      node,
-      loop.command,
-      stepName,
-      state,
-      resume.gate === undefined
-    );
+    return resolveCommandPromptTemplate(ctx, node, loop.command, stepName, state);
   }
   if (typeof loop.prompt === 'string') return loop.prompt;
   // Unreachable: superRefine on loopNodeConfigSchema enforces exactly-one.
@@ -344,14 +336,12 @@ async function resolveCommandPromptTemplate(
   node: LoopNode,
   command: string,
   stepName: string,
-  state: LoopState,
-  providerNotCalled: boolean
+  state: LoopState
 ): Promise<string | NodeExecutionResult> {
   const compiled = (node.loop as LoopNode['loop'] & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND];
   const failConfig = (message: string): Promise<NodeExecutionResult> =>
     failLoopNode(ctx, node.id, state, message, {
       failureKind: 'config',
-      providerNotCalled,
       data: { command },
       ...loopSpend(state),
     });
@@ -431,7 +421,6 @@ async function runSettledLoopIteration(
     getLog().error({ err: error, nodeId: node.id, iteration: i }, 'loop_node.execution_failed');
     const failed = await failLoopNode(ctx, node.id, state, message, {
       failureKind: 'unknown',
-      providerNotCalled: providerNotCalled(run, state),
       ...loopSpend(state),
       loopIterations: state.lastStartedIteration,
       data: { iteration: i },

@@ -56,10 +56,7 @@ export interface LoopRun {
 export interface LoopState {
   execution: NodeExecutionRecord;
   lastStartedIteration: number;
-  /**
-   * Whether this invocation has dispatched a provider call. Iteration setup can fail
-   * before the first dispatch, and the resulting failure has no spend to measure.
-   */
+  /** Whether this invocation dispatched a call or resumed a gate with provider evidence. */
   providerCalled: boolean;
   sessionId: string | undefined;
   stopReason: string | undefined;
@@ -97,8 +94,6 @@ export interface LoopState {
 export interface LoopFailureExtras {
   failureKind: NodeFailureKind;
   providerFailure?: ProviderFailure;
-  /** The invocation has not run an iteration, so there is no provider spend to measure. */
-  providerNotCalled?: boolean;
   output?: string;
   costUsd?: number;
   tokens?: TokenUsage;
@@ -144,19 +139,11 @@ export async function failLoopNode(
         numTurns: state.numTurns,
         resolvedModel: state.resolvedModel?.id,
         sessionId: state.sessionId,
-        providerNotCalled: extras.providerNotCalled,
+        providerNotCalled: !state.providerCalled,
         diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
       }
     )
   );
-}
-
-/**
- * Whether this invocation has no provider spend to measure: no call has been dispatched
- * and no paid evidence came in through a resumed gate.
- */
-export function providerNotCalled(run: LoopRun, state: LoopState): boolean {
-  return run.resume.gate === undefined && !state.providerCalled;
 }
 
 /** The usage the loop has consumed so far, as a failure record reports it. */

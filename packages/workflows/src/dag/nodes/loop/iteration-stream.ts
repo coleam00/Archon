@@ -31,13 +31,7 @@ import { getLog } from '../../log';
 import { sumTokenUsage } from '../../usage';
 import { resolveRunInputs, nodeTemplateReferences } from '../../references';
 import { shouldContinueStreamingForStatus, CANCEL_CHECK_INTERVAL_MS } from '../../run-control';
-import {
-  failLoopNode,
-  loopSpend,
-  providerNotCalled,
-  type LoopRun,
-  type LoopState,
-} from './loop-state';
+import { failLoopNode, loopSpend, type LoopRun, type LoopState } from './loop-state';
 import {
   failed,
   failedStream,
@@ -172,7 +166,6 @@ export async function runIterationAttempts(
         return failed(
           await failLoopNode(ctx, run.node.id, state, `Workflow ${status ?? 'deleted'}`, {
             failureKind: 'cancelled',
-            providerNotCalled: providerNotCalled(run, state),
             ...loopSpend(state),
             loopIterations: i - 1,
             data: { status: status ?? 'deleted', iteration: i },
@@ -488,7 +481,6 @@ function attemptPrompt(
   return `${basePrompt}\n\n---\n\nYour previous response did not match the required output schema:\n${reask.errors.map(e => `- ${e}`).join('\n')}\n\nRespond again with output that satisfies the schema exactly.`;
 }
 
-/** One attempt's pass and the chunks it streams. */
 function iterationChunks(
   run: LoopRun,
   state: LoopState,
@@ -518,8 +510,6 @@ function iterationChunks(
       ...(pass.continuesThread ? { forkSession: false } : {}),
     });
   };
-  // A same-session correction continues the thread this iteration wrote seconds ago; a
-  // stale-resume fallback would start a fresh session holding only the correction text.
   const generator = pass.continuesThread
     ? send(pass.resumeSessionId)
     : withStaleResumeRetry(send, pass.resumeSessionId, {
