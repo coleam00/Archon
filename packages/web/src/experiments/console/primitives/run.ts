@@ -317,7 +317,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
     startedAt: raw.started_at,
-    lastActivityAt: raw.last_activity_at ?? null,
+    lastActivityAt: raw.last_activity_at,
     activePhaseStartedAt: raw.active_phase_started_at ?? null,
     finishedAt: raw.completed_at ?? null,
     workingPath: raw.working_path ?? null,
