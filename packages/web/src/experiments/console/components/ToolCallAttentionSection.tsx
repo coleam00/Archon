@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import type { Run } from '../primitives/run';
 import { elapsedSince, formatElapsed } from '../lib/format';
+import { HttpError, errorDetail } from '../lib/http';
 import { toolCallSilenceIsInformational } from '../lib/run-status';
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
@@ -57,8 +58,17 @@ export function ToolCallAttentionSection({
     } catch (error) {
       setNotice({
         runId: run.id,
-        text: error instanceof Error ? error.message : 'Could not record the request.',
+        text: errorDetail(error),
       });
+      // The server refused this snapshot because the stalls changed. Keep the refusal,
+      // refresh the rows, and close the confirmation so the rejected snapshot cannot be
+      // submitted again without a fresh look at what is stalled now.
+      if (error instanceof HttpError && error.status === 409) {
+        setConfirming(false);
+        setConfirmed([]);
+        invalidate('runs');
+        invalidate(K.run(run.id));
+      }
     } finally {
       setBusy(false);
     }

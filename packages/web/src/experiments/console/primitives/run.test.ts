@@ -626,26 +626,35 @@ describe('toRun — terminal record', () => {
 });
 
 test('running advisories are normalized through API metadata and disappear for terminal rows', () => {
+  const now = Date.now();
   const call = {
     streamId: 's',
     nodeId: 'node',
     provider: 'codex',
     toolCallId: 'call',
     name: 'bash',
-    startedAt: '2026-10-01T00:00:00Z',
-    lastProgressAt: '2026-10-01T00:00:00Z',
-    raisedAt: '2026-10-01T00:30:00Z',
+    startedAt: new Date(now - 3 * 60 * 60_000).toISOString(),
+    lastProgressAt: new Date(now - 3 * 60 * 60_000).toISOString(),
+    raisedAt: new Date(now - 2.5 * 60 * 60_000).toISOString(),
     thresholdMs: 1800000,
   };
   const metadata = { tool_call_attention: [call] };
   const live = toRun(raw({ id: 'live', workflow_name: 'work', status: 'running', metadata }));
   expect(live.toolCallAttention).toEqual([call]);
   expect(runStatusLabel(live)).toBe('Running · tool call needs attention');
-  // Run activity after the tool's last progress makes the same stall informational, and the
-  // label says what is observed rather than what to act on.
-  expect(runStatusLabel({ ...live, lastActivityAt: '2026-10-01T00:10:00Z' })).toBe(
+  // Recent run activity makes the same stall informational, and the label says what is
+  // observed rather than what to act on.
+  expect(runStatusLabel({ ...live, lastActivityAt: new Date(now - 60_000).toISOString() })).toBe(
     'Running · tool calls silent'
   );
+  // A heartbeat moments after old progress is not evidence the run is still moving.
+  expect(
+    runStatusLabel({ ...live, lastActivityAt: new Date(now - 3 * 60 * 60_000 + 50).toISOString() })
+  ).toBe('Running · tool call needs attention');
+  // Activity newer than progress but older than the stall threshold is history, not liveness.
+  expect(
+    runStatusLabel({ ...live, lastActivityAt: new Date(now - 2 * 60 * 60_000).toISOString() })
+  ).toBe('Running · tool call needs attention');
   // A stalled tool call keeps naming its cause when the owner is also gone or unobservable.
   for (const observation of ['unreachable', 'unknown'] as const)
     expect(runStatusLabel({ ...live, ownerObservation: observation })).toBe(

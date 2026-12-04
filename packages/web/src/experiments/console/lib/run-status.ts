@@ -62,9 +62,12 @@ export function latestToolProgress(
 
 /**
  * Whether a stalled call is only informational: the run recorded activity after the tool's
- * last progress. `last_activity_at` is a throttled heartbeat, so it says the run is alive,
- * not that the command is fine — the section's notice says exactly that, and the label
- * must not claim more.
+ * last progress, and that activity is recent enough to explain the silence now.
+ *
+ * `last_activity_at` is a throttled heartbeat. The stream handles a provider event and then
+ * writes the heartbeat, so a heartbeat can land moments after the tool's last progress and
+ * then the run can go quiet for hours. Only activity inside the stall threshold is evidence
+ * of a run that is still moving; older activity is history, not liveness.
  */
 export function toolCallSilenceIsInformational(
   run: Pick<Run, 'toolCallAttention' | 'lastActivityAt'>
@@ -72,11 +75,13 @@ export function toolCallSilenceIsInformational(
   const calls = run.toolCallAttention;
   if (calls === null || calls === undefined || calls.length === 0) return false;
   const progressAt = latestToolProgress(calls);
-  return (
-    progressAt !== undefined &&
-    run.lastActivityAt != null &&
-    Date.parse(run.lastActivityAt) > Date.parse(progressAt)
-  );
+  if (progressAt === undefined || run.lastActivityAt == null) return false;
+  const activityAt = Date.parse(run.lastActivityAt);
+  if (!(activityAt > Date.parse(progressAt))) return false;
+  // Use the strictest configured threshold the stalls carry: the classification must not
+  // downgrade a stall whose owner asked to hear about silence sooner.
+  const thresholdMs = Math.min(...calls.map(call => call.thresholdMs));
+  return Date.now() - activityAt <= thresholdMs;
 }
 
 // A stalled tool call outranks the owner state: it is the one the operator can act on —

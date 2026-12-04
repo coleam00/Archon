@@ -20,7 +20,7 @@ const stalledCall = {
   thresholdMs: 1_800_000,
 };
 
-function stalledRun(lastActivityAt: string | null) {
+function stalledRun(lastActivityAt: string | null, calls: (typeof stalledCall)[] = [stalledCall]) {
   return toRun({
     id: 'run-1',
     workflow_name: 'build',
@@ -28,7 +28,7 @@ function stalledRun(lastActivityAt: string | null) {
     status: 'running',
     started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
     last_activity_at: lastActivityAt,
-    metadata: { tool_call_attention: [stalledCall] },
+    metadata: { tool_call_attention: calls },
   });
 }
 
@@ -64,14 +64,52 @@ test('recent run activity downgrades the notice without calling the run hung', a
 });
 
 test('a silent stall stays a warning, and the run activity is stated once', async () => {
+  const secondCall = {
+    ...stalledCall,
+    toolCallId: 'tool-2',
+    title: 'bun run lint',
+  };
   const mounted = await mount(
-    <ToolCallAttentionSection run={stalledRun(null)} allowEndTurn={false} />
+    <ToolCallAttentionSection
+      run={stalledRun(null, [stalledCall, secondCall])}
+      allowEndTurn={false}
+    />
   );
   try {
     expect(mounted.container.firstElementChild?.className).toContain('text-warning');
     const text = mounted.container.textContent ?? '';
+    expect(text).toContain('bun test');
+    expect(text).toContain('bun run lint');
     expect(text.match(/Run last active|No run activity recorded/g)).toHaveLength(1);
   } finally {
+    await mounted.unmount();
+  }
+});
+
+test('a stale confirmation closes the prompt and keeps the server refusal visible', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async () =>
+      Response.json(
+        { error: 'The stalled tool calls changed since this request was prepared.' },
+        { status: 409 }
+      ),
+    { preconnect: originalFetch.preconnect }
+  );
+  const mounted = await mount(
+    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
+  );
+  try {
+    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    await act(async () => button(mounted.container, 'Record end-turn request').click());
+    await settle();
+    expect(statusText(mounted.container)).toContain(
+      'The stalled tool calls changed since this request was prepared.'
+    );
+    expect(() => button(mounted.container, 'Record end-turn request')).toThrow();
+    expect(button(mounted.container, 'End stalled turn…')).toBeDefined();
+  } finally {
+    globalThis.fetch = originalFetch;
     await mounted.unmount();
   }
 });

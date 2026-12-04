@@ -1241,7 +1241,11 @@ describe('starter or admin authorization on every HTTP run action', () => {
         setSessionUserId(identity === 'another member' ? 'member-b' : undefined);
         if (identity === 'failed proxy identity')
           mockFindOrCreateUser.mockRejectedValueOnce(new Error('identity lookup unavailable'));
-        const run = { ...MOCK_COMPLETED_RUN, user_id: 'starter-a' };
+        const run = {
+          ...MOCK_RUNNING_RUN,
+          user_id: 'starter-a',
+          metadata: { tool_call_attention: [STALLED_CALL] },
+        };
         mockGetWorkflowRun.mockResolvedValue(run);
         mockCancelWorkflowRun.mockClear();
         mockDeleteWorkflowRun.mockClear();
@@ -1249,6 +1253,7 @@ describe('starter or admin authorization on every HTTP run action', () => {
         mockResolveApprovalGate.mockClear();
         mockResolveAndCancelApprovalGate.mockClear();
         mockRequestDetachedRunStop.mockClear();
+        mockUpdateWorkflowRunMetadataIfRunning.mockClear();
         const { app } = makeApp();
         const body =
           action === 'signal'
@@ -1281,7 +1286,12 @@ describe('starter or admin authorization on every HTTP run action', () => {
         expect(mockResolveApprovalGate).not.toHaveBeenCalled();
         expect(mockResolveAndCancelApprovalGate).not.toHaveBeenCalled();
         expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
-        expect(run).toEqual({ ...MOCK_COMPLETED_RUN, user_id: 'starter-a' });
+        expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
+        expect(run).toEqual({
+          ...MOCK_RUNNING_RUN,
+          user_id: 'starter-a',
+          metadata: { tool_call_attention: [STALLED_CALL] },
+        });
       });
     }
   }
