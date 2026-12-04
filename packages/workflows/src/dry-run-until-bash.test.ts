@@ -557,8 +557,9 @@ ${ending}`,
       for (const root of [cwd, execWorkspace]) mkdirSync(join(root, 'docs'));
       writeFileSync(join(cwd, 'docs', 'state'), 'caller');
       writeFileSync(join(execWorkspace, 'docs', 'state'), 'scratch');
+      // $DOCS_DIR is substituted raw, so a Windows path keeps its backslashes only quoted.
       const until_bash =
-        'printf probe > $DOCS_DIR/written; test "$(cat $DOCS_DIR/state)" = scratch';
+        'printf probe > "$DOCS_DIR/written"; test "$(cat "$DOCS_DIR/state")" = scratch';
       const result = await dryRunWorkflow({
         cwd,
         execWorkspace,
@@ -1090,9 +1091,8 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
     expect(existsSync(join(cwd, 'prefix'))).toBe(false);
   });
 
-  test('configured environment preserves input, engine and credential ownership', async () => {
+  test('configured environment preserves input and engine ownership', async () => {
     const cwd = temporaryDirectory();
-    const protectedValue = 'private-account-value';
     const result = await dryRunWorkflow({
       cwd,
       execCode: true,
@@ -1101,14 +1101,7 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
         assistant: undefined,
         assistants: { claude: {}, codex: {} },
         commands: {},
-        envVars: {
-          ACCOUNT: protectedValue,
-          INPUTS_LABEL: 'shadow',
-          WORKFLOW_ID: 'shadow',
-          PWD: 'shadow',
-        },
-        protectedEnvKeys: ['ACCOUNT'],
-        protectedCredentialValues: [protectedValue],
+        envVars: { INPUTS_LABEL: 'shadow', WORKFLOW_ID: 'shadow', PWD: 'shadow' },
       },
       workflow: makeTestWorkflow({
         name: 'probe-env',
@@ -1118,21 +1111,57 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
             id: 'review',
             loop: {
               prompt: 'review',
-              max_iterations: 2,
-              on_exhausted: 'complete',
+              max_iterations: 1,
               until_bash:
-                'test "$PWD" != shadow || exit 7; printf "%s %s" "$INPUTS_LABEL" "$WORKFLOW_ID" > environment; printf "public-marker %s" "$ACCOUNT" >&2; kill -TERM $$',
+                'test "$PWD" != shadow || exit 7; printf "%s %s" "$INPUTS_LABEL" "$WORKFLOW_ID" > environment',
             },
           },
         ],
       }),
       stubs: { review: 'continue' },
     });
-    expect(result.outcome).toBe('failed');
+    expect(result.outcome).toBe('completed');
     expect(readFileSync(join(cwd, 'environment'), 'utf8')).toBe('bound dry-run');
-    expect(JSON.stringify(result)).toContain('public-marker');
-    expect(JSON.stringify(result)).not.toContain(protectedValue);
   });
+
+  // Only a signalled probe fails with its stderr in the result, and a Windows probe has no
+  // observable signal death (see the other `signal` cases).
+  test.skipIf(process.platform === 'win32')(
+    'a signalled probe reports its stderr without configured credentials',
+    async () => {
+      const protectedValue = 'private-account-value';
+      const result = await dryRunWorkflow({
+        cwd: temporaryDirectory(),
+        execCode: true,
+        config: {
+          assistant: undefined,
+          assistants: { claude: {}, codex: {} },
+          commands: {},
+          envVars: { ACCOUNT: protectedValue },
+          protectedEnvKeys: ['ACCOUNT'],
+          protectedCredentialValues: [protectedValue],
+        },
+        workflow: makeTestWorkflow({
+          name: 'probe-credential',
+          nodes: [
+            {
+              id: 'review',
+              loop: {
+                prompt: 'review',
+                max_iterations: 2,
+                on_exhausted: 'complete',
+                until_bash: 'printf "public-marker %s" "$ACCOUNT" >&2; kill -TERM $$',
+              },
+            },
+          ],
+        }),
+        stubs: { review: 'continue' },
+      });
+      expect(result.outcome).toBe('failed');
+      expect(JSON.stringify(result)).toContain('public-marker');
+      expect(JSON.stringify(result)).not.toContain(protectedValue);
+    }
+  );
 
   test('unstubbed executable bodies run before their actual probe', async () => {
     const cwd = temporaryDirectory();
