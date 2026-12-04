@@ -971,6 +971,10 @@ test('the surveyed verdict is worded by the pack the verdict run recorded', asyn
     expect(
       board.container.querySelector('[data-surveyed] [data-surveyed-verdict]')?.textContent
     ).toBe('Ready to order');
+    // The row opens the verdict run, not the newer run still in progress.
+    expect(
+      board.container.querySelector('[data-surveyed] [data-item] a')?.getAttribute('href')
+    ).toBe('/console/p/web/r/run-issue-8');
   } finally {
     await board.unmount();
   }
