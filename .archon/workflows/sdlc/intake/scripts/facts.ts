@@ -4,13 +4,11 @@
  *
  * Trust is one fact read here: is the issue's author on the project's maintainer list.
  * A label request counts only when its actor, as the forge event reported it, is on
- * that list. The run's only writes are the request, the claim, and the title of its own
- * item when the issue it claimed is that item's (`titleIssueItem`).
+ * that list. The run's only writes are the request and the claim.
  */
 
-import { emit, input, item as runItem, refuse, runId as workflowRunId } from 'archon:script';
+import { emit, input, refuse, runId as workflowRunId } from 'archon:script';
 import { viewIssue } from '../../.shared/issue.ts';
-import { titleIssueItem } from '../../.shared/item-title.ts';
 import { TRIAGE_REQUEST } from '../../.shared/labels.ts';
 import {
   bodyDigest,
@@ -78,7 +76,6 @@ function main(): void {
     return;
   }
   const issue = viewIssue(doc.subject);
-  titleIssueItem(runItem()?.item, doc.subject.number, issue.title);
   const decision = decideIntake(
     doc,
     { ...issue, digest: bodyDigest(issue.body) },
