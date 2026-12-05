@@ -521,6 +521,10 @@ describe('archon pack bindings', () => {
   it.each([
     [{ only: 'nope' }, "--only names 'nope'"],
     [{ repo: 'acme/widgets' }, '--repo must be <host>/<owner>/<name>'],
+    // A port outside 1-65535 names no reachable endpoint, so it is refused rather than written
+    // into a binding whose host key nothing can match.
+    [{ repo: 'nas.example:0/acme/widgets' }, '--repo names port 0'],
+    [{ repo: 'nas.example:65536/acme/widgets' }, '--repo names port 65536'],
     [{ repo: undefined }, 'Usage: archon pack bindings'],
   ])('refuses %p', async (extra, reason) => {
     await writePack(DECLARATION);

@@ -93,10 +93,17 @@ export function eventSelector(
 function parseRepo(repo: string): Target['repo'] {
   // A self-hosted forge is routinely named with a port (`nas.example:3864`), which the host
   // key in `forge.hosts` carries as well.
-  const match = /^([A-Za-z0-9.-]+(?::\d{1,5})?)\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo);
-  if (!match?.[1] || !match[2])
+  const match = /^([A-Za-z0-9.-]+)(?::(\d{1,5}))?\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo);
+  const [host, port, path] = match === null ? [] : [match[1], match[2], match[3]];
+  if (host === undefined || path === undefined)
     throw new Error(`--repo must be <host>/<owner>/<name>, such as github.com/acme/widgets`);
-  return { host: match[1], path: match[2] };
+  // A port names a reachable endpoint, so a number outside the range names nothing: refused here
+  // rather than written into a binding the host key can never match.
+  if (port !== undefined && (Number(port) < 1 || Number(port) > 65535))
+    throw new Error(
+      `--repo names port ${port}, and a port is 1-65535: nas.example:3864/acme/widgets, or no port`
+    );
+  return { host: port === undefined ? host : `${host}:${port}`, path };
 }
 
 /** A flag `pack bindings` left out: the value chosen for it and where it came from. */
