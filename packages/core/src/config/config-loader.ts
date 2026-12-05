@@ -371,7 +371,7 @@ export async function loadRepoConfig(repoPath: string): Promise<RepoConfig> {
   if (parsed.env !== undefined && !isConfigRecord(parsed.env)) {
     throw new InvalidConfigError('Invalid env config', configPath, 'env must be a map of names');
   }
-  validateAssistantDefaults(parsed, configPath);
+  validateAssistantDefaults(parsed, configPath, 'run');
   return parsed;
 }
 

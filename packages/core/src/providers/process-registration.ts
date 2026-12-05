@@ -64,7 +64,9 @@ export function processProviderRegistration(
       },
     },
     parseConfig(raw, scope): ProviderDefaults {
-      const parsed = schemas[scope].safeParse(raw);
+      const parsed = schemas[scope].safeParse(raw, {
+        error: issue => (issue.inst instanceof z.ZodNever ? issue.inst.description : undefined),
+      });
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
         throw new InvalidProviderRunConfigError(

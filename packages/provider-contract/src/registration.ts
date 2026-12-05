@@ -62,7 +62,8 @@ export function providerVersionMismatchMessage(
 export type ProviderDefaults = Record<string, unknown>;
 
 /**
- * `install` validates global/repository defaults; `run` validates a per-run layer.
+ * `install` validates global defaults; `run` validates repository defaults and
+ * per-run layers.
  * `snapshot` projects JSON-compatible run defaults without credentials or
  * provider-native and process-owned settings. Providers own which settings have
  * run-lifetime meaning.

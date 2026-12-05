@@ -18,7 +18,9 @@ export function parseConfigSchema<T extends z.ZodType>(
   schema: T,
   raw: Record<string, unknown>
 ): z.output<T> {
-  const parsed = schema.safeParse(raw);
+  const parsed = schema.safeParse(raw, {
+    error: issue => (issue.inst instanceof z.ZodNever ? issue.inst.description : undefined),
+  });
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const path = [
