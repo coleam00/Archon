@@ -18,21 +18,24 @@
  *     winning UPDATE, when SQLite has granted the write lock) to COMMIT, on the
  *     attempt that committed;
  *   - event read: the SELECTs on remote_agent_workflow_events the transaction ran;
- * and, under load, the latency of the load operations that started in the second
- * before completion against those that started while it ran.
+ * and, under load, the load's insert latency in the second before each completion and
+ * while it ran. That latency is descriptive only: under this load the adapter's busy
+ * retries (#6706) set the tail, so it cannot attribute a stall to the completion.
  *
  * Section B, PostgreSQL event inserts. Every insert fires
  * `archon_workflow_event_order` (migrations/000_combined.sql), which takes the one
  * global advisory lock 3334 at commit. The section runs W writer processes, each
  * inserting one event per autocommit statement for its own run, with the trigger
- * as shipped and then with the trigger dropped on the scratch database (control).
+ * as shipped and then with the trigger dropped on the scratch database (control). A
+ * row is reported only if the trigger was enabled before and after it and its counter
+ * row advanced to the highest event_order, or, in the control, the trigger was absent
+ * and the counter did not move.
  *
  * Verdict thresholds, stated before measuring:
  *   A needs work when, for any run of 10k events or more, the terminal transaction
- *     holds the write lock over 100 ms, or completing it under the #6706 load lifts
- *     the load's p99 latency by more than 100 ms over the p99 of the second before.
- *     (#6706: p99 stays under 80 ms under heavy load with the fixed adapter; plain
- *     writes run at a p99 of 13 ms.)
+ *     holds the write lock over 100 ms (median of the row, alone or under load). Every
+ *     other writer waits that long. (#6706: p99 stays under 80 ms under heavy load with
+ *     the fixed adapter; plain writes run at a p99 of 13 ms.)
  *   B needs work when, at 32 or more writers, the trigger costs over 25% of insert
  *     throughput or more than doubles p99 insert latency against the control. Sanity
  *     bound: with the trigger, 32 writers should not fall below SQLite's 5,600
@@ -464,26 +467,23 @@ async function sqliteSection(home: string): Promise<void> {
     `\n### Under the #6706 load: ${loadProcesses} processes, each one read-then-write ` +
       `transaction every ${LOAD_TXN_INTERVAL_MS} ms and one provider_event insert every ` +
       `${LOAD_INSERT_INTERVAL_MS} ms; ${errors} load operations failed\n` +
-      'Load p50/p99: latency of the load operations that started in the second before each ' +
-      'completion -> of those that started while it ran, over all runs of the row (n = the ' +
-      'latter). An operation that started earlier is left out: under this load a busy retry can ' +
-      'last seconds (#6706), and it would otherwise be charged to every completion it spans.\n'
+      'Load insert p50: the median latency of the load inserts that started in the second ' +
+      'before each completion -> of those that started while it ran, over all runs of the row, ' +
+      "with each side's sample count. Descriptive only: under this load a busy retry can last " +
+      "seconds (#6706), so the load's tail belongs to the adapter, not to the completion.\n"
   );
-  const startedIn = (kind: 'inserts' | 'txns', from: number, to: number): number[] =>
-    reports.flatMap(r => r[kind].filter(([s]) => s >= from && s <= to).map(([, ms]) => ms));
-  const shift = (kind: 'inserts' | 'txns', cs: Completion[]): string => {
-    const before = cs.flatMap(r => startedIn(kind, r.t0 - 1000, r.t0));
-    const during = cs.flatMap(r => startedIn(kind, r.t0, r.t1));
-    return (
-      `${fmt(pct(before, 50))}/${fmt(pct(before, 99))} -> ` +
-      `${fmt(pct(during, 50))}/${fmt(pct(during, 99))} (n=${during.length})`
-    );
+  const startedIn = (from: number, to: number): number[] =>
+    reports.flatMap(r => r.inserts.filter(([s]) => s >= from && s <= to).map(([, ms]) => ms));
+  const insertsAround = (cs: Completion[]): string => {
+    const before = cs.flatMap(r => startedIn(r.t0 - 1000, r.t0));
+    const during = cs.flatMap(r => startedIn(r.t0, r.t1));
+    return `${fmt(median(before))} (n=${before.length}) -> ${fmt(median(during))} (n=${during.length})`;
   };
   table(
-    ['events', 'payload B', ...timingHeaders, 'load insert p50/p99', 'load txn p50/p99'],
+    ['events', 'payload B', ...timingHeaders, 'load insert p50'],
     cases.map(c => {
       const cs = results.get(key('under load', c)) ?? [];
-      return [c.events, c.payload, ...figures(cs), shift('inserts', cs), shift('txns', cs)];
+      return [c.events, c.payload, ...figures(cs), insertsAround(cs)];
     })
   );
 }
@@ -529,12 +529,36 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
     const runs: string[] = [];
     for (let i = 0; i < Math.max(...writerCounts); i++) runs.push(await createRunningRun(e));
 
-    const triggerPresent = async (): Promise<boolean> =>
-      (
-        await db.query(
-          "SELECT 1 FROM pg_trigger WHERE tgname = 'archon_workflow_event_order' AND NOT tgisinternal"
-        )
-      ).rows.length > 0;
+    // Whether the trigger exists on the events table and fires for a session like the
+    // writers' (same database, user and defaults as this one): null when it is absent.
+    const triggerFires = async (): Promise<boolean | null> => {
+      const r = await db.query<{ fires: boolean }>(
+        `SELECT tgenabled = 'A' OR (tgenabled = 'O'
+                  AND current_setting('session_replication_role') <> 'replica') AS fires
+         FROM pg_trigger
+         WHERE tgrelid = 'remote_agent_workflow_events'::regclass
+           AND tgname = 'archon_workflow_event_order'`
+      );
+      return r.rows[0]?.fires ?? null;
+    };
+    const expectTrigger = async (trigger: boolean, when: string): Promise<void> => {
+      const fires = await triggerFires();
+      if (fires !== (trigger ? true : null))
+        throw new Error(
+          `${when}: archon_workflow_event_order is ${fires === null ? 'absent' : fires ? 'firing' : 'disabled'}, ` +
+            `but this row measures it ${trigger ? 'on' : 'dropped'}`
+        );
+    };
+    // The trigger is the only writer of the counter row, and it stores the order it gives
+    // each event in both. event_order alone proves nothing: the column defaults to the
+    // same sequence, so rows are numbered whether or not the trigger ran.
+    const counts = async (): Promise<{ counter: number; maxOrder: number }> => {
+      const r = await db.query<{ counter: string; max_order: string }>(
+        `SELECT (SELECT value FROM remote_agent_workflow_event_sequence WHERE id = 1) AS counter,
+                (SELECT max(event_order) FROM remote_agent_workflow_events) AS max_order`
+      );
+      return { counter: Number(r.rows[0]?.counter), maxOrder: Number(r.rows[0]?.max_order) };
+    };
     const measure = async (writers: number, trigger: boolean): Promise<Record<string, number>> => {
       const spawned = runs
         .slice(0, writers)
@@ -553,7 +577,8 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
         await db.query(
           'DROP TRIGGER IF EXISTS archon_workflow_event_order ON remote_agent_workflow_events'
         );
-      if ((await triggerPresent()) !== trigger) throw new Error('trigger state is not as measured');
+      await expectTrigger(trigger, 'before the row');
+      const start = await counts();
       for (const w of spawned) send(w, 'go');
       let peakAdvisory = 0;
       let sampling = true;
@@ -573,8 +598,16 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
       const reports = await collect(spawned, ['inserts']);
       sampling = false;
       await sampler;
-      if ((await triggerPresent()) !== trigger)
-        throw new Error('trigger state changed while measuring');
+      await expectTrigger(trigger, 'after the row');
+      const end = await counts();
+      const ranForRow = trigger
+        ? end.counter > start.counter && end.counter === end.maxOrder
+        : end.counter === start.counter;
+      if (!ranForRow)
+        throw new Error(
+          `trigger ${trigger ? 'on' : 'off'}: the counter went ${start.counter} -> ${end.counter} ` +
+            `with the highest event_order at ${end.maxOrder}, so the trigger did not run as this row claims`
+        );
       const latencies = reports.flatMap(r => r.inserts.map(([, ms]) => ms));
       return {
         writers,
@@ -589,16 +622,11 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
 
     const on: Record<string, number>[] = [];
     for (const w of writerCounts) on.push(await measure(w, true));
-    const order = (
-      await db.query<{ n: string; numbered: string; distinct_orders: string }>(
-        `SELECT count(*) AS n, count(event_order) AS numbered,
-                count(DISTINCT event_order) AS distinct_orders
-         FROM remote_agent_workflow_events`
-      )
-    ).rows[0];
     console.log(
       'Control: DROP TRIGGER archon_workflow_event_order on the scratch database, once its ' +
-        'writers have opened; each row checks the trigger state before and after.\n'
+        'writers have opened. A trigger-on row requires the trigger enabled before and after it ' +
+        'and the counter advanced to the highest event_order; a control row requires the ' +
+        'trigger absent and the counter unmoved.\n'
     );
     const off: Record<string, number>[] = [];
     for (const w of writerCounts) off.push(await measure(w, false));
@@ -639,14 +667,6 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
           [...row(b, 'off (control)'), '', ''],
         ];
       })
-    );
-    // Non-null and distinct is all a count can show. It says nothing about whether a
-    // lower event_order can commit after a higher one, which is what a reader paging
-    // by event_order depends on and what the lock's commit-time ordering provides.
-    console.log(
-      `\nevent_order after the trigger-on runs: ${order?.n} events, ${order?.numbered} with an ` +
-        `event_order, ${order?.distinct_orders} distinct. This checks non-null and distinct ` +
-        'only, not that event_order follows commit order.'
     );
   } finally {
     psql(serverUrl, `DROP DATABASE IF EXISTS ${SCRATCH_DB} WITH (FORCE)`);
