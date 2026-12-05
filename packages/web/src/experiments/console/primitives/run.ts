@@ -9,6 +9,7 @@ type WorkflowRunMetadata = components['schemas']['WorkflowRunMetadata'];
 type WorkflowApproval = NonNullable<WorkflowRunMetadata['approval']>;
 type WorkflowWait = NonNullable<WorkflowRunMetadata['wait']>;
 type WorkflowRunStopReason = NonNullable<WorkflowRunMetadata['stop_reason']>;
+type CancelledByNodeMetadata = components['schemas']['CancelledByNodeMetadata'];
 type WorkflowWaitOwnerField =
   | 'owner'
   | 'nodeId'
@@ -121,7 +122,10 @@ export interface Run {
    */
   stopReason?: WorkflowRunStopReason | null;
   /** The run's own `cancel:` node that ended it, and why (#6669); null for any other ending. */
-  cancelledByNode?: { nodeId: string; reason: string } | null;
+  cancelledByNode?: {
+    nodeId: CancelledByNodeMetadata['node_id'];
+    reason: CancelledByNodeMetadata['reason'];
+  } | null;
   /**
    * Run-tree parent (#2121 Phase 2). Set when this run is a `workflow:` sub-run
    * spawned by a parent run's node; null for top-level runs. Drives the "child of"

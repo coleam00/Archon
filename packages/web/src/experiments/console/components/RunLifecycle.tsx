@@ -79,9 +79,9 @@ export function RunFinishedLine({ run }: { run: Run }): ReactElement | null {
           </p>
         </div>
       ) : null}
-      {/* Not an alert and not in error colours: the workflow ended the run as its author meant. */}
+      {/* A status, not an alert, and not in error colours: the workflow ended the run as its author meant. */}
       {ending !== null ? (
-        <div className="mt-2 rounded border border-border/60 px-4 py-3">
+        <div role="status" className="mt-2 rounded border border-border/60 px-4 py-3">
           <p className="text-console-10 font-semibold uppercase tracking-console-label text-text-tertiary">
             Why it ended
           </p>

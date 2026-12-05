@@ -52,4 +52,5 @@ test('a run ended by its own cancel node says so and shows its whole reason, not
   expect(text).toContain('Why it ended');
   expect(text).toContain("At node 'stop': nothing to ship\nthe plan is empty");
   expect(document.body.querySelector('[role="alert"]')).toBeNull();
+  expect(document.body.querySelector('[role="status"]')?.textContent).toContain("At node 'stop'");
 });
