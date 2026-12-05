@@ -45,7 +45,7 @@ const {
   listProviderEvents,
   listAttentionNotices,
 } = await import('./workflow-events');
-const { cancelWorkflowRun } = await import('./workflows');
+const { cancelWorkflowRun, completeWorkflowRun } = await import('./workflows');
 const { getWorkflowRun } = await import('./workflow-run-reads');
 const { insertTerminalWorkflowEvent, observeRunTerminalArtifacts } = await import(
   './workflow-terminal-event'
@@ -273,7 +273,7 @@ test.each(['events', 'active nodes', 'snapshot', 'terminal record'] as const)(
   }
 );
 
-test('the terminal record matches a fold over the full history, provider rows included', async () => {
+test('completion records every node event committed before it without reading provider rows', async () => {
   const runId = 'terminal-full-history';
   await db.query(
     `INSERT INTO remote_agent_workflow_runs
@@ -295,28 +295,54 @@ test('the terminal record matches a fold over the full history, provider rows in
     ['node_started', 'later', {}],
     ['node_failed', 'later', { error: 'also broke' }],
   ];
-  for (const [event_type, step_name, data] of events) {
-    await persistWorkflowEvent({
-      workflow_run_id: runId,
-      event_type,
-      step_name,
-      data,
-    });
-  }
-  const history = await listWorkflowEvents(runId);
-  await db.query("UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1", [runId]);
-  const stored = await insertTerminalWorkflowEvent(
-    db.query.bind(db),
-    { workflow_run_id: runId, event_type: 'workflow_failed' },
-    await observeRunTerminalArtifacts(runId)
-  );
+  const persist = ([event_type, step_name, data]: (typeof events)[number]): Promise<void> =>
+    persistWorkflowEvent({ workflow_run_id: runId, event_type, step_name, data });
+  for (const event of events) await persist(event);
 
+  // The last node event commits just before the terminal transaction begins: the record
+  // must reflect it, and inside the transaction no provider row may be read.
+  const withTransaction = db.withTransaction.bind(db);
+  const readInside: { sql: string; rows: readonly unknown[] }[] = [];
+  db.withTransaction = async (fn, options) => {
+    db.withTransaction = withTransaction;
+    await persist(['node_completed', 'boundary', { node_output: 'last' }]);
+    return withTransaction(
+      query =>
+        fn(async <U>(sql: string, params?: unknown[]) => {
+          const result = await query<U>(sql, params);
+          readInside.push({ sql, rows: result.rows });
+          return result;
+        }),
+      options
+    );
+  };
+  try {
+    await completeWorkflowRun(runId, { duration_ms: 1 });
+  } finally {
+    db.withTransaction = withTransaction;
+  }
+
+  const history = await listWorkflowEvents(runId);
+  const stored = getTerminalRecord('completed', history);
   const run = await getWorkflowRun(runId);
-  if (!run) throw new Error('missing run');
+  if (!stored || !run) throw new Error('missing terminal record');
+  expect(stored.nodes).toContainEqual({ node_id: 'boundary', state: 'completed' });
   expect(stored.first_failed_node).toBe('check');
   expect(stored).toEqual(
-    buildTerminalRecord({ run, events: history, artifacts: stored.artifacts })
+    buildTerminalRecord({
+      run,
+      events: history.filter(row => row.event_type !== 'workflow_completed'),
+      artifacts: stored.artifacts,
+    })
   );
+
+  const eventReads = readInside.filter(read =>
+    /SELECT [^;]* FROM remote_agent_workflow_events/.test(read.sql)
+  );
+  expect(eventReads.length).toBeGreaterThan(0);
+  // runEventsSql's use of idx_workflow_events_run_type is proven in sqlite-migrations.test.
+  for (const read of eventReads)
+    expect(read.rows).not.toContainEqual(expect.objectContaining({ event_type: 'provider_event' }));
 });
 
 test.each(['provider events', 'attention notices'] as const)(

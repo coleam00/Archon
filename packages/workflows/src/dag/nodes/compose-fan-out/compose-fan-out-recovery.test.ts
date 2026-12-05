@@ -588,7 +588,11 @@ nodes:
     const listEvents = store.listEventsForRuns.getMockImplementation();
     if (!listEvents) throw new Error('missing event reader');
     store.listEventsForRuns.mockImplementation(async (runIds, types, options) => {
-      if (types === DAG_RESUME_EVENT_TYPES && ++priorUsageReads === 2) throw cause;
+      const priorUsageRead =
+        Bun.deepEquals(runIds, ['parent']) &&
+        Bun.deepEquals(types, DAG_RESUME_EVENT_TYPES) &&
+        options?.strict === true;
+      if (priorUsageRead && ++priorUsageReads === 2) throw cause;
       return listEvents(runIds, types, options);
     });
     const runChildWorkflow = mock<RunChildWorkflowFn>(async () => ({
