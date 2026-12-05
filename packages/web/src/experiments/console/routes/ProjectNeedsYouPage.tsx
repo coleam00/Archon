@@ -40,12 +40,13 @@ import { humaniseId, itemTitle } from '../factory/lib/item-card';
 import { useBoardItems } from '../factory/useBoardItems';
 import { relativeTime } from '../lib/format';
 import { displayItemKey, matchesItemFilter, openAsksOf } from '../lib/item-key';
-import { attentionEntriesIn, type AttentionEntry, type ItemAsk } from '../primitives/run';
+import { useProjectAttention } from '../lib/pending-input';
+import type { AttentionEntry, ItemAsk } from '../primitives/run';
 import type { Project } from '../primitives/project';
 import * as skill from '../skills';
 import type { ItemRead } from '../skills/items';
 import { useEntity } from '../store/cache';
-import { K } from '../store/keys';
+import { ALL_SCOPE, K } from '../store/keys';
 
 interface Row {
   key: string;
@@ -399,11 +400,9 @@ export function ProjectNeedsYouPage(): ReactElement {
   const [params] = useSearchParams();
   const { data: projects } = useEntity<Project[]>(K.projects, () => skill.listProjects());
   const project = projects?.find(candidate => candidate.id === projectId);
-  const { data: attention, error } = useEntity<skill.RunsAttention>(
-    K.runsAttention,
-    skill.listRunsNeedingAttention
-  );
-  const itemAsks = useItemAsks(attention, projectId);
+  // The server already selected the project's items, so nothing here filters by project.
+  const { data: attention, error } = useProjectAttention(projectId);
+  const itemAsks = useItemAsks(attention, ALL_SCOPE);
   const every = useBoardItems(projectId);
   const boardReads = every.data ?? [];
   const reads = new Map(boardReads.map(read => [read.item.id, read]));
@@ -421,7 +420,7 @@ export function ProjectNeedsYouPage(): ReactElement {
   const shown = (of: { item?: { key: string } }): boolean =>
     wanted.length === 0 || wanted.some(value => matchesItemFilter(of, value));
   const asks = itemAsks.asks.filter(shown);
-  const stuck = attentionEntriesIn(attention, projectId).filter(shown);
+  const stuck = (attention?.entries ?? []).filter(shown);
   const rows = rowsOf(
     asks,
     itemAsks.answered.filter(record => shown(record.ask))

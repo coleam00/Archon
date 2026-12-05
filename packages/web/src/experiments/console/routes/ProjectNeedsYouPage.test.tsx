@@ -73,10 +73,12 @@ function read(key: string, partOf: string | null = null): ItemRead {
 }
 
 function seed(asks: ItemAsk[], reads: ItemRead[] = []): void {
-  set(K.runsAttention, {
+  // The project's list, as the server selects it for `?project=web`.
+  set(K.projectAttention('web'), {
     runs: [],
     ownerLost: [],
     asks,
+    entries: [],
     answerRefusals: {},
     itemIds: new Set<string>(),
     refs: new Set<string>(),

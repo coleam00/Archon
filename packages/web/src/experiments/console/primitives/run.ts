@@ -456,18 +456,3 @@ export function toAttentionEntries(
     };
   });
 }
-
-/**
- * The entries in `scope`, by the rule the queue selects a project's items with (`inQuery` in
- * `@archon/workflows/attention-queue`, which `archon workflow attention --project` applies):
- * every entry for the whole install; for a project, its own, and a `no_waker` entry, which is
- * about the install every project's continuations wait on.
- */
-export function attentionEntriesIn(
-  attention: Pick<RunsAttention, 'entries'> | undefined,
-  scope: string
-): AttentionEntry[] {
-  return (attention?.entries ?? []).filter(
-    entry => scope === 'all' || entry.kind === 'no_waker' || entry.project?.codebaseId === scope
-  );
-}

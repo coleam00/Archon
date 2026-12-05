@@ -1,13 +1,13 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Link } from 'react-router';
 import { askReadOf } from '../factory/lib/item-asks';
+import { useProjectAttention } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { ProjectForge } from '../skills/forge';
 import { useEntity } from '../store/cache';
-import { K } from '../store/keys';
+import { ALL_SCOPE, K } from '../store/keys';
 import type { Project } from '../primitives/project';
-import { attentionEntriesIn } from '../primitives/run';
 import { ForgeIcon } from './ForgeIcon';
 import { useItemAsks } from './ItemAsksSection';
 
@@ -107,22 +107,17 @@ function RepoLink({ forge }: { forge: ProjectForge | undefined }): ReactElement 
  * Overview and Board are listed only for a project with an item on a pack stage. That comes with the
  * project list the rail already holds, so a project without one costs no request.
  *
- * The Needs you badge counts what that tab draws: the project's open asks by `askReadOf`, the
- * rule the Board and the Overview read them by, plus its other attention entries (stopped items,
- * refused starts and the like) from the same read. It shows "?" when the read failed, so a failed
- * read never looks like none (#263).
+ * The Needs you badge counts what that tab draws, from the same read: the project's attention
+ * list as the server selects it (`useProjectAttention`), its open asks by `askReadOf` plus its
+ * other entries (stopped items, refused starts and the like). It shows "?" when the read failed,
+ * so a failed read never looks like none (#263).
  */
 export function ProjectViewTabs({ projectId, active }: ProjectViewTabsProps): ReactElement {
   const { data: projects } = useEntity<Project[]>(K.projects, () => skill.listProjects());
-  const { data: attention, error: attentionError } = useEntity<skill.RunsAttention>(
-    K.runsAttention,
-    skill.listRunsNeedingAttention
-  );
-  const asks = askReadOf(attention, attentionError, useItemAsks(attention, projectId));
+  const { data: attention, error: attentionError } = useProjectAttention(projectId);
+  const asks = askReadOf(attention, attentionError, useItemAsks(attention, ALL_SCOPE));
   const needsYou =
-    typeof asks === 'string'
-      ? 0
-      : asks.asks.length + attentionEntriesIn(attention, projectId).length;
+    typeof asks === 'string' ? 0 : asks.asks.length + (attention?.entries.length ?? 0);
   const hasBoard = (projects?.find(project => project.id === projectId)?.itemPacks.length ?? 0) > 0;
   const { data: forge } = useProjectForge(projectId);
   const tabs = [

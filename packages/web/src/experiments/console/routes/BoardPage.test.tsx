@@ -579,19 +579,24 @@ test('only a project with an item on a pack stage gets the board tab', () => {
 
 test("the Needs you tab counts the project's open asks, not another project's (#263)", () => {
   set(K.projects, [project('web', ['flow'])]);
-  set(K.runsAttention, {
+  const attention = (asks: ItemAsk[]) => ({
     runs: [],
     ownerLost: [],
-    asks: [
-      askOn('issue-a'),
-      askOn('issue-b'),
-      { ...askOn('issue-c'), project: { key: 'acme/docs', codebaseId: 'docs', name: 'docs' } },
-    ],
+    asks,
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(),
     refs: new Set<string>(),
     degraded: [],
   });
+  const own = [askOn('issue-a'), askOn('issue-b')];
+  const docs = {
+    ...askOn('issue-c'),
+    project: { key: 'acme/docs', codebaseId: 'docs', name: 'docs' },
+  };
+  // The tab counts the list the server selected for the project, not the install's.
+  set(K.runsAttention, attention([...own, docs]));
+  set(K.projectAttention('web'), attention(own));
   const page = render('/console/p/web', <ProjectViewTabs projectId="web" active="runs" />);
   expect(page.querySelector('a[href$="/needs-you"] [data-needs-count]')?.textContent).toBe('2');
 });
@@ -605,15 +610,19 @@ const untitled = (key: string, stage: string): ItemRead => {
 function seedBoard(reads: ItemRead[]): void {
   set(K.projects, [project('web', ['flow'])]);
   set(K.boardOrders('web'), reads);
-  set(K.runsAttention, {
+  const none = {
     runs: [],
     ownerLost: [],
     asks: [],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.runsAttention, none);
+  // The tab row reads the project's own list.
+  set(K.projectAttention('web'), none);
 }
 
 /**
@@ -1228,15 +1237,18 @@ test('a board whose asks could not be read says so once, and claims no needs-you
 test('a failed re-read of the asks keeps the asks read before, with no alert (#258)', async () => {
   seedBoard([item('issue-2', 'build', 'waiting')]);
   set(K.packGraph('web', 'flow'), graph);
-  set(K.runsAttention, {
+  const read = {
     runs: [],
     ownerLost: [],
     asks: [askOn('issue-2')],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(['id-issue-2']),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.runsAttention, read);
+  set(K.projectAttention('web'), read);
   const board = await mountBoard(attentionDown);
   try {
     // The attention list is read again, and that read fails.

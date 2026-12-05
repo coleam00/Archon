@@ -1,20 +1,14 @@
 /**
  * What waits on the operator in a scope: paused runs that need input, runs holding an item
- * while their owner is gone, the asks completed runs left on items, and the other entries no
- * run holds (stopped items, refused starts and the like). The runs page pins it above its feed
- * and the Needs you page shows it for the whole install.
+ * while their owner is gone, and the asks completed runs left on items. The runs page pins
+ * it above its feed and the Needs you page shows it for the whole install. A project's own
+ * Needs you tab reads the project's list as the server selects it (`useProjectAttention`).
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useItemAsks, type ItemAsks } from '../components/ItemAsksSection';
-import {
-  attentionEntriesIn,
-  type AttentionEntry,
-  type OwnerLostHolder,
-  type Run,
-  type RunsAttention,
-} from '../primitives/run';
+import type { OwnerLostHolder, Run, RunsAttention } from '../primitives/run';
 import * as skill from '../skills';
-import { useEntity } from '../store/cache';
+import { useEntity, type EntityView } from '../store/cache';
 import { K, type Scope } from '../store/keys';
 
 function attentionKey(run: Run): string {
@@ -34,14 +28,22 @@ export function waitingCount(
   );
 }
 
+/**
+ * A project's attention list, selected by the server with the rule `archon workflow attention
+ * --project` uses, so the console never decides a second time which items are the project's.
+ */
+export function useProjectAttention(projectId: string): EntityView<RunsAttention> {
+  return useEntity<RunsAttention>(K.projectAttention(projectId), () =>
+    skill.listRunsNeedingAttention(projectId)
+  );
+}
+
 export interface PendingInput {
   degraded: skill.RunsAttention['degraded'];
   /** Pending-input runs the banner shows: in scope and not dismissed. */
   visible: Run[];
   /** In-scope runs holding their item while their owner is gone. */
   ownerLost: OwnerLostHolder[];
-  /** In-scope entries no run holds that are not asks, each with the CLI's text. */
-  entries: AttentionEntry[];
   promotedRunIds: ReadonlySet<string>;
   error: Error | undefined;
   dismiss: (runId: string) => void;
@@ -103,11 +105,9 @@ export function usePendingInput(scope: Scope): PendingInput {
       ),
     [attentionRuns, scope]
   );
-  const entries = useMemo(() => attentionEntriesIn(attentionRuns, scope), [attentionRuns, scope]);
   return {
     visible,
     ownerLost,
-    entries,
     promotedRunIds,
     degraded,
     error,

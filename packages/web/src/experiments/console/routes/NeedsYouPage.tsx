@@ -9,14 +9,22 @@ import type { ReactElement } from 'react';
 import { EmptyState } from '../components/EmptyState';
 import { PendingInputList } from '../components/PendingInputBanner';
 import { usePendingInput, waitingCount } from '../lib/pending-input';
-import { ALL_SCOPE } from '../store/keys';
+import * as skill from '../skills';
+import { useEntity } from '../store/cache';
+import { ALL_SCOPE, K } from '../store/keys';
 
 export function NeedsYouPage(): ReactElement {
   const pending = usePendingInput(ALL_SCOPE);
+  // The same read `usePendingInput` holds; the whole install's entries are all of them.
+  const { data: attention } = useEntity<skill.RunsAttention>(
+    K.runsAttention,
+    skill.listRunsNeedingAttention
+  );
+  const entries = attention?.entries ?? [];
   const count = waitingCount({
     runs: pending.visible,
     ownerLost: pending.ownerLost,
-    entries: pending.entries,
+    entries,
     asks: pending.itemAsks.asks,
   });
   const shown = count + pending.itemAsks.answered.length;
@@ -40,7 +48,7 @@ export function NeedsYouPage(): ReactElement {
           <PendingInputList
             runs={pending.visible}
             ownerLost={pending.ownerLost}
-            entries={pending.entries}
+            entries={entries}
             showProject
             onDismiss={pending.dismiss}
             itemAsks={pending.itemAsks}

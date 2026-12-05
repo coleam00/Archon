@@ -17,6 +17,11 @@ export const K = {
     `workflow:${encodeURIComponent(cwd)}:${encodeURIComponent(name)}`,
   worktrees: (projectId: string): string => `worktrees:${projectId}`,
   runsAttention: 'runs:attention' as const,
+  /**
+   * One project's attention list as the server selects it; under `runs:attention`, so whatever
+   * refetches the install's list refetches it too.
+   */
+  projectAttention: (projectId: string): string => `runs:attention:project:${projectId}`,
   /** How many things wait on the operator, for the rail; only the attention stream refetches it. */
   needsYouCount: 'needs-you:count' as const,
   /**

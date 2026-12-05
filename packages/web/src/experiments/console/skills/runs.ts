@@ -48,8 +48,12 @@ export async function listRuns(
   };
 }
 
-export async function listRunsNeedingAttention(): Promise<RunsAttention> {
-  const res = await requestJson('/api/runs/attention', 'get');
+/**
+ * The attention list: the whole install's, or, given a project (its registered id), what
+ * `archon workflow attention --project` lists for it, selected by the server's queue rule.
+ */
+export async function listRunsNeedingAttention(project?: string): Promise<RunsAttention> {
+  const res = await requestJson('/api/runs/attention', 'get', { query: { project } });
   if (!('runs' in res)) throw new Error('Attention endpoint returned counts instead of runs');
   return {
     runs: res.runs.map(toRun),

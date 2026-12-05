@@ -45,7 +45,8 @@ async function mount(
   asks: ItemAsk[] = [ask('ask:a', 'issue-198'), ask('ask:c', 'issue-200')],
   entries: AttentionEntry[] = []
 ): Promise<HTMLElement> {
-  set(K.runsAttention, {
+  // The project's list, as the server selects it for `?project=web`.
+  set(K.projectAttention('web'), {
     runs: [],
     ownerLost: [],
     asks,
@@ -129,9 +130,14 @@ function stubAnswerServer(): { gets: () => number; restore: () => void } {
       const path = String(input);
       if (path === '/api/attention/answer')
         return Response.json({ ref: 'ask:a', action: 'answer', unchanged: false, settled: false });
-      if (path === '/api/runs/attention') {
+      if (path === '/api/runs/attention?project=web') {
         attentionGets += 1;
-        return Response.json({ runs: [], items: [ask('ask:c', 'issue-200')], answerRefusals: {} });
+        return Response.json({
+          runs: [],
+          items: [ask('ask:c', 'issue-200')],
+          answerRefusals: {},
+          lines: {},
+        });
       }
       throw new Error(`Unexpected request ${path}`);
     },
@@ -222,13 +228,13 @@ test('after a reload the attention list alone decides the rows', async () => {
   }
 });
 
-/** A stopped item of `codebaseId` on `key`, with the lines the server wrote for it. */
-function stopped(ref: string, key: string, lines: string[], codebaseId = 'web'): AttentionEntry {
+/** A stopped item on `key`, with the lines the server wrote for it. */
+function stopped(ref: string, key: string, lines: string[]): AttentionEntry {
   return {
     ref,
     kind: 'stopped',
-    project: { key: `acme/${codebaseId}`, codebaseId, name: codebaseId },
-    item: { id: `id-${key}`, projectKey: `acme/${codebaseId}`, key },
+    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+    item: { id: `id-${key}`, projectKey: 'acme/web', key },
     pausedAt: null,
     lines,
   };
@@ -247,7 +253,6 @@ const refused = stopped('stopped:run-2', 'issue-300', [
 const unfollowed = stopped('stopped:run-3', 'issue-301', [
   "split ended as 'waiting'; no step followed it and it left no ask (a stage that observes the item moves it on not at all)",
 ]);
-const elsewhere = stopped('stopped:run-4', 'issue-400', ['build failed'], 'api');
 
 const entryLines = (root: HTMLElement, ref: string): string[] =>
   [...root.querySelectorAll(`[data-attention-entry="${ref}"] p`)].map(
@@ -255,15 +260,9 @@ const entryLines = (root: HTMLElement, ref: string): string[] =>
   );
 
 test('stopped items show with the lines the CLI prints, and count in the badge and the status', async () => {
-  const root = await mount('/console/p/web/needs-you', undefined, [
-    failed,
-    refused,
-    unfollowed,
-    elsewhere,
-  ]);
+  const root = await mount('/console/p/web/needs-you', undefined, [failed, refused, unfollowed]);
   for (const entry of [failed, refused, unfollowed])
     expect(entryLines(root, entry.ref)).toEqual(entry.lines);
-  expect(root.querySelector('[data-attention-entry="stopped:run-4"]')).toBeNull();
   expect(root.querySelector('[data-attention-entry="stopped:run-1"]')?.textContent).toContain(
     '#198'
   );
@@ -288,18 +287,49 @@ test('the item filter applies to stopped items, and a stop alone is not nothing 
   );
 });
 
-test("a no-waker entry shows on every project's tab, as the project-scoped CLI lists it", async () => {
-  const noWaker: AttentionEntry = {
-    ref: 'no-waker',
-    kind: 'no_waker',
-    project: null,
-    item: undefined,
+test('the tab and its badge show what the server lists for the project, a key-only one too', async () => {
+  // Shaped as the queue builds an unreadable queued start: the project by its key alone, no
+  // codebase id. Only the server's project rule places it, so the tab must not filter again.
+  const unreadable = {
+    kind: 'unreadable_start',
+    ref: 'unreadable-start:request-1',
+    project: { key: '_cwd/scratch', codebaseId: null, name: 'scratch' },
+    priority: false,
+    revision: 1,
+    labels: {},
     pausedAt: null,
-    lines: ['1 continuation is due, and no waker on this install passes:'],
+    start: { requestId: 'request-1', resource: 'build', hostId: 'host-1', behind: 1 },
   };
-  const root = await mount('/console/p/web/needs-you', [], [noWaker]);
-  expect(entryLines(root, 'no-waker')).toEqual(noWaker.lines);
-  expect(root.querySelector('[data-needs-count]')?.textContent).toBe('1');
+  const withdraw = 'withdraw it: archon trigger withdraw request-1';
+  const originalFetch = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) => {
+      const path = String(input);
+      asked.push(path);
+      if (path === '/api/runs/attention?project=web')
+        return Response.json({
+          runs: [],
+          items: [unreadable],
+          answerRefusals: {},
+          lines: { [unreadable.ref]: [withdraw] },
+        });
+      throw new Error(`Unexpected request ${path}`);
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', []);
+    await act(async () => {
+      invalidate(K.projectAttention('web'));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(asked).toContain('/api/runs/attention?project=web');
+    expect(entryLines(root, unreadable.ref)).toEqual([withdraw]);
+    expect(root.querySelector('[data-needs-count]')?.textContent).toBe('1');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('a project with only a stopped item is not empty', async () => {
