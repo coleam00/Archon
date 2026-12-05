@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { discoverPlugins } from './discovery';
 import { dispatchForge } from './dispatch';
@@ -38,6 +38,14 @@ const create = {
 const draft = { operationId: 'draft-1', op: 'pr.draft', ref } satisfies ForgeRequest;
 const ready = { operationId: 'ready-1', op: 'pr.ready', ref } satisfies ForgeRequest;
 const close = { operationId: 'close-1', op: 'pr.close', ref } satisfies ForgeRequest;
+const push = {
+  operationId: 'push-1',
+  op: 'pr.push',
+  ref,
+  checkout: resolve('checkout'),
+  commit: 'b'.repeat(40),
+  expectedHead: 'a'.repeat(40),
+} satisfies ForgeRequest;
 const marker = '<!-- archon-review-report -->';
 const upsert = {
   operationId: 'comment-1',
@@ -136,6 +144,7 @@ describe('mutation evidence at the dispatch boundary', () => {
     ['pr.ready', ready],
     ['pr.draft', draft],
     ['pr.close', close],
+    ['pr.push', push],
     ['comment.upsert', upsert],
   ] as const)('accepts a %s result that answers the request', async (op, request) => {
     const result = await dispatch(request);
@@ -150,6 +159,7 @@ describe('mutation evidence at the dispatch boundary', () => {
     ['pr.ready', 'a pull request still in draft', ready],
     ['pr.draft', 'a pull request still ready', draft],
     ['pr.close', 'a pull request still open', close],
+    ['pr.push', 'a different head commit', push],
     ['comment.upsert', 'a body it did not write', upsert],
   ] as const)('refuses a %s result naming %s', async (op, _label, request) => {
     const result = await dispatch(request, 'mismatch');

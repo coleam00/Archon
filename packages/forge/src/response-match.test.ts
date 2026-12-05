@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'bun:test';
-import { summarizeChecks } from './operations';
+import { summarizeChecks, type ForgePrRecord } from './operations';
 import { matchesForgeOperationResponse } from './response-match';
 
 const metadata = {
@@ -12,6 +12,49 @@ const metadata = {
   capabilities: ['resolve' as const],
   token_env: [],
 };
+
+test('an applied push proves the requested PR and commit, including unchanged results', () => {
+  const repo = { host: 'forge.example', path: 'team/repo' };
+  const ref = { repo, number: 7 };
+  const request = {
+    operationId: 'push',
+    op: 'pr.push' as const,
+    ref,
+    checkout: '/checkout',
+    commit: 'b'.repeat(40),
+    expectedHead: 'a'.repeat(40),
+  };
+  const pr: ForgePrRecord = {
+    schemaVersion: 1,
+    ...ref,
+    url: 'https://forge.example/team/repo/pull/7',
+    head: 'feature',
+    base: 'dev',
+    state: 'open',
+    is_draft: false,
+    head_repo: repo,
+    head_revision: request.commit,
+    base_revision: request.expectedHead,
+    maintainer_can_modify: null,
+  };
+  const matches = (observed: ForgePrRecord, target = ref, changed = true) =>
+    matchesForgeOperationResponse(
+      request,
+      {
+        operationId: 'push',
+        ok: true,
+        result: { op: 'pr.push', value: { target, outcome: 'applied', changed, pr: observed } },
+      },
+      metadata,
+      repo.host
+    );
+  expect(matches(pr)).toBe(true);
+  expect(matches(pr, ref, false)).toBe(true);
+  expect(matches({ ...pr, head_revision: request.expectedHead })).toBe(false);
+  expect(matches({ ...pr, number: 8 })).toBe(false);
+  expect(matches(pr, { ...ref, number: 8 })).toBe(false);
+  expect(matches({ ...pr, repo: { ...repo, path: 'other/repo' } })).toBe(false);
+});
 
 test.each([
   ['https://forge.example/team/repo', 'forge.example', true],

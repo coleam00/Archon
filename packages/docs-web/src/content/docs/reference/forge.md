@@ -67,6 +67,7 @@ archon forge pr.edit-body --data-file ./body.json
 archon forge pr.ready --data '{"ref":{"repo":{"host":"github.com","path":"owner/repository"},"number":42}}'
 archon forge pr.draft --data '{"ref":{"repo":{"host":"github.com","path":"owner/repository"},"number":42}}'
 archon forge pr.close --data '{"ref":{"repo":{"host":"github.com","path":"owner/repository"},"number":42}}'
+archon forge pr.push --data-file ./push.json
 archon forge comment.upsert --data-file ./comment.json
 archon forge workitem.comment.upsert --data-file ./issue-comment.json
 archon forge workitem.close --data '{"ref":{"repo":{"host":"github.com","path":"owner/repository"},"number":31},"reason":"duplicate"}'
@@ -173,7 +174,7 @@ A Bun `script:` node calls an operation with `forge(op, request)` from the `arch
 
 ## What a write reports
 
-`workitem.create`, `workitem.labels.set`, `workitem.label.add`, `workitem.label.remove`, `workitem.assignee.add`, `workitem.assignee.remove`, `workitem.comment.upsert`, `workitem.close`, `repo.label.ensure`, `pr.create`, `pr.edit-body`, `pr.ready`, `pr.draft`, `pr.close` and `comment.upsert` each perform at most one write and then read the result back. A valid write request reports exactly one outcome, so a caller never has to guess which happened. A request that fails validation before dispatch is answered with `invalid_request` and no `mutation`; nothing was written.
+`workitem.create`, `workitem.labels.set`, `workitem.label.add`, `workitem.label.remove`, `workitem.assignee.add`, `workitem.assignee.remove`, `workitem.comment.upsert`, `workitem.close`, `repo.label.ensure`, `pr.create`, `pr.edit-body`, `pr.ready`, `pr.draft`, `pr.close`, `pr.push` and `comment.upsert` each perform at most one write and then read the result back. A valid write request reports exactly one outcome, so a caller never has to guess which happened. A request that fails validation before dispatch is answered with `invalid_request` and no `mutation`; nothing was written.
 
 | Outcome | Shape | What it means |
 | --- | --- | --- |
@@ -189,6 +190,36 @@ In the GitHub plugin, a read-back that disagreed carries `invalid_response`. A r
 `pr.draft` converts an open pull request to draft and returns its verified PR record. An already-draft PR returns `applied` with `changed: false`; closed or merged PRs are refused with the observed record. A plugin that does not advertise `pr.draft` returns `unsupported_op` before execution. Nothing falls back to `gh`. The GitHub plugin uses [the GraphQL draft mutation](https://docs.github.com/en/graphql/reference/pulls#convertpullrequesttodraft) and reads the PR back before reporting success.
 
 `pr.close` closes an open pull request without merging it and returns its verified PR record. An already-closed PR returns `applied` with `changed: false`; a merged PR is refused with the observed record. It never deletes the head branch and writes no comment: a caller that wants to say why writes one with `workitem.comment.upsert`. A plugin that does not advertise `pr.close` returns `unsupported_op` before execution. The GitHub plugin uses [the REST pull request update](https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request) with `state: closed` and reads the PR back before reporting success.
+
+### Push to an existing pull request
+
+`pr.push` takes `{ref, checkout, commit, expectedHead}`. `checkout` is an absolute local Git checkout path; `commit` and `expectedHead` are full hexadecimal Git object IDs, not branch names or revision expressions. The commit must exist as a commit object in that checkout. Read `expectedHead` from `pr.view`'s `pr.head_revision` before preparing the push:
+
+```json
+{
+  "ref": {"repo": {"host": "github.com", "path": "owner/repository"}, "number": 42},
+  "checkout": "/absolute/path/to/checkout",
+  "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "expectedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+```
+
+The GitHub plugin reads the pull request to find its head repository and branch. A PR already at `commit` returns `applied` with `changed: false` without pushing, including when `expectedHead` names its previous head. Otherwise the PR and its live head branch must still be at `expectedHead`. Forks require `maintainer_can_modify: true`; direct head-repository push permission or base-repository maintainer permission is checked through GitHub's structured repository data. Organization-owned forks without a maintainer edit grant are refused too.
+
+The plugin makes one ordinary, non-force `git push --porcelain` to the head's canonical, credential-free HTTPS URL, sending only `commit:refs/heads/<head>` and disabling automatic tag following. It does not add or change checkout remotes. Credentials pass through the existing scoped Git credential helper environment, never the URL or argv. GitHub read-back must report `head_revision: commit` before the result is `applied` with `changed: true`.
+
+| Error kind | Meaning when the mutation is refused |
+| --- | --- |
+| `maintainer_edits_disabled` | The fork does not grant maintainer edits. |
+| `head_moved` | The PR or head branch no longer matches `expectedHead`. |
+| `head_branch_deleted` | The PR no longer identifies a head repository, or the head branch no longer exists. |
+| `authorization` | Structured GitHub repository data denies the required push permission. |
+| `invalid_request` | The branch is invalid or the checkout does not contain the requested commit object. |
+| `conflict` | Git explicitly rejected the target, but structured read-back identifies none of the more specific reasons, including a non-fast-forward or repository policy refusal. |
+
+Only an explicit rejection of the requested ref in Git's porcelain status makes a failed push safe to classify as `refused`; its human diagnostic text is evidence, not a decision input. Missing status, a lost response or a remote failure is `outcome_unknown`, even if another writer later puts the PR at `commit`. There is no automatic retry. An acknowledged push with a mismatching or unreadable PR is `verification_failed`, with the observed record when available and `leaveBehind` describing the possibly pushed commit.
+
+The pre-write reads are not an atomic compare-and-swap with Git's update: a concurrent change after those reads is still governed by Git's ordinary fast-forward rule. A rejected race is classified through fresh GitHub reads; no force or lease-based force push bypasses that rule. Require the capability with `archon forge check --data '{"host":"github.com","operations":["pr.push"]}'`. This operation does not change the bundled SDLC pack's existing push flow.
 
 `comment.upsert` writes the one comment whose first line is the exact `marker`, creating it when absent and replacing it in place when present. A body that does not begin with that marker is refused, and more than one marked comment is a conflict.
 
@@ -330,7 +361,7 @@ It also exports `runForgeMutationConformance` for write fixtures. Pass the plugi
 
 The host invokes `PLUGIN metadata` before any operation. Metadata declares integer protocol version 1, plugin name/version, forge family, static hosts, capabilities (the operations it supports, plus capability tokens such as `pr.view:any-state` that are not operation names), enforced mutation conditions, credential environment names and, optionally, `remedies`: the operator's next step for an `unsupported_op` or `no_credential` refusal from `forge check`, as text. It may also declare `display`: `{name, icon}`, where `name` is the forge's product name (such as `GitHub`) and the optional `icon` is a base64-encoded SVG of at most 16,384 base64 characters. The Console labels a project's forge tab with them and draws the icon as a one-colour mask, so only its shape matters. Without `display`, the tab is labelled with the `forge` id. Protocol incompatibility and unsupported operations fail before operation execution.
 
-For an operation, the host invokes `PLUGIN op OPERATION` — `resolve`, `checks.state`, `checks.commit`, `checks.logs`, `workitem.view`, `workitem.comments`, `workitem.list`, `workitem.label.added`, `workitem.opened`, `workitem.search`, `workitem.create`, `workitem.labels.set`, `workitem.label.add`, `workitem.label.remove`, `workitem.assignee.add`, `workitem.assignee.remove`, `workitem.comment.upsert`, `workitem.close`, `actor.self`, `repo.overview`, `repo.labels.list`, `repo.label.ensure`, `pr.view`, `pr.create`, `pr.edit-body`, `pr.ready`, `pr.draft`, `pr.close`, `pr.merge`, `checks.rerun`, `pr.reviews`, `pr.threads`, `pr.merge-state`, `pr.files`, `repo.file`, `pr.thread.reply`, `pr.thread.resolve`, `pr.review.submit`, `workitem.edit-body`, `attachment.put` or `comment.upsert` — sends one JSON request on stdin and expects one JSON response on stdout. Write explicit UTF-8 bytes. Diagnostics go to stderr. Exit 0 carries a success response; exit 1 carries a structured operation error. Other exits, malformed JSON and mismatched operation/target identity are process or protocol failures. A response that fails the operation's result schema is an `invalid_response` whose message names the operation and the failing fields by path and issue code, never their values. A plugin that still answers `pr.merge-state` with the earlier `default_branch` and `default_revision` fields fails this way, naming `result.value.base_branch` and `result.value.base_revision`.
+For an operation, the host invokes `PLUGIN op OPERATION` — `resolve`, `checks.state`, `checks.commit`, `checks.logs`, `workitem.view`, `workitem.comments`, `workitem.list`, `workitem.label.added`, `workitem.opened`, `workitem.search`, `workitem.create`, `workitem.labels.set`, `workitem.label.add`, `workitem.label.remove`, `workitem.assignee.add`, `workitem.assignee.remove`, `workitem.comment.upsert`, `workitem.close`, `actor.self`, `repo.overview`, `repo.labels.list`, `repo.label.ensure`, `pr.view`, `pr.create`, `pr.edit-body`, `pr.ready`, `pr.draft`, `pr.close`, `pr.push`, `pr.merge`, `checks.rerun`, `pr.reviews`, `pr.threads`, `pr.merge-state`, `pr.files`, `repo.file`, `pr.thread.reply`, `pr.thread.resolve`, `pr.review.submit`, `workitem.edit-body`, `attachment.put` or `comment.upsert` — sends one JSON request on stdin and expects one JSON response on stdout. Write explicit UTF-8 bytes. Diagnostics go to stderr. Exit 0 carries a success response; exit 1 carries a structured operation error. Other exits, malformed JSON and mismatched operation/target identity are process or protocol failures. A response that fails the operation's result schema is an `invalid_response` whose message names the operation and the failing fields by path and issue code, never their values. A plugin that still answers `pr.merge-state` with the earlier `default_branch` and `default_revision` fields fails this way, naming `result.value.base_branch` and `result.value.base_revision`.
 
 A plugin that fails a write must state which outcome it was under `mutation`, and an applied result must answer the request that asked for it — the same pull request, the same head and draft state for a create, the digest of the body it was given for an edit or comment. The host checks both rather than trusting the claim. A failed write with no stated outcome, or an applied result that does not answer the request, becomes `outcome_unknown`: the plugin ran, so what it did to the forge is no longer knowable from here. A write whose plugin process never started, or whose operation the plugin does not declare, is a refusal.
 

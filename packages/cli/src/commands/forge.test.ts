@@ -629,9 +629,37 @@ test('a source checkout runs the GitHub plugin from source, whatever is installe
     ok: true,
     result: {
       op: 'metadata',
-      value: { name: 'github', capabilities: expect.arrayContaining(['resolve:subject']) },
+      value: {
+        name: 'github',
+        capabilities: expect.arrayContaining(['resolve:subject', 'pr.push']),
+      },
     },
   });
+});
+
+test('forge check discovers pr.push through the source GitHub plugin without writing', async () => {
+  const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-push-check-')));
+  const output: unknown[] = [];
+  const code = await forgeCommand(
+    'check',
+    { data: JSON.stringify({ host: 'github.com', operations: ['pr.push'] }) },
+    {
+      env: { HOME: home, ARCHON_HOME: home, PATH: process.env.PATH, GH_TOKEN: 'push-check-token' },
+      readConfig: async () => ({ scanPath: false }),
+      dispatch: async () => {
+        throw new Error('forge check must not write');
+      },
+      write: async value => {
+        output.push(value);
+      },
+    }
+  );
+  expect(code).toBe(0);
+  expect(output[0]).toMatchObject({
+    ok: true,
+    result: { op: 'check', value: { operations: ['pr.push'], plugin: { name: 'github' } } },
+  });
+  expect(JSON.stringify(output)).not.toContain('push-check-token');
 });
 
 test('a release binary loads the installed GitHub plugin and nothing from source', async () => {
