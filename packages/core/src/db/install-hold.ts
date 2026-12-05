@@ -30,10 +30,11 @@ export async function getInstallHold(): Promise<InstallHold | null> {
 
 /**
  * The run limit, how many run trees count against it and the queued starts only it holds now
- * (`readRunLimitWaiting`); null when no limit is set. Read under `lockAdmission` from the
- * decision the drain admits from, so a start reported waiting is one the next drain holds.
- * On SQLite this status read must not wait on the writer lock: it reads one snapshot in a
- * read-only transaction, without the slot locks and dead-holder releases admission takes.
+ * (`readRunLimitWaiting`); null when no limit is set. Read from the decision the drain admits
+ * from, so a start reported waiting is one the next drain holds. On PostgreSQL it is read
+ * under `lockAdmission`. On SQLite it is a read-only snapshot that does not wait on another
+ * connection's writer lock: it skips the slot locks and dead-holder releases admission takes.
+ * It still queues behind this process's earlier database calls (`SqliteAdapter.serialize`).
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
   if ((await loadRunLimit()) === undefined) return null;

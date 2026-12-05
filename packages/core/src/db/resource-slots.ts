@@ -289,24 +289,35 @@ export async function lockResourceSlot(
     'UPDATE remote_agent_resource_slots SET resource_key = resource_key WHERE resource_key = $1',
     [resource]
   );
+  return { capacity: await recordedSlotCapacity(query, resource) };
+}
+
+/** The slot's recorded capacity, or the default for a slot not created yet. */
+async function recordedSlotCapacity(query: TransactionQuery, resource: string): Promise<number> {
   const slot = await query<{ capacity: number | string }>(
     'SELECT capacity FROM remote_agent_resource_slots WHERE resource_key = $1',
     [resource]
   );
-  return { capacity: Number(slot.rows[0]?.capacity ?? recorded) };
+  const stored = slot.rows[0]?.capacity;
+  return recordedResourceCapacity(stored === undefined ? undefined : Number(stored), undefined);
 }
 
-/**
- * `lockResourceSlot`, returning the capacity admission uses now: the install config's
- * number for the resource wins over the recorded one.
- */
+/** The capacity admission uses now: the install config's number for the resource wins. */
+async function admissionCapacity(
+  resource: string,
+  recorded: number
+): Promise<{ capacity: number }> {
+  return { capacity: (await loadResourceCapacities()).get(resource) ?? recorded };
+}
+
+/** `lockResourceSlot`, returning the capacity admission uses now (`admissionCapacity`). */
 export async function lockResourceSlotForAdmission(
   query: TransactionQuery,
   resource: string,
   declaredCapacity?: number
 ): Promise<{ capacity: number }> {
   const { capacity } = await lockResourceSlot(query, resource, declaredCapacity);
-  return { capacity: (await loadResourceCapacities()).get(resource) ?? capacity };
+  return admissionCapacity(resource, capacity);
 }
 
 /**
@@ -317,16 +328,7 @@ export async function readResourceSlotForAdmission(
   query: TransactionQuery,
   resource: string
 ): Promise<{ capacity: number }> {
-  const slot = await query<{ capacity: number | string }>(
-    'SELECT capacity FROM remote_agent_resource_slots WHERE resource_key = $1',
-    [resource]
-  );
-  const stored = slot.rows[0]?.capacity;
-  const recorded = recordedResourceCapacity(
-    stored === undefined ? undefined : Number(stored),
-    undefined
-  );
-  return { capacity: (await loadResourceCapacities()).get(resource) ?? recorded };
+  return admissionCapacity(resource, await recordedSlotCapacity(query, resource));
 }
 
 /**

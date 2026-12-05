@@ -125,14 +125,19 @@ describe('run limit', () => {
     await setRunLimit(1);
     await bound();
     const second = await bound();
+    // A zero busy timeout keeps a read that wrongly waits on the lock in the adapter's async
+    // backoff, so the event loop stays free for the failsafe below.
+    await getDatabase().query('PRAGMA busy_timeout = 0');
     const holder = new Database(join(root, 'archon.db'));
+    holder.run('BEGIN IMMEDIATE');
+    // A read that needed the lock would wait for it with no deadline. The failsafe releases
+    // it so such a read finishes, after the release, and the assertion below fails.
+    const failsafe = setTimeout(() => holder.run('ROLLBACK'), 2000);
     try {
-      holder.run('BEGIN IMMEDIATE');
-      // The adapter waits for a held writer lock with no deadline, so a read that needed it
-      // would not finish until the holder lets go below.
       expect(await store.getRunLimit()).toEqual({ limit: 1, live: 1, waiting: [second.id] });
       expect(holder.inTransaction).toBe(true);
     } finally {
+      clearTimeout(failsafe);
       if (holder.inTransaction) holder.run('ROLLBACK');
       holder.close();
     }

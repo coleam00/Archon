@@ -116,18 +116,24 @@ test('a registration racing deletion waits for it and cannot leave an orphan', a
   afterContainerRead = async () => {
     // Issued after the guard read; the deletion holds the write lock, so it cannot land
     // between that read and the delete.
-    registration = registrar.query(
-      `INSERT INTO remote_agent_isolation_environments
-       (id, codebase_id, workflow_id, workflow_type, provider, working_path, branch_name, status)
-       VALUES ('concurrent-container', $1, 'test', 'workflow', 'container', '/missing', '', 'active')`,
-      [project.id]
-    );
-    registration.catch(() => {});
+    // Settled to its error here: on Windows, Bun's `.rejects` on a promise started inside
+    // the adapter's transaction scope can block the event loop (see sqlite-resources.ts).
+    registration = registrar
+      .query(
+        `INSERT INTO remote_agent_isolation_environments
+         (id, codebase_id, workflow_id, workflow_type, provider, working_path, branch_name, status)
+         VALUES ('concurrent-container', $1, 'test', 'workflow', 'container', '/missing', '', 'active')`,
+        [project.id]
+      )
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      );
   };
   await deleteCodebase(project.id);
   expect(afterContainerRead).toBeUndefined();
   expect(await getCodebase(project.id)).toBeNull();
-  await expect(registration).rejects.toMatchObject({ code: 'SQLITE_CONSTRAINT_FOREIGNKEY' });
+  expect(await registration).toMatchObject({ code: 'SQLITE_CONSTRAINT_FOREIGNKEY' });
 });
 
 for (const replacement of [
