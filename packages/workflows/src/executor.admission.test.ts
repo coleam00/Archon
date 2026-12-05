@@ -927,3 +927,40 @@ describe('a start the install holds back', () => {
     }
   );
 });
+
+describe('a start waiting for a full resource', () => {
+  it('asks admission again only once the slot could be free', async () => {
+    let full = true;
+    const admitPendingRun = mock(async () =>
+      full ? { kind: 'run' as const, id: 'holder' } : null
+    );
+    const pendingRunSlotFull = mock(async () => full);
+    const platform = makePlatform();
+    const run = makeRun({ codebase_id: 'codebase-1' });
+    const started = startWorkflow({
+      platform,
+      store: makeStore({
+        createWorkflowRun: mock(async () => run),
+        admitPendingRun,
+        pendingRunSlotFull,
+      }),
+      workflow: makeWorkflow({ resource: { name: 'pool' } }),
+    });
+    for (let tries = 0; pendingRunSlotFull.mock.calls.length === 0; tries++) {
+      if (tries > 300) throw new Error('the start did not ask whether the slot is full');
+      await Bun.sleep(10);
+    }
+    expect(sentMessages(platform).some(m => m.includes("resource 'pool'"))).toBe(true);
+    expect(pendingRunSlotFull).toHaveBeenCalledWith({
+      resource: 'pool',
+      capacity: 1,
+      runId: run.id,
+    });
+    expect(admitPendingRun).toHaveBeenCalledTimes(1);
+
+    full = false;
+    await started;
+    expect(admitPendingRun).toHaveBeenCalledTimes(2);
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+  });
+});

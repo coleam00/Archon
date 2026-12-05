@@ -3,7 +3,7 @@
  * Provider admission against a real SQLite database: the capped wrapper, the
  * attempt-holder liveness rule, and cross-process exclusion.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -23,6 +23,7 @@ import { SqliteAdapter } from '../db/adapters/sqlite';
 import {
   listProviderAttemptHolders,
   providerResourceKey,
+  releaseProviderAttempt,
   releaseProviderAttemptHolder,
   tryAdmitProviderAttempt,
 } from '../db/provider-attempts';
@@ -395,6 +396,23 @@ describe('attempt holder liveness', () => {
     ).toBe(true);
     return id;
   }
+
+  test('a waiter behind a full slot opens no transaction until a holder leaves', async () => {
+    const holder = await insertAttempt(currentProcessOwner);
+    const transactions = spyOn(getDatabase(), 'withTransaction');
+    try {
+      const next = crypto.randomUUID();
+      const attempt = () =>
+        tryAdmitProviderAttempt({ provider: PROVIDER, capacity: 1, attemptId: next });
+      expect(await attempt()).toEqual({ admitted: false, live: 1 });
+      expect(transactions).not.toHaveBeenCalled();
+
+      await releaseProviderAttempt(PROVIDER, holder);
+      expect(await attempt()).toEqual({ admitted: true, live: 1 });
+    } finally {
+      transactions.mockRestore();
+    }
+  });
 
   test('a same-host holder whose process is gone is released at the next admission', async () => {
     const child = Bun.spawn(['bun', '-e', '0']);

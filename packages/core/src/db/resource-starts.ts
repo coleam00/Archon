@@ -47,6 +47,7 @@ import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run'
 import { getDatabase, getDialect } from './connection';
 import {
   addResourceSlotHolder,
+  admissionCapacity,
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
@@ -64,7 +65,6 @@ import {
   queueOrderSql,
   queueRankSql,
 } from './item-priorities';
-import { loadResourceCapacities } from '../config/concurrency-config';
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { launchRunsStep } from './item-step';
@@ -244,7 +244,7 @@ export async function admitPendingRun(input: {
     await lockAdmission(query);
     // A hand start is checked against its own number and leaves the slot's recorded one.
     await lockResourceSlot(query, input.resource);
-    const capacity = (await loadResourceCapacities()).get(input.resource) ?? input.capacity;
+    const capacity = await admissionCapacity(input.resource, input.capacity);
     const existing = await query<RequestRow>(
       'SELECT * FROM remote_agent_resource_start_requests WHERE id = $1',
       [id]

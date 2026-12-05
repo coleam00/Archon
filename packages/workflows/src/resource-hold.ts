@@ -216,6 +216,22 @@ export async function holdWorkflowResource(
     },
     execution: { cwd, conversationId, isolation: { kind: 'in-place' } },
   };
+  const admit = async (): Promise<TurnAttempt> => {
+    let blocker: ResourceBlocker | null;
+    try {
+      blocker = await deps.store.admitPendingRun({ resource, capacity, launch });
+    } catch (error) {
+      if (error instanceof InstallHeldError) return { held: installHold(error.hold) };
+      if (error instanceof RunLimitError) return { held: runLimitHold(error.runLimit) };
+      return { done: await endResourceWait(deps, workflowRun, resource, error, refuse) };
+    }
+    if (!blocker) return { done: undefined };
+    return { held: await resourceHold(deps, workflowRun, resource, blocker) };
+  };
+  // Once held, a try while the slot is certainly still full keeps the last hold on a read,
+  // so a waiting start takes no write lock until a slot could be free. The first try always
+  // goes to admission: the announcement and a `--no-wait` refusal name its exact blocker.
+  let lastHeld: StartHold | undefined;
   return waitForTurn({
     deps,
     platform,
@@ -223,16 +239,12 @@ export async function holdWorkflowResource(
     workflowRun,
     noWait,
     attempt: async () => {
-      let blocker: ResourceBlocker | null;
-      try {
-        blocker = await deps.store.admitPendingRun({ resource, capacity, launch });
-      } catch (error) {
-        if (error instanceof InstallHeldError) return { held: installHold(error.hold) };
-        if (error instanceof RunLimitError) return { held: runLimitHold(error.runLimit) };
-        return { done: await endResourceWait(deps, workflowRun, resource, error, refuse) };
-      }
-      if (!blocker) return { done: undefined };
-      return { held: await resourceHold(deps, workflowRun, resource, blocker) };
+      const runId = workflowRun.id;
+      if (lastHeld && (await deps.store.pendingRunSlotFull({ resource, capacity, runId })))
+        return { held: lastHeld };
+      const tried = await admit();
+      if ('held' in tried) lastHeld = tried.held;
+      return tried;
     },
   });
 }
