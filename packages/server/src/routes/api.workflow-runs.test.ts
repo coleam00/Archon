@@ -149,6 +149,27 @@ describe('workflow run API wait metadata', () => {
   });
 });
 
+describe('workflow run API cancel node metadata', () => {
+  test('a run ended by its own cancel node keeps the node and its reason in both serializers', () => {
+    const cancelledByNode = { node_id: 'stop', reason: 'nothing to ship' };
+    const run = {
+      ...MOCK_RUNNING_RUN,
+      status: 'cancelled' as const,
+      metadata: { cancelled_by_node: cancelledByNode },
+    };
+    for (const [wire, schema] of [
+      [toApiWorkflowRun(run), apiWorkflowRunSchema],
+      [
+        toApiDashboardWorkflowRun(makeDashboardWorkflowRun(run), null, null),
+        apiDashboardWorkflowRunSchema,
+      ],
+    ] as const) {
+      expect(schema.safeParse(wire).success).toBe(true);
+      expect(wire.metadata.cancelled_by_node).toEqual(cancelledByNode);
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Tests: GET /api/workflows/runs
 // ---------------------------------------------------------------------------
