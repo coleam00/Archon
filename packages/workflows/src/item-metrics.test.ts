@@ -9,6 +9,7 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
     id: `${workflow}-${startedAt}`,
     workflow,
     pack: null,
+    observes: false,
     status: 'completed',
     outcome,
     startedAt,

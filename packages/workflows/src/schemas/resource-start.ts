@@ -9,6 +9,7 @@ import {
   wakeInputSourceSchema,
 } from './binding-input-source';
 import { itemLinkKindSchema } from './item-link';
+import { queuedItemRoleSchema } from './item-role';
 import { itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
@@ -243,7 +244,6 @@ const resourceBlockerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run'), id: z.string().uuid() }),
   z.object({ kind: z.literal('request'), id: z.string().uuid() }),
 ]);
-
 export const resourceStartDispositionSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('admitted'),
@@ -273,6 +273,7 @@ export const resourceStartDispositionSchema = z.discriminatedUnion('status', [
 export const queuedItemStartSchema = z.object({
   requestId: z.string(),
   workflow: z.string().nullable(),
+  role: queuedItemRoleSchema,
   resource: z.string(),
   hostId: z.string(),
   queuedAt: z.string().datetime(),
@@ -284,7 +285,6 @@ export const queuedItemStartSchema = z.object({
   blockedBy: z.string().nullable(),
 });
 export type QueuedItemStart = z.infer<typeof queuedItemStartSchema>;
-
 /**
  * The install hold: while it is set, admission admits no new run from any source, and
  * every start it holds back waits for the lift. `setBy` is the CLI identity that set it.

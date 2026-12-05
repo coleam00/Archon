@@ -143,7 +143,7 @@ async function surfaceResult(run: BackgroundRun, result: SubmitResult): Promise<
       const persisted = await run.store.getWorkflowRun(card.runId);
       if (persisted !== null) {
         const usage = await readRunUsageReport(run.store, persisted);
-        card.message += `\n\n${formatUsageReport(usage, new Set([persisted.id])).join('\n')}`;
+        card.message += `\n\n${formatUsageReport(usage).join('\n')}`;
       } else {
         card.message += '\n\nUsage: unavailable (persisted run unavailable)';
         getLog().warn({ runId: card.runId }, 'workflow_output_usage_unavailable');

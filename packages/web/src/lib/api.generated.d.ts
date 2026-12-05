@@ -9355,6 +9355,7 @@ export interface components {
         startedAt: string;
         /** Format: date-time */
         completedAt: string | null;
+        observes: boolean;
         cause:
           | {
               /** @enum {string} */
@@ -9539,6 +9540,8 @@ export interface components {
       queued: {
         requestId: string;
         workflow: string | null;
+        /** @enum {string} */
+        role: 'step' | 'observer';
         resource: string;
         hostId: string;
         /** Format: date-time */
@@ -10604,6 +10607,7 @@ export interface components {
           startedAt: string;
           /** Format: date-time */
           completedAt: string | null;
+          observes: boolean;
           cause:
             | {
                 /** @enum {string} */
@@ -10788,6 +10792,8 @@ export interface components {
         queued: {
           requestId: string;
           workflow: string | null;
+          /** @enum {string} */
+          role: 'step' | 'observer';
           resource: string;
           hostId: string;
           /** Format: date-time */
@@ -13197,7 +13203,7 @@ export interface components {
             outputTokens: number | null;
           };
           coverage: {
-            usd: {
+            usd?: {
               /** @enum {string} */
               state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
               recordedNodes: number;
@@ -13229,7 +13235,7 @@ export interface components {
                 runId?: string;
               }[];
             };
-            inputTokens: {
+            inputTokens?: {
               /** @enum {string} */
               state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
               recordedNodes: number;
@@ -13261,7 +13267,7 @@ export interface components {
                 runId?: string;
               }[];
             };
-            outputTokens: {
+            outputTokens?: {
               /** @enum {string} */
               state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
               recordedNodes: number;

@@ -58,7 +58,7 @@ export async function getWorkflowRunsByIds(ids: readonly string[]): Promise<Work
   } catch (error) {
     if (error instanceof WorkflowStatusReadError) throw error;
     const err = error as Error;
-    getLog().error({ err, count: unique.length }, 'db.workflow_runs_by_ids_failed');
+    getLog().error({ errorName: err.name, count: unique.length }, 'db.workflow_runs_by_ids_failed');
     throw new Error(`Failed to get workflow runs by id: ${err.message}`);
   }
 }

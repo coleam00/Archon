@@ -236,10 +236,21 @@ export async function readRunUsageReports(
 
 export async function readRunUsageReport(
   store: RunUsageReadStore,
-  run: WorkflowRun
+  run: WorkflowRun,
+  options: { events?: readonly WorkflowEventRow[] } = {}
 ): Promise<RunUsageReport> {
-  const reports = await readRunUsageReports(store, [run]);
-  return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+  if (options.events === undefined) {
+    const reports = await readRunUsageReports(store, [run]);
+    return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+  }
+  const histories = new Map<string, UsageHistory>();
+  const unavailable = new Map<string, UsageEvidence>();
+  histories.set(run.id, readHistory(run, options.events));
+  await loadReferencedChildren(store, [run], histories, unavailable);
+  const resolved = resolveEvidence(run.id, histories, unavailable, new Map(), new Set());
+  return 'evidence' in resolved.result
+    ? toRunUsageReport(resolved.result.evidence)
+    : unknownRunUsageReport(run, 'history_unavailable');
 }
 
 /**

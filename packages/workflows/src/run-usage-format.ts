@@ -51,11 +51,8 @@ function nodeCountText(coverage: MetricCoverage): string {
   } AI nodes`;
 }
 
-/**
- * One line per node that is a gap, naming every metric it is a gap for. A gap is a child's
- * only when its run is not one of the runs the report covers.
- */
-function nodeGapLines(coverage: UsageCoverage, ownRunIds?: ReadonlySet<string>): string[] {
+/** One line per node that is a gap, naming every metric it is a gap for. */
+function nodeGapLines(coverage: UsageCoverage): string[] {
   const groups = new Map<
     string,
     { path: string; child: boolean; metrics: string[]; reason: UsageGapReason }
@@ -67,7 +64,7 @@ function nodeGapLines(coverage: UsageCoverage, ownRunIds?: ReadonlySet<string>):
       const key = JSON.stringify([gap.runId ?? '', gap.path, gap.reason]);
       const group = groups.get(key) ?? {
         path: gap.path,
-        child: gap.runId !== undefined && !(ownRunIds?.has(gap.runId) ?? false),
+        child: gap.runId !== undefined,
         metrics: [],
         reason: gap.reason,
       };
@@ -88,32 +85,28 @@ function joinLabels(labels: readonly string[]): string {
   return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
 }
 
-/** One line per run-level gap, grouped by run and reason, naming the metrics it affects. */
-function runGapLines(coverage: UsageCoverage, ownRunIds?: ReadonlySet<string>): string[] {
-  const groups = new Map<string, { child: boolean; reason: UsageGapReason; metrics: string[] }>();
+/** One line per distinct gap about a run rather than a node, after the node lines. */
+function runGapLines(coverage: UsageCoverage): string[] {
+  const groups = new Map<string, { child: boolean; metrics: string[]; reason: UsageGapReason }>();
   for (const metric of USAGE_METRICS) {
     for (const gap of coverage[metric].gaps) {
       if (gap.path !== undefined) continue;
       const key = JSON.stringify([gap.runId ?? '', gap.reason]);
       const group = groups.get(key) ?? {
-        child: gap.runId !== undefined && !(ownRunIds?.has(gap.runId) ?? false),
-        reason: gap.reason,
+        child: gap.runId !== undefined,
         metrics: [],
+        reason: gap.reason,
       };
       group.metrics.push(METRIC_LABELS[metric]);
       groups.set(key, group);
     }
   }
-  return [
-    ...new Set(
-      [...groups.values()].map(
-        group =>
-          `    ${joinLabels(group.metrics)}${group.child ? ' (child run)' : ''}: ${
-            GAP_TEXT[group.reason]
-          }`
-      )
-    ),
-  ];
+  return [...groups.values()].map(
+    group =>
+      `    ${group.child ? 'child run: ' : ''}${joinLabels(group.metrics)} ${
+        GAP_TEXT[group.reason]
+      }`
+  );
 }
 
 /**
@@ -121,10 +114,7 @@ function runGapLines(coverage: UsageCoverage, ownRunIds?: ReadonlySet<string>): 
  * Otherwise each metric carries its state and counts, and one short line follows per gap.
  * No run, invocation or attempt id appears: the JSON report has them where they exist.
  */
-export function formatUsageReport(
-  report: RunUsageReport,
-  ownRunIds?: ReadonlySet<string>
-): string[] {
+export function formatUsageReport(report: RunUsageReport): string[] {
   const coverage = report.coverage;
   const applicable = USAGE_METRICS.filter(metric => coverage[metric].state !== 'not_applicable');
   if (applicable.length === 0) return [];
@@ -142,9 +132,5 @@ export function formatUsageReport(
     if (state === 'not_applicable') return `${amounts[index]} (no AI nodes)`;
     return `${amounts[index]} (${state}; ${nodeCountText(coverage[metric])} recorded)`;
   });
-  return [
-    `  Usage: ${parts.join(', ')}.`,
-    ...nodeGapLines(coverage, ownRunIds),
-    ...runGapLines(coverage, ownRunIds),
-  ];
+  return [`  Usage: ${parts.join(', ')}.`, ...nodeGapLines(coverage), ...runGapLines(coverage)];
 }

@@ -38,6 +38,7 @@ import {
   type ItemMergeDegraded,
 } from './schemas/item-merge';
 import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schemas/item-landing';
+import { observesItemRecorded } from './schemas/item-role';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -88,7 +89,6 @@ import { itemStanding, itemStandingSchema, type ItemStanding } from './item-stan
 import { askAnswers, itemAnswer } from './item-answers';
 import { recordedSpendSchema, type RunUsageReport } from './schemas/run-usage-report';
 import { readItemUsage } from './run-usage-read';
-
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('workflow.item-read');
@@ -110,8 +110,9 @@ export const itemHeldBehindSchema = z.object({
   owner: runOwnerObservationSchema.nullable(),
 });
 export type ItemHeldBehind = z.infer<typeof itemHeldBehindSchema>;
-
 export const itemRunSchema = runFieldsSchema.extend({
+  /** Whether this run observes its item rather than acting as one of its steps. */
+  observes: z.boolean(),
   /**
    * What started the run, read from the start receipt its start recorded: a run that
    * ended (on this item, or on an item linked to it), a node that fired it, or another
@@ -414,7 +415,6 @@ async function completionEvents(
   if (completedIds.length === 0) return new Map();
   return source.store.listEventsForRuns(completedIds, ['workflow_completed']);
 }
-
 async function itemRun(
   source: ItemReadSource,
   run: WorkflowRun,
@@ -429,6 +429,7 @@ async function itemRun(
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
   return {
     ...runFields(run),
+    observes: observesItemRecorded(run.metadata),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,

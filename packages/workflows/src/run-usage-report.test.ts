@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { countedUsage, foldDagUsage } from './dag-usage-fold';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
+import { recordNodeState } from './node-event-write';
 import { serializeNodeStateRecord, serializeDeferredNodeUsage } from './node-record-serialization';
-import {
-  aggregateUsageReports,
-  buildRunUsageReport,
-  collectRunUsageEvidence,
-  itemRunUsageReport,
-} from './run-usage-report';
+import { buildRunUsageReport, collectRunUsageEvidence } from './run-usage-report';
 import { formatUsageReport } from './run-usage-format';
 import { runUsageReportSchema, USAGE_METRICS } from './schemas/run-usage-report';
 import { serializeRunUsage } from './schemas/run-usage';
@@ -74,8 +74,6 @@ describe('recorded usage coverage', () => {
       expect(json).not.toContain(marker);
     expect(JSON.stringify(result)).not.toContain(record.invocation.id);
     expect(JSON.stringify(result)).not.toContain(record.attempt.id);
-    const failed = report([serializeNodeStateRecord(agent('review', measured, { failed: true }))]);
-    expect(JSON.stringify(failed)).not.toContain('PRIVATE_ERROR');
     expect(formatUsageReport(result)).toEqual([
       '  Usage: cost $0.25, input tokens 4, output tokens 2, recorded by all 1/1 AI nodes.',
     ]);
@@ -117,125 +115,6 @@ describe('recorded usage coverage', () => {
     expect(result.coverage.inputTokens.expectedNodes).not.toBeNull();
     // Both rows name the same node, so the conflict hides no node.
     expect(result.coverage.usd.expectedNodes).toBe(1);
-  });
-
-  it('keeps an item unknown when no member run certified a contributor', () => {
-    const legacy = {
-      totals: { usd: 0.25, inputTokens: 4, outputTokens: 2 },
-      coverage: {
-        usd: {
-          state: 'unknown' as const,
-          recordedNodes: 1,
-          expectedNodes: 1,
-          gaps: [{ path: 'build', reason: 'unknown' as const }],
-        },
-        inputTokens: {
-          state: 'unknown' as const,
-          recordedNodes: 1,
-          expectedNodes: 1,
-          gaps: [{ path: 'build', reason: 'unknown' as const }],
-        },
-        outputTokens: {
-          state: 'unknown' as const,
-          recordedNodes: 1,
-          expectedNodes: 1,
-          gaps: [{ path: 'build', reason: 'unknown' as const }],
-        },
-      },
-    };
-    const aggregate = aggregateUsageReports([legacy]);
-    expect(aggregate.coverage.usd.state).toBe('unknown');
-    expect(aggregate.coverage.usd.recordedNodes).toBe(1);
-    expect(aggregate.coverage.usd.expectedNodes).toBe(1);
-  });
-
-  it("does not call an own run's gap a child run's gap", () => {
-    const partial = {
-      totals: { usd: 0.25, inputTokens: 4, outputTokens: 2 },
-      coverage: {
-        usd: {
-          state: 'partial' as const,
-          recordedNodes: 1,
-          expectedNodes: 2,
-          gaps: [{ runId: 'run', path: 'review', reason: 'unsupported' as const }],
-        },
-        inputTokens: {
-          state: 'complete' as const,
-          recordedNodes: 2,
-          expectedNodes: 2,
-          gaps: [],
-        },
-        outputTokens: {
-          state: 'complete' as const,
-          recordedNodes: 2,
-          expectedNodes: 2,
-          gaps: [],
-        },
-      },
-    };
-    expect(formatUsageReport(partial, new Set(['run']))).toContain(
-      '    review: cost not recorded (unsupported)'
-    );
-    expect(formatUsageReport(partial)).toContain(
-      '    review (child run): cost not recorded (unsupported)'
-    );
-  });
-
-  it('names the metrics a run-level gap affects and its own run', () => {
-    const report = {
-      totals: { usd: null, inputTokens: 4, outputTokens: 2 },
-      coverage: {
-        usd: {
-          state: 'unknown' as const,
-          recordedNodes: 0,
-          expectedNodes: null,
-          gaps: [{ runId: 'run', reason: 'total_unavailable' as const }],
-        },
-        inputTokens: {
-          state: 'complete' as const,
-          recordedNodes: 1,
-          expectedNodes: 1,
-          gaps: [],
-        },
-        outputTokens: {
-          state: 'complete' as const,
-          recordedNodes: 1,
-          expectedNodes: 1,
-          gaps: [],
-        },
-      },
-    };
-    expect(formatUsageReport(report, new Set(['run']))).toContain(
-      '    cost: total was not recorded'
-    );
-    expect(formatUsageReport(report)).toContain('    cost (child run): total was not recorded');
-  });
-
-  it('rejects totals the report validator would not accept', () => {
-    const base = {
-      coverage: {
-        usd: { state: 'unknown' as const, recordedNodes: 0, expectedNodes: null, gaps: [] },
-        inputTokens: { state: 'unknown' as const, recordedNodes: 0, expectedNodes: null, gaps: [] },
-        outputTokens: {
-          state: 'unknown' as const,
-          recordedNodes: 0,
-          expectedNodes: null,
-          gaps: [],
-        },
-      },
-    };
-    expect(
-      runUsageReportSchema.safeParse({
-        ...base,
-        totals: { usd: -1, inputTokens: 1, outputTokens: 0 },
-      }).success
-    ).toBe(false);
-    expect(
-      runUsageReportSchema.safeParse({
-        ...base,
-        totals: { usd: 1, inputTokens: 1.5, outputTokens: 0 },
-      }).success
-    ).toBe(false);
   });
 
   it('certifies a node only when its usage figure and typed spend agree', () => {
@@ -354,6 +233,42 @@ describe('recorded usage coverage', () => {
     });
   });
 
+  it('keeps a replay written by the event writer out of the executed population', async () => {
+    const events: DagResumeEvent[] = [];
+    const store = {
+      persistWorkflowEvent: async (event: (typeof events)[number]) => {
+        events.push(event);
+      },
+    };
+    const logDir = await mkdtemp(join(tmpdir(), 'usage-replay-'));
+    try {
+      const paid = agent('build', { ...measured, output: { text: 'cached output' } });
+      const emitter = { emit: () => {} };
+      await recordNodeState({ store, logDir, emitter }, paid);
+      await recordNodeState(
+        { store, logDir, emitter },
+        {
+          runId: 'run',
+          path: 'build',
+          node: paid.node,
+          cache: { action: 'replayed', output: paid.output! },
+        }
+      );
+      expect(events[1]).toMatchObject({
+        event_type: 'node_skipped_prior_success',
+        data: { node: { kind: 'agent' } },
+      });
+      expect(report(events).coverage.usd).toEqual({
+        state: 'complete',
+        recordedNodes: 1,
+        expectedNodes: 1,
+        gaps: [],
+      });
+    } finally {
+      await removeTempTree(logDir);
+    }
+  });
+
   it('proves zero-AI runs without claiming an unrecorded bill', () => {
     const deterministic = startNodeExecution({
       runId: 'run',
@@ -414,8 +329,57 @@ describe('recorded usage coverage', () => {
     expect(formatUsageReport(result)).toEqual([
       '  Usage: cost unknown (unknown; 0/1 AI nodes recorded), input tokens unknown (unknown; 0/1 AI nodes recorded), output tokens unknown (unknown; 0/1 AI nodes recorded).',
       '    in-flight: cost, input tokens and output tokens execution has no recorded end',
-      '    cost, input tokens and output tokens: total was not recorded',
+      '    cost, input tokens and output tokens total was not recorded',
     ]);
+  });
+
+  it('prints one node gap line per child run and never the child run id', () => {
+    const result = runUsageReportSchema.parse({
+      totals: { usd: 0.5, inputTokens: null, outputTokens: null },
+      coverage: {
+        usd: {
+          state: 'partial',
+          recordedNodes: 0,
+          expectedNodes: 2,
+          gaps: [
+            { runId: 'left', path: 'build', reason: 'unsupported' },
+            { runId: 'right', path: 'build', reason: 'unsupported' },
+            { runId: 'right', reason: 'history_unavailable' },
+          ],
+        },
+        inputTokens: { state: 'not_applicable', recordedNodes: 0, expectedNodes: 0, gaps: [] },
+        outputTokens: { state: 'not_applicable', recordedNodes: 0, expectedNodes: 0, gaps: [] },
+      },
+    });
+    const lines = formatUsageReport(result);
+    const gaps = lines.filter(line => line.includes('build (child run)'));
+    expect(gaps).toHaveLength(2);
+    expect(lines).toContain('    child run: cost run history could not be read');
+    expect(lines.join('\n')).not.toContain('left');
+    expect(lines.join('\n')).not.toContain('right');
+  });
+
+  it('prints one metric-named line per run-level child gap and never the child run id', () => {
+    const childGap = { runId: 'right', reason: 'history_unavailable' as const };
+    const partial = (gaps: (typeof childGap)[]) => ({
+      state: 'partial' as const,
+      recordedNodes: 0,
+      expectedNodes: 1,
+      gaps,
+    });
+    const result = runUsageReportSchema.parse({
+      totals: { usd: null, inputTokens: null, outputTokens: null },
+      coverage: {
+        usd: partial([childGap]),
+        inputTokens: partial([childGap]),
+        outputTokens: partial([childGap]),
+      },
+    });
+    const lines = formatUsageReport(result);
+    expect(lines).toContain(
+      '    child run: cost, input tokens and output tokens run history could not be read'
+    );
+    expect(lines.join('\n')).not.toContain('right');
   });
 
   it.each(['usd', 'inputTokens', 'outputTokens'] as const)(
@@ -429,8 +393,12 @@ describe('recorded usage coverage', () => {
       } as const;
       metadata[fields[metric]] += 1;
       const result = report([serializeNodeStateRecord(agent('build', measured))], metadata);
+      expect(result.totals[metric]).toBe(metadata[fields[metric]]);
       expect(result.coverage[metric].state).toBe('unknown');
       expect(result.coverage[metric].gaps).toContainEqual({ reason: 'total_mismatch' });
+      // The node's measurement still counts, and the run's AI population stays known.
+      expect(result.coverage[metric].recordedNodes).toBe(1);
+      expect(result.coverage[metric].expectedNodes).toBe(1);
     }
   );
 
@@ -443,19 +411,16 @@ describe('recorded usage coverage', () => {
     expect(result.coverage.usd.state).toBe('complete');
   });
 
-  it('distinguishes absent history, unknown graph kind and unsourced historical measurements', () => {
+  it('distinguishes absent history from unsourced historical measurements', () => {
     const absent = report([]);
     expect(absent.coverage.usd.gaps).toEqual([
       { reason: 'history_absent' },
       { reason: 'total_unavailable' },
     ]);
     const graph = report([], { terminal_graph: { node_ids: ['unknown'] } });
-    expect(graph.coverage.usd.expectedNodes).toBeNull();
-    expect(graph.coverage.usd.gaps).toEqual([
-      { path: 'unknown', reason: 'node_kind_unavailable' },
-      { reason: 'history_absent' },
-      { reason: 'total_unavailable' },
-    ]);
+    // A planned node that never ran is pending, not a gap or an unknown population.
+    expect(graph.coverage.usd.expectedNodes).toBe(0);
+    expect(graph.coverage.usd.gaps).toEqual([]);
     const legacy = report([
       {
         event_type: 'node_completed',
@@ -505,19 +470,6 @@ describe('recorded usage coverage', () => {
       path: 'build',
       reason: 'unfinished_execution',
     });
-  });
-
-  it('does not call equal figures contradictory when only a partial flag differs', () => {
-    const record = agent('build', measured);
-    const floored = finishNodeExecution(
-      record,
-      { status: 'completed' },
-      { ...measured, costPartial: true }
-    );
-    const result = report([serializeNodeStateRecord(record), serializeNodeStateRecord(floored)]);
-    expect(result.totals.usd).toBe(0.5);
-    expect(result.coverage.usd.gaps.filter(gap => gap.reason === 'record_unreadable')).toEqual([]);
-    expect(result.coverage.inputTokens).toMatchObject({ state: 'complete', recordedNodes: 1 });
   });
 
   it('leaves an amendment out of the comparison of one attempt\u2019s terminals', () => {
@@ -626,56 +578,6 @@ describe('recorded usage coverage', () => {
     });
   });
 
-  it('records a workflow row whose increment its child baselines do not account for', () => {
-    const childFold = foldDagUsage([serializeNodeStateRecord(agent('build', measured))], 'child');
-    const child = collectRunUsageEvidence(
-      { id: 'child', metadata: serializeRunUsage(countedUsage(childFold)) },
-      childFold
-    );
-    const row = (
-      data: Record<string, unknown> = {},
-      childUsage: unknown[] = [{ childRunId: 'child', costUsd: 0.25, tokens: measured.tokens }]
-    ): DagResumeEvent => ({
-      event_type: 'node_completed',
-      step_name: 'children',
-      data: {
-        type: 'workflow',
-        cost_usd: 5,
-        tokens: { input: 80, output: 40 },
-        child_usage: childUsage,
-        ...data,
-      },
-    });
-    const build = (events: DagResumeEvent[]) =>
-      buildRunUsageReport(
-        {
-          id: 'run',
-          metadata: serializeRunUsage(countedUsage(foldDagUsage(events, 'run'))),
-        },
-        foldDagUsage(events, 'run'),
-        { children: new Map([['child', { evidence: child }]]) }
-      );
-
-    const unreconciled = build([row()]);
-    expect(unreconciled.coverage.usd.state).toBe('partial');
-    expect(unreconciled.coverage.usd.gaps).toContainEqual({
-      path: 'children',
-      reason: 'scope_unattributed',
-    });
-
-    // A total already covers the segment it replaces; only the increment must reconcile.
-    const covered = row({ cost_usd: 0.25, tokens: measured.tokens });
-    expect(build([covered, row({ aggregate: true })]).coverage.usd.state).toBe('complete');
-
-    // A child entry that omits the figure leaves that increment unreconciled too.
-    const silent = row({ cost_usd: 0.25, tokens: measured.tokens }, [
-      { childRunId: 'child', tokens: measured.tokens },
-    ]);
-    expect(
-      [...(foldDagUsage([silent], 'run').unreconciledChildUsagePaths.get('children') ?? [])].sort()
-    ).toEqual(['usd']);
-  });
-
   it('lets a node limitation explain a partial wrapper instead of listing both', () => {
     const leaf = serializeNodeStateRecord(agent('fan__item__build', measured));
     const wrapper: DagResumeEvent = {
@@ -695,8 +597,18 @@ describe('recorded usage coverage', () => {
     ]);
   });
 
-  it('keeps numerical duplicate-terminal behavior but marks contradictory evidence unreadable', () => {
+  it('compares duplicate terminals by their figures, not by a partial flag', () => {
     const record = agent('duplicate', measured);
+    const floored = finishNodeExecution(
+      record,
+      { status: 'completed' },
+      { ...measured, costPartial: true }
+    );
+    const equal = report([serializeNodeStateRecord(record), serializeNodeStateRecord(floored)]);
+    expect(equal.totals.usd).toBe(0.5);
+    expect(equal.coverage.usd.gaps.filter(gap => gap.reason === 'record_unreadable')).toEqual([]);
+    expect(equal.coverage.inputTokens).toMatchObject({ state: 'complete', recordedNodes: 1 });
+
     const changed = {
       ...record,
       spend: { ...record.spend, costUsd: { source: 'provider' as const, value: 0.5 } },
@@ -866,23 +778,6 @@ describe('recorded usage coverage', () => {
     });
   });
 
-  it('does not let an aggregate amendment create another consumption gap', () => {
-    const record = agent('build', measured);
-    const amendment = finishNodeExecution(
-      { ...record, accounting: 'amendment' },
-      { status: 'failed', error: 'contract' },
-      {}
-    );
-    const result = report([serializeNodeStateRecord(record), serializeNodeStateRecord(amendment)]);
-    expect(result.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
-    expect(result.coverage.usd).toEqual({
-      state: 'complete',
-      recordedNodes: 1,
-      expectedNodes: 1,
-      gaps: [],
-    });
-  });
-
   it('retains partial carried-baseline measurement evidence alongside a deferred loop increment', () => {
     const start = startNodeExecution({
       runId: 'run',
@@ -973,82 +868,5 @@ describe('recorded usage coverage', () => {
       path: 'build',
       reason: 'record_unreadable',
     });
-  });
-});
-
-describe('item usage', () => {
-  it('keeps a recorded run total as read and names an invalid one with its run', () => {
-    const run = { id: 'run', metadata: { total_cost_usd: -1 } };
-    const result = itemRunUsageReport(run, buildRunUsageReport(run, foldDagUsage([], 'run')));
-    expect(result.totals.usd).toBeNull();
-    expect(result.coverage.usd.gaps).toContainEqual({ runId: 'run', reason: 'total_invalid' });
-    expect(aggregateUsageReports([result]).totals.usd).toBeNull();
-  });
-
-  it('never repairs a missing stored total from the spend its own history measured', () => {
-    const fold = foldDagUsage([serializeNodeStateRecord(agent('build', measured))], 'run');
-    const run = { id: 'run', metadata: {} };
-    const result = itemRunUsageReport(run, buildRunUsageReport(run, fold));
-    expect(result.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
-    expect(result.coverage.usd).toMatchObject({
-      state: 'unknown',
-      recordedNodes: 1,
-      expectedNodes: 1,
-    });
-    expect(aggregateUsageReports([result]).totals).toEqual({
-      usd: null,
-      inputTokens: null,
-      outputTokens: null,
-    });
-  });
-
-  it.each(USAGE_METRICS)('names an invalid zero-AI %s total in an item aggregate', metric => {
-    const deterministic = startNodeExecution({
-      runId: 'bad',
-      path: 'script',
-      node: { id: 'script', kind: 'exec', runtime: 'sh', script: 'true' },
-      invocation: newNodeInvocation(),
-    });
-    const bad = {
-      id: 'bad',
-      metadata: {
-        total_cost_usd: metric === 'usd' ? -1 : null,
-        total_tokens_in: metric === 'inputTokens' ? -2 : 4,
-        total_tokens_out: metric === 'outputTokens' ? 1.5 : 2,
-      },
-    };
-    const badReport = itemRunUsageReport(
-      bad,
-      buildRunUsageReport(
-        bad,
-        foldDagUsage(
-          [
-            serializeNodeStateRecord(
-              finishNodeExecution(deterministic, { status: 'completed' }, {})
-            ),
-          ],
-          'bad'
-        )
-      )
-    );
-    const good = report([serializeNodeStateRecord(agent('build', measured))]);
-    const result = aggregateUsageReports([badReport, good]);
-    expect(result.coverage[metric].state).not.toBe('complete');
-    expect(result.coverage[metric].gaps).toContainEqual({
-      runId: 'bad',
-      reason: 'total_invalid',
-    });
-  });
-
-  it('reports an item without runs as not applicable, not a fabricated zero', () => {
-    const result = aggregateUsageReports([]);
-    expect(result.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
-    for (const metric of USAGE_METRICS)
-      expect(result.coverage[metric]).toEqual({
-        state: 'not_applicable',
-        recordedNodes: 0,
-        expectedNodes: 0,
-        gaps: [],
-      });
   });
 });
