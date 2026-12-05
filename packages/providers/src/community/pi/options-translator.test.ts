@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { PI_SHELL_TIMEOUT_MAX_MS } from './config';
 import { resolvePiSkills, resolvePiThinkingLevel, resolvePiTools } from './options-translator';
 
 // ─── resolvePiThinkingLevel ─────────────────────────────────────────────
@@ -132,6 +133,88 @@ describe('resolvePiTools', () => {
       command: 'printf "%s\\n" "$WORKFLOW_ID" "$ARCHON_NODE_EXECUTION" "$ARCHON_CLI_COMMAND"',
     });
     expect(result.content).toEqual([{ type: 'text', text: `${Object.values(env).join('\n')}\n` }]);
+  });
+
+  // A shell command that never returns holds the node's turn: an open tool call suspends the
+  // idle watchdog, so the run waits for an operator instead of the agent learning which command
+  // hung. `assistants.pi.shellTimeoutMs` gives a command that names no timeout a deadline, and
+  // the command then ends as a tool error the agent can see and work around.
+  test('a configured shell deadline bounds a command that names none', async () => {
+    const bash = resolvePiTools(tmpdir(), undefined, undefined, { timeoutMs: 1_000 }).tools?.find(
+      t => t.name === 'bash'
+    );
+    if (!bash) throw new Error('expected a bash tool');
+    const started = Date.now();
+    await expect(bash.execute('call-1', { command: 'sleep 5' })).rejects.toThrow(
+      /Command timed out after 1 seconds/
+    );
+    expect(Date.now() - started).toBeLessThan(4_000);
+  });
+
+  // The bound in `config.ts` is a copy of one Pi does not export. Pi refuses a timeout above its
+  // maximum before spawning, so a deadline at exactly that value running a command is the check
+  // that the copy and the SDK still agree; both a smaller SDK bound and a larger copy fail here.
+  test('the largest configured deadline is one Pi itself accepts', async () => {
+    const bash = resolvePiTools(tmpdir(), undefined, undefined, {
+      timeoutMs: PI_SHELL_TIMEOUT_MAX_MS,
+    }).tools?.find(t => t.name === 'bash');
+    if (!bash) throw new Error('expected a bash tool');
+    const result = await bash.execute('call-1', { command: 'printf "ran"' });
+    expect(result.content).toEqual([{ type: 'text', text: 'ran' }]);
+  });
+
+  test('a command that names its own timeout keeps it', async () => {
+    const bash = resolvePiTools(tmpdir(), undefined, undefined, { timeoutMs: 60_000 }).tools?.find(
+      t => t.name === 'bash'
+    );
+    if (!bash) throw new Error('expected a bash tool');
+    const started = Date.now();
+    // The default would let it run a minute; the call's own 0.2 s ends it.
+    await expect(bash.execute('call-1', { command: 'sleep 5', timeout: 0.2 })).rejects.toThrow(
+      /timed out/i
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  // Pi reads its `shellPath` setting only when it builds the operations itself, so a tool Archon
+  // supplies operations to must carry the path in them: `/bin/false` never echoes the command it
+  // is handed, which is exactly what a default shell would do.
+  // `/bin/false` is the point: Pi's own shell resolution rejects a path that does not exist.
+  test.skipIf(process.platform === 'win32')(
+    'a configured shell path reaches the shell the tool spawns',
+    async () => {
+      const bash = resolvePiTools(
+        tmpdir(),
+        undefined,
+        { KEEP: '1' },
+        { shellPath: '/bin/false' }
+      ).tools?.find(t => t.name === 'bash');
+      if (!bash) throw new Error('expected a bash tool');
+      const result = await bash.execute('call-1', { command: 'printf "spawned-by-the-shell"' });
+      // A default shell would have run the command successfully.
+      expect(result.isError).toBe(true);
+    }
+  );
+
+  // Pi applies `shellCommandPrefix` in the tool it builds itself; a tool Archon builds has to do
+  // the same or a node silently loses the setup the user configured.
+  test('a configured shell command prefix runs before the command', async () => {
+    const prefix = 'PRELOADED=from-the-prefix';
+    const bash = resolvePiTools(
+      tmpdir(),
+      undefined,
+      { KEEP: '1' },
+      { shellCommandPrefix: prefix }
+    ).tools?.find(t => t.name === 'bash');
+    if (!bash) throw new Error('expected a bash tool');
+    const result = await bash.execute('call-1', { command: 'printf "%s" "$PRELOADED"' });
+    expect(result.content).toEqual([{ type: 'text', text: 'from-the-prefix' }]);
+  });
+
+  test('only a shell deadline still supplies the default tool set', () => {
+    const result = resolvePiTools(cwd, undefined, undefined, { timeoutMs: 1_000 });
+    expect(result.tools?.map(t => t.name)).toEqual(['read', 'bash', 'edit', 'write']);
+    expect(result.unknownTools).toEqual([]);
   });
 
   test('env passthrough does not affect unknown tool reporting', () => {

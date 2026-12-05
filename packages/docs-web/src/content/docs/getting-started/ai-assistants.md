@@ -228,9 +228,14 @@ assistants:
     env:                                # set in process.env for extensions; shell env wins
       PLANNOTATOR_REMOTE: "1"
     maxConcurrent: 2                    # install-wide cap on concurrent Pi attempts; read from ~/.archon/config.yaml
+    shellTimeoutMs: 3600000             # default deadline for a shell command that names none
 ```
 
-`env` applies to the whole process, and `maxConcurrent` is an install-wide cap enforced by [provider admission](/reference/configuration/#provider-concurrency-caps); a per-run `--config` layer refuses both. Use codebase env vars, not `assistants.pi.env`, for secrets that vary per project.
+`env` applies to the whole process, and `maxConcurrent` is an install-wide cap enforced by [provider admission](/reference/configuration/#provider-concurrency-caps); a per-run `--config` layer refuses both. `shellTimeoutMs` is neither: it is read per turn, so a run layer can set its own. Use codebase env vars, not `assistants.pi.env`, for secrets that vary per project.
+
+Pi's shell tools have no default timeout, and an open tool call suspends the node's `idle_timeout`: a command that never returns — a blocked pipe, a FIFO open, a `read` on a terminal — holds the turn until an operator ends it, and nothing tells the agent which command hung. `shellTimeoutMs` gives every `bash` and `powershell` command that names no timeout of its own a deadline. The command then ends as a tool error (`Command timed out after N seconds`), which the agent sees and can work around, and the turn's work stays. A command that names its own `timeout` keeps it, so an agent that knows it needs longer still can. It applies to every Pi node and to chat; leave it unset (the default) and Pi behaves as before.
+
+Set it above the longest command you expect — a default deadline cannot tell a long build from a hang. A node's `idle_timeout` also bounds a stalled turn, but it fails the node and discards what the turn did; this bounds one command and keeps the turn. The value is a whole number of milliseconds up to Pi's own maximum, `2147483647` (about 24.8 days); a larger one is refused, because Pi rejects it before spawning and every command would then fail.
 
 Model references can nest slashes, as in `openrouter/qwen/qwen3-coder`. Archon reads Pi's model catalog from `~/.pi/agent/models-store.json`, or `$PI_CODING_AGENT_DIR/models-store.json` when that variable is set. If a model is newer than your catalog, run `pi update --models` and retry. Archon never refreshes the catalog itself and never substitutes another model when a lookup fails.
 

@@ -12,6 +12,7 @@ import { ClassifiedProviderError } from '../../shared/failure';
 import { resumedOutcome, withResumedOutcome } from '../../shared/resumed';
 import { authorizePiTurn, openTurnModelRuntime, piAuthEnv, resolvePiModel } from './auth';
 import { parsePiConfig, resolvePiExtensionSettings, type PiProviderDefaults } from './config';
+import type { PiToolSettings } from './options-translator';
 import { beginPiExtensionTurn } from './extension-error-broker';
 import type { PiModelRef } from './model-ref';
 import type { RequestModelRuntime } from './request-auth';
@@ -213,8 +214,20 @@ async function* streamSession(
   const { cwd, resumeSessionId, requestOptions, parsed } = turn;
   const nodeConfig = requestOptions?.nodeConfig;
   const settingsManager = modules.sessionSetup.seedPiSettings(modules.pi, cwd);
+  // A tool Archon builds is not Pi's own, so Pi's shell settings would not reach it: carry them.
+  // The install's shell deadline rides along the same way (`assistants.pi.shellTimeoutMs`).
   const defaultToolNames = settingsManager.getDefaultTools();
-  const options = yield* translateNodeOptions(modules, cwd, requestOptions, defaultToolNames);
+  const shellPath = settingsManager.getShellPath();
+  const shellCommandPrefix = settingsManager.getShellCommandPrefix();
+  const toolSettings: PiToolSettings = {
+    ...(defaultToolNames === undefined ? {} : { defaultToolNames }),
+    ...(shellPath === undefined ? {} : { shellPath }),
+    ...(shellCommandPrefix === undefined ? {} : { shellCommandPrefix }),
+    ...(turn.piConfig.shellTimeoutMs === undefined
+      ? {}
+      : { timeoutMs: turn.piConfig.shellTimeoutMs }),
+  };
+  const options = yield* translateNodeOptions(modules, cwd, requestOptions, toolSettings);
 
   const { sessionManager, resumeFailed } = await modules.sessionResolver.resolvePiSession(
     cwd,
@@ -285,7 +298,7 @@ async function* streamSession(
     cwd,
     requestOptions,
     options.filteredTools,
-    defaultToolNames,
+    toolSettings,
     structuredTool?.definition
   );
 
@@ -369,7 +382,7 @@ async function* translateNodeOptions(
   { optionsTranslator }: PiTurnModules,
   cwd: string,
   requestOptions: SendQueryOptions | undefined,
-  defaultToolNames: readonly string[] | undefined
+  toolSettings: PiToolSettings
 ): AsyncGenerator<MessageChunk, PiNodeOptions> {
   const nodeConfig = requestOptions?.nodeConfig;
 
@@ -390,7 +403,7 @@ async function* translateNodeOptions(
     cwd,
     nodeConfig,
     requestOptions?.env,
-    defaultToolNames
+    toolSettings
   );
   if (unknownTools.length > 0) {
     yield {
@@ -461,7 +474,7 @@ function piCustomTools(
   cwd: string,
   requestOptions: SendQueryOptions | undefined,
   filteredTools: PiNodeOptions['filteredTools'],
-  defaultToolNames: readonly string[] | undefined,
+  toolSettings: PiToolSettings,
   structuredOutputTool: ToolDefinition | undefined
 ) {
   const declaredTools =
@@ -472,7 +485,7 @@ function piCustomTools(
   const baseTools =
     filteredTools ??
     (addedTools.length > 0
-      ? optionsTranslator.buildDefaultPiTools(cwd, requestOptions?.env, defaultToolNames)
+      ? optionsTranslator.buildDefaultPiTools(cwd, requestOptions?.env, toolSettings)
       : undefined);
   // Pi resolves a call by name alone, so a declared tool that shares a name with a
   // built-in or the structured-output tool would silently run the wrong one.
