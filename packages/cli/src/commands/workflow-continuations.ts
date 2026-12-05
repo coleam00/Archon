@@ -18,6 +18,7 @@ import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
+import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows/store';
 import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { engineFingerprint } from '../utils/engine-fingerprint';
@@ -107,9 +108,10 @@ async function admit(
 type SettledOutcome = { runId: string; deferError?: string } & (
   | {
       kind: 'accepted';
-      status: 'paused' | 'completed' | 'cancelled_by_node' | 'failed';
+      status: 'paused' | 'completed' | 'failed';
       error?: string;
     }
+  | { kind: 'accepted'; status: 'cancelled_by_node'; cancelledByNode: CancelledByNode }
   | {
       kind: 'accepted';
       status: 'handed_off';
@@ -122,8 +124,12 @@ type SettledOutcome = { runId: string; deferError?: string } & (
 /** How a continuation that neither paused nor handed off ended; a cancel node's end is not a failure. */
 function endedStatus(
   result: Exclude<WorkflowExecutionResult, { paused: true } | { handedOff: true; success: true }>
-): { status: 'completed' | 'cancelled_by_node' } | { status: 'failed'; error: string } {
-  if ('cancelledByNode' in result) return { status: 'cancelled_by_node' };
+):
+  | { status: 'completed' }
+  | { status: 'cancelled_by_node'; cancelledByNode: CancelledByNode }
+  | { status: 'failed'; error: string } {
+  if ('cancelledByNode' in result)
+    return { status: 'cancelled_by_node', cancelledByNode: result.cancelledByNode };
   return result.success ? { status: 'completed' } : { status: 'failed', error: result.error };
 }
 

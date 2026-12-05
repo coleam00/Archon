@@ -851,7 +851,13 @@ test('wake continues a recorded reject to the cancel node and reports cancelled_
     const wakeReport = written.find(line => line.includes('"action":"wake"'));
     expect(JSON.parse(wakeReport ?? '{}')).toMatchObject({
       ok: true,
-      outcomes: [{ runId, status: 'cancelled_by_node' }],
+      outcomes: [
+        {
+          runId,
+          status: 'cancelled_by_node',
+          cancelledByNode: { nodeId: 'stop', reason: 'rejected by the test' },
+        },
+      ],
     });
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
   } finally {
