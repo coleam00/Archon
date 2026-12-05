@@ -285,13 +285,14 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
     const haltNode = { step_name: 'review.stop', reason: 'rejected on purpose' } as const;
     const cancelledByNode = async (id: string) =>
       (await store.getWorkflowRun(id))?.metadata.cancelled_by_node;
-    test('a winning cancel node records which node ended the run and why', async () => {
-      const run = await running(store);
+    test('a winning cancel node records which node ended the run and why, and keeps the rest of its metadata', async () => {
+      const run = await running(store, { metadata: { seeded: 'kept' } });
       await store.cancelWorkflowRun(run.id, { ...haltNode, cancel_reason: 'halt_node' });
       expect(await cancelledByNode(run.id)).toEqual({
         node_id: 'review.stop',
         reason: 'rejected on purpose',
       });
+      expect((await store.getWorkflowRun(run.id))?.metadata.seeded).toBe('kept');
     });
     test('an operator cancel records no cancelling node', async () => {
       const run = await running(store);
