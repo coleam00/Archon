@@ -65,3 +65,38 @@ export const runStopReasonSchema = z.object({
   signal: runStopSignalSchema.optional(),
 });
 export type RunStopReason = z.infer<typeof runStopReasonSchema>;
+
+/**
+ * Metadata key for a run ended by its own `cancel:` node: which node, and the reason it gave.
+ * The store writes it in the update that cancels the run, only when that cancellation wins.
+ */
+export const CANCELLED_BY_NODE_METADATA_KEY = 'cancelled_by_node';
+
+/**
+ * The key's value as the record holds it. Non-strict on purpose, like `runStopReasonSchema`:
+ * a newer binary may add a field.
+ */
+export const cancelledByNodeMetadataSchema = z.object({ node_id: z.string(), reason: z.string() });
+export type CancelledByNodeMetadata = z.infer<typeof cancelledByNodeMetadataSchema>;
+
+/** The node that ended a run, and the reason it gave: the record's fields under the result's names. */
+export const cancelledByNodeSchema = z.object({
+  nodeId: cancelledByNodeMetadataSchema.shape.node_id,
+  reason: cancelledByNodeMetadataSchema.shape.reason,
+});
+export type CancelledByNode = z.infer<typeof cancelledByNodeSchema>;
+
+/** The node and reason of a run ended by its own `cancel:` node; undefined for every other run. */
+export function readCancelledByNode(
+  metadata: Record<string, unknown> | undefined
+): CancelledByNode | undefined {
+  const parsed = cancelledByNodeMetadataSchema.safeParse(
+    metadata?.[CANCELLED_BY_NODE_METADATA_KEY]
+  );
+  return parsed.success ? { nodeId: parsed.data.node_id, reason: parsed.data.reason } : undefined;
+}
+
+/** The sentence that reports a run ended by its own `cancel:` node: the node and its reason. */
+export function cancelledByNodeLabel({ nodeId, reason }: CancelledByNode): string {
+  return `Ended by the workflow at node '${nodeId}': ${reason}`;
+}

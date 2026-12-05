@@ -26,6 +26,7 @@ import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { refusedStartLines } from './workflow-attention-text';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
 import { getLog, NAME_ITEM_HINT, type RunDestination } from './workflow-shared';
 import { pendingDurableWait, type PendingWaitContinuation } from './workflow-wait-continuation';
@@ -172,9 +173,9 @@ export interface RunResultPresentation {
 }
 
 /**
- * Report a settled run: its pause, its completion with a result card, or its failure,
- * which throws. Returns the continuation when the run paused on a wait whose deadline
- * this process owns.
+ * Report a settled run: its pause, its end by its own `cancel:` node, its completion with
+ * a result card, or its failure, which throws. Returns the continuation when the run
+ * paused on a wait whose deadline this process owns.
  */
 export async function presentRunResult(
   input: RunResultPresentation
@@ -197,6 +198,9 @@ export async function presentRunResult(
         `\nWorkflow paused by an operator. Resume: archon workflow resume ${result.workflowRunId}`
       );
     else printPausedRun(run, result.workflowRunId);
+  } else if ('cancelledByNode' in result) {
+    console.log(`\n${cancelledByNodeLabel(result.cancelledByNode)}`);
+    await printRunUsage(host, run);
   } else if (result.success) {
     // Surface workflow result to Web UI as a result card (mirrors the background dispatch
     // result message in core's orchestrator/dispatch/background-run.ts).

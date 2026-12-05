@@ -9,6 +9,7 @@ type WorkflowRunMetadata = components['schemas']['WorkflowRunMetadata'];
 type WorkflowApproval = NonNullable<WorkflowRunMetadata['approval']>;
 type WorkflowWait = NonNullable<WorkflowRunMetadata['wait']>;
 type WorkflowRunStopReason = NonNullable<WorkflowRunMetadata['stop_reason']>;
+type CancelledByNodeMetadata = components['schemas']['CancelledByNodeMetadata'];
 type WorkflowWaitOwnerField =
   | 'owner'
   | 'nodeId'
@@ -120,6 +121,11 @@ export interface Run {
    * run interrupted by a signal is still `failed`, and still resumable.
    */
   stopReason?: WorkflowRunStopReason | null;
+  /** The run's own `cancel:` node that ended it, and why (#6669); null for any other ending. */
+  cancelledByNode?: {
+    nodeId: CancelledByNodeMetadata['node_id'];
+    reason: CancelledByNodeMetadata['reason'];
+  } | null;
   /**
    * Run-tree parent (#2121 Phase 2). Set when this run is a `workflow:` sub-run
    * spawned by a parent run's node; null for top-level runs. Drives the "child of"
@@ -327,7 +333,13 @@ export function toRun(raw: RawWorkflowRun): Run {
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
     ...readCurrentPause(raw),
     stopReason: raw.metadata?.stop_reason ?? null,
+    cancelledByNode: readCancelledByNode(raw.metadata),
   };
+}
+
+function readCancelledByNode(meta: WorkflowRunMetadata | undefined): Run['cancelledByNode'] {
+  const ending = meta?.cancelled_by_node;
+  return ending == null ? null : { nodeId: ending.node_id, reason: ending.reason };
 }
 
 export interface ListRunsOptions {

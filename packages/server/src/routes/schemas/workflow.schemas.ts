@@ -48,7 +48,11 @@ import {
   workflowWaitContextSchema as engineWorkflowWaitContextSchema,
   RUN_STOP_REASON_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
-import { runStopReasonSchema as engineRunStopReasonSchema } from '@archon/workflows/schemas/run-terminal-reason';
+import {
+  CANCELLED_BY_NODE_METADATA_KEY,
+  cancelledByNodeMetadataSchema as engineCancelledByNodeMetadataSchema,
+  runStopReasonSchema as engineRunStopReasonSchema,
+} from '@archon/workflows/schemas/run-terminal-reason';
 import { nodeCostScopeSchema } from '@archon/workflows/schemas/node-execution';
 import { workflowEventRowSchema } from '@archon/core/schemas/workflow-event';
 import {
@@ -171,9 +175,14 @@ export const workflowWaitContextSchema = engineWorkflowWaitContextSchema.meta({
 /** Why a run stopped, as the engine recorded it on the run row. */
 export const runStopReasonSchema = engineRunStopReasonSchema.meta({ id: 'RunStopReason' });
 
+/** The run's own `cancel:` node that ended it, and its reason, as recorded on the run row. */
+export const cancelledByNodeMetadataSchema = engineCancelledByNodeMetadataSchema.meta({
+  id: 'CancelledByNodeMetadata',
+});
+
 /**
- * Run metadata stays open-ended, but approval, waits, tool advisories, cost and stop reasons
- * are engine-owned and typed.
+ * Run metadata stays open-ended, but approval, waits, tool advisories, cost, stop reasons and
+ * the cancel node that ended a run are engine-owned and typed.
  */
 export const workflowRunMetadataSchema = z
   .object({
@@ -181,6 +190,7 @@ export const workflowRunMetadataSchema = z
     approval: approvalContextSchema.optional(),
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
+    [CANCELLED_BY_NODE_METADATA_KEY]: cancelledByNodeMetadataSchema.optional(),
     ...runCostMetadataShape,
   })
   .catchall(z.unknown())
