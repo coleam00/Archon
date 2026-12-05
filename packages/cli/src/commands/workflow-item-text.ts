@@ -17,6 +17,7 @@ import type {
 import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause';
 import type { ItemHeldStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
+import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { prioritySourceText } from './workflow-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
 
@@ -126,6 +127,7 @@ function runLines(run: ItemRun): string[] {
   const ended = run.completedAt === null ? '' : ` → ${minute(run.completedAt)}`;
   const lines = [
     `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${causeText(run.cause)}`,
+    ...formatUsageReport({ totals: run.spend, coverage: run.spend.coverage }, new Set([run.id])),
   ];
   // A result can hold at a commit without being readable (a truncated untyped result).
   const holds = run.resultCommit ? `holds at ${run.resultCommit.slice(0, 12)}` : null;
@@ -387,7 +389,17 @@ function itemFactLines(read: ItemRead): string[] {
  */
 export function itemReadLines(read: ItemRead, served: ReadonlySet<string>): string[] {
   const title = read.item.title == null ? '' : `: ${read.item.title}`;
-  const lines = [`Item ${read.item.key} (${read.item.projectKey})${title}`, ...itemFactLines(read)];
+  const unreadableRuns = read.degraded.flatMap(report =>
+    'runId' in report && report.runId !== undefined ? [report.runId] : []
+  );
+  // The item's report covers its own runs, the ones it could not read included: a gap on one
+  // of them names a run of this item, not a child of it.
+  const ownRunIds = new Set([...read.runs.map(run => run.id), ...unreadableRuns]);
+  const lines = [
+    `Item ${read.item.key} (${read.item.projectKey})${title}`,
+    ...itemFactLines(read),
+    ...formatUsageReport({ totals: read.spend, coverage: read.spend.coverage }, ownRunIds),
+  ];
   lines.push('', 'Runs:');
   if (read.runs.length === 0) lines.push('  none');
   for (const run of read.runs) lines.push(...runLines(run));
@@ -407,10 +419,9 @@ export function itemReadLines(read: ItemRead, served: ReadonlySet<string>): stri
   lines.push('', 'Open questions:');
   if (read.questions.length === 0) lines.push('  none');
   for (const question of read.questions) lines.push(...attentionItemLines(question, 'brief'));
-  const runs = read.degraded.flatMap(report => ('runId' in report ? [report.runId] : []));
-  if (runs.length > 0)
+  if (unreadableRuns.length > 0)
     lines.push(
-      `  ${String(runs.length)} run(s) in this item could not be read: ${runs.join(', ')}`
+      `  ${String(unreadableRuns.length)} run(s) in this item could not be read: ${unreadableRuns.join(', ')}`
     );
   lines.push('', 'Answers:');
   if (read.answers.length === 0) lines.push('  none');

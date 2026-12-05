@@ -1,12 +1,26 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '@archon/workflows/item-read';
+import type { UsageCoverage } from '@archon/workflows/schemas/run-usage-report';
 import { itemReadLines } from './workflow-item-text';
 
 // The hosts this install drains; the fixture's starts wait on 'host'.
 const SERVED: ReadonlySet<string> = new Set(['host']);
 
+const unknownMetric = {
+  state: 'unknown' as const,
+  recordedNodes: 0,
+  expectedNodes: null,
+  gaps: [{ reason: 'history_absent' as const }],
+};
+const noHistory: UsageCoverage = {
+  usd: unknownMetric,
+  inputTokens: unknownMetric,
+  outputTokens: unknownMetric,
+};
+
 const read: ItemRead = {
   item: { id: 'item-row', projectKey: 'acme/web', key: 'issue-7' },
+  spend: { usd: 0.5, inputTokens: 100, outputTokens: 20, coverage: noHistory },
   standing: { runId: null, state: 'resting', pack: null },
   runs: [
     {
@@ -21,7 +35,12 @@ const read: ItemRead = {
       cause: null,
       awaitingExecution: null,
       startLimit: null,
-      spend: { usd: 0.5, inputTokens: 100, outputTokens: 20 },
+      spend: {
+        usd: 0.5,
+        inputTokens: 100,
+        outputTokens: 20,
+        coverage: noHistory,
+      },
       heldBehind: null,
       operatorPause: null,
       hasResult: true,
@@ -290,6 +309,55 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(lines[ruling]).toContain('by operator-agent (self-declared)');
   expect(lines[ruling]).toContain('(withdrawn 2026-11-01T10:05Z)');
   expect(text).toContain('1 ruling(s) on this item could not be read: ruling-lost');
+});
+
+test('an item and each of its runs print their spend beside its coverage', () => {
+  const lines = itemReadLines(read, SERVED);
+  const at = lines.flatMap((line, index) => (line.startsWith('  Usage:') ? [index] : []));
+  expect(at).toHaveLength(2);
+  for (const index of at) {
+    const line = lines[index]!;
+    expect(line).toContain('cost $0.5');
+    expect(line).toContain('input tokens 100');
+    expect(line).toContain('output tokens 20');
+    expect(line).toContain('unknown');
+  }
+  expect(lines.filter(line => line.includes('no run history was recorded'))).toHaveLength(2);
+  // The item's total sits above its runs; a run's own spend sits under its line.
+  expect(at[0]!).toBeLessThan(lines.indexOf('Runs:'));
+  const runLine = lines.findIndex(line => line.includes('deliver'));
+  expect(at[1]!).toBeGreaterThan(runLine);
+});
+
+test("an item's own run that could not be read does not print as a child run", () => {
+  const lost = 'run-lost-1';
+  const lines = itemReadLines(
+    {
+      ...read,
+      spend: {
+        usd: 0.5,
+        inputTokens: 100,
+        outputTokens: 20,
+        coverage: {
+          ...noHistory,
+          usd: { ...unknownMetric, gaps: [{ runId: lost, reason: 'history_unavailable' }] },
+          inputTokens: {
+            ...unknownMetric,
+            gaps: [{ runId: lost, reason: 'history_unavailable' }],
+          },
+          outputTokens: {
+            ...unknownMetric,
+            gaps: [{ runId: lost, reason: 'history_unavailable' }],
+          },
+        },
+      },
+      degraded: [...read.degraded, { type: 'degraded', reason: 'run_unreadable', runId: lost }],
+    },
+    SERVED
+  );
+  const gap = lines.find(line => line.includes('run history could not be read'));
+  expect(gap).toBe('    cost, input tokens and output tokens run history could not be read');
+  expect(lines.join('\n')).not.toContain('child run');
 });
 
 test('a start held behind a run whose owner is gone prints both actions on that run', () => {
