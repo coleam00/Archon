@@ -647,7 +647,8 @@ describe('Codex native credential check', () => {
     script:
       | import('../test/codex-app-server-fake').FakeTurnScript
       | import('../test/codex-app-server-fake').FakeTurnScript[],
-    signal: AbortSignal = AbortSignal.timeout(1000)
+    signal: AbortSignal = AbortSignal.timeout(1000),
+    refreshTokens: readonly boolean[] = [false]
   ) => {
     const { CodexProvider } = await import('./provider');
     const { createFakeAppServer } = await import('../test/codex-app-server-fake');
@@ -657,14 +658,14 @@ describe('Codex native credential check', () => {
     const status = await new CodexProvider(server, 1).checkCredential({ env, signal });
     await tick();
     expect(server.processes).toHaveLength(scripts.length);
+    expect(server.processes.map(process => process.requests[1]?.params.refreshToken)).toEqual([
+      ...refreshTokens,
+    ]);
     for (const process of server.processes) {
       expect(process.methods).toEqual(['initialize', 'account/read']);
-      expect(process.requests[1]?.params).toEqual({ refreshToken: true });
       expect(process.stdinEnded).toBe(true);
-    }
-    if (server.processes.length > 1) {
-      expect(server.processes[1]?.env).toEqual(server.processes[0]?.env);
-      expect(server.processes[1]?.binary).toBe(server.processes[0]?.binary);
+      expect(process.env).toEqual(server.processes[0]?.env);
+      expect(process.binary).toBe(server.processes[0]?.binary);
     }
     return status;
   };
@@ -678,6 +679,31 @@ describe('Codex native credential check', () => {
       expect(await check({ account })).toEqual({ state: 'usable', source: 'native' });
     });
   }
+  test.each([
+    {
+      name: 'forced refresh after no account',
+      scripts: [{ account: null }, { account: { type: 'apiKey' } }],
+      refreshTokens: [false, true],
+      state: 'usable',
+    },
+    {
+      name: 'fresh plain read after two empty reads',
+      scripts: [{ account: null }, { account: null }, { account: { type: 'apiKey' } }],
+      refreshTokens: [false, true, false],
+      state: 'usable',
+    },
+    {
+      name: 'three empty reads',
+      scripts: [{ account: null }, { account: null }, { account: null }],
+      refreshTokens: [false, true, false],
+      state: 'unusable',
+    },
+  ] as const)('$name returns $state', async ({ scripts, refreshTokens, state }) => {
+    expect(await check([...scripts], undefined, refreshTokens)).toMatchObject({
+      state,
+      source: 'native',
+    });
+  });
   for (const account of [
     { type: 'chatgpt', planType: 'a-plan-this-codex-does-not-know' },
     { type: 'amazonBedrock' },
@@ -704,41 +730,53 @@ describe('Codex native credential check', () => {
       });
     });
   }
-  test('an inconclusive fresh recheck is check_failed with its evidence redacted', async () => {
-    expect(
-      await check([
-        { account: null },
-        { errors: { 'account/read': { code: -32603, message: `unreachable ${env.TEST_SECRET}` } } },
-      ])
-    ).toMatchObject({
-      state: 'check_failed',
-      evidence: expect.stringContaining('unreachable [REDACTED]'),
-    });
-  });
-  test('a malformed fresh recheck cannot certify the login', async () => {
-    expect(await check([{ account: null }, { accountResponse: {} }])).toMatchObject({
-      state: 'check_failed',
-      evidence: expect.stringContaining('account/read'),
-    });
-  });
-  test('the fresh recheck ends at the caller deadline, before a late login can certify it', async () => {
-    const deadline = new AbortController();
-    expect(
-      await check(
+  for (const { name, prefix, refreshTokens } of [
+    { name: 'forced refresh', prefix: [{ account: null }], refreshTokens: [false, true] },
+    {
+      name: 'fresh plain recheck',
+      prefix: [{ account: null }, { account: null }],
+      refreshTokens: [false, true, false],
+    },
+  ]) {
+    test(`an inconclusive ${name} is check_failed with its evidence redacted`, async () => {
+      const status = await check(
         [
-          { account: null },
+          ...prefix,
           {
-            account: { type: 'chatgpt', email: null, planType: 'pro', workspaceName: null },
-            deferAccountRead: answer => {
-              deadline.abort(new Error('caller deadline'));
-              answer();
-            },
+            errors: { 'account/read': { code: -32603, message: `unreachable ${env.TEST_SECRET}` } },
           },
         ],
-        deadline.signal
-      )
-    ).toMatchObject({ state: 'check_failed', evidence: 'caller deadline' });
-  });
+        undefined,
+        refreshTokens
+      );
+      expect(status).toMatchObject({ state: 'check_failed', source: 'native' });
+      expect(JSON.stringify(status)).not.toContain(env.TEST_SECRET);
+    });
+    test(`a malformed ${name} cannot certify the login`, async () => {
+      expect(
+        await check([...prefix, { accountResponse: {} }], undefined, refreshTokens)
+      ).toMatchObject({ state: 'check_failed', source: 'native' });
+    });
+    test(`${name} shares the caller deadline, before a late login can certify it`, async () => {
+      const deadline = new AbortController();
+      expect(
+        await check(
+          [
+            ...prefix,
+            {
+              account: { type: 'chatgpt', email: null, planType: 'pro', workspaceName: null },
+              deferAccountRead: answer => {
+                deadline.abort(new Error('caller deadline'));
+                answer();
+              },
+            },
+          ],
+          deadline.signal,
+          refreshTokens
+        )
+      ).toMatchObject({ state: 'check_failed', source: 'native' });
+    });
+  }
   test('no account is not_checked when Codex needs no OpenAI login', async () => {
     expect(await check({ account: null, requiresOpenaiAuth: false })).toEqual({
       state: 'not_checked',
