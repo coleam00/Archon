@@ -56,17 +56,18 @@
  *
  * Scratch data only. The script sets ARCHON_HOME to a new temporary directory before
  * loading @archon/core, so the SQLite half never opens the operator's database. The
- * Postgres half runs only against a server named with --pg: it creates its own
- * database there, `archon_bench_db_concurrency`, and drops it at the end; it never
- * writes to the database the URL names. The package script passes `--no-env-file`,
+ * Postgres half runs only against a server named with --pg: it creates a database
+ * there under a fresh random name (`archon_bench_<random>`), and drops only that
+ * database, only once this run has created it. It never writes to the database the
+ * URL names. The package script passes `--no-env-file`,
  * so a DATABASE_URL in `.env` is not picked up.
  */
 import { spawnSync } from 'child_process';
+import { randomBytes } from 'crypto';
 import { mkdtempSync, rmSync } from 'fs';
 import { cpus, platform, release, tmpdir } from 'os';
 import { join } from 'path';
 
-const SCRATCH_DB = 'archon_bench_db_concurrency';
 /** Node-record events per run: one node_started and one node_completed per node. */
 const NODES = 20;
 /** The #6706 load: per process, one read-then-write transaction and ten inserts a second. */
@@ -518,9 +519,9 @@ function psql(url: string, sql: string): string {
   return r.stdout.trim();
 }
 
-function scratchUrl(serverUrl: string): string {
+function scratchUrl(serverUrl: string, database: string): string {
   const u = new URL(serverUrl);
-  u.pathname = `/${SCRATCH_DB}`;
+  u.pathname = `/${database}`;
   // A `dbname` parameter overrides the path in libpq and node-postgres.
   u.searchParams.delete('dbname');
   return u.toString();
@@ -533,8 +534,11 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
   if (payloads.length !== 1)
     throw new Error('--pg measures one payload size: pass a single --payload value with it');
   const bytes = payloads[0] ?? 256;
-  const url = scratchUrl(serverUrl);
-  psql(serverUrl, `CREATE DATABASE ${SCRATCH_DB}`);
+  // A name no one else holds, so the drop below can only ever reach this run's database.
+  const database = `archon_bench_${randomBytes(8).toString('hex')}`;
+  const url = scratchUrl(serverUrl, database);
+  // Created before the try: if CREATE fails, nothing below runs and nothing is dropped.
+  psql(serverUrl, `CREATE DATABASE ${database}`);
   try {
     process.env.DATABASE_URL = url;
     const e = await engine();
@@ -695,7 +699,7 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
       })
     );
   } finally {
-    psql(serverUrl, `DROP DATABASE IF EXISTS ${SCRATCH_DB} WITH (FORCE)`);
+    psql(serverUrl, `DROP DATABASE ${database} WITH (FORCE)`);
   }
 }
 
