@@ -42,18 +42,23 @@ const runWorkflowRoute = createRoute({
     '(#2554). A start the engine refuses returns HTTP 400 with its reason before anything is ' +
     'written or queued: a workflow that does not resolve, a missing required input, an ' +
     'undeclared key, or an unmet `requires:`. For the input refusals the reason is the text ' +
-    '`archon workflow run` prints. A start that names `adopt_run_id`, whose conversation sits ' +
-    'in a worktree, or that continues a paused run of the same workflow in the conversation, ' +
-    'is judged by the dispatch on the definition it will run and is answered on conversation ' +
-    'SSE after an HTTP 200. `config` ' +
+    '`archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP ' +
+    "400 when the run cannot be adopted, judged as the dispatch judges it: the project's " +
+    'codebase, and the worktree setting of the workflow as defined on the adopted worktree ' +
+    'or branch. A ' +
+    'fresh start whose conversation sits in a worktree, or that continues a paused run of the ' +
+    'same workflow in the conversation, is judged by the dispatch and is answered on ' +
+    'conversation SSE after an HTTP 200. `config` ' +
     'supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. ' +
-    'Caller-supplied filesystem config paths are rejected. JSON requests may supply ' +
+    'Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply ' +
     '`adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; ' +
     'full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets ' +
     'return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the ' +
     'conversation holds a run of the same workflow that dispatch would continue, or several ' +
     'it would list, either declaration returns HTTP 400 before anything is written or queued, ' +
     'and execution refuses it again before any of those runs is resumed. ' +
+    'Beside one failed run the declaration starts a fresh run instead of offering that run ' +
+    'for resume; a failed run can itself be the declaration target. ' +
     'Other execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. ' +
     'The refusal names the existing runs: resume one with `/workflow resume <id>`, abandon it ' +
     'with `/workflow abandon <id>` before retrying, or use a conversation with no open run. ' +
@@ -277,6 +282,8 @@ async function parseMultipartRunRequest(
 
   const options = parseMultipartRunOptions(body, workflowName);
   if (!options.ok) return options;
+  const continuation = parseContinuationFields(body);
+  if (!continuation.ok) return continuation;
   const files =
     body.files === undefined ? [] : Array.isArray(body.files) ? body.files : [body.files];
   const fileEntries: File[] = [];
@@ -290,6 +297,7 @@ async function parseMultipartRunRequest(
       conversationId,
       message,
       ...options.value,
+      ...continuation.value,
       fileEntries,
     },
   };

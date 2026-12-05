@@ -19,7 +19,7 @@ import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
-import { itemReadSchema } from '@archon/workflows/item-read';
+import { itemOpenWaitSchema, itemReadSchema } from '@archon/workflows/item-read';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
@@ -277,6 +277,21 @@ export const runRecordsResponseSchema = z
   })
   .meta({ id: 'RunRecords' });
 
+const runCurrentItemSchema = z
+  .object({
+    questions: z.array(z.object({ message: z.string() })),
+    waits: z.array(
+      itemOpenWaitSchema.pick({
+        event: true,
+        about: true,
+        workflow: true,
+        deadline: true,
+        overdue: true,
+      })
+    ),
+  })
+  .openapi('RunCurrentItem');
+
 /** GET /api/workflows/runs/:runId response. */
 export const workflowRunDetailSchema = z
   .object({
@@ -290,6 +305,18 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
+      continued_from_run_id: z.string().nullable().openapi({
+        description:
+          'The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project.',
+      }),
+      adopted_by: z.array(z.string()).openapi({
+        description:
+          'Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed.',
+      }),
+      current_item: runCurrentItemSchema.nullable().openapi({
+        description:
+          "The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item.",
+      }),
       nodes: z.array(runNodeStateSchema).openapi({
         description:
           "The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round.",

@@ -230,6 +230,10 @@ async function continueLane(
   });
   if (lane.kind === 'in-place')
     throw new Error(`Run '${handoff.runId}' ran in place, so it left no checkout to continue.`);
+  if (lane.kind === 'fresh-worktree')
+    throw new Error(
+      `Run '${handoff.runId}' released its worktree and branch, so it left no checkout to continue.`
+    );
   // A newer environment at the same path can be on another branch.
   const branch =
     lane.kind === 'reuse-worktree' ? lane.environment.branch_name : lane.taskBranch.branch;

@@ -4,6 +4,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { toBranchName } from '@archon/git';
 import {
+  CAPTURED_SOURCE_ROOTS,
   makeCodebase,
   makeDispatchConversation,
   makeForegroundPlatform,
@@ -48,6 +49,7 @@ export function setupRoutingTests() {
       args?: string;
       /** Declared `inputs:` on the resolved workflow (#2554). */
       inputs?: Record<string, { required?: boolean; default?: string }>;
+      worktreeEnabled?: boolean;
     } = {}
   ) {
     return {
@@ -60,6 +62,9 @@ export function setupRoutingTests() {
             definition: makeTestResolvedWorkflow({
               name: 'test-workflow',
               ...(options.inputs ? { inputs: options.inputs } : {}),
+              ...(options.worktreeEnabled === undefined
+                ? {}
+                : { worktree: { enabled: options.worktreeEnabled } }),
             }),
             args: options.args ?? 'test message',
             force: options.force,
@@ -671,6 +676,77 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
+  // The adopted branch carries its own definition. Its worktree setting, not the registered
+  // checkout's, decides whether the adoption runs: the two disagree in both directions here.
+  test.each([
+    { checkout: true, branch: false, refused: true },
+    { checkout: false, branch: true, refused: false },
+  ])(
+    'adopt judges worktrees on the branch definition: checkout $checkout, branch $branch',
+    async ({ checkout, branch, refused }) => {
+      // A capture with project files, so dispatch re-reads the definition from it.
+      mockPrepareWorkflowSource.mockResolvedValueOnce({
+        runId: 'prepared-run-id',
+        origin: '/adopted/snapshot',
+        manifest: {
+          version: 1,
+          engine_version: 'test',
+          origin: '/adopted/snapshot',
+          captured_at: '2026-08-21T00:00:00.000Z',
+          digest: 'test-digest',
+          file_count: 1,
+          byte_count: 1,
+          scopes: ['project'],
+          source_config: CAPTURED_SOURCE_ROOTS.anchor.config,
+        },
+        anchor: CAPTURED_SOURCE_ROOTS.anchor,
+        roots: CAPTURED_SOURCE_ROOTS,
+      });
+      mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
+        workflows: [
+          makeTestWorkflowWithSource({ name: 'test-workflow', worktree: { enabled: branch } }),
+        ],
+        errors: [],
+      });
+      mockValidateAndResolveIsolation.mockResolvedValueOnce({
+        cwd: '/wt/from-branch',
+        status: 'new',
+        env: makeIsolationEnvironment(),
+      });
+      mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+      mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+      mockHandleCommand.mockReturnValueOnce(
+        Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled: checkout }))
+      );
+      mockResolveWorkflowAdoption.mockResolvedValueOnce({
+        adoptedRun: makeResumableRun({
+          id: '11111111-1111-4111-8111-111111111111',
+          status: 'completed',
+        }),
+        lane: {
+          kind: 'checkout-branch',
+          taskBranch: { kind: 'existing', branch: toBranchName('feature/adopted') },
+        },
+      });
+
+      const platform = makeForegroundPlatform();
+      await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+        actor: operator,
+        workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
+      });
+
+      const refusal = expect.stringContaining('disables worktrees');
+      if (refused) {
+        expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', refusal);
+        expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
+        expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+      } else {
+        expect(platform.sendMessage).not.toHaveBeenCalledWith('conv-1', refusal);
+        expect(mockExecuteWorkflow).toHaveBeenCalled();
+      }
+    }
+  );
+
   // An adopting start never touches the conversation's other runs: it is refused before any of
   // them is resumed (#6678), and several of them are not listed as a choice the start replaced.
   test.each([
@@ -706,6 +782,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(sent).not.toContain('Name the one to continue');
     // No unrelated run is looked up to resume, claimed or executed.
     for (const run of runs) expect(mockGetWorkflowRunDb).not.toHaveBeenCalledWith(run.id);
+    expect(mockResolveWorkflowAdoption).not.toHaveBeenCalled();
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();

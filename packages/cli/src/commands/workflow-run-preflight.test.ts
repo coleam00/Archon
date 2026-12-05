@@ -462,6 +462,142 @@ describe('workflowRunCommand — supersedes run-id prefix resolution (#2990)', (
     });
   }
 
+  async function runBranchAdoption({
+    detached,
+    discover,
+    discoveryCwd,
+    expectedRefusal,
+  }: {
+    detached: boolean;
+    discover: (cwd: string) => ReturnType<typeof makeTestWorkflowWithSource>[];
+    discoveryCwd?: string;
+    /** `undefined` when the preflight must admit the start. */
+    expectedRefusal: string | undefined;
+  }): Promise<string> {
+    const adoptedRunId = '0b1ee8da-1111-2222-3333-444455556666';
+    const discoverMock = require('@archon/workflows/workflow-discovery')
+      .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
+    discoverMock.mockImplementation(async (cwd: string) => ({
+      workflows: discover(cwd),
+      errors: [],
+    }));
+    const codebase = {
+      id: 'cb-sup',
+      name: 'test-repo',
+      default_cwd: '/test/path',
+      kind: 'repo',
+    };
+    const codebaseDb = require('@archon/core/db/codebases');
+    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValue(codebase);
+    (codebaseDb.findCodebaseByPathPrefix as ReturnType<typeof mock>).mockResolvedValue(codebase);
+    const workflowDb = require('@archon/core/db/workflows');
+    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue(
+      makeContinuationRun({ id: adoptedRunId, codebase_id: codebase.id })
+    );
+    const adoption = require('@archon/core/operations/workflow-adoption');
+    (adoption.resolveWorkflowAdoption as ReturnType<typeof mock>).mockResolvedValue({
+      adoptedRun: makeContinuationRun({ id: adoptedRunId, codebase_id: codebase.id }),
+      lane: { kind: 'checkout-branch', taskBranch: { kind: 'existing', branch: 'feature/x' } },
+    });
+
+    const { executeWorkflow } = require('@archon/workflows/executor');
+    (executeWorkflow as ReturnType<typeof mock>).mockClear();
+    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(createDetachedChildFixture().child);
+    const savedArgv = process.argv;
+    if (detached) process.argv = ['bun', '/abs/cli.ts', 'workflow', 'run', 'assist', '--detach'];
+    const command = workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', '', {
+      adoptRunId: adoptedRunId,
+      detach: detached,
+      discoveryCwd,
+    }).then(
+      () => '',
+      (error: Error) => error.message
+    );
+    const launches = expectedRefusal === undefined;
+    try {
+      if (detached && launches) {
+        jest.useFakeTimers();
+        await finishStartupWindow(command, spawnSpy);
+      }
+      const refusal = await command;
+      if (launches) {
+        // A launch that resolves must reach its executor, never an unrelated preflight error.
+        expect(refusal).toBe('');
+        expect(executeWorkflow).toHaveBeenCalledTimes(detached ? 0 : 1);
+        expect(spawnSpy).toHaveBeenCalledTimes(detached ? 1 : 0);
+      } else {
+        expect(refusal).toContain(expectedRefusal);
+        expect(executeWorkflow).not.toHaveBeenCalled();
+        expect(spawnSpy).not.toHaveBeenCalled();
+      }
+      return refusal;
+    } finally {
+      jest.useRealTimers();
+      process.argv = savedArgv;
+      spawnSpy.mockRestore();
+    }
+  }
+
+  // The adopted branch carries its own definition, and its worktree setting decides, in
+  // both launch modes, before anything is launched. The checkout and branch disagree here.
+  it.each([
+    [false, true, false],
+    [false, false, true],
+    [true, true, false],
+    [true, false, true],
+  ])(
+    'judges an adoption on the adopted branch definition, detached=%p (checkout %p, branch %p)',
+    async (detached, checkoutEnabled, branchEnabled) => {
+      const failure = await runBranchAdoption({
+        detached,
+        expectedRefusal: branchEnabled ? undefined : 'disables worktrees',
+        discover: cwd => [
+          makeTestWorkflowWithSource({
+            name: 'assist',
+            worktree: { enabled: cwd === '/adopted/snapshot' ? branchEnabled : checkoutEnabled },
+          }),
+        ],
+      });
+
+      if (branchEnabled) expect(failure).toBe('');
+      else expect(failure).toContain('disables worktrees');
+    }
+  );
+
+  it.each([false, true])(
+    'refuses an adopted branch that lacks the workflow before launch, detached=%s',
+    async detached => {
+      const failure = await runBranchAdoption({
+        detached,
+        expectedRefusal: 'does not define workflow',
+        discover: cwd =>
+          cwd === '/adopted/snapshot' ? [] : [makeTestWorkflowWithSource({ name: 'assist' })],
+      });
+      expect(failure).toContain("does not define workflow 'assist'");
+    }
+  );
+
+  it.each([false, true])(
+    'keeps an explicit workflow source authoritative on the adopted lane, detached=%s',
+    async detached => {
+      const failure = await runBranchAdoption({
+        detached,
+        expectedRefusal: 'disables worktrees',
+        discoveryCwd: '/declared/source',
+        discover: cwd => [
+          makeTestWorkflowWithSource(
+            {
+              name: 'assist',
+              worktree: { enabled: cwd === '/adopted/snapshot' },
+            },
+            'project'
+          ),
+        ],
+      });
+      expect(failure).toContain('disables worktrees');
+    }
+  );
+
   it('supersedes a run from a unique short run-id prefix', async () => {
     const supersededRunId = '0b1ee8da-1111-2222-3333-444455556666';
     const workflowDb = await import('@archon/core/db/workflows');

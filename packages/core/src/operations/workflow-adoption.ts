@@ -22,6 +22,7 @@ import {
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { readWorktreeDisposition } from '@archon/workflows/terminal-record';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 
 /** Refusal reasons carry the operator's next action, not just the failure. */
@@ -46,6 +47,7 @@ export type AdoptionLane =
       environment: IsolationEnvironmentRow;
     }
   | { kind: 'checkout-branch'; taskBranch: ExistingTaskBranchSelection }
+  | { kind: 'fresh-worktree' }
   | { kind: 'in-place' };
 
 export async function resolveRegisteredWorktree(
@@ -157,7 +159,7 @@ export async function resolveWorkflowAdoption(
   }
   return {
     adoptedRun,
-    lane: await checkoutBranchLane(args, args.codebasePath, adoptedRun.id, environment),
+    lane: await checkoutBranchLane(args, args.codebasePath, adoptedRun, environment),
   };
 }
 
@@ -236,11 +238,14 @@ async function reuseWorktreeLane(
 async function checkoutBranchLane(
   args: ResolveWorkflowAdoptionArgs,
   codebasePath: string,
-  adoptedRunId: string,
+  adoptedRun: WorkflowRun,
   environment: IsolationEnvironmentRow | null
 ): Promise<AdoptionLane> {
+  const adoptedRunId = adoptedRun.id;
+  const releasedCleanWorktree = readWorktreeDisposition(adoptedRun)?.disposition === 'release';
   const branch = environment?.branch_name;
   if (!branch) {
+    if (releasedCleanWorktree) return { kind: 'fresh-worktree' };
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${adoptedRunId}': it has no isolation record, so there is no ` +
         'branch or worktree to continue. Start a fresh run.'
@@ -248,6 +253,7 @@ async function checkoutBranchLane(
   }
   const branchExists = args.deps.branchExists ?? defaultBranchExists;
   if (!(await branchExists(codebasePath, branch))) {
+    if (releasedCleanWorktree) return { kind: 'fresh-worktree' };
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${adoptedRunId}': neither its worktree nor its branch '${branch}' ` +
         'still exists. There is nothing left to continue — start a fresh run.'
