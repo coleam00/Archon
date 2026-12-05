@@ -162,6 +162,21 @@ async function drain(stream: AsyncGenerator<MessageChunk>): Promise<void> {
   }
 }
 
+/**
+ * Runs `read` while a second connection holds SQLite's writer lock, until `read` returns or a
+ * second has passed. A read returns; anything that needs the lock is still waiting: `'blocked'`.
+ */
+async function whileWriterLocked<T>(read: () => Promise<T>): Promise<T | 'blocked'> {
+  const writer = new Database(join(root, 'archon.db'));
+  writer.run('BEGIN IMMEDIATE');
+  try {
+    return await Promise.race([read(), Bun.sleep(1000).then(() => 'blocked' as const)]);
+  } finally {
+    writer.run('ROLLBACK');
+    writer.close();
+  }
+}
+
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'archon-provider-admission-'));
   process.env.ARCHON_HOME = root;
@@ -419,21 +434,15 @@ describe('attempt holder liveness', () => {
     return id;
   }
 
-  test('a waiter behind a full slot opens no transaction until a holder leaves', async () => {
+  test('a waiter behind a full slot takes no write lock until a holder leaves', async () => {
     const holder = await insertAttempt(currentProcessOwner);
-    const transactions = spyOn(getDatabase(), 'withTransaction');
-    try {
-      const next = crypto.randomUUID();
-      const attempt = () =>
-        tryAdmitProviderAttempt({ provider: PROVIDER, capacity: 1, attemptId: next });
-      expect(await attempt()).toEqual({ admitted: false, live: 1 });
-      expect(transactions).not.toHaveBeenCalled();
+    const next = crypto.randomUUID();
+    const attempt = () =>
+      tryAdmitProviderAttempt({ provider: PROVIDER, capacity: 1, attemptId: next });
+    expect(await whileWriterLocked(attempt)).toEqual({ admitted: false, live: 1 });
 
-      await releaseProviderAttempt(PROVIDER, holder);
-      expect(await attempt()).toEqual({ admitted: true, live: 1 });
-    } finally {
-      transactions.mockRestore();
-    }
+    await releaseProviderAttempt(PROVIDER, holder);
+    expect(await attempt()).toEqual({ admitted: true, live: 1 });
   });
 
   test('a same-host holder whose process is gone is released at the next admission', async () => {

@@ -1,7 +1,7 @@
 import { create as createIsolationEnvironment } from './isolation-environments';
 import { toBranchName } from '@archon/git';
 // @archon-test-isolated
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -94,6 +94,21 @@ async function holdSqliteWriterLock(): Promise<ReturnType<typeof Bun.spawn>> {
   reader.releaseLock();
   expect(output).toContain('locked');
   return child;
+}
+
+/**
+ * Runs `read` while a second connection holds SQLite's writer lock, until `read` returns or a
+ * second has passed. A read returns; anything that needs the lock is still waiting: `'blocked'`.
+ */
+async function whileWriterLocked<T>(read: () => Promise<T>): Promise<T | 'blocked'> {
+  const writer = new Database(join(root, 'archon.db'));
+  writer.run('BEGIN IMMEDIATE');
+  try {
+    return await Promise.race([read(), Bun.sleep(1000).then(() => 'blocked' as const)]);
+  } finally {
+    writer.run('ROLLBACK');
+    writer.close();
+  }
 }
 
 beforeEach(async () => {
@@ -1306,14 +1321,7 @@ describe('resource slot holders', () => {
     const setCapacity = (capacity: number) =>
       writeFile(join(root, 'config.yaml'), `concurrency:\n  resources:\n    pool: ${capacity}\n`);
 
-    // The read takes no write lock: it opens no transaction, even when it finds the slot full.
-    const transactions = spyOn(getDatabase(), 'withTransaction');
-    try {
-      expect(await full(waiting)).toBe(true);
-      expect(transactions).not.toHaveBeenCalled();
-    } finally {
-      transactions.mockRestore();
-    }
+    expect(await whileWriterLocked(() => full(waiting))).toBe(true);
     expect(
       await store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(waiting) })
     ).toEqual({ kind: 'run', id: holder });
