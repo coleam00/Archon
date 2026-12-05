@@ -45,6 +45,7 @@ export interface TrackerPr {
 
 /** The starting state of the fake forge. */
 export interface TrackerFake {
+  readonly remoteRepos?: Readonly<Record<string, Repo | null>>;
   readonly issueLabels?: readonly string[];
   readonly repositoryLabels?: readonly string[];
   /** The pull request every `pr.view` reports. */
@@ -206,6 +207,12 @@ export function installFakeForge(fake: TrackerFake, logs: FakeForgeLogs): Tracke
       });
     },
     resolve: request => {
+      if (fake.remoteRepos !== undefined) {
+        const repo = request.remote === null ? undefined : fake.remoteRepos[request.remote];
+        return done(repo
+          ? { kind: 'resolved', forge: 'fake', repo, plugin: { name: 'fake', version: '1' } }
+          : { kind: 'none', forge: 'none' });
+      }
       const web = request.web ? /^(.+)\/(issues|pull)\/([1-9][0-9]*)$/.exec(request.remote ?? '') : null;
       const url = request.web && web === null ? null : /^https:\/\/([^/]+)\/(.+?)(?:\.git)?$/.exec(web?.[1] ?? request.remote ?? '');
       if (url === null) return done({ kind: 'none', forge: 'none' });

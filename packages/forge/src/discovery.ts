@@ -38,6 +38,7 @@ export interface PluginDiscovery {
   plugins: readonly DiscoveredPlugin[];
   unavailable: readonly PluginDiscoveryError[];
   byHost: ReadonlyMap<string, DiscoveredPlugin>;
+  remoteAliases: ReadonlyMap<string, string>;
   hostConfig: ReadonlyMap<string, Exclude<ForgeHostPlugin, string>>;
   pluginTokenEnv: ReadonlyMap<string, string>;
 }
@@ -254,13 +255,13 @@ export async function discoverPlugins(
     env,
     options
   );
-  const { byHost, hostConfig } = bindPluginHosts(plugins, config);
+  const { byHost, remoteAliases, hostConfig } = bindPluginHosts(plugins, config);
   const pluginTokenEnv = new Map(
     config.plugins.flatMap(plugin =>
       plugin.token_env ? ([[plugin.plugin, plugin.token_env]] as const) : []
     )
   );
-  return { plugins, unavailable, byHost, hostConfig, pluginTokenEnv };
+  return { plugins, unavailable, byHost, remoteAliases, hostConfig, pluginTokenEnv };
 }
 
 type DiscoveryOptions = NonNullable<Parameters<typeof discoverPlugins>[0]>;
@@ -393,7 +394,7 @@ async function discoverCandidateMetadata(
 function bindPluginHosts(
   plugins: readonly DiscoveredPlugin[],
   config: ParsedPluginConfig
-): Pick<PluginDiscovery, 'byHost' | 'hostConfig'> {
+): Pick<PluginDiscovery, 'byHost' | 'remoteAliases' | 'hostConfig'> {
   const byName = new Map(plugins.map(plugin => [plugin.metadata.name, plugin]));
   const byHost = new Map<string, DiscoveredPlugin>();
   const claim = (host: string, plugin: DiscoveredPlugin): void => {
@@ -420,5 +421,27 @@ function bindPluginHosts(
     claim(host, plugin);
     hostConfig.set(normalizeHost(host), value);
   }
-  return { byHost, hostConfig };
+  const remoteAliases = new Map<string, string>();
+  for (const plugin of plugins) {
+    for (const [aliasHost, canonicalHost] of Object.entries(plugin.metadata.remoteAliases ?? {})) {
+      const alias = normalizeHost(aliasHost);
+      const canonical = normalizeHost(canonicalHost);
+      const existing = remoteAliases.get(alias);
+      const owner = byHost.get(alias) ?? byHost.get(existing ?? '');
+      if ((owner && owner !== plugin) || (existing !== undefined && existing !== canonical)) {
+        throw new PluginDiscoveryError(
+          'duplicate_host',
+          `duplicate forge plugin claim for ${alias}`
+        );
+      }
+      if (byHost.get(canonical) !== plugin) {
+        throw new PluginDiscoveryError(
+          'invalid_response',
+          `plugin ${plugin.metadata.name} remote alias ${alias} targets an unserved host ${canonical}`
+        );
+      }
+      remoteAliases.set(alias, canonical);
+    }
+  }
+  return { byHost, remoteAliases, hostConfig };
 }

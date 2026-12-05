@@ -85,7 +85,16 @@ function newerAttempt(observed: SelectedCheck, selected: SelectedCheck): boolean
   );
 }
 
-function matchesResolvedHost(request: ForgeRequest, observed: string, host: string): boolean {
+function matchesResolvedHost(
+  request: ForgeRequest,
+  observed: string,
+  host: string,
+  metadata: PluginMetadata
+): boolean {
+  const canonical = Object.entries(metadata.remoteAliases ?? {}).find(
+    ([alias]) => normalizeHost(alias) === host
+  )?.[1];
+  if (canonical !== undefined) return normalizeHost(observed) === normalizeHost(canonical);
   // Released resolvers normalize HTTPS :443 through WHATWG URL.host.
   return (
     normalizeHost(observed) === host || normalizeHost(observed) === httpsDefaultPortHost(request)
@@ -381,7 +390,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     value.kind === 'none' ||
     // A resolved issue or pull request URL is only an answer when it names the subject.
     ((request.web !== true || value.subject !== undefined) &&
-      matchesResolvedHost(request, value.repo.host, host) &&
+      matchesResolvedHost(request, value.repo.host, host, metadata) &&
       value.forge === metadata.forge &&
       value.plugin.name === metadata.name &&
       value.plugin.version === metadata.version),

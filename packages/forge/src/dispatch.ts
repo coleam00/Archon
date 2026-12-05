@@ -126,13 +126,25 @@ function repoClaim(repo: RepoRef, host: string): string {
 
 /** The claim whose plugin serves `remote`, whose own host is `host`: what `resolve` selects. */
 function remotePluginHost(discovery: PluginDiscovery, remote: string, host: string): string {
+  const canonical = discovery.remoteAliases.get(host);
+  if (canonical !== undefined) return canonical;
   if (!discovery.byHost.has(host)) return httpsDefaultPortRemoteHost(remote) ?? host;
   return host;
 }
 
-function retainHostClaim(response: ForgeResponse, host: string, claim: string): ForgeResponse {
+function retainHostClaim(
+  response: ForgeResponse,
+  host: string,
+  claim: string,
+  metadata: PluginMetadata
+): ForgeResponse {
   if (!response.ok || response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
     return response;
+  const repository = Object.keys(metadata.remoteAliases ?? {}).some(
+    alias => normalizeHost(alias) === host
+  )
+    ? claim
+    : host;
   const value = response.result.value;
   return {
     ...response,
@@ -142,8 +154,8 @@ function retainHostClaim(response: ForgeResponse, host: string, claim: string): 
         ...value,
         repo: {
           ...value.repo,
-          host: normalizeHost(value.repo.host) === host ? value.repo.host : host,
-          hostClaim: host === claim ? undefined : true,
+          host: normalizeHost(value.repo.host) === repository ? value.repo.host : repository,
+          hostClaim: repository === claim ? undefined : true,
         },
       },
     },
@@ -731,7 +743,7 @@ async function runOperation(
       lost
     );
   }
-  return retainHostClaim(response.value, hosts.repository, hosts.selected);
+  return retainHostClaim(response.value, hosts.repository, hosts.selected, plugin.metadata);
 }
 
 function processFailure(outcome: PluginProcessResult): ForgeError | undefined {

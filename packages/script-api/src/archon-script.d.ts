@@ -1904,6 +1904,7 @@ declare module 'archon:script' {
         readonly protocol: 1;
         readonly forge: string;
         readonly hosts: ReadonlyArray<string>;
+        readonly remoteAliases?: Readonly<Record<string, string>>;
         readonly capabilities: ReadonlyArray<string>;
         readonly token_env: ReadonlyArray<string>;
         readonly remedies?: {
