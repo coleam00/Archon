@@ -716,9 +716,6 @@ function* observeItem(
     (item.type === 'commandExecution' && item.source === 'unifiedExecStartup')
   ) {
     yield* observeBackgroundItem(ids, observation, item, completed, itemThreadId);
-    // A declined command is a refused tool call, not only a stopped subtask.
-    if (completed && item.type === 'commandExecution' && item.status === 'declined')
-      yield* observeToolItem(observation, item, true);
     return;
   }
   if (!parentItem) return;
@@ -780,8 +777,9 @@ function* observeBackgroundItem(
     }
     return;
   }
-  if (!observation.liveTasks.delete(event.taskId)) return;
-  yield event;
+  if (observation.liveTasks.delete(event.taskId)) yield event;
+  if (completed && item.type === 'commandExecution' && item.status === 'declined')
+    yield* observeToolItem(observation, item, true);
 }
 
 function* observeToolItem(
