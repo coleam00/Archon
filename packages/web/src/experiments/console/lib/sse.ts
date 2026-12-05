@@ -86,7 +86,10 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
         // Refetch every runs:* key (runs:all, runs:project:<id>).
         throttled.invalidate('runs');
         // A run that starts, pauses or ends may move its item on an open board; a node does not.
-        if (ev.type === 'workflow_status') throttled.invalidate('board');
+        if (ev.type === 'workflow_status') {
+          throttled.invalidate('board');
+          if (ev.status === 'completed') throttled.invalidate('route-suggestion');
+        }
         // Node outputs record metrics, so every metrics:* report may have changed.
         throttled.invalidate('metrics');
         // Also refresh any open run-detail cache so the detail page picks

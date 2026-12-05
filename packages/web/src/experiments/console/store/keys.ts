@@ -44,6 +44,7 @@ export const K = {
   metricViews: (scope: Scope): string => `metric-views:${scopeKey(scope)}`,
   projectForge: (projectId: string): string => `project-forge:${projectId}`,
   messages: (conversationId: string): string => `messages:${conversationId}`,
+  routeSuggestion: (projectId: string): string => `route-suggestion:${projectId}`,
   conversations: (projectId: string): string => `conversations:${projectId}`,
   countsGlobal: 'counts:global' as const,
   pendingRuns: 'pendingRuns' as const,

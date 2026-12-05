@@ -58,7 +58,7 @@ export async function dispatchForeground(
   try {
     if (
       !willContinueExistingRun &&
-      workflow.worktree?.enabled !== false &&
+      (workflow.worktree?.enabled !== false || scope.options?.onFreshRun) &&
       freshCaptured &&
       preparedAiConfiguration
     ) {
@@ -70,6 +70,8 @@ export async function dispatchForeground(
         freshCaptured,
         preparedAiConfiguration
       );
+      // Persist the link while this row is pending: a later resume has no chat-turn callback.
+      await scope.options?.onFreshRun?.(setupRun.id);
       freshCaptured = {
         ...freshCaptured,
         preparedSource: await retainSetupRunSource(

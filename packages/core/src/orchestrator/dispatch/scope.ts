@@ -21,6 +21,8 @@ import { createCodebaseChildResolver } from '../../workflows/child-isolation-res
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 
 export interface WorkflowDispatchOptions {
+  /** Called only for the actual fresh run a project chat launched. */
+  onFreshRun?: (runId: string) => Promise<void>;
   /**
    * Declared inputs supplied by the caller (#2554): the run route's
    * `HandleMessageContext.workflowInputs`, or the chat agent's `invoke_workflow` launch.

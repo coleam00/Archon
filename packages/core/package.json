@@ -34,6 +34,7 @@
     "./handlers/clone": "./src/handlers/clone.ts",
     "./config/config-loader": "./src/config/config-loader.ts",
     "./config/store-selection": "./src/config/store-selection.ts",
+    "./config/route-learning": "./src/config/route-learning.ts",
     "./config/retention-config": "./src/config/retention-config.ts"
   },
   "scripts": {

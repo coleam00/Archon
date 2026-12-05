@@ -1801,6 +1801,145 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/codebases/{id}/route-suggestion': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get one workflow route or dedicated agent suggestion supported by visible cases */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Suggestion or null */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              suggestion: components['schemas']['RouteSuggestion'] | (never | null);
+            };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Database error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Identity unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/codebases/{id}/route-suggestion/dismiss': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Dismiss the displayed evidence for this viewer */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RouteSuggestion'];
+        };
+      };
+      responses: {
+        /** @description Dismissed */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              /** @enum {boolean} */
+              dismissed: true;
+            };
+          };
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Database error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Identity unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/workflows': {
     parameters: {
       query?: never;
@@ -6188,6 +6327,31 @@ export interface components {
           status: 'completed' | 'failed' | 'cancelled';
           /** Format: date-time */
           at: string | null;
+        };
+    RouteSuggestion:
+      | {
+          /** @enum {string} */
+          kind: 'route';
+          label: string;
+          workflowName: string;
+          cases: {
+            /** Format: uuid */
+            missId: string;
+            conversationId: string;
+            runId: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'agent';
+          label: string;
+          workflowNames: string[];
+          cases: {
+            /** Format: uuid */
+            missId: string;
+            conversationId: string;
+            runIds: string[];
+          }[];
         };
     AuthStatusResponse: {
       enabled: boolean;

@@ -60,6 +60,40 @@ function columnsOf(path: string, table: string): string[] {
 }
 
 describe('SqliteAdapter upgrade path', () => {
+  test('keeps the original route miss and viewer dismissal when adding follow-up steps', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const raw = new Database(path);
+    try {
+      raw.exec(`
+        DROP VIEW remote_agent_route_miss_runs;
+        DROP TABLE remote_agent_route_miss_followups;
+        ALTER TABLE remote_agent_route_miss_dismissals DROP COLUMN position;
+        INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ('p','release','/r');
+        INSERT INTO remote_agent_conversations (id, codebase_id, platform_type, platform_conversation_id)
+          VALUES ('chat','p','cli','chat');
+        INSERT INTO remote_agent_workflow_runs (id, codebase_id, conversation_id, workflow_name, user_message)
+          VALUES ('first','p','chat','prepare','');
+        INSERT INTO remote_agent_route_misses (id, codebase_id, conversation_id, turn_id, label, run_id)
+          VALUES ('miss','p','chat','turn','release','first');
+        INSERT INTO remote_agent_route_miss_dismissals (miss_id,viewer) VALUES ('miss','owner');
+      `);
+    } finally {
+      raw.close();
+    }
+    const db = new SqliteAdapter(path);
+    try {
+      expect((await db.query('SELECT * FROM remote_agent_route_miss_runs')).rows).toEqual([
+        { miss_id: 'miss', position: 1, run_id: 'first' },
+      ]);
+      expect(
+        (await db.query('SELECT position FROM remote_agent_route_miss_dismissals')).rows
+      ).toEqual([{ position: 1 }]);
+    } finally {
+      await db.close();
+    }
+  });
+
   test('upgrades the shipped MAX allocator and keeps its head after deletes and reopen', async () => {
     const path = await upgradeFixturePath();
     await new SqliteAdapter(path).close();

@@ -10,6 +10,7 @@ export interface ConversationSummary {
    * id the `/api/conversations/:id/messages` and `/api/stream/:id` routes accept.
    */
   id: RawConversation['platform_conversation_id'];
+  databaseId: RawConversation['id'];
   title: RawConversation['title'];
   platformType: RawConversation['platform_type'];
   lastActivityAt: RawConversation['last_activity_at'];
@@ -18,6 +19,7 @@ export interface ConversationSummary {
 export function toConversationSummary(raw: RawConversation): ConversationSummary {
   return {
     id: raw.platform_conversation_id,
+    databaseId: raw.id,
     title: raw.title,
     platformType: raw.platform_type,
     lastActivityAt: raw.last_activity_at,

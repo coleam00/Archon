@@ -220,6 +220,10 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - AI assistant type locked at creation
   - Nullable `user_id` records the first user who created the conversation (first-user-wins; later replies in the same thread are attributed on the workflow_run, not here)
 
+- **`remote_agent_route_misses`** - Local task labels attached to a routing miss in a project conversation
+- **`remote_agent_route_miss_followups`** - Subsequent workflow runs linked to a missed task, in the order they were launched
+- **`remote_agent_route_miss_dismissals`** - The suggestion evidence a viewer has already dismissed
+
 - **`remote_agent_sessions`** - AI session management
   - Active session flag (one per conversation)
   - Session ID for resume capability

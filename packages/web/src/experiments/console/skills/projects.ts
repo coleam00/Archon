@@ -1,4 +1,5 @@
 import type { components } from '../../../lib/api.generated';
+import type { JsonResponse } from '../lib/api-types';
 import { requestJson } from '../lib/http';
 import { toProject, type Project } from '../primitives/project';
 
@@ -57,4 +58,25 @@ export async function inspectProjectBaseBranch(
   source: components['schemas']['InspectBaseBranchBody']
 ): Promise<BaseBranchInspection> {
   return requestJson('/api/codebases/base-branch', 'post', { body: source });
+}
+
+export type RouteSuggestion = NonNullable<
+  JsonResponse<'/api/codebases/{id}/route-suggestion', 'get'>['suggestion']
+>;
+
+export async function getRouteSuggestion(id: string): Promise<RouteSuggestion | null> {
+  const result = await requestJson('/api/codebases/{id}/route-suggestion', 'get', {
+    params: { id },
+  });
+  return result.suggestion;
+}
+
+export async function dismissRouteSuggestion(
+  id: string,
+  suggestion: RouteSuggestion
+): Promise<void> {
+  await requestJson('/api/codebases/{id}/route-suggestion/dismiss', 'post', {
+    params: { id },
+    body: suggestion,
+  });
 }

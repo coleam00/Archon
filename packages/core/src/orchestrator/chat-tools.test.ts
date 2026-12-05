@@ -4,6 +4,7 @@ import type { Codebase } from '../types';
 import {
   buildInvokeWorkflowTool,
   buildRegisterProjectTool,
+  buildReportWorkflowNoMatchTool,
   type ChatLaunch,
   type ProjectRegistration,
 } from './chat-tools';
@@ -79,6 +80,20 @@ describe('invoke_workflow', () => {
     expect(launches).toEqual([]);
   });
 
+  test('an absent or invalid miss reference leaves ordinary launches unlinked', async () => {
+    for (const miss_id of [undefined, 'invented-reference']) {
+      const { tool, launches } = build();
+      await tool.handler({
+        workflow: 'archon-plan',
+        project: 'my-app',
+        prompt: 'new task',
+        miss_id,
+      });
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).not.toHaveProperty('missId');
+    }
+  });
+
   test('a repo name matches its owner/name project, and the prompt is kept verbatim', async () => {
     const { tool, launches } = build();
     const prompt = 'Fix the "login" bug in C:\\Users\\me';
@@ -89,6 +104,30 @@ describe('invoke_workflow', () => {
     expect(launches[0]?.codebase.name).toBe('owner/my-app');
     expect(launches[0]?.prompt).toBe(prompt);
     expect(launches[0]?.inputs).toEqual({});
+  });
+});
+
+describe('missed workflow references', () => {
+  test('a repeated report in one turn returns one project reference', async () => {
+    const id = crypto.randomUUID();
+    const record = mock(async (_label: string) => id);
+    const report = buildReportWorkflowNoMatchTool(record);
+    const [first, second] = await Promise.all([
+      report.handler({ label: 'draft release notes' }),
+      report.handler({ label: 'write release notes' }),
+    ]);
+    expect(record.mock.calls).toEqual([['draft release notes']]);
+    expect(first).toContain(id);
+    expect(second).toEqual(first);
+  });
+
+  test('a project miss requires a short task label', async () => {
+    const record = mock(async () => crypto.randomUUID());
+    const report = buildReportWorkflowNoMatchTool(record);
+    for (const label of ['', 'x'.repeat(81), 'two\nlines']) {
+      expect(await report.handler({ label })).toContain('single-line task label');
+    }
+    expect(record).not.toHaveBeenCalled();
   });
 });
 

@@ -70,6 +70,7 @@ export interface WorkflowRoutingContext {
   readonly cwd: string;
   readonly originalMessage: string;
   readonly conversationDbId: string;
+  readonly onFreshRun?: (runId: string) => Promise<void>;
   readonly codebaseId?: string;
   readonly availableWorkflows: readonly ResolvedWorkflow[];
   /**
@@ -211,6 +212,7 @@ async function dispatchBackgroundWorkflowOwned(
 
   let executionSubmitted = false;
   try {
+    await ctx.onFreshRun?.(preCreatedRun.id);
     preparedSource = await retainSetupRunSource(
       workflowDeps,
       preCreatedRun,
