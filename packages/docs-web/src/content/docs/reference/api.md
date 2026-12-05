@@ -626,7 +626,8 @@ run recorded none.
 
 Process-owner liveness is `owner_observation`, which dashboard runs and the run in
 `GET /api/workflows/runs/{runId}` carry. The server observes it per request, by the rule
-`archon workflow wait` uses for `owner_lost`: `reachable` when an owner answers,
+`archon workflow wait` uses for `owner_lost`: `reachable` when the server executes the run
+itself or an owner answers,
 `unreachable` when the recorded owner is on the server's host and user and nothing answers,
 and `unknown` when the server cannot observe the owner (another host or user, no recorded
 owner, or no answer in time). It is observed for a running run and for a paused parent
