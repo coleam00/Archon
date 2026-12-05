@@ -1,9 +1,10 @@
 /**
  * The install hold (`archon hold set|lift`): one row, present while no new run may be
- * admitted. Every admission point reads it under `lockAdmission` in its own transaction,
- * and setting or lifting it takes the same lock, so an admission and a hold are ordered:
- * none commits after the hold is set, and a start the hold turned back is pending again
- * before the lift commits.
+ * admitted. Setting or lifting it takes `lockAdmission`. Every admission point reads it in
+ * its own transaction under the same lock: exclusive for a resource admission, shared for a
+ * hand start's claim (`installHoldRefusal`), so claims do not queue behind each other. Either
+ * way an admission and a hold are ordered: none commits after the hold is set, and a start
+ * the hold turned back is pending again before the lift commits.
  */
 import { z } from 'zod';
 import type { HeldStart } from '@archon/workflows/resource-start-store';

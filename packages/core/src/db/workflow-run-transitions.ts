@@ -284,12 +284,13 @@ export async function claimPendingWorkflowRun(
   workingPath?: string
 ): Promise<WorkflowRun | null> {
   return getDatabase().withTransaction(async query => {
-    // The run limit goes last, so a start it refuses waits for nothing else. Only a pending run
-    // is about to execute: a start cancelled while it waits learns that from this claim.
-    const held =
-      (await installHoldRefusal(query, id)) ??
-      (await heldItemRefusal(query, id, ['pending'])) ??
-      ((await isPending(query, id)) ? await runLimitRefusal(query, id) : undefined);
+    // The checks that take the admission lock exclusive run before the hold read, which takes
+    // it shared: a shared advisory lock cannot be upgraded without deadlocking another claim.
+    // The run limit is still reported last, so a start it refuses waits for nothing else. Only
+    // a pending run is about to execute: a start cancelled while it waits learns that here.
+    const overLimit = (await isPending(query, id)) ? await runLimitRefusal(query, id) : undefined;
+    const itemHeld = await heldItemRefusal(query, id, ['pending']);
+    const held = (await installHoldRefusal(query, id)) ?? itemHeld ?? overLimit;
     if (held) throw held;
     const checkoutReleased = claimCheckoutReleased();
     const admissionHeld = claimAdmissionHeld();

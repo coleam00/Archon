@@ -64,14 +64,31 @@ export type ResourceSlotHolder =
 // the live-run indexes; here it would steer Postgres off the key onto them.
 const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
+const ADMISSION_LOCK_KEY = 1797;
+
 /**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
  * can reserve the same checkout, and starts of one workflow on one item can name different
- * resources, so one lock covers every slot. On SQLite every transaction already holds the
- * database's write lock from BEGIN.
+ * resources, so one lock covers every slot. A read that only needs ordering against these
+ * decisions takes the lock shared (`shareAdmission`). On SQLite every transaction already
+ * holds the database's write lock from BEGIN.
  */
 export async function lockAdmission(query: TransactionQuery): Promise<void> {
-  if (getDatabaseType() === 'postgresql') await query('SELECT pg_advisory_xact_lock(1797)');
+  if (getDatabaseType() === 'postgresql')
+    await query(`SELECT pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
+}
+
+/**
+ * Take the admission lock shared for the rest of the transaction: the read that follows is
+ * ordered against every `lockAdmission` holder (setting or lifting the hold, every admission
+ * decision) without ordering readers against each other. Postgres advisory locks do not
+ * upgrade, so a transaction that will take `lockAdmission` takes it before this: shared after
+ * exclusive is granted at once, while exclusive after shared deadlocks with any other shared
+ * holder doing the same. Private to this file so that rule has one caller to keep.
+ */
+async function shareAdmission(query: TransactionQuery): Promise<void> {
+  if (getDatabaseType() === 'postgresql')
+    await query(`SELECT pg_advisory_xact_lock_shared(${ADMISSION_LOCK_KEY})`);
 }
 
 /**
@@ -177,14 +194,17 @@ async function isUnadmittedPendingRoot(query: TransactionQuery, runId: string): 
 /**
  * The refusal for claiming pending run `runId` while the hold is set, when nothing admitted
  * the run: a top-level run with no start request. A run admitted before the hold, and a
- * child of a running parent, are not new work and are never held.
+ * child of a running parent, are not new work and are never held. The hold is read under the
+ * shared admission lock (`shareAdmission`), which its writers take exclusive, so claims do not
+ * queue behind each other and none commits after the hold. Takes `lockAdmission` before this,
+ * never after.
  */
 export async function installHoldRefusal(
   query: TransactionQuery,
   runId: string
 ): Promise<InstallHeldError | undefined> {
   if (!(await isUnadmittedPendingRoot(query, runId))) return undefined;
-  await lockAdmission(query);
+  await shareAdmission(query);
   const hold = await readInstallHold(query);
   return hold ? new InstallHeldError(hold) : undefined;
 }

@@ -1,17 +1,28 @@
 // @archon-test-isolated
 /**
- * Integration test: resource-slot holder release against a REAL Postgres server.
+ * Integration test: resource slots and the admission lock against a REAL Postgres server.
  *
  * Holder IDs are text and run IDs are UUID on Postgres, so the release join is shaped
  * per dialect. Only a real server proves the Postgres branch runs and that the
- * continuation scheduler's every-tick release uses the runs primary key.
+ * continuation scheduler's every-tick release uses the runs primary key. Only a real server
+ * also has the advisory lock that orders claims, which read the install hold under it shared,
+ * against setting the hold and against the claims that take it exclusive.
  *
  * Opt-in via ARCHON_TEST_PG_URL (postgres://user:pass@host:port/db). The test creates
  * and drops its own scratch database; the database named in the URL is only used to
  * reach the server.
  */
 import { describe, test, expect, beforeAll, afterAll, mock } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import type { Pool as PgPool } from 'pg';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { InstallHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
+
+// `retryConflicts` reruns a deadlocked transaction and only warns, so a warning is the one
+// sign that two claims took the admission lock in conflicting orders.
+const warnings: unknown[][] = [];
 
 // The barrel is fully replaced (no partial merge), so re-export the constants the
 // real module graph needs.
@@ -19,12 +30,17 @@ mock.module('@archon/paths', () => ({
   BUNDLED_IS_BINARY: false,
   createLogger: () => ({
     info() {},
-    warn() {},
+    warn(...args: unknown[]) {
+      warnings.push(args);
+    },
     error() {},
     debug() {},
     trace() {},
     fatal() {},
   }),
+  captureApprovalResolved: () => undefined,
+  isTelemetryDisabled: () => true,
+  captureWorkflowTerminal: () => undefined,
 }));
 
 const baseUrl = process.env.ARCHON_TEST_PG_URL;
@@ -36,6 +52,12 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   let slots: typeof import('./resource-slots');
   let waits: typeof import('./workflow-run-waits');
   let reads: typeof import('./workflow-run-reads');
+  let transitions: typeof import('./workflow-run-transitions');
+  let hold: typeof import('./install-hold');
+  let conversationId: string;
+  const previousHome = process.env.ARCHON_HOME;
+  // A scratch home: the run limit is read from its config.yaml, never the operator's.
+  let home: string;
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -59,9 +81,21 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     slots = await import('./resource-slots');
     waits = await import('./workflow-run-waits');
     reads = await import('./workflow-run-reads');
+    transitions = await import('./workflow-run-transitions');
+    hold = await import('./install-hold');
+    home = mkdtempSync(join(tmpdir(), 'archon-pg-admission-'));
+    process.env.ARCHON_HOME = home;
+    const { rows } = await db.query<{ id: string }>(
+      `INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id)
+       VALUES ('test', 'admission') RETURNING id`
+    );
+    conversationId = rows[0].id;
   });
 
   afterAll(async () => {
+    if (previousHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previousHome;
+    if (home) await removeTempTree(home);
     await db?.close();
     if (admin) {
       await admin.query(`DROP DATABASE IF EXISTS "${SCRATCH_DB}" WITH (FORCE)`);
@@ -239,5 +273,90 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     expect(await historyReads()).toEqual([]);
     await db.query('ANALYZE remote_agent_workflow_runs');
     expect(await historyReads()).toEqual([]);
+  });
+
+  async function pendingRuns(count: number, itemId: string | null = null): Promise<string[]> {
+    const ids = Array.from({ length: count }, () => crypto.randomUUID());
+    for (const id of ids) {
+      await db.query(
+        `INSERT INTO remote_agent_workflow_runs
+           (id, conversation_id, workflow_name, user_message, status, item_id)
+         VALUES ($1, $2, 'test', '', 'pending', $3)`,
+        [id, conversationId, itemId]
+      );
+    }
+    return ids;
+  }
+
+  test('no claim gets past a hold set while claims run', async () => {
+    for (let round = 0; round < 5; round++) {
+      const ids = await pendingRuns(30);
+      const claims = ids.map(id => transitions.claimPendingWorkflowRun(id));
+      const set = hold.setInstallHold({ setBy: 'test' });
+      const settled = await Promise.allSettled(claims);
+      await set;
+
+      const claimed: string[] = [];
+      for (const [index, result] of settled.entries()) {
+        if (result.status === 'rejected') {
+          expect(result.reason).toBeInstanceOf(InstallHeldError);
+        } else {
+          expect(result.value?.status).toBe('running');
+          claimed.push(ids[index]);
+        }
+      }
+      // A transaction id is assigned at its first write, and setting the hold writes only after
+      // every claim holding the lock shared has committed: a claim that started a run
+      // committed before the hold.
+      const holdXid = (
+        await db.query<{ xid: string }>(
+          'SELECT xmin::text AS xid FROM remote_agent_install_hold WHERE id = $1',
+          [slots.INSTALL_HOLD_ID]
+        )
+      ).rows[0].xid;
+      const claimedXids = await db.query<{ xid: string }>(
+        'SELECT xmin::text AS xid FROM remote_agent_workflow_runs WHERE id = ANY($1::uuid[])',
+        [claimed]
+      );
+      for (const { xid } of claimedXids.rows) expect(BigInt(xid)).toBeLessThan(BigInt(holdXid));
+
+      const [late] = await pendingRuns(1);
+      await expect(transitions.claimPendingWorkflowRun(late)).rejects.toBeInstanceOf(
+        InstallHeldError
+      );
+      await hold.liftInstallHold();
+      expect((await transitions.claimPendingWorkflowRun(late))?.status).toBe('running');
+    }
+  });
+
+  test('claims that take the admission lock exclusive do not deadlock with shared ones', async () => {
+    // Earlier tests leave running runs that would count against the limit.
+    await db.query(`UPDATE remote_agent_workflow_runs SET status = 'completed'`);
+    const configPath = join(home, 'config.yaml');
+    writeFileSync(configPath, 'concurrency:\n  runs: 10\n');
+    try {
+      const itemId = (
+        await db.query<{ id: string }>(
+          `INSERT INTO remote_agent_items (project_key, key) VALUES ('test', 'admission')
+           RETURNING id`
+        )
+      ).rows[0].id;
+      warnings.length = 0;
+      const ids = [...(await pendingRuns(20)), ...(await pendingRuns(10, itemId))];
+      const settled = await Promise.allSettled(
+        ids.map(id => transitions.claimPendingWorkflowRun(id))
+      );
+      for (const result of settled) {
+        if (result.status === 'fulfilled') expect(result.value?.status).toBe('running');
+        else
+          expect(
+            result.reason instanceof RunLimitError || result.reason instanceof WorkflowItemHeldError
+          ).toBe(true);
+      }
+      expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(10);
+      expect(warnings).toEqual([]);
+    } finally {
+      rmSync(configPath, { force: true });
+    }
   });
 });
