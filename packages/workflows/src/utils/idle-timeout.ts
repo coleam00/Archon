@@ -47,7 +47,10 @@ const TICK = Symbol('WATCHDOG_TICK');
  * @param timeoutMs - Maximum idle time in milliseconds before terminating
  * @param onTimeout - Optional callback invoked when idle timeout fires (before return)
  * @param onTimerReset - Optional observer invoked with the value and exact reset timestamp
- * @param isWorkLive - Runtime-reported live work suspends the silence watchdog
+ * @param heldUntil - When silence stops being a stall: `Infinity` while work is live (runtime-
+ *   reported work, a wait for a provider slot), else the moment the last hold ended, or 0. Only
+ *   silence after that moment counts, so a hold ending partway through a tick is not charged
+ *   the whole tick.
  * @param shouldStop - Checks operator cancellation during silence and aborts the producer
  */
 export async function* withIdleTimeout<T>(
@@ -55,7 +58,7 @@ export async function* withIdleTimeout<T>(
   timeoutMs: number,
   onTimeout?: () => void,
   onTimerReset?: (value: T, resetAt: number) => void,
-  isWorkLive?: () => boolean,
+  heldUntil?: () => number,
   shouldStop?: () => Promise<boolean>
 ): AsyncGenerator<T> {
   let nextAbandoned = false;
@@ -77,9 +80,10 @@ export async function* withIdleTimeout<T>(
 
       const settled = await Promise.race([nextPromise, tick]);
       clearTimeout(timer);
+      const silentSince = Math.max(tickStartedAt, heldUntil?.() ?? 0);
+      if (silentSince > tickStartedAt) idleMs = 0;
       // Wall-clock time beyond the scheduled delay was spent suspended.
-      if (isWorkLive?.()) idleMs = 0;
-      else idleMs += Math.max(0, Math.min(Date.now() - tickStartedAt, tickMs));
+      idleMs += Math.max(0, Math.min(Date.now() - silentSince, tickMs));
 
       if (settled !== TICK) {
         result = settled;

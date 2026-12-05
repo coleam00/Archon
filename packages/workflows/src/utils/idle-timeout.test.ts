@@ -170,6 +170,33 @@ describe('withIdleTimeout', () => {
       expect(state.done).toBe(true);
     });
 
+    test('silence counts from a hold ending mid-tick, not from the tick start', async () => {
+      jest.useFakeTimers();
+      const onTimeout = mock(() => {});
+      let heldUntil = Infinity;
+      void (async (): Promise<void> => {
+        for await (const _ of withIdleTimeout(
+          hangAfter(['a']),
+          TIMEOUT_MS,
+          onTimeout,
+          undefined,
+          () => heldUntil
+        )) {
+          // consume
+        }
+      })();
+      await settle();
+
+      await stayAwake(2_500);
+      heldUntil = Date.now();
+      await stayAwake(TIMEOUT_MS - 1);
+      expect(onTimeout).not.toHaveBeenCalled();
+
+      await stayAwake(1);
+      await settle();
+      expect(onTimeout).toHaveBeenCalledTimes(1);
+    });
+
     test('time suspended does not count, and a later silence while awake still fails', async () => {
       jest.useFakeTimers();
       const onTimeout = mock(() => {});
@@ -206,7 +233,9 @@ test('quiet live work suspends the watchdog, then silence times out after it end
     await new Promise<void>(() => {});
   }
   const values: string[] = [];
-  for await (const value of withIdleTimeout(work(), 30, timedOut, undefined, () => live)) {
+  for await (const value of withIdleTimeout(work(), 30, timedOut, undefined, () =>
+    live ? Infinity : 0
+  )) {
     values.push(value);
     live = value === 'started';
   }

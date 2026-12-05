@@ -593,11 +593,12 @@ async function consumeIterationStream(
         watchdogResets.observe(type, resetAt);
       },
       () =>
-        admission.waiting() ||
-        (!attempt.awaitingSettlement &&
-          (providerEvents.hasOpenTools() ||
-            (capabilities.backgroundWork === 'reported' &&
-              providerEvents.liveSubtaskIds().length > 0))),
+        !attempt.awaitingSettlement &&
+        (providerEvents.hasOpenTools() ||
+          (capabilities.backgroundWork === 'reported' &&
+            providerEvents.liveSubtaskIds().length > 0))
+          ? Infinity
+          : admission.heldUntil(),
       shouldStopStream
     )) {
       attempt.awaitingSettlement = awaitingTurnSettlement(attempt.awaitingSettlement, msg);

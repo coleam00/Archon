@@ -187,11 +187,12 @@ export async function runStreamPass(
         state.watchdogResets.observe(type, resetAt);
       },
       () =>
-        admission.waiting() ||
-        (!state.awaitingSettlement &&
-          (providerEvents.hasOpenTools() ||
-            (pc.capabilities.backgroundWork === 'reported' &&
-              providerEvents.liveSubtaskIds().length > 0))),
+        !state.awaitingSettlement &&
+        (providerEvents.hasOpenTools() ||
+          (pc.capabilities.backgroundWork === 'reported' &&
+            providerEvents.liveSubtaskIds().length > 0))
+          ? Infinity
+          : admission.heldUntil(),
       shouldStopStream
     )) {
       state.awaitingSettlement = awaitingTurnSettlement(state.awaitingSettlement, msg);

@@ -32,14 +32,17 @@ const liveWork = {
 } satisfies Record<string, { start: MessageChunk; end: MessageChunk }>;
 
 // The fallback makes the old unbounded exemption fail an assertion without hanging the test.
-async function waitForAbort(signal: AbortSignal | undefined): Promise<void> {
+async function waitForAbort(
+  signal: AbortSignal | undefined,
+  fallbackMs = idleTimeout * 5
+): Promise<void> {
   await new Promise<void>(resolve => {
     const finish = (): void => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', finish);
       resolve();
     };
-    const timer = setTimeout(finish, idleTimeout * 5);
+    const timer = setTimeout(finish, fallbackMs);
     signal?.addEventListener('abort', finish, { once: true });
     if (signal?.aborted) finish();
   });
@@ -57,13 +60,14 @@ describe('post-result turn settlement timeout', () => {
   async function run(
     kind: 'agent' | 'loop',
     sendQuery: IAgentProvider['sendQuery'],
-    structured = false
+    structured = false,
+    idle = idleTimeout
   ) {
     const store = createMockStore();
     const base = {
       id: 'work',
       provider: 'codex',
-      idle_timeout: idleTimeout,
+      idle_timeout: idle,
       retry: { max_attempts: 0 },
       ...(structured
         ? {
@@ -116,29 +120,44 @@ describe('post-result turn settlement timeout', () => {
       expect(store.completeWorkflowRun).toHaveBeenCalled();
     });
 
-    it(`${kind}: does not count a provider-slot wait as idle`, async () => {
-      let aborted = false;
-      const store = await run(kind, async function* (_prompt, _cwd, _session, options) {
-        const slot = { provider: 'codex', attemptId: 'slot', capacity: 1 };
-        options?.onAdmission?.({ ...slot, state: 'waiting' });
-        await waitForAbort(options?.abortSignal);
-        aborted = options?.abortSignal?.aborted ?? false;
-        options?.onAdmission?.({ ...slot, state: 'admitted' });
-        yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
-        yield { type: 'settled' };
-      });
-      expect(aborted).toBe(false);
+    // Real timers, so the watchdog's tick is the whole budget: the wait spans a tick, and
+    // admission lands mid-tick so charging that whole tick would fire before the result.
+    const slotTimeout = 300;
+    const slot = { provider: 'codex', attemptId: 'slot', capacity: 1 };
+
+    it(`${kind}: counts silence from admission, not from queueing`, async () => {
+      const store = await run(
+        kind,
+        async function* (_prompt, _cwd, _session, options) {
+          options?.onAdmission?.({ ...slot, state: 'waiting' });
+          await Bun.sleep(slotTimeout * 1.5);
+          options?.onAdmission?.({ ...slot, state: 'admitted' });
+          await Bun.sleep(slotTimeout * 0.75);
+          yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
+          yield { type: 'settled' };
+        },
+        false,
+        slotTimeout
+      );
+      expect(persistedEvents(store).filter(event => event.event_type === 'node_failed')).toEqual(
+        []
+      );
       expect(store.completeWorkflowRun).toHaveBeenCalled();
     });
 
-    it(`${kind}: times out a stream that stalls after admission`, async () => {
-      const store = await run(kind, async function* (_prompt, _cwd, _session, options) {
-        const slot = { provider: 'codex', attemptId: 'slot', capacity: 1 };
-        options?.onAdmission?.({ ...slot, state: 'waiting' });
-        options?.onAdmission?.({ ...slot, state: 'admitted' });
-        await waitForAbort(options?.abortSignal);
-        if (!options?.abortSignal?.aborted) yield { type: 'result', text: 'Late.' };
-      });
+    it(`${kind}: times out silence after a wait for a slot`, async () => {
+      const store = await run(
+        kind,
+        async function* (_prompt, _cwd, _session, options) {
+          options?.onAdmission?.({ ...slot, state: 'waiting' });
+          await Bun.sleep(slotTimeout * 1.5);
+          options?.onAdmission?.({ ...slot, state: 'admitted' });
+          await waitForAbort(options?.abortSignal, slotTimeout * 5);
+          if (!options?.abortSignal?.aborted) yield { type: 'result', text: 'Late.' };
+        },
+        false,
+        slotTimeout
+      );
       const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
       expect(failure?.data?.failure_kind).toBe('timeout');
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();

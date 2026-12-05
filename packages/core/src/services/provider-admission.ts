@@ -84,8 +84,8 @@ class ProviderSlot {
       }
       const capacity = (await loadProviderConcurrencyCaps()).get(this.provider);
       if (capacity === undefined) {
-        // A cap removed mid-wait lets the attempt run uncapped. Report the wait's end so an
-        // observer holding for it (the node idle watchdog) lets go; nothing is held to release.
+        // A cap removed mid-wait lets the attempt proceed uncapped. Report that it proceeds so
+        // an observer holding for the wait (the node idle watchdog) lets go; no slot is held.
         if (waiting) this.emit('admitted', attemptId);
         return false;
       }

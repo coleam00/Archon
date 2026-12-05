@@ -253,9 +253,9 @@ export interface NodeConfig {
 }
 
 /**
- * Typed admission transitions for one capped provider attempt. `admitted` ends every
- * `waiting`; when it ends a wait whose cap was removed, the attempt runs holding no slot and
- * no `released` follows.
+ * Typed admission transitions for one capped provider attempt. `admitted` reports that the
+ * attempt proceeds; one that proceeds because its cap was removed mid-wait holds no slot, and
+ * no `released` follows. A wait that is cancelled or fails ends without `admitted`.
  */
 export interface ProviderAdmissionEvent {
   state: 'waiting' | 'admitted' | 'released';
