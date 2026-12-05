@@ -1,6 +1,7 @@
 // Validators for config file content. Each refuses a value Archon cannot honour by
 // throwing InvalidConfigError, naming the file and the key.
 import { deprecatedQuotaPolicyWarning } from '@archon/workflows/schemas/run-config';
+import type { ProviderConfigScope } from '@archon/provider-contract';
 import {
   getRegistration,
   InvalidProviderRunConfigError,
@@ -90,9 +91,9 @@ export function isConfigRecord(value: unknown): value is Record<string, unknown>
 }
 
 /**
- * Validate `assistants.<provider>` through that provider's own strict parser —
- * the same one an explicitly selected `--config` run layer uses, so a value is
- * accepted or refused identically on both paths.
+ * Validate `assistants.<provider>` through that provider's own strict parser
+ * for the config's scope. Repository defaults share the scope of an explicitly
+ * selected `--config` run layer; global defaults use the install scope.
  *
  * A setting the provider would drop must refuse to load, because the run
  * reports it as the value the node ran at (#2582). Values are checked, not rewritten — narrowing
@@ -101,7 +102,11 @@ export function isConfigRecord(value: unknown): value is Record<string, unknown>
  * Entries for unregistered providers pass through untouched. There is no owner
  * to validate them and their current handling is to be ignored, not rejected.
  */
-export function validateAssistantDefaults(parsed: unknown, configPath: string): void {
+export function validateAssistantDefaults(
+  parsed: unknown,
+  configPath: string,
+  scope: Exclude<ProviderConfigScope, 'snapshot'> = 'install'
+): void {
   if (!isConfigRecord(parsed)) return;
   const { assistants } = parsed;
   // A key written with nothing under it parses to null, which YAML gives no way
@@ -118,17 +123,22 @@ export function validateAssistantDefaults(parsed: unknown, configPath: string): 
   for (const [provider, defaults] of Object.entries(assistants)) {
     if (defaults === undefined || defaults === null) continue;
     if (!isRegisteredProvider(provider)) continue;
-    validateProviderDefaults(provider, defaults, configPath);
+    validateProviderDefaults(provider, defaults, configPath, scope);
   }
 }
 
-function validateProviderDefaults(provider: string, defaults: unknown, configPath: string): void {
+function validateProviderDefaults(
+  provider: string,
+  defaults: unknown,
+  configPath: string,
+  scope: Exclude<ProviderConfigScope, 'snapshot'> = 'install'
+): void {
   const label = 'Invalid assistants config';
   if (!isConfigRecord(defaults)) {
     throw new InvalidConfigError(label, configPath, `'assistants.${provider}' must be an object.`);
   }
   try {
-    getRegistration(provider).parseConfig(defaults, 'install');
+    getRegistration(provider).parseConfig(defaults, scope);
   } catch (error) {
     if (!(error instanceof InvalidProviderRunConfigError)) throw error;
     const suffix = error.fieldPath ? `.${error.fieldPath}` : '';

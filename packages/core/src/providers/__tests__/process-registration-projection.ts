@@ -226,6 +226,16 @@ export function registerProjectionTests() {
     });
   }
 
+  test.each([
+    ['env', { PLANNOTATOR_REMOTE: '1' }],
+    ['maxConcurrent', 2],
+  ] as const)('process Pi refuses run-level %s with a global-config remedy', (key, value) => {
+    const registration = processProviderRegistration(piDescriptor, argv);
+    expect(() => registration.parseConfig({ [key]: value }, 'run')).toThrow(
+      '~/.archon/config.yaml'
+    );
+  });
+
   test('process Pi credential selection normalizes every declared vendor model', () => {
     const registration = processProviderRegistration(piDescriptor, argv);
     for (const spec of piDescriptor.credentials.specs) {
