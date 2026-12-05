@@ -5,8 +5,10 @@
  * name its remotes anything at all. Every script that fetches a base or pushes a head
  * is handed the repository identity an agent resolved (`{host, path}`) and finds the
  * remote here, so no script assumes `origin`. The forge owns repository identity;
- * this module removes URL userinfo before asking it. The configured URL is read,
- * before any `url.<base>.insteadOf` rewrite: that is the repository the operator named.
+ * this module removes URL userinfo before asking it, and asks only for the remotes a
+ * caller needs: the chosen remote for the workflow's repository, every configured URL
+ * when a remote is looked up by repository. The configured URL is read, before any
+ * `url.<base>.insteadOf` rewrite: that is the repository the operator named.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -16,10 +18,10 @@ import { git, gitOrThrow } from './git.ts';
 
 type Repo = QualifiedPr['repo'];
 
-/** Every configured remote's name and the repository the forge resolves, if any. */
+/** Every configured remote's name and URL, userinfo removed, in the order git lists them. */
 function remotes(
   checkout = process.cwd()
-): { readonly name: string; readonly repo: Repo | undefined }[] {
+): { readonly name: string; readonly url: string }[] {
   const listed = git('-C', checkout, 'config', '--get-regexp', '^remote\\..*\\.url$');
   // Exit 1 means no remote is configured at all; anything else non-zero is a failure.
   if (listed.code !== 0 && listed.code !== 1) {
@@ -28,10 +30,15 @@ function remotes(
   return listed.stdout.split('\n').flatMap(line => {
     const space = line.indexOf(' ');
     if (space === -1) return [];
-    const remote = line.slice(space + 1).trim().replace(/^([a-z][a-z\d+.-]*:\/\/)[^/\\?#]*@/i, '$1');
-    const value = forge('resolve', { remote });
-    return [{ name: line.slice('remote.'.length, space - '.url'.length), repo: value.kind === 'resolved' ? value.repo : undefined }];
+    const url = line.slice(space + 1).trim().replace(/^([a-z][a-z\d+.-]*:\/\/)[^/\\?#]*@/i, '$1');
+    return [{ name: line.slice('remote.'.length, space - '.url'.length), url }];
   });
+}
+
+/** The repository the forge resolves a remote URL to, or undefined when it resolves none. */
+function resolve(url: string): Repo | undefined {
+  const value = forge('resolve', { remote: url });
+  return value.kind === 'resolved' ? value.repo : undefined;
 }
 
 /**
@@ -58,19 +65,22 @@ export function workflowRepo(): Repo {
         : `repo_host and repo_path are empty, and this checkout has several git remotes and none is origin (${names.join(', ')}); set both inputs`
     );
   }
-  if (remote.repo === undefined) {
+  // Only the chosen remote is resolved: another remote's plugin failure is not this run's.
+  const repo = resolve(remote.url);
+  if (repo === undefined) {
     throw new Error(
       `repo_host and repo_path are empty, and git remote ${remote.name} does not resolve to a repository through an installed forge plugin`
     );
   }
-  return remote.repo;
+  return repo;
 }
 
 /** The one remote whose URL names `repo`, undefined when none does; refuses on several. */
 export function findRemote(repo: Repo, checkout = process.cwd()): string | undefined {
   const names = new Set<string>();
   for (const remote of remotes(checkout)) {
-    if (remote.repo && sameRepo(remote.repo, repo)) names.add(remote.name);
+    const resolved = resolve(remote.url);
+    if (resolved && sameRepo(resolved, repo)) names.add(remote.name);
   }
   if (names.size > 1) {
     throw new Error(

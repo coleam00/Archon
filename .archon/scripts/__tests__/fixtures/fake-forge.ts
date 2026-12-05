@@ -96,6 +96,25 @@ export interface FakeForgeLogs {
 type Answer<O extends Op> = { readonly ok: true; readonly value: Result<O> } | ForgeFailure;
 type Handlers<Ops extends Op> = { readonly [O in Ops]?: (request: Request<O>) => Answer<O> };
 
+/**
+ * What a remote or web URL names, as the fake forge answers `resolve` when no test
+ * scripts that answer: an HTTPS URL resolves to its host and path, anything else to
+ * none. The fake CLI the harness writes answers through this too, so a scripted run and
+ * the stateful fake resolve identity the same way.
+ */
+export function resolveRemoteUrl(request: Request<'resolve'>): Result<'resolve'> {
+  const web = request.web ? /^(.+)\/(issues|pull)\/([1-9][0-9]*)$/.exec(request.remote ?? '') : null;
+  const url = request.web && web === null ? null : /^https:\/\/([^/]+)\/(.+?)(?:\.git)?$/.exec(web?.[1] ?? request.remote ?? '');
+  if (url === null) return { kind: 'none', forge: 'none' };
+  return {
+    kind: 'resolved',
+    forge: 'fake',
+    repo: { host: url[1] ?? '', path: url[2] ?? '' },
+    plugin: { name: 'fake', version: '1' },
+    ...(web ? { subject: { kind: web[2] === 'pull' ? 'pr' : 'issue', number: Number(web[3]) } } : {}),
+  };
+}
+
 const DIGEST = 'sha256:fake';
 const firstLine = (body: string): string => body.split(/\r?\n/, 1)[0] ?? '';
 const issueUrl = (repo: Repo, n: number): string => `https://${repo.host}/${repo.path}/issues/${String(n)}`;
@@ -207,22 +226,11 @@ export function installFakeForge(fake: TrackerFake, logs: FakeForgeLogs): Tracke
       });
     },
     resolve: request => {
-      if (fake.remoteRepos !== undefined) {
-        const repo = request.remote === null ? undefined : fake.remoteRepos[request.remote];
-        return done(repo
-          ? { kind: 'resolved', forge: 'fake', repo, plugin: { name: 'fake', version: '1' } }
-          : { kind: 'none', forge: 'none' });
-      }
-      const web = request.web ? /^(.+)\/(issues|pull)\/([1-9][0-9]*)$/.exec(request.remote ?? '') : null;
-      const url = request.web && web === null ? null : /^https:\/\/([^/]+)\/(.+?)(?:\.git)?$/.exec(web?.[1] ?? request.remote ?? '');
-      if (url === null) return done({ kind: 'none', forge: 'none' });
-      return done({
-        kind: 'resolved',
-        forge: 'fake',
-        repo: { host: url[1] ?? '', path: url[2] ?? '' },
-        plugin: { name: 'fake', version: '1' },
-        ...(web ? { subject: { kind: web[2] === 'pull' ? 'pr' : 'issue', number: Number(web[3]) } } : {}),
-      });
+      if (fake.remoteRepos === undefined) return done(resolveRemoteUrl(request));
+      const repo = request.remote === null ? undefined : fake.remoteRepos[request.remote];
+      return done(repo
+        ? { kind: 'resolved', forge: 'fake', repo, plugin: { name: 'fake', version: '1' } }
+        : { kind: 'none', forge: 'none' });
     },
     'repo.labels.list': ({ repo }) => done({ repo, labels: [...labels].map(name => ({ name })) }),
     'workitem.comments': request => {

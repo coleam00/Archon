@@ -140,26 +140,18 @@ function retainHostClaim(
 ): ForgeResponse {
   if (!response.ok || response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
     return response;
-  const repository = Object.keys(metadata.remoteAliases ?? {}).some(
+  // An alias host is not a claim of its own: its repository carries the canonical host's.
+  const aliased = Object.keys(metadata.remoteAliases ?? {}).some(
     alias => normalizeHost(alias) === host
-  )
-    ? claim
-    : host;
+  );
+  const repository = aliased ? claim : host;
   const value = response.result.value;
-  return {
-    ...response,
-    result: {
-      op: 'resolve',
-      value: {
-        ...value,
-        repo: {
-          ...value.repo,
-          host: normalizeHost(value.repo.host) === repository ? value.repo.host : repository,
-          hostClaim: repository === claim ? undefined : true,
-        },
-      },
-    },
+  const repo: RepoRef = {
+    ...value.repo,
+    host: normalizeHost(value.repo.host) === repository ? value.repo.host : repository,
+    hostClaim: repository === claim ? undefined : true,
   };
+  return { ...response, result: { op: 'resolve', value: { ...value, repo } } };
 }
 
 function discoveryFailure(error: unknown): ForgeError {

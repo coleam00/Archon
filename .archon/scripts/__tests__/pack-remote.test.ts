@@ -78,16 +78,21 @@ test.each([
   expect(requests).not.toContain('username');
 });
 
-test('resolves every configured URL once and keeps the first URL of the chosen remote', () => {
+test('resolves only the chosen remote for the workflow, and every URL to find one by repository', () => {
   const first = 'https://transport.example/first.git';
   const second = 'https://transport.example/second.git';
   const other = 'https://unknown.example/owner/repo.git';
   const logs = checkout({ origin: [first, second], other: [other] }, {
     remoteRepos: { [first]: repo, [second]: { host: 'other.example', path: 'team/repo' }, [other]: null },
   });
+  // The workflow works on the first URL git fetches from, and never asks about another remote.
   expect(workflowRepo()).toEqual(repo);
   expect(readFileSync(logs.requests, 'utf8').trim().split('\n').map(line => JSON.parse(line))).toEqual([
-    { remote: first }, { remote: second }, { remote: other },
+    { remote: first },
+  ]);
+  expect(findRemote({ host: 'other.example', path: 'team/repo' })).toBe('origin');
+  expect(readFileSync(logs.requests, 'utf8').trim().split('\n').map(line => JSON.parse(line))).toEqual([
+    { remote: first }, { remote: first }, { remote: second }, { remote: other },
   ]);
 });
 

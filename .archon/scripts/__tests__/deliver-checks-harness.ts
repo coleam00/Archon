@@ -168,12 +168,21 @@ function forgeEnv(
   writeFileSync(
     cli,
     `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolveRemoteUrl } from ${JSON.stringify(FAKE_FORGE)};
 const argv = process.argv.slice(2);
 appendFileSync(${JSON.stringify(logs.forge)}, argv.join(' ') + '\\n');
 const dataFile = argv.indexOf('--data-file');
-if (dataFile >= 0) appendFileSync(${JSON.stringify(logs.requests)}, readFileSync(argv[dataFile + 1], 'utf8') + '\\n');
+const request = dataFile >= 0 ? readFileSync(argv[dataFile + 1], 'utf8') : (argv[argv.indexOf('--data') + 1] ?? '');
+if (dataFile >= 0) appendFileSync(${JSON.stringify(logs.requests)}, request + '\\n');
 const responses = ${JSON.stringify(responses)};
+// The forge owns remote identity, so a script resolves its remotes through it: answer
+// that from the requested remote, and spend none of the scripted responses on it.
 if (responses === null) { process.stderr.write('plugin unavailable'); process.exitCode = 1; }
+else if (argv[1] === 'resolve') {
+  const value = resolveRemoteUrl(JSON.parse(request === '' ? '{}' : request));
+  process.stdout.write(JSON.stringify({ operationId: 'op-resolve', ok: true, result: { op: 'resolve', value } }));
+  process.exitCode = 0;
+}
 else {
   const reads = existsSync(${JSON.stringify(logs.reads)}) ? Number(readFileSync(${JSON.stringify(logs.reads)}, 'utf8')) : 0;
   writeFileSync(${JSON.stringify(logs.reads)}, String(reads + 1));

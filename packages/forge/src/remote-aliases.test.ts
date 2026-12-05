@@ -101,6 +101,30 @@ test.each(['unclaimed.example', 'other.example', 'ssh.forge.example'])(
   }
 );
 
+test.each([false, true].map(reversed => ({ reversed })))(
+  'refuses aliases that chain into two identities (reversed: $reversed)',
+  async ({ reversed }) => {
+    const declared = {
+      'ssh.forge.example': 'forge.example',
+      'forge.example': 'archive.example',
+    };
+    await expect(
+      discoverPlugins({
+        config: config([
+          {
+            ...metadata,
+            hosts: ['forge.example', 'archive.example'],
+            remoteAliases: reversed
+              ? { 'forge.example': 'archive.example', 'ssh.forge.example': 'forge.example' }
+              : declared,
+          },
+        ]),
+        env: {},
+      })
+    ).rejects.toMatchObject({ kind: 'invalid_response' });
+  }
+);
+
 test('an alias may target a configured host served by the same plugin', async () => {
   const discovery = await discoverPlugins({
     config: config(

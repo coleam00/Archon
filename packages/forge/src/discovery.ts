@@ -421,27 +421,48 @@ function bindPluginHosts(
     claim(host, plugin);
     hostConfig.set(normalizeHost(host), value);
   }
+  return { byHost, remoteAliases: bindRemoteAliases(plugins, byHost), hostConfig };
+}
+
+/**
+ * Every plugin's declared remote aliases, alias host to canonical host. Aliases do not
+ * chain: a canonical host that is itself an alias key would give one repository two
+ * identities, so discovery refuses it once every alias is bound, whichever order they
+ * were declared in.
+ */
+function bindRemoteAliases(
+  plugins: readonly DiscoveredPlugin[],
+  byHost: ReadonlyMap<string, DiscoveredPlugin>
+): Map<string, string> {
   const remoteAliases = new Map<string, string>();
+  const bind = (plugin: DiscoveredPlugin, aliasHost: string, canonicalHost: string): void => {
+    const alias = normalizeHost(aliasHost);
+    const canonical = normalizeHost(canonicalHost);
+    const existing = remoteAliases.get(alias);
+    const owner = byHost.get(alias) ?? byHost.get(existing ?? '');
+    if ((owner && owner !== plugin) || (existing !== undefined && existing !== canonical)) {
+      throw new PluginDiscoveryError('duplicate_host', `duplicate forge plugin claim for ${alias}`);
+    }
+    if (byHost.get(canonical) !== plugin) {
+      throw new PluginDiscoveryError(
+        'invalid_response',
+        `plugin ${plugin.metadata.name} remote alias ${alias} targets an unserved host ${canonical}`
+      );
+    }
+    remoteAliases.set(alias, canonical);
+  };
   for (const plugin of plugins) {
     for (const [aliasHost, canonicalHost] of Object.entries(plugin.metadata.remoteAliases ?? {})) {
-      const alias = normalizeHost(aliasHost);
-      const canonical = normalizeHost(canonicalHost);
-      const existing = remoteAliases.get(alias);
-      const owner = byHost.get(alias) ?? byHost.get(existing ?? '');
-      if ((owner && owner !== plugin) || (existing !== undefined && existing !== canonical)) {
-        throw new PluginDiscoveryError(
-          'duplicate_host',
-          `duplicate forge plugin claim for ${alias}`
-        );
-      }
-      if (byHost.get(canonical) !== plugin) {
-        throw new PluginDiscoveryError(
-          'invalid_response',
-          `plugin ${plugin.metadata.name} remote alias ${alias} targets an unserved host ${canonical}`
-        );
-      }
-      remoteAliases.set(alias, canonical);
+      bind(plugin, aliasHost, canonicalHost);
     }
   }
-  return { byHost, remoteAliases, hostConfig };
+  for (const [alias, canonical] of remoteAliases) {
+    if (remoteAliases.has(canonical)) {
+      throw new PluginDiscoveryError(
+        'invalid_response',
+        `forge plugin remote alias ${alias} targets alias ${canonical}; aliases do not chain`
+      );
+    }
+  }
+  return remoteAliases;
 }
