@@ -124,10 +124,11 @@ A build running from inside an Archon home's `workspaces/` directory, such as a 
 - No network access (CLI and server can't share database across different hosts)
 
 Every Archon process on a machine shares one SQLite file, and SQLite lets one writer at a
-time hold its lock. When another process holds the lock past the 5-second busy timeout,
-replayable operations keep waiting instead of failing: a single statement retries, and a
-transaction rolls back and reruns from the start, with a growing pause of up to 2 seconds between
-attempts. There is no deadline, so a run whose write is waiting stays alive until the lock
+time hold its lock. A transaction takes that lock when it begins (`BEGIN IMMEDIATE`), so
+it never has to roll back because another process wrote between its reads and its writes.
+When another process holds the lock past the 5-second busy timeout, a statement or a
+transaction's `BEGIN` keeps waiting instead of failing: it retries with a growing pause of
+up to 2 seconds between attempts. There is no deadline, so a run whose write is waiting stays alive until the lock
 clears. While it waits, Archon logs `db.sqlite_busy_waiting` at warn level every 30
 seconds. A repeating warning points at a process that is holding the lock. Other SQLite
 errors still fail right away. Schema convergence uses the same retry policy during

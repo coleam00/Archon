@@ -64,8 +64,8 @@ const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).joi
 /**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
  * can reserve the same checkout, and starts of one workflow on one item can name different
- * resources, so one lock covers every slot. SQLite already serializes writers, and replays
- * a transaction whose read snapshot went stale before it wrote.
+ * resources, so one lock covers every slot. On SQLite every transaction already holds the
+ * database's write lock from BEGIN.
  */
 export async function lockAdmission(query: TransactionQuery): Promise<void> {
   if (getDatabaseType() === 'postgresql') await query('SELECT pg_advisory_xact_lock(1797)');

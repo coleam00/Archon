@@ -205,23 +205,17 @@ export class SqliteAdapter implements IDatabase {
     fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
   ): Promise<T> {
     this.assertNotInOwnTransaction();
-    // A busy snapshot requires replaying the whole transaction, never a single statement.
     const execute = this.execute.bind(this);
     const runOnce = async (): Promise<T> => {
-      // Remember busy errors even when the callback catches or wraps them.
-      let busy: SQLiteError | undefined;
-      const blockQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
-        try {
-          return await execute<U>(sql, params);
-        } catch (error) {
-          if (isSqliteBusy(error)) busy = error;
-          throw error;
-        }
-      };
-      await execute('BEGIN');
+      // IMMEDIATE takes the write lock at BEGIN, waiting for it under busy_timeout. A
+      // deferred BEGIN took it at the first write instead, and when another process had
+      // committed since the block's first read, that write failed SQLITE_BUSY_SNAPSHOT
+      // however long it waited: the block rolled back and reran while every other call
+      // in this process queued behind it. Holding the lock from BEGIN, in WAL mode no
+      // statement in the block, COMMIT included, can fail busy.
+      await execute('BEGIN IMMEDIATE');
       try {
-        const result = await this.transactionScope.run(this, () => fn(blockQuery));
-        if (busy) throw busy;
+        const result = await this.transactionScope.run(this, () => fn(execute));
         await execute('COMMIT');
         return result;
       } catch (e) {
@@ -230,11 +224,11 @@ export class SqliteAdapter implements IDatabase {
         } catch (rollbackError) {
           getLog().error({ err: rollbackError as Error }, 'db.sqlite_transaction_rollback_failed');
         }
-        throw busy ?? e;
+        throw e;
       }
     };
-    // A busy failure anywhere in the block, COMMIT included, has already rolled back,
-    // so the block reruns from BEGIN against fresh state.
+    // BEGIN IMMEDIATE fails SQLITE_BUSY when another process holds the write lock past
+    // busy_timeout. Nothing in the block has run, so it is retried from BEGIN.
     return this.serialize(() => retryWhileBusy('transaction', runOnce));
   }
 

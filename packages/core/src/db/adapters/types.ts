@@ -26,9 +26,10 @@ export interface IDatabase {
    * Execute a callback within a database transaction.
    * All queries using the provided function are atomic -
    * they either all commit or all roll back on error.
-   * `fn` may run more than once: after a lock conflict (SQLite busy, PostgreSQL deadlock
-   * or serialization failure) the adapter rolls back and reruns the whole callback, so
-   * it must have no effects outside the transaction.
+   * `fn` may run more than once: after a PostgreSQL deadlock or serialization failure
+   * the adapter rolls back and reruns the whole callback, so it must have no effects
+   * outside the transaction. SQLite takes the write lock before `fn` runs, so it waits
+   * instead of rerunning.
    * @param fn - Callback receiving a transaction-scoped query function
    * @returns The callback's return value
    */
@@ -145,10 +146,9 @@ export interface SqlDialect {
   /**
    * Suffix for a SELECT whose rows a later write in the same transaction depends on:
    * ` FOR UPDATE` on Postgres (` FOR UPDATE OF <table>` when named), empty on SQLite.
-   * SQLite needs no row lock: the adapter serializes transactions on one connection,
-   * and a cross-process writer that commits between the read and the write fails the
-   * deferred transaction's read-to-write upgrade with SQLITE_BUSY, which the adapter
-   * answers by rerunning the whole transaction.
+   * SQLite needs no row lock: the adapter serializes transactions on one connection and
+   * opens each with BEGIN IMMEDIATE, so no other process writes between the read and
+   * the write.
    * @param table - Table or alias to lock when the SELECT joins others
    */
   rowLock(table?: string): string;
