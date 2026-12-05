@@ -495,8 +495,10 @@ assistants:
 
 Both `baseUrl` and the provider's exact `credential` reference are required to
 select a gateway. `headers` is optional and carries only non-secret HTTP headers.
-Invalid URLs, URL userinfo, query strings, fragments, authentication/cookie
-headers, unknown credential references, and CRLF/control characters are refused.
+`baseUrl` must be HTTPS; plain HTTP is accepted only for loopback hosts. Invalid
+URLs, URL userinfo, query strings, fragments, authentication/cookie headers,
+unknown credential references, and CR/LF and HTTP-forbidden control characters
+are refused.
 Do not put API keys in YAML, headers, URL paths, model aliases, or CLI arguments.
 
 Connect the gateway key using the existing masked prompt or piped stdin:

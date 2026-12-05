@@ -242,6 +242,15 @@ describe('gateway routing on every Codex process', () => {
       expect(JSON.stringify(chunks)).not.toContain(secret);
     }
   });
+  test('a process exit after an error notification never exposes the key', async () => {
+    const { provider } = providerWith({
+      notifications: [errorNotification(`rejected ${secret}`, false)],
+      exitCode: 1,
+    });
+    const chunks = await run(provider, options);
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'result', isError: true }));
+    expect(JSON.stringify(chunks)).not.toContain(secret);
+  });
 });
 
 /** A provider on a fake app-server that plays `script` for every turn. */

@@ -16,9 +16,13 @@ export type GatewayCredential = keyof typeof GATEWAY_CREDENTIAL_ENV;
 
 const baseUrlSchema = z
   .string()
-  .regex(/^https?:\/\/[^/?#@\s\\]+(?:\/[^?#\s\\]*)?$/, {
-    error: 'expected an HTTP(S) base URL without userinfo, query, fragment, or whitespace',
-  })
+  .regex(
+    /^(?:https:\/\/[^/?#@\s\\]+(?:\/[^?#\s\\]*)?|http:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:\/[^?#\s\\]*)?)$/,
+    {
+      error:
+        'expected an HTTPS base URL without userinfo, query, fragment, or whitespace; plain HTTP is allowed only for loopback hosts',
+    }
+  )
   .url();
 const authHeaderNames = [
   'authorization',

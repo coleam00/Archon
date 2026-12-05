@@ -458,7 +458,7 @@ export class AppServerConnection {
       end,
       !this.responded,
       stderrEvidence(this.stderrTail, this.credentialValues),
-      errors
+      errors.map(error => redactCredentialValues(error, this.credentialValues))
     );
   }
 

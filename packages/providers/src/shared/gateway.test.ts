@@ -36,6 +36,8 @@ for (const [credential, strict, runtime] of [
       'https://gateway.example.com/#secret',
       'https://gateway.example.com/\n',
       'https://gateway.example.com\\user@evil.test',
+      'http://gateway.example.com/v1',
+      'http://10.0.0.5:8085/v1',
     ].map(baseUrl => ({ ...route, baseUrl })),
     ...[
       'Authorization',
@@ -59,6 +61,18 @@ for (const [credential, strict, runtime] of [
   test(`${credential}: invalid routes are refused in every authored scope`, () => {
     for (const scope of ['install', 'run', 'snapshot'] as const) {
       for (const config of badRoutes) expect(() => strict(config, scope)).toThrow();
+    }
+  });
+  test(`${credential}: loopback HTTP is the only cleartext route`, () => {
+    for (const baseUrl of [
+      'http://127.0.0.1:8085/v1',
+      'http://localhost:8085/v1',
+      'http://[::1]:8085/v1',
+    ]) {
+      for (const scope of ['install', 'run', 'snapshot'] as const) {
+        expect(strict({ ...route, baseUrl }, scope)).toEqual({ ...route, baseUrl });
+      }
+      expect(runtime({ ...route, baseUrl })).toEqual({ ...route, baseUrl });
     }
   });
   test(`${credential}: runtime must not prune an invalid route into native auth`, () => {
