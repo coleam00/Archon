@@ -11,6 +11,27 @@ export const TEST_ISOLATION_DIRECTIVE = '// @archon-test-isolated';
 export const WINDOWS_TEST_DIRECTIVE = '// @archon-test-windows';
 
 /**
+ * Marks a test file as scheduled-only: a normal run (`bun run test`, `check:changed`, the test
+ * jobs of a pull request or a push) skips it, and CI's daily scheduled run on `dev` runs it
+ * (`bun run test --scheduled`). Naming the file runs it as usual. Placed like
+ * `WINDOWS_TEST_DIRECTIVE`.
+ */
+export const SCHEDULED_TEST_DIRECTIVE = '// @archon-test-scheduled';
+
+/** The sets a file-level marker puts a test file in; each runs with `bun run test --<set>`. */
+export const TEST_SET_DIRECTIVES = {
+  windows: WINDOWS_TEST_DIRECTIVE,
+  scheduled: SCHEDULED_TEST_DIRECTIVE,
+} as const;
+export type TestSet = keyof typeof TEST_SET_DIRECTIVES;
+
+/** The set `--windows` or `--scheduled` names, when those are the whole argument list. */
+export function testSetFlag(args: readonly string[]): TestSet | undefined {
+  if (args.length !== 1) return undefined;
+  return (Object.keys(TEST_SET_DIRECTIVES) as TestSet[]).find(set => args[0] === `--${set}`);
+}
+
+/**
  * The line `package-tests.ts` ends each group with, as `update-test-weights.ts` reads it back
  * from a CI log: package, first selector and wall seconds, which feed `partitionTestGroups`.
  * The CPU and memory fields after them are for people comparing runs.
@@ -25,14 +46,41 @@ function leadingCommentLines(source: string): string[] {
   return end === -1 ? lines : lines.slice(0, end);
 }
 
-/** Whether a test file's source carries `WINDOWS_TEST_DIRECTIVE` in its leading comment lines. */
-export function hasWindowsTestDirective(source: string): boolean {
-  return leadingCommentLines(source).includes(WINDOWS_TEST_DIRECTIVE);
+/** Whether a test file's source carries the set's directive in its leading comment lines. */
+export function hasTestSetDirective(source: string, set: TestSet): boolean {
+  return leadingCommentLines(source).includes(TEST_SET_DIRECTIVES[set]);
 }
 
-/** The files among `files` (relative to `directory`) that carry `WINDOWS_TEST_DIRECTIVE`. */
-export function selectWindowsTestFiles(directory: string, files: readonly string[]): string[] {
-  return files.filter(file => hasWindowsTestDirective(readFileSync(join(directory, file), 'utf8')));
+/** The files among `files` (relative to `directory`) that carry the set's directive. */
+export function selectTestSetFiles(
+  directory: string,
+  files: readonly string[],
+  set: TestSet
+): string[] {
+  return files.filter(file =>
+    hasTestSetDirective(readFileSync(join(directory, file), 'utf8'), set)
+  );
+}
+
+/**
+ * `groups` without the `excluded` files, for a normal run that skips the scheduled set. A group
+ * that selects none of them comes back unchanged, so its selectors, and the weight its first
+ * selector keys in `test-weights.json`, stay. A group that selects one is narrowed to the other
+ * files it selects, and dropped when none remain. `files` is every test file the package has.
+ */
+export function withoutTestFiles(
+  groups: readonly string[][],
+  files: readonly string[],
+  excluded: readonly string[]
+): string[][] {
+  if (excluded.length === 0) return [...groups];
+  const skip = new Set(excluded);
+  return groups.flatMap(group => {
+    const selected = files.filter(file => group.some(selector => file.includes(selector)));
+    if (!selected.some(file => skip.has(file))) return [group];
+    const kept = selected.filter(file => !skip.has(file));
+    return kept.length > 0 ? [kept] : [];
+  });
 }
 
 function readTestSource(packageDirectory: string, file: string): string {

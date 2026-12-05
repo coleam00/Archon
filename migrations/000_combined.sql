@@ -766,6 +766,9 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS refusal
 -- the count is derived from these rows, so no counter has to agree with them.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS grants_limit TEXT;
+-- A fire's own choices for its starts (`trigger fire --config`, `--model`), kept beside
+-- `intent` because an older binary parses that column strictly.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_overrides TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 
@@ -885,6 +888,19 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_merges (
 CREATE TABLE IF NOT EXISTS remote_agent_item_landings (
   item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id),
   branch TEXT NOT NULL,
+  from_run_id TEXT,
+  from_node_path TEXT,
+  recorded_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+-- An item's change (`archon workflow change`, or an applied `archon forge pr.create` on a run
+-- with the item): the forge's identity of the change proposed for it, such as a pull request
+-- URL. A run's end reads the forge through it and records a merge it reports. One row per
+-- item; recording again replaces the row. from_run_id has no foreign key, so run cleanup
+-- keeps the fact.
+CREATE TABLE IF NOT EXISTS remote_agent_item_changes (
+  item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id),
+  change TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
   recorded_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
@@ -1155,14 +1171,23 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_conversation
   ON remote_agent_workflow_runs(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_status
   ON remote_agent_workflow_runs(status);
+-- The dashboard lists one codebase's runs newest first, and counts them by status.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started
+  ON remote_agent_workflow_runs(codebase_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status
+  ON remote_agent_workflow_runs(codebase_id, status);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv
   ON remote_agent_workflow_runs(parent_conversation_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id
   ON remote_agent_workflow_runs(user_id) WHERE user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_run
   ON remote_agent_workflow_runs(parent_run_id) WHERE parent_run_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_workflow_runs_item
-  ON remote_agent_workflow_runs(item_id) WHERE item_id IS NOT NULL;
+-- An item's runs, in start order: the stopped-item read compares start times, so the key
+-- carries one. It replaces the single-column index, which could not answer that comparison
+-- without visiting every run of the item.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started
+  ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL;
+DROP INDEX IF EXISTS idx_workflow_runs_item;
 -- Open-work inbox (#2747): adopter lookup by adopted run.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_adopted_from
   ON remote_agent_workflow_runs(adopted_from_run_id) WHERE adopted_from_run_id IS NOT NULL;

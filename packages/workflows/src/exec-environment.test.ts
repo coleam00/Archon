@@ -44,6 +44,14 @@ describe('hostCliEnvironment', () => {
     expect(env).not.toHaveProperty('PATH');
   });
 
+  it('gives a node with no search path the shim directory alone', () => {
+    delete process.env.PATH;
+    expect(hostCliEnvironment(host, {})).toEqual({
+      ARCHON_CLI_COMMAND: JSON.stringify(command),
+      PATH: installArchonCliShim(command),
+    });
+  });
+
   it('does not stack the shim on a PATH that already starts with it', () => {
     const shim = installArchonCliShim(command);
     const base = shim + delimiter + '/project/bin';

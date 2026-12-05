@@ -48,6 +48,7 @@ export async function runOpenApiGenerator(
       stdin: Bun.file(schemaPath),
       stdout: 'pipe',
       stderr: 'inherit',
+      windowsHide: true,
     });
     // A parent-owned timer rather than Bun's `timeout:` option, for the same
     // reason as the extractor in `archon serve`: the option reports only through
@@ -88,7 +89,7 @@ export function formatApiTypes(output: string): string {
       'format',
       `--stdin-file-path=${OUTPUT_PATH}`,
     ],
-    { input: output, encoding: 'utf8', timeout: GENERATOR_TIMEOUT_MS }
+    { input: output, encoding: 'utf8', timeout: GENERATOR_TIMEOUT_MS, windowsHide: true }
   );
   if (formatted.error) throw formatted.error;
   if (formatted.status !== 0) {

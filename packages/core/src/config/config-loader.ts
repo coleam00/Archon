@@ -218,7 +218,8 @@ const DEFAULT_CONFIG_CONTENT = `# Archon Global Configuration
 #     pi: 1
 #   runs: 6           # optional number of run trees this install executes at once; unset = no limit
 
-# Days an ended run keeps its workflow source snapshot, artifacts and log; its row stays
+# Days an ended run keeps its workflow source snapshot, artifacts, log and streamed
+# provider text; its row and every other event stay
 # retention:
 #   days: 14          # the default; false turns retention off
 `;

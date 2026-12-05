@@ -1,3 +1,4 @@
+// @archon-test-scheduled
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';

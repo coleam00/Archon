@@ -53,38 +53,32 @@ export async function readRequiredContexts(
   branch: string,
   timeoutMs = POLICY_READ_TIMEOUT_MS
 ): Promise<RequiredContextsRead> {
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () =>
-      controller.abort(
-        new Error(`the branch policy read did not answer within ${String(timeoutMs)} ms`)
-      ),
-    timeoutMs
-  );
-  const expired = new Promise<never>((_, reject) =>
-    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {
-      once: true,
-    })
-  );
-  // The requests are aborted too, so a stalled read does not outlive the operation.
-  const bounded: Fetch = (input, init) => fetchImpl(input, { ...init, signal: controller.signal });
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const sibling = new AbortController();
+  // Every request is cancelled at the deadline or when its sibling fails, so neither
+  // outlives the answer: the plugin process exits only once its event loop drains.
+  const signal = AbortSignal.any([deadline, sibling.signal]);
+  const bounded: Fetch = (input, init) => fetchImpl(input, { ...init, signal });
   try {
-    const contexts = await Promise.race([
-      requiredContexts(bounded, token, repo, branch, controller),
-      expired,
-    ]);
-    return { contexts, reason: null };
+    return {
+      contexts: await requiredContexts(bounded, token, repo, branch, sibling),
+      reason: null,
+    };
   } catch (error) {
+    // githubSend reports an aborted request as a failed one; name the deadline instead.
+    if (deadline.aborted)
+      return {
+        contexts: null,
+        reason: `the branch policy read did not answer within ${String(timeoutMs)} ms`,
+      };
     return { contexts: null, reason: error instanceof Error ? error.message : String(error) };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
 /**
  * The contexts `branch` requires: its rulesets and its classic protection. The first of the
- * two reads to fail aborts the other, so a failure comes back at once instead of waiting out
- * the timeout beside a request that can no longer answer.
+ * two reads to fail aborts the other, so the plugin process is not kept alive by a request
+ * whose answer can no longer matter.
  */
 async function requiredContexts(
   fetchImpl: Fetch,

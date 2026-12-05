@@ -167,7 +167,12 @@ it.each(['This is the workflow summary', undefined])(
   async summary => {
     mockExecuteDagWorkflow.mockResolvedValueOnce(summary);
     const result = await startWorkflow();
-    if (!result.success || 'paused' in result || 'handedOff' in result)
+    if (
+      !result.success ||
+      'paused' in result ||
+      'handedOff' in result ||
+      'cancelledByNode' in result
+    )
       throw new Error('Expected completed result');
     expect(result.summary).toBe(summary);
   }
@@ -937,4 +942,61 @@ it('forwards backend image release only after executor writer shutdown', async (
   });
   expect(releaseRunResources).toHaveBeenCalledTimes(1);
   expect(releaseVerificationImages).toHaveBeenCalledWith(run.id, 'env-owned');
+});
+
+describe("the merge of the item's change at the run's end", () => {
+  const onItem = (status: string, overrides: Partial<IWorkflowStore> = {}) =>
+    makeStore({
+      createWorkflowRun: mock(async () => makeRun({ item_id: 'item-1' })),
+      getWorkflowRunStatus: mock(async () => status as 'completed'),
+      getItemChange: mock(async () => null),
+      ...overrides,
+    });
+
+  it('a completing run observes once, through the DAG, before it completes', async () => {
+    const store = onItem('completed');
+    // Counted while the DAG still runs, so a read the finalizer makes later does not count.
+    let readsInDag = 0;
+    mockExecuteDagWorkflow.mockImplementationOnce(async options => {
+      await options.observeItemMerge?.();
+      readsInDag = (store.getItemChange as ReturnType<typeof mock>).mock.calls.length;
+      return undefined;
+    });
+    await startWorkflow({ store });
+    expect(readsInDag).toBe(1);
+    // The finally sees the completed run, and the observation already made is not repeated.
+    expect(store.getItemChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('a run that fails is observed after its terminal write', async () => {
+    mockExecuteDagWorkflow.mockRejectedValueOnce(new Error('node failed'));
+    const store = onItem('failed');
+    await startWorkflow({ store });
+    expect(store.getItemChange).toHaveBeenCalledTimes(1);
+    const [failed] = (store.failWorkflowRun as ReturnType<typeof mock>).mock.invocationCallOrder;
+    const [observed] = (store.getItemChange as ReturnType<typeof mock>).mock.invocationCallOrder;
+    expect(observed).toBeGreaterThan(failed ?? Number.POSITIVE_INFINITY);
+  });
+
+  it('a run cancelled while it executes is observed once its execution ends', async () => {
+    mockExecuteDagWorkflow.mockResolvedValueOnce(undefined);
+    const store = onItem('cancelled');
+    await startWorkflow({ store });
+    expect(store.getItemChange).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['paused', 'running'])('a run left %s is not observed', async status => {
+    mockExecuteDagWorkflow.mockResolvedValueOnce(undefined);
+    const store = onItem(status, { failWorkflowRun: mock(async () => ({ failed: false })) });
+    await startWorkflow({ store });
+    expect(store.getItemChange).not.toHaveBeenCalled();
+  });
+
+  it('a run on no item gets no observation', async () => {
+    mockExecuteDagWorkflow.mockResolvedValueOnce(undefined);
+    const store = makeStore({ getItemChange: mock(async () => null) });
+    await startWorkflow({ store });
+    expect(dagCall()?.observeItemMerge).toBeUndefined();
+    expect(store.getItemChange).not.toHaveBeenCalled();
+  });
 });

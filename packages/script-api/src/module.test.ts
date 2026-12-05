@@ -19,9 +19,12 @@ import {
   items,
   linkItem,
   notice,
+  recordChange,
   recordLanding,
   recordTitle,
   recordMerge,
+  repository,
+  runResult,
   state,
   trigger,
 } from './module';
@@ -30,6 +33,7 @@ import { scriptApiDeclaration } from './text';
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-script-api-')));
 const previous = process.env.ARCHON_CLI_COMMAND;
 const previousRun = process.env.WORKFLOW_ID;
+const previousRepository = process.env.ARCHON_RUN_REPOSITORY;
 
 beforeAll(() => {
   const host = join(root, 'host.ts');
@@ -46,6 +50,11 @@ const answer = (value: unknown, code = 0): void => {
 if (command === 'forge') {
   const request = JSON.parse(readFileSync(args.at(-1)!, 'utf8'));
   if (request.silent) process.exitCode = 1;
+  else if (sub === 'resolve')
+    answer({ operationId: 'x', ok: true, result: { op: sub, value: request.remote.includes('unclaimed')
+      ? { kind: 'none', forge: 'none' }
+      : { kind: 'resolved', forge: 'github', repo: { host: 'github.com:443', path: 'team/repo', hostClaim: true },
+          plugin: { name: 'github', version: '1' } } } });
   else {
     if (request.reason) process.stderr.write(request.reason);
     const itemRecord = request.unrecorded ? { itemRecord: { recorded: false, reason: 'no_merge_time' } } : {};
@@ -72,7 +81,10 @@ if (command === 'forge') {
 } else if (command === 'workflow' && sub === 'items') {
   if (args.includes('broken')) answer({ ok: false, error: 'after is not a cursor this read returned' }, 1);
   else answer({ window: { since: 'a', until: 'b' }, items: [], next: null, args: args.slice(2) });
-} else if (command === 'workflow' && ['link', 'merged', 'landing', 'title'].includes(sub)) {
+} else if (command === 'workflow' && sub === 'result') {
+  if (args[2] === 'elsewhere') answer({ ok: false, runId: args[2], error: 'other_project' }, 1);
+  else answer({ id: args[2], result: { kind: 'none', reason: 'it is running' }, args: args.slice(3) });
+} else if (command === 'workflow' && ['link', 'merged', 'landing', 'change', 'title'].includes(sub)) {
   writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args.slice(1)));
   if (args.includes('missing')) answer({ ok: false, error: 'not_found' }, 1);
   else answer({ answered: sub });
@@ -92,6 +104,8 @@ afterAll(async () => {
   else process.env.ARCHON_CLI_COMMAND = previous;
   if (previousRun === undefined) delete process.env.WORKFLOW_ID;
   else process.env.WORKFLOW_ID = previousRun;
+  if (previousRepository === undefined) delete process.env.ARCHON_RUN_REPOSITORY;
+  else process.env.ARCHON_RUN_REPOSITORY = previousRepository;
 });
 
 function thrownBy(run: () => unknown): unknown {
@@ -190,10 +204,29 @@ test('trigger.fire names the item, declines one, or leaves the host to inherit i
     trigger.fire('/bindings/next.json', {}, options);
     return JSON.parse(readFileSync(join(root, 'trigger.json'), 'utf8'));
   };
-  const config = ['--config', '/bindings/next.json'];
-  expect(sent({ item: 'item-2' })).toEqual([...config, '--item', 'item-2']);
-  expect(sent({ item: null })).toEqual([...config, '--no-item']);
-  expect(sent({})).toEqual(config);
+  const binding = ['--binding', '/bindings/next.json'];
+  expect(sent({ item: 'item-2' })).toEqual([...binding, '--item', 'item-2']);
+  expect(sent({ item: null })).toEqual([...binding, '--no-item']);
+  expect(sent({})).toEqual(binding);
+});
+
+test('trigger.fire passes the config layer and the model rebindings it was given', () => {
+  const sent = (options: Parameters<typeof trigger.fire>[2]): unknown => {
+    trigger.fire('/bindings/next.json', {}, options);
+    return JSON.parse(readFileSync(join(root, 'trigger.json'), 'utf8'));
+  };
+  // The binding file, then the two choices for these starts, in the order a reader expects.
+  expect(sent({ config: '/cfg/one-off.yaml', model: ['large=pi/x', '@reviewer=pi/y'] })).toEqual([
+    '--binding',
+    '/bindings/next.json',
+    '--config',
+    '/cfg/one-off.yaml',
+    '--model',
+    'large=pi/x',
+    '--model',
+    '@reviewer=pi/y',
+  ]);
+  expect(sent({ model: [] })).toEqual(['--binding', '/bindings/next.json']);
 });
 
 test('notice sends its text after the labels, and a refusal is the host error', () => {
@@ -222,6 +255,37 @@ test("item reads this run's item, null when the run is on none, and a host failu
   const failure = thrownBy(() => item());
   expect(failure).toBeInstanceOf(HostCommandError);
   expect((failure as Error).message).toContain('database locked');
+});
+
+test('repository reads the run repository the engine delivered, resolving a registered URL', () => {
+  const read = (value: string | undefined): unknown => {
+    if (value === undefined) delete process.env.ARCHON_RUN_REPOSITORY;
+    else process.env.ARCHON_RUN_REPOSITORY = value;
+    return repository();
+  };
+  // A named repository is the answer as it stands: no host call, so no host is needed.
+  const cli = process.env.ARCHON_CLI_COMMAND;
+  process.env.ARCHON_CLI_COMMAND = '';
+  try {
+    expect(read(JSON.stringify({ repo: { host: 'forge.example', path: 'team/repo' } }))).toEqual({
+      host: 'forge.example',
+      path: 'team/repo',
+    });
+    expect(read('null')).toBeNull();
+  } finally {
+    process.env.ARCHON_CLI_COMMAND = cli;
+  }
+  // The forge's own repo comes back unchanged, with its host claim.
+  expect(read(JSON.stringify({ remote: 'https://github.com:443/team/repo.git' }))).toEqual({
+    host: 'github.com:443',
+    path: 'team/repo',
+    hostClaim: true,
+  });
+  expect(read(JSON.stringify({ remote: 'https://unclaimed.example/team/repo' }))).toBeNull();
+  for (const absent of [undefined, '']) {
+    const failure = thrownBy(() => read(absent));
+    expect(failure).toBeInstanceOf(HostCommandError);
+  }
 });
 
 test('item writes name the run, not an item, and return what the host printed', () => {
@@ -276,6 +340,13 @@ test('item writes name the run, not an item, and return what the host printed', 
     'feature/x',
     '--json',
   ]);
+  expect(sent(() => recordChange('https://forge/pr/7'))).toEqual([
+    'change',
+    ...own,
+    '--change',
+    'https://forge/pr/7',
+    '--json',
+  ]);
 });
 
 test("a refused item write is the typed error with the host's reason", () => {
@@ -303,13 +374,35 @@ test('items hands its query to the host command and returns the page it printed'
   expect((failure as Error).message).toContain('not a cursor');
 });
 
+test("runResult reads a run in this run's project, and a refusal or a container run throws", () => {
+  process.env.WORKFLOW_ID = 'reader';
+  expect(runResult('given')).toEqual({
+    id: 'given',
+    result: { kind: 'none', reason: 'it is running' },
+    args: ['--project-of', 'reader', '--json'],
+  } as never);
+  const refused = thrownBy(() => runResult('elsewhere'));
+  expect(refused).toBeInstanceOf(HostCommandError);
+  expect(refused).toMatchObject({ command: 'workflow result', exitCode: 1 });
+  expect((refused as Error).message).toContain('other_project');
+  const cli = process.env.ARCHON_CLI_COMMAND;
+  delete process.env.ARCHON_CLI_COMMAND;
+  try {
+    const noHost = thrownBy(() => runResult('given'));
+    expect(noHost).toBeInstanceOf(HostCommandError);
+    expect(noHost).toMatchObject({ command: 'workflow result', exitCode: null });
+  } finally {
+    process.env.ARCHON_CLI_COMMAND = cli;
+  }
+});
+
 test('the declaration alone type-checks a script against the forge and state contracts', () => {
   const declaration = join(root, 'archon-script.d.ts');
   const script = join(root, 'script.ts');
   writeFileSync(declaration, scriptApiDeclaration);
   writeFileSync(
     script,
-    `import { ForgeError, ItemWriteError, forge, input, item, linkItem, outcomes, recordLanding, recordMerge, recordTitle, state, trigger } from 'archon:script';
+    `import { ForgeError, ItemWriteError, forge, input, item, linkItem, outcomes, recordChange, recordLanding, recordMerge, recordTitle, runResult, state, trigger } from 'archon:script';
 const repo = { host: 'forge.example', path: 'team/repo' };
 const view = forge('pr.view', { selector: { kind: 'number', ref: { repo, number: 7 } } });
 export const head: string | undefined = view?.pr.head;
@@ -336,10 +429,18 @@ export const created: boolean = linkItem({ kind: 'part_of', to: 'parent' }).crea
 linkItem({ kind: 'part_of', to: 'a', from: 'b' });
 export const first: string = recordMerge({ change: 'pr', at: 'now' }).merge.change;
 export const lands: string = recordLanding('feature/x').branch;
+export const proposed: string = recordChange('pr').change;
 export const titled: string | null | undefined = recordTitle('Ship the order').title;
 export function refusal(error: unknown): string | undefined {
   return error instanceof ItemWriteError ? error.reason : undefined;
 }
+const read = runResult('run-1');
+export const ended: string | null = read.outcome;
+// @ts-expect-error a run that has not completed has no outcome
+export const always: string = read.outcome;
+export const returned: unknown = read.result.kind === 'result' ? read.result.value : read.result.reason;
+// @ts-expect-error a run with no result carries no value
+export const nothing = runResult('run-1').result.value;
 export const rulings: string[] = (item()?.answers ?? []).flatMap(answer =>
   answer.kind === 'ruling' && answer.withdrawn === null ? [answer.text] : []
 );

@@ -2,7 +2,11 @@ import { hostname } from 'node:os';
 import { serializeNodeStateRecord } from '../node-record-serialization';
 import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { PAUSE_CAUSE_METADATA_KEY, type PauseCause } from '../schemas/pause-cause';
-import type { RunCancelReason } from '../schemas/run-terminal-reason';
+import {
+  CANCELLED_BY_NODE_METADATA_KEY,
+  type CancelledByNodeMetadata,
+  type RunCancelReason,
+} from '../schemas/run-terminal-reason';
 import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
 import {
   OPERATOR_PAUSE_METADATA_KEY,
@@ -26,10 +30,9 @@ import { attentionAskRecord } from './attention-writes';
 import type { NodeStateEventInput, ObservabilityEventInput } from './event-types';
 
 /**
- * A run `deleteOldWorkflowRuns` deleted, or whose files `retireRunFiles` claimed: enough
- * to locate its files on disk. The caller removes them; the store owns rows, not the paths
- * a run wrote. A run that left asks or waits open, has a sub-run or adopter that has not
- * ended, is kept and not returned.
+ * Enough of a run to locate its files on disk: one `deleteOldWorkflowRuns` deleted, whose
+ * files the caller removes, or one `listRunFilesRetention` listed, eligible or kept with its
+ * reason. The store owns rows, not the paths a run wrote.
  */
 export type DeletedWorkflowRun = Pick<WorkflowRun, 'id' | 'output_root' | 'codebase_id'>;
 
@@ -51,6 +54,20 @@ export interface RunFilesRetention {
   eligible: DeletedWorkflowRun[];
   kept: { run: DeletedWorkflowRun; reason: RunFilesKeptReason }[];
 }
+
+/**
+ * Event rows a retention pass removes (or would remove) from runs past the window, or that
+ * the store keeps every event because its logs are append-only.
+ */
+export type RunEventRetention = { kind: 'events'; events: number } | { kind: 'append_only' };
+
+/**
+ * One batch of event retention: the rows it deleted, and where the next batch starts. `next`
+ * is opaque and only the issuing store reads it; null means the pass has reached the end.
+ */
+export type RunEventRetentionBatch =
+  | { kind: 'events'; events: number; next: string | null }
+  | { kind: 'append_only' };
 
 /** Durable wait outcome committed atomically with consumption of its active cursor. */
 export interface WorkflowWaitCompletion {
@@ -156,6 +173,18 @@ export function sourceReleaseMetadata(
     continuation_retry_at: release.retryAt,
     [PAUSE_CAUSE_METADATA_KEY]: 'source_release' satisfies PauseCause,
   };
+}
+
+/**
+ * What a won cancellation merges into the run's metadata: the ending `cancel:` node, or nothing
+ * for every other cancel. A store merges it only into a run that had not failed, so a run
+ * another writer failed first ends as a plain cancel that names no node.
+ */
+export function cancelledByNodeMetadata(
+  event: WorkflowCancellationEventDetails | undefined
+): { [CANCELLED_BY_NODE_METADATA_KEY]: CancelledByNodeMetadata } | undefined {
+  if (event?.cancel_reason !== 'halt_node') return undefined;
+  return { [CANCELLED_BY_NODE_METADATA_KEY]: { node_id: event.step_name, reason: event.reason } };
 }
 
 /** The row every store's source release commits with its write. */
@@ -284,12 +313,17 @@ export const FAN_OUT_CANCEL_REASONS = [
 ] as const;
 export type FanOutCancelReason = (typeof FAN_OUT_CANCEL_REASONS)[number];
 
-export interface WorkflowCancellationEventDetails {
+/** A cancellation's event details; a `cancel:` node always names itself and gives its reason. */
+export type WorkflowCancellationEventDetails = {
   warnings?: string[];
-  step_name?: string;
-  reason?: string;
-  /** Categorical cause, reported to telemetry; `reason` is free text and never is. */
-  cancel_reason?: RunCancelReason;
   /** A start refused because this run held its item (`holdsItem`), so item reads can name it. */
   held_by_run_id?: string;
-}
+} & (
+  | {
+      step_name?: string;
+      reason?: string;
+      /** Categorical cause, reported to telemetry; `reason` is free text and never is. */
+      cancel_reason?: Exclude<RunCancelReason, 'halt_node'>;
+    }
+  | { step_name: string; reason: string; cancel_reason: 'halt_node' }
+);

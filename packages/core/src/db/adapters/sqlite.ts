@@ -2,12 +2,14 @@
  * SQLite adapter using bun:sqlite
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Database, SQLiteError, type SQLQueryBindings } from 'bun:sqlite';
+import { Database, SQLiteError, constants, type SQLQueryBindings } from 'bun:sqlite';
 import { existsSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
-import type { IDatabase, QueryResult, SqlDialect } from './types';
+import { pathToFileURL } from 'node:url';
+import type { IDatabase, QueryResult, SqlDialect, TransactionOptions } from './types';
 import { createLogger } from '@archon/paths';
 import { APP_VERSION } from '../schema-version';
+import { DatabaseSchemaNotCurrentError } from './read-only';
 import {
   isSqliteSchemaCurrent,
   recordSqliteSchemaFingerprint,
@@ -64,7 +66,38 @@ export class SqliteAdapter implements IDatabase {
     SqliteAdapter.prototype.createSchema,
   ]);
 
-  constructor(dbPath: string) {
+  /**
+   * With `readOnly`, the file must exist and be at this build's schema: no data is created,
+   * migrated or written, and SQLite itself refuses a write on the connection. In WAL mode
+   * the reader takes no lock a writer waits on. Like any reader of a WAL database it uses
+   * the `-shm` shared-memory index, which it may update, or create beside a `-wal` that has
+   * none; the index holds no data.
+   */
+  constructor(dbPath: string, { readOnly = false }: { readOnly?: boolean } = {}) {
+    if (readOnly) {
+      // A reader of a WAL database needs its `-shm` index, which a read-only connection
+      // cannot create. With no `-wal`, every committed page is in the main file (no writer
+      // has it open), so it is read as immutable: SQLite then creates and locks nothing. A
+      // writer that opens it meanwhile writes to a WAL this reader does not see.
+      // SQLITE_OPEN_URI: a build without URI filenames compiled in (Bun's on Linux) would
+      // otherwise take the URI as a literal file name.
+      this.db = existsSync(`${dbPath}-wal`)
+        ? new Database(dbPath, { readonly: true })
+        : new Database(
+            `${pathToFileURL(dbPath).href}?immutable=1`,
+            constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI
+          );
+      this.db.run('PRAGMA busy_timeout = 5000');
+      try {
+        const digest = SqliteAdapter.schemaDigest;
+        if (!this.db.transaction(() => isSqliteSchemaCurrent(this.db, digest)).deferred())
+          throw new DatabaseSchemaNotCurrentError(dbPath);
+      } catch (error) {
+        this.db.close();
+        throw error;
+      }
+      return;
+    }
     // Ensure directory exists
     const dir = dirname(dbPath);
     if (!existsSync(dir)) {
@@ -169,26 +202,27 @@ export class SqliteAdapter implements IDatabase {
   }
 
   async withTransaction<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    { readOnly = false }: TransactionOptions = {}
   ): Promise<T> {
     this.assertNotInOwnTransaction();
-    // A busy snapshot requires replaying the whole transaction, never a single statement.
     const execute = this.execute.bind(this);
-    const runOnce = async (): Promise<T> => {
-      // Remember busy errors even when the callback catches or wraps them.
-      let busy: SQLiteError | undefined;
-      const blockQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
-        try {
-          return await execute<U>(sql, params);
-        } catch (error) {
-          if (isSqliteBusy(error)) busy = error;
-          throw error;
-        }
-      };
-      await execute('BEGIN');
+    return this.serialize(async () => {
+      if (readOnly) {
+        // A deferred BEGIN takes no lock until the first read, which pins one WAL snapshot
+        // and never waits on a writer. query_only makes a write fail instead of upgrading
+        // to the writer lock, where a stale snapshot would fail SQLITE_BUSY_SNAPSHOT.
+        await execute('BEGIN');
+        await execute('PRAGMA query_only = ON');
+      } else {
+        // IMMEDIATE takes the write lock at BEGIN, so another process's commit can't make a
+        // later write fail SQLITE_BUSY_SNAPSHOT, as a deferred BEGIN's could. In WAL mode
+        // nothing after BEGIN fails busy. Only BEGIN is retried (busy past busy_timeout,
+        // before the block ran), so the block runs once.
+        await retryWhileBusy('transaction', () => execute('BEGIN IMMEDIATE'));
+      }
       try {
-        const result = await this.transactionScope.run(this, () => fn(blockQuery));
-        if (busy) throw busy;
+        const result = await this.transactionScope.run(this, () => fn(execute));
         await execute('COMMIT');
         return result;
       } catch (e) {
@@ -197,12 +231,11 @@ export class SqliteAdapter implements IDatabase {
         } catch (rollbackError) {
           getLog().error({ err: rollbackError as Error }, 'db.sqlite_transaction_rollback_failed');
         }
-        throw busy ?? e;
+        throw e;
+      } finally {
+        if (readOnly) await execute('PRAGMA query_only = OFF');
       }
-    };
-    // A busy failure anywhere in the block, COMMIT included, has already rolled back,
-    // so the block reruns from BEGIN against fresh state.
-    return this.serialize(() => retryWhileBusy('transaction', runOnce));
+    });
   }
 
   /**
@@ -619,6 +652,14 @@ export class SqliteAdapter implements IDatabase {
       CREATE TABLE IF NOT EXISTS remote_agent_item_landings (
         item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id),
         branch TEXT NOT NULL,
+        from_run_id TEXT,
+        from_node_path TEXT,
+        recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      -- An item's change, such as its pull request URL; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_item_changes (
+        item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id),
+        change TEXT NOT NULL,
         from_run_id TEXT,
         from_node_path TEXT,
         recorded_at TEXT NOT NULL DEFAULT (datetime('now'))

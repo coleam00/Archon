@@ -1,8 +1,8 @@
 /**
  * Row writes on workflow runs that are not lifecycle transitions: partial
  * updates, activity stamps, the checkout baseline, tool-call attention, the
- * write-back claim, and deleting terminal runs. Re-exported from the
- * `./workflows` entry.
+ * write-back claim, deleting terminal runs, and run retention's file claim and event
+ * deletion. Re-exported from the `./workflows` entry.
  */
 
 import { mutableRunMetadata } from '@archon/workflows/schemas/run-metadata';
@@ -19,10 +19,13 @@ import {
   type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
 import {
+  DISPOSABLE_PROVIDER_EVENT_TYPES,
   WorkflowRunDeleteRefusedError,
   liveAdoptersRefusal,
   liveDescendantsRefusal,
   type DeletedWorkflowRun,
+  type RunEventRetention,
+  type RunEventRetentionBatch,
   type RunFilesKeptReason,
   type RunFilesRetention,
 } from '@archon/workflows/store';
@@ -352,11 +355,31 @@ function endedBefore(): string {
   return `COALESCE(completed_at, active_phase_started_at, started_at) < ${getDialect().nowMinusDays(1)}`;
 }
 
-/** Every guard that keeps an old run, its row and its files. */
-const ENDED_AND_UNREFERENCED = `status IN (${terminalList})
-           AND ${NO_OPEN_ASKS}
-           AND ${NO_LIVE_DESCENDANTS}
-           AND ${NO_LIVE_ADOPTERS}`;
+/**
+ * Every guard that keeps an old run, its row and its files: each predicate holds for a run it
+ * does not keep, keyed by the reason run-file retention reports when it fails, in the order
+ * the listing tests them (string keys keep insertion order). The claims require every
+ * predicate and the listing names the first that fails, so both read this one table; the
+ * `Record` makes a guard without a reason, or a reason without a guard, a type error.
+ */
+const RETENTION_GUARDS: Record<RunFilesKeptReason, string> = {
+  not_ended: `status IN (${terminalList})`,
+  open_asks_or_waits: NO_OPEN_ASKS,
+  live_sub_run: NO_LIVE_DESCENDANTS,
+  live_continuation: NO_LIVE_ADOPTERS,
+};
+const retentionGuards = Object.entries(RETENTION_GUARDS) as [RunFilesKeptReason, string][];
+
+/** Every guard holds: what `deleteOldWorkflowRuns` and `retireRunFiles` claim under their lock. */
+const ENDED_AND_UNREFERENCED = retentionGuards
+  .map(([, keeps]) => `(${keeps})`)
+  .join('\n           AND ');
+
+/** The reason of the first guard that fails, or NULL when the run is eligible. */
+const FIRST_KEPT_REASON = `CASE ${retentionGuards
+  .map(([reason, keeps]) => `WHEN NOT (${keeps}) THEN '${reason}'`)
+  .join('\n                   ')}
+              END`;
 
 function assertWindowDays(olderThanDays: number): void {
   if (!Number.isInteger(olderThanDays) || olderThanDays < 0) {
@@ -375,8 +398,7 @@ function assertWindowDays(olderThanDays: number): void {
  * resumes between the select and the delete would otherwise be deleted while running, and
  * its files removed. `FOR UPDATE` makes such a resume wait for this transaction, and a resume
  * that committed first leaves its row failing the status check, so it is not selected.
- * SQLite needs no lock: a write committed after this transaction read reruns it from the
- * start. A sub-run that starts in between is the gap `NO_LIVE_DESCENDANTS` already accepts.
+ * SQLite needs no lock: the transaction holds the write lock from BEGIN. A sub-run that starts in between is the gap `NO_LIVE_DESCENDANTS` already accepts.
  */
 export async function deleteOldWorkflowRuns(
   olderThanDays: number
@@ -413,19 +435,15 @@ export async function deleteOldWorkflowRuns(
 
 /**
  * The runs that ended more than `olderThanDays` days ago (`endedBefore`) whose files were
- * never retired, eligible or kept with the first guard that keeps them. The guards are those
- * `deleteOldWorkflowRuns` applies; reads only.
+ * never retired, eligible or kept with the first of `RETENTION_GUARDS` that keeps them, the
+ * guards `retireRunFiles` and `deleteOldWorkflowRuns` claim by; reads only.
  */
 export async function listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention> {
   assertWindowDays(olderThanDays);
   try {
     const result = await pool.query<DeletedWorkflowRun & { kept: RunFilesKeptReason | null }>(
       `SELECT id, output_root, codebase_id,
-              CASE WHEN status NOT IN (${terminalList}) THEN 'not_ended'
-                   WHEN NOT (${NO_OPEN_ASKS}) THEN 'open_asks_or_waits'
-                   WHEN NOT (${NO_LIVE_DESCENDANTS}) THEN 'live_sub_run'
-                   WHEN NOT (${NO_LIVE_ADOPTERS}) THEN 'live_continuation'
-              END AS kept
+              ${FIRST_KEPT_REASON} AS kept
          FROM remote_agent_workflow_runs
         WHERE files_retired_at IS NULL AND ${endedBefore()}
         ORDER BY COALESCE(completed_at, active_phase_started_at, started_at), id`,
@@ -447,25 +465,24 @@ export async function listRunFilesRetention(olderThanDays: number): Promise<RunF
 
 /**
  * Record `files_retired_at` on each listed run still past the window (`endedBefore`) and
- * eligible, and
- * return exactly those. The select locks what it returns, as `deleteOldWorkflowRuns` does:
- * a resume waits for this transaction and then misses its claim, and of two passes the
- * second finds the run retired. The SQLite adapter refuses `UPDATE ... RETURNING`, so this
+ * eligible, and return exactly the ids it stamped. The select locks what it returns, as
+ * `deleteOldWorkflowRuns` does: a resume waits for this transaction and then misses its
+ * claim, and of two passes the second finds the run retired. The SQLite adapter refuses `UPDATE ... RETURNING`, so this
  * selects the rows and then updates exactly those ids.
  */
 export async function retireRunFiles(
   runIds: readonly string[],
   olderThanDays: number
-): Promise<{ runs: DeletedWorkflowRun[] }> {
+): Promise<{ runIds: string[] }> {
   assertWindowDays(olderThanDays);
   try {
     return await getDatabase().withTransaction(async query => {
-      const runs: DeletedWorkflowRun[] = [];
+      const claimed: string[] = [];
       for (let start = 0; start < runIds.length; start += DELETE_CHUNK) {
         const chunk = runIds.slice(start, start + DELETE_CHUNK);
         const list = chunk.map((_, index) => `$${String(index + 2)}`).join(', ');
-        const selected = await query<DeletedWorkflowRun>(
-          `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
+        const selected = await query<{ id: unknown }>(
+          `SELECT id FROM remote_agent_workflow_runs
            WHERE id IN (${list})
              AND files_retired_at IS NULL
              AND ${endedBefore()}
@@ -480,15 +497,149 @@ export async function retireRunFiles(
             WHERE id IN (${claim})`,
           ids
         );
-        runs.push(...selected.rows);
+        claimed.push(...ids);
       }
-      return { runs };
+      return { runIds: claimed };
     });
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, olderThanDays }, 'db.run_files_retire_failed');
     throw new Error(`Failed to retire run files: ${err.message}`);
   }
+}
+
+const disposableTypes = DISPOSABLE_PROVIDER_EVENT_TYPES.map(type => `'${type}'`).join(', ');
+
+type EventTable = 'remote_agent_workflow_events' | 'remote_agent_workflow_event_archive';
+
+/**
+ * The one rule for which rows of `table` retention deletes: disposable provider events
+ * (`DISPOSABLE_PROVIDER_EVENT_TYPES`) of runs past the window and its guards, except each
+ * attempt's first event (`seq` 0). Provider history orders a node's attempts by where each
+ * first appears and continues a saved cursor from its attempt, so an attempt must never lose
+ * every row; a missing or unreadable `seq` keeps the row too. The archive is
+ * held to the same rule: an earlier deletion, such as a resume's cleanup, can move a run's
+ * events there while its row stays. The runs table stays unaliased, because the guards name
+ * it. `$1` is the window. Built per call: the SQL is the connected dialect's.
+ */
+function disposableRunEvents(table: EventTable): string {
+  return `${table}.workflow_run_id = remote_agent_workflow_runs.id
+   AND ${table}.event_type = 'provider_event'
+   AND ${getDialect().jsonText(`${table}.data`, 'event.type')} IN (${disposableTypes})
+   AND CAST(${getDialect().jsonText(`${table}.data`, 'seq')} AS BIGINT) <> 0
+   AND ${endedBefore()}
+   AND ${ENDED_AND_UNREFERENCED}`;
+}
+
+export async function countRunEventsPastRetention(
+  olderThanDays: number
+): Promise<RunEventRetention> {
+  assertWindowDays(olderThanDays);
+  const count = (table: EventTable) =>
+    `(SELECT COUNT(*) FROM ${table} CROSS JOIN remote_agent_workflow_runs
+       WHERE ${disposableRunEvents(table)})`;
+  try {
+    const result = await pool.query<{ live: number | string; archived: number | string }>(
+      `SELECT ${count('remote_agent_workflow_events')} AS live,
+              ${count('remote_agent_workflow_event_archive')} AS archived`,
+      [olderThanDays]
+    );
+    const row = result.rows[0];
+    return { kind: 'events', events: Number(row?.live ?? 0) + Number(row?.archived ?? 0) };
+  } catch (error) {
+    const err = error as Error;
+    getLog().error({ err, olderThanDays }, 'db.run_events_retention_count_failed');
+    throw new Error(`Failed to count retained run events: ${err.message}`);
+  }
+}
+
+/** The SQL stores' batch position: the table and the last `event_order` examined. */
+const POSITION = /^(events|archive):(0|[1-9][0-9]*)$/;
+
+/**
+ * One batch of event retention: the next `limit` rows of the events table, and then of the
+ * archive, by `event_order` from `after`, of which it deletes those the rule above matches.
+ * Bounding the rows examined, not only those deleted, keeps each transaction short however
+ * many kept rows lie between the deletable ones, and the position means no batch rereads
+ * rows an earlier one passed. The select locks the runs it matches, as `retireRunFiles`
+ * does, so a resume waits for this transaction. Each deleted event's `BEFORE DELETE`
+ * trigger copies it into the archive, and older binaries sharing the database rely on that
+ * trigger, so the batch deletes the copies instead of disabling it. The count is of rows
+ * this transaction deleted: a pass that waited on another's lock finds its rows gone.
+ */
+export async function deleteRunEventsPastRetention(
+  olderThanDays: number,
+  { after, limit }: { after: string | null; limit: number }
+): Promise<RunEventRetentionBatch> {
+  assertWindowDays(olderThanDays);
+  if (!Number.isInteger(limit) || limit < 1)
+    throw new Error(`Invalid limit: ${String(limit)} (must be a positive integer)`);
+  const position = POSITION.exec(after ?? 'events:0');
+  if (!position) throw new Error(`Invalid retention position: ${String(after)}`);
+  const table: EventTable =
+    position[1] === 'events'
+      ? 'remote_agent_workflow_events'
+      : 'remote_agent_workflow_event_archive';
+  const from = position[2] ?? '0';
+  try {
+    return await getDatabase().withTransaction(async query => {
+      const window = await query<{ last: string | number | null }>(
+        `SELECT MAX(event_order) AS last FROM (
+           SELECT event_order FROM ${table} WHERE event_order > $1
+            ORDER BY event_order LIMIT $2) examined`,
+        [from, limit]
+      );
+      const last = window.rows[0]?.last;
+      if (last === null || last === undefined)
+        return {
+          kind: 'events',
+          events: 0,
+          next: table === 'remote_agent_workflow_events' ? 'archive:0' : null,
+        };
+      const rows = await query<{ id: string; event_order: string | number }>(
+        `SELECT ${table}.id, ${table}.event_order
+           FROM ${table} CROSS JOIN remote_agent_workflow_runs
+          WHERE ${table}.event_order > $2 AND ${table}.event_order <= $3
+            AND ${disposableRunEvents(table)}${getDialect().rowLock('remote_agent_workflow_runs')}`,
+        [olderThanDays, from, last]
+      );
+      let deleted = 0;
+      if (table === 'remote_agent_workflow_events') {
+        const ids = rows.rows.map(row => String(row.id));
+        for (let start = 0; start < ids.length; start += DELETE_CHUNK) {
+          const chunk = ids.slice(start, start + DELETE_CHUNK);
+          deleted += (
+            await query(
+              `DELETE FROM remote_agent_workflow_events WHERE id IN (${params(chunk)})`,
+              chunk
+            )
+          ).rowCount;
+        }
+      }
+      // The archive copies the deletion above just made, or the archived rows themselves;
+      // the archive's one index is `event_order`.
+      const orders = rows.rows.map(row => String(row.event_order));
+      for (let start = 0; start < orders.length; start += DELETE_CHUNK) {
+        const chunk = orders.slice(start, start + DELETE_CHUNK);
+        const archived = (
+          await query(
+            `DELETE FROM remote_agent_workflow_event_archive WHERE event_order IN (${params(chunk)})`,
+            chunk
+          )
+        ).rowCount;
+        if (table === 'remote_agent_workflow_event_archive') deleted += archived;
+      }
+      return { kind: 'events', events: deleted, next: `${position[1]}:${String(last)}` };
+    });
+  } catch (error) {
+    const err = error as Error;
+    getLog().error({ err, olderThanDays }, 'db.run_events_retention_failed');
+    throw new Error(`Failed to remove retained run events: ${err.message}`);
+  }
+}
+
+function params(values: readonly unknown[]): string {
+  return values.map((_, index) => `$${String(index + 1)}`).join(', ');
 }
 
 /**

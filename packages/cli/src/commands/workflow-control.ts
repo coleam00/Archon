@@ -15,6 +15,10 @@ import {
 } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
+  cancelledByNodeLabel,
+  readCancelledByNode,
+} from '@archon/workflows/schemas/run-terminal-reason';
+import {
   ResumeRefusedError,
   assertAnswerAdmissible,
   assertResponseAccepted,
@@ -24,6 +28,7 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import { cliActor } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
+import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import {
   getLog,
   printJsonWriteError,
@@ -33,7 +38,6 @@ import {
 } from './workflow-shared';
 import { runDetachedControlCommand } from './workflow-detach';
 import { assertResumeWorkingPathExists } from './workflow-isolation';
-import { workflowRunCommand } from './workflow-run-owned';
 
 /**
  * Resume a workflow run by ID: a failed or paused one, or a running one whose owner is
@@ -117,6 +121,9 @@ export async function workflowResumeCommand(
     : undefined;
 
   // Re-execute this run via workflowRunCommand; it skips already-completed nodes.
+  // Loaded only when a control command continues the run inline, so the others do not
+  // load workflow execution and discovery.
+  const { workflowRunCommand } = await import('./workflow-run-owned');
   try {
     await workflowRunCommand(host, run.working_path, run.workflow_name, run.user_message ?? '', {
       // Continue from the source this run froze, not a fresh capture of the target.
@@ -271,13 +278,17 @@ function cliOriginForRun(run: WorkflowRun, occurrence: string | undefined): Gate
     : { via: 'cli', expectedGate: expectedGateForOccurrence(run, occurrence) };
 }
 
-function isCompletedAnswerContinuation(error: unknown, runId: string): boolean {
+function isAnswerContinuationEndedAs(
+  error: unknown,
+  runId: string,
+  status: 'completed' | 'cancelled'
+): boolean {
   const MAX_CAUSE_DEPTH = 5;
   for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
     if (
       current instanceof WorkflowNotResumableError &&
       current.runId === runId &&
-      current.currentStatus === 'completed'
+      current.currentStatus === status
     ) {
       return true;
     }
@@ -288,8 +299,31 @@ function isCompletedAnswerContinuation(error: unknown, runId: string): boolean {
 }
 
 /**
+ * What to print when another process already finished the answered run: it completed, or it
+ * ended at its own `cancel:` node. Any other refusal, or a failed read, is not handled here.
+ */
+async function continuedElsewhere(
+  host: WorkflowHost,
+  error: unknown,
+  runId: string
+): Promise<string | undefined> {
+  if (isAnswerContinuationEndedAs(error, runId, 'completed')) {
+    return `Run ${runId} has already continued in another process and is completed.`;
+  }
+  if (!isAnswerContinuationEndedAs(error, runId, 'cancelled')) return undefined;
+  // An unreadable run reports the refusal as a failure; the warning keeps the store's error.
+  const run = await host.deps.store.getWorkflowRun(runId).catch((cause: unknown) => {
+    getLog().warn({ err: cause as Error, runId }, 'cli.workflow_cancelled_by_node_lookup_failed');
+    return null;
+  });
+  const byNode = readCancelledByNode(run?.metadata);
+  return byNode && cancelledByNodeLabel(byNode);
+}
+
+/**
  * A continuation host may claim this answer first. `workflowRunCommand` reports an
- * active owner; only this answer boundary treats an already-completed refusal as handled.
+ * active owner; only this answer boundary treats a refusal as handled when the run already
+ * completed or ended at its own `cancel:` node.
  */
 async function continueAnsweredRun(
   host: WorkflowHost,
@@ -330,6 +364,7 @@ async function continueAnsweredRun(
       ? await resolveDiscoveryCwdForCodebase(host, resolvedId, result.codebaseId, action)
       : undefined;
 
+    const { workflowRunCommand } = await import('./workflow-run-owned');
     await workflowRunCommand(host, workingPath, result.workflowName, result.userMessage ?? '', {
       // Continue from the source this run froze, not a fresh capture of the target.
       continuationRun: (await host.deps.store.getWorkflowRun(resolvedId)) ?? undefined,
@@ -339,12 +374,13 @@ async function continueAnsweredRun(
       discoveryCwd,
     });
   } catch (error) {
-    if (isCompletedAnswerContinuation(error, resolvedId)) {
+    const continued = await continuedElsewhere(host, error, resolvedId);
+    if (continued !== undefined) {
       getLog().info(
         { runId: resolvedId, workflowName: result.workflowName },
         `cli.workflow_${action}_already_continued`
       );
-      console.log(`Run ${resolvedId} has already continued in another process and is completed.`);
+      console.log(continued);
       return;
     }
     if (
@@ -365,7 +401,7 @@ async function continueAnsweredRun(
     );
     throw new Error(
       `${failure.failurePrefix} failed to resume workflow '${result.workflowName}': ${err.message}\n` +
-        `The ${failure.recorded} was recorded. Run 'bun run cli workflow resume ${resolvedId}' to retry.`,
+        `The ${failure.recorded} was recorded. Run '${CLI_WORKFLOW_SURFACE.formatWorkflowCommand(`resume ${resolvedId}`)}' to retry.`,
       { cause: err }
     );
   }

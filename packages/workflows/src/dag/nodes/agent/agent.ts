@@ -406,7 +406,9 @@ async function finishTurnOutput(
       state.structuredOutput !== undefined && pc.nodeOptions?.outputFormat
         ? state.outputText
         : state.batchMessages.join('\n\n');
-    await safeSendMessage(pc.ctx.platform, pc.ctx.conversationId, batchContent, pc.nodeContext);
+    await safeSendMessage(pc.ctx.platform, pc.ctx.conversationId, batchContent, pc.nodeContext, {
+      nodeText: { stepName: pc.stepName },
+    });
   }
 
   // Fail for zero output: covers both silent non-timeout exits AND idle-timeout before first token (time-to-first-token exceeded the window).

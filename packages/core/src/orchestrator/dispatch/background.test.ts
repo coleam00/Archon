@@ -552,6 +552,15 @@ describe('dispatchBackgroundWorkflow', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
   }
 
+  /** The engine loads the executor on submit, so execution starts after dispatch returns. */
+  async function executionStarted(): Promise<void> {
+    const deadline = Date.now() + 2_000;
+    while (mockExecuteWorkflow.mock.calls.length === 0 && Date.now() < deadline) {
+      await Bun.sleep(1);
+    }
+    expect(mockExecuteWorkflow).toHaveBeenCalled();
+  }
+
   beforeEach(() => {
     platform = new MockPlatformAdapter();
     deferExecuteWorkflowAdoption = false;
@@ -809,6 +818,33 @@ describe('dispatchBackgroundWorkflow', () => {
     }
   );
 
+  test('a run ended by its own cancel node posts one card that names the node', async () => {
+    mockExecuteWorkflow.mockResolvedValueOnce({
+      success: true,
+      workflowRunId: 'run-1',
+      cancelledByNode: { nodeId: 'stop', reason: 'nothing to ship' },
+    });
+    await dispatchBackgroundWorkflow(
+      makeRoutingCtx(),
+      makeWorkflow({ worktree: { enabled: false } })
+    );
+    await flushBackgroundExecution();
+    const cards = platform.sendMessage.mock.calls.filter(
+      call => call[2]?.category === 'workflow_result'
+    );
+    expect(cards).toEqual([
+      [
+        'parent-conv',
+        "Ended by the workflow at node 'stop': nothing to ship",
+        {
+          category: 'workflow_result',
+          segment: 'new',
+          workflowResult: { workflowName: 'bg-workflow', runId: 'run-1' },
+        },
+      ],
+    ]);
+  });
+
   test('reports execution rejection without an unowned terminal write', async () => {
     const workflow = makeWorkflow({ worktree: { enabled: false } });
     mockExecuteWorkflow.mockRejectedValueOnce(new Error('exec boom'));
@@ -842,6 +878,7 @@ describe('dispatchBackgroundWorkflow', () => {
     const workflow = makeWorkflow({ worktree: { enabled: false } });
 
     await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
+    await executionStarted();
 
     // Policy opt-out: no isolation resolution attempted at all.
     expect(mockResolve).not.toHaveBeenCalled();
@@ -866,6 +903,7 @@ describe('dispatchBackgroundWorkflow', () => {
 
     try {
       await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
+      await executionStarted();
 
       expect(capturedSourceOwnerCalls).toEqual(['hold:/capture', 'hold:/capture', 'adopt']);
       expect(runLiveOwnerCalls).toEqual(['start:prepared-run-id', 'create']);
@@ -1097,6 +1135,7 @@ describe('dispatchBackgroundWorkflow', () => {
     );
 
     await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
+    await executionStarted();
 
     // Without an explicit opt-out, the worker gets its own per-run task checkout.
     expect(mockResolve).toHaveBeenCalledTimes(1);
@@ -1158,6 +1197,7 @@ describe('dispatchBackgroundWorkflow', () => {
       }),
       makeWorkflow()
     );
+    await executionStarted();
     expect(mockAdoptionMetadata.mock.calls).toEqual([
       [
         env.id,
@@ -1360,6 +1400,7 @@ describe('dispatchBackgroundWorkflow', () => {
       }),
       workflow
     );
+    await executionStarted();
 
     const resolveRequest = mockResolve.mock.calls[0]?.[0];
     expect(resolveRequest?.hints).toMatchObject({

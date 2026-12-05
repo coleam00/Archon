@@ -25,7 +25,6 @@ import {
 import { isContainerRun } from './schemas/workflow-run';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { discoverWorkflowsWithConfig } from './workflow-discovery';
 import {
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
@@ -217,7 +216,7 @@ export async function withCapturedSource<T>(
  * the same roots.
  */
 export async function resolveContinuationWorkflow(
-  deps: WorkflowDeps,
+  deps: Pick<WorkflowDeps, 'loadConfig' | 'providers'>,
   run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'metadata' | 'files_retired_at'>,
   /** Target workspace — owns config; never the source. */
   cwd: string
@@ -230,6 +229,7 @@ export async function resolveContinuationWorkflow(
   if (!capture) return undefined; // predates capture — the caller keeps live behavior
   const roots = capturedSourceRoots(capture.anchor);
 
+  const { discoverWorkflowsWithConfig } = await import('./workflow-discovery');
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
     deps.loadConfig,

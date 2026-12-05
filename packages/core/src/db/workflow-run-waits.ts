@@ -129,6 +129,16 @@ export async function clearWorkflowWaitContext(
 }
 
 /**
+ * `expr`, a read of JSON in `column`, guarded for SQLite: it stores JSON as TEXT, so a
+ * malformed row must read as NULL instead of failing the whole scan.
+ */
+function validJson(column: string, expr: string): string {
+  return getDatabaseType() === 'postgresql'
+    ? expr
+    : `CASE WHEN json_valid(${column}) THEN ${expr} END`;
+}
+
+/**
  * Return a bounded set of runs eligible for a resume claim: due time, event and usage-limit
  * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
  * and runs released for an unreadable source. The answered clauses mirror
@@ -139,7 +149,10 @@ export async function listDueWorkflowContinuations(
   limit: number
 ): Promise<WorkflowRun[]> {
   const dialect = getDialect();
-  const metadataText = (path: string): string => dialect.jsonText('metadata', path);
+  // A row whose metadata does not read is no candidate, so it cannot fail every waker's scan
+  // and every attention read with it.
+  const metadataText = (path: string): string =>
+    validJson('metadata', dialect.jsonText('metadata', path));
   const resumeAt = metadataText('wait.resumeAt');
   const signaledAt = metadataText('wait.signaledAt');
   const waitKind = metadataText('wait.kind');
@@ -182,7 +195,16 @@ export async function listDueWorkflowContinuations(
         [now.toISOString(), limit, offset]
       );
       for (const row of result.rows) {
-        const run = normalizeWorkflowRun(row);
+        let run: WorkflowRun;
+        try {
+          run = normalizeWorkflowRun(row);
+        } catch {
+          // One row that does not decode is no candidate, as one whose metadata does not
+          // read; the attention queue's own read reports it. Parser errors can quote stored
+          // data, so only the id is logged.
+          getLog().error({ workflowRunId: row.id }, 'db.workflow_continuation_due_row_unreadable');
+          continue;
+        }
         if (
           run.status !== 'paused' ||
           readSourceRelease(run.metadata) ||
@@ -214,9 +236,6 @@ export async function listWorkflowEventSignalCandidates(
 ): Promise<WorkflowEventSignalCandidate[]> {
   const postgres = getDatabaseType() === 'postgresql';
   const dialect = getDialect();
-  // SQLite stores JSON as TEXT, so a malformed row must read as NULL instead of failing the scan.
-  const validJson = (column: string, expr: string): string =>
-    postgres ? expr : `CASE WHEN json_valid(${column}) THEN ${expr} END`;
   const runJson = (path: string): string =>
     validJson('r.metadata', dialect.jsonText('r.metadata', `wait.${path}`));
   const eventJson = (path: string): string => validJson('e.data', dialect.jsonText('e.data', path));

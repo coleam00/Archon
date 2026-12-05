@@ -10,11 +10,15 @@ import {
   type ContinuationAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
+import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
+import { createLogger } from '@archon/paths';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
+import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows/store';
 import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { engineFingerprint } from '../utils/engine-fingerprint';
@@ -101,8 +105,14 @@ async function admit(
   );
 }
 
+type EndedOutcome =
+  | { status: 'completed' }
+  | { status: 'cancelled_by_node'; cancelledByNode: CancelledByNode }
+  | { status: 'failed'; error: string };
+
 type SettledOutcome = { runId: string; deferError?: string } & (
-  | { kind: 'accepted'; status: 'paused' | 'completed' | 'failed'; error?: string }
+  | { kind: 'accepted'; status: 'paused' }
+  | (EndedOutcome & { kind: 'accepted' })
   | {
       kind: 'accepted';
       status: 'handed_off';
@@ -111,6 +121,15 @@ type SettledOutcome = { runId: string; deferError?: string } & (
   | Exclude<ContinuationAdmission, { kind: 'accepted' }>
   | { kind: 'failed'; error: string }
 );
+
+/** How a continuation that neither paused nor handed off ended; a cancel node's end is not a failure. */
+function endedStatus(
+  result: Exclude<WorkflowExecutionResult, { paused: true } | { handedOff: true; success: true }>
+): EndedOutcome {
+  if ('cancelledByNode' in result)
+    return { status: 'cancelled_by_node', cancelledByNode: result.cancelledByNode };
+  return result.success ? { status: 'completed' } : { status: 'failed', error: result.error };
+}
 
 async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome> {
   const { runId, deferError } = outcome;
@@ -123,9 +142,7 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
         const { observedStatus } = result;
         return { runId, kind: outcome.kind, status: 'handed_off', observedStatus, ...deferral };
       }
-      return result.success
-        ? { runId, kind: outcome.kind, status: 'completed', ...deferral }
-        : { runId, kind: outcome.kind, status: 'failed', error: result.error, ...deferral };
+      return { runId, kind: outcome.kind, ...endedStatus(result), ...deferral };
     } catch (error) {
       return {
         runId,
@@ -732,9 +749,16 @@ async function wake(
       const errors: string[] = [];
       const passOk = await wakePass(host, json, errors);
       await record('wake', passOk, errors);
+      // A wake no job started records its passes apart, so attention can tell one passes.
+      if (job === undefined)
+        await recordWakePass(values.watch === true ? 'watch' : 'once', passOk, errors).catch(
+          (error: unknown) => {
+            createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
+          }
+        );
       ok = passOk && ok;
       if (!values.watch || control.stopped()) break;
-      await control.sleep(5_000);
+      await control.sleep(WAKE_PASS_INTERVAL_MS);
     } while (!control.stopped());
   } finally {
     // The observation loop ends with this one, after the pass it is in.

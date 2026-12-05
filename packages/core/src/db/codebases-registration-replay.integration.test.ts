@@ -35,8 +35,8 @@ test('a replayed registration transaction reads each registered project identity
     );
   }
 
-  // SQLite replays the whole block when another process commits during it; roll the first
-  // attempt back after it ran, as that replay does.
+  // PostgreSQL reruns the whole block after a deadlock or serialization failure; roll the
+  // first attempt back after it ran, as that rerun does.
   const runTransaction = db.withTransaction.bind(db);
   const replay = new Error('replay');
   db.withTransaction = async fn => {

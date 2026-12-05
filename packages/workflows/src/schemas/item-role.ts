@@ -6,6 +6,7 @@
  * run yet carries the role its prepared launch records, or none before preparation (`ItemStart`).
  */
 import type { StartCause } from './resource-start';
+import { z } from 'zod';
 
 /**
  * Set when a run of a workflow that declares `observes: true` is created: the run acts on
@@ -42,6 +43,10 @@ export function observesItemRecorded(metadata: unknown): boolean {
   );
 }
 
+/** The role a prepared launch records; an unprepared start is outside this schema. */
+export const queuedItemRoleSchema = z.enum(['step', 'observer']);
+export type QueuedItemRole = z.infer<typeof queuedItemRoleSchema>;
+
 /**
  * A start on an item that has no run yet, with what caused it and what its run will be. The
  * role is the one recorded fact, `observes_item` in the run metadata preparation writes
@@ -56,7 +61,7 @@ export type ItemStart =
       phase: 'queued';
       requestId: string;
       cause: StartCause | null;
-      role: 'step' | 'observer';
+      role: QueuedItemRole;
     }
   | {
       phase: 'unprepared';

@@ -1,5 +1,6 @@
 import { CONTINUATION_MODES, type ContinuationMode } from '@archon/workflows/schemas/workflow-run';
 import {
+  type ResolvedRunContinuation,
   resolveRunContinuation,
   WorkflowContinuationError,
 } from '@archon/core/operations/workflow-continuation';
@@ -49,10 +50,12 @@ const runWorkflowRoute = createRoute({
     'Caller-supplied filesystem config paths are rejected. JSON requests may supply ' +
     '`adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; ' +
     'full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets ' +
-    'return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If dispatch would continue an ' +
-    'existing run, either declaration is refused before continuation or its fresh fallback. ' +
-    'Execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. ' +
-    'The refusal names the existing run: resume it with `/workflow resume <id>`, abandon it ' +
+    'return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the ' +
+    'conversation holds a run of the same workflow that dispatch would continue, or several ' +
+    'it would list, either declaration returns HTTP 400 before anything is written or queued, ' +
+    'and execution refuses it again before any of those runs is resumed. ' +
+    'Other execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. ' +
+    'The refusal names the existing runs: resume one with `/workflow resume <id>`, abandon it ' +
     'with `/workflow abandon <id>` before retrying, or use a conversation with no open run. ' +
     'An accepted fresh supersede records `adopted_from_run_id` and ' +
     '`metadata.continuation.mode: "supersede"` on the new run.',
@@ -493,17 +496,18 @@ async function launchWorkflowRun(
   const access = await authorizeDispatchConversation(c, request.conversationId);
   if ('error' in access) return access.error;
 
+  let declaredContinuation: ResolvedRunContinuation | undefined;
   try {
-    const resolved = await resolveRunContinuation({
+    declaredContinuation = await resolveRunContinuation({
       store: createWorkflowDeps().store,
       adoptRunId: request.adoptRunId,
       supersedesRunId: request.supersedesRunId,
       codebaseId: access.conversation?.codebase_id,
     });
-    if (resolved) {
+    if (declaredContinuation) {
       request = {
         ...request,
-        ...continuationFields(resolved.stamp.mode, resolved.run.id),
+        ...continuationFields(declaredContinuation.stamp.mode, declaredContinuation.run.id),
       };
     }
   } catch (error) {
@@ -520,7 +524,7 @@ async function launchWorkflowRun(
       conversation: access.conversation,
       workflowName,
       inputs: request.workflowInputs,
-      adoptRunId: request.adoptRunId,
+      declaredContinuation,
       actor: access.actor,
     });
     if (refusal !== undefined) return apiError(c, 400, refusal);

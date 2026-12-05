@@ -16,6 +16,9 @@ import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { readAsksSettledBindings, readRunEndedBindings } from '@archon/core/workflows/run-ended';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { parseArgs } from 'node:util';
+import { cliArgOptions } from '../args';
+import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
 import { packCopyLines } from './pack-copies';
 import { loadWorkflows } from './workflow-list';
@@ -275,7 +278,7 @@ describe('archon pack bindings', () => {
     expect(after.binding.resource).toBe('fixture:host-1:after');
     expect(after.binding.launch.inputs).toEqual({ sweep_binding: sweepPath });
     const printed = logSpy.mock.calls.flat().join('\n');
-    expect(printed).toContain(`archon trigger fire --config '${sweepPath}'`);
+    expect(printed).toContain(`archon trigger fire --binding '${sweepPath}'`);
     expect(printed).toContain(`archon trigger schedule install --config '${sweepPath}'`);
   });
 
@@ -290,7 +293,7 @@ describe('archon pack bindings', () => {
     expect(config.binding.resource).toBe('fixture:git.example.com/acme/widgets:follow-up');
     const printed = logSpy.mock.calls.flat().join('\n');
     expect(printed).toContain('Fire-only bindings');
-    expect(printed).toContain(`archon trigger fire --config '${join(out, file)}'`);
+    expect(printed).toContain(`archon trigger fire --binding '${join(out, file)}'`);
     expect(printed).not.toContain('schedule install');
   });
 
@@ -806,6 +809,161 @@ describe('archon pack bindings: start limits', () => {
   ])('refuses a grant that names %s', async (_case, from, to, reason) => {
     await writePack(LIMITED.replace(from, to));
     await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(reason);
+  });
+});
+
+describe('archon pack bindings: --labellers', () => {
+  // A label binding with its own predicates, including a labeller list narrower than the
+  // operator's, one with none, and a label wake, beside the fixture's timers, fire-only
+  // binding and non-label event binding.
+  const LABELLED = `${DECLARATION}  ordered:
+    workflow: fixture-sweep
+    resource: ordered
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+      predicates:
+        - { field: label.name, equals: factory }
+        - { field: label.actor.login, in: [Wirasm] }
+    item: { field: subject.number, prefix: issue- }
+    inputs:
+      number: { event: subject.number }
+  any-label:
+    workflow: fixture-sweep
+    resource: any-label
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+  relabelled:
+    workflow: fixture-build
+    resource: build
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+    wake: { workflow: fixture-plan, wait: labelled, about: label.name }
+    inputs:
+      plan: { wait: true }
+      issue: { event: label.name }
+`;
+  const LABEL_BINDINGS = ['ordered', 'any-label', 'relabelled'];
+  const documents = async (): Promise<Record<string, Record<string, unknown>>> =>
+    Object.fromEntries(
+      await Promise.all(
+        (await readdir(out)).map(
+          async name => [name, (await readJson(name)) as Record<string, unknown>] as const
+        )
+      )
+    );
+  const predicatesOf = (document: Record<string, unknown> | undefined): unknown =>
+    (document?.selector as Record<string, unknown> | undefined)?.predicates;
+  /** `archon pack bindings fixture …` as the CLI parses and routes it. */
+  const cli = async (...flags: string[]): Promise<void> => {
+    const args = [
+      'pack',
+      'bindings',
+      'fixture',
+      ...['--repo', 'github.com/acme/widgets', '--host', 'host-1', '--run-as', 'user-1'],
+      ...['--out', out, ...flags],
+    ];
+    const { values, positionals } = parseArgs({
+      args,
+      options: cliArgOptions,
+      allowPositionals: true,
+      strict: true,
+    });
+    await runPack({
+      values,
+      positionals,
+      command: 'pack',
+      subcommand: 'bindings',
+      cwd,
+      effectiveCwd: cwd,
+      json: values.json === true,
+      detachedRunConfig: undefined,
+      inheritedEnv: process.env,
+      forgeTrustedEnv: process.env,
+    });
+  };
+
+  it('adds the actor predicate to every label binding, and changes nothing else', async () => {
+    await writePack(LABELLED);
+    await cli('--cwd', cwd);
+    const before = await documents();
+    // Without the flag each label selector holds exactly what the pack declares.
+    expect(predicatesOf(before[await fileFor('ordered')])).toEqual([
+      { field: 'label.name', equals: 'factory' },
+      { field: 'label.actor.login', in: ['Wirasm'] },
+    ]);
+    expect(predicatesOf(before[await fileFor('any-label')])).toBeUndefined();
+    expect(predicatesOf(before[await fileFor('relabelled')])).toBeUndefined();
+    logSpy.mockClear();
+
+    await cli('--cwd', cwd, '--labellers', 'Wirasm, octo,wirasm', '--force');
+
+    const after = await documents();
+    const actor = { field: 'label.actor.login', in: ['Wirasm', 'octo'] };
+    const expected = { ...before };
+    for (const id of LABEL_BINDINGS) {
+      const file = await fileFor(id);
+      const document = before[file] ?? {};
+      expected[file] = {
+        ...document,
+        selector: {
+          ...(document.selector as object),
+          predicates: [...((predicatesOf(document) as unknown[] | undefined) ?? []), actor],
+        },
+      };
+    }
+    // Every other file is what the command writes without the flag.
+    expect(after).toEqual(expected);
+    // The pack's own, narrower labeller list stays beside the operator's.
+    expect(predicatesOf(after[await fileFor('ordered')])).toEqual([
+      { field: 'label.name', equals: 'factory' },
+      { field: 'label.actor.login', in: ['Wirasm'] },
+      actor,
+    ]);
+    const printed: string[] = logSpy.mock.calls.flat().join('\n').split('\n');
+    expect(
+      printed.some(line => [...LABEL_BINDINGS, 'Wirasm', 'octo'].every(word => line.includes(word)))
+    ).toBe(true);
+  });
+
+  it('names the limited bindings in --json', async () => {
+    await writePack(LABELLED);
+    let json = '';
+    const write = spyOn(process.stdout, 'write').mockImplementation(((
+      chunk: string | Uint8Array,
+      ...rest: unknown[]
+    ) => {
+      json += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
+      (rest.find(arg => typeof arg === 'function') as (() => void) | undefined)?.();
+      return true;
+    }) as typeof process.stdout.write);
+    try {
+      await cli('--cwd', cwd, '--only', 'opened,ordered', '--labellers', 'Wirasm', '--json');
+    } finally {
+      write.mockRestore();
+    }
+    const { written } = JSON.parse(json.slice(json.lastIndexOf('\n{\n') + 1)) as {
+      written: Record<string, unknown>[];
+    };
+    expect(written.map(({ id, labellers }) => ({ id, labellers }))).toEqual([
+      { id: 'opened', labellers: undefined },
+      { id: 'ordered', labellers: ['Wirasm'] },
+    ]);
+  });
+
+  it.each([
+    [['--only', 'sweep,opened', '--labellers', 'Wirasm']],
+    [['--labellers', 'Wirasm,,octo']],
+    [['--labellers', ' ']],
+  ])('refuses %p and writes nothing', async flags => {
+    await writePack(LABELLED);
+    await expect(cli('--cwd', cwd, ...flags)).rejects.toThrow();
+    expect(existsSync(out)).toBe(false);
   });
 });
 

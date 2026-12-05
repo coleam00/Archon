@@ -31,6 +31,7 @@ import {
   operator,
   type Harness,
 } from './item-asks.conformance';
+import { replyChunk, retentionPass } from './run-event-retention.conformance';
 
 // The waiting workflows here are not on disk; the input check is the production store's.
 // `checked` records which bindings it was asked about.
@@ -262,6 +263,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         outcome: { kind: 'enum', value: 'planned' },
       });
       const done = doneRun.id;
+      for (const id of [waiting, done]) await harness.store.createWorkflowEvent(replyChunk(id));
       const old = new Date(Date.now() - 10 * 86_400_000);
       for (const id of [waiting, done])
         await harness.backdate(id, {
@@ -273,9 +275,19 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         eligible: [expect.objectContaining({ id: done })],
         kept: [{ run: expect.objectContaining({ id: waiting }), reason: 'open_asks_or_waits' }],
       });
-      expect((await harness.store.retireRunFiles([waiting, done], 1)).runs).toEqual([
-        expect.objectContaining({ id: done }),
-      ]);
+      expect((await harness.store.retireRunFiles([waiting, done], 1)).runIds).toEqual([done]);
+      // Event retention keeps every event of the run whose waits are open.
+      const providerEvents = async (id: string) =>
+        (await harness.store.listWorkflowEvents(id)).filter(
+          event => event.event_type === 'provider_event'
+        );
+      expect(await harness.store.countRunEventsPastRetention(1)).toEqual({
+        kind: 'events',
+        events: 1,
+      });
+      expect(await retentionPass(harness.store, 1)).toContain(1);
+      expect(await providerEvents(done)).toEqual([]);
+      expect(await providerEvents(waiting)).toHaveLength(1);
       const item = await harness.store.getItemRuns(await projectKey(harness), 'pr-8');
       expect(item?.runs).toEqual([
         expect.objectContaining({

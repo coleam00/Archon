@@ -163,6 +163,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_start_overrides_column_failed',
+    apply: addStartOverridesColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_completed_outcome_column_failed',
     apply: addCompletedOutcomeColumn,
   },
@@ -317,6 +323,14 @@ function addWorkflowRunColumns(db: Database): void {
   );
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv ON remote_agent_workflow_runs(parent_conversation_id)'
+  );
+  // The dashboard lists one codebase's runs newest first and counts them by status: this pair
+  // turns the listing's scan into a search and lets the counts read one index alone.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started ON remote_agent_workflow_runs(codebase_id, started_at)'
+  );
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
   );
 }
 
@@ -514,6 +528,14 @@ function addStartLimitColumns(db: Database): void {
       db.run(`ALTER TABLE remote_agent_resource_start_requests ADD COLUMN ${column} TEXT`);
 }
 
+// A fire's `--config` and `--model` for its starts, beside the intent for the same reason:
+// an older binary parses `intent` strictly and would refuse a key it does not know.
+function addStartOverridesColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('start_overrides')) {
+    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN start_overrides TEXT');
+  }
+}
+
 // A receipt records the key a start named; its start request and the run point at the item.
 function addItemColumns(db: Database): void {
   if (!columnNames(db, 'remote_agent_items').has('title')) {
@@ -539,9 +561,14 @@ function addItemColumns(db: Database): void {
   if (!columnNames(db, 'remote_agent_items').has('moved_on_tie')) {
     db.run('ALTER TABLE remote_agent_items ADD COLUMN moved_on_tie INTEGER');
   }
+  // An item's runs, in start order. `(item_id)` alone left the stopped-item read visiting every
+  // run of the item to answer "is a later step run still owed", parsing each one's metadata; the
+  // start time is the key it compares, so the same seek answers from the index. It replaces the
+  // single-column index rather than joining it, so the table keeps one.
   db.run(
-    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item ON remote_agent_workflow_runs(item_id) WHERE item_id IS NOT NULL'
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL'
   );
+  db.run('DROP INDEX IF EXISTS idx_workflow_runs_item');
   // The item read finds an item's starts by status and a receipt binding's start.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_resource_start_item ON remote_agent_resource_start_requests(item_id, status)'

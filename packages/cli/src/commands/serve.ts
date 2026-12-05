@@ -48,7 +48,7 @@ type SpawnServer = (
 
 export async function serveCommand(
   opts: ServeOptions,
-  spawn: SpawnServer = (argv, options) => Bun.spawn(argv, options)
+  spawn: SpawnServer = (argv, options) => Bun.spawn(argv, { ...options, windowsHide: true })
 ): Promise<number> {
   if (
     opts.port !== undefined &&

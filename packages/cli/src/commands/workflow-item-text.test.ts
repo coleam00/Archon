@@ -15,8 +15,10 @@ const read: ItemRead = {
       pack: null,
       status: 'completed',
       outcome: 'succeeded',
+      observes: false,
       startedAt: '2026-11-01T09:00:00.000Z',
       completedAt: '2026-11-01T09:30:00.000Z',
+      cancelledByNode: null,
       cause: null,
       awaitingExecution: null,
       startLimit: null,
@@ -32,6 +34,7 @@ const read: ItemRead = {
     {
       requestId: 'b6f1c2d4-0000-4000-8000-000000000001',
       workflow: 'review',
+      role: 'step',
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T09:35:00.000Z',

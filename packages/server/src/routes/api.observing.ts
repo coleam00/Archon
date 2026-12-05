@@ -7,6 +7,7 @@
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
+import { observedLabelReadSchema } from '@archon/workflows/webhook-source-plugin';
 import { wakeLastPassSchema, type WakeLastPassRead } from '@archon/core/workflows/wake-last-pass';
 import { jsonError, openApiRouteRegistrar } from './api-route-kit';
 
@@ -17,13 +18,7 @@ export const observingResponseSchema = z
       z.object({
         source: z.string(),
         everySeconds: z.number().int(),
-        labels: z.array(
-          z.object({
-            bindingId: z.string(),
-            repo: z.object({ host: z.string(), path: z.string() }),
-            label: z.string(),
-          })
-        ),
+        labels: z.array(observedLabelReadSchema),
         unserved: z.array(z.object({ bindingId: z.string(), reason: z.string() })),
       })
     ),

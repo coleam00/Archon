@@ -23,6 +23,7 @@ import {
   ranGit,
   REPO,
   readWorktreeLockSpy,
+  readWorktreeRegistrationSpy,
   realGit,
   refreshWorktreeIndexSpy,
   resetWorktreeMocks,
@@ -179,6 +180,27 @@ describe('a new checkout', () => {
     expect(env.resolvedBaseBranch).toBeUndefined();
     expect(gitCalls().some(args => args.includes('branch') && args.includes('-f'))).toBe(false);
     expect(gitCalls()).toContainEqual([...LOCKED_ADD, 'archon/issue-42']);
+  });
+
+  test("refuses to add an existing branch's checkout when Git's worktree list cannot be read", async () => {
+    // The adoption lookup reads a list; the registration check before the add reads it
+    // through the real reader, which waits out a concurrent writer and then gives up.
+    readWorktreeRegistrationSpy.mockImplementation(realGit.readWorktreeRegistration);
+    const gitMessage = 'fatal: bad config line 1 in file /test/.gitconfig';
+    execSpy.mockImplementation(async (_cmd, args) => {
+      if (args.includes('list')) {
+        throw new git.GitFailure(
+          'unclassified',
+          gitMessage,
+          Object.assign(new Error(gitMessage), { code: 128 })
+        );
+      }
+      return { stdout: args.includes('rev-parse') ? 'existing-branch-sha\n' : '', stderr: '' };
+    });
+
+    await expect(provider.create(issueRequest)).rejects.toThrow(gitMessage);
+    expect(listWorktreesSpy).toHaveBeenCalled();
+    expect(gitCalls().some(args => args.includes('worktree') && args.includes('add'))).toBe(false);
   });
 
   test.each<IsolationRequest>([
@@ -397,8 +419,29 @@ describe('task branches', () => {
     );
   });
 
+  test("refuses an exact existing task branch when Git's worktree list cannot be read for adoption", async () => {
+    // Only the adoption lookup fails; every later list and registration read succeeds.
+    const gitMessage = 'fatal: bad config line 1 in file /test/.gitconfig';
+    listWorktreesSpy.mockRejectedValueOnce(
+      new git.GitFailure(
+        'unclassified',
+        gitMessage,
+        Object.assign(new Error(gitMessage), { code: 128 })
+      )
+    );
+
+    await expect(provider.create(existingLivePr)).rejects.toThrow(gitMessage);
+    expect(listWorktreesSpy).toHaveBeenCalledTimes(1);
+    expect(gitCalls().some(args => args.includes('worktree') && args.includes('add'))).toBe(false);
+  });
+
   test("does not remove another attempt's worktree when add fails", async () => {
-    execSpy.mockRejectedValueOnce(new Error('checkout interrupted'));
+    execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
+      if (args.includes('worktree') && args.includes('add')) {
+        throw new Error('checkout interrupted');
+      }
+      return { stdout: '', stderr: '' };
+    });
     mockAccess.mockRejectedValueOnce(errno('ENOENT')).mockResolvedValue(undefined);
     readWorktreeLockSpy.mockResolvedValue({
       reason: 'archon: worktree setup in progress: other-attempt',

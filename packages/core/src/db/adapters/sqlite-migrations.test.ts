@@ -11,6 +11,8 @@ import { getSchemaSQL } from '../bundled-schema';
 import { runEventsSql } from '../run-events-sql';
 import { metricRecordsSql } from '../workflow-metrics';
 import { queuedItemStartsSql, receiptBindingsSql, skippedItemStartsSql } from '../resource-starts';
+import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
+import { stoppedItemRunsSql } from '../item-stops';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -310,6 +312,7 @@ describe('migrateColumns on an existing database', () => {
           user_message TEXT,
           metadata TEXT DEFAULT '{}',
           parent_conversation_id TEXT,
+          started_at TEXT DEFAULT (datetime('now')),
           last_activity_at TEXT,
           created_at TEXT DEFAULT (datetime('now'))
         );
@@ -380,6 +383,13 @@ describe('migrateColumns on an existing database', () => {
       const indexes = raw_indexes(dbPath);
       expect(indexes).toContain('idx_conversations_user_id');
       expect(indexes).toContain('idx_workflow_runs_user_id');
+      // A failed migration step is logged, not thrown: this is what proves the step completed.
+      expect(indexes).toEqual(
+        expect.arrayContaining([
+          'idx_workflow_runs_codebase_started',
+          'idx_workflow_runs_codebase_status',
+        ])
+      );
 
       // Sanity: querying the table that previously errored at init now works.
       const probe = raw_query(
@@ -433,6 +443,7 @@ describe('migrateColumns on an existing database', () => {
           status TEXT DEFAULT 'pending',
           user_message TEXT,
           metadata TEXT DEFAULT '{}',
+          started_at TEXT DEFAULT (datetime('now')),
           last_activity_at TEXT,
           created_at TEXT DEFAULT (datetime('now'))
         );
@@ -453,6 +464,13 @@ describe('migrateColumns on an existing database', () => {
       expect(indexes).toContain('idx_conversations_hidden');
       expect(indexes).toContain('idx_conversations_codebase');
       expect(indexes).toContain('idx_workflow_runs_parent_conv');
+      // A failed migration step is logged, not thrown: this is what proves the step completed.
+      expect(indexes).toEqual(
+        expect.arrayContaining([
+          'idx_workflow_runs_codebase_started',
+          'idx_workflow_runs_codebase_status',
+        ])
+      );
 
       const probe = raw_query(
         dbPath,
@@ -568,6 +586,54 @@ describe('idx_workflow_events_metrics', () => {
   });
 });
 
+describe('dashboard run list indexes', () => {
+  /**
+   * The console's run list is the dashboard: one codebase's runs newest first, plus the counts
+   * the filter bar shows. Without them the listing is a full scan and the counts fetch a run
+   * row per row to name one: 13 904 page reads per call on a 3 500-run registry instead of 729.
+   */
+  test('are created on an existing database and serve the list and its counts', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const raw = new Database(path);
+    try {
+      raw.run('DROP INDEX idx_workflow_runs_codebase_started');
+      raw.run('DROP INDEX idx_workflow_runs_codebase_status');
+    } finally {
+      raw.close();
+    }
+    expect(raw_indexes(path)).not.toContain('idx_workflow_runs_codebase_started');
+
+    // The digest covers the migration steps' source, so reopening converges both indexes.
+    await new SqliteAdapter(path).close();
+
+    // The listing's ORDER BY is the second column of its index, which is what keeps the sort
+    // out of the plan; the plan itself names the leading column only.
+    const columns = (index: string): string[] =>
+      (raw_query(path, `PRAGMA index_info('${index}')`) as { seqno: number; name: string }[])
+        .sort((a, b) => a.seqno - b.seqno)
+        .map(column => column.name);
+    expect(columns('idx_workflow_runs_codebase_started')).toEqual(['codebase_id', 'started_at']);
+    expect(columns('idx_workflow_runs_codebase_status')).toEqual(['codebase_id', 'status']);
+
+    type PlanRow = { parent: number; detail: string };
+    const plan = (sql: string): PlanRow[] =>
+      raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as PlanRow[];
+    const where = "WHERE r.codebase_id = 'dee2076d8cac70882e057ae684791224'";
+    const listPlan = plan(dashboardRunsListSql(where, '50', '0'));
+    expect(listPlan.map(row => row.detail)).toContain(
+      'SEARCH r USING INDEX idx_workflow_runs_codebase_started (codebase_id=?)'
+    );
+    // The agent-total subquery sorts its own few events; the page itself must not be sorted.
+    expect(
+      listPlan.filter(row => row.parent === 0 && row.detail.startsWith('USE TEMP B-TREE'))
+    ).toEqual([]);
+    expect(plan(dashboardRunsCountsSql(where)).map(row => row.detail)).toContain(
+      'SEARCH r USING COVERING INDEX idx_workflow_runs_codebase_status (codebase_id=?)'
+    );
+  });
+});
+
 describe('idx_workflow_events_run_type', () => {
   test('is created on an existing database and serves per-run event reads', async () => {
     const path = await upgradeFixturePath();
@@ -587,6 +653,48 @@ describe('idx_workflow_events_run_type', () => {
       detail: string;
     }[];
     expect(plan.map(row => row.detail).join('\n')).toContain('idx_workflow_events_run_type');
+  });
+});
+
+describe('item run index', () => {
+  /** The ordered key columns of an index, as the planner sees them. */
+  const keyColumns = (path: string, index: string): string[] =>
+    (
+      raw_query(path, `PRAGMA index_xinfo('${index}')`) as {
+        seqno: number;
+        name: string | null;
+        key: number;
+      }[]
+    )
+      .filter(row => row.key === 1)
+      .sort((left, right) => left.seqno - right.seqno)
+      .map(row => String(row.name));
+
+  /**
+   * The stopped-item read asks, for each candidate run, whether a later run of the same item is
+   * still owed. With only `(item_id)` indexed it visited every run of that item and parsed each
+   * one's metadata; the start time is what the comparison uses, so an index that carries it
+   * answers from the key. Measured on a copy of a registry with 6 049 runs: 103 ms per pass
+   * before, 37 ms after.
+   */
+  test('carries the item and its start time, and replaces the single-column index', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    expect(keyColumns(path, 'idx_workflow_runs_item_started')).toEqual(['item_id', 'started_at']);
+    // One index, not two: `(item_id, started_at)` serves every seek `(item_id)` served.
+    expect(raw_indexes(path)).not.toContain('idx_workflow_runs_item');
+
+    const plan = (
+      raw_query(path, `EXPLAIN QUERY PLAN ${stoppedItemRunsSql()}`) as {
+        detail: string;
+      }[]
+    )
+      .map(row => row.detail)
+      .join('\n');
+    // The anti-join seeks the item's runs; nothing reads the runs table whole.
+    expect(plan).toContain('SEARCH n USING INDEX idx_workflow_runs_item_started (item_id=?)');
+    expect(plan).not.toMatch(/^SCAN r\b/m);
+    expect(plan).not.toMatch(/^SCAN n\b/m);
   });
 });
 

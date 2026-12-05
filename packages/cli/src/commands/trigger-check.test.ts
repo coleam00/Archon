@@ -38,6 +38,7 @@ import {
 } from '../triggers/native-schedule';
 import { triggerCommand } from './trigger';
 import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
+import * as sourceConfigFile from '@archon/core/workflows/source-config-file';
 import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
 
 const tempRoots = trackTempRoots();
@@ -170,18 +171,18 @@ async function fixture() {
     ...(schedule ? { schedule: { intervalSeconds: 1800, runAtLoad: false } } : {}),
   });
   /** A timer whose config file is outside the triggers directory, as `schedule install` leaves it. */
-  const installTimer = async (path: string): Promise<void> => {
+  const installTimer = async (path: string, flag = '--binding'): Promise<void> => {
     await installNativeSchedule(
       {
         id: 'timer',
-        programArguments: ['/opt/archon/bin/archon', 'trigger', 'fire', '--config', path],
+        programArguments: ['/opt/archon/bin/archon', 'trigger', 'fire', flag, path],
         workingDirectory: project,
         archonHome,
         path: '/usr/bin:/bin',
         schedule: { intervalSeconds: 1800, runAtLoad: false },
         output: 'log',
-        removeCommand: `archon trigger schedule remove --config ${path}`,
-        installCommand: `archon trigger schedule install --config ${path}`,
+        removeCommand: `archon trigger schedule remove ${flag} ${path}`,
+        installCommand: `archon trigger schedule install ${flag} ${path}`,
       },
       schedules
     );
@@ -234,38 +235,45 @@ async function fixture() {
   };
 }
 
-test('reports an installed timer outside the triggers directory that passes an undeclared input', async () => {
-  const { root, archonHome, config, installTimer, check, scheduled, timerPrefix } = await fixture();
-  const path = join(root, 'bindings', 'merge-queue.json');
-  await mkdir(join(root, 'bindings'));
-  await writeFile(path, JSON.stringify(config({ a: 1, b: 1 })));
-  await installTimer(path);
-  scheduled.length = 0;
-  // The home holds no config.yaml yet; check must not create one.
-  const listing = async () => [
-    await readdir(join(archonHome, 'triggers')),
-    await readdir(archonHome),
-    await readdir(root),
-  ];
-  const before = await listing();
+// `schedule install` writes the job with `--config`, the spelling a timer installed before the
+// run-config flags existed still carries, and `fire` also names the file `--binding`. A
+// discovery that knows only one of them silently stops reporting a working timer.
+test.each(['--config', '--binding'])(
+  'reports an installed timer outside the triggers directory that passes an undeclared input (%s)',
+  async flag => {
+    const { root, archonHome, config, installTimer, check, scheduled, timerPrefix } =
+      await fixture();
+    const path = join(root, 'bindings', 'merge-queue.json');
+    await mkdir(join(root, 'bindings'));
+    await writeFile(path, JSON.stringify(config({ a: 1, b: 1 })));
+    await installTimer(path, flag);
+    scheduled.length = 0;
+    // The home holds no config.yaml yet; check must not create one.
+    const listing = async () => [
+      await readdir(join(archonHome, 'triggers')),
+      await readdir(archonHome),
+      await readdir(root),
+    ];
+    const before = await listing();
 
-  const { bindings, error } = await check();
+    const { bindings, error } = await check();
 
-  expect(bindings).toEqual([
-    expect.objectContaining({
-      file: path,
-      workflowName: 'stage',
-      timer: expect.stringContaining(timerPrefix),
-      problems: [
-        expect.stringContaining("Cannot run workflow 'stage': it does not declare input 'b'"),
-      ],
-    }),
-  ]);
-  expect(error).toBeInstanceOf(Error);
-  // Reading only: no scheduler command, no file written.
-  expect(scheduled).toEqual([]);
-  expect(await listing()).toEqual(before);
-});
+    expect(bindings).toEqual([
+      expect.objectContaining({
+        file: path,
+        workflowName: 'stage',
+        timer: expect.stringContaining(timerPrefix),
+        problems: [
+          expect.stringContaining("Cannot run workflow 'stage': it does not declare input 'b'"),
+        ],
+      }),
+    ]);
+    expect(error).toBeInstanceOf(Error);
+    // Reading only: no scheduler command, no file written.
+    expect(scheduled).toEqual([]);
+    expect(await listing()).toEqual(before);
+  }
+);
 
 test('reports a timer that omits a required input, naming it', async () => {
   const { root, config, installTimer, check } = await fixture();
@@ -356,7 +364,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     plugin,
     `export default () => ({
   receive: async () => ({ kind: 'ignored' }),
-  observedLabels: { reads: [{ bindingId: 'order', repo: { host: 'github.com', path: 'acme/app' }, label: 'factory' }] },
+  observedLabels: { reads: [{ bindingId: 'order', repo: { host: 'github.com', path: 'acme/app' }, label: 'factory', labellers: ['Wirasm'] }] },
   observedOpenedIssues: {
     reads: [{ bindingId: 'triage', repo: { host: 'github.com', path: 'acme/app' } }],
     unserved: [{ bindingId: 'closing', reason: 'only an opened issue is observed' }],
@@ -383,8 +391,14 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     {
       source: 'github',
       everySeconds: 60,
+      // Who can start the binding by adding the label, as its selector admits.
       labels: [
-        { bindingId: 'order', repo: { host: 'github.com', path: 'acme/app' }, label: 'factory' },
+        {
+          bindingId: 'order',
+          repo: { host: 'github.com', path: 'acme/app' },
+          label: 'factory',
+          labellers: ['Wirasm'],
+        },
       ],
       openedIssues: [{ bindingId: 'triage', repo: { host: 'github.com', path: 'acme/app' } }],
       unservedBindings: [
@@ -511,7 +525,7 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
   expect(await Bun.file(path).exists()).toBe(false);
 });
 
-test('warns of a settled-check wake on a source that does not observe, and only there', async () => {
+test('warns of a settled-check wake on a source that does not observe, and only there, from one read of the sources file', async () => {
   const { root, check } = await fixture();
   const sources = join(root, 'sources.json');
   const observing = join(root, 'observing.mjs');
@@ -543,16 +557,49 @@ test('warns of a settled-check wake on a source that does not observe, and only 
       ],
     })
   );
+  // The watcher's last pass names another file; ARCHON_WEBHOOK_SOURCES comes first.
+  const recorded = join(root, 'recorded-sources.json');
+  await writeFile(
+    recorded,
+    JSON.stringify({
+      version: 1,
+      sources: [
+        {
+          sourceInstanceId: 'recorded',
+          module: join(root, 'not-loaded.mjs'),
+          config: { bindings: [wake('settled', 'checks.settled')] },
+        },
+      ],
+    })
+  );
+  const lastPass = wakeLastPassPath();
+  await mkdir(dirname(lastPass), { recursive: true });
+  await writeWakeLastPass(lastPass, {
+    at: '2026-11-23T21:30:00.000Z',
+    pid: 1,
+    ok: true,
+    parts: {},
+    sources: recorded,
+  });
   process.env.ARCHON_WEBHOOK_SOURCES = sources;
+  // Both reports come from one read, so an edit to the file during a check cannot split them.
+  const reads = spyOn(sourceConfigFile, 'readSourceConfig');
   try {
-    const checked = (await check()) as unknown as { unobservedWakes?: unknown; error: unknown };
+    const checked = (await check()) as unknown as {
+      unobservedWakes?: unknown;
+      observing?: { sources: { source: string }[] };
+      error: unknown;
+    };
     // Only the settled wake on the source that does not observe; a report, so the check
     // still passes.
     expect(checked.unobservedWakes).toEqual([
       { source: 'github', bindingId: 'settled', reason: expect.stringContaining('observe') },
     ]);
+    expect(checked.observing?.sources.map(source => source.source)).toEqual(['polling']);
     expect(checked.error).toBeUndefined();
+    expect(reads.mock.calls).toEqual([[sources]]);
   } finally {
+    reads.mockRestore();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
   }
 });
@@ -575,7 +622,10 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
     // (the plist, or on Windows the wrapper): no schedule operation may need it.
     const unrelated = `${base.timerPrefix}unrelated.${process.platform === 'win32' ? 'cmd' : 'plist'}`;
     await mkdir(unrelated, { recursive: true });
-    const schedule = async (operation: string): Promise<Record<string, unknown>> => {
+    const schedule = async (
+      operation: string,
+      options: { binding?: string; config?: string } = { binding: path }
+    ): Promise<Record<string, unknown>> => {
       let printed = '';
       const stdout = spyOn(process.stdout, 'write').mockImplementation(((
         chunk: unknown,
@@ -589,13 +639,9 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
         return true;
       }) as typeof process.stdout.write);
       try {
-        await triggerCommand(
-          host,
-          'schedule',
-          [operation],
-          { config: path },
-          { schedules: base.schedules }
-        );
+        await triggerCommand(host, 'schedule', [operation], options, {
+          schedules: base.schedules,
+        });
       } finally {
         stdout.mockRestore();
       }
@@ -662,6 +708,39 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       ]);
       expect(await timerFiles()).toEqual(installed);
     }
+  });
+
+  // A job an earlier release installed spells the binding file `--config`; `fire` also
+  // accepts `--binding`, so schedule keeps the first spelling and writes new jobs with it too.
+  test('a binding file named with --config is the timer schedule installs and reports', async () => {
+    const { path, schedule, timerFiles, timerPrefix } = await scheduleFixture();
+    expect(await schedule('install', { config: path })).toMatchObject({ bindingId: 'timer' });
+    expect(await schedule('status', { config: path })).toMatchObject({ installed: true });
+    // Where the arguments really are: launchd keeps them in the job's plist, and Task Scheduler
+    // registers a launcher, keeping them in the wrapper `.cmd` file beside the task definition.
+    // Reading every file the job wrote is what a reader of either looks at, and it fails if the
+    // spelling lived only in the registration command, which no scheduler runs the flags from.
+    const written = (
+      await Promise.all(
+        (await timerFiles()).map(name => Bun.file(join(dirname(timerPrefix), name)).text())
+      )
+    ).join('\n');
+    expect(written).toContain('--config');
+    expect(await schedule('remove', { config: path })).toMatchObject({ bindingId: 'timer' });
+    expect(await timerFiles()).toEqual([]);
+  });
+
+  // A timer keeps its id only while the same three values feed it: the home's real path, the
+  // binding's source instance and its id. A job installed by an earlier release is found by
+  // this label, so a changed formula would leave it running beside the job this version writes.
+  test('the timer of a binding keeps the id an earlier release installed it under', async () => {
+    const { archonHome, schedule, timerFiles } = await scheduleFixture();
+    await schedule('install');
+    const expected = `com.archon.trigger.${createHash('sha256')
+      .update(JSON.stringify([archonHome, 'timer', 'timer']))
+      .digest('hex')}`;
+    expect(await timerFiles()).toContainEqual(expect.stringContaining(expected));
+    expect(await schedule('remove')).toMatchObject({ removed: true });
   });
 
   test('status reports a timer definition it cannot read instead of calling it absent', async () => {

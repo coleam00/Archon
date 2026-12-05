@@ -649,6 +649,10 @@ describe('durable resource starts', () => {
           },
           eventInputs: { count: 42 },
           checkoutFrom: handoff,
+          startOverrides: {
+            config: { path: '/srv/archon/one-off.yaml' },
+            models: { tiers: { large: 'pi/sonnet' }, aliases: { '@reviewer': 'pi/haiku' } },
+          },
         },
       ],
     });
@@ -657,13 +661,14 @@ describe('durable resource starts', () => {
       intent: string;
       event_input_names: string | null;
       checkout_from: string | null;
+      start_overrides: string | null;
     };
     const readStored = (): StoredBinding | null => {
       const raw = new Database(join(root, 'archon.db'), { readonly: true });
       try {
         return raw
           .query<StoredBinding, SQLQueryBindings[]>(
-            'SELECT intent, event_input_names, checkout_from FROM remote_agent_start_receipt_bindings WHERE receipt_id = ?'
+            'SELECT intent, event_input_names, checkout_from, start_overrides FROM remote_agent_start_receipt_bindings WHERE receipt_id = ?'
           )
           .get(receiptId);
       } finally {
@@ -678,11 +683,22 @@ describe('durable resource starts', () => {
     expect(shipped.launch.isolation).toEqual({ kind: 'worktree', branch: 'archon/build-1' });
     expect(stored?.event_input_names).toBe('["count"]');
     expect(JSON.parse(stored?.checkout_from ?? 'null')).toEqual(handoff);
+    // The fire's choices are beside the intent, never in it: the frozen reader above would
+    // refuse a start it cannot parse, and receipts are never deleted.
+    expect(shipped).not.toHaveProperty('startOverrides');
+    expect(JSON.parse(stored?.start_overrides ?? 'null')).toEqual({
+      config: { path: '/srv/archon/one-off.yaml' },
+      models: { tiers: { large: 'pi/sonnet' }, aliases: { '@reviewer': 'pi/haiku' } },
+    });
     // This version reads the event inputs back apart from the literals.
     const restored = (await getStartReceipt(receiptId))?.bindings[0]?.intent;
     expect(restored?.launch.inputs).toEqual({ mode: 'nightly' });
     expect(restored?.eventInputs).toEqual({ count: 42 });
     expect(restored?.checkoutFrom).toEqual(handoff);
+    expect(restored?.startOverrides).toEqual({
+      config: { path: '/srv/archon/one-off.yaml' },
+      models: { tiers: { large: 'pi/sonnet' }, aliases: { '@reviewer': 'pi/haiku' } },
+    });
 
     // An intent rebuilt from its trigger file is stored the same way.
     const { claimStartBindingPreparation, replaceStartBindingIntent } = createWorkflowStore();
@@ -700,6 +716,72 @@ describe('durable resource starts', () => {
     expect(rebuilt.launch.inputs).toEqual({ mode: 'nightly', count: 7 });
     expect(stored?.event_input_names).toBe('["count"]');
     expect(JSON.parse(stored?.checkout_from ?? 'null')).toEqual(handoff);
+
+    // The fire's choices are this start's, not its binding file's, so rewriting the intent
+    // from the file leaves them alone.
+    expect((await getStartReceipt(receiptId))?.bindings[0]?.intent?.startOverrides).toEqual({
+      config: { path: '/srv/archon/one-off.yaml' },
+      models: { tiers: { large: 'pi/sonnet' }, aliases: { '@reviewer': 'pi/haiku' } },
+    });
+  });
+
+  test('a stored intent drops a future key but still refuses a malformed declared field', async () => {
+    const receiptId = 'bcbcbcbc-bcbc-4cbc-8cbc-bcbcbcbcbcbc';
+    const runId = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+    await acceptStartReceipt({
+      receipt: {
+        id: receiptId,
+        sourceInstanceId: 'timer:history',
+        deliveryId: null,
+        contentDigest: 'local',
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+      },
+      outcome: 'matched',
+      bindings: [
+        {
+          bindingId: 'binding',
+          bindingRevision: '1',
+          hostId: 'host',
+          runAsUserId: '22222222-2222-4222-8222-222222222222',
+          resource: 'repo:history',
+          capacity: 1,
+          overlap: 'queue',
+          launch: {
+            cwd: '/tmp/test',
+            workflowName: 'test',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+      ],
+    });
+    const writeStored = (set: string): void => {
+      const raw = new Database(join(root, 'archon.db'), { readwrite: true });
+      try {
+        raw.run(
+          `UPDATE remote_agent_start_receipt_bindings SET intent = json_set(intent, ${set}) WHERE receipt_id = ?`,
+          [receiptId]
+        );
+      } finally {
+        raw.close();
+      }
+    };
+
+    writeStored("'$.futureField', 'kept in history'");
+    expect((await getStartReceipt(receiptId))?.bindings[0]?.intent?.bindingId).toBe('binding');
+    expect((await listStartReceipts()).map(row => row.id)).toContain(receiptId);
+
+    const { claimStartBindingPreparation } = createWorkflowStore();
+    const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+    expect(await claimStartBindingPreparation(identity)).toBe(true);
+    expect(
+      await completeStartBindingPreparation({ ...identity, launch: launch(runId) })
+    ).toMatchObject({ status: 'admitted' });
+
+    writeStored("'$.hostId', 42");
+    await expect(getStartReceipt(receiptId)).rejects.toThrow();
   });
 
   test('preparation completion and admission share one commit', async () => {

@@ -10,7 +10,7 @@ import { usePendingInput } from '../lib/pending-input';
 import { ALL_SCOPE } from '../store/keys';
 
 export function NeedsYouPage(): ReactElement {
-  const pending = usePendingInput([], ALL_SCOPE);
+  const pending = usePendingInput(ALL_SCOPE);
   const count = pending.visible.length + pending.ownerLost.length + pending.itemAsks.asks.length;
   const shown = count + pending.itemAsks.answered.length;
   return (

@@ -9,13 +9,16 @@ import {
   makeSqlConformanceHarness,
   describeSqlStatusReadConformance,
 } from './workflow-store.conformance-harness';
+import { describeRunItemListingConformance } from './workflow-run-listing.conformance-harness';
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
+import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
 import { describeLinkedStartConformance } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
 import { describeSqlRunDeleteConformance } from './workflow-run-delete.conformance';
+import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
@@ -23,6 +26,9 @@ import { describeSqlLaunchRecordConformance } from './launch-records.conformance
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
+import { rootLogger, setLogSink } from '@archon/paths';
+import { getLog } from './workflow-run-shared';
+import { readOpenWorkRuns } from '../operations/open-work';
 
 const trackTempRoot = trackTempRoots();
 
@@ -44,8 +50,10 @@ const makeHarness = async () => {
 describeWorkflowStoreConformance('SQLite', makeHarness);
 
 describeSqlStatusReadConformance(makeHarness);
+describeRunItemListingConformance(makeHarness);
 describeItemLinkConformance(makeHarness);
 describeItemLandingConformance(makeHarness);
+describeItemChangeConformance(makeHarness);
 describeItemPriorityConformance(makeHarness);
 describeLinkedStartConformance(makeHarness);
 describeSqlItemAskConformance(makeHarness);
@@ -54,9 +62,52 @@ describeSqlItemStopConformance(makeHarness);
 describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunDeleteConformance(makeHarness);
+describeSqlRunEventRetentionConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);
+
+test('open work skips a newer invalid start time before the eligible limit', async () => {
+  const harness = await makeHarness();
+  const log = getLog();
+  const previousLevel = log.level;
+  const previousRootLevel = rootLogger.level;
+  const logs: string[] = [];
+  log.level = 'error';
+  rootLogger.level = 'error';
+  try {
+    const healthy = await harness.store.createWorkflowRun({
+      workflow_name: 'healthy',
+      user_message: '',
+    });
+    const malformed = await harness.store.createWorkflowRun({
+      workflow_name: 'malformed',
+      user_message: '',
+    });
+    await harness.store.failWorkflowRun(healthy.id, 'failed');
+    await harness.store.failWorkflowRun(malformed.id, 'failed');
+    await harness.db.query('UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id = $2', [
+      '9999-invalid-private-time',
+      malformed.id,
+    ]);
+    setLogSink(line => logs.push(line));
+    const runs = await readOpenWorkRuns(harness.store, { limit: 1 });
+    expect(runs.map(run => run.id)).toEqual([healthy.id]);
+    expect(runs[0]?.started_at.toISOString()).toBe(healthy.started_at.toISOString());
+    expect(logs.map(line => JSON.parse(line))).toContainEqual(
+      expect.objectContaining({
+        msg: 'open_work_run_normalization_failed',
+        workflowRunId: malformed.id,
+      })
+    );
+    expect(logs.join('')).not.toContain('9999-invalid-private-time');
+  } finally {
+    setLogSink(undefined);
+    log.level = previousLevel;
+    rootLogger.level = previousRootLevel;
+    await harness.close();
+  }
+});
 
 test('explicit deletion retains SQL feed payloads from an earlier cursor', async () => {
   const harness = await makeHarness();

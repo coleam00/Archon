@@ -64,8 +64,8 @@ const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).joi
 /**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
  * can reserve the same checkout, and starts of one workflow on one item can name different
- * resources, so one lock covers every slot. SQLite already serializes writers, and replays
- * a transaction whose read snapshot went stale before it wrote.
+ * resources, so one lock covers every slot. On SQLite every transaction already holds the
+ * database's write lock from BEGIN.
  */
 export async function lockAdmission(query: TransactionQuery): Promise<void> {
   if (getDatabaseType() === 'postgresql') await query('SELECT pg_advisory_xact_lock(1797)');
@@ -289,24 +289,46 @@ export async function lockResourceSlot(
     'UPDATE remote_agent_resource_slots SET resource_key = resource_key WHERE resource_key = $1',
     [resource]
   );
+  return { capacity: await recordedSlotCapacity(query, resource) };
+}
+
+/** The slot's recorded capacity, or the default for a slot not created yet. */
+async function recordedSlotCapacity(query: TransactionQuery, resource: string): Promise<number> {
   const slot = await query<{ capacity: number | string }>(
     'SELECT capacity FROM remote_agent_resource_slots WHERE resource_key = $1',
     [resource]
   );
-  return { capacity: Number(slot.rows[0]?.capacity ?? recorded) };
+  const stored = slot.rows[0]?.capacity;
+  return recordedResourceCapacity(stored === undefined ? undefined : Number(stored), undefined);
 }
 
-/**
- * `lockResourceSlot`, returning the capacity admission uses now: the install config's
- * number for the resource wins over the recorded one.
- */
+/** The capacity admission uses now: the install config's number for the resource wins. */
+async function admissionCapacity(
+  resource: string,
+  recorded: number
+): Promise<{ capacity: number }> {
+  return { capacity: (await loadResourceCapacities()).get(resource) ?? recorded };
+}
+
+/** `lockResourceSlot`, returning the capacity admission uses now (`admissionCapacity`). */
 export async function lockResourceSlotForAdmission(
   query: TransactionQuery,
   resource: string,
   declaredCapacity?: number
 ): Promise<{ capacity: number }> {
   const { capacity } = await lockResourceSlot(query, resource, declaredCapacity);
-  return { capacity: (await loadResourceCapacities()).get(resource) ?? capacity };
+  return admissionCapacity(resource, capacity);
+}
+
+/**
+ * The capacity `lockResourceSlotForAdmission` would return, read without creating or locking
+ * the slot, for a read that must not take SQLite's writer lock.
+ */
+export async function readResourceSlotForAdmission(
+  query: TransactionQuery,
+  resource: string
+): Promise<{ capacity: number }> {
+  return admissionCapacity(resource, await recordedSlotCapacity(query, resource));
 }
 
 /**
@@ -326,10 +348,14 @@ export async function lockConfiguredResourceSlot(
   );
 }
 
-/** Release holders whose run ended or whose owner process is provably gone, then return the live ones, oldest first. */
+/**
+ * Release holders whose run ended or whose owner process is provably gone, then return the live
+ * ones, oldest first. `readOnly` leaves the dead holders in place and only skips them.
+ */
 export async function liveResourceSlotHolders(
   query: TransactionQuery,
-  resource: string
+  resource: string,
+  { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<ResourceSlotHolder[]> {
   // This runs on every scheduler tick against the ever-growing runs table, so the
   // run side stays a bare column its primary key can serve. Postgres types the run
@@ -339,27 +365,29 @@ export async function liveResourceSlotHolders(
     getDatabaseType() === 'postgresql'
       ? 'CAST(remote_agent_resource_slot_holders.holder_id AS UUID)'
       : 'remote_agent_resource_slot_holders.holder_id';
-  await query(
-    `DELETE FROM remote_agent_resource_slot_holders
-      WHERE resource_key = $1 AND holder_kind = 'run'
+  const endedRun = `holder_kind = 'run'
         AND NOT EXISTS (
           SELECT 1 FROM remote_agent_workflow_runs w
            WHERE w.id = ${holderRunId}
              AND w.status NOT IN (${terminalList})
-        )`,
-    [resource]
-  );
+        )`;
+  if (!readOnly)
+    await query(
+      `DELETE FROM remote_agent_resource_slot_holders WHERE resource_key = $1 AND ${endedRun}`,
+      [resource]
+    );
   const rows = await query<HolderRow>(
     `SELECT holder_kind, holder_id, owner_host, owner_pid, owner_instance
        FROM remote_agent_resource_slot_holders
-      WHERE resource_key = $1 ORDER BY acquired_at, holder_id`,
+      WHERE resource_key = $1${readOnly ? ` AND NOT (${endedRun})` : ''}
+      ORDER BY acquired_at, holder_id`,
     [resource]
   );
   const live: ResourceSlotHolder[] = [];
   for (const row of rows.rows) {
     const holder = holderFromRow(resource, row);
     if (holder.kind === 'attempt' && isOwnerProvablyGone(holder.owner)) {
-      await removeResourceSlotHolder(query, resource, holder);
+      if (!readOnly) await removeResourceSlotHolder(query, resource, holder);
       continue;
     }
     live.push(holder);
@@ -440,9 +468,10 @@ export async function removeResourceSlotHolder(
 export async function resourceStartOccupancy(
   query: TransactionQuery,
   resource: string,
-  capacity: number
+  capacity: number,
+  options: { readOnly?: boolean } = {}
 ): Promise<ResourceSlotOccupancy> {
-  const holders = await liveResourceSlotHolders(query, resource);
+  const holders = await liveResourceSlotHolders(query, resource, options);
   const holding = new Set(holders.filter(holder => holder.kind === 'run').map(holder => holder.id));
   const live = await query<{
     id: string;

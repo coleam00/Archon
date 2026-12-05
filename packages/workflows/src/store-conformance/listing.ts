@@ -158,10 +158,13 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect(listed.runs.map(run => run.id)).toEqual([second.id]);
       expect(listed.total).toBe(2);
       expect(listed.counts).toMatchObject({ all: 2, pending: 1, paused: 1 });
-      expect(
-        (await store.listWorkflowRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, status: 'paused' }))
-          .total
-      ).toBe(1);
+      // A codebase alone scopes the counts too: the pending run outside it is not counted.
+      const codebaseOnly = await store.listWorkflowRuns({
+        codebaseId: CONFORMANCE_CODEBASE_ID,
+        status: 'paused',
+      });
+      expect(codebaseOnly.total).toBe(1);
+      expect(codebaseOnly.counts).toMatchObject({ all: 2, pending: 1, paused: 1 });
       expect(
         (
           await store.listWorkflowRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, limit: 1, offset: 1 })
@@ -302,6 +305,9 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect(
         (await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).map(run => run.id)
       ).toEqual([failed.id]);
+      expect((await store.findOpenWorkRuns({ limit: null })).map(run => run.id)).toEqual([
+        failed.id,
+      ]);
       const first = await create(store, { adopted_from_run_id: failed.id });
       await harness.backdate(first.id, { started_at: old });
       const second = await create(store, { adopted_from_run_id: failed.id });
@@ -310,6 +316,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         first.id,
       ]);
       expect(await store.findOpenWorkRuns()).toEqual([]);
+      expect(await store.findOpenWorkRuns({ limit: null })).toEqual([]);
       const scope = { workflow_name: 'conformance', scope_key: 'cleanup' };
       await store.upsertWorkflowNodeSession({
         ...scope,
@@ -343,6 +350,25 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         adopted_from_run_id: null,
       });
       expect(await rejection(store.deleteOldWorkflowRuns(-1))).toBeInstanceOf(Error);
+    });
+    test('open work with a null limit returns every candidate beyond the numeric default', async () => {
+      const expected: string[] = [];
+      for (let index = 0; index < 51; index++) {
+        const run = await create(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
+        await store.failWorkflowRun(run.id, 'failed');
+        expected.push(run.id);
+      }
+      const runs = await store.findOpenWorkRuns({
+        codebaseId: CONFORMANCE_CODEBASE_ID,
+        limit: null,
+      });
+      expect(runs.map(run => run.id).sort()).toEqual(expected.sort());
+      expect(await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).toHaveLength(
+        50
+      );
+      expect(
+        await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, limit: 3 })
+      ).toHaveLength(3);
     });
     test('cleanup keeps an old tree while a run in it is live and removes it once it ends', async () => {
       const old = new Date(Date.now() - 10 * 86_400_000);
@@ -463,6 +489,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const fanOut = await running(store);
       await store.cancelFanOutRun(fanOut.id, 'fan_out_orphan');
       const stillRunning = await running(store);
+      // A run that has not ended is kept as such, ahead of its own live sub-run.
+      await running(store, { parent_run_id: stillRunning.id });
       const parent = await running(store);
       const child = await running(store, { parent_run_id: parent.id });
       const grandchild = await running(store, { parent_run_id: child.id });
@@ -470,6 +498,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const source = await running(store);
       await store.failWorkflowRun(source.id, 'boom');
       const adopter = await create(store, { adopted_from_run_id: source.id });
+      // `parent` also has a live continuation: the listing names the first guard that keeps it.
+      await create(store, { adopted_from_run_id: parent.id });
       for (const run of [ended, failed, cancelled, fanOut, parent, child, source])
         await age(run.id, true);
       for (const run of [stillRunning, grandchild]) await age(run.id, false);
@@ -508,6 +538,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           cancelled.id,
           fanOut.id,
           parent.id,
+          child.id,
           source.id,
           longRun.id,
           adopter.id,
@@ -515,10 +546,8 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         ],
         7
       );
-      expect(claimed.runs.map(run => run.id).sort()).toEqual(
-        [ended.id, failed.id, cancelled.id, fanOut.id].sort()
-      );
-      expect((await store.retireRunFiles([ended.id, failed.id], 7)).runs).toEqual([]);
+      expect(claimed.runIds.sort()).toEqual([ended.id, failed.id, cancelled.id, fanOut.id].sort());
+      expect((await store.retireRunFiles([ended.id, failed.id], 7)).runIds).toEqual([]);
       const after = await store.listRunFilesRetention(7);
       expect(after.eligible).toEqual([]);
       expect(after.kept.map(({ run }) => run.id)).not.toContain(ended.id);

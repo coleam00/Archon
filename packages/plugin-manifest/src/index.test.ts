@@ -138,6 +138,18 @@ describe('workflow-pack manifest', () => {
     expect(unknownManifestKeys({ ...pack, skill })).toEqual([]);
   });
 
+  test('declares an optional owner, a GitHub owner, that validate does not call unknown', () => {
+    expect(pluginManifestSchema.parse({ ...pack, owner: 'acme-co' })).toEqual({
+      ...pack,
+      owner: 'acme-co',
+    } as never);
+    expect(unknownManifestKeys({ ...pack, owner: 'acme-co' })).toEqual([]);
+    expect(pluginManifestSchema.parse(pack)).toEqual(pack as never);
+    for (const owner of ['', 'a.b', 'a/b', '-acme']) {
+      expect(pluginManifestSchema.safeParse({ ...pack, owner }).success).toBe(false);
+    }
+  });
+
   test('refuses a skill path outside the pack and the names of Archon skill folders', () => {
     const failure = (skill: object): string => {
       const result = pluginManifestSchema.safeParse({ ...pack, skill });
