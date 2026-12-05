@@ -2922,15 +2922,17 @@ local commit not found in the configured repository from a lookup failure. This 
 not establish whether the commit exists in another repository. Without covering
 evidence, cleanup reports
 `no pull request covers all local work — a local commit was not found in the configured repository`
-and keeps the environment, including during scheduled cleanup, unless it is a run's own
-worktree (below).
+and keeps the environment, including during scheduled cleanup.
 
 A worktree a run created on its own generated branch, from a platform that does not keep
-workspaces, needs no merge evidence once its run has ended. When nothing above covers its
-local tips, merged cleanup and the server's scheduled cleanup still remove it when no run
-or waiting start uses it, it has no uncommitted changes, and every commit on its HEAD and
-branch is reachable from a ref the remote advertises: a branch, a tag, or a pull
-request's head ref such as `refs/pull/<n>/head`. This is the judgment a completing run
+workspaces, needs no merge evidence once its run has ended. When the judgment finds every
+local commit in the configured repository, sees no open pull request and no evidence
+covers the tips (an ordinary unmerged verdict), merged cleanup and the server's scheduled
+cleanup still remove it when no run or waiting start uses it, it has no uncommitted
+changes, and every commit on its HEAD and branch is reachable from a ref the remote
+advertises during that pass: a branch, a tag, or a pull request's head ref such as
+`refs/pull/<n>/head`. A remote-tracking ref is not evidence here, since it outlives a
+remote branch deleted since the last prune. This is the judgment a completing run
 makes (see the end of this section), so a worktree kept then, because a lookup failed or
 a commit was published later, is removed by a later pass. Its remote branch is kept, with
 no warning: nothing about it is merged. This never releases a failed run's lock; the
@@ -2972,11 +2974,11 @@ and unpushed-commit checks. Git integration checks use `worktree.baseBranch` or 
 A base inspection failure stops the judgment and retains the worktree, even when
 a PR could otherwise prove coverage.
 
-An untracked file whose bytes equal the file at the same path in the project's checkout,
+An untracked file whose bytes and permissions equal the file at the same path in the project's checkout,
 such as a [`worktree.copyFiles`](/reference/configuration/) copy that Git does not
 ignore, is not an uncommitted change: every cleanup, a completing run and `archon
-complete` delete it with the worktree. An edited copy, or any other change, keeps the
-worktree.
+complete` delete it with the worktree. An edited copy, one whose mode changed, one whose
+source changed after it was copied, or any other change, keeps the worktree.
 
 Cleanup does not coordinate with direct Git commits or other operator edits. Do not
 modify a worktree or its branch while cleanup runs; a commit after inspection can

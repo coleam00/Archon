@@ -323,12 +323,13 @@ archon isolation cleanup [days] (default: 7)
    and no PR answers.
    Manual merged cleanup reports all of these. Ordinary `unmerged` can still
    proceed through the scheduled age policy and its unpushed-commit checks.
-   On `unmerged` or `unknown-commit`, both sweeps first call `checkOnRemoteRemoval`
+   On `unmerged` (never `unknown-commit`, which can hide an open PR on another
+   tip), both sweeps first call `checkOnRemoteRemoval`
    for a run's own worktree (generated task branch, platform that does not retain
    workspaces): `checkRemoval` with the `on-remote` settlement, which every owner
    locks, lets the sweep remove it without touching the remote branch when it is
    clean and every local tip is reachable from a ref the remote advertises (read
-   once per repository per sweep, `sweepRemoteTips`).
+   once per repository per sweep, `sweepRemoteTips`; tracking refs never count).
 6. A `merged` or explicitly included `pr-closed` verdict reaches `checkRemoval`: dirty worktrees and running, pending,
    or paused owners stay. A failed run's lock may be released by this settlement.
    `provider.destroy` removes the worktree and local branch, then retires the

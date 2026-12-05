@@ -173,10 +173,9 @@ async function sweepMergedEnvironment(
     return;
   }
   if (!verdict) return;
-  if (
-    (verdict === 'unmerged' || verdict === 'unknown-commit') &&
-    (await removeOnRemoteEnvironment(env, sweep))
-  ) {
+  // Only `unmerged`: every tip was found and no open PR was seen. `unknown-commit` can
+  // hide an open PR on another tip, and a commit the repository lacks is on none of its refs.
+  if (verdict === 'unmerged' && (await removeOnRemoteEnvironment(env, sweep))) {
     return;
   }
   const reason =

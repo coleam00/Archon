@@ -90,8 +90,8 @@ function toLiveRunBlocker(run: { id: string; status: string }): LiveRunBlocker {
  * What a cleanup sweep has established about an environment's outcome. A failed
  * run's lock lasts only until one of the first three holds. `on-remote` settles nothing
  * about a run: the environment's branch is unmerged, and the sweep may remove it only
- * because every local tip is on a ref of the remote (`liveTips`, see readLiveRemoteTips),
- * so every owner, a failed one included, still locks.
+ * because every local tip is on a ref the remote advertises now (`liveTips`, see
+ * listRemoteTips), so every owner, a failed one included, still locks.
  */
 export type CleanupSettlement =
   | { kind: 'merged' }
@@ -132,7 +132,8 @@ const RELEASE_REASONS: Record<
  * or not a run owns it: that work stays until an operator removes it explicitly.
  * Merged or closed-PR settlement already proved coverage of both local tips.
  *
- * The same holds for an `on-remote` settlement, which reads tips past the tracking refs.
+ * The same holds for an `on-remote` settlement, which counts against the remote's
+ * advertised refs alone (countOffRemote).
  *
  * A start handed the checkout that still waits, or asks or waits that will hand it on,
  * lock whatever the settlement: no outcome of the run that handed it releases the stage
@@ -160,8 +161,10 @@ export async function getCleanupRunLock(
   }
   if (handoff) return { kind: 'locked', blocker: toHandoffBlocker(handoff) };
   if (settlement.kind === 'stale' || settlement.kind === 'on-remote') {
-    const liveTips = settlement.kind === 'on-remote' ? settlement.liveTips : [];
-    const commits = await countUnpushedCommits(env, repoPath, liveTips);
+    const commits =
+      settlement.kind === 'on-remote'
+        ? await countOffRemote(env, repoPath, settlement.liveTips)
+        : await countUnpushedCommits(env, repoPath);
     if (commits > 0) return toUnpushedLock(env, owner?.id ?? null, commits);
   }
   // Without a release every owner locked above, so an `on-remote` settlement has none here.
@@ -186,28 +189,46 @@ export function toUnpushedLock(
   };
 }
 
+/** The environment's local tips (worktree HEAD, branch ref) and the checkout to read them in. */
+async function readLocalTips(
+  env: { working_path: string; branch_name: string | null },
+  repoPath: RepoPath
+): Promise<{ path: RepoPath | ReturnType<typeof toWorktreePath>; revs: string[] }> {
+  const branchRevs =
+    env.branch_name && (await localBranchExists(repoPath, toBranchName(env.branch_name)))
+      ? [`refs/heads/${env.branch_name}`]
+      : [];
+  const worktreePath = toWorktreePath(env.working_path);
+  return (await worktreeExists(worktreePath))
+    ? { path: worktreePath, revs: ['HEAD', ...branchRevs] }
+    : { path: repoPath, revs: branchRevs };
+}
+
+/** Commits on `revs` that none of `not` reaches; a `not` tip this clone lacks covers nothing. */
+async function countCommitsNotIn(
+  path: string,
+  revs: readonly string[],
+  not: readonly string[]
+): Promise<number> {
+  if (revs.length === 0) return 0;
+  const { stdout } = await execFileAsync(
+    'git',
+    ['-C', path, 'rev-list', '--count', '--ignore-missing', '--stdin'],
+    { timeout: 10000, input: [...revs, '--not', ...not].join('\n') }
+  );
+  return parseInt(stdout.trim(), 10);
+}
+
 /** `liveTips` cover pushes no tracking ref records; a tip this clone lacks covers nothing. */
 export async function countUnpushedCommits(
   env: { working_path: string; branch_name: string | null },
   repoPath: RepoPath,
   liveTips: readonly string[] = []
 ): Promise<number> {
-  const branchRevs =
-    env.branch_name && (await localBranchExists(repoPath, toBranchName(env.branch_name)))
-      ? [`refs/heads/${env.branch_name}`]
-      : [];
-  const worktreePath = toWorktreePath(env.working_path);
-  const [path, revs] = (await worktreeExists(worktreePath))
-    ? [worktreePath, ['HEAD', ...branchRevs]]
-    : [repoPath, branchRevs];
+  const { path, revs } = await readLocalTips(env, repoPath);
   const tracked = await countCommitsMissingFromRemotes(path, revs);
   if (tracked === 0 || liveTips.length === 0) return tracked;
-  const { stdout } = await execFileAsync(
-    'git',
-    ['-C', path, 'rev-list', '--count', '--ignore-missing', '--stdin'],
-    { timeout: 10000, input: [...revs, '--not', '--remotes', ...liveTips].join('\n') }
-  );
-  return parseInt(stdout.trim(), 10);
+  return countCommitsNotIn(path, revs, ['--remotes', ...liveTips]);
 }
 
 /** Reads the commits every ref of a repository's remote points at. */
@@ -232,7 +253,7 @@ async function listRemoteTips(repo: RepoPath): Promise<string[]> {
     .filter(Boolean);
 }
 
-/** A reader that lists each repository's remote tips once, for one sweep. */
+/** A reader that lists each repository's remote tips once, for one sweep. A failed read is not retried in it. */
 export function sweepRemoteTips(): RemoteTipsReader {
   const read = new Map<RepoPath, Promise<string[]>>();
   return repo => {
@@ -248,11 +269,10 @@ export function sweepRemoteTips(): RemoteTipsReader {
 /** The remote's tips, read only when tracking refs miss commits (see listRemoteTips). */
 export async function readLiveRemoteTips(
   env: { working_path: string; branch_name: string | null },
-  repo: RepoPath,
-  listTips: RemoteTipsReader = listRemoteTips
+  repo: RepoPath
 ): Promise<string[]> {
   if ((await countUnpushedCommits(env, repo)) === 0) return [];
-  return listTips(repo);
+  return listRemoteTips(repo);
 }
 
 /**
@@ -325,6 +345,20 @@ export async function checkOnRemoteRemoval(
   listTips: RemoteTipsReader
 ): Promise<RemovalCheck | null> {
   if (!isGeneratedTaskBranch(env) || retainsWorkspace(env.created_by_platform)) return null;
-  const liveTips = await readLiveRemoteTips(env, repoPath, listTips);
-  return checkRemoval(env, repoPath, { kind: 'on-remote', liveTips });
+  return checkRemoval(env, repoPath, { kind: 'on-remote', liveTips: await listTips(repoPath) });
+}
+
+/**
+ * Commits on the environment's local tips that no ref the remote advertises now reaches.
+ * Tracking refs are not read: one survives the remote branch it records until a prune,
+ * so it cannot prove the commit is still on the remote. With no tips (no remote, or none
+ * readable) every commit counts, and the worktree is kept.
+ */
+async function countOffRemote(
+  env: { working_path: string; branch_name: string | null },
+  repoPath: RepoPath,
+  liveTips: readonly string[]
+): Promise<number> {
+  const { path, revs } = await readLocalTips(env, repoPath);
+  return countCommitsNotIn(path, revs, liveTips);
 }

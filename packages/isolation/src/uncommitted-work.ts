@@ -3,9 +3,11 @@
  *
  * `copyFiles` places copies of the canonical checkout's files in each worktree. When
  * Git does not ignore such a path it shows as untracked, and counting it as work pins
- * every worktree forever. An untracked regular file whose bytes equal the canonical
- * checkout's file at the same path is that copy, or the same bytes: removing it loses
- * nothing, because the canonical checkout still holds them. Every other change is work.
+ * every worktree forever. An untracked regular file whose bytes and permission bits equal
+ * the canonical checkout's file at the same path is that copy, or the same file: removing
+ * it loses nothing, because the canonical checkout still holds it. Every other change is
+ * work, a copy whose mode alone changed (made executable) included. A copy whose source
+ * changed after it was placed no longer matches and counts as work: kept, never lost.
  */
 import { lstat, readFile, stat } from 'fs/promises';
 import { join } from 'path';
@@ -15,7 +17,7 @@ import type { RepoPath, WorktreePath } from '@archon/git';
 export interface UncommittedWork {
   /** A change that is not a placed copy: modified, staged, deleted, or untracked and new. */
   work: boolean;
-  /** Untracked paths, relative to the worktree, identical to the canonical checkout's. */
+  /** Untracked paths, relative to the worktree, identical in bytes and mode to the canonical checkout's. */
   placed: string[];
 }
 
@@ -60,7 +62,7 @@ export async function readUncommittedWork(
   return { work: false, placed };
 }
 
-/** The worktree's file is a regular file with the same bytes as the canonical one. */
+/** The worktree's file is a regular file with the same bytes and mode as the canonical one. */
 async function isPlacedCopy(
   worktreePath: string,
   canonicalRepoPath: string,
@@ -76,7 +78,13 @@ async function isPlacedCopy(
       throw error;
     }),
   ]);
-  if (!copyStat.isFile() || !originalStat?.isFile() || copyStat.size !== originalStat.size) {
+  if (
+    !copyStat.isFile() ||
+    !originalStat?.isFile() ||
+    copyStat.size !== originalStat.size ||
+    // `copyFile` gives the copy its source's permission bits.
+    (copyStat.mode & 0o7777) !== (originalStat.mode & 0o7777)
+  ) {
     return false;
   }
   const [copyBytes, originalBytes] = await Promise.all([readFile(copy), readFile(original)]);

@@ -1439,16 +1439,7 @@ test.each(['remote', 'missing-gh', 'commit-pulls', 'unknown-commit'] as const)(
       const manual = await sweepMerged(codebaseId, repo);
       expect(manual.errors).toEqual([]);
       expect(manual.removed).toEqual([]);
-      // The merged sweep reports what keeps the run's own worktree once no PR covers it.
-      expect(manual.skipped).toEqual([
-        {
-          branchName: env.branch_name,
-          reason:
-            failure === 'unknown-commit'
-              ? `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`
-              : reason,
-        },
-      ]);
+      expect(manual.skipped).toEqual([{ branchName: env.branch_name, reason }]);
       const scheduled = await runScheduledCleanup();
       expect(scheduled.errors).toEqual([]);
       expect(scheduled.removed).toEqual([]);
@@ -2181,6 +2172,58 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(await remoteRefs()).toBe(before);
   });
   let failedRun = '';
+
+  test('a commit whose remote branch was deleted is kept, though its tracking ref survives', async () => {
+    await checkOutPullRequestHead(false);
+    await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/gone');
+    await git(join(root, 'remote.git'), 'update-ref', '-d', 'refs/heads/gone');
+    // Not pruned: the tracking ref still claims the commit is on the remote.
+    expect(await git(repo, 'branch', '--remotes')).toContain('origin/gone');
+
+    const result = await sweepMerged(codebaseId, repo);
+
+    expect(result).toMatchObject({
+      errors: [],
+      removed: [],
+      skipped: [
+        {
+          branchName: env.branch_name,
+          reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+        },
+      ],
+    });
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await status()).toBe('active');
+  });
+
+  test('an open pull request on one tip keeps the worktree when another tip is unknown to the forge', async () => {
+    await checkOutPullRequestHead(true);
+    const head = await git(env.working_path, 'rev-parse', 'HEAD');
+    // Both tips are on the remote, so without the open PR nothing would keep it.
+    for (const lookup of prLookups) lookup.mockRestore();
+    prLookups = [
+      spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' }),
+      spyOn(isolationModule, 'getPrsForCommit').mockImplementation(async sha =>
+        sha === head
+          ? { state: 'FOUND', prs: [{ state: 'OPEN', headSha: head }] }
+          : { state: 'UNKNOWN_COMMIT' }
+      ),
+    ];
+
+    const manual = await sweepMerged(codebaseId, repo);
+    expect(manual.removed).toEqual([]);
+    expect(manual.skipped).toEqual([
+      {
+        branchName: env.branch_name,
+        reason:
+          'no pull request covers all local work — a local commit was not found in the configured repository',
+      },
+    ]);
+    const scheduled = await runScheduledCleanup();
+    expect(scheduled.removed.filter(entry => entry.startsWith(env.id))).toEqual([]);
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await status()).toBe('active');
+  });
 
   /** An untracked, unignored file of the canonical checkout, copied in as copyFiles does. */
   async function placeCopy(content = 'settings: 1\n'): Promise<string> {

@@ -22,7 +22,18 @@ import {
   spyOn,
 } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -515,6 +526,13 @@ describe('WorktreeProvider against real git', () => {
         expect(await readFile(copy, 'utf8')).toBe(content);
       }
       await rm(join(created.workingPath, 'notes.md'));
+      // Same bytes, made executable: a mode edit is work too.
+      await chmod(copy, 0o755);
+      expect((await readUncommittedWork(worktree, request.canonicalRepoPath)).work).toBe(true);
+      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
+        WorktreeUncommittedChangesError
+      );
+      await chmod(copy, (await stat(join(repoPath, '.archon', 'packs', 'pack.yaml'))).mode);
       // Without the canonical checkout to compare with, nothing counts as a copy.
       expect(await readUncommittedWork(worktree)).toEqual({ work: true, placed: [] });
       expect(await readUncommittedWork(worktree, request.canonicalRepoPath)).toEqual({
