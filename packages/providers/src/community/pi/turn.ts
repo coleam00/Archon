@@ -223,6 +223,7 @@ async function* streamSession(
     ...(defaultToolNames === undefined ? {} : { defaultToolNames }),
     ...(shellPath === undefined ? {} : { shellPath }),
     ...(shellCommandPrefix === undefined ? {} : { shellCommandPrefix }),
+    imageAutoResize: settingsManager.getImageAutoResize(),
     ...(turn.piConfig.shellTimeoutMs === undefined
       ? {}
       : { timeoutMs: turn.piConfig.shellTimeoutMs }),
@@ -293,11 +294,12 @@ async function* streamSession(
   const structuredTool = outputFormat
     ? modules.structuredOutputTool.createStructuredOutputTool(outputFormat.schema)
     : undefined;
-  const customTools = piCustomTools(
+  const { tools: customTools, suppressBuiltinTools } = piCustomTools(
     modules,
     cwd,
     requestOptions,
     options.filteredTools,
+    options.builtinsSuppressed,
     toolSettings,
     structuredTool?.definition
   );
@@ -321,6 +323,7 @@ async function* streamSession(
       resources,
       thinkingLevel: options.thinkingLevel,
       customTools,
+      suppressBuiltinTools,
       resumed,
       extensions,
       extensionTurn,
@@ -367,6 +370,7 @@ async function* streamSession(
 interface PiNodeOptions {
   thinkingLevel: ReturnType<PiTurnModules['optionsTranslator']['resolvePiThinkingLevel']>['level'];
   filteredTools: ReturnType<PiTurnModules['optionsTranslator']['resolvePiTools']>['tools'];
+  builtinsSuppressed: boolean;
   systemPrompt: string | undefined;
   skillPaths: string[];
   missingSkillCount: number;
@@ -399,12 +403,11 @@ async function* translateNodeOptions(
   // requestOptions.env (codebase-scoped env vars from .archon/config.yaml)
   // is injected into bash subprocesses via a BashSpawnHook, mirroring
   // Claude's options.env and Codex's constructor env.
-  const { tools: filteredTools, unknownTools } = optionsTranslator.resolvePiTools(
-    cwd,
-    nodeConfig,
-    requestOptions?.env,
-    toolSettings
-  );
+  const {
+    tools: filteredTools,
+    unknownTools,
+    builtinsSuppressed,
+  } = optionsTranslator.resolvePiTools(cwd, nodeConfig, requestOptions?.env, toolSettings);
   if (unknownTools.length > 0) {
     yield {
       type: 'warning',
@@ -444,6 +447,7 @@ async function* translateNodeOptions(
   return {
     thinkingLevel,
     filteredTools,
+    builtinsSuppressed,
     systemPrompt,
     skillPaths,
     missingSkillCount: missingSkills.length,
@@ -465,18 +469,22 @@ function coerceStringPrompt(
 
 /**
  * In-process tools (native tools such as manage_run, and the structured_output
- * tool) via Pi customTools. Because setting customTools forces
- * noTools:'builtin' (dropping Pi's defaults), an unrestricted node re-supplies
- * the same default tools a session without customTools would start with.
+ * tool) via Pi customTools, with whether Pi's own built-ins must be suppressed.
+ *
+ * A list Archon built to restrict the node or to hook the shell replaces Pi's set, so Pi is told
+ * not to activate its own. A shell overlay is registered over Pi's definitions by name instead:
+ * Pi keeps building everything else — its `read` with `images.autoResize`, and any tool an
+ * extension adds — and a shell activated later still gets the deadline.
  */
 function piCustomTools(
   { optionsTranslator, nativeTools }: PiTurnModules,
   cwd: string,
   requestOptions: SendQueryOptions | undefined,
   filteredTools: PiNodeOptions['filteredTools'],
+  builtinsSuppressed: boolean,
   toolSettings: PiToolSettings,
   structuredOutputTool: ToolDefinition | undefined
-) {
+): { tools: ToolDefinition[] | undefined; suppressBuiltinTools: boolean } {
   const declaredTools =
     requestOptions?.nativeTools && requestOptions.nativeTools.length > 0
       ? nativeTools.buildPiNativeToolDefinitions(requestOptions.nativeTools)
@@ -501,5 +509,10 @@ function piCustomTools(
       `Tool '${clash.name}' has the name of a tool Pi already offers this node. Rename the declared tool.`
     );
   }
-  return baseTools && [...baseTools, ...addedTools];
+  if (baseTools === undefined) return { tools: undefined, suppressBuiltinTools: false };
+  // Nothing came from Pi's set when Archon built the replacement, so Pi must not activate its own.
+  return {
+    tools: [...baseTools, ...addedTools],
+    suppressBuiltinTools: filteredTools === undefined || builtinsSuppressed,
+  };
 }

@@ -224,6 +224,7 @@ export const mockSettingsManagerInMemory = mock((_settings?: unknown) => ({
   getDefaultTools: (): string[] | undefined => undefined,
   getShellPath: (): string | undefined => undefined,
   getShellCommandPrefix: (): string | undefined => undefined,
+  getImageAutoResize: (): boolean => true,
 }));
 export const mockResourceLoaderReload = mock(async () => undefined);
 
@@ -244,7 +245,10 @@ export const MockDefaultResourceLoader = mock((_opts: unknown) => ({
 }));
 const mockGetAgentDir = mock(() => process.env.PI_CODING_AGENT_DIR?.trim() || '/mock/.pi/agent');
 
-const mockCreateReadTool = mock((_cwd: string) => ({ __piTool: 'read', name: 'read' }));
+export const mockCreateReadTool = mock((_cwd: string, _options?: unknown) => ({
+  __piTool: 'read',
+  name: 'read',
+}));
 export const mockCreateBashTool = mock((_cwd: string, _options?: unknown) => ({
   __piTool: 'bash',
   name: 'bash',

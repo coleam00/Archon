@@ -193,6 +193,20 @@ describe('parsePiConfigStrict', () => {
     );
   });
 
+  // The deadline is resolved per turn, so a run layer may set it: the run's own config reaches
+  // `parsePiConfig` for every turn, while `env` and the concurrency cap stay install-wide.
+  test('a run may set the shell deadline, and it is still bounded there', () => {
+    expect(parsePiConfigStrict({ shellTimeoutMs: 1_800_000 }, 'run')).toEqual({
+      shellTimeoutMs: 1_800_000,
+    });
+    try {
+      parsePiConfigStrict({ shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS + 1 }, 'run');
+      throw new Error('expected a rejection');
+    } catch (error) {
+      expect((error as InvalidProviderRunConfigError).fieldPath).toBe('shellTimeoutMs');
+    }
+  });
+
   test.each([
     ['env', { TOKEN: 'secret' }],
     ['maxConcurrent', 2],

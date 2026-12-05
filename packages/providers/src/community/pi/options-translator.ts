@@ -158,6 +158,8 @@ export interface PiToolSettings {
   shellPath?: string;
   /** Pi's `shellCommandPrefix` setting, which Pi puts in front of every command. */
   shellCommandPrefix?: string;
+  /** Pi's `images.autoResize` setting, which its `read` tool is built with. */
+  imageAutoResize?: boolean;
   /** A deadline, in ms, for a shell command that names none. Unset leaves Pi's behaviour. */
   timeoutMs?: number;
 }
@@ -213,6 +215,23 @@ function powerShellToolOptions(
   return Object.keys(options).length === 0 ? undefined : options;
 }
 
+/**
+ * The two shells, with the deadline, to register over Pi's own tools.
+ *
+ * Only the deadline forces this: Pi builds its defaults from its settings when it creates the
+ * session, so a node with managed env or a tool restriction still gets the full replacement list,
+ * while a node whose only difference is the deadline keeps Pi's set — its own `read` with
+ * `images.autoResize`, and any tool an extension or a later `setActiveTools` adds.
+ */
+function shellOverlayTools(cwd: string, toolSettings: PiToolSettings): PiTool[] {
+  const bash = createBashTool(cwd, bashToolOptions(undefined, toolSettings));
+  const powerShell = createPowerShellTool(cwd, powerShellToolOptions(undefined, toolSettings));
+  return [
+    Object.assign(bash, { defaultActive: false }),
+    Object.assign(powerShell, { defaultActive: false }),
+  ];
+}
+
 /** Map a normalized (lowercase) Pi tool name to its Pi-internal factory. */
 function buildPiTool(
   name: PiBuiltinToolName,
@@ -221,8 +240,15 @@ function buildPiTool(
   toolSettings: PiToolSettings
 ): PiTool {
   switch (name) {
-    case 'read':
-      return createReadTool(cwd);
+    case 'read': {
+      // Pi builds its own `read` with this setting; a tool Archon builds has to carry it too, or
+      // an operator who turned image resizing off would get it back on this node.
+      const { imageAutoResize } = toolSettings;
+      return createReadTool(
+        cwd,
+        imageAutoResize === undefined ? {} : { autoResizeImages: imageAutoResize }
+      );
+    }
     case 'bash': {
       const options = bashToolOptions(spawnHook, toolSettings);
       return options === undefined ? createBashTool(cwd) : createBashTool(cwd, options);
@@ -253,6 +279,11 @@ export interface ResolvedTools {
   tools: PiTool[] | undefined;
   /** Unknown tool names in allowed_tools / denied_tools (e.g. Claude-specific like WebFetch). */
   unknownTools: string[];
+  /**
+   * Whether `tools` replaces Pi's built-in set, so Pi must be told not to activate its own. A
+   * shell overlay is registered over them instead, so Pi keeps building everything else.
+   */
+  builtinsSuppressed: boolean;
 }
 
 /** Pi's default coding-tool set (mirrors `codingTools` export: read/bash/edit/write). */
@@ -316,9 +347,10 @@ export function freshPiToolNames(
  *
  * Semantics:
  *   - neither allow/deny set, no env, no shell deadline → return undefined (Pi's default tools)
- *   - neither allow/deny set, but env or a shell deadline present → return the session's default
- *     tools (see `buildDefaultPiTools`), so the bash tool Archon builds carries the env and the
- *     deadline
+ *   - neither allow/deny set, shell deadline only → return the two shells, inactive, to register
+ *     over Pi's own definitions (see `shellOverlayTools`), so Pi keeps building the rest
+ *   - neither allow/deny set, but env present → return the session's default tools (see
+ *     `buildDefaultPiTools`), because the bash tool Archon builds has to carry the env
  *   - allowed_tools: [] → return [] (no selected built-in tools)
  *   - allowed_tools: [X, Y] → only supported built-ins X, Y (normalized to lowercase)
  *   - denied_tools subtracts from allowed_tools (or full set if allowed_tools absent)
@@ -330,9 +362,10 @@ export function freshPiToolNames(
  * a `BashSpawnHook`, matching Claude's `options.env` and Codex's constructor
  * `env` behavior so codebase-scoped env vars reach tool subprocesses.
  *
- * `toolSettings` carries Pi's own shell settings and the optional deadline. Only the deadline
- * forces a build: Pi applies its shell settings when it builds the tool itself, but its bash tool
- * is pre-constructed with no timeout, so a deadline can only reach one Archon builds.
+ * `toolSettings` carries Pi's own shell and image settings and the optional deadline. Pi applies
+ * its own settings when it builds the tools, but its bash tool is pre-constructed with no timeout,
+ * so a deadline reaches only a tool Archon supplies — and supplying that tool over Pi's own, rather
+ * than in place of the whole set, is what keeps Pi's settings and any extension tool in play.
  */
 export function resolvePiTools(
   cwd: string,
@@ -345,11 +378,22 @@ export function resolvePiTools(
   const spawnHook = buildBashSpawnHook(env);
 
   if (allowed === undefined && denied === undefined) {
-    // No restrictions. Match Pi's own defaults unless there is something to supply: the run's
-    // env, or a shell deadline.
-    if (!spawnHook && toolSettings.timeoutMs === undefined)
-      return { tools: undefined, unknownTools: [] };
-    return { tools: buildDefaultPiTools(cwd, env, toolSettings), unknownTools: [] };
+    // No restrictions. Leave Pi's own set in place unless there is something to supply: the run's
+    // env needs a bash tool Archon builds, while a deadline alone is an override of two shells.
+    if (!spawnHook) {
+      if (toolSettings.timeoutMs === undefined)
+        return { tools: undefined, unknownTools: [], builtinsSuppressed: false };
+      return {
+        tools: shellOverlayTools(cwd, toolSettings),
+        unknownTools: [],
+        builtinsSuppressed: false,
+      };
+    }
+    return {
+      tools: buildDefaultPiTools(cwd, env, toolSettings),
+      unknownTools: [],
+      builtinsSuppressed: true,
+    };
   }
 
   const knownSet = new Set<PiToolName>(PI_TOOL_NAMES);
@@ -389,6 +433,7 @@ export function resolvePiTools(
   return {
     tools: unique.map(n => buildPiTool(n, cwd, spawnHook, toolSettings)),
     unknownTools,
+    builtinsSuppressed: true,
   };
 }
 
