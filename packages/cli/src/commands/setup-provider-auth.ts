@@ -587,7 +587,13 @@ export async function writeHomePiModelConfig(model: string): Promise<void> {
   const existing = existsSync(configPath) ? readFileSync(configPath, 'utf-8') : '';
   const doc = parseDocument(existing);
   const manualNote = (): void =>
-    note(`Add to ${configPath}:\n\nassistants:\n  pi:\n    model: "${model}"`, 'Pi model config');
+    note(
+      // JSON string escaping is a valid YAML double-quoted scalar, so the note an
+      // operator copies parses back to the selected model even when it holds a
+      // quote or a backslash.
+      `Add to ${configPath}:\n\nassistants:\n  pi:\n    model: ${JSON.stringify(model)}`,
+      'Pi model config'
+    );
 
   let original: unknown;
   try {

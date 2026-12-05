@@ -216,6 +216,23 @@ describe('writeHomePiModelConfig', () => {
     expect(warning).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['vendor/"weird-model"', 'vendor/back\\slash'])(
+    'notes YAML that parses back to %j when the write is refused',
+    async model => {
+      const manualNote = spyOn(prompts, 'note').mockImplementation(() => {});
+      const warning = spyOn(prompts.log, 'warning').mockImplementation(() => {});
+      spies.push(manualNote, warning);
+      const original = 'base: &b\n  pi:\n    maxConcurrent: 2\nassistants:\n  <<: *b\n';
+      writeFileSync(configPath(), original);
+      await writeHomePiModelConfig(model);
+      expect(readFileSync(configPath())).toEqual(Buffer.from(original));
+      const message = manualNote.mock.calls[0][0] as string;
+      expect(parse(message.slice(message.indexOf('\n\n') + 2))).toEqual({
+        assistants: { pi: { model } },
+      });
+    }
+  );
+
   it('does not ask when the Pi model already matches', async () => {
     writeFileSync(configPath(), 'assistants:\n  pi:\n    model: xai/grok-4.7\n');
     await writeHomePiModelConfig('xai/grok-4.7');
