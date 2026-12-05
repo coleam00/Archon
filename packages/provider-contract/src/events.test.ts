@@ -29,6 +29,13 @@ const oneOfEach: ProviderEvent[] = [
     outputTruncated: true,
     exitCode: 1,
   },
+  {
+    type: 'tool_call_update',
+    toolCallId: 'toolu_2',
+    status: 'failed',
+    refused: true,
+    output: 'Provider policy denied this call',
+  },
   { type: 'warning', code: 'claude.node_config_ignored', message: 'effort is ignored' },
   { type: 'mcp_server_status', server: 'github', status: 'failed', error: 'spawn ENOENT' },
   {
@@ -145,6 +152,11 @@ describe('provider event vocabulary', () => {
       'an unknown tool status',
       { type: 'tool_call_update', toolCallId: 'a', status: 'in_progress' },
     ],
+    [
+      'refused: false',
+      { type: 'tool_call_update', toolCallId: 'a', status: 'failed', refused: false },
+    ],
+    ['a refused status', { type: 'tool_call_update', toolCallId: 'a', status: 'refused' }],
     ['an unknown subtask status', { type: 'subtask', taskId: 't', status: 'paused' }],
     ['a warning without a code', { type: 'warning', code: '', message: 'm' }],
     ['ACP idle state', { type: 'state_update', state: 'idle' }],

@@ -1708,11 +1708,91 @@ describe('CodexProvider', () => {
       ]);
     });
 
-    test('a declined command closes as failed', async () => {
+    test('a declined command closes as failed and refused', async () => {
       const chunks = await streamOf({
         notifications: [itemCompleted(command('cmd-1', 'rm -rf /', { status: 'declined' }))],
       });
-      expect(chunks[1]).toMatchObject({ toolCallId: 'cmd-1', status: 'failed' });
+      expect(chunks[1]).toEqual({
+        type: 'tool_call_update',
+        toolCallId: 'cmd-1',
+        status: 'failed',
+        refused: true,
+        output: '',
+      });
+    });
+
+    test.each([
+      [
+        'declined',
+        { type: 'tool_call_update', toolCallId: 'fc-1', status: 'failed', refused: true },
+      ],
+      ['failed', { type: 'tool_call_update', toolCallId: 'fc-1', status: 'failed' }],
+      ['completed', { type: 'tool_call_update', toolCallId: 'fc-1', status: 'completed' }],
+    ] as const)('a %s file change preserves refusal semantics', async (status, expected) => {
+      const chunks = await streamOf({
+        notifications: [itemCompleted({ type: 'fileChange', id: 'fc-1', changes: [], status })],
+      });
+      expect(chunks[1]).toEqual(expected);
+    });
+
+    test('ordinary command and dynamic tool failures are not refusals', async () => {
+      const chunks = await streamOf({
+        notifications: [
+          itemCompleted(
+            command('cmd-1', 'false', { status: 'failed', output: 'Permission denied' })
+          ),
+          itemCompleted({
+            type: 'dynamicToolCall',
+            id: 'dynamic-1',
+            namespace: null,
+            tool: 'lookup',
+            arguments: {},
+            status: 'failed',
+            contentItems: [],
+            success: false,
+            durationMs: null,
+          }),
+        ],
+      });
+      expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+        {
+          type: 'tool_call_update',
+          toolCallId: 'cmd-1',
+          status: 'failed',
+          output: 'Permission denied',
+        },
+        { type: 'tool_call_update', toolCallId: 'dynamic-1', status: 'failed', output: '' },
+      ]);
+    });
+
+    test('MCP output preserves structured success and the missing-error fallback', async () => {
+      const chunks = await streamOf({
+        notifications: [
+          itemCompleted({
+            ...mcpToolCall('mcp-1', 'server', 'read', 'completed', {}),
+            result: {
+              content: [{ type: 'text', text: 'file body' }],
+              structuredContent: null,
+              _meta: null,
+            },
+          }),
+          itemCompleted(mcpToolCall('mcp-2', 'server', 'read', 'failed', {})),
+        ],
+      });
+      expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+        {
+          type: 'tool_call_update',
+          toolCallId: 'mcp-1',
+          status: 'completed',
+          output: '[{"type":"text","text":"file body"}]',
+        },
+        {
+          type: 'tool_call_update',
+          toolCallId: 'mcp-2',
+          status: 'failed',
+          output: 'MCP tool failed',
+        },
+      ]);
     });
 
     test('command output past the contract cap is truncated and flagged', async () => {

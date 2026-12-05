@@ -9,6 +9,7 @@ import type {
   SDKAPIRetryMessage,
   SDKAssistantMessageError,
   SDKBackgroundTasksChangedMessage,
+  SDKPermissionDeniedMessage,
   SDKRateLimitInfo,
   SDKResultMessage,
   SDKSystemMessage,
@@ -125,11 +126,8 @@ interface StreamState extends ResultSpendState {
   // ambient, so a subtask the reader saw start never stays open.
   readonly visibleTaskIds: Set<string>;
   liveBackgroundIds: Set<string>;
-  // Tool calls yielded and not yet closed. The PostToolUse hooks close most of them with
-  // their output; a call no hook reports (a permission denial) closes from the
-  // `tool_result` block the CLI sends back to the model. Whichever arrives first closes
-  // the call, and a hook result for a call that is not open is dropped, so a call is
-  // never closed twice or closed without a start.
+  // First terminal source wins: later hook, tool-result and denial frames cannot
+  // close a call twice or invent a start.
   readonly openToolIds: Set<string>;
 }
 
@@ -304,6 +302,19 @@ function* streamSystemSubtype(
   msg: SystemMessage
 ): Generator<MessageChunk, SystemStep> {
   switch (msg.subtype) {
+    case 'permission_denied': {
+      const denial = msg as SDKPermissionDeniedMessage;
+      if (state.openToolIds.delete(denial.tool_use_id)) {
+        yield {
+          type: 'tool_call_update',
+          toolCallId: denial.tool_use_id,
+          status: 'failed',
+          refused: true,
+          ...truncateToolOutput(denial.decision_reason ?? denial.message),
+        };
+      }
+      return 'next';
+    }
     case 'session_state_changed':
       return yield* streamSessionState(state, msg);
     case 'background_tasks_changed':
@@ -551,6 +562,16 @@ function* streamResult(
   state: StreamState,
   resultMsg: SDKResultMessage
 ): Generator<MessageChunk, StreamStep> {
+  for (const denial of resultMsg.permission_denials ?? []) {
+    if (state.openToolIds.delete(denial.tool_use_id)) {
+      yield {
+        type: 'tool_call_update',
+        toolCallId: denial.tool_use_id,
+        status: 'failed',
+        refused: true,
+      };
+    }
+  }
   const usage = resultUsage(state, resultMsg);
   // The terminal result resolves any recorded synthetic error message.
   const syntheticError = state.pendingSdkError;

@@ -96,6 +96,7 @@ function completedToolCall(
   return {
     ...entry.call,
     status: event.status,
+    ...(event.refused === true ? { refused: true } : {}),
     ...(event.output !== undefined ? { output: event.output } : {}),
     ...(event.outputTruncated === true ? { outputTruncated: true } : {}),
     ...(event.exitCode !== undefined ? { exitCode: event.exitCode } : {}),

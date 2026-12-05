@@ -130,32 +130,32 @@ function toolCallUpdateOf(item: ToolItem): ToolCallUpdateEvent {
     toolCallId: item.id,
     status: itemFailed(item) ? 'failed' : 'completed',
   };
+  if ('status' in item && item.status === 'declined') update.refused = true;
+  let output: string;
   switch (item.type) {
     case 'commandExecution':
       if (item.exitCode !== null) update.exitCode = item.exitCode;
-      return { ...update, ...truncateToolOutput(item.aggregatedOutput ?? '') };
+      output = item.aggregatedOutput ?? '';
+      break;
     case 'dynamicToolCall':
-      return {
-        ...update,
-        ...truncateToolOutput(
-          (item.contentItems ?? [])
-            .filter(item => item.type === 'inputText')
-            .map(item => item.text)
-            .join('\n')
-        ),
-      };
+      output = (item.contentItems ?? [])
+        .filter(item => item.type === 'inputText')
+        .map(item => item.text)
+        .join('\n');
+      break;
     case 'mcpToolCall':
-      if (item.status === 'failed') {
-        return { ...update, ...truncateToolOutput(item.error?.message ?? 'MCP tool failed') };
-      }
-      return {
-        ...update,
-        ...truncateToolOutput(item.result?.content ? JSON.stringify(item.result.content) : ''),
-      };
-    case 'webSearch':
+      output =
+        item.status === 'failed'
+          ? (item.error?.message ?? 'MCP tool failed')
+          : item.result
+            ? JSON.stringify(item.result.content)
+            : '';
+      break;
     case 'fileChange':
+    case 'webSearch':
       return update;
   }
+  return { ...update, ...truncateToolOutput(output) };
 }
 
 type SubtaskEvent = Extract<ProviderEvent, { type: 'subtask' }>;

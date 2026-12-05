@@ -191,7 +191,7 @@ function CallOutcome({ call }: Pick<ToolCallItemProps, 'call'>): ReactElement | 
   if (call.status === 'failed' || call.status === 'cancelled') {
     return (
       <span className="shrink-0 font-mono text-console-12 text-error">
-        {call.status}
+        {call.refused === true ? 'refused' : call.status}
         {call.exitCode !== undefined ? ` (exit ${call.exitCode.toString()})` : ''}
       </span>
     );
