@@ -1,12 +1,12 @@
 // @archon-test-isolated
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
-import { listTrackerResultsOwed, trackerResultsOwedSql } from './item-tracker';
+import { listTrackerResultsOwed } from './item-tracker';
 
 const PROJECT = 'proj';
 const DESTINATION = 'tracker:proj/repo';
@@ -125,7 +125,11 @@ afterEach(async () => {
 
 describe('the tracker read of owed results', () => {
   test('a result is owed until a result row follows its terminal row', async () => {
-    expect(await listTrackerResultsOwed(PROJECT, DESTINATION)).toEqual([
+    // The read has no order; the caller uses only membership.
+    const owed = (await listTrackerResultsOwed(PROJECT, DESTINATION)).sort(
+      (a, b) => a.itemKey.localeCompare(b.itemKey) || a.runId.localeCompare(b.runId)
+    );
+    expect(owed).toEqual([
       { itemKey: 'issue-owed-first', runId: RUN(1) },
       { itemKey: 'issue-owed-second', runId: RUN(2) },
     ]);
@@ -183,21 +187,45 @@ describe('the tracker read of owed results', () => {
   });
 
   test('the ledger is read once, not once per item', async () => {
-    const { sql, params } = trackerResultsOwedSql(PROJECT, DESTINATION);
-    const raw = new Database(join(root, 'archon.db'), { readonly: true });
-    let details: string[];
+    const query = spyOn(getDatabase(), 'query');
+    let statement: { sql: string; params: unknown[] };
     try {
-      details = raw
-        .query<{ detail: string }, SQLQueryBindings[]>(`EXPLAIN QUERY PLAN ${sql}`)
-        .all(...(params as SQLQueryBindings[]))
-        .map(row => row.detail);
+      await listTrackerResultsOwed(PROJECT, DESTINATION);
+      const [sql, params = []] = query.mock.calls[0] ?? [];
+      if (sql === undefined) throw new Error('the read ran no statement');
+      statement = { sql, params };
+    } finally {
+      query.mockRestore();
+    }
+
+    // The adapter runs EXPLAIN as a mutation and drops its rows, so read the plan directly.
+    const raw = new Database(join(root, 'archon.db'), { readonly: true });
+    let plan: { id: number; parent: number; detail: string }[];
+    try {
+      plan = raw
+        .query<{ id: number; parent: number; detail: string }, SQLQueryBindings[]>(
+          `EXPLAIN QUERY PLAN ${statement.sql.replace(/\$(\d+)/g, '?$1')}`
+        )
+        .all(...(statement.params as SQLQueryBindings[]));
     } finally {
       raw.close();
     }
-    // Without `AS MATERIALIZED`, SQLite inlines the CTE and reads the ledger's event
-    // index once per reference, which is the per-item rescan this shape replaced.
-    // Counting the index reads says that directly, as structure rather than a timing.
-    expect(details.filter(detail => detail.includes('idx_workflow_events_type'))).toHaveLength(1);
-    expect(details).toContainEqual(expect.stringMatching(/^MATERIALIZE ledger/));
+
+    // The plan names tables by alias, so find the event table's aliases in the statement.
+    const aliases = [...statement.sql.matchAll(/remote_agent_workflow_events (\w+)/g)].map(
+      match => match[1]
+    );
+    const reads = plan.filter(row =>
+      aliases.some(alias => new RegExp(`^(SCAN|SEARCH) ${alias}( |$)`).test(row.detail))
+    );
+    const byId = new Map(plan.map(row => [row.id, row]));
+    const correlated = (row: { parent: number }): boolean => {
+      const parent = byId.get(row.parent);
+      return parent !== undefined && (parent.detail.startsWith('CORRELATED') || correlated(parent));
+    };
+    // The old read re-scanned the event table in a correlated subquery for each item; a CTE
+    // the planner inlines reads it once per reference. Either shows as a second access.
+    expect(reads).toHaveLength(1);
+    expect(reads.filter(correlated)).toEqual([]);
   });
 });

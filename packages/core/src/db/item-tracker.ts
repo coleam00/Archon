@@ -118,33 +118,19 @@ export async function listTrackerResultsOwed(
   destination: string,
   itemKey?: string
 ): Promise<{ itemKey: string; runId: string }[]> {
-  const { sql, params } = trackerResultsOwedSql(projectKey, destination, itemKey);
-  const result = await pool.query<{ item_key: string; run_id: string }>(sql, params);
-  return result.rows.map(row => ({ itemKey: row.item_key, runId: row.run_id }));
-}
-
-/**
- * The read behind `listTrackerResultsOwed`, named so a test can explain it.
- *
- * One pass over this destination's ledger for the project's runs. Filtering each candidate
- * item against a correlated re-scan of the whole event table made this the tracker's
- * slowest read by far: on an install with 13 000 ledger rows it took 10–12 s per pass, once
- * per project per tick. The ledger's newest row per item decides the same question — the
- * item is owed while a `terminal:` row is still its latest row of either kind — so it is
- * read once and grouped, and rows tied at the top stay tied.
- *
- * `AS MATERIALIZED` is load-bearing, not an optimisation hint: SQLite otherwise inlines the
- * CTE into each of the two references and reads the event index twice, which is the cost
- * this shape exists to remove.
- */
-export function trackerResultsOwedSql(
-  projectKey: string,
-  destination: string,
-  itemKey?: string
-): { sql: string; params: unknown[] } {
+  // One pass over this destination's ledger for the project's runs. Filtering each
+  // candidate item against a correlated re-scan of the whole event table made this the
+  // tracker's slowest read by far: on an install with 13 000 ledger rows it took 10-12 s
+  // per pass, once per project per tick. The ledger's newest row per item decides the same
+  // question (the item is owed while a `terminal:` row is still its latest row of either
+  // kind), so it is read once and grouped, and rows tied at the top stay tied.
+  //
+  // `AS MATERIALIZED` is load-bearing, not an optimisation hint: SQLite otherwise inlines
+  // the CTE into each of its two references and reads the event table twice, which is the
+  // cost this shape exists to remove.
   const byKey = itemKey === undefined ? [] : [itemKey];
-  return {
-    sql: `WITH ledger AS MATERIALIZED (
+  const result = await pool.query<{ item_key: string; run_id: string }>(
+    `WITH ledger AS MATERIALIZED (
        SELECT i.id AS item_id,
               t.workflow_run_id AS run_id,
               COALESCE(t.event_order, 0) AS event_order,
@@ -166,8 +152,9 @@ export function trackerResultsOwedSql(
         AND NOT EXISTS (SELECT 1 FROM remote_agent_workflow_runs live
           WHERE live.item_id = l.item_id
             AND live.status NOT IN (${terminalStatuses(3 + byKey.length)}))`,
-    params: [projectKey, destination, ...byKey, ...TERMINAL_WORKFLOW_STATUSES],
-  };
+    [projectKey, destination, ...byKey, ...TERMINAL_WORKFLOW_STATUSES]
+  );
+  return result.rows.map(row => ({ itemKey: row.item_key, runId: row.run_id }));
 }
 
 /** A tracker ledger row to write: the run it is recorded on and its key. */
