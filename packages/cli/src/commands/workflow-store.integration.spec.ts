@@ -769,6 +769,12 @@ test.each<[string, string, (host: WorkflowHost, runId: string) => Promise<number
       return workflowAnswerCommand(host, runId, attention.occurrence, { choose: [] }, 'yes');
     },
   ],
+  [
+    'respond',
+    '    wait:\n      attention: Go again?\n      form: select\n      options:\n        - { id: again }\n        - { id: skip }\n',
+    async (host, runId) =>
+      (await import('./workflow')).workflowRespondCommand(host, runId, 'again'),
+  ],
 ])(
   '%s names the cancel node its response led to, with no retry advice, and exits 0',
   async (_command, wait, respond) => {
