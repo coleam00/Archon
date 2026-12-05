@@ -68,7 +68,9 @@ export async function lockAdmission(query: TransactionQuery): Promise<void> {
 
 /**
  * Non-terminal top-level runs on an item, oldest first, for the item rule (`itemHolders`).
- * `itemId` narrows to one item. Read under `lockAdmission`.
+ * `itemId` narrows to one item. Read under `lockAdmission`. SQLite is told to read the live runs
+ * (`idx_workflow_runs_live`): it would otherwise search `idx_workflow_runs_item` by `item_id`,
+ * which also holds every terminal run of a long-lived item.
  */
 export async function liveItemRuns(
   query: TransactionQuery,
@@ -86,7 +88,7 @@ export async function liveItemRuns(
          SELECT 1 FROM remote_agent_resource_start_requests q
           WHERE q.id = w.id AND q.status = 'admitted'
        ) AS admitted
-       FROM remote_agent_workflow_runs w
+       FROM remote_agent_workflow_runs w${getDialect().indexedBy('idx_workflow_runs_live')}
       WHERE w.item_id IS NOT NULL AND w.parent_run_id IS NULL
         AND ${liveRunCondition('w')}${itemId === undefined ? '' : ' AND w.item_id = $1'}
       ORDER BY w.started_at, w.id`,

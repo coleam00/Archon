@@ -129,29 +129,38 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
        VALUES ('test', 'history') RETURNING id`
     );
     const conversationId = rows[0].id;
+    // A long-lived item carries two thirds of the history.
+    const item = (
+      await db.query<{ id: string }>(
+        `INSERT INTO remote_agent_items (project_key, key) VALUES ('acme/web', 'hot') RETURNING id`
+      )
+    ).rows[0].id;
     await db.query(
       `INSERT INTO remote_agent_workflow_runs
-         (conversation_id, workflow_name, user_message, status, working_path, metadata, started_at)
-       SELECT $1::uuid, 'wf', '', CASE WHEN g % 3 = 0 THEN 'completed' ELSE 'failed' END, '/w/' || (g % 20),
+         (conversation_id, item_id, workflow_name, user_message, status, working_path, metadata, started_at)
+       SELECT $1::uuid, CASE WHEN g <= 20000 THEN $2::uuid END, 'wf', '',
+              CASE WHEN g % 3 = 0 THEN 'completed' ELSE 'failed' END, '/w/' || (g % 20),
               CASE WHEN g % 3 <> 0 AND g % 2 = 0
                 THEN '{"scheduled_resume":{"resumeAt":"2025-06-01T00:00:00.000Z","triggeredAt":"2025-06-01T00:00:01.000Z"}}'::jsonb
                 ELSE '{}'::jsonb END,
               NOW() - INTERVAL '1 year' + g * INTERVAL '1 second'
          FROM generate_series(1, 30000) g`,
-      [conversationId]
+      [conversationId, item]
     );
     await db.query(
       `INSERT INTO remote_agent_workflow_runs
-         (conversation_id, workflow_name, user_message, status, working_path, metadata)
-       SELECT $1::uuid, 'wf', '', 'running', '/live/' || g, '{}'::jsonb FROM generate_series(1, 6) g
+         (conversation_id, item_id, workflow_name, user_message, status, working_path, metadata)
+       SELECT $1::uuid, CASE WHEN g = 1 THEN $2::uuid END, 'wf', '', 'running', '/live/' || g,
+              '{}'::jsonb
+         FROM generate_series(1, 6) g
        UNION ALL
-       SELECT $1::uuid, 'wf', '', 'paused', '/paused/' || g,
+       SELECT $1::uuid, NULL, 'wf', '', 'paused', '/paused/' || g,
               '{"wait":{"kind":"time","resumeAt":"2099-01-01T00:00:00.000Z"}}'::jsonb
          FROM generate_series(1, 2000) g
        UNION ALL
-       SELECT $1::uuid, 'wf', '', 'failed', NULL,
+       SELECT $1::uuid, NULL, 'wf', '', 'failed', NULL,
               '{"scheduled_resume":{"resumeAt":"2025-06-01T00:00:00.000Z"}}'::jsonb`,
-      [conversationId]
+      [conversationId, item]
     );
     await db.query('ANALYZE remote_agent_workflow_runs');
 
@@ -172,6 +181,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     };
     const queries: Record<string, { sql: string; params: unknown[] }> = {
       liveItemRuns: await captured(() => slots.liveItemRuns(record)),
+      liveItemRunsOnItem: await captured(() => slots.liveItemRuns(record, item)),
       countedTrees: await captured(() => slots.countedTrees(record)),
       occupancy: await captured(
         () => slots.resourceStartOccupancy(record, 'res', 1),

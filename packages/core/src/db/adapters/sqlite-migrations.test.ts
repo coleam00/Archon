@@ -687,7 +687,14 @@ describe('run indexes for admission, the path lock and the wake pass', () => {
         for (let i = 0; i < 3000; i++) {
           const status = i % 3 === 0 ? 'completed' : 'failed';
           const metadata = status === 'failed' && i % 2 === 0 ? triggered : '{}';
-          insert.run(`t${i}`, status, `item${i % 50}`, `/w/${i % 20}`, metadata, i);
+          insert.run(
+            `t${i}`,
+            status,
+            i < 2000 ? 'item0' : `item${i % 50}`,
+            `/w/${i % 20}`,
+            metadata,
+            i
+          );
         }
         for (let i = 0; i < live.running; i++)
           insert.run(`r${i}`, 'running', `item${i}`, `/live/${i}`, '{}', 3000 + i);
@@ -717,6 +724,7 @@ describe('run indexes for admission, the path lock and the wake pass', () => {
     };
     const reads: Record<string, string> = {
       liveItemRuns: await captured(query => liveItemRuns(query)),
+      liveItemRunsOnItem: await captured(query => liveItemRuns(query, 'item0')),
       countedTrees: await captured(query => countedTrees(query)),
       occupancy: await captured(
         query => resourceStartOccupancy(query, 'res', 1),
