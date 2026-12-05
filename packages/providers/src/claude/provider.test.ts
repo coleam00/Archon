@@ -1192,6 +1192,8 @@ describe('tool call closing', () => {
       'The provider rule refused this action',
     ],
     [undefined, 'Rejected tool request', 'Rejected tool request'],
+    ['', 'Rejected tool request', 'Rejected tool request'],
+    ['   ', 'Rejected tool request', 'Rejected tool request'],
   ])(
     'a structured permission advisory closes its tool with the provider reason %#',
     async (decisionReason, message, output) => {

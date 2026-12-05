@@ -821,14 +821,62 @@ describe('CodexProvider', () => {
           'started',
           status === 'declined' ? 'stopped' : status,
         ]);
-        expect(chunks.map(c => c.type)).toEqual([
-          'session',
-          'subtask',
-          'subtask',
-          'result',
-          'settled',
-        ]);
+        const expectedTypes: MessageChunk['type'][] = ['session', 'subtask', 'subtask'];
+        if (status === 'declined') expectedTypes.push('tool_call', 'tool_call_update');
+        expectedTypes.push('result', 'settled');
+        expect(chunks.map(c => c.type)).toEqual(expectedTypes);
         expect(chunks.at(-1)).toEqual({ type: 'settled' });
+      }
+    );
+
+    test.each([true, false])(
+      'a declined unified exec command is a refused tool call (start observed: %s)',
+      async withStart => {
+        const bg = { ...command('exec-1', 'exit 1'), source: 'unifiedExecStartup' as const };
+        const declined = {
+          ...command('exec-1', 'exit 1', {
+            status: 'declined',
+            exitCode: 1,
+            output: 'Provider refused execution',
+          }),
+          source: 'unifiedExecStartup' as const,
+        };
+        const { provider, server } = providerWith({
+          notifications: [
+            ...(withStart ? [itemStarted(bg)] : []),
+            ...(withStart ? [] : [itemCompleted(declined)]),
+            turnCompleted('failed', turnError('other', 'parent failed')),
+          ],
+          completion: null,
+        });
+        const chunks: MessageChunk[] = [];
+        for await (const chunk of provider.sendQuery('p', '/workspace')) {
+          chunks.push(chunk);
+          if (chunk.type === 'subtask' && chunk.status === 'started')
+            server.processes[0].send(itemCompleted(declined));
+        }
+        expect(chunks.filter(c => c.type === 'tool_call')).toEqual([
+          {
+            type: 'tool_call',
+            toolCallId: 'exec-1',
+            name: 'command_execution',
+            title: 'exit 1',
+            rawInput: { command: 'exit 1' },
+          },
+        ]);
+        expect(chunks.filter(c => c.type === 'tool_call_update')).toEqual([
+          {
+            type: 'tool_call_update',
+            toolCallId: 'exec-1',
+            status: 'failed',
+            refused: true,
+            exitCode: 1,
+            output: 'Provider refused execution',
+          },
+        ]);
+        expect(chunks.filter(c => c.type === 'subtask').map(c => c.status)).toEqual(
+          withStart ? ['started', 'stopped'] : []
+        );
       }
     );
 

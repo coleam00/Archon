@@ -310,7 +310,9 @@ function* streamSystemSubtype(
           toolCallId: denial.tool_use_id,
           status: 'failed',
           refused: true,
-          ...truncateToolOutput(denial.decision_reason ?? denial.message),
+          ...truncateToolOutput(
+            denial.decision_reason?.trim() ? denial.decision_reason : denial.message
+          ),
         };
       }
       return 'next';
