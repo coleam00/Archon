@@ -500,8 +500,10 @@ describe('attempt holder liveness', () => {
       const firstPoll = attempt(first);
       commit();
       await release;
+      // The two attempts compete once the release has committed; the earlier one wins.
+      const secondPoll = attempt(second);
       expect(await firstPoll).toEqual({ admitted: true, live: 1 });
-      expect(await attempt(second)).toEqual({ admitted: false, live: 1 });
+      expect(await secondPoll).toEqual({ admitted: false, live: 1 });
     });
   });
 

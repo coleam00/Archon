@@ -22,6 +22,7 @@ import { describeSqlRunEventRetentionConformance } from './run-event-retention.c
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
+import { describeSqlSlotHandoffConformance } from './slot-handoff.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
@@ -64,6 +65,7 @@ describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunDeleteConformance(makeHarness);
 describeSqlRunEventRetentionConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
+describeSqlSlotHandoffConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);
 

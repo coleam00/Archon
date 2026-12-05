@@ -50,7 +50,7 @@ export async function tryAdmitProviderAttempt(input: {
 }): Promise<{ admitted: boolean; live: number }> {
   const resource = providerResourceKey(input.provider);
   const seen = await countLiveSlotHolders(resource);
-  if (seen >= input.capacity) return { admitted: false, live: seen };
+  if (seen !== undefined && seen >= input.capacity) return { admitted: false, live: seen };
   return getDatabase().withTransaction(async query => {
     await lockConfiguredResourceSlot(query, resource, input.capacity);
     const live = (await liveResourceSlotHolders(query, resource)).length;

@@ -1397,30 +1397,6 @@ describe('resource slot holders', () => {
       // The earlier waiter is held again and keeps waiting; nothing fails it.
       expect(await admit(first)).toEqual({ kind: 'run', id: second });
     });
-
-    test("a release in the same process keeps the earlier waiter's place", async () => {
-      const { holder, first, second, poll } = await waitingBehind();
-      let ended!: () => void;
-      const releaseOpen = new Promise<void>(resolve => {
-        ended = resolve;
-      });
-      let commit!: () => void;
-      const committed = new Promise<void>(resolve => {
-        commit = resolve;
-      });
-      const release = getDatabase().withTransaction(async query => {
-        await query(endRun.replace('?', '$1'), [holder]);
-        ended();
-        await committed;
-      });
-      await releaseOpen;
-      // SQLite: the adapter runs this process's statements in order, so the read follows the commit.
-      const firstPoll = poll(first);
-      commit();
-      await release;
-      expect(await firstPoll).toBeNull();
-      expect(await poll(second)).toBe('full');
-    });
   });
 
   test('release follows the run state and looks the run up by its primary key', async () => {

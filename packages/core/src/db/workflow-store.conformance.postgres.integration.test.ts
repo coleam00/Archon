@@ -39,6 +39,7 @@ import {
   describeSqlItemEndConformance,
 } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
+import { describeSqlSlotHandoffConformance } from './slot-handoff.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import {
@@ -430,6 +431,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlRunDeleteConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
+  describeSqlSlotHandoffConformance(makeHarness);
   describeSqlLaunchRecordConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
   // Each claim locks the rows it selects, so a resume committed while it waits leaves the
