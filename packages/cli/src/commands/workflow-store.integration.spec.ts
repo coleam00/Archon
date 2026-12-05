@@ -411,7 +411,8 @@ test('a source host with only Codex refuses a Claude workflow before any worktre
  * answer and its inline resume, as `archon serve` or a cancel can on a shared database.
  */
 async function approveAfter(
-  interleave: (store: WorkflowHost['deps']['store'], runId: string) => Promise<void>
+  interleave: (store: WorkflowHost['deps']['store'], runId: string) => Promise<void>,
+  review = '    approval:\n      message: Approve?\n'
 ): Promise<{ host: WorkflowHost; runId: string; log: ReturnType<typeof spyOn> }> {
   const root = tempRoots(mkdtempSync(join(tmpdir(), 'archon-cli-store-')));
   const project = join(root, 'project');
@@ -432,9 +433,7 @@ nodes:
     bash: echo before
   - id: review
     depends_on: [before]
-    approval:
-      message: Approve?
-  - id: after
+${review}  - id: after
     depends_on: [review]
     bash: echo after
 `
@@ -453,6 +452,12 @@ nodes:
   const approve = host.operations.approveWorkflow;
   host.operations.approveWorkflow = async (...args) => {
     const result = await approve(...args);
+    await interleave(store, paused.id);
+    return result;
+  };
+  const respond = host.operations.respondToWorkflow;
+  host.operations.respondToWorkflow = async (...args) => {
+    const result = await respond(...args);
     await interleave(store, paused.id);
     return result;
   };
@@ -521,47 +526,63 @@ test('approve reports a run the continuation host already completed without exec
   }
 }, 30_000);
 
-test('approve names the cancel node of a run the continuation host already ended there', async () => {
-  let refusal: unknown;
-  let attempts = 0;
-  const { host, runId, log } = await approveAfter(async (store, id) => {
-    const answered = await store.getWorkflowRun(id);
-    const gate = answered ? answeredPauseContinuation(answered) : undefined;
-    if (!gate) throw new Error('Approval did not leave an answered gate');
-    await store.resumeWorkflowRun(id, { kind: 'answered', ...gate });
-    // Stands in for the host reaching a `cancel:` node named `stop`, which `raced` does not have.
-    await store.cancelWorkflowRun(id, {
-      step_name: 'stop',
-      reason: 'ended by the test',
-      cancel_reason: 'halt_node',
-    });
-    const resume = store.resumeWorkflowRun;
-    store.resumeWorkflowRun = async (...args) => {
-      attempts++;
-      try {
-        return await resume(...args);
-      } catch (error) {
-        refusal = error;
-        throw error;
-      }
-    };
-  });
-  try {
-    const { workflowApproveCommand } = await import('./workflow');
-    expect(await workflowApproveCommand(host, runId)).toBe(0);
-    expect(attempts).toBe(1);
-    expect(refusal).toBeInstanceOf(WorkflowNotResumableError);
-    expect(refusal).toMatchObject({ runId, currentStatus: 'cancelled' });
-    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
-    expect(
-      (await host.deps.store.getDagResumeSnapshot(runId)).completedNodeOutputs.has('after')
-    ).toBe(false);
-    const output = log.mock.calls.flat().join('\n');
-    expect(output).toContain("Ended by the workflow at node 'stop': ended by the test");
-  } finally {
-    log.mockRestore();
-  }
-}, 30_000);
+test.each<[string, string | undefined, (host: WorkflowHost, runId: string) => Promise<number>]>([
+  [
+    'approve',
+    undefined,
+    async (host, runId) => (await import('./workflow')).workflowApproveCommand(host, runId),
+  ],
+  [
+    'respond',
+    '    wait:\n      attention: Go again?\n      form: select\n      options:\n        - { id: again }\n        - { id: skip }\n',
+    async (host, runId) =>
+      (await import('./workflow')).workflowRespondCommand(host, runId, 'again'),
+  ],
+])(
+  '%s names the cancel node of a run the continuation host already ended there',
+  async (_command, review, answer) => {
+    let refusal: unknown;
+    let attempts = 0;
+    const { host, runId, log } = await approveAfter(async (store, id) => {
+      const answered = await store.getWorkflowRun(id);
+      const gate = answered ? answeredPauseContinuation(answered) : undefined;
+      if (!gate) throw new Error('The answer did not leave an answered pause');
+      await store.resumeWorkflowRun(id, { kind: 'answered', ...gate });
+      // Stands in for the host reaching a `cancel:` node named `stop`, which `raced` does not have.
+      await store.cancelWorkflowRun(id, {
+        step_name: 'stop',
+        reason: 'ended by the test',
+        cancel_reason: 'halt_node',
+      });
+      const resume = store.resumeWorkflowRun;
+      store.resumeWorkflowRun = async (...args) => {
+        attempts++;
+        try {
+          return await resume(...args);
+        } catch (error) {
+          refusal = error;
+          throw error;
+        }
+      };
+    }, review);
+    try {
+      expect(await answer(host, runId)).toBe(0);
+      expect(attempts).toBe(1);
+      expect(refusal).toBeInstanceOf(WorkflowNotResumableError);
+      expect(refusal).toMatchObject({ runId, currentStatus: 'cancelled' });
+      expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
+      expect(
+        (await host.deps.store.getDagResumeSnapshot(runId)).completedNodeOutputs.has('after')
+      ).toBe(false);
+      const output = log.mock.calls.flat().join('\n');
+      expect(output).toContain("Ended by the workflow at node 'stop': ended by the test");
+      expect(output).not.toContain('to retry');
+    } finally {
+      log.mockRestore();
+    }
+  },
+  30_000
+);
 
 test('approve logs the store error when it cannot read the run another process ended', async () => {
   const { host, runId, log } = await approveAfter(async (store, id) => {
