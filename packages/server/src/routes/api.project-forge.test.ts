@@ -101,6 +101,7 @@ function forgeWorld(
     plugins,
     unavailable: [],
     byHost: new Map(plugins.flatMap(plugin => plugin.metadata.hosts.map(host => [host, plugin]))),
+    remoteAliases: new Map(),
     hostConfig: new Map(),
     pluginTokenEnv,
   };
@@ -617,6 +618,7 @@ answer({ op: 'repo.overview', value });
       plugins,
       unavailable: [],
       byHost: new Map(plugins.flatMap(p => p.metadata.hosts.map(host => [host, p]))),
+      remoteAliases: new Map(),
       hostConfig: new Map(
         Object.entries(config.hosts ?? {}).map(([host, token_env]) => [
           host,
@@ -767,6 +769,7 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
       plugins: [discovered],
       unavailable: [],
       byHost: new Map([['github.com', discovered]]),
+      remoteAliases: new Map(),
       hostConfig: new Map(),
       pluginTokenEnv: new Map(),
     };

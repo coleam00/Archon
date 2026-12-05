@@ -61,6 +61,7 @@ describe('GitHub outbound producer', () => {
       version: '1',
       forge: 'github',
       hosts: ['github.com'],
+      remoteAliases: { 'ssh.github.com': 'github.com', 'ssh.github.com:443': 'github.com' },
       capabilities: [
         'resolve',
         'resolve:subject',
@@ -136,6 +137,20 @@ describe('GitHub outbound producer', () => {
       'Archon/Repo',
     ]),
     ['https URL', 'https://github.com/Archon/Repo.git', 'github.com', 'Archon/Repo'],
+    ['GHES hostname', 'https://constructor/Archon/Repo.git', 'constructor', 'Archon/Repo'],
+    ...[
+      'git@ssh.github.com:Archon/Repo.git',
+      'git@SSH.GitHub.COM:Archon/Repo.git',
+      'ssh://git@ssh.github.com:443/Archon/Repo.git',
+      'ssh://git@SSH.GitHub.COM:443/Archon/Repo.git',
+      'ssh://git@ssh.github.com/Archon/Repo.git',
+    ].map(remote => ['alternate SSH host', remote, 'github.com', 'Archon/Repo']),
+    ...['22', '8443'].map(port => [
+      'alternate SSH nondefault port',
+      `ssh://git@ssh.github.com:${port}/Archon/Repo.git`,
+      `ssh.github.com:${port}`,
+      'Archon/Repo',
+    ]),
     [
       'SSH URL',
       'ssh://git@github.example.test/Archon/Repo.git',
@@ -177,6 +192,50 @@ describe('GitHub outbound producer', () => {
       ok: true,
       result: { op: 'resolve', value: { kind: 'resolved', repo: { host, path } } },
     });
+  });
+
+  test('resolved SSH aliases use canonical GitHub API origins', async () => {
+    const previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://ssh.github.com';
+    try {
+      const resolved = await handleGithubOperation(
+        {
+          operationId: 'alias',
+          op: 'resolve',
+          remote: 'ssh://git@ssh.github.com:443/owner/repo.git',
+        },
+        { token: undefined, fetch: failingFetch }
+      );
+      if (
+        !resolved.ok ||
+        resolved.result.op !== 'resolve' ||
+        resolved.result.value.kind !== 'resolved'
+      ) {
+        throw new Error('Expected a resolved repository');
+      }
+      const urls: string[] = [];
+      const read = await handleGithubOperation(
+        { operationId: 'labels', op: 'repo.labels.list', repo: resolved.result.value.repo },
+        {
+          token: 'canonical-secret',
+          fetch: async url => {
+            urls.push(String(url));
+            return json([]);
+          },
+        }
+      );
+      expect(read).toMatchObject({
+        ok: true,
+        result: {
+          op: 'repo.labels.list',
+          value: { repo: { host: 'github.com', path: 'owner/repo' } },
+        },
+      });
+      expect(urls).toEqual(['https://api.github.com/repos/owner/repo/labels?per_page=100&page=1']);
+    } finally {
+      if (previous === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = previous;
+    }
   });
 
   test.each([
@@ -1339,6 +1398,8 @@ test('dispatch resolves only claimed GitHub remotes and preserves parser validat
     [`https://${host}/team/repo.git`, host],
     [`ssh://git@${host}/team/repo.git`, host],
     ['git@github.com:team/repo.git', 'github.com'],
+    ['git@ssh.github.com:team/repo.git', 'github.com'],
+    ['ssh://git@SSH.GitHub.COM:443/team/repo.git', 'github.com'],
   ]) {
     const result = await dispatchForge(
       { operationId: 'resolve-dispatch', op: 'resolve', remote },

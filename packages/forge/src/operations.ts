@@ -187,6 +187,7 @@ export const pluginMetadataSchema = pluginIdentitySchema.extend({
   protocol: z.literal(1),
   forge: z.string().min(1),
   hosts: z.array(z.string().min(1)),
+  remoteAliases: z.record(z.string().min(1), z.string().min(1)).optional(),
   capabilities: z.array(z.string().min(1)),
   token_env: z.array(z.string().min(1)).default([]),
   // The operator's next step when `forge check` refuses for this plugin; forge supplies
