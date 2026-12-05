@@ -286,23 +286,31 @@ describe('git utilities', () => {
       try {
         const checkout = repo(join(root, 'worktree'));
         // Printed with their origin, these entries pass the 1 MiB an unbounded read can hold.
-        const stale = Array.from(
-          { length: 7000 },
-          (_, i) => `${root}/workspaces/owner/project/worktrees/archon/task-stale-entry-${i}`
+        const stale = Array.from({ length: 2000 }, (_, i) =>
+          join(root, 'workspaces', 'stale'.repeat(110), `task-${i}`)
         );
-        const original = [
-          '[safe]',
-          ...[...stale, `${checkout}-other`].map(d => `\tdirectory = ${d}`),
-        ];
-        await writeFile(configPath, `${original.join('\n')}\n`);
+        const others = [...stale, `${checkout}-other`];
+        // Quoted, so a Windows path's backslashes stay literal.
+        const lines = others.map(path => `\tdirectory = ${JSON.stringify(path)}`);
+        await writeFile(configPath, `[safe]\n${lines.join('\n')}\n`);
+        const grants = async (): Promise<string[]> =>
+          (
+            await git.execFileAsync(
+              'git',
+              ['config', '--global', '--null', '--get-all', 'safe.directory'],
+              {
+                maxBuffer: 16 * 1024 * 1024,
+              }
+            )
+          ).stdout
+            .split('\0')
+            .slice(0, -1);
 
         expect(await git.addSafeDirectory(checkout)).toBe(true);
-        const granted = (await readFile(configPath, 'utf8')).trimEnd().split('\n');
-        expect(granted.at(-1)).toBe(`\tdirectory = ${checkout}`);
+        expect(await grants()).toEqual([...others, checkout]);
 
         await git.removeSafeDirectory(checkout);
-        const remaining = (await readFile(configPath, 'utf8')).split('\n').filter(Boolean);
-        expect(remaining.filter(line => line.includes('directory'))).toEqual(original.slice(1));
+        expect(await grants()).toEqual(others);
       } finally {
         restoreEnvironment();
       }
