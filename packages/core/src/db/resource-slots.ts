@@ -77,8 +77,8 @@ export async function lockAdmission(query: TransactionQuery): Promise<void> {
 /**
  * Non-terminal top-level runs on an item, oldest first, for the item rule (`itemHolders`).
  * `itemId` narrows to one item. Read under `lockAdmission`. SQLite is told to read the live runs
- * (`idx_workflow_runs_live`): it would otherwise search `idx_workflow_runs_item` by `item_id`,
- * which also holds every terminal run of a long-lived item.
+ * (`idx_workflow_runs_live`): it would otherwise search `idx_workflow_runs_item_started` by
+ * `item_id`, which also holds every terminal run of a long-lived item.
  */
 export async function liveItemRuns(
   query: TransactionQuery,

@@ -607,6 +607,28 @@ describe('stop reason', () => {
   });
 });
 
+describe('a cancelled run', () => {
+  const cancelled = (metadata: NonNullable<Raw['metadata']>): ReturnType<typeof toRun> =>
+    toRun(raw({ id: 'r1', workflow_name: 'implement', status: 'cancelled', metadata }));
+  const endedByStop = { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } };
+
+  test('ended by its own cancel node carries the node and its reason; one the operator cancelled carries none', () => {
+    expect(cancelled(endedByStop).cancelledByNode).toEqual({
+      nodeId: 'stop',
+      reason: 'nothing to ship',
+    });
+    expect(cancelled({}).cancelledByNode).toBeNull();
+  });
+
+  test('ended by its own cancel node is labelled Ended by the workflow', () => {
+    expect(runStatusLabel(cancelled(endedByStop), Date.now())).toBe('Ended by the workflow');
+  });
+
+  test('cancelled by the operator keeps saying Cancelled', () => {
+    expect(runStatusLabel(cancelled({}), Date.now())).toBe('Cancelled');
+  });
+});
+
 describe('toRun — terminal record', () => {
   test('preserves the full record and authored value without flattening', () => {
     expect(toRun(detailFixture.run)).toHaveProperty(

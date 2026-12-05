@@ -62,7 +62,10 @@ owner of a run on a chat platform is then notified by push instead, once per pau
 
 `reject` is an answer like any other and never cancels the run by itself. The
 `stop` node is what ends it; leave it out when a rejection should continue
-somewhere else.
+somewhere else. A run ended by its `stop` node is not a failure. When
+`archon workflow reject` resumes the run inline, it prints
+`Ended by the workflow at node 'stop': The plan was rejected.` and exits 0; the
+Web UI labels the run `Ended by the workflow`.
 
 ## Forms
 

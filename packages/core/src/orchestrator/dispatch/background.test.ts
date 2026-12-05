@@ -818,6 +818,33 @@ describe('dispatchBackgroundWorkflow', () => {
     }
   );
 
+  test('a run ended by its own cancel node posts one card that names the node', async () => {
+    mockExecuteWorkflow.mockResolvedValueOnce({
+      success: true,
+      workflowRunId: 'run-1',
+      cancelledByNode: { nodeId: 'stop', reason: 'nothing to ship' },
+    });
+    await dispatchBackgroundWorkflow(
+      makeRoutingCtx(),
+      makeWorkflow({ worktree: { enabled: false } })
+    );
+    await flushBackgroundExecution();
+    const cards = platform.sendMessage.mock.calls.filter(
+      call => call[2]?.category === 'workflow_result'
+    );
+    expect(cards).toEqual([
+      [
+        'parent-conv',
+        "Ended by the workflow at node 'stop': nothing to ship",
+        {
+          category: 'workflow_result',
+          segment: 'new',
+          workflowResult: { workflowName: 'bg-workflow', runId: 'run-1' },
+        },
+      ],
+    ]);
+  });
+
   test('reports execution rejection without an unowned terminal write', async () => {
     const workflow = makeWorkflow({ worktree: { enabled: false } });
     mockExecuteWorkflow.mockRejectedValueOnce(new Error('exec boom'));

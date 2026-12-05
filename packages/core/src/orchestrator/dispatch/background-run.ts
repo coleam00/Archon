@@ -3,6 +3,7 @@
 import { createLogger } from '@archon/paths';
 import type { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
+import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
@@ -125,6 +126,8 @@ async function surfaceResult(run: BackgroundRun, result: SubmitResult): Promise<
   let card: { message: string; runId: string };
   if ('summary' in result && result.summary) {
     card = { message: result.summary, runId: result.workflowRunId };
+  } else if ('cancelledByNode' in result) {
+    card = { message: cancelledByNodeLabel(result.cancelledByNode), runId: result.workflowRunId };
   } else if (!result.success && result.workflowRunId) {
     // Surface failure as a result card so the chat shows status + "View full logs"
     card = {
