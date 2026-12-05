@@ -17,19 +17,17 @@ function indentType(type: string): string {
   return type.replace(/^/gm, '  ');
 }
 
-/** The `--data` template of the request example in a forge operation's scoped help. */
-function exampleTemplate(help: string, subcommand: string): string {
+/** The `--data` templates of the request examples in a forge operation's scoped help. */
+function exampleTemplates(help: string, subcommand: string): string[] {
   const prefix = `  archon forge ${subcommand} --data '`;
-  const line = help.split('\n').find(l => l.startsWith(prefix));
-  expect(line, `no request example in forge ${subcommand} --help`).toBeDefined();
-  return (line ?? '').slice(prefix.length, -1);
+  const lines = help.split('\n').filter(l => l.startsWith(prefix));
+  expect(lines.length, `no request example in forge ${subcommand} --help`).toBeGreaterThan(0);
+  return lines.map(line => line.slice(prefix.length, -1));
 }
 
-/** The template as a tree, each bare `<...>` placeholder read as the string it shows. */
-function exampleData(help: string, subcommand: string): unknown {
-  return JSON.parse(
-    exampleTemplate(help, subcommand).replace(/<[^<>"]+>/g, token => JSON.stringify(token))
-  );
+/** A template as a tree, each bare `<...>` placeholder read as the string it shows. */
+function templateData(template: string): unknown {
+  return JSON.parse(template.replace(/<[^<>"]+>/g, token => JSON.stringify(token)));
 }
 
 /**
@@ -173,13 +171,25 @@ describe('CLI help output', () => {
 
   type Schema = Record<string, unknown>;
 
-  /** The alternative whose `const` properties the example names, such as a subject's `kind`. */
+  /** Whether an example value shows `constant`, as itself or in a choice placeholder. */
+  function showsConst(value: unknown, constant: unknown): boolean {
+    if (value === constant) return true;
+    const choice = typeof value === 'string' ? /^<[^<>:]+: ([^<>]+)>$/.exec(value) : null;
+    return choice?.[1]?.split('|').includes(String(constant)) ?? false;
+  }
+
+  /**
+   * The alternative whose required properties the example has and whose `const` properties
+   * it names, such as a subject's `kind`.
+   */
   function chosenAlternative(alternatives: Schema[], value: unknown): Schema {
     const chosen = alternatives.find(alternative => {
       const properties = alternative.properties as Record<string, Schema> | undefined;
       if (typeof value !== 'object' || value === null) return properties === undefined;
+      const required = (alternative.required as string[] | undefined) ?? [];
+      if (!required.every(key => key in value)) return false;
       return Object.entries(properties ?? {}).every(
-        ([key, child]) => !('const' in child) || (value as Schema)[key] === child.const
+        ([key, child]) => !('const' in child) || showsConst((value as Schema)[key], child.const)
       );
     });
     expect(chosen, `no alternative matches ${JSON.stringify(value)}`).toBeDefined();
@@ -188,7 +198,10 @@ describe('CLI help output', () => {
 
   /** Every value of an example but a `const` is a placeholder; none can be copied as real. */
   function expectPlaceholders(schema: Schema, value: unknown): void {
-    if ('const' in schema) return void expect(value).toBe(schema.const);
+    if ('const' in schema)
+      return void expect(showsConst(value, schema.const), `${String(value)} shows no const`).toBe(
+        true
+      );
     const alternatives = (schema.anyOf ?? schema.oneOf) as Schema[] | undefined;
     if (alternatives) return expectPlaceholders(chosenAlternative(alternatives, value), value);
     if (schema.type === 'object') {
@@ -214,8 +227,10 @@ describe('CLI help output', () => {
         expect(scoped).toContain(
           `Request (--data):\n${indentType(convertOutputSchema(request).type)}`
         );
-        expectPlaceholders(request as Schema, exampleData(scoped, subcommand));
-        expect(() => JSON.parse(exampleTemplate(scoped, subcommand))).toThrow();
+        for (const template of exampleTemplates(scoped, subcommand)) {
+          expectPlaceholders(request as Schema, templateData(template));
+          expect(() => JSON.parse(template)).toThrow();
+        }
       });
     }
   }
@@ -235,6 +250,7 @@ describe('CLI help output', () => {
     },
     'workitem.edit-body': { ...ref, body: '"New body"' },
     'workitem.label.add': {
+      'subject.kind': '"pr"',
       'subject.ref.repo.host': '"forge.example"',
       'subject.ref.repo.path': '"a/b"',
       'subject.ref.number': '4',
@@ -243,8 +259,9 @@ describe('CLI help output', () => {
   };
   for (const [op, values] of Object.entries(filled)) {
     it(`fills the forge ${op} template into a request the host accepts`, () => {
-      const template = exampleTemplate(renderHelpFor(['forge', op]), op);
-      const tree = exampleData(renderHelpFor(['forge', op]), op);
+      const [template = '', ...others] = exampleTemplates(renderHelpFor(['forge', op]), op);
+      expect(others).toEqual([]);
+      const tree = templateData(template);
       // Walk the tree for each placeholder's path, then write that path's value in its place.
       const paths: string[] = [];
       const walk = (value: unknown, path: string): void => {
@@ -270,11 +287,15 @@ describe('CLI help output', () => {
     expect(scoped).toMatch(/readonly ref: \{\n\s+readonly repo: \{/);
     expect(scoped).toContain('readonly number: number;');
     expect(scoped).toContain('readonly head: string;');
-    expect(exampleData(renderHelpFor(['forge', 'pr.merge']), 'pr.merge')).toEqual({
-      ref: { repo: { host: '<host>', path: '<path>' }, number: '<number: integer>' },
-      method: '<method: merge|squash>',
-      conditions: { head: '<head>' },
-    });
+    expect(
+      exampleTemplates(renderHelpFor(['forge', 'pr.merge']), 'pr.merge').map(templateData)
+    ).toEqual([
+      {
+        ref: { repo: { host: '<host>', path: '<path>' }, number: '<number: integer>' },
+        method: '<method: merge|squash>',
+        conditions: { head: '<head>' },
+      },
+    ]);
   });
 
   it('states a field added to a request schema in both the type and the example', () => {
@@ -292,7 +313,7 @@ describe('CLI help output', () => {
     expect(forgeRequestHelp('op', base)).toEqual({
       type: '{\n  readonly ref: number;\n  readonly note?: string;\n}',
       notes: [],
-      example: `archon forge op --data '{"ref":<ref: integer>}'`,
+      examples: [`archon forge op --data '{"ref":<ref: integer>}'`],
     });
     const help = forgeRequestHelp('op', {
       ...added,
@@ -300,7 +321,111 @@ describe('CLI help output', () => {
     });
     expect(help.type).toContain('readonly pinned: string;');
     expect(help.notes).toEqual(['pinned: Pinned value']);
-    expect(help.example).toBe(`archon forge op --data '{"ref":<ref: integer>,"pinned":<pinned>}'`);
+    expect(help.examples).toEqual([
+      `archon forge op --data '{"ref":<ref: integer>,"pinned":<pinned>}'`,
+    ]);
+  });
+
+  it('prints a choice between alternatives that differ only in a fixed value, one template per other alternative, none for null, and a note on a list that may be empty', () => {
+    const at = { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] };
+    const help = forgeRequestHelp('op', {
+      type: 'object',
+      properties: {
+        target: {
+          anyOf: [
+            { type: 'object', properties: { mode: { const: 'a' }, at }, required: ['mode', 'at'] },
+            { type: 'object', properties: { mode: { const: 'b' }, at }, required: ['mode', 'at'] },
+          ],
+        },
+        source: {
+          anyOf: [
+            {
+              type: 'object',
+              properties: { mode: { const: 'one' }, id: { type: 'integer' } },
+              required: ['mode', 'id'],
+            },
+            { type: 'object', properties: { mode: { const: 'all' } }, required: ['mode'] },
+          ],
+        },
+        tags: { type: 'array', items: { type: 'string' } },
+        steps: { type: 'array', items: { type: 'string' }, minItems: 1 },
+        label: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+      },
+      required: ['target', 'source', 'tags', 'steps', 'label'],
+    });
+    const target = '"target":{"mode":<mode: a|b>,"at":{"id":<id: integer>}}';
+    const lists = '"tags":[<tags>],"steps":[<steps>],"label":<label>';
+    expect(help.examples).toEqual([
+      `archon forge op --data '{${target},"source":{"mode":"one","id":<id: integer>},${lists}}'`,
+      `archon forge op --data '{${target},"source":{"mode":"all"},${lists}}'`,
+    ]);
+    expect(help.notes).toEqual(['tags: May be empty.']);
+  });
+
+  it('prints one template per alternative when the alternatives differ in two fixed values', () => {
+    const pair = (kind: string, mode: string) => ({
+      type: 'object',
+      properties: { kind: { const: kind }, mode: { const: mode }, id: { type: 'integer' } },
+      required: ['kind', 'mode', 'id'],
+    });
+    expect(forgeRequestHelp('op', { anyOf: [pair('a', 'x'), pair('b', 'y')] }).examples).toEqual([
+      `archon forge op --data '{"kind":"a","mode":"x","id":<id: integer>}'`,
+      `archon forge op --data '{"kind":"b","mode":"y","id":<id: integer>}'`,
+    ]);
+  });
+
+  it('prints a template once when two alternatives give the same one', () => {
+    const code = {
+      anyOf: [
+        { type: 'string', pattern: '^a' },
+        { type: 'string', maxLength: 3 },
+      ],
+    };
+    const help = forgeRequestHelp('op', {
+      type: 'object',
+      properties: { code },
+      required: ['code'],
+    });
+    expect(help.examples).toEqual([`archon forge op --data '{"code":<code>}'`]);
+  });
+
+  it('gives no may-be-empty note to a list inside a list, which shares the path of the outer list', () => {
+    const grid = {
+      type: 'array',
+      minItems: 1,
+      items: { type: 'array', items: { type: 'string' } },
+    };
+    const help = forgeRequestHelp('op', {
+      type: 'object',
+      properties: { grid },
+      required: ['grid'],
+    });
+    expect(help.notes).toEqual([]);
+  });
+
+  it('prints the subject kind as a choice in forge workitem.label.add --help', () => {
+    const templates = exampleTemplates(
+      renderHelpFor(['forge', 'workitem.label.add']),
+      'workitem.label.add'
+    );
+    expect(templates).toHaveLength(1);
+    expect(templates[0]).toContain('"subject":{"kind":<kind: issue|pr>,"ref":');
+    expect(templates[0]).not.toContain('"kind":"issue"');
+  });
+
+  it('prints one template for each way forge pr.view selects a pull request', () => {
+    const repo = { host: '<host>', path: '<path>' };
+    expect(
+      exampleTemplates(renderHelpFor(['forge', 'pr.view']), 'pr.view').map(templateData)
+    ).toEqual([
+      { selector: { kind: 'number', ref: { repo, number: '<number: integer>' } } },
+      { selector: { kind: 'head', repo, headRepo: repo, head: '<head>' } },
+    ]);
+  });
+
+  it('says that forge pr.review.submit comments may be empty, and not checks.rerun units, which need at least one', () => {
+    expect(renderHelpFor(['forge', 'pr.review.submit'])).toContain('\n  comments: May be empty.\n');
+    expect(renderHelpFor(['forge', 'checks.rerun'])).not.toMatch(/^ {2}units: .*May be empty\.$/m);
   });
 
   it('says in forge workitem.create --help that the marker is chosen per item', () => {

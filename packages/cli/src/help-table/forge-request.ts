@@ -9,62 +9,140 @@ function isSchema(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Every way to take one template from each list, in order. */
+function combinations(lists: string[][]): string[][] {
+  return lists.reduce<string[][]>(
+    (combined, list) => combined.flatMap(prefix => list.map(template => [...prefix, template])),
+    [[]]
+  );
+}
+
 /**
- * The template of the smallest request `schema` admits: only required properties and the
- * first alternative. Every value the caller supplies is a bare token outside JSON quotes,
- * `<name>`, or `<name: type>` and `<name: a|b>` when it is not a free string, so a
- * template with any value left unfilled is not JSON and the CLI refuses it before
- * dispatch. Only a `const`, which the caller cannot choose, prints as JSON. Throws on a
- * schema shape it cannot build from rather than printing a wrong template.
+ * One object schema for alternatives that require the same properties with the same
+ * templates and differ at most in the `const` of one property, which becomes the choice
+ * between them. Undefined otherwise.
  */
-export function exampleTemplate(schema: unknown, name = 'value'): string {
+function mergedAlternatives(alternatives: unknown[]): Record<string, unknown> | undefined {
+  const objects = alternatives.filter(
+    (alternative): alternative is Record<string, unknown> =>
+      isSchema(alternative) &&
+      isSchema(alternative.properties) &&
+      Array.isArray(alternative.required)
+  );
+  const required = objects[0]?.required as string[] | undefined;
+  if (objects.length !== alternatives.length || !required) return undefined;
+  const sameFields = objects.every(({ required: own }) => {
+    const fields = own as string[];
+    return fields.length === required.length && required.every(field => fields.includes(field));
+  });
+  if (!sameFields) return undefined;
+  const properties: Record<string, unknown> = {};
+  let choices = 0;
+  for (const property of required) {
+    const schemas = objects.map(object => (object.properties as Record<string, unknown>)[property]);
+    if (schemas.every(schema => isSchema(schema) && 'const' in schema)) {
+      const values = [...new Set(schemas.map(schema => (schema as { const: unknown }).const))];
+      if (values.length > 1) choices += 1;
+      properties[property] = values.length === 1 ? { const: values[0] } : { enum: values };
+      continue;
+    }
+    const templates = schemas.map(schema => JSON.stringify(exampleTemplates(schema, property)));
+    if (templates.some(template => template !== templates[0])) return undefined;
+    properties[property] = schemas[0];
+  }
+  // Two choices filled in independently would admit pairs that no alternative allows.
+  if (choices > 1) return undefined;
+  return { type: 'object', properties, required };
+}
+
+/**
+ * The templates of the requests `schema` admits with only their required properties and
+ * one item in each array. Alternatives that all differ only in the `const` of one property,
+ * such as a subject's `kind`, print once, with that property as the choice `<kind: issue|pr>`.
+ * Otherwise each alternative prints its own templates, and a template two of them share
+ * prints once. A `null` alternative prints none.
+ * Every value the caller supplies is a bare token outside JSON quotes, `<name>`, or
+ * `<name: type>` and `<name: a|b>` when it is not a free string, so a template with any
+ * value left unfilled is not JSON and the CLI refuses it before dispatch. Only a `const`,
+ * which the template's alternative fixes, prints as JSON. Throws on a schema shape it
+ * cannot build from rather than printing a wrong template.
+ */
+export function exampleTemplates(schema: unknown, name = 'value'): string[] {
   if (!isSchema(schema)) throw new Error(`request schema at '${name}' is not an object`);
-  if ('const' in schema) return JSON.stringify(schema.const);
-  if (Array.isArray(schema.enum)) return `<${name}: ${schema.enum.join('|')}>`;
+  if ('const' in schema) return [JSON.stringify(schema.const)];
+  if (Array.isArray(schema.enum)) return [`<${name}: ${schema.enum.join('|')}>`];
   const alternatives = schema.anyOf ?? schema.oneOf;
-  if (Array.isArray(alternatives)) return exampleTemplate(alternatives[0], name);
+  if (Array.isArray(alternatives)) {
+    // A `null` alternative adds no template: the request type above the example shows `| null`.
+    const valued = alternatives.filter(
+      alternative => !isSchema(alternative) || alternative.type !== 'null'
+    );
+    const shapes = valued.length > 0 ? valued : alternatives;
+    const merged = mergedAlternatives(shapes);
+    if (merged) return exampleTemplates(merged, name);
+    return [...new Set(shapes.flatMap(alternative => exampleTemplates(alternative, name)))];
+  }
   switch (schema.type) {
     case 'object': {
       const properties = isSchema(schema.properties) ? schema.properties : {};
       const required = Array.isArray(schema.required) ? (schema.required as string[]) : [];
-      const fields = required.map(
-        property => `${JSON.stringify(property)}:${exampleTemplate(properties[property], property)}`
+      const fields = required.map(property =>
+        exampleTemplates(properties[property], property).map(
+          template => `${JSON.stringify(property)}:${template}`
+        )
       );
-      return `{${fields.join(',')}}`;
+      return combinations(fields).map(chosen => `{${chosen.join(',')}}`);
     }
     case 'array':
-      return `[${exampleTemplate(schema.items, name)}]`;
+      return exampleTemplates(schema.items, name).map(item => `[${item}]`);
     case 'string':
-      return `<${name}>`;
+      return [`<${name}>`];
     case 'integer':
     case 'number':
     case 'boolean':
     case 'null':
-      return `<${name}: ${schema.type}>`;
+      return [`<${name}: ${schema.type}>`];
     default:
       throw new Error(`request schema at '${name}' has no type an example can be built from`);
   }
 }
 
-/** Every described property as `dotted.path: description`, from all alternatives, once each. */
-function fieldNotes(schema: unknown, path: string, notes: Map<string, string>): void {
+const MAY_BE_EMPTY = 'May be empty.';
+
+/**
+ * Every described property as `dotted.path: description`, from all alternatives, once each.
+ * An array that may be empty says so, because its template shows one item. An array's items
+ * share its path, so an array inside an array adds no such note.
+ */
+function fieldNotes(
+  schema: unknown,
+  path: string,
+  notes: Map<string, string>,
+  isItem = false
+): void {
   if (!isSchema(schema)) return;
   if (path && typeof schema.description === 'string') notes.set(path, schema.description);
   for (const alternative of [schema.anyOf, schema.oneOf].flat())
-    if (alternative !== undefined) fieldNotes(alternative, path, notes);
+    if (alternative !== undefined) fieldNotes(alternative, path, notes, isItem);
   if (isSchema(schema.properties))
     for (const [property, child] of Object.entries(schema.properties))
       fieldNotes(child, path ? `${path}.${property}` : property, notes);
-  if (schema.items !== undefined) fieldNotes(schema.items, path, notes);
+  if (schema.items !== undefined) fieldNotes(schema.items, path, notes, true);
+  const minItems = typeof schema.minItems === 'number' ? schema.minItems : 0;
+  if (path && !isItem && schema.type === 'array' && minItems === 0) {
+    const note = notes.get(path);
+    if (!note?.endsWith(MAY_BE_EMPTY))
+      notes.set(path, note ? `${note} ${MAY_BE_EMPTY}` : MAY_BE_EMPTY);
+  }
 }
 
-/** The request type, its field notes and a template `--data` value for one operation. */
+/** The request type, its field notes and the template `--data` values for one operation. */
 export function forgeRequestHelp(op: string, schema: unknown): HelpRequest {
   const notes = new Map<string, string>();
   fieldNotes(schema, '', notes);
   return {
     type: convertOutputSchema(schema).type,
     notes: [...notes].map(([path, description]) => `${path}: ${description}`),
-    example: `archon forge ${op} --data '${exampleTemplate(schema)}'`,
+    examples: exampleTemplates(schema).map(template => `archon forge ${op} --data '${template}'`),
   };
 }
