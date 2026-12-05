@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { saveEnvironment } from './test-fixtures/environment';
-import { clearLogger, output, git, mockLogger, repo } from './test-fixtures/git-harness';
+import { clearLogger, git, mockLogger, repo } from './test-fixtures/git-harness';
 
 const trackTempRoot = trackTempRoots();
 
@@ -31,25 +31,6 @@ describe('git utilities', () => {
       execSpy.mockRestore();
     });
 
-    test('calls git config with correct arguments', async () => {
-      execSpy.mockResolvedValue(output());
-
-      await git.addSafeDirectory(repo('/workspace/repo'));
-
-      expect(execSpy).toHaveBeenCalledWith(
-        'git',
-        [
-          'config',
-          '--global',
-          '--fixed-value',
-          '--replace-all',
-          'safe.directory',
-          '/workspace/repo',
-          '/workspace/repo',
-        ],
-        { timeout: 10000 }
-      );
-    });
     test('times out a hung initial config read before any write', async () => {
       execSpy.mockRestore();
       const realExec = git.execFileAsync;
@@ -57,6 +38,8 @@ describe('git utilities', () => {
       // The product's 10 s limit is asserted, then a short one stands in for it, so the
       // kill still comes from the real exec without waiting out 10 s.
       execSpy = spyOn(git, 'execFileAsync').mockImplementation(async (_file, args, options) => {
+        // The ownership probe refuses, so the grant goes on to read the config.
+        if (!args.includes('config')) throw new Error('dubious ownership');
         expect(args).toContain('--get-all');
         expect(options?.timeout).toBe(10000);
         try {
@@ -73,7 +56,7 @@ describe('git utilities', () => {
         'Failed to add safe directory'
       );
       expect(killed).toBe(true);
-      expect(execSpy).toHaveBeenCalledTimes(1);
+      expect(execSpy.mock.calls.filter(([, args]) => args.includes('config'))).toHaveLength(1);
     }, 15000);
 
     test.each([false, true])(
@@ -85,8 +68,15 @@ describe('git utilities', () => {
           (await mkdtemp(join(tmpdir(), 'git-safe-atomic-'))).replaceAll('\\', '/')
         );
         const config = join(root, 'gitconfig');
-        const restoreEnvironment = saveEnvironment('GIT_CONFIG_GLOBAL');
-        process.env.GIT_CONFIG_GLOBAL = config;
+        const restoreEnvironment = saveEnvironment(
+          'GIT_CONFIG_GLOBAL',
+          'GIT_TEST_ASSUME_DIFFERENT_OWNER'
+        );
+        // Git refuses the repository on ownership, so the grant is needed.
+        Object.assign(process.env, {
+          GIT_CONFIG_GLOBAL: config,
+          GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
+        });
         try {
           await realExec('git', ['init', root]);
           await writeFile(config, `[safe]\n directory = ${JSON.stringify(root)}\n directory = \n`);
@@ -163,8 +153,14 @@ describe('git utilities', () => {
         await realpath(await mkdtemp(join(tmpdir(), 'git-safe-cleanup-')))
       );
       const config = join(root, 'gitconfig');
-      const restoreEnvironment = saveEnvironment('GIT_CONFIG_GLOBAL');
-      process.env.GIT_CONFIG_GLOBAL = config;
+      const restoreEnvironment = saveEnvironment(
+        'GIT_CONFIG_GLOBAL',
+        'GIT_TEST_ASSUME_DIFFERENT_OWNER'
+      );
+      Object.assign(process.env, {
+        GIT_CONFIG_GLOBAL: config,
+        GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
+      });
       try {
         await writeFile(config, '[safe]\n\tdirectory = /workspace/repo\n\tdirectory = \n');
         execSpy = spyOn(git, 'execFileAsync').mockImplementation(async (file, args, options) => {
@@ -198,8 +194,17 @@ describe('git utilities', () => {
         const root = trackTempRoot(
           (await realpath(await mkdtemp(join(tmpdir(), 'git-safe-sources-')))).replaceAll('\\', '/')
         );
-        const restoreEnvironment = saveEnvironment('HOME', 'XDG_CONFIG_HOME', 'GIT_CONFIG_GLOBAL');
-        Object.assign(process.env, { HOME: root, XDG_CONFIG_HOME: join(root, 'xdg') });
+        const restoreEnvironment = saveEnvironment(
+          'HOME',
+          'XDG_CONFIG_HOME',
+          'GIT_CONFIG_GLOBAL',
+          'GIT_TEST_ASSUME_DIFFERENT_OWNER'
+        );
+        Object.assign(process.env, {
+          HOME: root,
+          XDG_CONFIG_HOME: join(root, 'xdg'),
+          GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
+        });
         delete process.env.GIT_CONFIG_GLOBAL;
         try {
           await realMkdir(join(root, 'xdg/git'), { recursive: true });
@@ -241,13 +246,19 @@ describe('git utilities', () => {
       execSpy.mockRestore();
       const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'git-safe-directory-')));
       const configPath = join(root, 'gitconfig');
-      const restoreEnvironment = saveEnvironment('GIT_CONFIG_GLOBAL');
-      process.env.GIT_CONFIG_GLOBAL = configPath;
+      const restoreEnvironment = saveEnvironment(
+        'GIT_CONFIG_GLOBAL',
+        'GIT_TEST_ASSUME_DIFFERENT_OWNER'
+      );
+      Object.assign(process.env, {
+        GIT_CONFIG_GLOBAL: configPath,
+        GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
+      });
       try {
         await writeFile(configPath, '[safe]\n\tdirectory = /workspace/other\n');
         const repoPath = repo('/workspace/repo.[1] with spaces');
-        await git.addSafeDirectory(repoPath);
-        await git.addSafeDirectory(repoPath);
+        expect(await git.addSafeDirectory(repoPath)).toBe(true);
+        expect(await git.addSafeDirectory(repoPath)).toBe(false);
         const { stdout } = await git.execFileAsync('git', [
           'config',
           '--global',
@@ -255,6 +266,43 @@ describe('git utilities', () => {
           'safe.directory',
         ]);
         expect(stdout.trim().split('\n')).toEqual(['/workspace/other', repoPath]);
+      } finally {
+        restoreEnvironment();
+      }
+    });
+
+    test('a list too large to print at once neither fails a grant nor loses entries on removal', async () => {
+      execSpy.mockRestore();
+      const root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'git-safe-large-'))));
+      const configPath = join(root, 'gitconfig');
+      const restoreEnvironment = saveEnvironment(
+        'GIT_CONFIG_GLOBAL',
+        'GIT_TEST_ASSUME_DIFFERENT_OWNER'
+      );
+      Object.assign(process.env, {
+        GIT_CONFIG_GLOBAL: configPath,
+        GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
+      });
+      try {
+        const checkout = repo(join(root, 'worktree'));
+        // Printed with their origin, these entries pass the 1 MiB an unbounded read can hold.
+        const stale = Array.from(
+          { length: 7000 },
+          (_, i) => `${root}/workspaces/owner/project/worktrees/archon/task-stale-entry-${i}`
+        );
+        const original = [
+          '[safe]',
+          ...[...stale, `${checkout}-other`].map(d => `\tdirectory = ${d}`),
+        ];
+        await writeFile(configPath, `${original.join('\n')}\n`);
+
+        expect(await git.addSafeDirectory(checkout)).toBe(true);
+        const granted = (await readFile(configPath, 'utf8')).trimEnd().split('\n');
+        expect(granted.at(-1)).toBe(`\tdirectory = ${checkout}`);
+
+        await git.removeSafeDirectory(checkout);
+        const remaining = (await readFile(configPath, 'utf8')).split('\n').filter(Boolean);
+        expect(remaining.filter(line => line.includes('directory'))).toEqual(original.slice(1));
       } finally {
         restoreEnvironment();
       }
@@ -270,7 +318,7 @@ describe('git utilities', () => {
           'GIT_CONFIG_GLOBAL',
           'GIT_TEST_ASSUME_DIFFERENT_OWNER'
         );
-        // As on Windows: the new path keeps its grant, so the global config is written.
+        // Git refuses the new path on ownership, so the global config is written.
         Object.assign(process.env, {
           GIT_CONFIG_GLOBAL: configPath,
           GIT_TEST_ASSUME_DIFFERENT_OWNER: '1',
@@ -303,29 +351,25 @@ describe('git utilities', () => {
       }
     );
 
-    // Windows and root keep the write: git compares owner SIDs on Windows, which
-    // we do not read, and judges root callers by SUDO_UID.
-    test.skipIf(process.platform === 'win32' || process.geteuid?.() === 0)(
-      'concurrent worktree setups under a directory this user owns all succeed',
-      async () => {
-        execSpy.mockRestore();
-        const root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'git-safe-race-'))));
-        const configPath = join(root, 'gitconfig');
-        const restoreEnvironment = saveEnvironment('GIT_CONFIG_GLOBAL');
-        process.env.GIT_CONFIG_GLOBAL = configPath;
-        try {
-          await writeFile(configPath, '[user]\n\tname = other-process\n');
-          const worktrees = Array.from({ length: 8 }, (_, i) => repo(join(root, `worktree-${i}`)));
-          await Promise.all(worktrees.map(path => git.addSafeDirectory(path)));
-          expect(await readFile(configPath, 'utf8')).toBe('[user]\n\tname = other-process\n');
-          // Git trusts a repository its own user created without any grant.
-          await git.execFileAsync('git', ['init', '--quiet', worktrees[0]]);
-          await git.execFileAsync('git', ['-C', worktrees[0], 'status', '--porcelain']);
-        } finally {
-          restoreEnvironment();
-        }
+    // Runs on every platform: git itself judges ownership, by owner SID on Windows.
+    test('concurrent worktree setups under a directory this user owns all succeed', async () => {
+      execSpy.mockRestore();
+      const root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'git-safe-race-'))));
+      const configPath = join(root, 'gitconfig');
+      const restoreEnvironment = saveEnvironment('GIT_CONFIG_GLOBAL');
+      process.env.GIT_CONFIG_GLOBAL = configPath;
+      try {
+        await writeFile(configPath, '[user]\n\tname = other-process\n');
+        const worktrees = Array.from({ length: 8 }, (_, i) => repo(join(root, `worktree-${i}`)));
+        await Promise.all(worktrees.map(path => git.addSafeDirectory(path)));
+        expect(await readFile(configPath, 'utf8')).toBe('[user]\n\tname = other-process\n');
+        // Git trusts a repository its own user created without any grant.
+        await git.execFileAsync('git', ['init', '--quiet', worktrees[0]]);
+        await git.execFileAsync('git', ['-C', worktrees[0], 'status', '--porcelain']);
+      } finally {
+        restoreEnvironment();
       }
-    );
+    });
 
     test.skipIf(process.platform === 'win32' || process.geteuid?.() === 0)(
       'a new path under a symlink into a root-owned directory keeps its grant',

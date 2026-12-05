@@ -75,8 +75,8 @@ export {
   cloneRepository,
   validateCloneUrl,
   syncRepository,
-  addSafeDirectory,
 } from './repo';
+export { addSafeDirectory, removeSafeDirectory } from './safe-directory';
 export type { CloneCredentials, CloneRepositoryOptions } from './repo';
 export { trustRegisteredPath } from './registration-trust';
 

@@ -364,6 +364,7 @@ mock.module('./auth', () => ({
   isArchonOwnedAuthPath: (): boolean => false,
 }));
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   execFileAsync: async (): Promise<{ stdout: string; stderr: string }> => ({
     stdout: '',
     stderr: '',

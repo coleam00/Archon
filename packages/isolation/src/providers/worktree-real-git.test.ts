@@ -483,6 +483,41 @@ describe('WorktreeProvider against real git', () => {
       expect(await registeredWorktrees()).not.toContain(resolve(created.workingPath));
     });
 
+    test('removes the safe.directory entry its creation added, and never one it did not add', async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      await git(root, 'config', '--global', '--add', 'safe.directory', repoPath);
+      const grants = async (): Promise<string[]> =>
+        (await git(root, 'config', '--global', '--get-all', 'safe.directory')).trim().split('\n');
+      const previousOwner = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+      // Git refuses every path on ownership, as for a checkout in another user's folder.
+      process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+      try {
+        const destroyOwned = async (): Promise<string> => {
+          const created = await provider.create(ownedRequest('owned'));
+          if (created.metadata.provenance !== 'created') throw new Error('Expected creation');
+          expect(await grants()).toContain(created.workingPath);
+          await provider.destroy(created.workingPath, {
+            canonicalRepoPath: request.canonicalRepoPath,
+            creationId: created.metadata.creationId,
+            branchName: created.branchName,
+          });
+          expect(existsSync(created.workingPath)).toBe(false);
+          return created.workingPath;
+        };
+
+        const checkout = await destroyOwned();
+        expect(await grants()).toEqual([repoPath]);
+
+        // The operator's own entry for the same path is not Archon's to remove.
+        await git(root, 'config', '--global', '--add', 'safe.directory', checkout);
+        expect(await destroyOwned()).toBe(checkout);
+        expect(await grants()).toEqual([repoPath, checkout]);
+      } finally {
+        if (previousOwner === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+        else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = previousOwner;
+      }
+    });
+
     test('refuses, even with force, a checkout another clone registered at the same path', async () => {
       await git(repoPath, 'remote', 'add', 'origin', repoPath);
       const created = await provider.create(ownedRequest('owned'));

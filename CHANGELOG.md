@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A worktree no longer adds a global git `safe.directory` entry when git already trusts the folder, which on Windows is every folder the running user creates. Archon now asks git itself whether a path needs the entry, on every platform. An entry Archon does add for a worktree is removed when Archon destroys that worktree; an entry the operator added is never touched. Reading the list no longer fails every new workspace with `stdout maxBuffer length exceeded` once it holds several thousand entries. (#6679)
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
 
 ## [0.18.0] - 2026-12-02

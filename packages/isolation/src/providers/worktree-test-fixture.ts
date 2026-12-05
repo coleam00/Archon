@@ -186,7 +186,7 @@ export function resetWorktreeMocks(): void {
   mockReadFile.mockRejectedValue(errno('ENOENT'));
   mockRm.mockResolvedValue(undefined);
 
-  addSafeDirectorySpy.mockResolvedValue(undefined);
+  addSafeDirectorySpy.mockResolvedValue(false);
   execSpy.mockResolvedValue({ stdout: '', stderr: '' });
   mkdirSpy.mockResolvedValue(undefined);
   worktreeExistsSpy.mockResolvedValue(false);
