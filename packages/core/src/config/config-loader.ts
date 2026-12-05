@@ -14,7 +14,6 @@ import { validateWorktreeConfig } from '@archon/isolation';
 import type { OpencodeProviderDefaults } from '@archon/providers/types';
 import { readFile as fsReadFile, writeFile, mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
-import { isDeepStrictEqual } from 'util';
 import { YAMLParseError } from 'yaml';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import { buildAiProfile, TIER_NAMES } from '@archon/workflows/model-validation';
@@ -42,7 +41,7 @@ import {
   validateProviderConcurrencyConfig,
   validateWorkflowContinuationConfig,
 } from './config-validation';
-import { patchYamlText } from './config-yaml-patch';
+import { patchYamlText, yamlTextReadsAs } from './config-yaml-patch';
 import {
   applyEnvOverrides,
   getDefaults,
@@ -551,10 +550,7 @@ function patchInPlace(
     }
     throw refuse(error);
   }
-  // Compare with what a plain dump of `merged` loads as, so both sides go through Bun's
-  // parser and an undefined key counts as absent.
-  const expected = parseYaml(Bun.YAML.stringify(merged)) ?? {};
-  if (!isDeepStrictEqual(parseYaml(patched) ?? {}, expected)) throw refuse();
+  if (!yamlTextReadsAs(patched, merged)) throw refuse();
   return patched;
 }
 
