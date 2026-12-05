@@ -1192,9 +1192,10 @@ test.each(['both', 'head-only', 'branch-only'] as const)(
       const result = await sweepMerged(codebaseId, repo);
       expect(result.errors).toEqual([]);
       expect(result.removed).toEqual([]);
+      // The run's own worktree: the commit no remote holds is what keeps it.
       expect(result.skipped).toContainEqual({
         branchName: env.branch_name,
-        reason: 'no cleanup evidence covers all local tips',
+        reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
       });
       expect(await status()).toBe('active');
       expect(await git(repo, 'rev-parse', env.branch_name)).toBe(branchTip);
@@ -1438,7 +1439,16 @@ test.each(['remote', 'missing-gh', 'commit-pulls', 'unknown-commit'] as const)(
       const manual = await sweepMerged(codebaseId, repo);
       expect(manual.errors).toEqual([]);
       expect(manual.removed).toEqual([]);
-      expect(manual.skipped).toEqual([{ branchName: env.branch_name, reason }]);
+      // The merged sweep reports what keeps the run's own worktree once no PR covers it.
+      expect(manual.skipped).toEqual([
+        {
+          branchName: env.branch_name,
+          reason:
+            failure === 'unknown-commit'
+              ? `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`
+              : reason,
+        },
+      ]);
       const scheduled = await runScheduledCleanup();
       expect(scheduled.errors).toEqual([]);
       expect(scheduled.removed).toEqual([]);
@@ -1503,7 +1513,10 @@ test.each([false, true])(
       expect(await status()).toBe(merged ? 'destroyed' : 'active');
       if (!merged) {
         expect(result.skipped).toEqual([
-          { branchName: env.branch_name, reason: 'no cleanup evidence covers all local tips' },
+          {
+            branchName: env.branch_name,
+            reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+          },
         ]);
       }
     } finally {
@@ -2057,5 +2070,196 @@ describe('cleanup retires only the registration it observed', () => {
     expectReplacementActive(afterRetire(), replacement());
     expect(existsSync(env.working_path)).toBe(true);
     expect(await git(repo, 'branch', '--list', env.branch_name)).not.toBe('');
+  });
+});
+
+describe('merged cleanup of an ended run whose work is on the remote or was never kept', () => {
+  const readers = () => ({
+    getCodebase: codebaseDb.getCodebase,
+    getLiveRunOwningEnv: isolationDb.getLiveRunOwningEnv,
+  });
+  const assess = () =>
+    assessCompletedRunWorktree({ ...run, status: 'completed' }, store, readers());
+  const remoteRefs = () => git(repo, 'ls-remote', 'origin');
+  let prLookups: { mockRestore(): void }[] = [];
+
+  beforeEach(async () => {
+    await git(repo, 'remote', 'rename', 'upstream', 'origin');
+    await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    // No pull request names the branch or its commits: only Git can cover the tips.
+    prLookups = [
+      spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' }),
+      spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({ state: 'NONE' }),
+    ];
+  });
+
+  afterEach(() => {
+    for (const lookup of prLookups) lookup.mockRestore();
+  });
+
+  /**
+   * What an inspect stage leaves: HEAD detached on a pull request's commit, the run's
+   * branch still at its base, and the commit on the remote only under the forge's PR ref.
+   */
+  async function checkOutPullRequestHead(published: boolean): Promise<void> {
+    await git(env.working_path, 'checkout', '-q', '--detach');
+    await writeFile(join(env.working_path, 'pr-change'), 'pr');
+    await git(env.working_path, 'add', 'pr-change');
+    await git(env.working_path, 'commit', '-qm', 'pr change');
+    if (published) await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+  }
+
+  test('a run left on a commit only a pull request ref reaches is released and swept, keeping the ref', async () => {
+    await checkOutPullRequestHead(true);
+    const before = await remoteRefs();
+    expect(before).toContain('refs/pull/1/head');
+    expect(await assess()).toEqual({ disposition: 'release' });
+
+    const result = await sweepMerged(codebaseId, repo);
+
+    expect(result).toMatchObject({ errors: [], skipped: [], removed: [env.branch_name] });
+    expect(result.warnings).toEqual([]);
+    expect(await status()).toBe('destroyed');
+    expect(existsSync(env.working_path)).toBe(false);
+    expect(await remoteRefs()).toBe(before);
+  });
+
+  test('the scheduled sweep removes it too', async () => {
+    await checkOutPullRequestHead(true);
+    const report = await runScheduledCleanup();
+    expect(report.removed).toContain(`${env.id} (on remote)`);
+    expect(await status()).toBe('destroyed');
+  });
+
+  test.each([
+    {
+      keep: 'a commit on no remote',
+      arrange: () => checkOutPullRequestHead(false),
+      reason: () =>
+        `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+    },
+    {
+      keep: 'an untracked file of its own',
+      arrange: async () => {
+        await checkOutPullRequestHead(true);
+        await writeFile(join(env.working_path, 'notes.md'), 'agent notes');
+      },
+      reason: () => 'has uncommitted changes',
+    },
+    {
+      keep: 'a failed run that may resume',
+      arrange: async () => {
+        await checkOutPullRequestHead(true);
+        failedRun = await seedRunAt(env.working_path, 'failed');
+      },
+      reason: () => `run ${failedRun.slice(0, 8)} is failed`,
+    },
+    {
+      keep: 'a branch the run was not generated for',
+      arrange: async () => {
+        await checkOutPullRequestHead(true);
+        await db.query(
+          "UPDATE remote_agent_isolation_environments SET workflow_id = 'named' WHERE id = $1",
+          [env.id]
+        );
+      },
+      reason: () => 'no cleanup evidence covers all local tips',
+    },
+  ])('$keep keeps the worktree, with the reason', async ({ arrange, reason }) => {
+    await arrange();
+    const before = await remoteRefs();
+
+    const result = await sweepMerged(codebaseId, repo);
+
+    expect(result).toMatchObject({
+      errors: [],
+      removed: [],
+      skipped: [{ branchName: env.branch_name, reason: reason() }],
+    });
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await status()).toBe('active');
+    expect(await remoteRefs()).toBe(before);
+  });
+  let failedRun = '';
+
+  /** An untracked, unignored file of the canonical checkout, copied in as copyFiles does. */
+  async function placeCopy(content = 'settings: 1\n'): Promise<string> {
+    await mkdir(join(repo, '.archon', 'packs'), { recursive: true });
+    await writeFile(join(repo, '.archon', 'packs', 'pack.yaml'), 'settings: 1\n');
+    const copy = join(env.working_path, '.archon', 'packs', 'pack.yaml');
+    await mkdir(join(env.working_path, '.archon', 'packs'), { recursive: true });
+    await writeFile(copy, content);
+    return copy;
+  }
+
+  test('a copy of a canonical file is not work: release and the sweep remove the worktree', async () => {
+    await placeCopy();
+    expect(await assess()).toEqual({ disposition: 'release' });
+
+    const result = await sweepMerged(codebaseId, repo);
+
+    expect(result).toMatchObject({ errors: [], skipped: [], removed: [env.branch_name] });
+    expect(existsSync(env.working_path)).toBe(false);
+    expect(await readFile(join(repo, '.archon', 'packs', 'pack.yaml'), 'utf8')).toBe(
+      'settings: 1\n'
+    );
+  });
+
+  test('a copy edited after it was placed is work', async () => {
+    const copy = await placeCopy('settings: 2\n');
+    expect(await assess()).toEqual({ disposition: 'retained', reason: 'uncommitted_changes' });
+
+    const result = await sweepMerged(codebaseId, repo);
+
+    expect(result.skipped).toEqual([
+      { branchName: env.branch_name, reason: 'has uncommitted changes' },
+    ]);
+    expect(await readFile(copy, 'utf8')).toBe('settings: 2\n');
+  });
+
+  test('open asks that will hand over the checkout keep it until they close', async () => {
+    const asking = await seedRunAt(null, 'completed');
+    const itemId = randomUUID();
+    await db.query(
+      "INSERT INTO remote_agent_items (id, project_key, key) VALUES ($1, 'acme/web', 'issue-7')",
+      [itemId]
+    );
+    await db.query(
+      'UPDATE remote_agent_workflow_runs SET item_id = $1, metadata = $2 WHERE id = $3',
+      [
+        itemId,
+        JSON.stringify({
+          asks_checkout: {
+            handoff: { runId: asking, branch: env.branch_name, commit: cutFrom },
+            worktree: env.working_path,
+          },
+        }),
+        asking,
+      ]
+    );
+    await db.query(
+      `INSERT INTO remote_agent_item_asks (item_id, run_id, workflow_name, position, ask)
+       VALUES ($1, $2, 'asking', 0, '{}')`,
+      [itemId, asking]
+    );
+
+    // The branch never left its base, so Git alone proves it merged.
+    const held = await sweepMerged(codebaseId, repo);
+    expect(held.removed).toEqual([]);
+    expect(held.skipped).toEqual([
+      {
+        branchName: env.branch_name,
+        reason: expect.stringContaining(
+          `run ${asking.slice(0, 8)} left open asks that will hand over this checkout`
+        ),
+      },
+    ]);
+    expect(existsSync(env.working_path)).toBe(true);
+
+    await db.query("UPDATE remote_agent_item_asks SET closed_as = 'withdrawn' WHERE run_id = $1", [
+      asking,
+    ]);
+    expect((await sweepMerged(codebaseId, repo)).removed).toEqual([env.branch_name]);
+    expect(existsSync(env.working_path)).toBe(false);
   });
 });

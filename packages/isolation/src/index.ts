@@ -106,6 +106,8 @@ export {
   isPathWithinRoot,
 } from './worktree-copy';
 export type { CopyFileEntry } from './worktree-copy';
+export { readUncommittedWork } from './uncommitted-work';
+export type { UncommittedWork } from './uncommitted-work';
 
 export { validateWorktreeConfig } from './worktree-config';
 export type { WorktreeSetupExecutor, WorktreeSetupInput } from './types';

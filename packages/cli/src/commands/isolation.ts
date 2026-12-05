@@ -10,9 +10,6 @@ import {
   toRepoPath,
   toBranchName,
   execFileAsync,
-  hasUncommittedChangesStrict,
-  worktreeExists,
-  toWorktreePath,
   getDefaultBranch,
   getUniqueCommitCount,
   isPatchEquivalent,
@@ -31,6 +28,7 @@ import {
 import {
   getCleanupRunLock,
   getUseBlocker,
+  hasUncommittedWork,
   useBlockerLogFields,
 } from '@archon/core/services/cleanup/run-lock';
 import {
@@ -409,8 +407,7 @@ async function checkCompletionWorktree(
   blockers: string[]
 ): Promise<void> {
   try {
-    const workingPath = toWorktreePath(env.working_path);
-    if ((await worktreeExists(workingPath)) && (await hasUncommittedChangesStrict(workingPath))) {
+    if (await hasUncommittedWork(env, toRepoPath(env.codebase_default_cwd))) {
       blockers.push('uncommitted changes in worktree');
     }
   } catch (error) {

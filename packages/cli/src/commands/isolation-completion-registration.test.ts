@@ -55,7 +55,6 @@ mock.module('@archon/git', () => ({
   }),
   worktreeExists,
   execFileAsync: async (command: string) => ({ stdout: command === 'gh' ? '[]' : '', stderr: '' }),
-  hasUncommittedChangesStrict: async () => false,
   getUniqueCommitCount: async () => 0,
   getDefaultBranch: async () => 'dev',
 }));

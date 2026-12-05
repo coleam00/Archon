@@ -1,9 +1,12 @@
-import type { IsolationEnvironmentRow } from '@archon/isolation';
+import {
+  isGeneratedTaskBranch,
+  readUncommittedWork,
+  type IsolationEnvironmentRow,
+} from '@archon/isolation';
 import {
   countCommitsMissingFromRemotes,
   execFileAsync,
   getDefaultRemote,
-  hasUncommittedChangesStrict,
   localBranchExists,
   toBranchName,
   toWorktreePath,
@@ -11,8 +14,13 @@ import {
 } from '@archon/git';
 import type { RepoPath } from '@archon/git';
 import * as isolationEnvDb from '../../db/isolation-environments';
-import { getEnvUse, type WaitingHandoff } from '../../db/isolation-env-users';
+import {
+  getEnvUse,
+  type FailedRunRelease,
+  type WaitingHandoff,
+} from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
+import { retainsWorkspace } from '../../platforms/registry';
 
 export interface LiveRunBlocker {
   reason: 'live_run';
@@ -21,7 +29,10 @@ export interface LiveRunBlocker {
   runStatus: string;
 }
 
-/** A start handed the environment's checkout that has not been admitted yet. Never settleable. */
+/**
+ * A start handed the environment's checkout that has not been admitted yet, or open asks
+ * or waits that will hand it to one. Never settleable.
+ */
 export type HandoffBlocker = { reason: 'pending_handoff'; display: string } & WaitingHandoff;
 
 /** Something that will still use the environment's checkout. */
@@ -49,15 +60,21 @@ export function useBlockerLogFields(blocker: UseBlocker): Record<string, string>
 }
 
 function toHandoffBlocker(handoff: WaitingHandoff): HandoffBlocker {
+  return { reason: 'pending_handoff', display: handoffDisplay(handoff), ...handoff };
+}
+
+function handoffDisplay(handoff: WaitingHandoff): string {
   const from = `run ${handoff.fromRunId.slice(0, 8)}`;
-  return {
-    reason: 'pending_handoff',
-    display:
-      handoff.waitingFor === 'capacity'
-        ? `start request ${handoff.requestId} handed this checkout by ${from} is queued (archon trigger withdraw ${handoff.requestId} releases it)`
-        : `a start handed this checkout by ${from} is being prepared (receipt ${handoff.receiptId}, binding ${handoff.bindingId})`,
-    ...handoff,
-  };
+  switch (handoff.waitingFor) {
+    case 'capacity':
+      return `start request ${handoff.requestId} handed this checkout by ${from} is queued (archon trigger withdraw ${handoff.requestId} releases it)`;
+    case 'preparation':
+      return `a start handed this checkout by ${from} is being prepared (receipt ${handoff.receiptId}, binding ${handoff.bindingId})`;
+    case 'asks':
+      return `${from} left open asks that will hand over this checkout (answer or withdraw them; archon workflow runs --item ${handoff.itemKey} lists them)`;
+    case 'waits':
+      return `${from} left open waits that will hand over this checkout (archon workflow runs --item ${handoff.itemKey} lists them)`;
+  }
 }
 
 function toLiveRunBlocker(run: { id: string; status: string }): LiveRunBlocker {
@@ -71,12 +88,16 @@ function toLiveRunBlocker(run: { id: string; status: string }): LiveRunBlocker {
 
 /**
  * What a cleanup sweep has established about an environment's outcome. A failed
- * run's lock lasts only until one of these holds.
+ * run's lock lasts only until one of the first three holds. `on-remote` settles nothing
+ * about a run: the environment's branch is unmerged, and the sweep may remove it only
+ * because every local tip is on a ref of the remote (`liveTips`, see readLiveRemoteTips),
+ * so every owner, a failed one included, still locks.
  */
 export type CleanupSettlement =
   | { kind: 'merged' }
   | { kind: 'pr-closed' }
-  | { kind: 'stale'; staleDays: number };
+  | { kind: 'stale'; staleDays: number }
+  | { kind: 'on-remote'; liveTips: readonly string[] };
 
 export type FailedRunReleaseReason = 'merged' | 'PR closed' | 'stale';
 
@@ -91,7 +112,10 @@ export type CleanupRunLock =
   | ({ kind: 'released' } & ReleasedFailedRun)
   | { kind: 'unpushed'; runId: string | null; commits: number; display: string };
 
-const RELEASE_REASONS: Record<CleanupSettlement['kind'], FailedRunReleaseReason> = {
+const RELEASE_REASONS: Record<
+  Exclude<CleanupSettlement['kind'], 'on-remote'>,
+  FailedRunReleaseReason
+> = {
   merged: 'merged',
   'pr-closed': 'PR closed',
   stale: 'stale',
@@ -108,31 +132,40 @@ const RELEASE_REASONS: Record<CleanupSettlement['kind'], FailedRunReleaseReason>
  * or not a run owns it: that work stays until an operator removes it explicitly.
  * Merged or closed-PR settlement already proved coverage of both local tips.
  *
- * A start handed the checkout that still waits locks whatever the settlement: no
- * outcome of the run that handed it releases the stage it started. Runs, the settled
- * runs and waiting starts come from one read, for the reason getUseBlocker gives.
+ * The same holds for an `on-remote` settlement, which reads tips past the tracking refs.
+ *
+ * A start handed the checkout that still waits, or asks or waits that will hand it on,
+ * lock whatever the settlement: no outcome of the run that handed it releases the stage
+ * it started. Runs, the settled runs and waiting starts come from one read, for the
+ * reason getUseBlocker gives.
  */
 export async function getCleanupRunLock(
   env: { id: string; working_path: string; branch_name: string | null },
   repoPath: RepoPath,
   settlement: CleanupSettlement
 ): Promise<CleanupRunLock> {
-  const { owner, releasedOwner, handoff } = await getEnvUse(
-    env.id,
-    settlement.kind === 'stale' ? settlement : { kind: 'settled' }
-  );
+  const release: FailedRunRelease | undefined =
+    settlement.kind === 'stale'
+      ? settlement
+      : settlement.kind === 'on-remote'
+        ? undefined
+        : { kind: 'settled' };
+  const { owner, releasedOwner, handoff } = await getEnvUse(env.id, release);
   if (owner) {
-    // A non-settleable owner locks; a settleable one locks unless the settlement
-    // releases every owner (releasedOwner is what is left once it applies).
-    const lock = isolationEnvDb.isSettleableRunStatus(owner.status) ? releasedOwner : owner;
+    // A non-settleable owner locks; a settleable one locks unless a release applies
+    // to every owner (releasedOwner is what is left once it applies).
+    const lock =
+      release && isolationEnvDb.isSettleableRunStatus(owner.status) ? releasedOwner : owner;
     if (lock) return { kind: 'locked', blocker: toLiveRunBlocker(lock) };
   }
   if (handoff) return { kind: 'locked', blocker: toHandoffBlocker(handoff) };
-  if (settlement.kind === 'stale') {
-    const commits = await countUnpushedCommits(env, repoPath);
+  if (settlement.kind === 'stale' || settlement.kind === 'on-remote') {
+    const liveTips = settlement.kind === 'on-remote' ? settlement.liveTips : [];
+    const commits = await countUnpushedCommits(env, repoPath, liveTips);
     if (commits > 0) return toUnpushedLock(env, owner?.id ?? null, commits);
   }
-  return owner
+  // Without a release every owner locked above, so an `on-remote` settlement has none here.
+  return owner && settlement.kind !== 'on-remote'
     ? { kind: 'released', runId: owner.id, reason: RELEASE_REASONS[settlement.kind] }
     : { kind: 'free' };
 }
@@ -177,22 +210,62 @@ export async function countUnpushedCommits(
   return parseInt(stdout.trim(), 10);
 }
 
-/** Remote branch tips, read only when tracking refs miss commits. Network: never call in a claim. */
-export async function readLiveRemoteTips(
-  env: IsolationEnvironmentRow,
-  repo: RepoPath
-): Promise<string[]> {
-  if ((await countUnpushedCommits(env, repo)) === 0) return [];
+/** Reads the commits every ref of a repository's remote points at. */
+export type RemoteTipsReader = (repo: RepoPath) => Promise<string[]>;
+
+/**
+ * The commits every ref the repository's remote advertises points at: branches, tags,
+ * and refs a forge keeps for a pull request's head (`refs/pull/*`,
+ * `refs/merge-requests/*`), which hold a commit on the remote as surely as a branch
+ * does. Network: never call in a claim.
+ */
+async function listRemoteTips(repo: RepoPath): Promise<string[]> {
   // A repository with no remote, or several and none chosen, has no tips to read: its
   // unpushed commits stay counted, so the worktree is retained for them.
   const remote =
     (await loadRepoConfig(repo)).worktree?.remote?.trim() || (await getDefaultRemote(repo));
   if (!remote) return [];
-  const live = ['-C', repo, 'ls-remote', '--quiet', '--', remote, 'refs/heads/*'];
+  const live = ['-C', repo, 'ls-remote', '--quiet', '--', remote];
   return (await execFileAsync('git', live, { timeout: 10000 })).stdout
     .split('\n')
     .map(line => line.split('\t')[0])
     .filter(Boolean);
+}
+
+/** A reader that lists each repository's remote tips once, for one sweep. */
+export function sweepRemoteTips(): RemoteTipsReader {
+  const read = new Map<RepoPath, Promise<string[]>>();
+  return repo => {
+    let tips = read.get(repo);
+    if (!tips) {
+      tips = listRemoteTips(repo);
+      read.set(repo, tips);
+    }
+    return tips;
+  };
+}
+
+/** The remote's tips, read only when tracking refs miss commits (see listRemoteTips). */
+export async function readLiveRemoteTips(
+  env: { working_path: string; branch_name: string | null },
+  repo: RepoPath,
+  listTips: RemoteTipsReader = listRemoteTips
+): Promise<string[]> {
+  if ((await countUnpushedCommits(env, repo)) === 0) return [];
+  return listTips(repo);
+}
+
+/**
+ * Whether the environment's worktree holds uncommitted work. An absent worktree holds
+ * none; an untracked copy of the canonical checkout's file is not work (see
+ * readUncommittedWork).
+ */
+export async function hasUncommittedWork(
+  env: { working_path: string },
+  repoPath: RepoPath
+): Promise<boolean> {
+  const path = toWorktreePath(env.working_path);
+  return (await worktreeExists(path)) && (await readUncommittedWork(path, repoPath)).work;
 }
 
 /** Why an environment cannot be removed. */
@@ -215,8 +288,7 @@ export async function checkRemoval(
   repoPath: RepoPath,
   settlement: CleanupSettlement
 ): Promise<RemovalCheck> {
-  const workingPath = toWorktreePath(env.working_path);
-  if ((await worktreeExists(workingPath)) && (await hasUncommittedChangesStrict(workingPath))) {
+  if (await hasUncommittedWork(env, repoPath)) {
     return { blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' } };
   }
   const lock = await getCleanupRunLock(env, repoPath, settlement);
@@ -236,4 +308,23 @@ export async function checkRemoval(
         },
       };
   }
+}
+
+/**
+ * A sweep's second chance at what completion release judges (see
+ * assessCompletedRunWorktree), for a run's own worktree that no merge or PR evidence
+ * covers: it may go once nothing uses it, it holds no uncommitted work, and every local
+ * tip is on a ref of the remote. That covers a run whose completion could not prove it
+ * (a failed lookup, a commit published later). Null when the worktree is not a run's own
+ * (on its generated branch, from a platform that does not keep workspaces), which leaves
+ * the sweep's own judgment.
+ */
+export async function checkOnRemoteRemoval(
+  env: IsolationEnvironmentRow,
+  repoPath: RepoPath,
+  listTips: RemoteTipsReader
+): Promise<RemovalCheck | null> {
+  if (!isGeneratedTaskBranch(env) || retainsWorkspace(env.created_by_platform)) return null;
+  const liveTips = await readLiveRemoteTips(env, repoPath, listTips);
+  return checkRemoval(env, repoPath, { kind: 'on-remote', liveTips });
 }

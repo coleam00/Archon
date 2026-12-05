@@ -28,7 +28,6 @@ import { join, resolve } from 'node:path';
 
 import {
   execFileAsync,
-  hasUncommittedChangesStrict,
   resolveBashPath,
   toBranchName,
   toRepoPath,
@@ -40,6 +39,7 @@ import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import * as gitModule from '@archon/git';
 
 import { WorktreeProvider } from './worktree';
+import { readUncommittedWork } from '../uncommitted-work';
 import { postCheckoutHookExists } from './worktree/setup-lock';
 import { gitListsConfiguredHooks } from './git-hook-support';
 import type { IsolationRequest } from '../types';
@@ -468,7 +468,10 @@ describe('WorktreeProvider against real git', () => {
       };
       await writeFile(join(created.workingPath, 'new-file'), 'valuable work');
       await git(created.workingPath, 'config', 'status.showUntrackedFiles', 'no');
-      expect(await hasUncommittedChangesStrict(toWorktreePath(created.workingPath))).toBe(true);
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toEqual({
+        work: true,
+        placed: [],
+      });
 
       await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
         WorktreeUncommittedChangesError
@@ -481,6 +484,50 @@ describe('WorktreeProvider against real git', () => {
       expect(result.worktreeRemoved).toBe(true);
       expect(existsSync(created.workingPath)).toBe(false);
       expect(await registeredWorktrees()).not.toContain(resolve(created.workingPath));
+    });
+
+    test('deletes copies of canonical files and removes the checkout; any other change refuses', async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      // An untracked, unignored settings file in the canonical checkout, as copyFiles copies it.
+      await mkdir(join(repoPath, '.archon', 'packs'), { recursive: true });
+      await writeFile(join(repoPath, '.archon', 'packs', 'pack.yaml'), 'settings: 1\n');
+      const created = await provider.create(ownedRequest('owned'));
+      if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
+      const options = {
+        canonicalRepoPath: request.canonicalRepoPath,
+        creationId: created.metadata.creationId,
+        branchName: created.branchName,
+      };
+      const copy = join(created.workingPath, '.archon', 'packs', 'pack.yaml');
+      await mkdir(join(created.workingPath, '.archon', 'packs'), { recursive: true });
+      const worktree = toWorktreePath(created.workingPath);
+
+      for (const [content, extra] of [
+        ['settings: 2\n', undefined],
+        ['settings: 1\n', 'agent notes'],
+      ] as const) {
+        await writeFile(copy, content);
+        if (extra) await writeFile(join(created.workingPath, 'notes.md'), extra);
+        expect((await readUncommittedWork(worktree, request.canonicalRepoPath)).work).toBe(true);
+        await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
+          WorktreeUncommittedChangesError
+        );
+        expect(await readFile(copy, 'utf8')).toBe(content);
+      }
+      await rm(join(created.workingPath, 'notes.md'));
+      // Without the canonical checkout to compare with, nothing counts as a copy.
+      expect(await readUncommittedWork(worktree)).toEqual({ work: true, placed: [] });
+      expect(await readUncommittedWork(worktree, request.canonicalRepoPath)).toEqual({
+        work: false,
+        placed: ['.archon/packs/pack.yaml'],
+      });
+
+      const result = await provider.destroy(created.workingPath, options);
+      expect(result.worktreeRemoved).toBe(true);
+      expect(existsSync(created.workingPath)).toBe(false);
+      expect(await readFile(join(repoPath, '.archon', 'packs', 'pack.yaml'), 'utf8')).toBe(
+        'settings: 1\n'
+      );
     });
 
     test('refuses, even with force, a checkout another clone registered at the same path', async () => {

@@ -38,6 +38,9 @@ mock.module('../services/cleanup/merged-sweep', () => ({
   recordCleanupRemoval: mock(),
 }));
 mock.module('../services/cleanup/run-lock', () => ({
+  sweepRemoteTips: mock(),
+  hasUncommittedWork: mock(),
+  checkOnRemoteRemoval: mock(),
   getUseBlocker: mockGetUseBlocker,
   useBlockerLogFields: () => ({}),
   getCleanupRunLock: mock(),

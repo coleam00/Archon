@@ -31,7 +31,7 @@ import {
   makeEnvironmentWithAge,
   makeContainerEnvironment,
   mockLogger,
-  mockHasUncommittedChanges,
+  mockReadUncommittedWork,
   mockWorktreeExists,
   mockGetDefaultBranch,
   mockIsBranchMerged,
@@ -278,7 +278,7 @@ describe('runScheduledCleanup', () => {
     scheduledSweepFinds(sweptWorktreeEnv('issue-10'));
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadUncommittedWork.mockResolvedValue({ work: true, placed: [] });
 
     const report = await runScheduledCleanup();
 
@@ -293,7 +293,7 @@ describe('runScheduledCleanup', () => {
     scheduledSweepFinds(makeEnvironmentWithCodebase());
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockHasUncommittedChanges.mockRejectedValueOnce(new Error('status unavailable'));
+    mockReadUncommittedWork.mockRejectedValueOnce(new Error('status unavailable'));
 
     const report = await runScheduledCleanup();
 
@@ -1230,7 +1230,7 @@ describe('cleanupStaleWorktrees', () => {
   test('skips stale worktrees with uncommitted changes', async () => {
     staleWorktree();
     mockWorktreeExists.mockResolvedValue(true);
-    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadUncommittedWork.mockResolvedValue({ work: true, placed: [] });
 
     const result = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
 

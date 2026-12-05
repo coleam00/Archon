@@ -1,5 +1,6 @@
 // One environment's pass through the scheduled cleanup cycle: a missing checkout,
-// then a merged branch, then a stale one.
+// then a merged branch, then a run's own unmerged one whose tips are all on the remote,
+// then a stale one.
 import { readWorktreeBranchCreated } from '@archon/isolation';
 import type { RetentionReport } from './run-retention';
 import type { PrLookup } from '@archon/isolation';
@@ -21,12 +22,14 @@ import {
   skipReasonFor,
 } from './merge-verdict';
 import {
+  checkOnRemoteRemoval,
   checkRemoval,
   countUnpushedCommits,
   getUseBlocker,
   toUnpushedLock,
   useBlockerLogFields,
   type ReleasedFailedRun,
+  type RemoteTipsReader,
   type RemovalBlocker,
 } from './run-lock';
 import {
@@ -52,6 +55,8 @@ export interface ScheduledSweep {
   staleDays: number;
   /** Invocation cache shared across every registered repository. */
   prStateCache: Map<string, PrLookup>;
+  /** Each repository's remote tips, listed once per cycle (sweepRemoteTips). */
+  remoteTips: RemoteTipsReader;
   report: CleanupReport;
 }
 
@@ -59,7 +64,7 @@ type SweptEnvironment = Awaited<
   ReturnType<typeof isolationEnvDb.listAllActiveWithCodebase>
 >[number];
 
-type RemovalTrigger = 'path missing' | 'merged' | 'stale';
+type RemovalTrigger = 'path missing' | 'merged' | 'on remote' | 'stale';
 
 function recordRemoval(
   report: CleanupReport,
@@ -123,6 +128,12 @@ export async function sweepScheduledEnvironment(
 
   if (verdict === 'merged' || verdict === 'pr-closed') {
     await sweepMerged(env, mainRepoPath, sweep);
+    return;
+  }
+  if (
+    (verdict === 'unmerged' || verdict === 'unknown-commit') &&
+    (await sweepOnRemote(env, mainRepoPath, sweep))
+  ) {
     return;
   }
 
@@ -210,6 +221,23 @@ async function sweepMerged(
     deleteRemoteBranch: true,
   });
   recordRemoval(sweep.report, env.id, mergedResult, 'merged', check.released);
+}
+
+/**
+ * A run's own unmerged worktree whose every tip is on the remote. True when removal ran;
+ * false when the worktree is not run-owned or something keeps it, which leaves it to the
+ * checks below. The remote branch is kept: nothing about it is merged.
+ */
+async function sweepOnRemote(
+  env: SweptEnvironment,
+  mainRepoPath: RepoPath,
+  sweep: ScheduledSweep
+): Promise<boolean> {
+  const check = await checkOnRemoteRemoval(env, mainRepoPath, sweep.remoteTips);
+  if (!check || check.blocker) return false;
+  const removal = await removeEnvironment(env, { force: false });
+  recordRemoval(sweep.report, env.id, removal, 'on remote', check.released);
+  return true;
 }
 
 async function sweepStale(

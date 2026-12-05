@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
 import type * as Git from './index';
-import { clearLogger, output, branch, git, repo, worktree } from './test-fixtures/git-harness';
+import { clearLogger, output, branch, git, repo } from './test-fixtures/git-harness';
 
 describe('git utilities', () => {
   beforeEach(clearLogger);
@@ -10,39 +10,6 @@ describe('git utilities', () => {
   });
   afterEach(() => {
     execSpy.mockRestore();
-  });
-
-  describe('hasUncommittedChangesStrict', () => {
-    test.each(['', '?? new-file\0', ' M tracked\0'])(
-      'uses explicit removal status flags and record presence: %j',
-      async stdout => {
-        execSpy.mockResolvedValue({ stdout, stderr: '' });
-        expect(await git.hasUncommittedChangesStrict(worktree('/workspace/wt'))).toBe(
-          stdout.length > 0
-        );
-        expect(execSpy).toHaveBeenCalledWith(
-          'git',
-          [
-            '-C',
-            '/workspace/wt',
-            'status',
-            '--porcelain=v1',
-            '-z',
-            '--untracked-files=all',
-            '--ignore-submodules=none',
-          ],
-          { timeout: 5 * 60 * 1000 }
-        );
-      }
-    );
-
-    test('propagates status failures rather than reporting dirty state', async () => {
-      const failure = new Error('status unavailable');
-      execSpy.mockRejectedValue(failure);
-      await expect(git.hasUncommittedChangesStrict(worktree('/workspace/wt'))).rejects.toBe(
-        failure
-      );
-    });
   });
 
   describe('hasUncommittedChanges', () => {

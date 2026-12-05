@@ -23,7 +23,12 @@ import { ConversationNotFoundError } from '../types';
 import { getLog } from './cleanup/log';
 import { resolveRepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
-import { checkRemoval, getUseBlocker, useBlockerLogFields } from './cleanup/run-lock';
+import {
+  checkRemoval,
+  getUseBlocker,
+  sweepRemoteTips,
+  useBlockerLogFields,
+} from './cleanup/run-lock';
 import { removeEnvironment } from './cleanup/remove-environment';
 import { reapContainerEnvironments, type ContainerCleanupReport } from './cleanup/containers';
 import { recordCleanupRemoval, type CleanupOperationResult } from './cleanup/merged-sweep';
@@ -164,6 +169,7 @@ export async function runScheduledCleanup(): Promise<CleanupReport> {
     const sweep = {
       staleDays: STALE_THRESHOLD_DAYS,
       prStateCache: new Map<string, PrLookup>(),
+      remoteTips: sweepRemoteTips(),
       report,
     };
     for (const env of environments) {
