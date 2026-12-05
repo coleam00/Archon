@@ -348,6 +348,7 @@ export async function cleanupStaleWorktrees(
     releasedFailedRuns: [],
   };
   const repoPath = toRepoPath(mainRepoPath);
+  const remoteTips = sweepRemoteTips();
   getRegisteredPlatformPolicies();
   const environments = (await isolationEnvDb.listByCodebaseWithAge(codebaseId)).filter(
     env => env.provider === 'worktree'
@@ -368,6 +369,7 @@ export async function cleanupStaleWorktrees(
       const check = await checkRemoval(env, repoPath, {
         kind: 'stale',
         staleDays: STALE_THRESHOLD_DAYS,
+        remoteTips,
       });
       if (check.blocker) {
         result.skipped.push({ branchName: env.branch_name, reason: check.blocker.display });

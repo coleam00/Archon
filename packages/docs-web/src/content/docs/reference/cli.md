@@ -2931,8 +2931,7 @@ covers the tips (an ordinary unmerged verdict), merged cleanup and the server's 
 cleanup still remove it when no run or waiting start uses it, it has no uncommitted
 changes, and every commit on its HEAD and branch is reachable from a ref the remote
 advertises during that pass: a branch, a tag, or a pull request's head ref such as
-`refs/pull/<n>/head`. A remote-tracking ref is not evidence here, since it outlives a
-remote branch deleted since the last prune. This is the judgment a completing run
+`refs/pull/<n>/head` (see "on no remote" below). This is the judgment a completing run
 makes (see the end of this section), so a worktree kept then, because a lookup failed or
 a commit was published later, is removed by a later pass. Its remote branch is kept, with
 no warning: nothing about it is merged. This never releases a failed run's lock; the
@@ -3023,10 +3022,18 @@ any other as `<n> unpushed commit(s); remove it explicitly with archon complete 
 The scheduled cleanup keeps an environment whose checkout is missing the same way while
 the branch Archon created for it holds such a commit.
 
+"On no remote" means that no ref the remote advertises during that pass reaches the
+commit: a branch, a tag or a pull request's head ref. The remote is `worktree.remote`,
+else `origin` or the repository's only remote. Every cleanup and a completing run read
+the refs from the remote itself (`git ls-remote`), once per repository per pass. A
+remote-tracking ref is not evidence, since it outlives a remote branch deleted since the
+last prune. When the remote cannot be read, the environment is kept and the failure is
+reported; a repository with no such remote keeps every environment whose tips hold
+commits.
+
 A completed run removes the worktree it created on its own generated branch when it
-completes, if the checkout is clean and every commit on its HEAD and branch is reachable
-from a ref the remote advertises, a pull request's head ref included. A published branch
-does not keep it. The removal keeps the local and remote
+completes, if the checkout is clean and no commit on its HEAD or branch is on no remote,
+as defined above. A published branch does not keep it. The removal keeps the local and remote
 branch, so the run can still be adopted. Otherwise the worktree stays, the run prints a
 warning naming the path and what removing it would lose, and the run's
 `terminal_record.worktree_disposition` records the reason (see

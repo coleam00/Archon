@@ -52,7 +52,7 @@ export {
   getCurrentBranchStrict,
   localBranchExists,
   countCommitsAhead,
-  countCommitsMissingFromRemotes,
+  countCommitsNotReachedBy,
   hasUncommittedChanges,
   isBranchMerged,
   isPatchEquivalent,

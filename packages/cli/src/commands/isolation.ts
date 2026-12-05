@@ -29,7 +29,9 @@ import {
   getCleanupRunLock,
   getUseBlocker,
   hasUncommittedWork,
+  sweepRemoteTips,
   useBlockerLogFields,
+  type RemoteTipsReader,
 } from '@archon/core/services/cleanup/run-lock';
 import {
   listEnvironments,
@@ -137,7 +139,8 @@ type StaleEnvironment = Awaited<ReturnType<typeof isolationDb.findStaleEnvironme
 async function cleanupStaleWorktree(
   env: StaleEnvironment,
   daysStale: number,
-  provider: ReturnType<typeof getIsolationProvider>
+  provider: ReturnType<typeof getIsolationProvider>,
+  remoteTips: RemoteTipsReader
 ): Promise<'cleaned' | 'skipped' | 'failed'> {
   console.log(`\nCleaning: ${env.branch_name ?? env.workflow_id}`);
   console.log(`  Path: ${env.working_path}`);
@@ -149,6 +152,7 @@ async function cleanupStaleWorktree(
     const lock = await getCleanupRunLock(env, toRepoPath(env.codebase_default_cwd), {
       kind: 'stale',
       staleDays: daysStale,
+      remoteTips,
     });
     if (lock.kind === 'locked') {
       const { blocker } = lock;
@@ -252,9 +256,10 @@ export async function isolationCleanupCommand(daysStale = 7): Promise<0 | 1> {
   }
 
   const provider = getIsolationProvider();
+  const remoteTips = sweepRemoteTips();
   const counts = { cleaned: 0, skipped: 0, failed: 0 };
   for (const env of staleEnvs) {
-    counts[await cleanupStaleWorktree(env, daysStale, provider)]++;
+    counts[await cleanupStaleWorktree(env, daysStale, provider, remoteTips)]++;
   }
 
   console.log(

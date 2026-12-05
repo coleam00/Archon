@@ -178,7 +178,7 @@ export const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
 export const mockLocalBranchExists = mock<typeof Git.localBranchExists>();
 export const mockGetLastCommitDate = mock<typeof Git.getLastCommitDate>();
 export const mockIsRevCoveredBy = mock<typeof Git.isRevCoveredBy>();
-export const mockCountCommitsMissingFromRemotes = mock<typeof Git.countCommitsMissingFromRemotes>();
+export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReachedBy>();
 mock.module('@archon/git', () => ({
   GitFailure,
   getGitCheckoutIdentity: async () => ({
@@ -186,7 +186,7 @@ mock.module('@archon/git', () => ({
     commonGitDir: '/workspace/repo',
     linkedWorktree: false,
   }),
-  countCommitsMissingFromRemotes: mockCountCommitsMissingFromRemotes,
+  countCommitsNotReachedBy: mockCountCommitsNotReachedBy,
   execFileAsync: mockExecFileAsync,
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
@@ -389,7 +389,7 @@ export function resetCleanupMocks(): void {
   mockGetLastCommitDate.mockReset().mockResolvedValue(null);
   // Default: the local branch tip is the PR's head commit (or behind it).
   mockIsRevCoveredBy.mockReset().mockResolvedValue(true);
-  mockCountCommitsMissingFromRemotes.mockReset().mockResolvedValue(0);
+  mockCountCommitsNotReachedBy.mockReset().mockResolvedValue(0);
   mockDestroy.mockReset().mockResolvedValue({
     worktreeRemoved: true,
     branchDeleted: true,

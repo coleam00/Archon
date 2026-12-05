@@ -275,7 +275,8 @@ archon isolation cleanup [days] (default: 7)
   │    └─ Filter provider = 'worktree'
   │         └─ For each stale worktree:
   │              ├─ Skip environments owned by resumable runs
-  │              ├─ Skip any with a commit on no remote (getCleanupRunLock)
+  │              ├─ Skip any with a commit no ref the remote advertises reaches
+  │              │    (getCleanupRunLock; ls-remote once per repository, never tracking refs)
   │              └─ provider.destroy(path, options)
   │                   └─ Mark destroyed only after complete removal
   │

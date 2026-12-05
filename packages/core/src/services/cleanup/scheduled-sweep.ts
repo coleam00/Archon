@@ -177,8 +177,9 @@ async function sweepMissingPath(env: SweptEnvironment, sweep: ScheduledSweep): P
   if (inUse) return false;
   // Removal deletes a branch this environment created, so a branch holding
   // commits on no remote stays, as it does in the stale sweep.
+  const repo = toRepoPath(env.codebase_default_cwd);
   const commits = readWorktreeBranchCreated(env.metadata)
-    ? await countUnpushedCommits(env, toRepoPath(env.codebase_default_cwd))
+    ? await countUnpushedCommits(env, repo, await sweep.remoteTips(repo))
     : 0;
   if (commits > 0) {
     sweep.report.skipped.push({
@@ -248,6 +249,7 @@ async function sweepStale(
   const check = await checkRemoval(env, mainRepoPath, {
     kind: 'stale',
     staleDays: sweep.staleDays,
+    remoteTips: sweep.remoteTips,
   });
   if (check.blocker) {
     sweep.report.skipped.push({ id: env.id, reason: `stale but ${check.blocker.display}` });

@@ -528,6 +528,7 @@ mock.module('../../services/cleanup-service', () => ({
   getWorktreeStatusBreakdown: mockGetWorktreeStatusBreakdown,
 }));
 mock.module('../../services/cleanup/run-lock', () => ({
+  listRemoteTips: mock(),
   sweepRemoteTips: mock(),
   hasUncommittedWork: mock(),
   checkOnRemoteRemoval: mock(),

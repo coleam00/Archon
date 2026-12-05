@@ -2579,7 +2579,7 @@
       "addSafeDirectory",
       "cloneRepository",
       "countCommitsAhead",
-      "countCommitsMissingFromRemotes",
+      "countCommitsNotReachedBy",
       "execFileAsync",
       "fetchWithRetry",
       "findRepoRoot",

@@ -2172,9 +2172,19 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(await remoteRefs()).toBe(before);
   });
   let failedRun = '';
+  const DAY = 24 * 60 * 60 * 1000;
 
   test('a commit whose remote branch was deleted is kept, though its tracking ref survives', async () => {
-    await checkOutPullRequestHead(false);
+    // An old commit, so the age sweep sees the worktree as stale too.
+    const old = new Date(Date.now() - 30 * DAY).toISOString();
+    process.env.GIT_COMMITTER_DATE = old;
+    process.env.GIT_AUTHOR_DATE = old;
+    try {
+      await checkOutPullRequestHead(false);
+    } finally {
+      delete process.env.GIT_COMMITTER_DATE;
+      delete process.env.GIT_AUTHOR_DATE;
+    }
     await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/gone');
     await git(join(root, 'remote.git'), 'update-ref', '-d', 'refs/heads/gone');
     // Not pruned: the tracking ref still claims the commit is on the remote.
@@ -2192,6 +2202,22 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
         },
       ],
     });
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await status()).toBe('active');
+
+    // Completion and the age sweep read the same coverage: the tracking ref proves nothing.
+    expect(await assess()).toEqual({
+      disposition: 'retained',
+      reason: 'unpushed_commits',
+      detail: '1 commit(s) on no remote',
+    });
+    await placeCopy();
+    await db.query(
+      `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-30 days') WHERE id = $1`,
+      [env.id]
+    );
+    const scheduled = await runScheduledCleanup();
+    expect(scheduled.removed.filter(entry => entry.startsWith(env.id))).toEqual([]);
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
   });

@@ -135,6 +135,7 @@ const mockHasUncommittedWork = mock<typeof CleanupRunLock.hasUncommittedWork>(()
   Promise.resolve(false)
 );
 mock.module('@archon/core/services/cleanup/run-lock', () => ({
+  listRemoteTips: mock(),
   getCleanupRunLock: mockGetCleanupRunLock,
   hasUncommittedWork: mockHasUncommittedWork,
   sweepRemoteTips: mock(),

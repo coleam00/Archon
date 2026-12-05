@@ -29,7 +29,7 @@ import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
 import * as codebaseDb from '../../db/codebases';
-import { countUnpushedCommits, hasUncommittedWork, readLiveRemoteTips } from './run-lock';
+import { countUnpushedCommits, hasUncommittedWork, listRemoteTips } from './run-lock';
 import { getLog } from './log';
 
 export interface ReleasedWorktree {
@@ -122,7 +122,7 @@ export async function assessCompletedRunWorktree(
         detail: `run ${user.id} (${user.status})`,
       };
     }
-    return await judgeLocalCompletedWorktree(env, repo, await readLiveRemoteTips(env, repo));
+    return await judgeLocalCompletedWorktree(env, repo, await listRemoteTips(repo));
   } catch (err) {
     getLog().warn({ err, workflowRunId: run.id }, 'completed_worktree_assess_failed');
     return { disposition: 'retained', reason: 'check_failed', detail: (err as Error).message };
@@ -140,7 +140,7 @@ export async function releaseCompletedRunWorktree(
   readers: WorktreeOwnershipReaders
 ): Promise<void> {
   const result = await reclaimOwnedWorktree(run, store, readers, async (env, repo) => {
-    const liveTips = await readLiveRemoteTips(env, repo);
+    const liveTips = await listRemoteTips(repo);
     return async () => {
       const disposition = await judgeLocalCompletedWorktree(env, repo, liveTips);
       if (disposition.disposition !== 'release') {
