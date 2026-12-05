@@ -288,6 +288,20 @@ test('the item filter applies to stopped items, and a stop alone is not nothing 
   );
 });
 
+test("a no-waker entry shows on every project's tab, as the project-scoped CLI lists it", async () => {
+  const noWaker: AttentionEntry = {
+    ref: 'no-waker',
+    kind: 'no_waker',
+    project: null,
+    item: undefined,
+    pausedAt: null,
+    lines: ['1 continuation is due, and no waker on this install passes:'],
+  };
+  const root = await mount('/console/p/web/needs-you', [], [noWaker]);
+  expect(entryLines(root, 'no-waker')).toEqual(noWaker.lines);
+  expect(root.querySelector('[data-needs-count]')?.textContent).toBe('1');
+});
+
 test('a project with only a stopped item is not empty', async () => {
   const root = await mount('/console/p/web/needs-you', [], [unfollowed]);
   expect(root.textContent).not.toContain('Nothing needs you');

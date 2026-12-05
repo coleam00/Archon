@@ -1,6 +1,7 @@
 import {
   mockGetWorkflowRun,
   mockListAttentionQueueRows,
+  mockListStoppedItemRuns,
   mockListWorkflowEvents,
   mockGetConversationById,
   mockFindLatestEnvironment,
@@ -623,6 +624,81 @@ describe('ending an item over HTTP', () => {
       setSessionUserId(undefined);
     }
     expect(mockRecordItemEnd.mock.calls.length).toBe(calls);
+  });
+});
+
+describe('stopped items over HTTP', () => {
+  const ended = new Date('2026-12-01T10:00:00.000Z');
+  const onItem = (id: string, workflow: string, run: Partial<WorkflowRun>): WorkflowRun => ({
+    ...MOCK_RUNNING_RUN,
+    id,
+    workflow_name: workflow,
+    item_id: `item-${id}`,
+    completed_at: ended,
+    ...run,
+  });
+  // The three stops #6666 saw: a failed stage, a waiting stage whose follow-up start was
+  // refused before launch, and a waiting stage nothing followed.
+  const failed = onItem('run-failed', 'stage-build', {
+    status: 'failed',
+    metadata: { error: 'provider stream ended before settled' },
+  });
+  const refused = onItem('run-refused', 'link', {
+    status: 'completed',
+    completed_outcome: 'waiting',
+    metadata: {
+      item_stopped: {
+        summary: null,
+        refused: [
+          {
+            receiptId: 'receipt-1',
+            bindingId: 'attend-on-link',
+            workflow: 'attend',
+            reason: 'launch_preparation_failed',
+            refusedAt: ended.toISOString(),
+          },
+        ],
+      },
+    },
+  });
+  const unfollowed = onItem('run-unfollowed', 'split', {
+    status: 'completed',
+    completed_outcome: 'waiting',
+    metadata: { item_stopped: { summary: null } },
+  });
+
+  test('lists each stop with the lines the CLI prints for it, its next step included', async () => {
+    mockListStoppedItemRuns.mockImplementation(async () => [failed, refused, unfollowed]);
+    mockGetItem.mockImplementation(async id => ({
+      id,
+      projectKey: '_cwd/scratch',
+      key: id.replace('item-', 'issues/'),
+    }));
+    mockListAttentionQueueRows.mockImplementation(async () => []);
+    try {
+      const response = await makeApp().app.request('/api/runs/attention');
+      expect(response.status).toBe(200);
+      const { items, lines } = runsNeedingAttentionResponseSchema.parse(await response.json());
+      expect(items.map(item => item.ref).sort()).toEqual([
+        'stopped:run-failed',
+        'stopped:run-refused',
+        'stopped:run-unfollowed',
+      ]);
+      for (const item of items) {
+        if (isHeldByRun(item)) throw new Error(`${item.ref} is held by a run`);
+        expect(lines[item.ref]).toEqual(attentionItemWithoutRunLines(item));
+      }
+      expect(lines['stopped:run-failed']).toContainEqual(
+        expect.stringContaining('archon workflow run --supersedes run-failed')
+      );
+      expect(lines['stopped:run-refused']).toContainEqual(
+        expect.stringContaining('archon trigger inspect receipt-1')
+      );
+    } finally {
+      mockListStoppedItemRuns.mockImplementation(async () => []);
+      mockGetItem.mockImplementation(async () => null);
+      mockListAttentionQueueRows.mockReset();
+    }
   });
 });
 

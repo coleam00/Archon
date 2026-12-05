@@ -11,6 +11,7 @@ import {
   type AttentionEntry,
   type OwnerLostHolder,
   type Run,
+  type RunsAttention,
 } from '../primitives/run';
 import * as skill from '../skills';
 import { useEntity } from '../store/cache';
@@ -19,6 +20,18 @@ import { K, type Scope } from '../store/keys';
 function attentionKey(run: Run): string {
   const attention = run.attention;
   return `${run.id}:${attention?.kind === 'awaiting_response' || attention?.kind === 'attention' ? attention.occurrence : ''}`;
+}
+
+/**
+ * How many things wait on the operator: the Needs you page's count and the rail's badge, so
+ * both count the same kinds.
+ */
+export function waitingCount(
+  waiting: Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries' | 'asks'>
+): number {
+  return (
+    waiting.runs.length + waiting.ownerLost.length + waiting.entries.length + waiting.asks.length
+  );
 }
 
 export interface PendingInput {

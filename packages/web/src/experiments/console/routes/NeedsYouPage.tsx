@@ -8,16 +8,17 @@
 import type { ReactElement } from 'react';
 import { EmptyState } from '../components/EmptyState';
 import { PendingInputList } from '../components/PendingInputBanner';
-import { usePendingInput } from '../lib/pending-input';
+import { usePendingInput, waitingCount } from '../lib/pending-input';
 import { ALL_SCOPE } from '../store/keys';
 
 export function NeedsYouPage(): ReactElement {
   const pending = usePendingInput(ALL_SCOPE);
-  const count =
-    pending.visible.length +
-    pending.ownerLost.length +
-    pending.entries.length +
-    pending.itemAsks.asks.length;
+  const count = waitingCount({
+    runs: pending.visible,
+    ownerLost: pending.ownerLost,
+    entries: pending.entries,
+    asks: pending.itemAsks.asks,
+  });
   const shown = count + pending.itemAsks.answered.length;
   return (
     <section className="flex h-full min-h-0 flex-col">

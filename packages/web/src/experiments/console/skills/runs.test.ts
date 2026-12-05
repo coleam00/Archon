@@ -264,9 +264,33 @@ describe('an entry no run holds that is not an ask', () => {
     'stage-build failed: provider stream ended before settled',
     'start it again from its record, which closes this: archon workflow run --supersedes run-9',
   ];
+  // A start no run caused, refused: an entry that is not a stop.
+  const refusedStart: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {
+    kind: 'refused_start',
+    ref: 'refused:receipt-2:b-2',
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    start: {
+      receiptId: 'receipt-2',
+      bindingId: 'b-2',
+      hostId: null,
+      workflow: 'attend',
+      itemKey: 'issue-10',
+      reason: 'launch_preparation_failed',
+    },
+  };
+  const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
 
-  test('keeps its ref, item and the text the server wrote for it', async () => {
-    respond({ runs: [], items: [stopped], answerRefusals: {}, lines: { [stopped.ref]: lines } });
+  test('keeps its ref, item and the text the server wrote for it, whatever its kind', async () => {
+    respond({
+      runs: [],
+      items: [stopped, refusedStart],
+      answerRefusals: {},
+      lines: { [stopped.ref]: lines, [refusedStart.ref]: refusedLines },
+    });
     expect((await listRunsNeedingAttention()).entries).toEqual([
       {
         ref: 'stopped:run-9',
@@ -275,6 +299,14 @@ describe('an entry no run holds that is not an ask', () => {
         item: { id: 'i-9', projectKey: 'p', key: 'issue-9' },
         pausedAt: '2026-12-01T10:00:00.000Z',
         lines,
+      },
+      {
+        ref: 'refused:receipt-2:b-2',
+        kind: 'refused_start',
+        project: null,
+        item: undefined,
+        pausedAt: null,
+        lines: refusedLines,
       },
     ]);
   });

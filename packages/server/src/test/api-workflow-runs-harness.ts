@@ -504,6 +504,15 @@ mock.module('@archon/core/db/resource-starts', () => ({
   listSkippedItemStarts: mockListSkippedItemStarts,
   readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
 }));
+// The attention list reads the runs that stopped their item; a test names them here.
+const realItemStops = { ...(await import('@archon/core/db/item-stops')) };
+export const mockListStoppedItemRuns = mock<
+  typeof import('@archon/core/db/item-stops')['listStoppedItemRuns']
+>(async () => []);
+mock.module('@archon/core/db/item-stops', () => ({
+  ...realItemStops,
+  listStoppedItemRuns: mockListStoppedItemRuns,
+}));
 // The item read reads the install hold; no hold is set here.
 const realInstallHold = { ...(await import('@archon/core/db/install-hold')) };
 mock.module('@archon/core/db/install-hold', () => ({
