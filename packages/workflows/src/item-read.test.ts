@@ -336,6 +336,7 @@ describe('reading an item', () => {
         id: 'first',
         workflow: 'deliver',
         pack: null,
+        observes: false,
         status: 'completed',
         outcome: 'built',
         startedAt: '2026-11-01T09:00:00.000Z',
@@ -354,6 +355,7 @@ describe('reading an item', () => {
         id: 'second',
         workflow: 'deliver',
         pack: null,
+        observes: false,
         status: 'running',
         outcome: null,
         startedAt: '2026-11-01T11:00:00.000Z',
@@ -429,6 +431,7 @@ describe('reading an item', () => {
     const queued = (requestId: string) => ({
       requestId,
       workflow: 'review',
+      role: 'step' as const,
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T09:35:00.000Z',
@@ -683,6 +686,28 @@ describe('reading an item', () => {
     ]);
   });
 
+  test('a run reads whether it observes its item from its recorded metadata', async () => {
+    const observer = run('observer', {
+      status: 'completed',
+      metadata: { observes_item: true },
+    });
+    const read = await readItem(
+      {
+        ...source,
+        store: {
+          ...source.store,
+          getItemRuns: async () => ({ item, runs: [first, observer], descendantIds: [] }),
+        },
+      },
+      item.projectKey,
+      item.key
+    );
+    expect(read?.runs.map(row => [row.id, row.observes])).toEqual([
+      ['first', false],
+      ['observer', true],
+    ]);
+  });
+
   test('a start admitted while the item is read is listed once, as a run', async () => {
     const admitted: WorkflowRun = { ...first, id: 'admitted', status: 'pending', metadata: {} };
     // One start, either queued or admitted, never both. Admission lands right after the
@@ -709,6 +734,7 @@ describe('reading an item', () => {
                   {
                     requestId: 'admitted',
                     workflow: 'deliver',
+                    role: 'step',
                     resource: 'build',
                     hostId: 'host',
                     queuedAt: '2026-11-01T11:05:00.000Z',
@@ -938,6 +964,7 @@ describe('reading an item', () => {
     const queued = (requestId: string, workflow: string) => ({
       requestId,
       workflow,
+      role: 'step' as const,
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T12:02:00.000Z',

@@ -37,6 +37,7 @@ const run = (id: string, startedAt: string): ItemRead['runs'][number] => ({
   id,
   workflow: 'acme/flow:check',
   pack: { key: 'flow', workflow: 'check' },
+  observes: false,
   status: 'completed',
   outcome: 'ask',
   startedAt,

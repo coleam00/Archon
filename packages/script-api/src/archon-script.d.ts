@@ -2489,6 +2489,7 @@ declare module 'archon:script' {
       readonly outcome: string | null;
       readonly startedAt: string;
       readonly completedAt: string | null;
+      readonly observes: boolean;
       readonly cause: {
         readonly kind: 'run_ended';
         readonly runId: string;
@@ -2557,6 +2558,7 @@ declare module 'archon:script' {
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
       readonly workflow: string | null;
+      readonly role: 'step' | 'observer';
       readonly resource: string;
       readonly hostId: string;
       readonly queuedAt: string;
@@ -3326,6 +3328,7 @@ declare module 'archon:script' {
         readonly outcome: string | null;
         readonly startedAt: string;
         readonly completedAt: string | null;
+        readonly observes: boolean;
         readonly cause: {
           readonly kind: 'run_ended';
           readonly runId: string;
@@ -3394,6 +3397,7 @@ declare module 'archon:script' {
       readonly queued: ReadonlyArray<{
         readonly requestId: string;
         readonly workflow: string | null;
+        readonly role: 'step' | 'observer';
         readonly resource: string;
         readonly hostId: string;
         readonly queuedAt: string;

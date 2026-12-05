@@ -13,7 +13,7 @@
  *   back whoever caused it, because the item is waiting for that start, not for a decision.
  *   Once its run exists, `stepRun` decides.
  */
-import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import type { ItemStart, QueuedItemRole } from '@archon/workflows/schemas/item-role';
 import {
   OBSERVES_ITEM_METADATA_KEY,
   observesItemRecorded,
@@ -32,17 +32,17 @@ export function stepRun(alias: string): string {
 }
 
 /**
- * Whether a prepared launch, as a start request stores it, will run a step: the run it creates
- * does not record `observes_item`. The launch is stored as text, so it is read here rather than
- * in SQL. A launch that does not read counts as a step, as every start did before.
+ * The role a prepared launch records, as a start request stores it. The launch is stored as
+ * text, so it is read here rather than in SQL. A launch that does not read is a step, as every
+ * start did before.
  */
-export function launchRunsStep(launch: unknown): boolean {
+export function launchRunsStep(launch: unknown): QueuedItemRole {
   try {
     const parsed: unknown = typeof launch === 'string' ? JSON.parse(launch) : launch;
     const run = (parsed as { run?: { metadata?: unknown } } | null)?.run;
-    return !observesItemRecorded(run?.metadata);
+    return observesItemRecorded(run?.metadata) ? 'observer' : 'step';
   } catch {
-    return true;
+    return 'step';
   }
 }
 
@@ -106,6 +106,6 @@ export async function queuedItemStarts(
       sourceInstanceId: row.source_instance_id,
       sourceActor: row.source_actor,
     }),
-    role: launchRunsStep(row.launch) ? 'step' : 'observer',
+    role: launchRunsStep(row.launch),
   }));
 }

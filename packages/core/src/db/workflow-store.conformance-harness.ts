@@ -630,6 +630,7 @@ export function describeSqlStatusReadConformance(
       const otherHolder = { ...start(), resource: 'other' };
       const otherResource = { ...start(), resource: 'other' };
       const waiting = start();
+      waiting.launch.run.metadata = { observes_item: true };
       expect(await store.admitResourceStart(holder)).toMatchObject({ status: 'admitted' });
       expect(await store.admitResourceStart(before)).toMatchObject({ status: 'queued' });
       expect(await store.admitResourceStart(elsewhere)).toMatchObject({ status: 'queued' });
@@ -645,13 +646,13 @@ export function describeSqlStatusReadConformance(
           'UPDATE remote_agent_resource_start_requests SET item_id = $1 WHERE id = $2',
           [item, intent.launch.run.id]
         );
-
       // `before` is ahead on the same resource and host. `elsewhere` (another host) and
       // `otherResource` (another resource) queued earlier and are not counted.
       expect(await store.listQueuedItemStarts(k1)).toEqual([
         {
           requestId: waiting.launch.run.id,
           workflow: 'conformance',
+          role: 'observer',
           resource: 'resource',
           hostId: 'host',
           queuedAt: expect.stringMatching(/Z$/),
@@ -660,7 +661,6 @@ export function describeSqlStatusReadConformance(
         },
       ]);
       expect(await store.listQueuedItemStarts(idle)).toEqual([]);
-
       // Once admitted, a start has a run and leaves the list.
       await store.claimPendingWorkflowRun(holder.launch.run.id);
       await store.completeWorkflowRun(holder.launch.run.id, { duration_ms: 1 });
