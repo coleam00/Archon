@@ -927,3 +927,86 @@ describe('a start the install holds back', () => {
     }
   );
 });
+
+describe('a start waiting for a full resource', () => {
+  /**
+   * Runs a held start with a controlled wait: each poll's sleep resolves at once and is
+   * recorded, and `onPoll(n)` runs before the n-th poll's sleep returns.
+   */
+  async function waitWith(
+    store: Partial<IWorkflowStore>,
+    onPoll: (poll: number) => void | Promise<void>
+  ) {
+    const sleeps: number[] = [];
+    const sleep = spyOn(Bun, 'sleep').mockImplementation(async (ms: number | Date) => {
+      sleeps.push(Number(ms));
+      await onPoll(sleeps.length);
+    });
+    const run = makeRun({ codebase_id: 'codebase-1' });
+    const full = makeStore({ createWorkflowRun: mock(async () => run), ...store });
+    try {
+      const result = await startWorkflow({
+        store: full,
+        workflow: makeWorkflow({ resource: { name: 'pool' } }),
+      });
+      return { result, sleeps, run, store: full };
+    } finally {
+      sleep.mockRestore();
+    }
+  }
+
+  it('asks admission again at the next one-second poll after the slot frees, never failing the run', async () => {
+    let full = true;
+    const admitPendingRun = mock(async () =>
+      full ? { kind: 'run' as const, id: 'holder' } : null
+    );
+    const pendingRunSlotFull = mock(async () => full);
+    const { sleeps, run, store } = await waitWith({ admitPendingRun, pendingRunSlotFull }, poll => {
+      // Polls 1 and 2 find the slot full; it frees just after poll 2's read.
+      if (poll === 2) full = false;
+    });
+    expect(sleeps).toEqual([1000, 1000]);
+    // Try 1 admits and is held; poll 1 reads full and skips admission; poll 2 admits.
+    expect(admitPendingRun).toHaveBeenCalledTimes(2);
+    expect(pendingRunSlotFull).toHaveBeenCalledTimes(2);
+    expect(pendingRunSlotFull).toHaveBeenCalledWith({
+      resource: 'pool',
+      capacity: 1,
+      runId: run.id,
+    });
+    // Waiting never ends the run: nothing writes a terminal status while it waits.
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses the start when the full-slot read fails, as admission failing does', async () => {
+    const invalid = new ConcurrencyConfigError(
+      '/home/config.yaml',
+      'bad capacity',
+      'Resource admissions'
+    );
+    const run = makeRun({ codebase_id: 'codebase-1' });
+    const { result, store } = await waitWith(
+      {
+        admitPendingRun: mock(async () => ({ kind: 'run' as const, id: 'holder' })),
+        pendingRunSlotFull: mock(async () => {
+          throw invalid;
+        }),
+        getWorkflowRun: mock(async () => ({ ...run, status: 'pending' as const })),
+        cancelWorkflowRun: mock(async () => ({ cancelled: true })),
+      },
+      () => undefined
+    );
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining('bad capacity'),
+    });
+    expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ cancel_reason: 'precondition_failed' }),
+      { pendingOnly: true }
+    );
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+});

@@ -3,7 +3,7 @@
  * Provider admission against a real SQLite database: the capped wrapper, the
  * attempt-holder liveness rule, and cross-process exclusion.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -23,6 +23,7 @@ import { SqliteAdapter } from '../db/adapters/sqlite';
 import {
   listProviderAttemptHolders,
   providerResourceKey,
+  releaseProviderAttempt,
   releaseProviderAttemptHolder,
   tryAdmitProviderAttempt,
 } from '../db/provider-attempts';
@@ -161,6 +162,21 @@ async function drain(stream: AsyncGenerator<MessageChunk>): Promise<void> {
   }
 }
 
+/**
+ * Runs `read` while a second connection holds SQLite's writer lock, until `read` returns or a
+ * second has passed. A read returns; anything that needs the lock is still waiting: `'blocked'`.
+ */
+async function whileWriterLocked<T>(read: () => Promise<T>): Promise<T | 'blocked'> {
+  const writer = new Database(join(root, 'archon.db'));
+  writer.run('BEGIN IMMEDIATE');
+  try {
+    return await Promise.race([read(), Bun.sleep(1000).then(() => 'blocked' as const)]);
+  } finally {
+    writer.run('ROLLBACK');
+    writer.close();
+  }
+}
+
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'archon-provider-admission-'));
   process.env.ARCHON_HOME = root;
@@ -192,14 +208,25 @@ describe('provider admission wrapper', () => {
     expect(await holderCount()).toBe(0);
   });
 
-  test('a cap of 1 serializes attempts and reports the wait', async () => {
+  test('a cap of 1 serializes attempts, reports the wait and admits at the next default poll', async () => {
     await writeCaps({ [PROVIDER]: 1 });
     const first = gated();
     const second = gated();
     scripts.set('a', first.script).set('b', second.script);
     const events: ProviderAdmissionEvent[] = [];
     const waiting = waitingEvent();
-    const provider = getAgentProvider(PROVIDER, POLL_MS);
+    // The default one-second poll runs on a captured timer this test fires by hand.
+    const polls: (() => void)[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: () => void,
+      ms?: number
+    ) => {
+      if (ms !== 1000) return realSetTimeout(fn, ms);
+      polls.push(fn);
+      return realSetTimeout(() => undefined, 0);
+    }) as typeof setTimeout);
+    const provider = getAgentProvider(PROVIDER);
 
     const firstRun = drain(provider.sendQuery('a', '/tmp'));
     await first.started;
@@ -216,9 +243,20 @@ describe('provider admission wrapper', () => {
     expect(events.map(e => e.state)).toEqual(['waiting']);
     expect(await holderCount()).toBe(1);
 
-    first.release();
-    await firstRun;
-    await second.started;
+    try {
+      for (let tries = 0; polls.length === 0; tries++) {
+        if (tries > 200) throw new Error('the waiter did not poll at the one-second default');
+        await Bun.sleep(5);
+      }
+      first.release();
+      await firstRun;
+      // The poll already asleep when the slot frees is the one that admits.
+      polls[0]?.();
+      await second.started;
+      expect(polls).toHaveLength(1);
+    } finally {
+      timers.mockRestore();
+    }
     expect(events.map(e => e.state)).toEqual(['waiting', 'admitted']);
     second.release();
     await secondRun;
@@ -395,6 +433,17 @@ describe('attempt holder liveness', () => {
     ).toBe(true);
     return id;
   }
+
+  test('a waiter behind a full slot takes no write lock until a holder leaves', async () => {
+    const holder = await insertAttempt(currentProcessOwner);
+    const next = crypto.randomUUID();
+    const attempt = () =>
+      tryAdmitProviderAttempt({ provider: PROVIDER, capacity: 1, attemptId: next });
+    expect(await whileWriterLocked(attempt)).toEqual({ admitted: false, live: 1 });
+
+    await releaseProviderAttempt(PROVIDER, holder);
+    expect(await attempt()).toEqual({ admitted: true, live: 1 });
+  });
 
   test('a same-host holder whose process is gone is released at the next admission', async () => {
     const child = Bun.spawn(['bun', '-e', '0']);

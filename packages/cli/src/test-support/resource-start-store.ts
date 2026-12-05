@@ -234,6 +234,8 @@ export function createInMemoryResourceStartStore(
       });
       return null;
     },
+    // In memory there is no write lock for a waiter to spare, so a waiter always tries.
+    pendingRunSlotFull: async () => false,
     drainResourceStarts: async ({
       resource,
       hostId,
