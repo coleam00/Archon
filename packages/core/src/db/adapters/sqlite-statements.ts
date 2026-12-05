@@ -1,5 +1,6 @@
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
 import { timedRead } from './slow-read';
+import { isReadStatement } from './statement-kind';
 
 /** bun:sqlite's get() returns null (not undefined) when the query has no row. */
 type Maybe<T> = T | null;
@@ -12,35 +13,37 @@ type Maybe<T> = T | null;
  * statement within the operation's scope: these three, or the adapter's
  * prepareRun (#2875).
  *
- * Only the reads are timed (`prepareAllRead`, `prepareGet`), because a slow write is not a
- * stalled console: `db.sqlite_slow_read` names a read whose plan or predicate has to be
- * looked at, and `prepareAll` also serves `INSERT … RETURNING`.
+ * Which of them is timed is decided per statement by `isReadStatement`, not by the call site: a
+ * slow write is not a stalled console, and `prepareAll` also serves `INSERT … RETURNING`, whose
+ * statement returns rows like a read does.
  */
 
-/** Runs a statement that may write. Untimed: a slow insert is not a read (see above). */
+/**
+ * Runs a statement that returns rows, timing it when it is a read.
+ *
+ * `INSERT … RETURNING` answers rows too, so the shape does not say what the statement is:
+ * the statement does.
+ */
 export function prepareAll<T>(db: Database, sql: string, params: SQLQueryBindings[] = []): T[] {
-  return readAll<T>(db, sql, params);
+  const run = (): T[] => readAll<T>(db, sql, params);
+  return isReadStatement(sql) ? timedRead(sql, run) : run();
 }
 
-/** Runs a read and reports it when it took long enough to matter. */
-export function prepareAllRead<T>(db: Database, sql: string, params: SQLQueryBindings[] = []): T[] {
-  return timedRead(sql, () => readAll<T>(db, sql, params));
-}
-
-/** Runs a single-row read and reports it when it took long enough to matter. */
+/** Runs a single-row statement, timing it when it is a read. */
 export function prepareGet<T>(
   db: Database,
   sql: string,
   params: SQLQueryBindings[] = []
 ): Maybe<T> {
-  return timedRead(sql, () => {
+  const run = (): Maybe<T> => {
     const stmt = db.prepare(sql);
     try {
       return stmt.get(...params) as Maybe<T>;
     } finally {
       stmt.finalize();
     }
-  });
+  };
+  return isReadStatement(sql) ? timedRead(sql, run) : run();
 }
 
 function readAll<T>(db: Database, sql: string, params: SQLQueryBindings[]): T[] {

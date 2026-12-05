@@ -14,7 +14,8 @@ import {
   sqliteStartupDigest,
 } from './sqlite-schema-state';
 import { migrateColumns } from './sqlite-migrations';
-import { prepareAll, prepareAllRead, prepareGet } from './sqlite-statements';
+import { prepareAll, prepareGet } from './sqlite-statements';
+import { isReadStatement } from './statement-kind';
 import { isSqliteBusy, retryWhileBusy, retryWhileBusySync } from './sqlite-busy';
 import { configureConnection } from './sqlite-connection';
 
@@ -114,15 +115,14 @@ export class SqliteAdapter implements IDatabase {
     );
 
     try {
-      // Determine if this is a SELECT or mutation
-      const trimmedSql = sql.trim().toUpperCase();
-      const isSelect = trimmedSql.startsWith('SELECT') || trimmedSql.startsWith('WITH');
+      // From the statement itself: a `WITH` clause can lead a write.
+      const isRead = isReadStatement(sql);
 
       // Cast params to SQLite's expected type
       const sqliteParams = reorderedParams as SQLQueryBindings[];
 
-      if (isSelect) {
-        const rows = prepareAllRead<T>(this.db, convertedSql, sqliteParams);
+      if (isRead) {
+        const rows = prepareAll<T>(this.db, convertedSql, sqliteParams);
         return { rows, rowCount: rows.length };
       }
       const upperSql = sql.toUpperCase();
