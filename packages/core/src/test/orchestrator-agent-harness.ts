@@ -441,8 +441,11 @@ mock.module('@archon/providers', () => ({
   PI_AMBIENT_VENDORS: ['amazon-bedrock', 'google-vertex'],
 }));
 
+// `await import` can hand back this file's own mocked module, so the implementation is read
+// before the spy replaces `get`; reading it afterwards would install the spy on itself.
+const registryGet = providerRegistry.get;
 const { providerRegistry: liveRegistry } = await import('@archon/providers');
-spyOn(liveRegistry, 'get').mockImplementation(providerRegistry.get);
+spyOn(liveRegistry, 'get').mockImplementation(registryGet);
 
 mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: mockGetCodebaseEnvVars,
