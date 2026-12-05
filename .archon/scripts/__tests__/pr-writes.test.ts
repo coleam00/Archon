@@ -204,8 +204,7 @@ describe('publish-pr opens the pull request at most once', () => {
     });
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ number: 42 });
-    // The pull request is read, then its push resolves the remote through the forge.
-    expect(forgeCalls(result).map(call => call.op)).toEqual(['pr.view', 'resolve']);
+    expect(forgeCalls(result).map(call => call.op)).toEqual(['pr.view']);
   });
 
   it('refuses before pushing when prepare did not continue the pull request the caller named', () => {

@@ -1,5 +1,7 @@
 /**
- * The pack's fetch and push steps against real repositories and a typed fake forge.
+ * The pack's git steps, against real repositories: which remote holds a repository
+ * (by URL, never by name), publish-pr's push, the base-sync verification,
+ * and reviewer scratch cleanup.
  */
 import { describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
@@ -7,6 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from './temp-roots';
+import { urlRepo } from '../../workflows/sdlc/.shared/remote';
 import { PR, forgePrRecord, gitCheckout, packScriptRunner, scriptApiPreload } from './deliver-checks-harness';
 
 const { runPackScript } = packScriptRunner();
@@ -18,16 +21,28 @@ function git(cwd: string, ...args: string[]): string {
   return result.stdout.trim();
 }
 
-function remoteForge(cwd: string): string {
-  return `import { installFakeForge } from ${JSON.stringify(new URL('./fixtures/fake-forge.ts', import.meta.url).href)};
-    installFakeForge({}, ${JSON.stringify({ forge: join(cwd, 'forge.log'), requests: join(cwd, 'forge-requests'), side: join(cwd, 'forge-side') })});`;
-}
+describe('remote identity', () => {
+  it('reads one repository from every URL form a remote can have', () => {
+    for (const url of [
+      'https://github.com/owner/repo.git',
+      'https://token@github.com/owner/repo',
+      'git@github.com:owner/repo.git',
+      'ssh://git@ssh.github.com:443/owner/repo.git',
+      'git@ssh.github.com:owner/repo.git',
+      'git@SSH.GitHub.COM:owner/repo.git',
+      'ssh://git@SSH.GitHub.COM:443/owner/repo.git',
+    ]) {
+      expect(urlRepo(url)).toEqual({ host: 'github.com', path: 'owner/repo' });
+    }
+    expect(urlRepo('/srv/git/repo.git')).toBeUndefined();
+    expect(urlRepo('C:\\repos\\repo')).toBeUndefined();
+  });
+});
 
 describe('the default branch snapshot', () => {
   it('returns no maintainers for a confirmed absent policy file', () => {
     const cwd = gitCheckout(track);
     const run = spawnSync(process.execPath, ['--preload', scriptApiPreload(), '-e', `
-      ${remoteForge(cwd)}
       import { readMaintainers } from ${JSON.stringify(new URL('../../workflows/sdlc/.shared/maintainers.ts', import.meta.url).href)};
       console.log(JSON.stringify([...readMaintainers(${JSON.stringify(PR.repo)})]));
     `], { cwd, encoding: 'utf8' });
@@ -51,7 +66,6 @@ describe('the default branch snapshot', () => {
     const fresh = git(writer, 'rev-parse', 'HEAD');
 
     const run = spawnSync(process.execPath, ['--preload', scriptApiPreload(), '-e', `
-      ${remoteForge(cwd)}
       import { fetchDefaultBranch } from ${JSON.stringify(new URL('../../workflows/sdlc/.shared/remote.ts', import.meta.url).href)};
       import { readMaintainers } from ${JSON.stringify(new URL('../../workflows/sdlc/.shared/maintainers.ts', import.meta.url).href)};
       const nativeGit = Bun.spawnSync.bind(Bun);
@@ -84,7 +98,6 @@ describe('the default branch snapshot', () => {
       git(cwd, 'fetch', '-q', 'upstream', 'dev');
       const fetchHead = readFileSync(join(cwd, '.git/FETCH_HEAD'), 'utf8');
       const run = spawnSync(process.execPath, ['--preload', scriptApiPreload(), '-e', `
-        ${remoteForge(cwd)}
         import { fetchDefaultBranch } from ${JSON.stringify(new URL('../../workflows/sdlc/.shared/remote.ts', import.meta.url).href)};
         const nativeGit = Bun.spawnSync.bind(Bun);
         const change = ${JSON.stringify(change)};
@@ -147,11 +160,7 @@ describe('pushHead', () => {
   it('refuses when two remotes claim the same repository', () => {
     const cwd = gitCheckout(track);
     git(cwd, 'remote', 'add', 'mirror', `git@${PR.repo.host}:${PR.repo.path}.git`);
-    const run = runPackScript('../../scripts/__tests__/push-pr-head', {
-      cwd,
-      inputs: { INPUTS_PR: JSON.stringify(forgePrRecord()) },
-      tracker: { remoteRepos: { [`https://${PR.repo.host}/${PR.repo.path}.git`]: PR.repo, [`git@${PR.repo.host}:${PR.repo.path}.git`]: PR.repo } },
-    });
+    const run = runPackScript('../../scripts/__tests__/push-pr-head', { cwd, inputs: { INPUTS_PR: JSON.stringify(forgePrRecord()) } });
     expect(run.code).not.toBe(0);
     expect(run.stderr).toContain('ambiguous');
   });

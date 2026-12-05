@@ -572,8 +572,8 @@ pushes a head that was left behind and flips the pull request between draft and 
 and `update-pr-body` rewrites the description's stale claims. Their forge writes still
 go through `archon forge`, after the `forge` node checked the plugin can act.
 
-Which remote holds a repository is decided by the forge resolving its configured
-URL, never by the remote's name ([`.shared/remote.ts`](.shared/remote.ts)).
+Which remote holds a repository is decided by its configured URL, never by the
+remote's name ([`.shared/remote.ts`](.shared/remote.ts)).
 
 ### Deterministic scripts
 
@@ -629,8 +629,8 @@ The engine retains what every exec node prints, so a node's output is the record
 whether it set out to keep one or not. Never print a value that can contain a
 secret: read it where it is normalized and pass on the normalized form. A remote
 URL is the common one, since `https://<token>@host/repo` is a perfectly ordinary
-origin, so `.shared/remote.ts` removes URL userinfo before asking the forge to resolve
-the repository, and only the remote's name and that identity reach a command line or
+origin, so `.shared/remote.ts` reads remote URLs only to normalize them to `host` and
+`owner/repo`, and only the remote's name and that identity reach a command line or
 a message. Failure messages are the same
 surface: interpolating the raw value into one leaks it just as effectively.
 

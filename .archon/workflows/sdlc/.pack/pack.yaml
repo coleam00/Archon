@@ -43,7 +43,6 @@ inputs:
 forge:
   repository: { host: repo_host, path: repo_path }
   operations:
-    - resolve
     - pr.view
     - pr.create
     - pr.edit-body

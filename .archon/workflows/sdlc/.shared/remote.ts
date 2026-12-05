@@ -4,10 +4,9 @@
  * A checkout can be a fork (`origin`) beside the canonical repository (`upstream`), or
  * name its remotes anything at all. Every script that fetches a base or pushes a head
  * is handed the repository identity an agent resolved (`{host, path}`) and finds the
- * remote here, so no script assumes `origin`. The forge owns repository identity;
- * this module removes URL userinfo before asking it, and asks only for the remotes a
- * caller needs: the chosen remote for the workflow's repository, every configured URL
- * when a remote is looked up by repository. The configured URL is read, before any
+ * remote here, so no script assumes `origin`. URLs are a machine format: HTTPS,
+ * `user@host:path` and `ssh://` forms reduce to the same identity, with credentials,
+ * ports and a trailing `.git` dropped. The configured URL is read, before any
  * `url.<base>.insteadOf` rewrite: that is the repository the operator named.
  */
 
@@ -18,10 +17,39 @@ import { git, gitOrThrow } from './git.ts';
 
 type Repo = QualifiedPr['repo'];
 
-/** Every configured remote's name and URL, userinfo removed, in the order git lists them. */
+/** The repository a remote URL names, or undefined for a local path or unknown form. */
+export function urlRepo(url: string): Repo | undefined {
+  const trimmed = url.trim();
+  let host: string;
+  let path: string;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return undefined;
+    }
+    host = parsed.hostname;
+    path = parsed.pathname;
+  } else {
+    // scp-like `[user@]host:path`; a Windows drive path (`C:\...`) is not a remote.
+    const scp = /^(?:[^@/]+@)?([^:/]+):(?!\/\/)(.+)$/.exec(trimmed);
+    if (!scp || scp[1].length === 1) return undefined;
+    host = scp[1];
+    path = scp[2];
+  }
+  host = host.toLowerCase();
+  // GitHub's SSH endpoint on port 443 serves the same repositories as github.com.
+  if (host === 'ssh.github.com') host = 'github.com';
+  path = path.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/, '');
+  if (host === '' || path === '' || !path.includes('/')) return undefined;
+  return { host, path };
+}
+
+/** Every configured remote's name, URL, and the repository its URL names, if any. */
 function remotes(
   checkout = process.cwd()
-): { readonly name: string; readonly url: string }[] {
+): { readonly name: string; readonly url: string; readonly repo: Repo | undefined }[] {
   const listed = git('-C', checkout, 'config', '--get-regexp', '^remote\\..*\\.url$');
   // Exit 1 means no remote is configured at all; anything else non-zero is a failure.
   if (listed.code !== 0 && listed.code !== 1) {
@@ -30,15 +58,9 @@ function remotes(
   return listed.stdout.split('\n').flatMap(line => {
     const space = line.indexOf(' ');
     if (space === -1) return [];
-    const url = line.slice(space + 1).trim().replace(/^([a-z][a-z\d+.-]*:\/\/)[^/\\?#]*@/i, '$1');
-    return [{ name: line.slice('remote.'.length, space - '.url'.length), url }];
+    const url = line.slice(space + 1);
+    return [{ name: line.slice('remote.'.length, space - '.url'.length), url, repo: urlRepo(url) }];
   });
-}
-
-/** The repository the forge resolves a remote URL to, or undefined when it resolves none. */
-function resolve(url: string): Repo | undefined {
-  const value = forge('resolve', { remote: url });
-  return value.kind === 'resolved' ? value.repo : undefined;
 }
 
 /**
@@ -65,22 +87,21 @@ export function workflowRepo(): Repo {
         : `repo_host and repo_path are empty, and this checkout has several git remotes and none is origin (${names.join(', ')}); set both inputs`
     );
   }
-  // Only the chosen remote is resolved: another remote's plugin failure is not this run's.
-  const repo = resolve(remote.url);
-  if (repo === undefined) {
+  // The URL stays out of the message: a configured remote URL can carry a credential.
+  const value = forge('resolve', { remote: remote.url });
+  if (value.kind !== 'resolved') {
     throw new Error(
       `repo_host and repo_path are empty, and git remote ${remote.name} does not resolve to a repository through an installed forge plugin`
     );
   }
-  return repo;
+  return value.repo;
 }
 
 /** The one remote whose URL names `repo`, undefined when none does; refuses on several. */
 export function findRemote(repo: Repo, checkout = process.cwd()): string | undefined {
   const names = new Set<string>();
   for (const remote of remotes(checkout)) {
-    const resolved = resolve(remote.url);
-    if (resolved && sameRepo(resolved, repo)) names.add(remote.name);
+    if (remote.repo && sameRepo(remote.repo, repo)) names.add(remote.name);
   }
   if (names.size > 1) {
     throw new Error(

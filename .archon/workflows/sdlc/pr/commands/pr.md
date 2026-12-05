@@ -12,7 +12,7 @@ $ARGUMENTS
 
 ## 1. Establish the target
 
-Record `HEAD_BRANCH=$(git branch --show-current)` before doing anything else; an empty value is a hard failure, as is a `HEAD` with no commits. Resolve the repository the pull request opens against from the checkout's configured remotes: the repository this work is proposed to, which in a fork setup is the upstream the fork was made from, not the fork. Whatever the remotes are named, use the forge's `resolve` result to declare its canonical identity as `host` plus `path` (`owner/repo`). Strip URL userinfo before submitting a resolve request; never persist or print a credential-bearing raw remote. Remotes that do not identify one repository are a hard failure.
+Record `HEAD_BRANCH=$(git branch --show-current)` before doing anything else; an empty value is a hard failure, as is a `HEAD` with no commits. Resolve the repository the pull request opens against from the checkout's remotes (`git remote -v`): the repository this work is proposed to, which in a fork setup is the upstream the fork was made from, not the fork. Whatever the remotes are named, declare its canonical forge identity as `host` plus `path` (`owner/repo`), with transport syntax, credentials, and a trailing `.git` stripped; GitHub's HTTPS, `git@github.com:...`, and `ssh://git@ssh.github.com/...` forms all declare host `github.com`. Remotes that do not identify one repository are a hard failure. Never persist or print a credential-bearing raw remote.
 
 The base branch is `$BASE_BRANCH`: the branch this run was cut from, which is the work item's landing branch when it has one. Use it for every diff.
 

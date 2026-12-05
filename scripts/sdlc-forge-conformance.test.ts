@@ -46,7 +46,10 @@ test('the forge needs the pack declares are the forge operations it calls', () =
   const used: ForgeRequest['op'][] = forgeRequestSchema.options
     .map(schema => schema.shape.op.value)
     .filter(op => named(op, '.ts').length + named(op, '.md').length > 0)
-    .filter(op => !AGENT_READ_OPERATIONS.includes(op));
+    .filter(op => !AGENT_READ_OPERATIONS.includes(op))
+    // `resolve` is not declared: a workflow calls it first, only when its repo inputs
+    // are empty, so the host's refusal already comes before any spend.
+    .filter(op => op !== 'resolve');
   expect(used).toContain('checks.state');
   // The build queue's any-state lookup (`pr.view:any-state`) is not declared either: the
   // host refuses it on a plugin without the capability, naming it.
