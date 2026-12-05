@@ -1,11 +1,6 @@
 import { ParentStatusReadError } from '../../../parent-status-read';
 import { awaitingTurnSettlement } from '@archon/provider-contract';
-import type {
-  MessageChunk,
-  ProviderAdmissionEvent,
-  ProviderFailure,
-  TokenUsage,
-} from '@archon/provider-contract';
+import type { MessageChunk, ProviderFailure, TokenUsage } from '@archon/provider-contract';
 import { sessionPreview } from '@archon/provider-contract';
 import {
   type TurnCutOff,
@@ -104,6 +99,7 @@ export interface StreamedAttempt {
   providerEvents: ProviderEventHandler;
   /** This stream's channel for the engine's messages to a stalled session. */
   stallMessages: StallMessagePass;
+  admission: ReturnType<typeof admissionWait>;
   /** Mid-stream cancel-check throttle (see the check inside the stream loop). */
   lastStatusCheckAt: number;
 }
@@ -288,6 +284,7 @@ function newAttempt(run: LoopRun, stallMessages: StallMessagePass): StreamedAtte
     abort: new AbortController(),
     lastStatusCheckAt: Date.now(),
     stallMessages,
+    admission: admissionWait(),
   } satisfies Omit<StreamedAttempt, 'providerEvents'>;
   const providerEvents = createProviderEventHandler({
     toolAttention: ctx.toolAttention.createStream({
@@ -495,8 +492,7 @@ function iterationChunks(
   i: number,
   attempt: StreamedAttempt,
   finalPrompt: string,
-  position: AttemptPosition,
-  onAdmission: (event: ProviderAdmissionEvent) => void
+  position: AttemptPosition
 ): { pass: StructuredOutputPass; generator: AsyncGenerator<MessageChunk> } {
   const { ctx, node } = run;
   const pass = structuredOutputPass(
@@ -513,7 +509,7 @@ function iterationChunks(
       ...run.resolvedOptions,
       env: run.iterationEnv,
       abortSignal: attempt.abort.signal,
-      onAdmission,
+      onAdmission: attempt.admission.onAdmission,
       ...(attempt.stallMessages.turnMessages
         ? { turnMessages: attempt.stallMessages.turnMessages }
         : {}),
@@ -549,16 +545,7 @@ async function consumeIterationStream(
   const { attempt, watchdogResets } = scope;
   const { providerEvents } = attempt;
   const finalPrompt = attemptPrompt(run, state, i, listings, scope.position.reask);
-  const admission = admissionWait();
-  const { pass, generator } = iterationChunks(
-    run,
-    state,
-    i,
-    attempt,
-    finalPrompt,
-    scope.position,
-    admission.onAdmission
-  );
+  const { pass, generator } = iterationChunks(run, state, i, attempt, finalPrompt, scope.position);
   const effectiveIdleTimeout = node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS;
   const shouldStopStream = (): Promise<boolean> => stopStreamIfRunStopped(run, i, attempt);
   try {
@@ -566,22 +553,15 @@ async function consumeIterationStream(
       generator,
       effectiveIdleTimeout,
       () => {
-        attempt.cutOff = {
-          kind: 'idle_timeout',
-          timeoutMs: effectiveIdleTimeout,
-          lastReset: attempt.lastWatchdogReset,
-        };
+        const lastReset = attempt.lastWatchdogReset;
+        attempt.cutOff = { kind: 'idle_timeout', timeoutMs: effectiveIdleTimeout, lastReset };
         getLog().warn(
           {
             nodeId: node.id,
             iteration: i,
             timeoutMs: effectiveIdleTimeout,
-            ...(attempt.lastWatchdogReset
-              ? {
-                  lastResetType: attempt.lastWatchdogReset.type,
-                  lastResetAt: new Date(attempt.lastWatchdogReset.at).toISOString(),
-                }
-              : {}),
+            lastResetType: lastReset?.type,
+            lastResetAt: lastReset && new Date(lastReset.at).toISOString(),
           },
           'loop_node.idle_timeout_reached'
         );
@@ -598,7 +578,7 @@ async function consumeIterationStream(
           (capabilities.backgroundWork === 'reported' &&
             providerEvents.liveSubtaskIds().length > 0))
           ? Infinity
-          : admission.heldUntil(),
+          : attempt.admission.heldUntil(),
       shouldStopStream
     )) {
       attempt.awaitingSettlement = awaitingTurnSettlement(attempt.awaitingSettlement, msg);
