@@ -22,7 +22,8 @@ import { attentionAnswerLines } from '@archon/workflows/deps';
 import type { CLIAdapter } from '../adapters/cli-adapter';
 import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
-import { formatRunUsage } from './workflow-usage';
+import { formatUsageReport } from '@archon/workflows/run-usage-format';
+import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { refusedStartLines } from './workflow-attention-text';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { formatSkipCause } from './workflow-node-summaries';
@@ -213,9 +214,9 @@ export async function presentRunResult(
       console.log('\nWorkflow completed successfully.');
     }
     printRefusedStart(run);
-    printRunUsage(run);
+    await printRunUsage(host, run);
   } else {
-    printRunUsage(run);
+    await printRunUsage(host, run);
     throw new WorkflowRunFailedError(failureReason(result), detachedProcessOwner);
   }
   return undefined;
@@ -310,6 +311,15 @@ function printRunFacts(workflow: ResolvedWorkflow, run: WorkflowRun | null, lead
   return true;
 }
 
+/** One read, so a present run and its report cannot be paired wrongly. */
+async function printRunUsage(host: WorkflowHost, run: WorkflowRun | null): Promise<void> {
+  const lines =
+    run === null
+      ? ['  Usage: unavailable (persisted run unavailable)']
+      : formatUsageReport(await readRunUsageReport(host.deps.store, run));
+  for (const line of lines) console.log(line);
+}
+
 /**
  * The run completed, but a start its end caused was refused: say so, from its stop. Here and
  * in `workflow get`, which `trigger fire` points to for a detached run.
@@ -319,14 +329,6 @@ export function printRefusedStart(run: WorkflowRun | null): void {
   if (refused === undefined) return;
   console.log('  Next stage not started:');
   for (const line of refusedStartLines(refused)) console.log(`    ${line}`);
-}
-
-function printRunUsage(run: WorkflowRun | null): void {
-  const lines =
-    run === null
-      ? ['  Usage: unavailable (persisted run unavailable)']
-      : formatRunUsage(run.metadata);
-  for (const line of lines) console.log(line);
 }
 
 async function presentDurableWait(
