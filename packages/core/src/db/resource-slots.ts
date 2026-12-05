@@ -425,7 +425,7 @@ export async function liveResourceSlotHolders(
  * the order a waiter already had. SQLite needs no check: it runs a process's statements after
  * its open transaction, and another process's release counts from its commit. PostgreSQL reads
  * the last commit without waiting, so it tries a share lock on the slot row that skips a
- * locked row and ends with the statement.
+ * locked row and ends with the statement; a slot with no row yet also reads as undefined.
  */
 export async function countLiveSlotHolders(resource: string): Promise<number | undefined> {
   const db = getDatabase();
