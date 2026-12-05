@@ -51,7 +51,7 @@ for (const display of displays) {
   });
 }
 
-test('the result card of a run ended by its own cancel node says the workflow ended it', () => {
+test('the result card of a run ended by its own cancel node says the workflow ended it, and why', () => {
   const run = toRun({
     ...detailFixture.run,
     status: 'cancelled',
@@ -62,9 +62,14 @@ test('the result card of a run ended by its own cancel node says the workflow en
   set(K.run(run.id), { run, nodes: [] });
   const html = renderToStaticMarkup(
     <MemoryRouter>
-      <ConsoleWorkflowResultCard runId={run.id} workflowName={run.workflow} summary="Finished" />
+      <ConsoleWorkflowResultCard
+        runId={run.id}
+        workflowName={run.workflow}
+        summary="nothing to ship"
+      />
     </MemoryRouter>
   );
   expect(html).toContain('Ended by the workflow');
+  expect(html).toContain('nothing to ship');
   expect(html).not.toContain('Workflow cancelled');
 });
