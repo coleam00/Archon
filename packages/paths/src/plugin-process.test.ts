@@ -42,6 +42,7 @@ describe('inspectProcessGroups', () => {
       const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
         detached: true,
         stdio: 'ignore',
+        windowsHide: true,
       });
       if (child.pid === undefined) throw new Error('Fixture failed to spawn');
       const exited = once(child, 'exit');

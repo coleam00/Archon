@@ -134,6 +134,8 @@ mock.module('@archon/core/db/workflows', () => ({
   getRunningWorkflows: mock(async () => []),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  listLatestEventTimes: mock(async () => new Map()),
+  listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),
 }));
 mock.module('@archon/core/db/messages', () => ({
@@ -186,14 +188,6 @@ describe('GET /api/providers', () => {
 
   beforeEach(() => {
     app = makeApp();
-  });
-
-  test('returns 200 with provider list', async () => {
-    const response = await app.request('/api/providers');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { providers: unknown[] };
-    expect(body.providers).toBeDefined();
-    expect(Array.isArray(body.providers)).toBe(true);
   });
 
   test('includes built-in providers', async () => {

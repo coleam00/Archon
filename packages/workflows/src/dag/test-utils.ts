@@ -149,6 +149,7 @@ export function mockWorkflowRun(id = 'mock-run-id'): WorkflowRun {
     parent_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     adopted_from_run_id: null,
   };
@@ -669,16 +670,6 @@ export function expectLoopGateEvidence(
 
   const sentMessages = platform.sendMessage.mock.calls.map(([, message]) => message);
   expect(sentMessages.some(message => message.includes(approval.message))).toBe(true);
-}
-
-export function loaderBypassingWorkflow(
-  workflow: TestWorkflowDefinition & {
-    modelReasoningEffort: string;
-  }
-): ResolvedWorkflow & { modelReasoningEffort: string } {
-  return Object.assign(resolveTestWorkflow(workflow), {
-    modelReasoningEffort: workflow.modelReasoningEffort,
-  });
 }
 
 /**

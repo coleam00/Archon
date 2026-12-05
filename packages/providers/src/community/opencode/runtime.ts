@@ -66,11 +66,11 @@ async function startEmbeddedOpencode(
   // so `archon` there reaches this engine only if the server itself starts with the
   // engine's archon shim first on PATH. The shim is per process, not per node, so it is
   // safe to share. The SDK spawns from `process.env` (it takes no env option) synchronously
-  // inside `createOpencode`, so the entry is laid over `process.env` for that call only and
-  // restored before anything else runs. runtime-launch-env.test.ts pins that ordering.
+  // inside `createOpencode`, so the search path is laid over `process.env` for that call
+  // only and restored before anything else runs. runtime-launch-env.test.ts pins that ordering.
   const shimPath = archonCliShimPath(process.env);
-  const saved = Object.keys(shimPath).map(key => [key, process.env[key]] as const);
-  Object.assign(process.env, shimPath);
+  const saved = shimPath === undefined ? undefined : process.env[shimPath[0]];
+  if (shimPath) process.env[shimPath[0]] = shimPath[1];
   let started: ReturnType<typeof createOpencode>;
   try {
     // The SDK binds startup signals for the process lifetime; caller cancellation
@@ -82,9 +82,9 @@ async function startEmbeddedOpencode(
       config: buildEmbeddedServerConfig(startupPort),
     });
   } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+    if (shimPath) {
+      if (saved === undefined) delete process.env[shimPath[0]];
+      else process.env[shimPath[0]] = saved;
     }
   }
   return await started;
@@ -141,7 +141,7 @@ function findProcessByPort(port: number): number | undefined {
     if (process.platform === 'win32') {
       const result = execSync(
         `powershell.exe -Command "(Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue).OwningProcess"`,
-        { encoding: 'utf8', timeout: 5000 }
+        { encoding: 'utf8', timeout: 5000, windowsHide: true }
       ).trim();
       const pid = parseInt(result, 10);
       return pid && !isNaN(pid) ? pid : undefined;
@@ -150,6 +150,7 @@ function findProcessByPort(port: number): number | undefined {
         encoding: 'utf8',
         timeout: 5000,
         shell: '/bin/sh',
+        windowsHide: true,
       }).trim();
       const pid = parseInt(result, 10);
       return pid && !isNaN(pid) ? pid : undefined;
@@ -162,7 +163,7 @@ function findProcessByPort(port: number): number | undefined {
 function killProcess(pid: number): void {
   try {
     if (process.platform === 'win32') {
-      execSync(`taskkill /F /PID ${pid}`, { timeout: 5000 });
+      execSync(`taskkill /F /PID ${pid}`, { timeout: 5000, windowsHide: true });
     } else {
       process.kill(pid, 'SIGKILL');
     }

@@ -9,7 +9,9 @@ import {
   wakeInputSourceSchema,
 } from './binding-input-source';
 import { itemLinkKindSchema } from './item-link';
+import { queuedItemRoleSchema } from './item-role';
 import { itemWaitSubjectSchema } from './item-wait';
+import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema, workflowRunOriginSchema } from './workflow-run';
@@ -242,7 +244,6 @@ const resourceBlockerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run'), id: z.string().uuid() }),
   z.object({ kind: z.literal('request'), id: z.string().uuid() }),
 ]);
-
 export const resourceStartDispositionSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('admitted'),
@@ -272,6 +273,7 @@ export const resourceStartDispositionSchema = z.discriminatedUnion('status', [
 export const queuedItemStartSchema = z.object({
   requestId: z.string(),
   workflow: z.string().nullable(),
+  role: queuedItemRoleSchema,
   resource: z.string(),
   hostId: z.string(),
   queuedAt: z.string().datetime(),
@@ -283,7 +285,6 @@ export const queuedItemStartSchema = z.object({
   blockedBy: z.string().nullable(),
 });
 export type QueuedItemStart = z.infer<typeof queuedItemStartSchema>;
-
 /**
  * The install hold: while it is set, admission admits no new run from any source, and
  * every start it holds back waits for the lift. `setBy` is the CLI identity that set it.
@@ -577,6 +578,7 @@ export const resourceStartBindingIntentSchema = z
      * how an operator allows one more round. Kept out of the `intent` column like `limit`.
      */
     grants: z.string().min(1).optional(),
+    ...startOverridesField,
   })
   .strict();
 export type ResourceStartBindingIntent = z.infer<typeof resourceStartBindingIntentSchema>;
@@ -841,6 +843,8 @@ export const triggerConfigSchema = z
       checkoutFrom: true,
       itemKey: true,
       wake: true,
+      // A binding file cannot choose the config and models of its starts.
+      startOverrides: true,
     }),
     item: itemMappingSchema.optional(),
     schedule: z

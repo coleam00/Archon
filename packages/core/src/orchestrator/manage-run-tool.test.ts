@@ -179,6 +179,7 @@ function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     ...overrides,
   };
@@ -188,6 +189,8 @@ function makeDashboardRun(): DashboardWorkflowRun {
   return {
     ...makeRun(),
     codebase_name: null,
+    item_key: null,
+    item_title: null,
     platform_type: null,
     worker_platform_id: null,
     parent_platform_id: null,

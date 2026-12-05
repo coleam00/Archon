@@ -1,10 +1,19 @@
 // @archon-test-isolated
-import { mock, describe, test, expect, beforeEach } from 'bun:test';
+import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
+import * as paths from '@archon/paths';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import { mockWorkflowRun } from '../test/mocks/workflow-run';
 
 const mockQuery = createMockQuery();
+const loggedErrors: Record<string, unknown>[] = [];
+{
+  const logger = paths.createLogger('workflow-run-reads-test');
+  spyOn(paths, 'createLogger').mockReturnValue(logger);
+  spyOn(logger, 'error').mockImplementation((entry: Record<string, unknown>) => {
+    loggedErrors.push(entry);
+  });
+}
 
 // Mock the connection module before importing the module under test.
 mock.module('./connection', () => ({
@@ -17,6 +26,8 @@ mock.module('./connection', () => ({
 
 import {
   getWorkflowRun,
+  getWorkflowRunsByIds,
+  getWorkflowRunForAttention,
   getWorkflowRunStatus,
   getRunByIsolationEnvId,
   getRunIdsByIsolationEnvId,
@@ -55,6 +66,31 @@ describe('workflow run reads', () => {
 
       expect(result).toBeNull();
     });
+  });
+
+  test('keeps malformed origin text out of batch and single-child lookup logs', async () => {
+    const malformed = {
+      ...mockWorkflowRun,
+      id: 'bad',
+      origin: 'PRIVATE_ORIGIN',
+    };
+    mockQuery.mockResolvedValue(createQueryResult([malformed]));
+    loggedErrors.length = 0;
+
+    await expect(getWorkflowRunsByIds(['bad', 'good'])).rejects.toThrow('PRIVATE_ORIGIN');
+    await expect(getWorkflowRunsByIds(['bad'])).rejects.toThrow('PRIVATE_ORIGIN');
+
+    expect(loggedErrors).toEqual([
+      { errorName: 'SyntaxError', count: 2 },
+      { errorName: 'SyntaxError', count: 1 },
+    ]);
+    expect(JSON.stringify(loggedErrors)).not.toContain('PRIVATE_ORIGIN');
+  });
+
+  test('attention point reads preserve query failures', async () => {
+    const failure = new Error('offline');
+    mockQuery.mockRejectedValueOnce(failure);
+    await expect(getWorkflowRunForAttention('run')).rejects.toBe(failure);
   });
 
   test.each([

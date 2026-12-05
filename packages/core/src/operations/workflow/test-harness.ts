@@ -217,6 +217,7 @@ export function makePausedRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     ...overrides,
   };
@@ -250,6 +251,8 @@ export function makeDashboardRun(
   return {
     ...makePausedRun(),
     codebase_name: 'Archon',
+    item_key: null,
+    item_title: null,
     platform_type: 'cli',
     worker_platform_id: null,
     parent_platform_id: null,

@@ -2,7 +2,7 @@ import type { ExecutionContext } from '@archon/provider-contract';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
-import { currentNodeScratchDir, currentPackDir } from './workflow-variables';
+import { currentNodeScratchDir, currentPackDir, currentRunRepository } from './workflow-variables';
 import { packDirOrThrow, type PackDirScope } from './pack-dir';
 
 /** The part of a node's execution record its own process may read. */
@@ -69,6 +69,8 @@ export function buildExecNodeEnvironment(context: ExecNodeEnvironmentContext): N
     // project env and node bindings spread before this bag, so neither can shadow it.
     TYPED_ARTIFACTS_FILE: context.typedArtifactsFile,
     NODE_OUTCOMES_FILE: context.nodeOutcomesFile,
+    // From the run's scope too; empty outside it and in a container run.
+    ARCHON_RUN_REPOSITORY: currentRunRepository() ?? '',
     ARCHON_RUN_ENV_KEYS: '',
     ARCHON_NODE_EXECUTION:
       context.nodeExecution === null ? '' : nodeExecutionEnvValue(context.nodeExecution),
@@ -119,9 +121,10 @@ export function hostCliEnvironment(
   baseEnv: Readonly<Record<string, string | undefined>>
 ): Record<string, string> {
   if (execContext.kind !== 'host') return { ARCHON_CLI_COMMAND: '' };
+  const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
   return {
     ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',
-    ...archonCliShimPath({ ...process.env, ...baseEnv }),
+    ...(shimPath ? { [shimPath[0]]: shimPath[1] } : {}),
   };
 }
 

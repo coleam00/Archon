@@ -123,9 +123,12 @@ describe('archon CLI shim', () => {
     expect(runShim(shimDir, ['x'])).toEqual(['literal\\argument', 'x']);
   });
 
-  it('refuses to bake a bare executable, which would find the shim itself', () => {
+  it('refuses to bake a bare or missing executable, which would find the shim itself', () => {
     expect(() => installArchonCliShim(['archon'])).toThrow(
       "ARCHON_CLI_COMMAND names 'archon', not an absolute path"
+    );
+    expect(() => installArchonCliShim([])).toThrow(
+      "ARCHON_CLI_COMMAND names '', not an absolute path"
     );
   });
 
@@ -133,6 +136,10 @@ describe('archon CLI shim', () => {
     const first = installArchonCliShim(['/opt/a/archon']);
     const second = installArchonCliShim(['/opt/b/archon']);
     expect(first).not.toBe(second);
+    // The whole argv names the engine: one runtime running two entries is two engines.
+    expect(installArchonCliShim(['/opt/a/archon', 'one.ts'])).not.toBe(
+      installArchonCliShim(['/opt/a/archon', 'two.ts'])
+    );
     const shim = join(first, 'archon');
     const before = statSync(shim).mtimeMs;
     expect(installArchonCliShim(['/opt/a/archon'])).toBe(first);

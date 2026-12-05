@@ -27,27 +27,17 @@ async function logContents(root: string): Promise<string> {
   ).join('\n');
 }
 
-for (const [mode, connection] of [
-  ['cli', 'connected'],
-  ['orchestrator', 'connected'],
-  ['resource', 'connected'],
-  ['adopted', 'connected'],
-  ['worktree', 'connected'],
-  ['folder', 'connected'],
-  ['cli', 'missing'],
-  ['cli', 'disabled'],
-] as const) {
-  test(`${mode}: ${connection} commit author, ambient committer and private logs`, async () => {
+// One real process per way a run reaches the executor with its user: the CLI, a background
+// dispatch, a resource start, and a run in a worktree the engine creates. Which author a user
+// resolves to, and that none resolves when per-user GitHub is off or the user never
+// connected, is decided in process and tested there (`executor.run-env.test.ts`,
+// `user-github-token-store.test.ts`).
+for (const mode of ['cli', 'orchestrator', 'resource', 'worktree'] as const) {
+  test(`${mode}: connected commit author, ambient committer and private logs`, async () => {
     const root = await mkdtemp(join(tmpdir(), 'archon-commit-author-'));
     roots.push(root);
     const child = Bun.spawn(
-      [
-        process.execPath,
-        join(import.meta.dir, 'test-fixtures/commit-author.ts'),
-        root,
-        mode,
-        connection,
-      ],
+      [process.execPath, join(import.meta.dir, 'test-fixtures/commit-author.ts'), root, mode],
       {
         env: {
           ...process.env,
@@ -56,8 +46,8 @@ for (const [mode, connection] of [
           ARCHON_USER_ID: 'author-operator',
           DEFAULT_AI_ASSISTANT: 'claude',
           ARCHON_TELEMETRY_DISABLED: '1',
-          GITHUB_APP_ID: connection === 'disabled' ? '' : '123',
-          GITHUB_APP_PRIVATE_KEY: connection === 'disabled' ? '' : privateKey,
+          GITHUB_APP_ID: '123',
+          GITHUB_APP_PRIVATE_KEY: privateKey,
           GITHUB_APP_PRIVATE_KEY_PATH: '',
           GITHUB_APP_SLUG: 'archon',
           GITHUB_APP_INSTALLATION_ID: '',
@@ -88,18 +78,13 @@ for (const [mode, connection] of [
     const commit = (await new Response(git.stdout).text()).trim().split('\n');
     expect(await git.exited).toBe(0);
     expect(commit.shift()).toBe('proof');
-    if (mode === 'adopted') expect(cwd).toBe(join(root, 'adopted'));
     if (mode === 'worktree') expect(cwd).not.toBe(join(root, 'project'));
-    expect(commit).toEqual(
-      connection === 'connected'
-        ? [
-            'connected-author',
-            '42+connected-author@users.noreply.github.com',
-            'Ambient Archon',
-            'ambient@example.test',
-          ]
-        : ['Ambient Archon', 'ambient@example.test', 'Ambient Archon', 'ambient@example.test']
-    );
+    expect(commit).toEqual([
+      'connected-author',
+      '42+connected-author@users.noreply.github.com',
+      'Ambient Archon',
+      'ambient@example.test',
+    ]);
     const logs = stdout + stderr + (await logContents(join(root, 'home')));
     expect(logs.includes('fixture-installation-credential')).toBe(false);
     expect(logs).not.toContain('connected-author');

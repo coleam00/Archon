@@ -15,7 +15,8 @@ export async function selectCredential(
   github: boolean,
   host: string,
   credentialEnv: NodeJS.ProcessEnv,
-  hostEnv: NodeJS.ProcessEnv
+  hostEnv: NodeJS.ProcessEnv,
+  appRefreshInCredentialEnv = false
 ): Promise<ResolvedForgeCredential> {
   // The App-owned PATH shim refreshes installation tokens per operation. Preserve
   // its dispatch token so the shim recognizes App mode; personal tokens bypass it.
@@ -34,7 +35,10 @@ export async function selectCredential(
     return { kind: 'missing', message: `credential environment ${names.join(' or ')} is empty` };
   }
   if (github) {
-    const credential = await readGhCredential(host, credentialEnv, hostEnv, refreshApp);
+    const credential = await readGhCredential(host, credentialEnv, hostEnv, {
+      refreshApp,
+      appRefreshInCredentialEnv,
+    });
     if (credential) return credential;
   }
   if (names.length === 0) return { kind: 'none' };
@@ -48,15 +52,21 @@ async function readGhCredential(
   host: string,
   credentialEnv: NodeJS.ProcessEnv,
   hostEnv: NodeJS.ProcessEnv,
-  refreshApp: boolean
+  {
+    refreshApp,
+    appRefreshInCredentialEnv,
+  }: { refreshApp: boolean; appRefreshInCredentialEnv: boolean }
 ): Promise<ResolvedForgeCredential | undefined> {
+  // An App refresh runs `gh` in the host environment unless the caller says its
+  // credential environment is a resolved run environment (see DispatchOptions).
+  const ghEnv = refreshApp && appRefreshInCredentialEnv ? credentialEnv : hostEnv;
   try {
     const { stdout } = await execFileAsync('gh', ['auth', 'token', '--hostname', host], {
       env: {
-        ...hostEnv,
+        ...ghEnv,
         // Written as `PATH`: POSIX execFile resolves `gh` only from that key, and on
         // Windows a spread `Path` holds the same value.
-        PATH: envPath(hostEnv) ?? '',
+        PATH: envPath(ghEnv) ?? '',
         ...Object.fromEntries(GH_ENTERPRISE_TOKEN_KEYS.map(key => [key, ''])),
         ...Object.fromEntries(
           GH_DOTCOM_TOKEN_KEYS.map(key => [key, refreshApp ? credentialEnv[key] : ''])

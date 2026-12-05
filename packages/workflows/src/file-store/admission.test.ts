@@ -8,10 +8,16 @@ import { tmpdir } from 'node:os';
 import { currentProcessOwner, ProcessOwnerRecordError } from '@archon/paths/process-owner';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { WorkflowResourceBusyError, WorkflowNotResumableError } from '../store';
-import type { ResourceStartIntent } from '../schemas/resource-start';
+import {
+  resourceStartBindingIntentSchema,
+  type ResourceStartIntent,
+} from '../schemas/resource-start';
 import { FileStoreUnsupportedError } from './errors';
 import { createFileWorkflowStore } from './store';
 import * as commitModule from './commit';
+import { skipFsyncInThisFile } from './test-utils';
+
+skipFsyncInThisFile();
 const roots = trackTempRoots();
 const intent = (): ResourceStartIntent => ({
   resource: 'resource',
@@ -238,6 +244,86 @@ test('receipt-linked requests validate their binding and inspection follows ever
   expect(receipt).not.toHaveProperty('createdAt');
   expect(receipt?.bindings[0]).not.toHaveProperty('requestIds');
   expect(await store.getResourceStartRequest(first.launch.run.id)).not.toHaveProperty('position');
+});
+
+test("a fire's overrides sit beside the stored intent, not inside it", async () => {
+  const { root, store } = await fixture();
+  const receiptId = randomUUID();
+  const overrides = {
+    config: { path: '/srv/archon/one-off.yaml' },
+    models: { tiers: { large: 'codex/gpt-6.1-sol' } },
+  };
+  await store.acceptStartReceipt({
+    receipt: {
+      id: receiptId,
+      sourceInstanceId: 'source',
+      deliveryId: null,
+      contentDigest: 'digest',
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'matched',
+    bindings: [
+      {
+        bindingId: 'binding',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'operator',
+        resource: 'resource',
+        overlap: 'queue',
+        launch: { cwd: '/test', workflowName: 'test', inputs: {}, isolation: { kind: 'in-place' } },
+        startOverrides: overrides,
+      },
+    ],
+  });
+  // The document on disk: the overrides on the binding, the intent as an older binary reads it.
+  const [path] = (await readdir(join(root, 'resource/receipts'))).filter(name =>
+    name.endsWith('.json')
+  );
+  const document = JSON.parse(await readFile(join(root, 'resource/receipts', path!), 'utf8'));
+  expect(document.bindings[0].startOverrides).toEqual(overrides);
+  // A binary that predates the field parses the intent strictly, so it must not carry it.
+  expect(document.bindings[0].intent).not.toHaveProperty('startOverrides');
+  expect(resourceStartBindingIntentSchema.safeParse(document.bindings[0].intent).success).toBe(
+    true
+  );
+  // And the store hands them back with the intent, so preparation runs on the operator's config.
+  const [binding] = (await store.getStartReceipt(receiptId))!.bindings;
+  expect(binding?.intent?.startOverrides).toEqual(overrides);
+
+  // A binding rebuilt from its trigger file is stored the same way. The rebuild reads the
+  // intent back with the overrides on it (`inspectBinding` joins them), so writing that
+  // intent as given would put them inside the document an older binary parses.
+  const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+  expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+  if (!binding?.intent) throw new Error('no intent');
+  expect(
+    await store.replaceStartBindingIntent({
+      ...identity,
+      intent: {
+        ...binding.intent,
+        bindingRevision: '2',
+        launch: { ...binding.intent.launch, workflowName: 'rebuilt' },
+      },
+    })
+  ).toBe(true);
+  const replaced = JSON.parse(
+    await readFile(
+      join(
+        root,
+        'resource/receipts',
+        (await readdir(join(root, 'resource/receipts'))).filter(name => name.endsWith('.json'))[0]!
+      ),
+      'utf8'
+    )
+  );
+  expect(replaced.bindings[0].intent).not.toHaveProperty('startOverrides');
+  expect(replaced.bindings[0].intent.launch.workflowName).toBe('rebuilt');
+  expect(replaced.bindings[0].startOverrides).toEqual(overrides);
+  expect((await store.getStartReceipt(receiptId))!.bindings[0]?.intent?.startOverrides).toEqual(
+    overrides
+  );
 });
 
 test('admission cannot reuse a deleted run ID', async () => {

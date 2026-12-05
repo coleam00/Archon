@@ -278,17 +278,19 @@ export function createTransactionReads(
           .filter(isOutcomeUnknownRun)
           .sort((a, b) => a.started_at.getTime() - b.started_at.getTime())
       ),
-    findOpenWorkRuns: async options =>
-      structuredClone(
-        newestFirst(
-          [...runs.values()].filter(
-            run =>
-              (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
-              run.status === 'failed' &&
-              ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
-          )
-        ).slice(0, options?.limit ?? 50)
-      ),
+    findOpenWorkRuns: async options => {
+      const candidates = newestFirst(
+        [...runs.values()].filter(
+          run =>
+            (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
+            run.status === 'failed' &&
+            ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
+        )
+      );
+      return structuredClone(
+        options?.limit === null ? candidates : candidates.slice(0, options?.limit ?? 50)
+      );
+    },
     listWorkflowRuns: async (options): ReturnType<IWorkflowStore['listWorkflowRuns']> => {
       const parents =
         options?.parentRunIds === undefined ? undefined : new Set(options.parentRunIds);
@@ -333,6 +335,9 @@ export function createTransactionReads(
         listed.push({
           ...structuredClone(run),
           codebase_name: codebase?.name ?? null,
+          // This store holds no items, so no run in it is on one.
+          item_key: null,
+          item_title: null,
           platform_type: null,
           worker_platform_id: null,
           parent_platform_id: null,

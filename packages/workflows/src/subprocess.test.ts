@@ -12,8 +12,10 @@ import { bashInvocation } from './bash-invocation';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   buildSubprocessDockerArgs,
+  execOwnedProcessGroup,
   containerCommandName,
   isSubprocessTimeout,
+  NODE_OUTPUT_MAX_BYTES,
   recordNodeProcessTrees,
   runSubprocess,
   type RawSubprocessRejection,
@@ -21,6 +23,44 @@ import {
 
 const trackTempRoot = trackTempRoots();
 const posixOnly = process.platform === 'win32' ? test.skip : test;
+/** A small output limit, so proving the limit never takes a 64 MiB write. */
+const TEST_OUTPUT_LIMIT = 64 * 1024;
+
+test('a node may write 64 MiB to each stream by default', () => {
+  expect(NODE_OUTPUT_MAX_BYTES).toBe(64 * 1024 * 1024);
+});
+
+posixOnly('an owned probe group reports a surviving tree even after root success', async () => {
+  const child = Object.defineProperties(new childProcess.ChildProcess(), {
+    pid: { value: 424242 },
+    stdin: { value: null },
+    stdout: { value: null },
+    stderr: { value: null },
+    stdio: { value: [] },
+  });
+  const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
+  const kill = spyOn(process, 'kill').mockImplementation(() => {
+    throw Object.assign(new Error('cannot confirm process group stopped'), { code: 'EIO' });
+  });
+  try {
+    const pending = execOwnedProcessGroup('mock-probe', [], {
+      cwd: import.meta.dir,
+      env: {},
+      maxBuffer: NODE_OUTPUT_MAX_BYTES,
+    }).then(
+      () => undefined,
+      (error: unknown) => error as RawSubprocessRejection
+    );
+    child.emit('exit', 0, null);
+    child.emit('close', 0, null);
+    const failure = await pending;
+    expect(failure?.treeSurvived).toBe(true);
+    expect(failure && isSubprocessTimeout(failure)).toBe(false);
+  } finally {
+    kill.mockRestore();
+    spawn.mockRestore();
+  }
+});
 
 test.each([
   { exit: 'running', terminationFails: false },
@@ -383,18 +423,55 @@ test.skipIf(process.platform === 'win32')(
   }
 );
 
-posixOnly('an owned group that overflows its output buffer is ended and rejected', async () => {
-  const started = Date.now();
-  const failure = (await runSubprocess(
+posixOnly.each(['stdout', 'stderr'] as const)(
+  'an owned group whose %s overflows the node output limit is ended and rejected',
+  async stream => {
+    const started = Date.now();
+    const redirect = stream === 'stderr' ? ' >&2' : '';
+    const failure = (await runSubprocess(
+      { kind: 'host' },
+      '/bin/bash',
+      ['-c', `head -c ${TEST_OUTPUT_LIMIT * 4} /dev/zero | tr '\\0' x${redirect}; /bin/sleep 30`],
+      {
+        cwd: import.meta.dir,
+        env: {},
+        ownProcessGroup: true,
+        outputLimitBytes: TEST_OUTPUT_LIMIT,
+        retention: { standalone: true },
+      }
+    ).catch((error: unknown) => error)) as RawSubprocessRejection;
+
+    expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+    expect(failure[stream]).toHaveLength(TEST_OUTPUT_LIMIT);
+    const receivedBytes = failure.outputLimit?.receivedBytes ?? 0;
+    expect(failure.outputLimit).toEqual({
+      limitBytes: TEST_OUTPUT_LIMIT,
+      stream,
+      receivedBytes,
+    });
+    expect(receivedBytes).toBeGreaterThan(TEST_OUTPUT_LIMIT);
+    expect(failure.message).toContain(stream);
+    expect(failure.message).toContain(String(TEST_OUTPUT_LIMIT));
+    expect(failure.message).toContain(String(receivedBytes));
+    expect(failure.message).not.toContain('xxxx');
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }
+);
+
+posixOnly('an owned group keeps output of exactly the limit whole', async () => {
+  const result = await runSubprocess(
     { kind: 'host' },
     '/bin/bash',
-    ['-c', 'head -c 2097152 /dev/zero; /bin/sleep 30'],
-    { cwd: import.meta.dir, env: {}, ownProcessGroup: true, retention: { standalone: true } }
-  ).catch((error: unknown) => error)) as RawSubprocessRejection;
-
-  expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
-  expect(failure.stdout).toHaveLength(1024 * 1024);
-  expect(Date.now() - started).toBeLessThan(10_000);
+    ['-c', `head -c ${TEST_OUTPUT_LIMIT} /dev/zero | tr '\\0' x`],
+    {
+      cwd: import.meta.dir,
+      env: {},
+      ownProcessGroup: true,
+      outputLimitBytes: TEST_OUTPUT_LIMIT,
+      retention: { standalone: true },
+    }
+  );
+  expect(result.stdout).toBe('x'.repeat(TEST_OUTPUT_LIMIT));
 });
 
 posixOnly('evidence keeps no GitHub App token a command obtained after it started', async () => {
@@ -568,13 +645,38 @@ describe('subprocess input delivery', () => {
             'bash',
             ...invocation.args,
           ],
-          { input, timeout: undefined }
+          expect.objectContaining({ input, timeout: undefined })
         );
       } finally {
         execSpy.mockRestore();
       }
     }
   );
+});
+
+test('a container node that passes the output limit fails naming the limit', async () => {
+  const execSpy = spyOn(git, 'execFileAsync').mockRejectedValue(
+    Object.assign(new Error('stdout maxBuffer length exceeded'), {
+      code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+      stdout: 'partial',
+      stderr: '',
+    })
+  );
+  try {
+    const failure = (await runSubprocess(
+      { kind: 'container', containerId: 'limit-container' },
+      'bash',
+      ['-c', 'yes'],
+      { cwd: '/workspace', env: {}, retention: { standalone: true } }
+    ).catch((error: unknown) => error)) as RawSubprocessRejection;
+    expect(execSpy.mock.calls[0]?.[2]?.maxBuffer).toBe(NODE_OUTPUT_MAX_BYTES);
+    expect(failure.code).toBe('ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+    expect(failure.outputLimit).toEqual({ limitBytes: NODE_OUTPUT_MAX_BYTES });
+    expect(failure.message).toContain(String(NODE_OUTPUT_MAX_BYTES));
+    expect(failure.message).not.toContain('maxBuffer length exceeded');
+  } finally {
+    execSpy.mockRestore();
+  }
 });
 
 describe('buildSubprocessDockerArgs — bash/script env isolation', () => {

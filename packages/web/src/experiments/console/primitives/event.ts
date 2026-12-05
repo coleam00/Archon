@@ -71,6 +71,8 @@ export interface NodeTransitionEvent extends RunEventBase {
    * node kind: an AI node's output is already in the stream as the agent's messages.
    */
   output: NodeOutput | null;
+  /** Only populated for `completed`: the node's typed result (`structured_output`); null when it has none. */
+  structuredOutput: unknown;
   /** Only populated for `failed`: the engine's error for the node. */
   error: string | null;
   /**
@@ -215,6 +217,7 @@ function toNodeTransition(
     numTurns: readNumberOrNull(data, 'num_turns'),
     tokens: readTokens(data.tokens),
     output: transition === 'completed' ? readExecOutput(data) : null,
+    structuredOutput: transition === 'completed' ? (data.structured_output ?? null) : null,
     error: transition === 'failed' ? readStringOrNull(data, 'error') : null,
     failureKind: transition === 'failed' ? readStringOrNull(data, 'failure_kind') : null,
   };
@@ -513,6 +516,8 @@ export interface NodeRun {
   skipExpr: string | null;
   /** From the `node_completed` behind a `completed` state of a `bash:` or `script:` node. */
   output: NodeOutput | null;
+  /** The typed result from the same `node_completed`; null when it has none. */
+  structuredOutput: unknown;
   /** From the `node_failed` behind a `failed` state. */
   error: string | null;
   /** The failure kind from the same `node_failed`. */
@@ -598,9 +603,10 @@ function scanTransitions(
 function nodeResult(
   completed: NodeTransitionEvent | null,
   ended: NodeTransitionEvent | null
-): Pick<NodeRun, 'output' | 'error' | 'failureKind'> {
+): Pick<NodeRun, 'output' | 'structuredOutput' | 'error' | 'failureKind'> {
   return {
     output: completed?.output ?? null,
+    structuredOutput: completed?.structuredOutput ?? null,
     error: ended?.error ?? null,
     failureKind: ended?.failureKind ?? null,
   };

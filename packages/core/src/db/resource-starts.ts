@@ -36,12 +36,12 @@ import type {
 import {
   sourceReceiptInputSchema,
   preparedWorkflowLaunchSchema,
-  resourceStartBindingIntentSchema,
   checkoutHandoffSchema,
   forgeRefusalSchema,
   type ForgeRefusal,
 } from '@archon/workflows/schemas/resource-start';
 import { countStartLimits, storedLimitFields, type StartLimitColumns } from './start-limits';
+import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 export { readItemStartLimits } from './start-limits';
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import { getDatabase, getDialect } from './connection';
@@ -67,9 +67,11 @@ import {
 import { loadResourceCapacities } from '../config/concurrency-config';
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
+import { launchRunsStep } from './item-step';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { storableIntent } from './start-receipt-writes';
+import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toHydratedTimestamp } from './timestamps';
@@ -309,32 +311,37 @@ export async function hasStartReceiptForDelivery(
   return found.rows.length > 0;
 }
 
-export function parseStoredJson(value: unknown): unknown {
-  return typeof value === 'string' ? JSON.parse(value) : value;
-}
-
-/** Reverses `storableIntent` in `./start-receipt-writes`. */
-function readStoredIntent(
-  intent: unknown,
-  eventInputNames: unknown,
-  checkoutFrom: unknown,
-  itemKey: unknown,
-  startLimit: unknown,
-  grantsLimit: unknown
-): ResourceStartBindingIntent {
+/**
+ * Reverses `storableIntent` in `./start-receipt-writes`.
+ *
+ * The row is the argument rather than one parameter per column: the intent and the fields kept
+ * beside it are paired by construction, so a reader that gained a column could not be called
+ * with the arguments in a different order.
+ */
+function readStoredIntent(row: Record<string, unknown>): ResourceStartBindingIntent {
   const parsed = {
-    ...resourceStartBindingIntentSchema.parse(parseStoredJson(intent)),
-    ...storedLimitFields(startLimit, grantsLimit),
+    ...parseStoredResourceStartIntent(parseStoredJson(row.intent)),
+    ...storedLimitFields(row.start_limit, row.grants_limit),
   };
   const stored = withEventInputs(
-    typeof itemKey === 'string' ? { ...parsed, itemKey } : parsed,
-    eventInputNames
+    typeof row.item_key === 'string' ? { ...parsed, itemKey: row.item_key } : parsed,
+    row.event_input_names
   );
-  // A malformed hand-off throws like a malformed intent: read as absent, the start would
-  // run on the branch with no commit pin.
-  return checkoutFrom == null
-    ? stored
-    : { ...stored, checkoutFrom: checkoutHandoffSchema.parse(parseStoredJson(checkoutFrom)) };
+  const withOverrides =
+    row.start_overrides == null
+      ? stored
+      : {
+          ...stored,
+          startOverrides: startOverridesSchema.parse(parseStoredJson(row.start_overrides)),
+        };
+  // A malformed field beside the intent throws like a malformed intent: read as absent, the
+  // start would run on a config the operator did not choose, or with no commit pin.
+  return row.checkout_from == null
+    ? withOverrides
+    : {
+        ...withOverrides,
+        checkoutFrom: checkoutHandoffSchema.parse(parseStoredJson(row.checkout_from)),
+      };
 }
 
 function withEventInputs(
@@ -397,17 +404,7 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     ownerId: typeof row.preparation_owner === 'string' ? row.preparation_owner : null,
     error: typeof row.preparation_error === 'string' ? row.preparation_error : null,
     forgeRefusal: readForgeRefusal(row.forge_refusal),
-    intent:
-      row.intent == null
-        ? null
-        : readStoredIntent(
-            row.intent,
-            row.event_input_names,
-            row.checkout_from,
-            row.item_key,
-            row.start_limit,
-            row.grants_limit
-          ),
+    intent: row.intent == null ? null : readStoredIntent(row),
     requestStatus,
     disposition: requestDisposition,
   };
@@ -614,7 +611,6 @@ export function storedWorkflowName(launch: unknown): string | null {
     return null;
   }
 }
-
 export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
      SELECT r.id, r.resource_key, r.host_id, r.launch, r.created_at, r.queue_position,
        ${queueRankSql('r')} AS queue_rank,
@@ -624,7 +620,6 @@ export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
        FROM remote_agent_resource_start_requests r
       WHERE r.item_id = $1 AND r.status = 'queued'
       ORDER BY ${queueOrderSql('r')}`;
-
 export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemStart[]> {
   const result = await getDatabase().query<{
     id: string;
@@ -640,6 +635,7 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
   return result.rows.map(row => ({
     requestId: row.id,
     workflow: storedWorkflowName(row.launch),
+    role: launchRunsStep(row.launch),
     resource: row.resource_key,
     hostId: row.host_id,
     queuedAt: toHydratedTimestamp(row.created_at).toISOString(),
@@ -662,11 +658,6 @@ export async function withdrawQueuedResourceStart(
   id: string
 ): Promise<{ launch: PreparedWorkflowLaunch | null } | null> {
   return getDatabase().withTransaction(async query => {
-    // SQLite transactions are deferred. Write before taking the snapshot so a
-    // concurrent commit cannot make the later write fail its lock upgrade.
-    if (getDatabase().dialect === 'sqlite') {
-      await query('UPDATE remote_agent_resource_start_requests SET id = id WHERE id = $1', [id]);
-    }
     const selected = await query<{ launch: unknown }>(
       `SELECT launch FROM remote_agent_resource_start_requests WHERE id = $1 AND status = 'queued'${getDialect().rowLock()}`,
       [id]
@@ -699,13 +690,6 @@ export async function completeStartBindingPreparation(
   input: PreparedBindingInput & { ownerId: string }
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
   return getDatabase().withTransaction(async query => {
-    // See withdrawQueuedResourceStart: acquire SQLite's writer lock before the read.
-    if (getDatabase().dialect === 'sqlite') {
-      await query(
-        'UPDATE remote_agent_start_receipt_bindings SET binding_id = binding_id WHERE receipt_id = $1 AND binding_id = $2',
-        [input.receiptId, input.bindingId]
-      );
-    }
     const binding = await query<{
       intent: unknown;
       item_key: string | null;
@@ -724,7 +708,7 @@ export async function completeStartBindingPreparation(
       await resetStartBindingPreparation(input, query);
       return { status: 'held', hold };
     }
-    const persisted = resourceStartBindingIntentSchema.parse(parseStoredJson(row.intent));
+    const persisted = parseStoredResourceStartIntent(parseStoredJson(row.intent));
     const { limit, grants } = storedLimitFields(row.start_limit, row.grants_limit);
     const item = await namedItem(query, input, row.item_key);
     const counted = await countStartLimits(query, item, limit, grants, { ...input, persisted });
@@ -816,11 +800,6 @@ export async function returnQueuedStartToPreparation(input: {
   bindingId: string;
 }): Promise<PreparedWorkflowLaunch | null> {
   return getDatabase().withTransaction(async query => {
-    // See withdrawQueuedResourceStart: acquire SQLite's writer lock before the read.
-    if (getDatabase().dialect === 'sqlite')
-      await query('UPDATE remote_agent_resource_start_requests SET id = id WHERE id = $1', [
-        input.requestId,
-      ]);
     await lockAdmission(query);
     const selected = await query<{ launch: unknown }>(
       `SELECT launch FROM remote_agent_resource_start_requests

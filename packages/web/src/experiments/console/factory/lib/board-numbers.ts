@@ -17,6 +17,7 @@ import {
 } from '../../routes/board/standing';
 import type { FactoryWords } from './graph-view';
 import type { PackGraphStage } from './item-card';
+import { orderOf } from './work-orders';
 
 /** How many local calendar days the Merged column lists, today included. */
 export const MERGED_DAYS = 7;
@@ -57,6 +58,49 @@ export interface SetAside {
 }
 
 /**
+ * Whether the item is backlog and not set aside: every run recorded on it observes the item,
+ * no step of its own ever ran, and no step start waits on it. The role is the run's recorded
+ * `observes` fact, not an inference from `standing.runId`. A queued start uses the role its
+ * prepared launch recorded, so an observer rerun keeps the earlier verdict. Unprepared and
+ * skipped starts stay out, as does the engine's real `refused_start` question. A work order
+ * and its members are ordered work, never backlog.
+ */
+export function isSurveyedBacklog(read: ItemRead): boolean {
+  if (isOrder(read) || orderOf(read) !== undefined) return false;
+  if (read.ended !== null || read.merged !== null) return false;
+  if (read.questions.some(question => question.kind === 'refused_start')) return false;
+  if (read.held.length > 0 || read.skipped.length > 0) return false;
+  if (read.queued.some(start => start.role === 'step')) return false;
+  return read.runs.length > 0 && read.runs.every(run => run.observes);
+}
+
+/**
+ * The run whose outcome is the item's verdict; null when it has no run. A rerun that has not
+ * finished must not hide the verdict the previous run left, so the last run with an outcome
+ * speaks while the last run is in progress. A terminal last run speaks for itself: a failed
+ * or cancelled rerun reads as failed or cancelled, never as the older verdict.
+ */
+function latestSurveyRun(read: ItemRead): ItemRead['runs'][number] | null {
+  const last = read.runs.at(-1);
+  if (last === undefined) return null;
+  if (last.outcome !== null) return last;
+  const inProgress =
+    last.status === 'pending' || last.status === 'running' || last.status === 'paused';
+  if (!inProgress) return last;
+  return [...read.runs].reverse().find(run => run.outcome !== null) ?? last;
+}
+
+/** What a survey run that left no outcome reads as, so a running survey is not "no outcome". */
+const SURVEY_STATUS_WORDS: Record<ItemRead['runs'][number]['status'], string> = {
+  pending: 'Survey queued',
+  running: 'Surveying',
+  paused: 'Survey paused',
+  completed: 'No verdict',
+  failed: 'Survey failed',
+  cancelled: 'Survey cancelled',
+};
+
+/**
  * Whether the item is set aside: nothing moves it and nothing waits on a decision, and it did
  * not merge. An outcome finished it (standing `done` with no merge: the engine's end, or an
  * older run's final outcome), or it is at rest (its last run was cancelled or declared no
@@ -65,6 +109,7 @@ export interface SetAside {
  */
 export function setAsideOf(read: ItemRead, outcomeOf: OutcomeWords): SetAside | null {
   if (isOrder(read)) return null;
+  if (isSurveyedBacklog(read)) return null;
   const { state } = read.standing;
   const run = standingRun(read);
   const since = run?.completedAt ?? null;
@@ -92,12 +137,48 @@ export function projectSetAside(
   const at = (entry: SetAside): number => (entry.since === null ? 0 : ms(entry.since));
   return [
     ...items.flatMap(read => setAsideOf(read, wordsFor(read)) ?? []),
-    ...unplaced.map(({ read, why }) => ({
-      read,
-      why,
-      since: standingRun(read)?.startedAt ?? null,
-    })),
+    ...unplaced
+      .filter(({ read }) => !isSurveyedBacklog(read))
+      .map(({ read, why }) => ({
+        read,
+        why,
+        since: standingRun(read)?.startedAt ?? null,
+      })),
   ].sort((a, b) => at(b) - at(a));
+}
+
+export interface Surveyed {
+  read: ItemRead;
+  /** The run whose outcome is the verdict; the row opens it, so the two always agree. */
+  run: ItemRead['runs'][number];
+  /** The survey run's verdict, in the pack's words. */
+  verdict: string;
+  /** When that run finished, or started when its completion is not recorded. */
+  at: string;
+}
+
+/**
+ * The items only a survey has read, newest survey first: the ones `isSurveyedBacklog` names,
+ * with the verdict run's outcome worded by `wordsFor` (`outcomeWordsForRun`), or the verdict run's
+ * status while none has an outcome. `wordsFor` names the run so the words come from the pack
+ * that run recorded. They are backlog, not set aside, and no board group or number counts them.
+ */
+export function projectSurveyed(items: readonly ItemRead[], wordsFor: OutcomeWords): Surveyed[] {
+  return items
+    .flatMap(read => {
+      const run = isSurveyedBacklog(read) ? latestSurveyRun(read) : null;
+      if (run === null) return [];
+      return [
+        {
+          read,
+          run,
+          verdict:
+            run.outcome === null ? SURVEY_STATUS_WORDS[run.status] : wordsFor(run, run.outcome),
+          at: run.completedAt ?? run.startedAt,
+        },
+      ];
+    })
+    .sort((a, b) => ms(b.at) - ms(a.at));
 }
 
 /** Where `placeFor` puts a moving item: an in-flow stage's workflow, or none. */
@@ -169,8 +250,8 @@ export function packBoard(
 ): PackBoardGroups {
   const own = items.filter(read => read.standing.pack === pack);
   const placed = (read: ItemRead): boolean => place === undefined || place(read) !== undefined;
-  const moving = own.filter(read => isMoving(read) && placed(read));
-  const unplaced = own.filter(read => isMoving(read) && !placed(read));
+  const moving = own.filter(read => isMoving(read) && !isSurveyedBacklog(read) && placed(read));
+  const unplaced = own.filter(read => isMoving(read) && !isSurveyedBacklog(read) && !placed(read));
   const decide = own.filter(needsDecision);
   const merged = own
     .filter(read => read.standing.state === 'done' && read.merged !== null)

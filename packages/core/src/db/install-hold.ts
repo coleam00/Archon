@@ -15,7 +15,8 @@ import type { RunLimitState } from '@archon/workflows/schemas/run-limit';
 import { getDatabase } from './connection';
 import { INSTALL_HOLD_ID, lockAdmission, readInstallHold } from './resource-slots';
 import { readRunLimitWaiting } from './run-room';
-import { parseStoredJson, storedWorkflowName } from './resource-starts';
+import { parseStoredJson } from './stored-intent';
+import { storedWorkflowName } from './resource-starts';
 import { toHydratedTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
 import { storedStartCause } from './item-step';
@@ -29,12 +30,20 @@ export async function getInstallHold(): Promise<InstallHold | null> {
 
 /**
  * The run limit, how many run trees count against it and the queued starts only it holds now
- * (`readRunLimitWaiting`); null when no limit is set. Read under `lockAdmission` from the
- * decision the drain admits from, so a start reported waiting is one the next drain holds.
+ * (`readRunLimitWaiting`); null when no limit is set. Read from the decision the drain admits
+ * from, so a start reported waiting is one the next drain holds. On PostgreSQL it is read
+ * under `lockAdmission`. On SQLite it is a read-only snapshot that does not wait on another
+ * connection's writer lock: it skips the slot locks and dead-holder releases admission takes.
+ * It still queues behind this process's earlier database calls (`SqliteAdapter.serialize`).
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
   if ((await loadRunLimit()) === undefined) return null;
-  return getDatabase().withTransaction(async query => {
+  const db = getDatabase();
+  if (db.dialect === 'sqlite')
+    return db.withTransaction(query => readRunLimitWaiting(query, { readOnly: true }), {
+      readOnly: true,
+    });
+  return db.withTransaction(async query => {
     await lockAdmission(query);
     return readRunLimitWaiting(query);
   });

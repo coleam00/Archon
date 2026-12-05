@@ -103,10 +103,7 @@
       "@archon/workflows/workflow-discovery"
     ],
     "packages/cli/src/commands/workflow-continuation-source.test.ts": ["../utils/stdout"],
-    "packages/cli/src/commands/workflow-continuations.test.ts": [
-      "../utils/stdout",
-      "@archon/core/workflows/continuation-resume"
-    ],
+    "packages/cli/src/commands/workflow-continuations.test.ts": ["../utils/stdout"],
     "packages/cli/src/test-support/workflow-harness-checkout.ts": [
       "@archon/git",
       "@archon/isolation"
@@ -648,9 +645,6 @@
       "@archon/workflows/workflow-discovery"
     ],
     "packages/server/src/routes/webhooks.test.ts": ["@archon/paths"],
-    "packages/server/src/services/workflow-continuation-scheduler.test.ts": [
-      "@archon/core/workflows/continuation-resume"
-    ],
     "packages/server/src/services/workflow-resume-service.test.ts": [
       "@archon/core/db/conversations",
       "@archon/core/services/run-live-owner",
@@ -2564,10 +2558,6 @@
       "withRunLiveOwner"
     ],
     "packages/core/src/utils/error-formatter.ts": ["formatProviderFailure"],
-    "packages/core/src/workflows/continuation-resume.ts": [
-      "resumeRunContinuation",
-      "unverifiableSourceGuidance"
-    ],
     "packages/core/src/workflows/sql-host.ts": [
       "createWorkflowHostStore",
       "subscribeToSqlEventDoorbell",
@@ -2948,7 +2938,6 @@
       "loadWorkflowSource",
       "prepareWorkflowSource",
       "preparedWorkflowSourceRecord",
-      "recordSelectedWorkflow",
       "resolveRunSourceCapture",
       "withCapturedSource",
       "workflowSourceConfigFrom"

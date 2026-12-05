@@ -342,6 +342,7 @@ mock.module('../workflows/store-adapter', () => ({
         adopted_from_run_id: null,
         output_root: null,
         checkout_baseline: null,
+        files_retired_at: null,
         item_id: null,
       }),
       updateWorkflowRun: async () => {},
@@ -535,7 +536,6 @@ mock.module('@archon/workflows/run-source', () => ({
       },
     })
   ),
-  recordSelectedWorkflow: mock(() => Promise.resolve()),
   disposeWorkflowSource: mock(() => Promise.resolve()),
   resolveContinuationWorkflow: mock(() => Promise.resolve(undefined)),
   withCapturedSource: mock((body: Parameters<typeof withObservableCapturedSource>[1]) =>

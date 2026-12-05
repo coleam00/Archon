@@ -105,7 +105,7 @@ mock.module('@archon/paths/server-discovery', () => ({
 mock.module('@archon/paths/cli-command', () => ({
   publishArchonCliCommand: (): void => undefined,
   readArchonCliCommand: (): undefined => undefined,
-  archonCliShimPath: (): Record<string, string> => ({}),
+  archonCliShimPath: (): undefined => undefined,
   installArchonCliShim: (): string => {
     throw new Error('the boot test installs no archon shim');
   },
@@ -160,6 +160,8 @@ mock.module('@archon/paths', () => ({
   getSourceWebDistDir: (): string => '/tmp/web-dist',
 }));
 
+// Serve's scheduled cleanup, which runs run-file retention, starts once per boot.
+let cleanupSchedulerStarts = 0;
 mock.module('@archon/core', () => ({
   handleMessage: async (): Promise<void> => undefined,
   pool: {
@@ -169,6 +171,7 @@ mock.module('@archon/core', () => ({
   ConversationLockManager,
   classifyAndFormatError: (error: unknown): string => String(error),
   startCleanupScheduler: (): void => {
+    cleanupSchedulerStarts++;
     expect(retainsWorkspace('telegram')).toBe(true);
   },
   stopCleanupScheduler: (): void => undefined,
@@ -193,6 +196,7 @@ mock.module('@archon/core', () => ({
 }));
 mock.module('@archon/core/config/store-selection', () => ({
   loadStoreSelection: async (): Promise<'database'> => 'database',
+  loadOpenedStoreKind: async (): Promise<'sqlite'> => 'sqlite',
 }));
 
 const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inherited-port-token');
@@ -314,6 +318,7 @@ mock.module('./routes/webhooks', () => ({
 }));
 mock.module('@archon/core/workflows/source-plugins', () => ({
   loadWebhookSourcePlugins: async (): Promise<undefined> => undefined,
+  loadWebhookSourceEntries: async (): Promise<undefined> => undefined,
   createItemWaitObserver: (): undefined => undefined,
 }));
 const servedTriggerHosts: string[] = [];
@@ -731,9 +736,11 @@ describe('server platform composition', () => {
     })) as unknown as typeof Bun.serve);
     try {
       const { startServer } = await import('./index');
+      const before = cleanupSchedulerStarts;
       await startServer({ port: 12345, skipPlatformAdapters: true });
       expect(mockRegisterHostProviders).toHaveBeenCalledTimes(1);
       expect(retainsWorkspace('telegram')).toBe(true);
+      expect(cleanupSchedulerStarts).toBe(before + 1);
     } finally {
       serveSpy.mockRestore();
     }

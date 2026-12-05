@@ -28,7 +28,7 @@ export interface PendingInput {
 }
 
 /** Runs waiting on the user, for the pending-input banner, minus the ones dismissed this session. */
-export function usePendingInput(demoRuns: Run[], scope: Scope): PendingInput {
+export function usePendingInput(scope: Scope): PendingInput {
   // Pending-input runs the user has dismissed from the banner this session.
   // Not persisted — the run is still paused, so it re-surfaces on reload.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
@@ -37,14 +37,8 @@ export function usePendingInput(demoRuns: Run[], scope: Scope): PendingInput {
     skill.listRunsNeedingAttention
   );
   const pendingRuns = useMemo(
-    () =>
-      [
-        ...demoRuns.filter(
-          run => run.attention?.kind === 'awaiting_response' || run.attention?.kind === 'attention'
-        ),
-        ...(attentionRuns?.runs ?? []),
-      ].filter(run => scope === 'all' || run.projectId === scope),
-    [demoRuns, attentionRuns, scope]
+    () => (attentionRuns?.runs ?? []).filter(run => scope === 'all' || run.projectId === scope),
+    [attentionRuns, scope]
   );
 
   // Drop dismissed ids that are no longer pending so a run that pauses again

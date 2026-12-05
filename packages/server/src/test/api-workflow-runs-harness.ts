@@ -1,8 +1,6 @@
 /**
- * Shared scaffolding for the run-route tests: the module mocks, fakes, fixtures and
- * `makeApp`. Importing this module installs the mocks, so a test file imports it before
- * anything that reads a mocked module. Describes assign the mocked auth session and
- * ARCHON_HOME through the setters, since an imported binding cannot be assigned.
+ * Shared run-route test scaffolding. Import this before anything reads its module mocks;
+ * use the setters for the auth session and ARCHON_HOME.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { mock, beforeAll } from 'bun:test';
@@ -84,6 +82,7 @@ export const mockFindWorkflowRunsByIdPrefix = mock<IWorkflowStore['findWorkflowR
   async () => []
 );
 export const mockGetWorkflowRun = mock(async (_id: string) => null as null | MockWorkflowRun);
+export const mockUpdateWorkflowRunMetadataIfRunning = mock(async () => true);
 export const mockListDueWorkflowContinuations = mock<
   IWorkflowStore['listDueWorkflowContinuations']
 >(async () => []);
@@ -94,6 +93,9 @@ type ListWorkflowRunsOptions = Parameters<
 
 export const mockListWorkflowRuns = mock<
   (_options?: ListWorkflowRunsOptions) => Promise<MockWorkflowRun[]>
+>(async () => []);
+export const mockFindOpenWorkRuns = mock<
+  typeof import('@archon/core/db/workflows')['findOpenWorkRuns']
 >(async () => []);
 export const mockListAttentionQueueRows = mock(
   async (): Promise<AttentionRead<DashboardWorkflowRun>[]> => []
@@ -320,6 +322,7 @@ mock.module('@archon/paths', () => ({
   getStoragePathsForRoot: storagePathsForRootFake,
   getRunArtifactsDirForKey: (key: realStorage.ProjectStorageKey, runId: string): string =>
     join(storageRootFake(key), 'artifacts', 'runs', runId),
+  getRunArtifactsDirForRoot: realStorage.getRunArtifactsDirForRoot,
 }));
 
 mockAllWorkflowModules();
@@ -372,7 +375,11 @@ mock.module('@archon/core/db/codebases', () => ({
 export const mockFindLatestEnvironment = mock(
   async (): Promise<{ branch_name: string } | null> => null
 );
+export const mockGetIsolationEnvironment = mock(
+  async (_id: string): Promise<{ branch_name: string } | null> => null
+);
 mock.module('@archon/core/db/isolation-environments', () => ({
+  getById: mockGetIsolationEnvironment,
   listByCodebase: mock(async () => []),
   updateStatus: mock(async () => {}),
   findLatestByCodebaseAndWorkingPath: mockFindLatestEnvironment,
@@ -410,10 +417,12 @@ mock.module('@archon/core/db/workflows', () => ({
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   listWorkflowRuns: mockListWorkflowRuns,
+  findOpenWorkRuns: mockFindOpenWorkRuns,
   listDashboardRuns: mockListDashboardRuns,
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
   getWorkflowRunForAttention: mockGetWorkflowRun,
+  updateWorkflowRunMetadataIfRunning: mockUpdateWorkflowRunMetadataIfRunning,
   findChildRuns: mockFindChildRuns,
   cancelWorkflowRun: mockCancelWorkflowRun,
   deleteWorkflowRun: mockDeleteWorkflowRun,
@@ -431,6 +440,15 @@ export const mockCreateWorkflowEvent = mock(async (_event: unknown) => {});
 export const mockListEventsForRuns = mock(
   async (runIds: readonly string[], _types: readonly string[]) =>
     new Map<string, MockWorkflowEvent[]>(runIds.map(id => [id, []]))
+);
+export const mockListLatestEventTimes = mock(
+  async (runIds: readonly string[]) => new Map<string, Date | null>(runIds.map(id => [id, null]))
+);
+export const mockListLatestAgentMessages = mock(
+  async (runIds: readonly string[]) =>
+    new Map<string, { stepName: string; observedAt: string; text: string } | null>(
+      runIds.map(id => [id, null])
+    )
 );
 const unexpected = (name: string) => async (): Promise<never> => {
   throw new Error(`Unexpected ${name}`);
@@ -516,9 +534,10 @@ mock.module('@archon/core/db/item-landings', () => ({
 }));
 type ItemEndsDb = typeof import('@archon/core/db/item-ends');
 export const mockRecordItemEnd = mock<ItemEndsDb['recordItemEnd']>(unexpected('recordItemEnd'));
+export const mockGetHoldingItemEnd = mock<ItemEndsDb['getHoldingItemEnd']>(async () => null);
 mock.module('@archon/core/db/item-ends', () => ({
   ...unusedItemEnds,
-  getHoldingItemEnd: mock(async () => null),
+  getHoldingItemEnd: mockGetHoldingItemEnd,
   recordItemEnd: mockRecordItemEnd,
 }));
 
@@ -548,6 +567,8 @@ mock.module('@archon/core/db/item-asks', () => ({
 mock.module('@archon/core/db/workflow-events', () => ({
   listWorkflowEvents: mockListWorkflowEvents,
   listEventsForRuns: mockListEventsForRuns,
+  listLatestEventTimes: mockListLatestEventTimes,
+  listLatestAgentMessages: mockListLatestAgentMessages,
   createWorkflowEvent: mockCreateWorkflowEvent,
   listProviderEvents: mockListProviderEvents,
   PROVIDER_EVENT_ROW_TYPES,
@@ -657,6 +678,7 @@ export const MOCK_RUNNING_RUN = {
   adopted_from_run_id: null,
   output_root: null,
   checkout_baseline: null,
+  files_retired_at: null,
   item_id: null,
 } satisfies MockWorkflowRun;
 
@@ -686,6 +708,8 @@ export function makeDashboardWorkflowRun(run: WorkflowRun): DashboardWorkflowRun
   return {
     ...run,
     codebase_name: null,
+    item_key: null,
+    item_title: null,
     platform_type: null,
     worker_platform_id: null,
     parent_platform_id: null,

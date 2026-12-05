@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { mock, describe, test, expect, beforeEach } from 'bun:test';
+import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
 import { WorkflowStatusReadError } from './workflow-run-status';
 import { mockWorkflowRun } from '../test/mocks/workflow-run';
@@ -21,6 +21,7 @@ import {
   findOpenWorkRuns,
   findAdoptingRuns,
 } from './workflow-run-lists';
+import { getLog } from './workflow-run-shared';
 
 describe('workflow run lists', () => {
   beforeEach(() => {
@@ -70,9 +71,7 @@ describe('workflow run lists', () => {
             },
           ])
         )
-        .mockResolvedValueOnce(
-          createQueryResult([{ id: mockWorkflowRun.id, status: 'running', cnt: '1' }])
-        )
+        .mockResolvedValueOnce(createQueryResult([{ status: 'running', cnt: '1' }]))
         .mockResolvedValueOnce(
           createQueryResult([
             {
@@ -143,9 +142,7 @@ describe('workflow run lists', () => {
             },
           ])
         )
-        .mockResolvedValueOnce(
-          createQueryResult([{ id: mockWorkflowRun.id, status: 'running', cnt: '1' }])
-        )
+        .mockResolvedValueOnce(createQueryResult([{ status: 'running', cnt: '1' }]))
         .mockResolvedValueOnce(createQueryResult([]));
 
       const result = await listDashboardRuns();
@@ -173,9 +170,7 @@ describe('workflow run lists', () => {
             },
           ])
         )
-        .mockResolvedValueOnce(
-          createQueryResult([{ id: mockWorkflowRun.id, status: 'running', cnt: '1' }])
-        )
+        .mockResolvedValueOnce(createQueryResult([{ status: 'running', cnt: '1' }]))
         .mockResolvedValueOnce(
           createQueryResult([
             {
@@ -217,9 +212,7 @@ describe('workflow run lists', () => {
             },
           ])
         )
-        .mockResolvedValueOnce(
-          createQueryResult([{ id: mockWorkflowRun.id, status: 'running', cnt: '1' }])
-        )
+        .mockResolvedValueOnce(createQueryResult([{ status: 'running', cnt: '1' }]))
         .mockResolvedValueOnce(
           createQueryResult([
             {
@@ -278,9 +271,9 @@ describe('workflow run lists', () => {
     test('filters by multiple statuses and totals their counts', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([])).mockResolvedValueOnce(
         createQueryResult([
-          { id: mockWorkflowRun.id, status: 'running', cnt: '2' },
-          { id: 'paused', status: 'paused', cnt: '3' },
-          { id: 'completed', status: 'completed', cnt: '4' },
+          { status: 'running', cnt: '2' },
+          { status: 'paused', cnt: '3' },
+          { status: 'completed', cnt: '4' },
         ])
       );
 
@@ -290,6 +283,24 @@ describe('workflow run lists', () => {
       expect(String(mockQuery.mock.calls[0]?.[0])).toContain('r.status IN ($1, $2)');
       expect(mockQuery.mock.calls[0]?.[1]).toEqual(['running', 'paused', 50, 0]);
       expect(mockQuery).toHaveBeenCalledTimes(2);
+    });
+
+    // The counts name no run, so an unsupported status pays one lookup to name one. A row
+    // deleted between the count and the lookup must still reject with the status error.
+    test('rejects an unsupported count status even when its run has vanished', async () => {
+      mockQuery
+        .mockResolvedValueOnce(createQueryResult([]))
+        .mockResolvedValueOnce(createQueryResult([{ status: 'unexpected', cnt: '1' }]))
+        .mockResolvedValueOnce(createQueryResult([]));
+
+      const result = listDashboardRuns({ codebaseId: 'codebase-1' });
+
+      await expect(result).rejects.toBeInstanceOf(WorkflowStatusReadError);
+      await expect(result).rejects.toMatchObject({
+        workflowRunId: null,
+        storedStatus: 'unexpected',
+      });
+      expect(mockQuery.mock.calls[2]?.[1]).toEqual(['codebase-1', 'unexpected']);
     });
   });
 
@@ -339,9 +350,59 @@ describe('workflow run lists', () => {
     });
   });
 
-  // Open-work inbox (#2747): the query IS the semantics — terminal failed runs
-  // with no adopting successor — so assert the statement's shape.
   describe('open-work inbox', () => {
+    test.each([new Date(NaN), 'not-a-date'])(
+      'excludes an unreadable required start time without hiding healthy runs',
+      async started_at => {
+        const healthy = { ...mockWorkflowRun, id: 'healthy', status: 'failed' as const };
+        mockQuery.mockResolvedValueOnce(
+          createQueryResult([{ ...healthy, id: 'bad-time', started_at }, healthy])
+        );
+        const log = spyOn(getLog(), 'error').mockImplementation(() => {});
+        try {
+          expect(await findOpenWorkRuns({ limit: null })).toEqual([healthy]);
+          expect(log.mock.calls).toEqual([
+            [{ workflowRunId: 'bad-time' }, 'open_work_run_normalization_failed'],
+          ]);
+        } finally {
+          log.mockRestore();
+        }
+      }
+    );
+
+    test.each([
+      '{"private-origin-sentinel":',
+      JSON.stringify({ conversationId: 7, private: 'private-origin-sentinel' }),
+    ])('excludes an unreadable candidate while preserving healthy runs', async origin => {
+      const healthyRoot = { ...mockWorkflowRun, id: 'healthy-root', status: 'failed' as const };
+      const healthyChild = {
+        ...healthyRoot,
+        id: 'healthy-child',
+        parent_run_id: healthyRoot.id,
+      };
+      mockQuery.mockResolvedValueOnce(
+        createQueryResult([
+          healthyRoot,
+          { ...healthyRoot, id: 'unreadable-run', origin },
+          healthyChild,
+        ])
+      );
+      const log = spyOn(getLog(), 'error').mockImplementation(() => {});
+      try {
+        expect(await findOpenWorkRuns({ limit: null })).toEqual([healthyRoot, healthyChild]);
+        expect(log.mock.calls).toEqual([
+          [{ workflowRunId: 'unreadable-run' }, 'open_work_run_normalization_failed'],
+        ]);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    test('findOpenWorkRuns still rejects a query failure', async () => {
+      mockQuery.mockRejectedValueOnce(new Error('offline'));
+      await expect(findOpenWorkRuns({ limit: null })).rejects.toThrow('offline');
+    });
+
     test('findOpenWorkRuns filters to failed runs with no adopter', async () => {
       let capturedSql = '';
       mockQuery.mockImplementationOnce((...args: unknown[]) => {

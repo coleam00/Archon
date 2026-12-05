@@ -59,7 +59,7 @@ describe('a bun test process never inherits the operator database', () => {
 
 describe('a bun test process never reads the operator git config', () => {
   it(
-    'gives git a private global config, whatever the shell exports',
+    'gives git a private global config and no automatic maintenance, whatever the shell exports',
     async () => {
       const operatorRoot = mkdtempSync(join(tmpdir(), 'archon-operator-gitconfig-'));
       const operatorConfig = join(operatorRoot, '.gitconfig');
@@ -82,8 +82,12 @@ describe('a bun test process never reads the operator git config', () => {
         expect({ code, stderr }).toMatchObject({ code: 0 });
         const report = stdout.split('\n').find(line => line.includes('gitGlobalConfig'));
         expect(report).toBeDefined();
-        const { gitGlobalConfig } = JSON.parse(report ?? '{}') as { gitGlobalConfig: string };
+        const { gitGlobalConfig, maintenanceAuto } = JSON.parse(report ?? '{}') as {
+          gitGlobalConfig: string;
+          maintenanceAuto: string;
+        };
         expect(gitGlobalConfig).not.toBe(operatorConfig);
+        expect(maintenanceAuto).toBe('false');
         expect(existsSync(operatorConfig)).toBe(false);
         privateConfig = gitGlobalConfig;
       } finally {
@@ -91,6 +95,36 @@ describe('a bun test process never reads the operator git config', () => {
         // The child's exit does not run its cleanup hook under `bun test`.
         if (privateConfig) rmSync(privateConfig, { force: true });
       }
+    },
+    testTimeout(30_000)
+  );
+});
+
+describe('a bun test process never observes the operator webhook sources', () => {
+  it(
+    'starts with no sources file, whatever the shell exports',
+    async () => {
+      // The sources file an operator's shell, or the Archon node a suite runs in, names.
+      // CI never sets it, so only this test fails when the preload stops resetting it.
+      const operatorSources = join(tmpdir(), 'archon-operator-sources.json');
+      const child = Bun.spawn(
+        bunTestCommand([join(import.meta.dir, 'fixtures', 'webhook-sources.fixture.ts')]),
+        {
+          cwd: join(repoRoot, 'packages', 'cli'),
+          env: bunTestEnv({ ...process.env, ARCHON_WEBHOOK_SOURCES: operatorSources }),
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect({ code, stderr }).toMatchObject({ code: 0 });
+      const report = stdout.split('\n').find(line => line.includes('webhookSources'));
+      expect(report).toBeDefined();
+      expect(JSON.parse(report ?? '{}')).toEqual({ webhookSources: '' });
     },
     testTimeout(30_000)
   );

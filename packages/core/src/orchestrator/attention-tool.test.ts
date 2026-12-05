@@ -61,6 +61,7 @@ function pausedRun(
     adopted_from_run_id: null,
     output_root: join(getArchonWorkspacesPath(), ...codebase.name.split('/')),
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   };
 }
@@ -330,6 +331,58 @@ describe('attention tool', () => {
     ).toContain("nothing matches item 'ask:1'");
     expect(answerWorkflow).not.toHaveBeenCalled();
     expect(respondToWorkflow).not.toHaveBeenCalled();
+  });
+
+  // The install's due continuations are each a run's: an actor sees only their own.
+  test('due continuations no waker resumes show an actor their own runs and the commands, and take no answer', async () => {
+    const mine = { ...webGate, user_id: 'user-1' };
+    const theirs = { ...apiAsk, user_id: 'user-2' };
+    const wakeWith = ['archon workflow wake schedule install', 'archon serve'];
+    const noWaker: AttentionQueueItemWithoutRun = {
+      kind: 'no_waker',
+      ref: 'no-waker',
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      continuations: [mine, theirs].map(run => ({
+        runId: run.id,
+        workflow: run.workflow_name,
+        project: null,
+      })),
+      lastPass: null,
+      wakeWith,
+    };
+    const { tool, answerWorkflow, respondToWorkflow } = harness(
+      [mine, theirs],
+      null,
+      { kind: 'user', userId: 'user-1' },
+      [noWaker]
+    );
+    const shown = listed(await tool.handler({ action: 'list' })).find(
+      item => item.kind === 'no_waker'
+    );
+    expect(shown).toMatchObject({
+      continuations: [{ runId: 'run-gate', workflow: 'deliver', project: null }],
+      wakeWith,
+    });
+    const answered = await tool.handler({ action: 'answer', item: 'no-waker', choose: '["x"]' });
+    expect(answered).toContain(
+      'It takes no answer: start a waker with archon workflow wake schedule install'
+    );
+    expect(answered).not.toContain('run-api');
+    expect(answerWorkflow).not.toHaveBeenCalled();
+    expect(respondToWorkflow).not.toHaveBeenCalled();
+
+    // Someone with no due run of their own is not shown the item at all.
+    const other = harness([theirs], null, { kind: 'user', userId: 'user-1' }, [
+      { ...noWaker, continuations: noWaker.continuations.slice(1) },
+    ]);
+    expect(await other.tool.handler({ action: 'list' })).not.toContain('no-waker');
+    expect(
+      await other.tool.handler({ action: 'answer', item: 'no-waker', choose: '["x"]' })
+    ).toContain("nothing matches item 'no-waker'");
   });
 
   // An ask a completed run left is held to that run's rule: its starter, or an admin.

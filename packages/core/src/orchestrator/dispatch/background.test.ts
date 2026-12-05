@@ -201,6 +201,7 @@ const mockCreateWorkflowRun = mock<IWorkflowStore['createWorkflowRun']>(() => {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   });
 });
@@ -312,8 +313,9 @@ mock.module('../../utils/error-formatter', () => ({
   classifyAndFormatError: mock((err: Error) => `⚠️ Error: ${err.message}`),
 }));
 
+const mockDiscoverWorkflowsWithConfig = mock(() => Promise.resolve({ workflows: [], errors: [] }));
 mock.module('@archon/workflows/workflow-discovery', () => ({
-  discoverWorkflowsWithConfig: mock(() => Promise.resolve({ workflows: [], errors: [] })),
+  discoverWorkflowsWithConfig: mockDiscoverWorkflowsWithConfig,
 }));
 // Resolves to a paused result so dispatchBackgroundWorkflow's fire-and-forget
 // tail is a no-op (no result card is surfaced to the parent conversation).
@@ -379,9 +381,6 @@ const mockPrepareWorkflowSource = mock<typeof WorkflowRunSource.prepareWorkflowS
       },
     })
 );
-const mockRecordSelectedWorkflow = mock<typeof WorkflowRunSource.recordSelectedWorkflow>(() =>
-  Promise.resolve()
-);
 const capturedSourceOwnerCalls: string[] = [];
 
 mock.module('@archon/workflows/executor', () => ({
@@ -406,7 +405,6 @@ mock.module('@archon/workflows/run-source', () => ({
   }),
   // Bun merges module mocks: stub each capture export to avoid real I/O.
   prepareWorkflowSource: mockPrepareWorkflowSource,
-  recordSelectedWorkflow: mockRecordSelectedWorkflow,
   disposeWorkflowSource: mock(() => Promise.resolve()),
   resolveContinuationWorkflow: mock(() => Promise.resolve(undefined)),
   withCapturedSource: mock((body: Parameters<typeof withObservableCapturedSource>[1]) =>
@@ -552,6 +550,15 @@ describe('dispatchBackgroundWorkflow', () => {
   /** Let the fire-and-forget execution tail settle before the test ends. */
   async function flushBackgroundExecution(): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 0));
+  }
+
+  /** The engine loads the executor on submit, so execution starts after dispatch returns. */
+  async function executionStarted(): Promise<void> {
+    const deadline = Date.now() + 2_000;
+    while (mockExecuteWorkflow.mock.calls.length === 0 && Date.now() < deadline) {
+      await Bun.sleep(1);
+    }
+    expect(mockExecuteWorkflow).toHaveBeenCalled();
   }
 
   beforeEach(() => {
@@ -811,6 +818,33 @@ describe('dispatchBackgroundWorkflow', () => {
     }
   );
 
+  test('a run ended by its own cancel node posts one card that names the node', async () => {
+    mockExecuteWorkflow.mockResolvedValueOnce({
+      success: true,
+      workflowRunId: 'run-1',
+      cancelledByNode: { nodeId: 'stop', reason: 'nothing to ship' },
+    });
+    await dispatchBackgroundWorkflow(
+      makeRoutingCtx(),
+      makeWorkflow({ worktree: { enabled: false } })
+    );
+    await flushBackgroundExecution();
+    const cards = platform.sendMessage.mock.calls.filter(
+      call => call[2]?.category === 'workflow_result'
+    );
+    expect(cards).toEqual([
+      [
+        'parent-conv',
+        "Ended by the workflow at node 'stop': nothing to ship",
+        {
+          category: 'workflow_result',
+          segment: 'new',
+          workflowResult: { workflowName: 'bg-workflow', runId: 'run-1' },
+        },
+      ],
+    ]);
+  });
+
   test('reports execution rejection without an unowned terminal write', async () => {
     const workflow = makeWorkflow({ worktree: { enabled: false } });
     mockExecuteWorkflow.mockRejectedValueOnce(new Error('exec boom'));
@@ -844,6 +878,7 @@ describe('dispatchBackgroundWorkflow', () => {
     const workflow = makeWorkflow({ worktree: { enabled: false } });
 
     await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
+    await executionStarted();
 
     // Policy opt-out: no isolation resolution attempted at all.
     expect(mockResolve).not.toHaveBeenCalled();
@@ -868,6 +903,7 @@ describe('dispatchBackgroundWorkflow', () => {
 
     try {
       await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
+      await executionStarted();
 
       expect(capturedSourceOwnerCalls).toEqual(['hold:/capture', 'hold:/capture', 'adopt']);
       expect(runLiveOwnerCalls).toEqual(['start:prepared-run-id', 'create']);
@@ -887,7 +923,15 @@ describe('dispatchBackgroundWorkflow', () => {
   test('keeps holding the capture when the dispatch gives up after taking it', async () => {
     // No run exists to own the bytes, so the wrapper must reclaim them — one leaked tree
     // per failed dispatch otherwise, on the console's default path.
-    mockRecordSelectedWorkflow.mockRejectedValueOnce(new Error('capture manifest is read-only'));
+    mockDiscoverWorkflowsWithConfig.mockRejectedValueOnce(new Error('capture is unreadable'));
+    const prepared = await mockPrepareWorkflowSource(
+      {} as Parameters<typeof WorkflowRunSource.prepareWorkflowSource>[0],
+      { sourceRoot: '/origin' }
+    );
+    mockPrepareWorkflowSource.mockResolvedValueOnce({
+      ...prepared,
+      manifest: { ...prepared.manifest, scopes: ['project'] },
+    });
     const workflow = makeWorkflow({ worktree: { enabled: false } });
 
     await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
@@ -1091,6 +1135,7 @@ describe('dispatchBackgroundWorkflow', () => {
     );
 
     await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
+    await executionStarted();
 
     // Without an explicit opt-out, the worker gets its own per-run task checkout.
     expect(mockResolve).toHaveBeenCalledTimes(1);
@@ -1152,6 +1197,7 @@ describe('dispatchBackgroundWorkflow', () => {
       }),
       makeWorkflow()
     );
+    await executionStarted();
     expect(mockAdoptionMetadata.mock.calls).toEqual([
       [
         env.id,
@@ -1354,6 +1400,7 @@ describe('dispatchBackgroundWorkflow', () => {
       }),
       workflow
     );
+    await executionStarted();
 
     const resolveRequest = mockResolve.mock.calls[0]?.[0];
     expect(resolveRequest?.hints).toMatchObject({

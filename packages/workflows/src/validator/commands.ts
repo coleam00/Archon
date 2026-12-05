@@ -1,14 +1,20 @@
 import { join } from 'path';
-import { readFile, stat } from 'fs/promises';
+import { readFile } from 'fs/promises';
 import { getCommandFolderSearchPaths, getHomeCommandsPath, findCommandFiles } from '@archon/paths';
 import type { DagNode } from '../schemas';
 import { isAgentNode, isLoopNode } from '../schemas';
-import { BUNDLED_COMMANDS, isBinaryBuild } from '../defaults/bundled-defaults';
-import { bundlesPackagedResources } from '../defaults/bundle-inventory';
 import { isValidCommandName } from '../command-validation';
 import { findSimilar } from '../utils/fuzzy-match';
-import { parsePackagedResourceReference } from '../packaged-workflow';
-import { liveSourceRoots, packagedWorkflowDirectory } from '../workflow-source';
+import {
+  parsePackagedResourceReference,
+  type PackagedResourceReference,
+} from '../packaged-workflow';
+import { liveSourceRoots } from '../workflow-source';
+import {
+  packagedCommandProblem,
+  resolvePackagedCommand,
+  type PackagedCommand,
+} from '../packaged-command';
 import type { ResourceValidation } from './context';
 import type { CommandValidationResult, ValidationConfig, ValidationIssue } from './types';
 import { getLog } from './log';
@@ -75,16 +81,13 @@ async function resolveCommandInDir(rootDir: string, commandName: string): Promis
  *   1. Repo-local — `<cwd>/.archon/commands/` and configured folders
  *   2. Home-scoped — `~/.archon/commands/` (personal helpers, reusable across repos)
  *
- * Bundled commands are always packaged (`pack/workflow/name`) and resolve above.
+ * The caller handles packaged references using the packaged resolver.
  */
 async function resolveCommand(
   commandName: string,
   cwd: string,
   config?: ValidationConfig
 ): Promise<string | null> {
-  const packaged = parsePackagedResourceReference(commandName);
-  if (packaged !== null) return resolvePackagedCommand(commandName, packaged, cwd, config);
-
   // Each scope is walked 1 subfolder deep by basename — so `triage/review.md`
   // is resolvable as `review`. This matches the workflows/scripts discovery
   // convention and makes the listed commands in `discoverAvailableCommands`
@@ -110,32 +113,26 @@ async function resolveCommand(
   return null;
 }
 
-async function resolvePackagedCommand(
-  commandName: string,
-  packaged: NonNullable<ReturnType<typeof parsePackagedResourceReference>>,
+function validatePackagedCommand(
+  packaged: PackagedResourceReference,
   cwd: string,
   config: ValidationConfig | undefined
-): Promise<string | null> {
-  if (packaged.owner.source === 'bundled') {
-    if (config?.loadDefaultCommands === false) return null;
-    if (isBinaryBuild()) {
-      return commandName in BUNDLED_COMMANDS ? `[bundled:${commandName}]` : null;
-    }
-    if (!(await bundlesPackagedResources(packaged.owner.pack))) return null;
-  }
-  const workflowDir = await packagedWorkflowDirectory(liveSourceRoots(cwd), packaged.owner);
-  if (workflowDir === null) return null;
-  const path = join(workflowDir, 'commands', `${packaged.name}.md`);
-  try {
-    return (await stat(path)).isFile() ? path : null;
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') return null;
-    getLog().error({ err, path, commandName }, 'packaged_command_inspection_failed');
-    throw new Error(`Cannot inspect packaged command '${commandName}': ${err.message}`, {
-      cause: err,
-    });
-  }
+): Promise<PackagedCommand> {
+  return resolvePackagedCommand(liveSourceRoots(cwd), packaged, {
+    loadDefaultCommands: config?.loadDefaultCommands,
+  });
+}
+
+function packagedCommandIssue(
+  name: string,
+  resolved: PackagedCommand
+): Pick<ValidationIssue, 'level' | 'message' | 'hint'> | undefined {
+  if (resolved.kind === 'found') return undefined;
+  return {
+    level: 'error',
+    message: packagedCommandProblem(name, resolved),
+    ...(resolved.kind === 'not_found' ? { hint: `Create ${resolved.tried.join(' or ')}` } : {}),
+  };
 }
 
 /**
@@ -173,6 +170,17 @@ async function validateCommandReference(
     return false;
   }
 
+  const packaged = parsePackagedResourceReference(commandName);
+  if (packaged !== null) {
+    const resolved = await validatePackagedCommand(
+      packaged,
+      validation.sourceRoot,
+      validation.config
+    );
+    const issue = packagedCommandIssue(packaged.name, resolved);
+    if (issue !== undefined) validation.issues.push({ ...issue, nodeId, field });
+    return true;
+  }
   const resolved = await resolveCommand(commandName, validation.sourceRoot, validation.config);
   if (!resolved) {
     const similar = findSimilar(commandName, [...validation.availableCommands]);
@@ -212,6 +220,13 @@ export async function validateCommand(
     return { commandName, valid: false, issues };
   }
 
+  const packaged = parsePackagedResourceReference(commandName);
+  if (packaged !== null) {
+    const resolved = await validatePackagedCommand(packaged, cwd, config);
+    const issue = packagedCommandIssue(packaged.name, resolved);
+    if (issue !== undefined) issues.push({ ...issue, field: 'file' });
+    return { commandName, valid: issues.length === 0, issues };
+  }
   const resolved = await resolveCommand(commandName, cwd, config);
   if (!resolved) {
     const availableCommands = await discoverAvailableCommands(cwd, config);
@@ -230,27 +245,24 @@ export async function validateCommand(
     return { commandName, valid: false, issues };
   }
 
-  // For non-bundled commands, check file is non-empty
-  if (!resolved.startsWith('[bundled:')) {
-    try {
-      const content = await readFile(resolved, 'utf-8');
-      if (content.trim().length === 0) {
-        issues.push({
-          level: 'error',
-          field: 'content',
-          message: `Command file '${commandName}' is empty`,
-          hint: `Add prompt content to ${resolved}`,
-        });
-      }
-    } catch (e) {
-      const err = e as Error;
+  try {
+    const content = await readFile(resolved, 'utf-8');
+    if (content.trim().length === 0) {
       issues.push({
         level: 'error',
-        field: 'file',
-        message: `Cannot read command file '${commandName}': ${err.message}`,
-        hint: 'Check file permissions',
+        field: 'content',
+        message: `Command file '${commandName}' is empty`,
+        hint: `Add prompt content to ${resolved}`,
       });
     }
+  } catch (e) {
+    const err = e as Error;
+    issues.push({
+      level: 'error',
+      field: 'file',
+      message: `Cannot read command file '${commandName}': ${err.message}`,
+      hint: 'Check file permissions',
+    });
   }
 
   return {

@@ -11,7 +11,9 @@ import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 const root = await mkdtemp(join(tmpdir(), 'archon-codebase-delete-'));
 const db = new SqliteAdapter(join(root, 'test.db'));
 const registrar = new SqliteAdapter(join(root, 'test.db'));
-await registrar.query('SELECT 1');
+// The registrar waits on the deletion that shares its event loop: with a zero busy
+// timeout it waits in the adapter's async backoff instead of blocking that loop.
+await registrar.query('PRAGMA busy_timeout = 0');
 let afterContainerRead: (() => Promise<void>) | undefined;
 const withTransaction: IDatabase['withTransaction'] = fn =>
   db.withTransaction(query =>
@@ -104,63 +106,34 @@ test('deletion refuses a container registered after the caller snapshot and pres
   expect(await getCodebase(project.id)).toBeNull();
 });
 
-test('a concurrent registration invalidates the SQLite snapshot and deletion retries the guard', async () => {
+test('a registration racing deletion waits for it and cannot leave an orphan', async () => {
   const { createCodebase, deleteCodebase, getCodebase } = await import('./codebases');
   const project = await createCodebase({
     name: 'concurrent-delete',
     default_cwd: '/repos/concurrent-delete',
   });
+  let registration: Promise<unknown> | undefined;
   afterContainerRead = async () => {
-    await registrar.query(
-      `INSERT INTO remote_agent_isolation_environments
-       (id, codebase_id, workflow_id, workflow_type, provider, working_path, branch_name, status)
-       VALUES ('concurrent-container', $1, 'test', 'workflow', 'container', '/missing', '', 'active')`,
-      [project.id]
-    );
-  };
-  await expect(deleteCodebase(project.id)).rejects.toThrow('concurrent-container');
-  expect(afterContainerRead).toBeUndefined();
-  expect(await getCodebase(project.id)).not.toBeNull();
-  expect(
-    (
-      await registrar.query<{ status: string }>(
-        "SELECT status FROM remote_agent_isolation_environments WHERE id = 'concurrent-container'"
+    // Issued after the guard read; the deletion holds the write lock, so it cannot land
+    // between that read and the delete.
+    // Settled to its error here: on Windows, Bun's `.rejects` on a promise started inside
+    // the adapter's transaction scope can block the event loop (see sqlite-resources.ts).
+    registration = registrar
+      .query(
+        `INSERT INTO remote_agent_isolation_environments
+         (id, codebase_id, workflow_id, workflow_type, provider, working_path, branch_name, status)
+         VALUES ('concurrent-container', $1, 'test', 'workflow', 'container', '/missing', '', 'active')`,
+        [project.id]
       )
-    ).rows[0]?.status
-  ).toBe('active');
-});
-
-test('workspace deletion refuses a worktree registered during cleanup and succeeds after cleanup', async () => {
-  const { createCodebase, deleteCodebase, getCodebase } = await import('./codebases');
-  const project = await createCodebase({
-    name: 'late-worktree',
-    default_cwd: '/repos/late-worktree',
-  });
-  afterContainerRead = async () => {
-    await registrar.query(
-      `INSERT INTO remote_agent_isolation_environments
-       (id, codebase_id, workflow_id, workflow_type, provider, working_path, branch_name, status)
-       VALUES ('late-worktree', $1, 'test', 'workflow', 'worktree', '/repos/late-worktree/branch', 'branch', 'active')`,
-      [project.id]
-    );
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      );
   };
-  await expect(deleteCodebase(project.id, { requireWorktreeCleanup: true })).rejects.toThrow(
-    'late-worktree'
-  );
+  await deleteCodebase(project.id);
   expect(afterContainerRead).toBeUndefined();
-  expect(await getCodebase(project.id)).not.toBeNull();
-  expect(
-    (
-      await db.query<{ status: string }>(
-        "SELECT status FROM remote_agent_isolation_environments WHERE id = 'late-worktree'"
-      )
-    ).rows[0]?.status
-  ).toBe('active');
-  await db.query(
-    "UPDATE remote_agent_isolation_environments SET status = 'destroyed' WHERE id = 'late-worktree'"
-  );
-  await deleteCodebase(project.id, { requireWorktreeCleanup: true });
   expect(await getCodebase(project.id)).toBeNull();
+  expect(await registration).toMatchObject({ code: 'SQLITE_CONSTRAINT_FOREIGNKEY' });
 });
 
 for (const replacement of [

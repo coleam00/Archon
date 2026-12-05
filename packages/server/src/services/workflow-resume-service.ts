@@ -8,14 +8,15 @@ import {
   type ContinuationAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
+import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
+import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 
 const log = createLogger('workflow-resume-service');
-const CONTINUATION_SCAN_INTERVAL_MS = 5_000;
 let continuationScheduler: ReturnType<typeof setInterval> | undefined;
 let scanInProgress = false;
 
@@ -209,7 +210,10 @@ async function admitFromServer(
             return;
           let message: string;
           let resultRunId: string;
-          if (result.success) {
+          if ('cancelledByNode' in result) {
+            message = cancelledByNodeLabel(result.cancelledByNode);
+            resultRunId = result.workflowRunId;
+          } else if (result.success) {
             if (result.summary === undefined) return;
             message = result.summary;
             resultRunId = result.workflowRunId;
@@ -293,8 +297,20 @@ export function startWorkflowContinuationScheduler(
       void wakeDueWorkflowContinuations(host.deps.store, new Date(), (run, cursor) =>
         admitFromServer(host, run, resolveDestination, cursor)
       )
+        .then(
+          outcomes =>
+            outcomes.some(outcome => outcome.kind === 'failed' || outcome.deferError !== undefined)
+              ? ['a continuation failed; archon workflow runs shows which']
+              : [],
+          (error: unknown) => {
+            log.error({ err: error }, 'workflow_continuation_scan_failed');
+            return [error instanceof Error ? error.message : String(error)];
+          }
+        )
+        // The record attention reads to tell that a waker passes (`wakerAbsence`).
+        .then(errors => recordWakePass('watch', errors.length === 0, errors))
         .catch((error: unknown) => {
-          log.error({ err: error }, 'workflow_continuation_scan_failed');
+          log.warn({ err: error }, 'workflow_continuation_pass_record_failed');
         })
         .finally(() => {
           scanInProgress = false;
@@ -303,7 +319,7 @@ export function startWorkflowContinuationScheduler(
     onTick?.();
   };
   tick();
-  continuationScheduler = setInterval(tick, CONTINUATION_SCAN_INTERVAL_MS);
+  continuationScheduler = setInterval(tick, WAKE_PASS_INTERVAL_MS);
   continuationScheduler.unref?.();
 }
 

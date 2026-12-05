@@ -33,6 +33,7 @@ function run(id: string, itemId: string, workflow: string, startedAt: string): W
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: itemId,
   };
 }
@@ -159,6 +160,7 @@ function source(world: World = {}): ItemWindowSource {
               {
                 requestId: `start-${itemId}`,
                 workflow: 'review',
+                role: 'step',
                 resource: 'review',
                 hostId: 'host',
                 queuedAt: '2026-11-04T00:00:00.000Z',

@@ -161,10 +161,9 @@ export function createSqlStateDocumentStore(
     const db = database();
     const project = stateScopeKey(input.scope);
     // Writers to one document serialize, so a write never loses a race for its revision
-    // and only an explicit ifRevision mismatch fails. SQLite has one writer: a commit that
-    // read a stale snapshot fails with SQLITE_BUSY_SNAPSHOT and the adapter reruns this
-    // block. PostgreSQL READ COMMITTED needs a lock that also covers the first revision,
-    // before any row exists to lock.
+    // and only an explicit ifRevision mismatch fails. SQLite has one writer, and the adapter
+    // takes its lock at BEGIN, before this block reads. PostgreSQL READ COMMITTED needs a
+    // lock that also covers the first revision, before any row exists to lock.
     return db.withTransaction(async txQuery => {
       if (db.dialect === 'postgres')
         await txQuery('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [

@@ -164,6 +164,7 @@ function run(
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
   };
 }
@@ -878,6 +879,51 @@ describe('workflow continuation scanner', () => {
       expect(mockStoreFailWorkflowRun).not.toHaveBeenCalled();
     }
   );
+
+  test('a resumed run ended by its own cancel node posts one card to its origin that names the node', async () => {
+    const paused = run('wait-web', 'paused', {});
+    mockResumeWorkflow.mockResolvedValueOnce(paused);
+    mockResolveRunWorkflow.mockResolvedValueOnce({
+      ok: true,
+      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+    });
+    mockHydrateResumableRun.mockResolvedValueOnce({
+      preCreatedRun: { ...paused, status: 'running' },
+      priorCompletedNodes: new Map(),
+      priorFailedNodes: new Map(),
+      resumeCause: 'continue_after_wait',
+      claimedByHand: true,
+      priorUsage: { costUsd: 0 },
+      priorNodeSessions: [],
+    });
+    mockExecuteWorkflow.mockResolvedValueOnce({
+      success: true,
+      workflowRunId: paused.id,
+      cancelledByNode: { nodeId: 'stop', reason: 'nothing to ship' },
+    });
+    const platform = {
+      sendMessage: mock(async () => undefined),
+      getStreamingMode: () => 'batch' as const,
+      getPlatformType: () => 'web',
+    } satisfies IWorkflowPlatform;
+    expect(
+      await resumeWorkflowRunFromServer(host, paused, undefined, {
+        kind: 'platform',
+        destination: { platform, conversationId: 'worker', resultConversationId: 'origin' },
+      })
+    ).toEqual({ kind: 'resumed' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(platform.sendMessage).toHaveBeenCalledWith(
+      'origin',
+      "Ended by the workflow at node 'stop': nothing to ship",
+      {
+        category: 'workflow_result',
+        segment: 'new',
+        workflowResult: { workflowName: 'deliver', runId: paused.id },
+      }
+    );
+    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+  });
 
   test('surfaces a resumed background-web result when owner cleanup fails', async () => {
     const paused = run('wait-web', 'paused', {});

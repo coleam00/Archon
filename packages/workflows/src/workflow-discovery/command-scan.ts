@@ -2,15 +2,20 @@ import { readFile } from 'fs/promises';
 import { join } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
-import { BUNDLED_COMMANDS, isBinaryBuild } from '../defaults/bundled-defaults';
-import { bundlesPackagedResources } from '../defaults/bundle-inventory';
 import { isValidCommandName } from '../command-validation';
 import { collectFileBackedCommandNames } from '../command-file';
-import { parsePackagedResourceReference } from '../packaged-workflow';
+import {
+  parsePackagedResourceReference,
+  type PackagedResourceReference,
+} from '../packaged-workflow';
 import type { IncludeCommandContent } from '../compiled-command';
 import {
+  packagedCommandProblem,
+  resolvePackagedCommand,
+  type PackagedCommand,
+} from '../packaged-command';
+import {
   assertCapturedFilesPresent,
-  packagedWorkflowDirectory,
   workflowSourceConfigForRoots,
   type WorkflowSourceRoots,
 } from '../workflow-source';
@@ -26,14 +31,12 @@ export interface CommandScanConfig {
   loadDefaultCommands?: boolean;
 }
 
-type PackagedCommandReference = NonNullable<ReturnType<typeof parsePackagedResourceReference>>;
-
 /**
  * Resolve a command name to its file CONTENT, mirroring the runtime/validator search
  * order (repo `.archon/commands/` + configured `commandFolder` → `~/.archon/commands/` →
- * a capture's frozen flat defaults, unless `loadDefaultCommands` is false). Returns `null` when no candidate
- * resolves, and a path-bearing error when a higher-precedence scope cannot be inspected or a
- * matched candidate cannot be read. Read-only; used so the include expander can compile a
+ * a capture's frozen flat defaults, unless `loadDefaultCommands` is false). Packaged lookups
+ * preserve the resource diagnostic. Legacy lookups return null when no candidate resolves
+ * and a path-bearing error when an inspection or read fails. The include expander can compile a
  * block's command body while proving its lexical reference boundary.
  */
 export async function resolveCommandContentForScan(
@@ -44,7 +47,9 @@ export async function resolveCommandContentForScan(
   if (!isValidCommandName(commandName)) return null;
 
   const packaged = parsePackagedResourceReference(commandName);
-  if (packaged !== null) return resolvePackagedCommand(roots, commandName, packaged, config);
+  if (packaged !== null) {
+    return commandContent(await resolvePackagedCommand(roots, packaged, config), packaged);
+  }
 
   const dirs: string[] = [];
   if (roots.project !== null) {
@@ -69,30 +74,24 @@ export async function resolveCommandContentForScan(
   return (await readCommandFromDir(roots.bundledCommands, commandName)) ?? null;
 }
 
-async function resolvePackagedCommand(
-  roots: WorkflowSourceRoots,
-  commandName: string,
-  packaged: PackagedCommandReference,
-  config: CommandScanConfig
-): Promise<IncludeCommandContent> {
-  if (packaged.owner.source === 'bundled') {
-    if (config.loadDefaultCommands === false) return null;
-    // A captured run reads the bundled bytes IT froze; the capture materialized a
-    // binary's embedded constants to files.
-    if (isBinaryBuild() && roots.kind === 'live') return BUNDLED_COMMANDS[commandName] ?? null;
-    if (roots.kind === 'live' && !(await bundlesPackagedResources(packaged.owner.pack)))
-      return null;
-  }
-
-  const workflowDir = await packagedWorkflowDirectory(roots, packaged.owner);
-  if (workflowDir === null) return null;
-  const commandPath = join(workflowDir, 'commands', `${packaged.name}.md`);
-  try {
-    return await readFile(commandPath, 'utf-8');
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') return null;
-    return { path: commandPath, message: err.message, operation: 'read', cause: error };
+/** The include compiler's view of a packaged command. */
+export function commandContent(
+  command: PackagedCommand,
+  { owner, name }: PackagedResourceReference
+): IncludeCommandContent {
+  switch (command.kind) {
+    case 'found':
+      return { kind: 'found', path: `${owner.pack}/${command.packPath}`, content: command.content };
+    case 'unreadable':
+      return {
+        kind: 'read_error',
+        path: command.path,
+        message: command.message,
+        operation: 'read',
+        cause: command.cause,
+      };
+    default:
+      return { kind: command.kind, message: packagedCommandProblem(name, command) };
   }
 }
 
@@ -107,16 +106,32 @@ async function readCommandFromDir(
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code === 'ENOENT') return undefined;
-    return { path: dir, message: err.message, operation: 'inspect', cause: error };
+    return {
+      kind: 'read_error',
+      path: dir,
+      message: err.message,
+      operation: 'inspect',
+      cause: error,
+    };
   }
   const match = entries.find(e => e.commandName === commandName);
   if (!match) return undefined;
   const commandPath = join(dir, match.relativePath);
   try {
-    return await readFile(commandPath, 'utf-8');
+    return {
+      kind: 'found',
+      path: `${commandName}.md`,
+      content: await readFile(commandPath, 'utf-8'),
+    };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    return { path: commandPath, message: err.message, operation: 'read', cause: error };
+    return {
+      kind: 'read_error',
+      path: commandPath,
+      message: err.message,
+      operation: 'read',
+      cause: error,
+    };
   }
 }
 

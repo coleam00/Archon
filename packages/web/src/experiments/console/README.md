@@ -17,6 +17,8 @@ name remains in place to avoid a mechanical move while the builder is changing.
 - `/console/p/:projectId/chat` → project operator chat
 - `/console/p/:projectId/metrics` → the project's overview cards
 - `/console/p/:projectId/metrics/details` → the project's metric details
+- `/console/p/:projectId/forge` → the project's repository on its forge; the tab exists only
+  when the forge plugin that claims the project's remote declares `repo.overview`
 - `/console/p/:projectId/r/:runId` → project-scoped run detail
 
 ## Ownership
@@ -44,7 +46,8 @@ installations operate without an identity.
 | Key                              | Default | Purpose                                |
 | -------------------------------- | ------- | -------------------------------------- |
 | `archon.console.detailView`      | `log`   | Run-detail tab                         |
-| `archon.console.showToolCalls`   | `1`     | Show tool calls in the stream          |
+| `archon.console.logFilter`       | `all`   | Log filter: `all`, `said` or `tools`   |
+| `archon.console.showFullPaths`   | `0`     | Show commands without path tokens      |
 | `archon.console.showSystem`      | `0`     | Show system events                     |
 | `archon.console.runNodeSelection` | empty   | Filter the run stream by node ID       |
 | `archon.console.railWidth`       | unset   | Project rail width                     |

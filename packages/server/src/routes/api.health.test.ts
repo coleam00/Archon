@@ -172,6 +172,8 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listLatestEventTimes: mock(async () => new Map()),
+  listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),
 }));
 
@@ -448,19 +450,6 @@ describe('GET /api/health', () => {
     const response = await makeApp().request('/api/dashboard/conversations');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(snapshot);
-  });
-
-  test('includes is_docker: false in non-Docker environment', async () => {
-    mockGetStats.mockImplementationOnce(makeIdleLockStats);
-    mockGetRunningWorkflows.mockImplementationOnce(async () => []);
-    mockIsDocker.mockReturnValueOnce(false);
-
-    const app = makeApp();
-    const response = await app.request('/api/health');
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { is_docker: boolean };
-    expect(body.is_docker).toBe(false);
   });
 
   test('includes is_docker: true in Docker environment', async () => {

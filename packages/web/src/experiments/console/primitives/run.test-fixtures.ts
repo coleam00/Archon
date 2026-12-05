@@ -50,6 +50,7 @@ export const detailFixture: Detail = {
     adopted_from_run_id: null,
     output_root: null,
     checkout_baseline: null,
+    files_retired_at: null,
     item_id: null,
     platform_type: 'cli',
     conversation_platform_id: null,
@@ -60,6 +61,7 @@ export const detailFixture: Detail = {
       value: { delivered: false, summary: 'An open PR already implements this fix.' },
     }),
     nodes: [{ node_id: 'outcome', state: 'completed' }],
+    known_paths: [],
   },
   events: [
     {

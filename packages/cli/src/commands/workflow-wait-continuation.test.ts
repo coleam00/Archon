@@ -89,6 +89,7 @@ describe('workflowRunCommand — durable wait occurrence ownership', () => {
             adopted_from_run_id: null,
             output_root: null,
             checkout_baseline: null,
+            files_retired_at: null,
             item_id: null,
           };
           wait.resumeAt = new Date(Date.now() + 20).toISOString();
@@ -140,9 +141,7 @@ describe('workflowRunCommand — durable wait occurrence ownership', () => {
             expect(reads).toBe(replacement === 'first-read' ? 1 : replacement === 'poll' ? 2 : 4);
             if (replacement !== 'none') expect(resume).not.toHaveBeenCalled();
             else {
-              expect(output).toHaveBeenCalledWith(
-                '  Usage (recorded totals; completeness unknown):'
-              );
+              expect(output.mock.calls.flat().join('\n')).toContain('  Usage:');
               expect(resume).toHaveBeenCalledWith(
                 expect.objectContaining({
                   cursor: {

@@ -6,7 +6,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import type { StopReason, Usage } from '@earendil-works/pi-ai';
 
-import type { ProviderStopReason } from '@archon/provider-contract';
+import type { ProviderFailureClass, ProviderStopReason } from '@archon/provider-contract';
 
 import type { MessageChunk, ResultChunk } from '../../types';
 import {
@@ -245,14 +245,47 @@ describe('buildResultChunk', () => {
     }
   });
 
-  // Pi has no typed error taxonomy: a failure is `unknown` whatever its words say,
-  // and the words are kept as evidence.
+  // Pi gives the bridge no typed error, so the class comes from the HTTP status pi-ai's
+  // `formatProviderError` writes at the start of the message: bare (`<status>: <body>`, or
+  // the openai SDK's `<status> <text>`) or behind a provider label (`<label> (<status>): …`).
+  // The vendor's words stay evidence.
   test.each([
-    ['429 Too Many Requests: rate limit exceeded'],
+    ['429: {"message":"slow down","type":"probe_error"}', 'rate_limited'],
+    ['429 status code (no body)', 'rate_limited'],
+    ['401 Unauthorized: invalid x-api-key', 'auth'],
+    ['retryprov API error (429): {"error":{"message":"slow down"}}', 'rate_limited'],
+    ['Azure OpenAI API error (403): forbidden', 'auth'],
+    ['llama.cpp error (502): bad gateway', 'transient'],
+  ] as [string, ProviderFailureClass][])(
+    'an errored turn "%s" is classified from its leading status',
+    (errorMessage, expected) => {
+      const chunk = buildResultChunk([
+        { role: 'assistant', usage, stopReason: 'error', errorMessage, content: [] },
+      ]);
+      expect(chunk.failure).toEqual({ class: expected, evidence: errorMessage });
+    }
+  );
+
+  // Only the status decides; a body whose words suggest another class does not move it.
+  test('a 503 whose body reads like capacity or a rate limit is still transient', () => {
+    const errorMessage = '503: {"error":{"message":"model is overloaded, rate limit exceeded"}}';
+    const chunk = buildResultChunk([
+      { role: 'assistant', usage, stopReason: 'error', errorMessage, content: [] },
+    ]);
+    expect(chunk.failure).toEqual({ class: 'transient', evidence: errorMessage });
+  });
+
+  // No status where the SDK writes one: the turn stays `unknown`. A status later in the
+  // text is never read.
+  test.each([
     ['Selected model is at capacity'],
-    ['401 Unauthorized: invalid x-api-key'],
     ["400 invalid_request_error: You're out of extra usage"],
-  ])('an errored turn "%s" reports an unknown failure with the vendor text', errorMessage => {
+    ['Connection error.'],
+    ['provider said 429 later in the sentence'],
+    ['OpenAI API error: upstream said (429): slow down'],
+    ['5021 is not a status'],
+    ['2024-06-01T00:00:00Z request expired'],
+  ])('an errored turn "%s" stays unknown', errorMessage => {
     const chunk = buildResultChunk([
       { role: 'assistant', usage, stopReason: 'error', errorMessage, content: [] },
     ]);
