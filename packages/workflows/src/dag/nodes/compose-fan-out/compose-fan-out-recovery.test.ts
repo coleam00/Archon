@@ -25,7 +25,7 @@ import {
 } from '../../../node-execution';
 import { serializeNodeStateRecord } from '../../../node-record-serialization';
 import { readNodeRecordEvent } from '../../../node-record-reader';
-import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
+import { DAG_RESUME_EVENT_TYPES, foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import * as runLayersModule from '../../run-layers';
 import * as nodeSource from '../../node-source';
 import { executeDagWorkflow } from '../../../dag-executor';
@@ -585,11 +585,11 @@ nodes:
     );
     const cause = new Error('instance usage unavailable');
     let priorUsageReads = 0;
-    const listEvents = store.listWorkflowEvents.getMockImplementation();
+    const listEvents = store.listEventsForRuns.getMockImplementation();
     if (!listEvents) throw new Error('missing event reader');
-    store.listWorkflowEvents.mockImplementation(async (runId, options) => {
-      if (options === undefined && ++priorUsageReads === 2) throw cause;
-      return listEvents(runId, options);
+    store.listEventsForRuns.mockImplementation(async (runIds, types, options) => {
+      if (types === DAG_RESUME_EVENT_TYPES && ++priorUsageReads === 2) throw cause;
+      return listEvents(runIds, types, options);
     });
     const runChildWorkflow = mock<RunChildWorkflowFn>(async () => ({
       childRunId: 'paid-child',

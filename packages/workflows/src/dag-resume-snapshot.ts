@@ -128,15 +128,18 @@ interface ResumeFold extends DagUsageFold {
   readonly settledAgentAttempts: Set<string>;
 }
 
+/** The rows `foldDagResumeSnapshot` folds; a reader may ask the store for only these. */
+export const DAG_RESUME_EVENT_TYPES = [
+  ...DURABLE_WORKFLOW_EVENT_TYPES,
+  'fan_out_instances',
+] as const;
+const dagResumeEventTypes = new Set<string>(DAG_RESUME_EVENT_TYPES);
+
 type FoldedRow = DagResumeEvent & { step_name: string };
 type NodeRecord = NonNullable<ReturnType<typeof readNodeRecordEvent>>;
 
 function isFoldedRow(row: DagResumeEvent): row is FoldedRow {
-  return (
-    Boolean(row.step_name) &&
-    (DURABLE_WORKFLOW_EVENT_TYPES.some(type => type === row.event_type) ||
-      row.event_type === 'fan_out_instances')
-  );
+  return Boolean(row.step_name) && dagResumeEventTypes.has(row.event_type);
 }
 
 /** The row's data, or undefined after a warn when its JSON cannot be parsed. */

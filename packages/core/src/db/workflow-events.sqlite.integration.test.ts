@@ -7,7 +7,8 @@
  */
 import { describe, test, expect, mock } from 'bun:test';
 import type { WorkflowEventRow } from './workflow-events';
-import { getTerminalRecord } from '@archon/workflows/terminal-record';
+import type { WorkflowEventType } from '@archon/workflows/store';
+import { buildTerminalRecord, getTerminalRecord } from '@archon/workflows/terminal-record';
 
 mock.module('@archon/paths', () => ({
   createLogger: () => ({
@@ -45,6 +46,7 @@ const {
   listAttentionNotices,
 } = await import('./workflow-events');
 const { cancelWorkflowRun } = await import('./workflows');
+const { getWorkflowRun } = await import('./workflow-run-reads');
 const { insertTerminalWorkflowEvent, observeRunTerminalArtifacts } = await import(
   './workflow-terminal-event'
 );
@@ -270,6 +272,52 @@ test.each(['events', 'active nodes', 'snapshot', 'terminal record'] as const)(
     }
   }
 );
+
+test('the terminal record matches a fold over the full history, provider rows included', async () => {
+  const runId = 'terminal-full-history';
+  await db.query(
+    `INSERT INTO remote_agent_workflow_runs
+       (id, workflow_name, conversation_id, user_message, status)
+     VALUES ($1, 'wf', 'conv-1', 'msg', 'running')`,
+    [runId]
+  );
+  const payload = 'x'.repeat(4096);
+  const events: [WorkflowEventType, string, Record<string, unknown>][] = [
+    ['node_started', 'build', {}],
+    ['provider_event', 'build', { text: payload }],
+    ['provider_event', 'build', { tool_name: 'bash', tool_input: { command: payload } }],
+    ['node_completed', 'build', { node_output: 'built' }],
+    ['workflow_notice', 'build', { message: 'notice' }],
+    ['node_started', 'check', {}],
+    ['provider_event', 'check', { text: payload }],
+    ['node_deferred_usage', 'check', { cost_usd: 0.01 }],
+    ['node_failed', 'check', { error: 'broke' }],
+    ['node_started', 'later', {}],
+    ['node_failed', 'later', { error: 'also broke' }],
+  ];
+  for (const [event_type, step_name, data] of events) {
+    await persistWorkflowEvent({
+      workflow_run_id: runId,
+      event_type,
+      step_name,
+      data,
+    });
+  }
+  const history = await listWorkflowEvents(runId);
+  await db.query("UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1", [runId]);
+  const stored = await insertTerminalWorkflowEvent(
+    db.query.bind(db),
+    { workflow_run_id: runId, event_type: 'workflow_failed' },
+    await observeRunTerminalArtifacts(runId)
+  );
+
+  const run = await getWorkflowRun(runId);
+  if (!run) throw new Error('missing run');
+  expect(stored.first_failed_node).toBe('check');
+  expect(stored).toEqual(
+    buildTerminalRecord({ run, events: history, artifacts: stored.artifacts })
+  );
+});
 
 test.each(['provider events', 'attention notices'] as const)(
   '%s places legacy rows first and sequenced rows in durable order',

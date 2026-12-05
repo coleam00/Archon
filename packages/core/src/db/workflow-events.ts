@@ -19,7 +19,10 @@ import { pool, getDialect } from './connection';
 import type { QueryResult } from './adapters/types';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import { createLogger } from '@archon/paths';
-import { foldDagResumeSnapshot } from '@archon/workflows/dag-resume-snapshot';
+import {
+  DAG_RESUME_EVENT_TYPES,
+  foldDagResumeSnapshot,
+} from '@archon/workflows/dag-resume-snapshot';
 import {
   type ProviderEventQuery,
   type ProviderEventRecord,
@@ -30,8 +33,6 @@ import {
   PROVIDER_EVENT_ROW_TYPES,
   NODE_LIFECYCLE_EVENT_TYPES,
   foldActiveNodeIds,
-  DURABLE_WORKFLOW_EVENT_TYPES,
-  type DurableWorkflowEventType,
   type NodeLifecycleEventType,
   type DagResumeSnapshot,
   type WorkflowEventInput,
@@ -439,16 +440,12 @@ async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage
 export async function getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot> {
   const result = await pool.query<{
     step_name: string | null;
-    event_type: DurableWorkflowEventType | 'fan_out_instances';
+    event_type: (typeof DAG_RESUME_EVENT_TYPES)[number];
     data: string | Record<string, unknown>;
-  }>(
-    `SELECT step_name, event_type, data FROM remote_agent_workflow_events
-     WHERE workflow_run_id = $1 AND event_type IN (${DURABLE_WORKFLOW_EVENT_TYPES.map(
-       (_, index) => `$${String(index + 2)}`
-     ).join(', ')}, $${String(DURABLE_WORKFLOW_EVENT_TYPES.length + 2)})
-     ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-    [workflowRunId, ...DURABLE_WORKFLOW_EVENT_TYPES, 'fan_out_instances']
-  );
+  }>(runEventsSql('step_name, event_type, data', 1, DAG_RESUME_EVENT_TYPES.length), [
+    workflowRunId,
+    ...DAG_RESUME_EVENT_TYPES,
+  ]);
   return foldDagResumeSnapshot(result.rows, workflowRunId);
 }
 
