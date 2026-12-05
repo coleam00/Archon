@@ -14,6 +14,7 @@ import { queuedItemStartsSql, receiptBindingsSql, skippedItemStartsSql } from '.
 import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
 import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-slots';
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
+import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -635,55 +636,130 @@ describe('dashboard run list indexes', () => {
   });
 });
 
-describe('admission and wake-pass run indexes', () => {
+describe('run indexes for admission, the path lock and the wake pass', () => {
   /**
-   * Admission reads live runs inside its write transaction, and the wake pass reads failed runs
-   * every 5 s. SQLite uses a partial index only when the query repeats its predicate's terms
-   * word for word, so the plan of each query's own SQL is what proves the index serves it.
+   * Admission reads live runs inside its write transaction, the path lock looks up one
+   * checkout, and the wake pass runs every 5 s. Each must read only live runs or wake
+   * candidates, never the terminal history, whether or not the database has statistics.
    */
-  test('are created on an existing database and serve the queries that hold them', async () => {
+  test('are created on an existing database and keep each read off run history', async () => {
     const path = await upgradeFixturePath();
     await new SqliteAdapter(path).close();
+    const indexes = [
+      'idx_workflow_runs_live',
+      'idx_workflow_runs_live_path',
+      'idx_workflow_runs_wake',
+    ];
     const raw = new Database(path);
     try {
-      raw.run('DROP INDEX idx_workflow_runs_live');
-      raw.run('DROP INDEX idx_workflow_runs_scheduled_resume');
+      for (const index of indexes) raw.run(`DROP INDEX ${index}`);
     } finally {
       raw.close();
     }
-    expect(raw_indexes(path)).not.toContain('idx_workflow_runs_live');
-
+    // The digest covers the migration steps' source, so reopening converges the indexes.
     await new SqliteAdapter(path).close();
+    expect(raw_indexes(path)).toEqual(expect.arrayContaining(indexes));
 
-    // The admission reads take a transaction's query; a recording one yields their SQL.
+    // A failure-heavy history: failed runs with and without a quota schedule already
+    // triggered, completed runs on the same checkouts, and a few live runs and candidates.
+    const live = { running: 6, paused: 4, due: 1 };
+    const seeded = new Database(path);
+    try {
+      seeded.run(
+        "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ('c', 'test', 'c')"
+      );
+      const insert = seeded.prepare(
+        `INSERT INTO remote_agent_workflow_runs
+           (id, conversation_id, workflow_name, user_message, status, item_id, working_path, metadata, started_at)
+         VALUES (?, 'c', 'wf', 'm', ?, ?, ?, ?, datetime('2025-01-01', ? || ' minutes'))`
+      );
+      const triggered = JSON.stringify({
+        scheduled_resume: {
+          resumeAt: '2025-06-01T00:00:00.000Z',
+          triggeredAt: '2025-06-01T00:00:01.000Z',
+        },
+      });
+      const due = JSON.stringify({ scheduled_resume: { resumeAt: '2025-06-01T00:00:00.000Z' } });
+      const timeWait = JSON.stringify({
+        wait: { kind: 'time', resumeAt: '2099-01-01T00:00:00.000Z' },
+      });
+      seeded.transaction(() => {
+        for (let i = 0; i < 3000; i++) {
+          const status = i % 3 === 0 ? 'completed' : 'failed';
+          const metadata = status === 'failed' && i % 2 === 0 ? triggered : '{}';
+          insert.run(`t${i}`, status, `item${i % 50}`, `/w/${i % 20}`, metadata, i);
+        }
+        for (let i = 0; i < live.running; i++)
+          insert.run(`r${i}`, 'running', `item${i}`, `/live/${i}`, '{}', 3000 + i);
+        for (let i = 0; i < live.paused; i++)
+          insert.run(`p${i}`, 'paused', null, `/paused/${i}`, timeWait, 3100 + i);
+        insert.run('due', 'failed', null, null, due, 3200);
+      })();
+      insert.finalize();
+    } finally {
+      seeded.close();
+    }
+
     const statements: string[] = [];
     const record = async (sql: string): Promise<{ rows: never[]; rowCount: number }> => {
       statements.push(sql);
       return { rows: [], rowCount: 0 };
     };
     const captured = async (
-      read: (query: typeof record) => Promise<unknown>
-    ): Promise<string[]> => {
+      read: (query: typeof record) => Promise<unknown>,
+      pick: (sql: string) => boolean = () => true
+    ): Promise<string> => {
       statements.length = 0;
       await read(record);
-      return [...statements];
+      const sql = statements.find(pick);
+      if (sql === undefined) throw new Error('the read issued no matching statement');
+      return sql;
     };
-    const plan = (sql: string): string =>
-      (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
-        .map(row => row.detail)
-        .join('\n');
+    const reads: Record<string, string> = {
+      liveItemRuns: await captured(query => liveItemRuns(query)),
+      countedTrees: await captured(query => countedTrees(query)),
+      occupancy: await captured(
+        query => resourceStartOccupancy(query, 'res', 1),
+        sql => sql.includes('holds_path')
+      ),
+      wake: dueWorkflowContinuationsSql(),
+      pathLock: activeWorkflowRunByPathQuery('/w/7').sql,
+    };
 
-    const [itemRuns] = await captured(query => liveItemRuns(query));
-    const [trees] = await captured(query => countedTrees(query));
-    const occupancy = (await captured(query => resourceStartOccupancy(query, 'res', 1))).find(sql =>
-      sql.includes('holds_path')
-    );
-    for (const sql of [itemRuns, trees, occupancy]) {
-      expect(plan(sql ?? '')).toContain('USING INDEX idx_workflow_runs_live');
+    // Every access to the run table goes through the primary key or an index that holds only
+    // live runs or wake candidates. Other tables (q, h) and the recursive CTE are not runs.
+    const runTable = /^(SCAN|SEARCH) (remote_agent_workflow_runs|w|p|r)\b/;
+    const bounded =
+      /USING (COVERING )?INDEX (idx_workflow_runs_(live|live_path|wake)\b|sqlite_autoindex_remote_agent_workflow_runs_1 \(id=\?\))/;
+    const historyReads = (): string[] =>
+      Object.entries(reads).flatMap(([name, sql]) =>
+        (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
+          .map(row => row.detail)
+          .filter(detail => runTable.test(detail) && !bounded.test(detail))
+          .map(detail => `${name}: ${detail}`)
+      );
+    expect(historyReads()).toEqual([]);
+
+    // With statistics the planner weighs the status index differently; the plans must hold,
+    // and the partial indexes must be as small as what they are for.
+    const analyzed = new Database(path);
+    try {
+      analyzed.run('ANALYZE');
+    } finally {
+      analyzed.close();
     }
-    expect(plan(dueWorkflowContinuationsSql())).toContain(
-      'USING INDEX idx_workflow_runs_scheduled_resume'
-    );
+    expect(historyReads()).toEqual([]);
+    const entries = (index: string): number =>
+      Number(
+        (
+          raw_query(path, `SELECT stat FROM sqlite_stat1 WHERE idx = '${index}'`) as {
+            stat: string;
+          }[]
+        )[0]?.stat.split(' ')[0]
+      );
+    expect(entries('idx_workflow_runs_live')).toBe(live.running + live.paused);
+    expect(entries('idx_workflow_runs_live_path')).toBe(live.running + live.paused);
+    expect(entries('idx_workflow_runs_wake')).toBe(live.paused + live.due);
   });
 });
 

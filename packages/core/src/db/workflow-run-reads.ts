@@ -204,6 +204,18 @@ export async function getPausedWorkflowRun(
 
 export { STALE_PENDING_AGE_MS } from '@archon/workflows/workflow-path-lock';
 
+/**
+ * The term that keeps a run read to live runs: `status NOT IN (<terminal statuses>)`, on
+ * `alias.status` when given. It is the predicate of the live-run partial indexes
+ * (`idx_workflow_runs_live`, `idx_workflow_runs_live_path`), and SQLite uses a partial index
+ * only when the query repeats its terms as written, list order included, so a read that wants
+ * them states this term.
+ */
+export function liveRunCondition(alias?: string): string {
+  const statuses = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
+  return `${alias === undefined ? '' : `${alias}.`}status NOT IN (${statuses})`;
+}
+
 export function activeWorkflowPathHolderCondition(): string {
   const cutoff =
     getDatabaseType() === 'postgresql'
@@ -238,6 +250,23 @@ export async function getActiveWorkflowRunByPath(
   workingPath: string,
   self?: Parameters<IWorkflowStore['getActiveWorkflowRunByPath']>[1]
 ): Promise<WorkflowRun | null> {
+  const { sql, params } = activeWorkflowRunByPathQuery(workingPath, self);
+  try {
+    const result = await pool.query<WorkflowRunRow>(sql, params);
+    const row = result.rows[0];
+    return row ? normalizeWorkflowRun(row) : null;
+  } catch (error) {
+    const err = error as Error;
+    getLog().error({ err, workingPath }, 'db.workflow_run_get_active_by_path_failed');
+    throw new Error(`Failed to get active workflow run by path: ${err.message}`);
+  }
+}
+
+/** The statement `getActiveWorkflowRunByPath` runs, and its parameters. */
+export function activeWorkflowRunByPathQuery(
+  workingPath: string,
+  self?: Parameters<IWorkflowStore['getActiveWorkflowRunByPath']>[1]
+): { sql: string; params: unknown[] } {
   const isPostgres = getDatabaseType() === 'postgresql';
   const priority = isPostgres
     ? 'GREATEST(started_at, COALESCE(active_phase_started_at, started_at))'
@@ -245,7 +274,13 @@ export async function getActiveWorkflowRunByPath(
   // Build params + clauses dynamically. Self exclusion + tiebreaker travel
   // together — the tiebreaker references both ids and timestamps.
   const params: unknown[] = [workingPath];
-  const clauses: string[] = ['working_path = $1', activeWorkflowPathHolderCondition()];
+  // `liveRunCondition()` is implied by the holder condition; it lets the lookup search
+  // `idx_workflow_runs_live_path` by path instead of reading every paused or terminal run.
+  const clauses: string[] = [
+    'working_path = $1',
+    liveRunCondition(),
+    activeWorkflowPathHolderCondition(),
+  ];
   let selfIdParam: string | undefined;
   if (self !== undefined) {
     params.push(self.id);
@@ -282,20 +317,12 @@ export async function getActiveWorkflowRunByPath(
     clauses.push(`(${colExpr} < ${paramExpr} OR (${colExpr} = ${paramExpr} AND id < ${idParam}))`);
   }
 
-  try {
-    const result = await pool.query<WorkflowRunRow>(
-      `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
+  return {
+    sql: `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
        WHERE ${clauses.join(' AND ')}
        ORDER BY ${priority} ASC, id ASC LIMIT 1`,
-      params
-    );
-    const row = result.rows[0];
-    return row ? normalizeWorkflowRun(row) : null;
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workingPath }, 'db.workflow_run_get_active_by_path_failed');
-    throw new Error(`Failed to get active workflow run by path: ${err.message}`);
-  }
+    params,
+  };
 }
 
 /**

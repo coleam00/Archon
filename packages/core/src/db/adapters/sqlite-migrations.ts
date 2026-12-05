@@ -332,18 +332,21 @@ function addWorkflowRunColumns(db: Database): void {
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
   );
-  // Admission reads live runs inside its write transaction; this keeps that read off the
-  // terminal history. SQLite matches a partial index by its terms' text, so the predicate is
-  // `terminalList` in resource-slots.ts, word for word.
+  // Live runs only, so admission's reads inside its write transaction and the path lock's
+  // lookup never read terminal history. SQLite uses a partial index only when the query states
+  // its predicate as written: it is `liveRunCondition()` in workflow-run-reads.ts.
   db.run(
     "CREATE INDEX IF NOT EXISTS idx_workflow_runs_live ON remote_agent_workflow_runs(started_at, id) WHERE status NOT IN ('completed', 'failed', 'cancelled')"
   );
-  // The 5 s wake pass's failed-run branch (`dueWorkflowContinuationsSql`): only failed runs an
-  // older binary scheduled for a quota resume, not every failed run kept. The json_valid guard
-  // is the query's own text, and it keeps a malformed metadata write from failing. Postgres
-  // indexes the same read without a WHERE (see 000_combined.sql).
   db.run(
-    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_scheduled_resume ON remote_agent_workflow_runs(status) WHERE status = 'failed' AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.scheduled_resume.resumeAt') END IS NOT NULL"
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_live_path ON remote_agent_workflow_runs(working_path) WHERE status NOT IN ('completed', 'failed', 'cancelled')"
+  );
+  // The 5 s wake pass's candidates: paused runs and failed runs with a quota schedule an older
+  // binary left untriggered. The predicate is the `candidate` term of
+  // `dueWorkflowContinuationsSql`, which names this index with INDEXED BY. The json_valid guard
+  // is that term's own text, and it keeps a write of malformed metadata from failing.
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_wake ON remote_agent_workflow_runs(status) WHERE (status = 'paused' OR (status = 'failed' AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.scheduled_resume.resumeAt') END IS NOT NULL AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.scheduled_resume.triggeredAt') END IS NULL))"
   );
 }
 

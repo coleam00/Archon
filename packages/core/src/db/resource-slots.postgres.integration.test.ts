@@ -34,6 +34,8 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   let admin: PgPool;
   let db: import('./adapters/postgres').PostgresAdapter;
   let slots: typeof import('./resource-slots');
+  let waits: typeof import('./workflow-run-waits');
+  let reads: typeof import('./workflow-run-reads');
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -55,6 +57,8 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     }));
 
     slots = await import('./resource-slots');
+    waits = await import('./workflow-run-waits');
+    reads = await import('./workflow-run-reads');
   });
 
   afterAll(async () => {
@@ -111,5 +115,114 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     expect(holders).toEqual([{ kind: 'run', id: live }]);
     expect(plan).toContain('remote_agent_workflow_runs_pkey');
     expect(plan).not.toMatch(/Seq Scan on remote_agent_workflow_runs/);
+  });
+
+  /**
+   * Admission reads live runs inside its write transaction, the path lock looks up one
+   * checkout, and the wake pass runs every 5 s. On a failure-heavy history whose quota
+   * schedules already triggered, beside many paused runs on other checkouts, each must touch
+   * only live runs and wake candidates.
+   */
+  test('admission, path-lock and wake reads stay off the run history', async () => {
+    const { rows } = await db.query<{ id: string }>(
+      `INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id)
+       VALUES ('test', 'history') RETURNING id`
+    );
+    const conversationId = rows[0].id;
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs
+         (conversation_id, workflow_name, user_message, status, working_path, metadata, started_at)
+       SELECT $1::uuid, 'wf', '', CASE WHEN g % 3 = 0 THEN 'completed' ELSE 'failed' END, '/w/' || (g % 20),
+              CASE WHEN g % 3 <> 0 AND g % 2 = 0
+                THEN '{"scheduled_resume":{"resumeAt":"2025-06-01T00:00:00.000Z","triggeredAt":"2025-06-01T00:00:01.000Z"}}'::jsonb
+                ELSE '{}'::jsonb END,
+              NOW() - INTERVAL '1 year' + g * INTERVAL '1 second'
+         FROM generate_series(1, 30000) g`,
+      [conversationId]
+    );
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs
+         (conversation_id, workflow_name, user_message, status, working_path, metadata)
+       SELECT $1::uuid, 'wf', '', 'running', '/live/' || g, '{}'::jsonb FROM generate_series(1, 6) g
+       UNION ALL
+       SELECT $1::uuid, 'wf', '', 'paused', '/paused/' || g,
+              '{"wait":{"kind":"time","resumeAt":"2099-01-01T00:00:00.000Z"}}'::jsonb
+         FROM generate_series(1, 2000) g
+       UNION ALL
+       SELECT $1::uuid, 'wf', '', 'failed', NULL,
+              '{"scheduled_resume":{"resumeAt":"2025-06-01T00:00:00.000Z"}}'::jsonb`,
+      [conversationId]
+    );
+    await db.query('ANALYZE remote_agent_workflow_runs');
+
+    const statements: { sql: string; params: unknown[] }[] = [];
+    const record = <U>(sql: string, params: unknown[] = []) => {
+      statements.push({ sql, params });
+      return db.query<U>(sql, params);
+    };
+    const captured = async (
+      read: () => Promise<unknown>,
+      pick: (sql: string) => boolean = () => true
+    ): Promise<{ sql: string; params: unknown[] }> => {
+      statements.length = 0;
+      await read();
+      const statement = statements.find(({ sql }) => pick(sql));
+      if (!statement) throw new Error('the read issued no matching statement');
+      return statement;
+    };
+    const queries: Record<string, { sql: string; params: unknown[] }> = {
+      liveItemRuns: await captured(() => slots.liveItemRuns(record)),
+      countedTrees: await captured(() => slots.countedTrees(record)),
+      occupancy: await captured(
+        () => slots.resourceStartOccupancy(record, 'res', 1),
+        sql => sql.includes('holds_path')
+      ),
+      wake: {
+        sql: waits.dueWorkflowContinuationsSql(),
+        params: ['2026-01-01T00:00:00.000Z', 25, 0],
+      },
+      pathLock: reads.activeWorkflowRunByPathQuery('/w/7'),
+    };
+
+    // Rows each plan node on the run table produced or filtered out, summed over its loops.
+    type PlanNode = Record<string, unknown> & { Plans?: PlanNode[] };
+    const runTableWork = (node: PlanNode): { work: number; seqScans: number } => {
+      const own =
+        node['Relation Name'] === 'remote_agent_workflow_runs'
+          ? (Number(node['Actual Rows']) +
+              Number(node['Rows Removed by Filter'] ?? 0) +
+              Number(node['Rows Removed by Index Recheck'] ?? 0)) *
+            Number(node['Actual Loops'])
+          : 0;
+      const seq =
+        node['Relation Name'] === 'remote_agent_workflow_runs' && node['Node Type'] === 'Seq Scan'
+          ? 1
+          : 0;
+      return (node.Plans ?? []).map(runTableWork).reduce(
+        (sum, child) => ({
+          work: sum.work + child.work,
+          seqScans: sum.seqScans + child.seqScans,
+        }),
+        { work: own, seqScans: seq }
+      );
+    };
+    const work: Record<string, { work: number; seqScans: number }> = {};
+    for (const [name, { sql, params }] of Object.entries(queries)) {
+      const explained = await db.query<{ 'QUERY PLAN': [{ Plan: PlanNode }] }>(
+        `EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`,
+        params
+      );
+      work[name] = runTableWork(explained.rows[0]['QUERY PLAN'][0].Plan);
+    }
+    // The history is 30,000 runs. Admission and the wake pass may read the live runs and
+    // candidates (running, paused, the due schedule and the first test's live run); the path
+    // lookup reads only the live runs on its checkout, which has none.
+    const live = 6 + 2000 + 1 + 1;
+    expect(
+      Object.entries(work).filter(
+        ([name, { work: rows, seqScans }]) =>
+          seqScans > 0 || rows > (name === 'pathLock' ? 0 : live)
+      )
+    ).toEqual([]);
   });
 });

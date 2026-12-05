@@ -140,9 +140,6 @@ function validJson(column: string, expr: string): string {
 
 /**
  * The wake pass's candidate query: `$1` is now, `$2` the page size, `$3` its offset.
- * `idx_workflow_runs_scheduled_resume` keeps the `failed` branch off the failed-run history:
- * on SQLite its predicate is that branch's `status = 'failed'` and guarded
- * `scheduled_resume.resumeAt` read, matched by their text; on Postgres it indexes the read.
  */
 export function dueWorkflowContinuationsSql(): string {
   const dialect = getDialect();
@@ -170,8 +167,16 @@ export function dueWorkflowContinuationsSql(): string {
   // triggered schedule, which must not place a later answered pause among timed rows.
   const dueAt = `COALESCE(${retryAt}, CASE WHEN status = 'paused' THEN ${resumeAt} END,
                CASE WHEN status = 'failed' THEN ${scheduledResumeAt} END)`;
-  return `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
-       WHERE (${retryAt} IS NULL OR ${retryAt} <= $1)
+  // Every branch below implies this term, so it changes no result. It is the predicate of
+  // `idx_workflow_runs_wake`, which holds paused runs and untriggered quota schedules only, so
+  // the 5 s pass never reads terminal history. SQLite matches a partial index by its terms'
+  // text and, without statistics, prefers the status index, hence `INDEXED BY`: it fails the
+  // query outright if this term and the index ever disagree.
+  const candidate = `(status = 'paused' OR (status = 'failed' AND ${scheduledResumeAt} IS NOT NULL AND ${scheduledTriggeredAt} IS NULL))`;
+  return `SELECT *, CAST(origin AS TEXT) AS origin
+       FROM remote_agent_workflow_runs${dialect.indexedBy('idx_workflow_runs_wake')}
+       WHERE ${candidate}
+         AND (${retryAt} IS NULL OR ${retryAt} <= $1)
          AND ((status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NULL
                AND ${waitKind} IN ('time', 'event', 'quota')
                AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1))

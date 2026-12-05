@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { activeWorkflowPathHolderCondition } from './workflow-run-reads';
+import { activeWorkflowPathHolderCondition, liveRunCondition } from './workflow-run-reads';
 import {
   capacityWaiters,
   recordedResourceCapacity,
@@ -36,10 +36,7 @@ import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-pri
  * - `attempt`: one provider attempt, released by its owner when the provider stream
  *   has closed, or here when its owner process is provably gone (`@archon/paths/process-owner`).
  */
-import {
-  TERMINAL_WORKFLOW_STATUSES,
-  type WorkflowRunStatus,
-} from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { loadResourceCapacities, loadRunLimit } from '../config/concurrency-config';
 import { getDatabase, getDatabaseType, getDialect } from './connection';
 import { parseJsonObject } from './workflow-run-normalization';
@@ -58,11 +55,6 @@ export type TransactionQuery = Parameters<
 export type ResourceSlotHolder =
   | { kind: 'run'; id: string }
   | { kind: 'attempt'; id: string; owner: ProcessOwner };
-
-// `status NOT IN (${terminalList})` is the predicate of `idx_workflow_runs_live`, which keeps
-// admission's live-run reads off the terminal history. SQLite matches it by text, list order
-// included.
-const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
 /**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
@@ -96,7 +88,7 @@ export async function liveItemRuns(
        ) AS admitted
        FROM remote_agent_workflow_runs w
       WHERE w.item_id IS NOT NULL AND w.parent_run_id IS NULL
-        AND w.status NOT IN (${terminalList})${itemId === undefined ? '' : ' AND w.item_id = $1'}
+        AND ${liveRunCondition('w')}${itemId === undefined ? '' : ' AND w.item_id = $1'}
       ORDER BY w.started_at, w.id`,
     itemId === undefined ? [] : [itemId]
   );
@@ -199,19 +191,22 @@ export async function installHoldRefusal(
  */
 export async function countedTrees(query: TransactionQuery): Promise<string[]> {
   const counted = await query<{ id: string }>(
-    `WITH RECURSIVE up(id, parent_run_id) AS (
-       SELECT w.id, w.parent_run_id FROM remote_agent_workflow_runs w
-        WHERE w.status NOT IN (${terminalList})
+    `WITH RECURSIVE up(id, parent_run_id, started_at) AS (
+       SELECT w.id, w.parent_run_id, w.started_at FROM remote_agent_workflow_runs w
+        WHERE ${liveRunCondition('w')}
           AND NOT (w.parent_run_id IS NULL AND w.status = 'pending' AND NOT EXISTS (
             SELECT 1 FROM remote_agent_resource_start_requests q
              WHERE q.id = w.id AND q.status = 'admitted'))
        UNION
-       SELECT p.id, p.parent_run_id FROM remote_agent_workflow_runs p
-         JOIN up ON p.id = up.parent_run_id
+       -- Primary-key lookups, not a join: Postgres plans a join on the tree, here or to read
+       -- the roots, as a hash of the whole run table. parent_run_id is a foreign key, so the
+       -- parent row exists.
+       SELECT up.parent_run_id,
+              (SELECT p.parent_run_id FROM remote_agent_workflow_runs p WHERE p.id = up.parent_run_id),
+              (SELECT p.started_at FROM remote_agent_workflow_runs p WHERE p.id = up.parent_run_id)
+         FROM up WHERE up.parent_run_id IS NOT NULL
      )
-     SELECT r.id FROM remote_agent_workflow_runs r
-      WHERE r.parent_run_id IS NULL AND r.id IN (SELECT id FROM up)
-      ORDER BY r.started_at, r.id`
+     SELECT id FROM up WHERE parent_run_id IS NULL ORDER BY started_at, id`
   );
   return counted.rows.map(row => String(row.id));
 }
@@ -372,7 +367,7 @@ export async function liveResourceSlotHolders(
         AND NOT EXISTS (
           SELECT 1 FROM remote_agent_workflow_runs w
            WHERE w.id = ${holderRunId}
-             AND w.status NOT IN (${terminalList})
+             AND ${liveRunCondition('w')}
         )`;
   if (!readOnly)
     await query(
@@ -496,7 +491,7 @@ export async function resourceStartOccupancy(
          SELECT *, ${activeWorkflowPathHolderCondition()} AS holds_path FROM remote_agent_workflow_runs
        ) w
        LEFT JOIN remote_agent_resource_start_requests q ON q.id = w.id AND q.status = 'admitted'
-      WHERE w.status NOT IN (${terminalList})
+      WHERE ${liveRunCondition('w')}
         AND (q.resource_key = $1 OR w.holds_path OR EXISTS (
           SELECT 1 FROM remote_agent_resource_slot_holders h
            WHERE h.resource_key = $1 AND h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)
@@ -635,7 +630,7 @@ export async function listSlotOccupancy(
             (SELECT COUNT(*) FROM remote_agent_resource_slot_holders h
               WHERE h.resource_key = s.resource_key AND h.holder_kind = 'run'
                 AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs w
-                             WHERE w.id = ${holderRunId} AND w.status NOT IN (${terminalList}))) AS held
+                             WHERE w.id = ${holderRunId} AND ${liveRunCondition('w')})) AS held
        FROM remote_agent_resource_slots s WHERE s.resource_key IN (${named})`,
     [...resources]
   );
