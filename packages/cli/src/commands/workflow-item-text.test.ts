@@ -329,6 +329,37 @@ test('an item and each of its runs print their spend beside its coverage', () =>
   expect(at[1]!).toBeGreaterThan(runLine);
 });
 
+test("an item's own run that could not be read does not print as a child run", () => {
+  const lost = 'run-lost-1';
+  const lines = itemReadLines(
+    {
+      ...read,
+      spend: {
+        usd: 0.5,
+        inputTokens: 100,
+        outputTokens: 20,
+        coverage: {
+          ...noHistory,
+          usd: { ...unknownMetric, gaps: [{ runId: lost, reason: 'history_unavailable' }] },
+          inputTokens: {
+            ...unknownMetric,
+            gaps: [{ runId: lost, reason: 'history_unavailable' }],
+          },
+          outputTokens: {
+            ...unknownMetric,
+            gaps: [{ runId: lost, reason: 'history_unavailable' }],
+          },
+        },
+      },
+      degraded: [...read.degraded, { type: 'degraded', reason: 'run_unreadable', runId: lost }],
+    },
+    SERVED
+  );
+  const gap = lines.find(line => line.includes('run history could not be read'));
+  expect(gap).toBe('    cost, input tokens and output tokens run history could not be read');
+  expect(lines.join('\n')).not.toContain('child run');
+});
+
 test('a start held behind a run whose owner is gone prints both actions on that run', () => {
   const holder = 'a1b2c3d4-0000-4000-8000-000000000001';
   const heldBehind = {

@@ -861,13 +861,15 @@ function aggregateMetric(
   };
 }
 
-/** Sums the recorded own-run totals of an item's runs; a missing or unknown figure stays missing. */
+/**
+ * Sums the recorded own-run totals of an item's runs, each metric on its own; a figure no run
+ * recorded stays missing, and the gaps of the runs that recorded none say why.
+ */
 export function aggregateUsageReports(
   reports: readonly RunUsageReport[],
-  options: { missingRunIds?: readonly string[]; unknownTokens?: boolean } = {}
+  options: { missingRunIds?: readonly string[] } = {}
 ): RunUsageReport {
   const amount = (metric: UsageMetric): number | null => {
-    if (metric !== 'usd' && options.unknownTokens) return null;
     const values = reports.flatMap(report =>
       validUsageAmount(metric, report.totals[metric]) ? [report.totals[metric]] : []
     );

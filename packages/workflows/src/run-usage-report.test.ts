@@ -184,7 +184,7 @@ describe('recorded usage coverage', () => {
     );
   });
 
-  it('names the metrics a run-level gap affects and its own run', () => {
+  it("does not call an own run's run-level gap a child run's gap", () => {
     const report = {
       totals: { usd: null, inputTokens: 4, outputTokens: 2 },
       coverage: {
@@ -209,9 +209,9 @@ describe('recorded usage coverage', () => {
       },
     };
     expect(formatUsageReport(report, new Set(['run']))).toContain(
-      '    cost: total was not recorded'
+      '    cost total was not recorded'
     );
-    expect(formatUsageReport(report)).toContain('    cost (child run): total was not recorded');
+    expect(formatUsageReport(report)).toContain('    child run: cost total was not recorded');
   });
 
   it('rejects totals the report validator would not accept', () => {
@@ -453,7 +453,7 @@ describe('recorded usage coverage', () => {
     expect(formatUsageReport(result)).toEqual([
       '  Usage: cost unknown (unknown; 0/1 AI nodes recorded), input tokens unknown (unknown; 0/1 AI nodes recorded), output tokens unknown (unknown; 0/1 AI nodes recorded).',
       '    in-flight: cost, input tokens and output tokens execution has no recorded end',
-      '    cost, input tokens and output tokens: total was not recorded',
+      '    cost, input tokens and output tokens total was not recorded',
     ]);
   });
 
@@ -478,7 +478,7 @@ describe('recorded usage coverage', () => {
     const lines = formatUsageReport(result);
     const gaps = lines.filter(line => line.includes('build (child run)'));
     expect(gaps).toHaveLength(2);
-    expect(lines).toContain('    cost (child run): run history could not be read');
+    expect(lines).toContain('    child run: cost run history could not be read');
     expect(lines.join('\n')).not.toContain('left');
     expect(lines.join('\n')).not.toContain('right');
   });
@@ -501,7 +501,7 @@ describe('recorded usage coverage', () => {
     });
     const lines = formatUsageReport(result);
     expect(lines).toContain(
-      '    cost, input tokens and output tokens (child run): run history could not be read'
+      '    child run: cost, input tokens and output tokens run history could not be read'
     );
     expect(lines.join('\n')).not.toContain('right');
   });

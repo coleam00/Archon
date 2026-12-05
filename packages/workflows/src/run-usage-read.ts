@@ -23,7 +23,6 @@ import {
   type RunUsageReport,
   type UsageLimitation,
 } from './schemas/run-usage-report';
-import { parseRunUsage } from './schemas/run-usage';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
@@ -254,6 +253,28 @@ export async function readRunUsageReports(
 }
 
 /**
+ * Whether a run's start never executed, so no AI node ran and no metric applies to it. Only a
+ * row that has not begun, or one cancelled before it ran (a start refused for the item), can
+ * be one, and the reader proves it from a history that read and holds nothing: no total, no
+ * recorded node, and no gap but the absent history and the total never recorded. A record the
+ * read could not decode, or a figure the row did record, keeps the run's own report.
+ */
+function neverStarted(run: WorkflowRun, report: RunUsageReport): boolean {
+  if (run.status !== 'pending' && run.status !== 'cancelled') return false;
+  if (Object.values(report.totals).some(amount => amount !== null)) return false;
+  return USAGE_METRICS.every(metric => {
+    const coverage = report.coverage[metric];
+    return (
+      coverage.recordedNodes === 0 &&
+      coverage.gaps.some(gap => gap.reason === 'history_absent') &&
+      coverage.gaps.every(
+        gap => gap.reason === 'history_absent' || gap.reason === 'total_unavailable'
+      )
+    );
+  });
+}
+
+/**
  * The usage of an item's own runs: one report per run, built once from the run histories,
  * and their sum. An own run the item read could not load reports itself as unavailable, so
  * the sum stays unknown for what it would have contributed instead of reading as zero.
@@ -266,21 +287,9 @@ export async function readItemUsage(
   const read = await readRunUsageReports(store, runs);
   const reports = runs.map(run => {
     const resolved = read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
-    // An admitted run that never started has no AI node to account for. A readable but empty
-    // history is the evidence; an unreadable one stays unknown.
-    const notStarted =
-      run.status === 'pending' &&
-      Object.values(resolved.totals).every(amount => amount === null) &&
-      USAGE_METRICS.every(metric =>
-        resolved.coverage[metric].gaps.some(gap => gap.reason === 'history_absent')
-      );
-    return itemRunUsageReport(run, notStarted ? notStartedUsageReport() : resolved);
+    const report = neverStarted(run, resolved) ? notStartedUsageReport() : resolved;
+    return itemRunUsageReport(run, report);
   });
-  const aggregate = aggregateUsageReports(reports, {
-    missingRunIds,
-    // A recorded figure with only one token axis says the token totals are unknown, as the
-    // item's spend is the sum of whole runs.
-    unknownTokens: runs.some(run => parseRunUsage(run.metadata).tokensUnknown === true),
-  });
+  const aggregate = aggregateUsageReports(reports, { missingRunIds });
   return { reports, aggregate };
 }

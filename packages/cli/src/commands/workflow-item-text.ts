@@ -389,13 +389,16 @@ function itemFactLines(read: ItemRead): string[] {
  */
 export function itemReadLines(read: ItemRead, served: ReadonlySet<string>): string[] {
   const title = read.item.title == null ? '' : `: ${read.item.title}`;
+  const unreadableRuns = read.degraded.flatMap(report =>
+    'runId' in report && report.runId !== undefined ? [report.runId] : []
+  );
+  // The item's report covers its own runs, the ones it could not read included: a gap on one
+  // of them names a run of this item, not a child of it.
+  const ownRunIds = new Set([...read.runs.map(run => run.id), ...unreadableRuns]);
   const lines = [
     `Item ${read.item.key} (${read.item.projectKey})${title}`,
     ...itemFactLines(read),
-    ...formatUsageReport(
-      { totals: read.spend, coverage: read.spend.coverage },
-      new Set(read.runs.map(run => run.id))
-    ),
+    ...formatUsageReport({ totals: read.spend, coverage: read.spend.coverage }, ownRunIds),
   ];
   lines.push('', 'Runs:');
   if (read.runs.length === 0) lines.push('  none');
@@ -416,10 +419,9 @@ export function itemReadLines(read: ItemRead, served: ReadonlySet<string>): stri
   lines.push('', 'Open questions:');
   if (read.questions.length === 0) lines.push('  none');
   for (const question of read.questions) lines.push(...attentionItemLines(question, 'brief'));
-  const runs = read.degraded.flatMap(report => ('runId' in report ? [report.runId] : []));
-  if (runs.length > 0)
+  if (unreadableRuns.length > 0)
     lines.push(
-      `  ${String(runs.length)} run(s) in this item could not be read: ${runs.join(', ')}`
+      `  ${String(unreadableRuns.length)} run(s) in this item could not be read: ${unreadableRuns.join(', ')}`
     );
   lines.push('', 'Answers:');
   if (read.answers.length === 0) lines.push('  none');
