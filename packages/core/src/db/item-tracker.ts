@@ -107,35 +107,67 @@ export async function listTrackerCandidateRuns(
  * Items whose final result is owed, with the run of their latest `terminal` row: no run
  * on the item is live, and that row has no `result` row after it. A run that resumes and
  * is shown ending again gets a later `terminal` row, so its result is owed again. Every
- * item of `projectKey`, or only `itemKey`. The ledger orders rows as they were recorded,
- * not as runs ended, so which run the result shows, and whether the work is over (no
- * open ask, no next stage on its way), the caller decides from the item's facts. The
- * result stays owed until it is posted.
+ * item of `projectKey`, or only `itemKey` — a keyed read is scoped to that one item and
+ * can still answer several rows when its ended runs tie at the top. The ledger orders
+ * rows as they were recorded, not as runs ended, so which run the result shows, and
+ * whether the work is over (no open ask, no next stage on its way), the caller decides
+ * from the item's facts. The result stays owed until it is posted.
  */
 export async function listTrackerResultsOwed(
   projectKey: string,
   destination: string,
   itemKey?: string
 ): Promise<{ itemKey: string; runId: string }[]> {
-  const byKey = itemKey === undefined ? [] : [itemKey];
-  const result = await pool.query<{ item_key: string; run_id: string }>(
-    `SELECT i.key AS item_key, t.workflow_run_id AS run_id
-       FROM remote_agent_items i
-       JOIN remote_agent_workflow_runs r ON r.item_id = i.id
-       JOIN remote_agent_workflow_events t ON t.workflow_run_id = r.id
-        AND ${trackerEvent('t', '$2')} AND ${keyOf('t')} LIKE 'terminal:%'
-      WHERE i.project_key = $1${byKey.length > 0 ? ' AND i.key = $3' : ''}
-        AND NOT EXISTS (SELECT 1 FROM remote_agent_workflow_runs l
-          WHERE l.item_id = i.id AND l.status NOT IN (${terminalStatuses(3 + byKey.length)}))
-        AND NOT EXISTS (SELECT 1 FROM remote_agent_workflow_runs o
-          JOIN remote_agent_workflow_events u ON u.workflow_run_id = o.id
-           AND ${trackerEvent('u', '$2')}
-          WHERE o.item_id = i.id
-            AND (${keyOf('u')} LIKE 'terminal:%' OR ${keyOf('u')} = '${TRACKER_RESULT_KEY}')
-            AND COALESCE(u.event_order, 0) > COALESCE(t.event_order, 0))`,
-    [projectKey, destination, ...byKey, ...TERMINAL_WORKFLOW_STATUSES]
-  );
+  const { sql, params } = trackerResultsOwedSql(projectKey, destination, itemKey);
+  const result = await pool.query<{ item_key: string; run_id: string }>(sql, params);
   return result.rows.map(row => ({ itemKey: row.item_key, runId: row.run_id }));
+}
+
+/**
+ * The read behind `listTrackerResultsOwed`, named so a test can explain it.
+ *
+ * One pass over this destination's ledger for the project's runs. Filtering each candidate
+ * item against a correlated re-scan of the whole event table made this the tracker's
+ * slowest read by far: on an install with 13 000 ledger rows it took 10–12 s per pass, once
+ * per project per tick. The ledger's newest row per item decides the same question — the
+ * item is owed while a `terminal:` row is still its latest row of either kind — so it is
+ * read once and grouped, and rows tied at the top stay tied.
+ *
+ * `AS MATERIALIZED` is load-bearing, not an optimisation hint: SQLite otherwise inlines the
+ * CTE into each of the two references and reads the event index twice, which is the cost
+ * this shape exists to remove.
+ */
+export function trackerResultsOwedSql(
+  projectKey: string,
+  destination: string,
+  itemKey?: string
+): { sql: string; params: unknown[] } {
+  const byKey = itemKey === undefined ? [] : [itemKey];
+  return {
+    sql: `WITH ledger AS MATERIALIZED (
+       SELECT i.id AS item_id,
+              t.workflow_run_id AS run_id,
+              COALESCE(t.event_order, 0) AS event_order,
+              CASE WHEN ${keyOf('t')} LIKE 'terminal:%' THEN 1 ELSE 0 END AS ended
+         FROM remote_agent_workflow_events t
+         JOIN remote_agent_workflow_runs r ON r.id = t.workflow_run_id
+         JOIN remote_agent_items i ON i.id = r.item_id
+        WHERE ${trackerEvent('t', '$2')}
+          AND i.project_key = $1${byKey.length > 0 ? ' AND i.key = $3' : ''}
+          AND (${keyOf('t')} LIKE 'terminal:%' OR ${keyOf('t')} = '${TRACKER_RESULT_KEY}')
+     ), newest AS (
+       SELECT item_id, MAX(event_order) AS event_order FROM ledger GROUP BY item_id
+     )
+     SELECT i.key AS item_key, l.run_id AS run_id
+       FROM ledger l
+       JOIN newest n ON n.item_id = l.item_id AND n.event_order = l.event_order
+       JOIN remote_agent_items i ON i.id = l.item_id
+      WHERE l.ended = 1
+        AND NOT EXISTS (SELECT 1 FROM remote_agent_workflow_runs live
+          WHERE live.item_id = l.item_id
+            AND live.status NOT IN (${terminalStatuses(3 + byKey.length)}))`,
+    params: [projectKey, destination, ...byKey, ...TERMINAL_WORKFLOW_STATUSES],
+  };
 }
 
 /** A tracker ledger row to write: the run it is recorded on and its key. */
