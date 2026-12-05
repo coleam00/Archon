@@ -1,4 +1,3 @@
-import type { SETTING_SOURCES } from '@archon/paths/skills';
 import type { ResolvedWorkflowPolicy } from './schemas/run-config';
 /**
  * Workflow dependency injection types.
@@ -14,7 +13,6 @@ import type {
   StoredCredentialKind,
 } from '@archon/provider-contract';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
-import type { ModelReasoningEffort, WebSearchMode } from './schemas';
 import { OTHER_ATTENTION_OPTION, type AttentionOption } from './schemas/wait-node';
 import {
   describeAttentionRecommendation,
@@ -250,21 +248,9 @@ export interface WorkflowConfig {
     loadDefaultWorkflows?: boolean;
     loadDefaultCommands?: boolean;
   };
-  // Intersection: generic map for community providers + typed built-in entries.
-  // Built-ins are typed so executor/dag-executor get type-safe config access for
-  // Claude settingSources, Codex reasoningEffort, etc. without casts.
-  // Community providers use the generic [string] index signature.
   assistants: ProviderDefaultsMap & {
-    claude: {
-      model?: string;
-      settingSources?: (typeof SETTING_SOURCES)[number][];
-    };
-    codex: {
-      model?: string;
-      modelReasoningEffort?: ModelReasoningEffort;
-      webSearchMode?: WebSearchMode;
-      additionalDirectories?: string[];
-    };
+    claude: ProviderDefaultsMap[string];
+    codex: ProviderDefaultsMap[string];
   };
 }
 

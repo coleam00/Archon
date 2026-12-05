@@ -476,17 +476,17 @@ describe('credential vendor mapping', () => {
     registerBuiltinProviders();
     registerCommunityProviders();
   });
-  test('single-vendor providers resolve every model from their own spec', () => {
-    for (const [id, vendor] of [
-      ['claude', 'anthropic'],
-      ['codex', 'openai'],
-      ['copilot', 'github-copilot'],
-    ]) {
+  test('native provider credentials remain the default beside optional gateway credentials', () => {
+    for (const [id, vendor, vendors] of [
+      ['claude', 'anthropic', ['anthropic', 'anthropic-gateway']],
+      ['codex', 'openai', ['openai', 'openai-gateway']],
+      ['copilot', 'github-copilot', ['github-copilot']],
+    ] as const) {
       const catalog = getRegistration(id).credentials;
       expect(catalog.vendorFor(undefined)).toBe(vendor);
       expect(catalog.vendorFor('any-model')).toBe(vendor);
       if (catalog.kind === 'static')
-        expect(catalog.specs.map(spec => spec.vendor)).toEqual([vendor]);
+        expect(catalog.specs.map(spec => spec.vendor)).toEqual([...vendors]);
     }
   });
   test('Pi maps only models whose vendor is in its catalog', () => {

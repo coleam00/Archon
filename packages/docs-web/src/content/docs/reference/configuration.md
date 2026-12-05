@@ -471,6 +471,75 @@ assistants:
 
 Set in `~/.archon/config.yaml` (global) or `.archon/config.yaml` (repo-specific).
 
+### Claude and Codex gateways
+
+A gateway is a provider route, not a model alias. Configure one route under
+`assistants.claude` or `assistants.codex`; tiers and aliases still choose only the
+provider, model, and effort.
+
+```yaml
+assistants:
+  claude:
+    model: gateway-claude-model
+    baseUrl: https://gateway.example.com
+    headers:
+      X-Team: platform
+    credential: anthropic-gateway
+  codex:
+    model: gateway-codex-model
+    baseUrl: https://gateway.example.com/v1
+    headers:
+      X-Team: platform
+    credential: openai-gateway
+```
+
+Both `baseUrl` and the provider's exact `credential` reference are required to
+select a gateway. `headers` is optional and carries only non-secret HTTP headers.
+Invalid URLs, URL userinfo, query strings, fragments, authentication/cookie
+headers, unknown credential references, and CRLF/control characters are refused.
+Do not put API keys in YAML, headers, URL paths, model aliases, or CLI arguments.
+
+Connect the gateway key using the existing masked prompt or piped stdin:
+
+```bash
+archon ai key set anthropic-gateway
+archon ai key set openai-gateway
+```
+
+These are separate API-key-only vault vendors. Connecting them does not replace
+the `anthropic` Claude subscription or `openai` ChatGPT subscription. Without a
+stored gateway key, the corresponding `ARCHON_ANTHROPIC_GATEWAY_API_KEY` or
+`ARCHON_OPENAI_GATEWAY_API_KEY` environment variable can supply it. File-store
+installs use those environment variables, not the credential vault. A missing,
+unreadable, incompatible, or malformed selected credential refuses execution;
+Archon never falls back to a native subscription. Preflight and doctor check
+credential resolution and syntax without making a model request; only a real
+request establishes whether the gateway accepts the key.
+Independent title generation also refuses invalid authored configuration rather
+than discarding the route and using a native login.
+
+Claude uses its native Anthropic protocol, setting `ANTHROPIC_BASE_URL` and
+newline-delimited `ANTHROPIC_CUSTOM_HEADERS` in the SDK subprocess environment.
+The gateway must accept `/v1/messages` and API-key authentication. OAuth tokens,
+native key helpers, auth headers, and cloud selectors cannot compete with the
+selected gateway key; unrelated native settings and guidance remain available.
+
+**Codex requires a Responses-compatible gateway** exposing `/v1/responses`.
+A chat/completions-only gateway is unsupported. The pinned Codex runtime accepts
+only `wire_api="responses"`; Archon does not downgrade Codex or translate another
+wire format. The route is passed as request-specific app-server configuration,
+and the key stays in the scoped subprocess environment, never `-c` arguments.
+Archon does not replace `CODEX_HOME` or write native `config.toml` or `auth.json`.
+Native guidance and hooks remain available; workflow nodes still load only their
+explicitly declared skills, plugins, and MCP servers.
+
+Gateway settings are also accepted in run-scoped `--config` layers. A run's AI
+snapshot freezes the base URL, non-secret headers, and credential reference,
+never the key. Resume/fork, retries, and Codex's tool-free structured-output
+second process use the same route; credentials resolve again at execution time.
+Adding a gateway after a native run starts does not reroute that recorded run.
+Rotating the key for an unchanged route does not change its Codex provider id.
+
 ### Where a run reads `.archon/config.yaml`
 
 `.archon/config.yaml` is one of a run's definitions, with the project's workflows (`.archon/workflows`, which also holds in-repository packs), commands (`.archon/commands` and a configured `commands.folder`) and scripts (`.archon/scripts`). A run that a binding starts, or that `archon workflow run` starts with a worktree, reads all of them from the **base branch as fetched when the run starts, with the files uncommitted in the launch checkout laid on top**: modified, deleted, untracked and gitignored files under those paths, each file on its own. Changes committed on the checkout's own branch are not a layer: a file committed there and not changed since is read from the base branch. Both layers go into the run's source capture, outside every checkout, except `.env` and `.env.*` files: no capture holds one, and a script gets its environment from Archon instead (see [Environment and Isolation](/guides/script-nodes/#environment-and-isolation)). Nothing is copied into the worktree, so a local edit applies to the run and never reaches a commit or pull request it makes. The worktree is cut from the same base commit, so the run's code and its definitions come from one commit.

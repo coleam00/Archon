@@ -16,6 +16,11 @@ import { normalizeCredentialVendor, type OAuthCredentials } from './delivery';
 import { isConnectableVendor, listConnectableVendors } from './catalog';
 import { SUBSCRIPTION_PROVIDERS } from './oauth-providers';
 import { saveUserProviderKey } from '../db/user-provider-key-store';
+import {
+  GATEWAY_CREDENTIAL_ENV,
+  gatewayCredentialStatus,
+  isGatewayCredential,
+} from '@archon/providers/gateway';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -68,6 +73,15 @@ export async function persistProviderApiKey(
     );
   }
   const normalizedLabel = label?.trim() || null;
+  if (
+    isGatewayCredential(vendor) &&
+    gatewayCredentialStatus(vendor, { [GATEWAY_CREDENTIAL_ENV[vendor]]: trimmedKey }).state !==
+      'usable'
+  ) {
+    throw new InvalidProviderKeyError(
+      'Gateway API key must contain only printable, non-whitespace ASCII characters.'
+    );
+  }
   await saveUserProviderKey({
     userId,
     provider: vendor,

@@ -1096,6 +1096,9 @@
               "items": {
                 "$ref": "#/$defs/CredentialSpec"
               }
+            },
+            "defaultVendor": {
+              "type": "string"
             }
           },
           "required": [

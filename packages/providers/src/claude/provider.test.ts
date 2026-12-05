@@ -126,6 +126,108 @@ function sdkOptions(call = 0): Options {
   return options;
 }
 
+test('gateway queries set native URL/headers/API-key, remove competing auth, and preserve setting sources', async () => {
+  const options = await optionsFor({
+    assistantConfig: {
+      baseUrl: 'http://127.0.0.1:8085',
+      credential: 'anthropic-gateway',
+      headers: { 'X-Team': 'platform' },
+      settingSources: ['project', 'user'],
+    },
+    env: {
+      ARCHON_ANTHROPIC_GATEWAY_API_KEY: 'gateway-only-sentinel',
+      ANTHROPIC_API_KEY: 'native-key',
+      CLAUDE_CODE_OAUTH_TOKEN: 'native-token',
+      ANTHROPIC_AUTH_TOKEN: 'native-bearer',
+      ANTHROPIC_CUSTOM_HEADERS: 'Authorization: native',
+      CLAUDE_CODE_API_KEY_HELPER_FD: '7',
+      CLAUDE_CODE_USE_VERTEX: '1',
+    },
+  });
+  expect(options.env).toMatchObject({
+    ANTHROPIC_BASE_URL: 'http://127.0.0.1:8085',
+    ANTHROPIC_API_KEY: 'gateway-only-sentinel',
+    ANTHROPIC_CUSTOM_HEADERS: 'X-Team: platform',
+    CLAUDE_CODE_USE_VERTEX: '0',
+  });
+  for (const name of [
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_API_KEY_HELPER_FD',
+  ])
+    expect(options.env?.[name]).toBeUndefined();
+  expect(options.settingSources).toEqual(['project', 'user']);
+  expect(options.settings).toMatchObject({ apiKeyHelper: '' });
+  expect(JSON.stringify(options.extraArgs ?? {})).not.toContain('gateway-only-sentinel');
+});
+
+test('gateway credential checks and queries refuse native auth when the selected key is absent or invalid', async () => {
+  for (const key of ['', 'bad\r\nkey']) {
+    const request = {
+      assistantConfig: { baseUrl: 'https://gateway.example.com', credential: 'anthropic-gateway' },
+      env: {
+        ARCHON_ANTHROPIC_GATEWAY_API_KEY: key,
+        ANTHROPIC_API_KEY: 'native-key',
+        CLAUDE_CODE_OAUTH_TOKEN: 'native-token',
+      },
+    };
+    const status = await client.checkCredential({
+      ...request,
+      signal: new AbortController().signal,
+    });
+    expect(status.state).toBe(key ? 'unusable' : 'not_connected');
+    for (const operation of [
+      { request: {}, resume: undefined },
+      { request: {}, resume: 'sid' },
+      { request: { forkSession: true }, resume: 'sid' },
+      { request: { purpose: 'title-generation' as const }, resume: undefined },
+      {
+        request: { outputFormat: { type: 'json_schema' as const, schema: { type: 'object' } } },
+        resume: undefined,
+      },
+    ])
+      expect(
+        (
+          await failureOf(
+            client.sendQuery('hello', '/workspace', operation.resume, {
+              ...request,
+              ...operation.request,
+            })
+          )
+        ).class
+      ).toBe('auth');
+  }
+  expect(mockQuery).not.toHaveBeenCalled();
+});
+
+test('gateway secrets are redacted from SDK stderr, error results, thrown failures, and logs', async () => {
+  const secret = 'gateway-redaction-sentinel';
+  const request = {
+    assistantConfig: { baseUrl: 'https://gateway.example.com', credential: 'anthropic-gateway' },
+    env: { ARCHON_ANTHROPIC_GATEWAY_API_KEY: secret },
+  };
+  mockQuery.mockImplementation(async function* ({ options }) {
+    options?.stderr?.(`error ${secret}`);
+    yield {
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      session_id: 'sid',
+      errors: [`gateway rejected ${secret}`],
+    };
+  });
+  expect(JSON.stringify(await chunksOf('hello', '/workspace', undefined, request))).not.toContain(
+    secret
+  );
+  mockQuery.mockImplementation(async function* () {
+    throw new Error(`error ${secret}`);
+  });
+  expect(JSON.stringify(await chunksOf('hello', '/workspace', undefined, request))).not.toContain(
+    secret
+  );
+  expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(secret);
+});
+
 /** Runs one query and returns the options it handed the SDK. */
 async function optionsFor(
   request?: RequestOptions,

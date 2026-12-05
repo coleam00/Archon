@@ -399,12 +399,19 @@ export class AppServerConnection {
         new JsonRpcError(
           request.method,
           typeof error.code === 'number' ? error.code : 0,
-          typeof error.message === 'string' ? error.message : JSON.stringify(error)
+          redactCredentialValues(
+            typeof error.message === 'string' ? error.message : JSON.stringify(error),
+            this.credentialValues
+          )
         )
       );
     } else {
       request.resolve(message.result);
     }
+  }
+
+  redact(text: string): string {
+    return redactCredentialValues(text, this.credentialValues);
   }
 
   private receiveRequest(id: unknown, method: string, params: unknown): void {

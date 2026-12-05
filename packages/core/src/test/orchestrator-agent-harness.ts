@@ -3,7 +3,7 @@ import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 /** Shared handleMessage mocks and fixtures; importing registers the suites' module mocks. */
 import type { RunActor } from '../operations/run-authorization';
 import type { ProviderRegistry } from '@archon/provider-contract';
-import { mock, beforeEach } from 'bun:test';
+import { mock, beforeEach, spyOn } from 'bun:test';
 import {
   ISOLATION_PROVIDER_TYPES,
   ISOLATION_WORKFLOW_TYPES,
@@ -391,7 +391,9 @@ const providerRegistry: ProviderRegistry = {
 };
 
 // The vendor a chat turn's provider needs; per-test overrides pick another.
-export const mockChatVendor = mock((_model?: string): string | undefined => 'anthropic');
+export const mockChatVendor = mock(
+  (_model?: string, _config?: Record<string, unknown>): string | undefined => 'anthropic'
+);
 export const mockIsRegisteredProvider = mock((_provider: string): boolean => true);
 // Vendor → env-var names, each in pi-ai's order: a read walks the list and a write
 // targets the first name, so the mock says what the generated map says.
@@ -418,7 +420,8 @@ mock.module('@archon/providers', () => ({
           displayName: vendor,
           kinds: ['api_key', 'subscription'],
         })),
-        vendorFor: (model?: string) => mockChatVendor(model),
+        vendorFor: (model?: string, config?: Record<string, unknown>) =>
+          mockChatVendor(model, config),
       },
     };
   },
@@ -437,6 +440,9 @@ mock.module('@archon/providers', () => ({
   primaryPiEnvVar: (vendor: string): string | undefined => mockPiEnvVars[vendor]?.[0],
   PI_AMBIENT_VENDORS: ['amazon-bedrock', 'google-vertex'],
 }));
+
+const { providerRegistry: liveRegistry } = await import('@archon/providers');
+spyOn(liveRegistry, 'get').mockImplementation(providerRegistry.get);
 
 mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: mockGetCodebaseEnvVars,

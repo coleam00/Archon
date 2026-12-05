@@ -25,7 +25,11 @@ export const providerPluginDescriptorSchema = z.object({
   displayName: z.string().min(1),
   version: z.string().min(1),
   capabilities: providerCapabilitiesSchema,
-  credentials: z.object({ kind: z.literal('static'), specs: z.array(credentialSpecSchema) }),
+  credentials: z.object({
+    kind: z.literal('static'),
+    specs: z.array(credentialSpecSchema),
+    defaultVendor: z.string().optional(),
+  }),
   configSchema: z.record(z.string(), z.json()),
   config: z
     .object({

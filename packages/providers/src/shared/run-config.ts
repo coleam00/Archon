@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { InvalidProviderRunConfigError, normalizedConfigString } from '@archon/provider-contract';
+import {
+  InvalidProviderRunConfigError,
+  normalizedConfigString,
+  providerConfigIssue,
+} from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -20,7 +24,7 @@ export function parseConfigSchema<T extends z.ZodType>(
 ): z.output<T> {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
+    const issue = providerConfigIssue(parsed.error.issues[0]);
     const path = [
       ...issue.path,
       ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : []),

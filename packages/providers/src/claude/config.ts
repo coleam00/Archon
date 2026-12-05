@@ -3,9 +3,10 @@
  * derived from it.
  */
 import { DEFAULT_SETTING_SOURCES, SETTING_SOURCES } from '@archon/paths/skills';
-import { snapshotConfigSchema, type ProviderConfigScope } from '@archon/provider-contract';
+import { type ProviderConfigScope } from '@archon/provider-contract';
 import { z } from 'zod';
-import { configStringSchema, parseConfigLenient, parseConfigSchema } from '../shared/run-config';
+import { configStringSchema, parseConfigSchema } from '../shared/run-config';
+import { gatewayConfigSchemas } from '../shared/gateway';
 
 const portableFields = {
   model: configStringSchema.optional(),
@@ -26,22 +27,17 @@ const localFields = {
    *  (SDK resolves from node_modules). */
   claudeBinaryPath: configStringSchema.optional(),
 };
-const fields = { ...portableFields, ...localFields };
-export const configSchemas = {
-  install: z.strictObject(fields),
-  run: z.strictObject(fields),
-  snapshot: snapshotConfigSchema(portableFields, localFields),
-};
+export const configSchemas = gatewayConfigSchemas(portableFields, localFields, 'anthropic-gateway');
 
 export type ClaudeProviderDefaults = z.output<typeof configSchemas.install>;
 
 /**
- * Parse raw assistantConfig into typed Claude defaults. Invalid values are
- * dropped rather than thrown; an invalid `settingSources` entry drops only that
- * entry, so a typo narrows the sources instead of widening them to the default.
+ * Invalid native defaults are pruned; gateway routes are strict so a bad route
+ * cannot silently become native authentication. Invalid setting-source entries
+ * are pruned individually, narrowing rather than widening the configured scope.
  */
 export function parseClaudeConfig(raw: Record<string, unknown>): ClaudeProviderDefaults {
-  return parseConfigLenient(configSchemas.install, raw, 'claude');
+  return configSchemas.runtime(raw, 'claude');
 }
 
 export function parseClaudeConfigStrict(

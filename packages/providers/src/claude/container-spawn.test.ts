@@ -3,7 +3,12 @@ import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import type { ChildProcess } from 'child_process';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import { buildDockerExecArgs, buildContainerSpawn, type Spawner } from './container-spawn';
+import {
+  buildDockerExecArgs,
+  buildContainerSpawn,
+  dockerClientEnv,
+  type Spawner,
+} from './container-spawn';
 
 const CTX = { kind: 'container' as const, containerId: 'cid-123' };
 
@@ -62,8 +67,9 @@ describe('buildDockerExecArgs', () => {
     const wIdx = args.indexOf('-w');
     expect(args[wIdx + 1]).toBe('/tmp/ops-client');
     expect(args).toContain('-e');
-    expect(args).toContain('ANTHROPIC_API_KEY=sk-test');
-    expect(args).toContain('ARTIFACTS_DIR=/a');
+    expect(args).toContain('ANTHROPIC_API_KEY');
+    expect(args).toContain('ARTIFACTS_DIR');
+    expect(args.join(' ')).not.toContain('sk-test');
     // container id, then the pid-capturing shell wrapper, then $0 + the SDK args.
     const cidIdx = args.indexOf('cid-123');
     expect(cidIdx).toBeGreaterThan(-1);
@@ -87,6 +93,14 @@ describe('buildDockerExecArgs', () => {
     const uIdx = args.indexOf('-u');
     expect(uIdx).toBeGreaterThan(-1);
     expect(args[uIdx + 1]).toBe('1001');
+  });
+
+  test('Docker client env supplies the named credentials without replacing host PATH or HOME', () => {
+    const env = dockerClientEnv(makeSpawnOptions().env);
+    expect(env.ANTHROPIC_API_KEY).toBe('sk-test');
+    expect(env.ARTIFACTS_DIR).toBe('/a');
+    expect(env.PATH).toBe(process.env.PATH);
+    expect(env.HOME).toBe(process.env.HOME);
   });
 });
 

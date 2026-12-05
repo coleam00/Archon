@@ -15,6 +15,9 @@ describe('Claude config contract', () => {
       model: 'sonnet',
       settingSources: ['project', 'user'],
       claudeBinaryPath: '/configured/claude',
+      baseUrl: 'https://gateway.example.com',
+      headers: { 'X-Team': 'platform' },
+      credential: 'anthropic-gateway',
     } satisfies CompleteClaudeConfig;
 
     expect(parseClaudeConfigStrict(config)).toEqual(config);

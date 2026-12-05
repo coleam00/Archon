@@ -178,7 +178,7 @@ for (const runnerKey of [
         '-w',
         '/runner',
         '-e',
-        'CLAUDE_CODE_ENTRYPOINT=sdk-ts',
+        'CLAUDE_CODE_ENTRYPOINT',
         'runner',
       ]);
     });

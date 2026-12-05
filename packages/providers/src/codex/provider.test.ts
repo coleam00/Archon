@@ -56,11 +56,193 @@ import { CodexProvider } from './provider';
 import { steered } from './turn-messages';
 import * as pluginProcess from '@archon/paths/plugin-process';
 import { TOOL_FREE_THREAD_CONFIG } from './turn-params';
+import { GATEWAY_CREDENTIAL_ENV } from '../shared/gateway';
 import type { CodexErrorInfo } from './protocol/v2/CodexErrorInfo';
 import type { ServerNotification } from './protocol/ServerNotification';
 import type { ThreadItem } from './protocol/v2/ThreadItem';
 
 const trackTempRoot = trackTempRoots();
+
+describe('gateway routing on every Codex process', () => {
+  const route = {
+    baseUrl: 'http://127.0.0.1:8085/v1',
+    credential: 'openai-gateway',
+    headers: { 'X-Team': 'platform', 'X-Quoted': 'a"b\\c' },
+  };
+  const secret = 'gateway-only-sentinel';
+  const options: SendQueryOptions = {
+    model: 'gateway-model',
+    assistantConfig: route,
+    nodeConfig: { nodeId: 'gateway' },
+    env: {
+      [GATEWAY_CREDENTIAL_ENV['openai-gateway']]: secret,
+      CODEX_HOME: '/native-home',
+      CODEX_API_KEY: 'native-key',
+      ARCHON_CODEX_CHATGPT_ACCESS_TOKEN: 'native-token',
+      ARCHON_CODEX_CHATGPT_ACCOUNT_ID: 'native-account',
+    },
+    userCredentialEnvKeys: [GATEWAY_CREDENTIAL_ENV['openai-gateway'], 'CODEX_API_KEY'],
+  };
+  test('start, resume, fork, and a retried request carry the route in argv and thread config', async () => {
+    const { provider, server } = providerWith();
+    await run(provider, options);
+    await run(provider, options, THREAD_ID);
+    await run(provider, { ...options, forkSession: true }, THREAD_ID);
+    await run(provider, options);
+    expect(server.processes).toHaveLength(4);
+    for (const process of server.processes) {
+      expect(process.env.CODEX_HOME).toBe('/native-home');
+      expect(process.env[GATEWAY_CREDENTIAL_ENV['openai-gateway']]).toBe(secret);
+      expect(process.env.CODEX_API_KEY).toBeUndefined();
+      expect(process.env.ARCHON_CODEX_CHATGPT_ACCESS_TOKEN).toBeUndefined();
+      expect(process.methods).not.toContain('account/login/start');
+      expect(process.methods).toContain('config/read');
+      expect(process.args.join(' ')).not.toContain(secret);
+      expect(process.args.join(' ')).toContain('wire_api"="responses"');
+      expect(process.args.join(' ')).toContain('base_url"="http://127.0.0.1:8085/v1"');
+      const thread = process.requests.find(request =>
+        ['thread/start', 'thread/resume', 'thread/fork'].includes(request.method)
+      );
+      const config = thread?.params.config as Record<string, unknown>;
+      expect(config.model_provider).toEqual(expect.stringMatching(/^archon_gateway_/));
+      expect(config[`model_providers.${String(config.model_provider)}`]).toEqual({
+        name: 'Archon gateway',
+        base_url: route.baseUrl,
+        wire_api: 'responses',
+        requires_openai_auth: false,
+        env_key: 'ARCHON_OPENAI_GATEWAY_API_KEY',
+        http_headers: route.headers,
+      });
+    }
+    expect(
+      server.processes.map(process => process.methods.find(method => method.startsWith('thread/')))
+    ).toEqual(['thread/start', 'thread/resume', 'thread/fork', 'thread/start']);
+  });
+  test('the tool-free structured-output second process keeps the exact route', async () => {
+    const { provider, server } = providerWith();
+    await run(provider, {
+      ...options,
+      assistantConfig: { ...route, toolFreeStructuredOutputModels: ['gateway-model'] },
+      outputFormat: {
+        type: 'json_schema',
+        schema: {
+          type: 'object',
+          properties: { answer: { type: 'string' } },
+          required: ['answer'],
+          additionalProperties: false,
+        },
+      },
+    });
+    expect(server.processes).toHaveLength(2);
+    const configs = server.processes.map(
+      process =>
+        process.requests.find(request => request.method.startsWith('thread/'))?.params
+          .config as Record<string, unknown>
+    );
+    expect(configs[1].model_provider).toBe(configs[0].model_provider);
+    const field = `model_providers.${String(configs[0].model_provider)}`;
+    expect(configs[1][field]).toEqual(configs[0][field]);
+    for (const process of server.processes) expect(process.args.join(' ')).not.toContain(secret);
+  });
+  test('missing and invalid keys refuse before spawning and native subscriptions do not count', async () => {
+    const { provider, server } = providerWith();
+    for (const key of ['', 'bad\r\nkey']) {
+      const env = { ...options.env, [GATEWAY_CREDENTIAL_ENV['openai-gateway']]: key };
+      for (const operation of [
+        { request: {}, resume: undefined },
+        { request: {}, resume: THREAD_ID },
+        { request: { forkSession: true }, resume: THREAD_ID },
+        { request: { purpose: 'title-generation' as const }, resume: undefined },
+        {
+          request: { outputFormat: { type: 'json_schema' as const, schema: { type: 'object' } } },
+          resume: undefined,
+        },
+      ]) {
+        const chunks = await run(
+          provider,
+          { ...options, env, ...operation.request },
+          operation.resume
+        );
+        expect(chunks).toContainEqual(
+          expect.objectContaining({
+            type: 'result',
+            failure: expect.objectContaining({ class: 'auth' }),
+          })
+        );
+      }
+      expect(
+        (
+          await provider.checkCredential({
+            assistantConfig: route,
+            env,
+            signal: new AbortController().signal,
+          })
+        ).state
+      ).toBe(key ? 'unusable' : 'not_connected');
+    }
+    expect(server.processes).toHaveLength(0);
+  });
+  test('gateway route ids survive header ordering and key rotation but distinguish changed routes', async () => {
+    const { provider, server } = providerWith();
+    await run(provider, options);
+    await run(
+      provider,
+      {
+        ...options,
+        env: { ...options.env, ARCHON_OPENAI_GATEWAY_API_KEY: 'rotated-key' },
+        assistantConfig: { ...route, headers: { 'X-Quoted': 'a"b\\c', 'X-Team': 'platform' } },
+      },
+      THREAD_ID
+    );
+    await run(provider, {
+      ...options,
+      assistantConfig: { ...route, baseUrl: 'http://127.0.0.1:8086/v1' },
+    });
+    const configs = server.processes.map(
+      process =>
+        process.requests.find(request => request.method.startsWith('thread/'))?.params
+          .config as Record<string, unknown>
+    );
+    expect(configs[1].model_provider).toBe(configs[0].model_provider);
+    expect(configs[2].model_provider).not.toBe(configs[0].model_provider);
+  });
+  test('gateway preflight is model-free and stderr evidence redacts its credential', async () => {
+    const { provider, server } = providerWith({
+      startupFailure: { code: 1, stderr: `failed ${secret}` },
+    });
+    expect(
+      await provider.checkCredential({
+        assistantConfig: route,
+        env: options.env ?? {},
+        signal: new AbortController().signal,
+      })
+    ).toEqual({ state: 'usable', source: 'native' });
+    expect(server.processes).toHaveLength(0);
+    const chunks = await run(provider, options);
+    expect(JSON.stringify(chunks)).not.toContain(secret);
+  });
+  test('gateway API failure details and JSON-RPC errors never expose the key', async () => {
+    for (const script of [
+      { errors: { 'thread/start': { code: -32600, message: `refused ${secret}` } } },
+      {
+        completion: {
+          status: 'failed',
+          error: {
+            codexErrorInfo: 'unauthorized',
+            message: `rejected ${secret}`,
+            additionalDetails: `details ${secret}`,
+            misalignment: null,
+          },
+        },
+      },
+    ] satisfies FakeTurnScript[]) {
+      const { provider } = providerWith(script);
+      const chunks = await run(provider, options);
+      expect(chunks).toContainEqual(expect.objectContaining({ type: 'result', isError: true }));
+      expect(JSON.stringify(chunks)).not.toContain(secret);
+    }
+  });
+});
 
 /** A provider on a fake app-server that plays `script` for every turn. */
 function providerWith(script: FakeTurnScript | (() => FakeTurnScript) = {}): {

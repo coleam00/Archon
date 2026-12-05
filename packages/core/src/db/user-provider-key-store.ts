@@ -14,6 +14,11 @@
  * `remote_agent_user_provider_keys`.)
  */
 import { pool, getDialect } from './connection';
+import {
+  GATEWAY_CREDENTIAL_ENV,
+  isGatewayCredential,
+  requireGatewayApiKey,
+} from '@archon/providers/gateway';
 import { createLogger } from '@archon/paths';
 import { mintOAuthApiKey, SubscriptionTokenError } from '../credentials/subscription-oauth';
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
@@ -208,10 +213,13 @@ export async function getDecryptedProviderCredential(
       return UNREADABLE;
     }
     try {
+      const apiKey = decryptToken(row.api_key_encrypted, key);
+      if (isGatewayCredential(provider))
+        requireGatewayApiKey(provider, { [GATEWAY_CREDENTIAL_ENV[provider]]: apiKey });
       return {
         state: 'usable',
         source: 'archon',
-        credential: { kind: 'api_key', apiKey: decryptToken(row.api_key_encrypted, key) },
+        credential: { kind: 'api_key', apiKey },
       };
     } catch (err) {
       getLog().error({ err: err as Error, userId, provider }, 'user_provider_key.decrypt_failed');

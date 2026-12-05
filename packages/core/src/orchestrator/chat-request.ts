@@ -18,6 +18,7 @@ import {
 } from '@archon/workflows/model-validation';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import { deliverCredential } from '../credentials/delivery';
+import { isGatewayCredential, requireGatewayApiKey } from '@archon/providers/gateway';
 import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import {
   ConnectedCredentialUnavailableError,
@@ -29,6 +30,7 @@ import {
 } from '../credentials/user-provider-resolution';
 import { getUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
 import { loadConfig } from '../config/config-loader';
+import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
 import type { MergedConfig } from '../config/config-types';
 import { getCodebaseEnvVars } from '../db/env-vars';
 import { generateTitleForUser } from '../services/user-title-generator';
@@ -142,6 +144,7 @@ export function resolveChatModelRequest(
 export interface TitleRequest {
   provider: string;
   options: SendQueryOptions;
+  refusal?: 'invalid_config';
 }
 
 /**
@@ -178,8 +181,8 @@ export function titleRequestOptions(
  * already-loaded config and profile instead; both paths build options through
  * `titleRequestOptions`.
  *
- * NEVER THROWS — degrades to `{ provider: fallbackProvider, options: {} }`
- * (the legacy behavior) so fire-and-forget callers stay safe.
+ * Fire-and-forget safe: invalid authored config refuses title generation;
+ * other failures retain the legacy bare-request fallback.
  */
 export async function resolveTitleRequest(
   fallbackProvider: string,
@@ -208,13 +211,19 @@ export async function resolveTitleRequest(
         repoAliases: config.aliases,
       });
     }
-    return titleRequestOptions(aiProfile, configuredProviderKey, config);
+    return titleRequestOptions(aiProfile, configuredProviderKey, config, config.envVars);
   } catch (err) {
     getLog().warn(
       { err: err as Error, fallbackProvider },
       'orchestrator.title_request_resolve_failed'
     );
-    return { provider: fallbackProvider, options: {} };
+    return {
+      provider: fallbackProvider,
+      options: {},
+      ...(err instanceof InvalidConfigError || err instanceof ConfigParseError
+        ? { refusal: 'invalid_config' as const }
+        : {}),
+    };
   }
 }
 
@@ -361,10 +370,16 @@ export async function prepareChatTurnRequest(
     isPerUserProviderKeysEnabled() && executionUserId
       ? await resolveUserProviderEnvForChat(executionUserId)
       : { env: {}, failed: new Map<string, CredentialFailure>(), credentials: undefined };
-  refuseFailedChatCredential(providerKey, chatRequest.model, delivery.failed);
   const userProviderEnv: Record<string, string> = delivery.env;
   const protectedEnvKeys = Object.keys(userProviderEnv);
   const effectiveEnv = { ...(config.envVars ?? {}), ...dbEnvVars, ...userProviderEnv };
+  refuseFailedChatCredential(
+    providerKey,
+    chatRequest.model,
+    config.assistants[providerKey],
+    effectiveEnv,
+    delivery.failed
+  );
 
   const caps = getProviderCapabilities(providerKey);
   // Warn if provider doesn't support env injection but env vars are configured
@@ -529,13 +544,16 @@ async function loadChatCodebaseEnv(codebaseId: string | null): Promise<Record<st
 function refuseFailedChatCredential(
   provider: string,
   model: string | undefined,
+  assistantConfig: Record<string, unknown> | undefined,
+  env: Record<string, string>,
   failed: ReadonlyMap<string, CredentialFailure>
 ): void {
   // An unregistered provider fails where it is used; the credential check must not mask it.
-  if (failed.size === 0 || !isRegisteredProvider(provider)) return;
-  const vendor = getRegistration(provider).credentials.vendorFor(model);
+  if (!isRegisteredProvider(provider)) return;
+  const vendor = getRegistration(provider).credentials.vendorFor(model, assistantConfig);
   const failure = vendor !== undefined ? failed.get(vendor) : undefined;
   if (vendor !== undefined && failure !== undefined) {
     throw new ConnectedCredentialUnavailableError(vendor, failure);
   }
+  if (isGatewayCredential(vendor)) requireGatewayApiKey(vendor, { ...process.env, ...env });
 }

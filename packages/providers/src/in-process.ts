@@ -1,4 +1,5 @@
-import { singleVendorCatalog } from './credential-catalog';
+import { credentials as claudeCredentials } from './claude/descriptor';
+import { credentials as codexCredentials } from './codex/descriptor';
 import { createProvider as createClaudeProvider, descriptor as claudeDescriptor } from './claude';
 import { createProvider as createCodexProvider, descriptor as codexDescriptor } from './codex';
 import { parseClaudeConfigStrict } from './claude/config';
@@ -22,7 +23,7 @@ export function registerBuiltinProviders(): void {
       skillDiscovery: claudeDescriptor.skillDiscovery,
       builtIn: true,
       parseConfig: parseClaudeConfigStrict,
-      credentials: singleVendorCatalog(claudeDescriptor.credentials.specs[0]),
+      credentials: claudeCredentials,
     },
     {
       id: codexDescriptor.id,
@@ -31,7 +32,7 @@ export function registerBuiltinProviders(): void {
       capabilities: codexDescriptor.capabilities,
       builtIn: true,
       parseConfig: parseCodexConfigStrict,
-      credentials: singleVendorCatalog(codexDescriptor.credentials.specs[0]),
+      credentials: codexCredentials,
     },
   ];
 

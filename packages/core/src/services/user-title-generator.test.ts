@@ -78,6 +78,119 @@ function connected(provider = 'anthropic'): void {
     credential: { kind: 'api_key', apiKey: 'user-key' },
   });
 }
+
+test('gateway titles resolve the selected gateway instead of a native subscription in solo mode', async () => {
+  delete process.env.GITHUB_APP_ID;
+  connected('openai-gateway');
+  await generateTitleForUser(
+    'conv',
+    'Private',
+    {
+      provider: 'codex',
+      options: {
+        model: 'gateway-model',
+        assistantConfig: {
+          baseUrl: 'https://gateway.example.com/v1',
+          credential: 'openai-gateway',
+        },
+      },
+    },
+    '/tmp',
+    'user-a'
+  );
+  expect(read).toHaveBeenCalledWith('user-a', 'openai-gateway');
+  expect(send.mock.calls[0]?.[3]?.env).toEqual({ ARCHON_OPENAI_GATEWAY_API_KEY: 'user-key' });
+  expect(send.mock.calls[0]?.[3]?.assistantConfig).toEqual({
+    baseUrl: 'https://gateway.example.com/v1',
+    credential: 'openai-gateway',
+  });
+});
+
+test('gateway titles refuse a failed gateway credential even with ambient native auth', async () => {
+  delete process.env.GITHUB_APP_ID;
+  list.mockResolvedValue([{ provider: 'anthropic-gateway', kind: 'api_key', label: null }]);
+  read.mockResolvedValue({ state: 'unusable', source: 'archon', evidence: 'unreadable' });
+  await generateTitleForUser(
+    'conv',
+    'Private',
+    {
+      provider: 'claude',
+      options: {
+        assistantConfig: {
+          baseUrl: 'https://gateway.example.com',
+          credential: 'anthropic-gateway',
+        },
+      },
+    },
+    '/tmp',
+    'user-a'
+  );
+  expect(send).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+});
+
+test('a gateway title without its key never uses the native key', async () => {
+  delete process.env.GITHUB_APP_ID;
+  await generateTitleForUser(
+    'conv',
+    'Private',
+    {
+      provider: 'claude',
+      options: {
+        assistantConfig: {
+          baseUrl: 'https://gateway.example.com',
+          credential: 'anthropic-gateway',
+        },
+        env: { ARCHON_ANTHROPIC_GATEWAY_API_KEY: '' },
+      },
+    },
+    '/tmp'
+  );
+  expect(send).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+});
+
+test('a refused title configuration never requests a credential or sends a model prompt', async () => {
+  delete process.env.GITHUB_APP_ID;
+  await generateTitleForUser(
+    'conv',
+    'Private',
+    { provider: 'claude', options: {}, refusal: 'invalid_config' },
+    '/tmp',
+    'user-a'
+  );
+  expect(list).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
+});
+
+test.each([false, true])(
+  'gateway titles use the configured gateway key without a connected row in strict mode %s',
+  async strict => {
+    if (!strict) delete process.env.GITHUB_APP_ID;
+    connected('anthropic');
+    await generateTitleForUser(
+      'conv',
+      'Private',
+      {
+        provider: 'claude',
+        options: {
+          assistantConfig: {
+            baseUrl: 'https://gateway.example.com',
+            credential: 'anthropic-gateway',
+          },
+          env: { ARCHON_ANTHROPIC_GATEWAY_API_KEY: 'configured-gateway-key' },
+        },
+      },
+      '/tmp',
+      'user-a'
+    );
+    expect(read).not.toHaveBeenCalled();
+    expect(send.mock.calls[0]?.[3]?.env).toEqual({
+      ARCHON_ANTHROPIC_GATEWAY_API_KEY: 'configured-gateway-key',
+    });
+  }
+);
 test('missing identity, absent connection and dynamic vendors never send or change the title', async () => {
   await generateTitleForUser('conv', 'Private', request, '/tmp');
   await run();

@@ -415,7 +415,10 @@ export function collectRunCredentialRequirements(
         provider,
         model,
         ...(invoked.settingSources !== undefined ? { settingSources: invoked.settingSources } : {}),
-        vendor: requireProvider(providers, provider).credentials.vendorFor(model),
+        vendor: requireProvider(providers, provider).credentials.vendorFor(
+          model,
+          prepared.config.assistants[provider]
+        ),
       });
     }
   };
@@ -637,9 +640,22 @@ async function checkStoredCredential(
       stored.kind
     )
   ) {
+    if (prepared.config.assistants[provider]?.credential !== undefined) {
+      throw credentialRefusal(requirement, {
+        state: 'unusable',
+        source: 'archon',
+        evidence: 'The selected gateway credential supports API keys only.',
+      });
+    }
     return { connected: false, unconsumedKind: stored.kind };
   }
   const status = await storedStatusFor(stored, requirement, vendor, reads);
+  if (
+    prepared.config.assistants[provider]?.credential !== undefined &&
+    status.state === 'check_failed'
+  ) {
+    throw credentialRefusal(requirement, status);
+  }
   if (status.state === 'not_connected') {
     if (prepared.connectedVendors.has(vendor)) assertCredentialStatus(requirement, status);
     return { connected: false };

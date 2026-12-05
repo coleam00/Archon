@@ -33,7 +33,7 @@ import { createLogger } from '@archon/paths';
 import { z } from 'zod';
 import { ClassifiedProviderError } from '../shared/failure';
 import type { ExecutionContext } from '../types';
-import { buildDockerExecCommandArgs } from './container-spawn';
+import { buildDockerExecCommandArgs, dockerClientEnv } from './container-spawn';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -123,7 +123,7 @@ export function buildPluginListCommand(input: {
       command: 'docker',
       args: buildDockerExecCommandArgs(execContext, cwd, env, PLUGIN_LIST_ARGS),
       cwd: undefined,
-      env: process.env,
+      env: dockerClientEnv(env),
     };
   }
   const executable = cliPath ?? resolveBundledClaudeBinary();
@@ -160,8 +160,7 @@ export async function readClaudePluginInventory(
       (error, out, err) => {
         if (error) {
           const signal = terminatingSignal(error);
-          // Not error.message: it repeats the full argv, which for a container run
-          // carries the session env (credentials included) as `-e KEY=VALUE`.
+          // Not error.message: it repeats subprocess argv rather than the failure evidence.
           const detail =
             err.trim() ||
             (signal

@@ -28,6 +28,7 @@ import {
 import { handleMessage } from './orchestrator-agent';
 import { resolveChatModelRequest, resolveTitleRequest } from './chat-request';
 import { buildAiProfile } from '@archon/workflows/model-validation';
+import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
 
 // ─── resolveUserProviderEnvForChat — per-user credential injection ────────────
 
@@ -78,6 +79,43 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     expect(requestOptions?.userCredentialEnvKeys).toEqual(['OPENROUTER_API_KEY']);
     expect(requestOptions?.env).toMatchObject({ OPENROUTER_API_KEY: 'or-key' });
     expect(requestOptions?.protectedEnvKeys).toEqual(['OPENROUTER_API_KEY']);
+  });
+
+  test('gateway chat forwards provider config into credential selection and refuses a missing selected key', async () => {
+    const gateway = {
+      baseUrl: 'https://gateway.example.com',
+      credential: 'anthropic-gateway' as const,
+    };
+    mockLoadConfig.mockResolvedValueOnce(
+      makeConfig({ assistants: { claude: gateway, codex: {}, pi: {} } })
+    );
+    mockChatVendor.mockImplementation((_model, config) =>
+      config?.credential === 'anthropic-gateway' ? 'anthropic-gateway' : 'anthropic'
+    );
+    const platform = makePlatform();
+    await handleMessage(platform, 'gateway-missing', 'hello', { actor: operator });
+    expect(mockChatVendor).toHaveBeenCalledWith(expect.anything(), gateway);
+    expect(mockSendQuery).not.toHaveBeenCalled();
+  });
+  test('gateway chat delivers only the gateway key selected by its provider config', async () => {
+    const gateway = {
+      baseUrl: 'https://gateway.example.com',
+      credential: 'anthropic-gateway' as const,
+    };
+    mockLoadConfig.mockResolvedValueOnce(
+      makeConfig({ assistants: { claude: gateway, codex: {}, pi: {} } })
+    );
+    mockChatVendor.mockImplementation((_model, config) =>
+      config?.credential === 'anthropic-gateway' ? 'anthropic-gateway' : 'anthropic'
+    );
+    mockStoredProviderCredentials.mockResolvedValue([
+      { provider: 'anthropic-gateway', cred: { kind: 'api_key', apiKey: 'gateway-key' } },
+    ]);
+    await handleMessage(makePlatform(), 'gateway-connected', 'hello', { actor: operator });
+    expect(mockSendQuery.mock.calls[0]?.[3]?.assistantConfig).toEqual(gateway);
+    expect(mockSendQuery.mock.calls[0]?.[3]?.env).toMatchObject({
+      ARCHON_ANTHROPIC_GATEWAY_API_KEY: 'gateway-key',
+    });
   });
 
   test('a Claude subscription reaches chat only as CLAUDE_CODE_OAUTH_TOKEN; Pi gets no ANTHROPIC_OAUTH_TOKEN', async () => {
@@ -711,6 +749,24 @@ describe('resolveTitleRequest', () => {
     mockGetUserAiPrefsDb.mockImplementation(async () => ({}));
   });
 
+  test('gateway title requests carry the same configured credential environment as chat and workflows', async () => {
+    const gateway = {
+      baseUrl: 'https://gateway.example.com/v1',
+      credential: 'openai-gateway' as const,
+    };
+    mockLoadConfig.mockResolvedValueOnce(
+      makeConfig({
+        assistants: { claude: {}, codex: gateway },
+        envVars: { ARCHON_OPENAI_GATEWAY_API_KEY: 'configured-gateway-key' },
+      })
+    );
+    const request = await resolveTitleRequest('codex');
+    expect(request.options.assistantConfig).toEqual(gateway);
+    expect(request.options.env).toEqual({
+      ARCHON_OPENAI_GATEWAY_API_KEY: 'configured-gateway-key',
+    });
+  });
+
   test('resolves the built-in codex small tier instead of the raw config-default model', async () => {
     const req = await resolveTitleRequest('codex');
 
@@ -849,5 +905,19 @@ describe('resolveTitleRequest', () => {
     const req = await resolveTitleRequest('codex', 'user-1');
 
     expect(req).toEqual({ provider: 'codex', options: {} });
+  });
+
+  test.each([
+    new InvalidConfigError(
+      'Invalid assistants config',
+      'config.yaml',
+      'assistants.codex.baseUrl is invalid'
+    ),
+    new ConfigParseError('Global config', 'config.yaml', 'invalid YAML'),
+  ])('refused authored configuration cannot become a bare native title request', async error => {
+    mockLoadConfig.mockRejectedValueOnce(error);
+    expect(await resolveTitleRequest('codex', 'user-1')).toMatchObject({
+      refusal: 'invalid_config',
+    });
   });
 });

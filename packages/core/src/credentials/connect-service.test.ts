@@ -25,6 +25,19 @@ describe('persistProviderApiKey', () => {
     mockQuery.mockClear();
   });
 
+  test('gateway API-key vendors connect independently and refuse invalid header values before writing', async () => {
+    for (const vendor of ['anthropic-gateway', 'openai-gateway']) {
+      const result = await persistProviderApiKey('user-1', vendor, 'gateway-key');
+      expect(result.provider).toBe(vendor);
+      expect(JSON.stringify(mockQuery.mock.calls)).not.toContain('gateway-key');
+      mockQuery.mockClear();
+      await expect(persistProviderApiKey('user-1', vendor, 'bad\r\nkey')).rejects.toThrow();
+      expect(mockQuery).not.toHaveBeenCalled();
+      await expect(persistProviderOAuth('user-1', vendor, {})).rejects.toThrow();
+      expect(mockQuery).not.toHaveBeenCalled();
+    }
+  });
+
   test('rejects a blank API key before any DB write', async () => {
     await expect(persistProviderApiKey('user-1', 'claude', '   ')).rejects.toThrow(
       /API key must not be empty/

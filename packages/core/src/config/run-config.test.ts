@@ -34,6 +34,26 @@ afterEach(() => {
 });
 
 describe('workflow run config', () => {
+  it('run config carries gateway routes and refuses secrets or alias-scoped routing', () => {
+    const route = {
+      baseUrl: 'http://127.0.0.1:8085/v1',
+      credential: 'openai-gateway',
+      headers: { 'X-Team': 'platform' },
+    };
+    expect(
+      parseWorkflowRunConfig({ assistants: { codex: route } }, { kind: 'http', label: 'gateway' })
+        .layer.assistants?.codex
+    ).toEqual(route);
+    for (const value of [
+      { assistants: { codex: { ...route, apiKey: 'secret' } } },
+      { assistants: { codex: { ...route, headers: { Authorization: 'secret' } } } },
+      { assistants: { codex: { baseUrl: route.baseUrl } } },
+      { aliases: { '@gateway': { provider: 'codex', model: 'model', ...route } } },
+      { tiers: { large: { provider: 'codex', model: 'model', ...route } } },
+    ])
+      expect(() => parseWorkflowRunConfig(value, { kind: 'http', label: 'gateway' })).toThrow();
+  });
+
   it('normalizes the complete runtime-owned sparse surface', () => {
     const parsed = parseWorkflowRunConfig(
       {
