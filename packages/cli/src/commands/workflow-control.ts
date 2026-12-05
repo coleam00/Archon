@@ -311,7 +311,11 @@ async function continuedElsewhere(
     return `Run ${runId} has already continued in another process and is completed.`;
   }
   if (!isAnswerContinuationEndedAs(error, runId, 'cancelled')) return undefined;
-  const run = await host.deps.store.getWorkflowRun(runId).catch(() => null);
+  // An unreadable run reports the refusal as a failure; the warning keeps the store's error.
+  const run = await host.deps.store.getWorkflowRun(runId).catch((cause: unknown) => {
+    getLog().warn({ err: cause as Error, runId }, 'cli.workflow_cancelled_by_node_lookup_failed');
+    return null;
+  });
   const byNode = readCancelledByNode(run?.metadata);
   return byNode && cancelledByNodeLabel(byNode);
 }

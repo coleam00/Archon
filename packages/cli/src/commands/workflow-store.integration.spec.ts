@@ -563,6 +563,45 @@ test('approve names the cancel node of a run the continuation host already ended
   }
 }, 30_000);
 
+test('approve logs the store error when it cannot read the run another process ended', async () => {
+  const { host, runId, log } = await approveAfter(async (store, id) => {
+    const answered = await store.getWorkflowRun(id);
+    const gate = answered ? answeredPauseContinuation(answered) : undefined;
+    if (!gate) throw new Error('Approval did not leave an answered gate');
+    await store.resumeWorkflowRun(id, { kind: 'answered', ...gate });
+    await store.cancelWorkflowRun(id, {
+      step_name: 'stop',
+      reason: 'ended by the test',
+      cancel_reason: 'halt_node',
+    });
+    const resume = store.resumeWorkflowRun;
+    store.resumeWorkflowRun = async (...args) => {
+      try {
+        return await resume(...args);
+      } catch (error) {
+        // Lookups fail only after the refusal, as they would if the store went away.
+        store.getWorkflowRun = async () => {
+          throw new Error('store offline');
+        };
+        throw error;
+      }
+    };
+  });
+  const stdout = spyOnJsonStdout();
+  try {
+    const { workflowApproveCommand } = await import('./workflow');
+    await expect(workflowApproveCommand(host, runId)).rejects.toThrow(
+      "Approved but failed to resume workflow 'raced'"
+    );
+    const written = stdout.mock.calls.map((call: unknown[]) => String(call[0])).join('');
+    expect(written).toContain('cli.workflow_cancelled_by_node_lookup_failed');
+    expect(written).toContain('store offline');
+  } finally {
+    stdout.mockRestore();
+    log.mockRestore();
+  }
+}, 30_000);
+
 test.each(['other-run', 'failed', 'ordinary'] as const)(
   'approve still fails on a %s resume error even when the run is completed',
   async kind => {
