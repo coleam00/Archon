@@ -13,7 +13,7 @@ import { K } from '../store/keys';
 
 const { titledRun } = activeRuns();
 
-const { dom, mount: mountTree } = await installDom();
+const { dom, mount: mountTree, settle } = await installDom();
 // Loaded after the window exists: react-dom reads it when it loads.
 const { RunsPage } = await import('./RunsPage');
 
@@ -64,6 +64,15 @@ const segment = (root: HTMLElement, label: string): HTMLElement | undefined =>
 const detailsSwitch = (root: HTMLElement): Element | null => root.querySelector('[role="switch"]');
 const headings = (root: HTMLElement): string[] =>
   [...root.querySelectorAll('h4')].map(heading => heading.textContent ?? '');
+/** Each filter tab as it reads, label then count ("Running3"). */
+const filterTabs = (root: HTMLElement): string[] => {
+  const running = [...root.querySelectorAll('button')].find(button =>
+    button.textContent?.startsWith('Running')
+  );
+  return [...(running?.parentElement?.querySelectorAll('button') ?? [])].map(
+    tab => tab.textContent ?? ''
+  );
+};
 
 test('the page opens on cards, switches to rows, and keeps rows across a remount', async () => {
   let root = await mount();
@@ -104,4 +113,93 @@ test('the Runs page lists only real runs, whatever its URL asks for', async () =
     el.getAttribute('data-run-id')
   );
   expect(shown).toEqual([titledRun.id]);
+});
+
+/** The tabs before the runs feed has reported any count. */
+const NO_COUNTS = ['Running—', 'Paused—', 'Failed—', 'Completed—', 'Cancelled—', 'All—'];
+
+/** Answers the runs feed with `respond` until the returned restore is called; other reads throw. */
+function serveRunsFeed(respond: () => Promise<Response>): () => void {
+  const unserved = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL): Promise<Response> =>
+      String(input).startsWith('/api/dashboard/runs') ? respond() : unserved(input),
+    { preconnect: unserved.preconnect }
+  );
+  return () => {
+    globalThis.fetch = unserved;
+  };
+}
+
+/** Mounts the page with only the attention read cached, so the runs feed goes through fetch. */
+async function mountBeforeFeed(): Promise<HTMLElement> {
+  set(K.runsAttention, { runs: [], ownerLost: [], degraded: [] });
+  const mounted = await mountTree(
+    <MemoryRouter>
+      <RunsPage />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  return mounted.container;
+}
+
+test('the filter tabs show no count until the runs feed answers, then show its counts', async () => {
+  let answer: (response: Response) => void = () => undefined;
+  const restore = serveRunsFeed(
+    () =>
+      new Promise<Response>(resolve => {
+        answer = resolve;
+      })
+  );
+  try {
+    const root = await mountBeforeFeed();
+    expect(filterTabs(root)).toEqual(NO_COUNTS);
+
+    answer(
+      Response.json({
+        runs: [
+          {
+            id: 'live-run',
+            workflow_name: 'implement',
+            codebase_id: null,
+            status: 'running',
+            started_at: '2026-10-12T00:00:00.000Z',
+          },
+        ],
+        total: 1,
+        counts: {
+          all: 1,
+          running: 1,
+          paused: 0,
+          failed: 0,
+          cancelled: 0,
+          completed: 0,
+          pending: 0,
+        },
+      })
+    );
+    await settle();
+    expect(filterTabs(root)).toEqual([
+      'Running1',
+      'Paused0',
+      'Failed0',
+      'Completed0',
+      'Cancelled0',
+      'All1',
+    ]);
+  } finally {
+    restore();
+  }
+});
+
+test('the filter tabs show no count when the first runs read fails', async () => {
+  const restore = serveRunsFeed(async () => new Response('', { status: 500 }));
+  try {
+    const root = await mountBeforeFeed();
+    await settle();
+    expect(root.textContent).toContain('Could not load runs.');
+    expect(filterTabs(root)).toEqual(NO_COUNTS);
+  } finally {
+    restore();
+  }
 });

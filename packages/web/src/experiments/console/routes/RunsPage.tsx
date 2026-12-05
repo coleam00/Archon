@@ -23,16 +23,6 @@ interface FeedData {
   total: number;
 }
 
-const EMPTY_COUNTS: RunCounts = {
-  all: 0,
-  running: 0,
-  paused: 0,
-  failed: 0,
-  completed: 0,
-  cancelled: 0,
-  pending: 0,
-};
-
 /**
  * The runs a tab shows. The Running tab also keeps a run that finished after
  * `watchingSince` (when this page opened), because a short run can finish before the
@@ -97,7 +87,6 @@ export function RunsPage(): ReactElement {
   );
 
   const allRuns = useMemo(() => data?.runs ?? [], [data]);
-  const counts = data?.counts ?? EMPTY_COUNTS;
   useRunsRefresh(
     scope,
     allRuns.some(run => run.status === 'running')
@@ -140,7 +129,7 @@ export function RunsPage(): ReactElement {
             A box that scrolls sideways clips downward too, so it reaches one
             pixel over the hairline to hold the underline that overlaps it. */}
         <div className="-mb-px min-w-0 flex-1 overflow-x-auto pb-px">
-          <FilterChips value={filter} onChange={setFilter} counts={counts} />
+          <FilterChips value={filter} onChange={setFilter} counts={data?.counts} />
         </div>
         <RunsViewControls
           view={view}
