@@ -128,12 +128,23 @@ function fieldNotes(
     for (const [property, child] of Object.entries(schema.properties))
       fieldNotes(child, path ? `${path}.${property}` : property, notes);
   if (schema.items !== undefined) fieldNotes(schema.items, path, notes, true);
+  if (!isItem) noteMayBeEmpty(schema, path, notes);
+}
+
+/**
+ * Ends the note of a list field that can be empty with "May be empty.", unless the note
+ * already ends with it.
+ */
+function noteMayBeEmpty(
+  schema: Record<string, unknown>,
+  path: string,
+  notes: Map<string, string>
+): void {
   const minItems = typeof schema.minItems === 'number' ? schema.minItems : 0;
-  if (path && !isItem && schema.type === 'array' && minItems === 0) {
-    const note = notes.get(path);
-    if (!note?.endsWith(MAY_BE_EMPTY))
-      notes.set(path, note ? `${note} ${MAY_BE_EMPTY}` : MAY_BE_EMPTY);
-  }
+  if (!path || schema.type !== 'array' || minItems !== 0) return;
+  const note = notes.get(path);
+  if (!note?.endsWith(MAY_BE_EMPTY))
+    notes.set(path, note ? `${note} ${MAY_BE_EMPTY}` : MAY_BE_EMPTY);
 }
 
 /** The request type, its field notes and the template `--data` values for one operation. */
