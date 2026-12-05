@@ -8,6 +8,7 @@ During a turn a provider streams `ProviderEvent`s (`src/events.ts`): message and
 
 - Providers coalesce text deltas and send blocks at block, tool or turn boundaries. An immediate warning may flush part of a reply block before that boundary; subsequent `agent_message_chunk` events in the same block set `continuesPreviousBlock: true` so consumers append their text to the preceding reply block. Omit the marker when a new reply block starts.
 - A provider gives every tool call its own `toolCallId` and closes it with exactly one `tool_call_update` before the next `result`. An interrupted call closes as `cancelled`.
+- A structured provider permission refusal closes as `failed` with `refused: true`, not a new status. Only structured denial signals set the marker; tool output and hook names never do. The provider's reason is recorded as capped `output` when available. Claude's result denial list closes only calls still open and supplies no reason; already-closed calls are not revised. Codex marks only declined commands and file changes.
 - Tool output is capped at `TOOL_OUTPUT_MAX_CHARS` code points, the unit JSON Schema's `maxLength` counts. The provider truncates with `truncateToolOutput`, which sets `outputTruncated` when it cuts.
 - A warning carries a provider-namespaced `code`, such as `claude.node_config_ignored`. Readers branch on the code, never on the message.
 

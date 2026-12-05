@@ -821,14 +821,62 @@ describe('CodexProvider', () => {
           'started',
           status === 'declined' ? 'stopped' : status,
         ]);
-        expect(chunks.map(c => c.type)).toEqual([
-          'session',
-          'subtask',
-          'subtask',
-          'result',
-          'settled',
-        ]);
+        const expectedTypes: MessageChunk['type'][] = ['session', 'subtask', 'subtask'];
+        if (status === 'declined') expectedTypes.push('tool_call', 'tool_call_update');
+        expectedTypes.push('result', 'settled');
+        expect(chunks.map(c => c.type)).toEqual(expectedTypes);
         expect(chunks.at(-1)).toEqual({ type: 'settled' });
+      }
+    );
+
+    test.each([true, false])(
+      'a declined unified exec command is a refused tool call (start observed: %s)',
+      async withStart => {
+        const bg = { ...command('exec-1', 'exit 1'), source: 'unifiedExecStartup' as const };
+        const declined = {
+          ...command('exec-1', 'exit 1', {
+            status: 'declined',
+            exitCode: 1,
+            output: 'Provider refused execution',
+          }),
+          source: 'unifiedExecStartup' as const,
+        };
+        const { provider, server } = providerWith({
+          notifications: [
+            ...(withStart ? [itemStarted(bg)] : []),
+            ...(withStart ? [] : [itemCompleted(declined)]),
+            turnCompleted('failed', turnError('other', 'parent failed')),
+          ],
+          completion: null,
+        });
+        const chunks: MessageChunk[] = [];
+        for await (const chunk of provider.sendQuery('p', '/workspace')) {
+          chunks.push(chunk);
+          if (chunk.type === 'subtask' && chunk.status === 'started')
+            server.processes[0].send(itemCompleted(declined));
+        }
+        expect(chunks.filter(c => c.type === 'tool_call')).toEqual([
+          {
+            type: 'tool_call',
+            toolCallId: 'exec-1',
+            name: 'command_execution',
+            title: 'exit 1',
+            rawInput: { command: 'exit 1' },
+          },
+        ]);
+        expect(chunks.filter(c => c.type === 'tool_call_update')).toEqual([
+          {
+            type: 'tool_call_update',
+            toolCallId: 'exec-1',
+            status: 'failed',
+            refused: true,
+            exitCode: 1,
+            output: 'Provider refused execution',
+          },
+        ]);
+        expect(chunks.filter(c => c.type === 'subtask').map(c => c.status)).toEqual(
+          withStart ? ['started', 'stopped'] : []
+        );
       }
     );
 
@@ -1708,11 +1756,91 @@ describe('CodexProvider', () => {
       ]);
     });
 
-    test('a declined command closes as failed', async () => {
+    test('a declined command closes as failed and refused', async () => {
       const chunks = await streamOf({
         notifications: [itemCompleted(command('cmd-1', 'rm -rf /', { status: 'declined' }))],
       });
-      expect(chunks[1]).toMatchObject({ toolCallId: 'cmd-1', status: 'failed' });
+      expect(chunks[1]).toEqual({
+        type: 'tool_call_update',
+        toolCallId: 'cmd-1',
+        status: 'failed',
+        refused: true,
+        output: '',
+      });
+    });
+
+    test.each([
+      [
+        'declined',
+        { type: 'tool_call_update', toolCallId: 'fc-1', status: 'failed', refused: true },
+      ],
+      ['failed', { type: 'tool_call_update', toolCallId: 'fc-1', status: 'failed' }],
+      ['completed', { type: 'tool_call_update', toolCallId: 'fc-1', status: 'completed' }],
+    ] as const)('a %s file change preserves refusal semantics', async (status, expected) => {
+      const chunks = await streamOf({
+        notifications: [itemCompleted({ type: 'fileChange', id: 'fc-1', changes: [], status })],
+      });
+      expect(chunks[1]).toEqual(expected);
+    });
+
+    test('ordinary command and dynamic tool failures are not refusals', async () => {
+      const chunks = await streamOf({
+        notifications: [
+          itemCompleted(
+            command('cmd-1', 'false', { status: 'failed', output: 'Permission denied' })
+          ),
+          itemCompleted({
+            type: 'dynamicToolCall',
+            id: 'dynamic-1',
+            namespace: null,
+            tool: 'lookup',
+            arguments: {},
+            status: 'failed',
+            contentItems: [],
+            success: false,
+            durationMs: null,
+          }),
+        ],
+      });
+      expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+        {
+          type: 'tool_call_update',
+          toolCallId: 'cmd-1',
+          status: 'failed',
+          output: 'Permission denied',
+        },
+        { type: 'tool_call_update', toolCallId: 'dynamic-1', status: 'failed', output: '' },
+      ]);
+    });
+
+    test('MCP output preserves structured success and the missing-error fallback', async () => {
+      const chunks = await streamOf({
+        notifications: [
+          itemCompleted({
+            ...mcpToolCall('mcp-1', 'server', 'read', 'completed', {}),
+            result: {
+              content: [{ type: 'text', text: 'file body' }],
+              structuredContent: null,
+              _meta: null,
+            },
+          }),
+          itemCompleted(mcpToolCall('mcp-2', 'server', 'read', 'failed', {})),
+        ],
+      });
+      expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+        {
+          type: 'tool_call_update',
+          toolCallId: 'mcp-1',
+          status: 'completed',
+          output: '[{"type":"text","text":"file body"}]',
+        },
+        {
+          type: 'tool_call_update',
+          toolCallId: 'mcp-2',
+          status: 'failed',
+          output: 'MCP tool failed',
+        },
+      ]);
     });
 
     test('command output past the contract cap is truncated and flagged', async () => {

@@ -119,7 +119,7 @@ function toolLine(row: WorkflowEventRow, openToolCalls: OpenToolCalls): string |
       : `${String(Date.parse(envelope.observedAt) - Date.parse(started.observedAt))}ms, `;
   const exitCode =
     providerEvent.exitCode !== undefined ? `, exit ${String(providerEvent.exitCode)}` : '';
-  return `[${row.step_name}] tool: ${started?.name ?? providerEvent.toolCallId} (${duration}${providerEvent.toolCallId}, ${providerEvent.status}${exitCode})`;
+  return `[${row.step_name}] tool: ${started?.name ?? providerEvent.toolCallId} (${duration}${providerEvent.toolCallId}, ${providerEvent.refused === true ? 'refused' : providerEvent.status}${exitCode})`;
 }
 
 /** The progress line a persisted workflow event renders as, if any. */

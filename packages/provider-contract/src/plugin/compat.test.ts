@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { z } from 'zod';
-import type { ProviderChunk } from '../events';
+import { providerChunkSchema, type ProviderChunk } from '../events';
 import { connectProvider } from './connect';
 import baseline from './fixtures/protocol-4-baseline.schema.json';
 import { descriptor, fixtureProvider } from './fixtures/provider';
@@ -61,6 +61,28 @@ const sessionRequest = {
   ],
   env: { KEY: 'value' },
 } satisfies ProviderSessionRequest;
+
+test('a refused update remains a failed terminal update for a protocol-4 reader', () => {
+  const chunk = {
+    type: 'tool_call_update',
+    toolCallId: 'denied-tool',
+    status: 'failed',
+    refused: true,
+    output: 'Provider policy denied this call',
+  } as const;
+  expect(providerChunkSchema.parse(chunk)).toEqual(chunk);
+  expect(
+    baselineDef('ProviderChunkNotification').parse({ sessionId: 'session', chunk })
+  ).toMatchObject({
+    sessionId: 'session',
+    chunk: {
+      type: 'tool_call_update',
+      toolCallId: 'denied-tool',
+      status: 'failed',
+      output: 'Provider policy denied this call',
+    },
+  });
+});
 
 test.each([
   [1, 'full'],

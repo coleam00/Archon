@@ -139,6 +139,39 @@ function shape(entries: readonly LogEntry[]): unknown[] {
 }
 
 describe('pairProviderToolCalls', () => {
+  test('pairs a refusal with its tool and retains the provider reason', () => {
+    const paired = pairProviderToolCalls(
+      new Map([
+        [
+          'build',
+          step('build', [
+            {
+              type: 'tool_call',
+              toolCallId: 'denied-call',
+              name: 'Bash',
+              rawInput: { command: 'write report' },
+            },
+            {
+              type: 'tool_call_update',
+              toolCallId: 'denied-call',
+              status: 'failed',
+              refused: true,
+              output: 'Provider policy denied this call',
+            },
+          ]),
+        ],
+      ])
+    );
+    expect(paired[0]?.call).toEqual({
+      name: 'Bash',
+      input: { command: 'write report' },
+      status: 'failed',
+      refused: true,
+      output: 'Provider policy denied this call',
+      durationMs: 0,
+    });
+  });
+
   test('pairs two concurrent calls of one tool by id, not by name or order', () => {
     const events: RunProviderEvents = new Map([
       [

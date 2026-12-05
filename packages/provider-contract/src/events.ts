@@ -94,6 +94,8 @@ export const toolCallUpdateSchema = z.object({
   toolCallId: z.string().min(1),
   /** ACP `status`, terminal values only. */
   status: toolCallStatusSchema,
+  /** Archon addition: provider-reported permission refusal; the terminal status remains `failed`. */
+  refused: z.literal(true).optional(),
   /**
    * Archon addition: the tool's output as text, capped at `TOOL_OUTPUT_MAX_CHARS`. ACP
    * carries output as `content` blocks or `rawOutput`. The provider truncates with

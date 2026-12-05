@@ -41,11 +41,64 @@ import type { NodeStateRecord } from '@archon/workflows/schemas/node-execution';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { usageEvents } from '../test-support/usage-fixtures';
 import { workflowRunCommand } from './workflow-run-owned';
-import { presentRunResult } from './workflow-run-output';
+import { presentRunResult, workflowEventLine } from './workflow-run-output';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { deadlineWaitCursor } from '@archon/workflows/store';
 import { resolveCliExitCode, WorkflowRunFailedError } from '../utils/workflow-exit-code';
 
 const trackTempRootsForOutput = trackTempRoots();
+
+it('foreground output identifies a refused tool without changing ordinary failures', () => {
+  const row: WorkflowEventRow = {
+    id: 'event-1',
+    workflow_run_id: 'run-1',
+    event_type: 'provider_event',
+    step_index: null,
+    step_name: 'build',
+    created_at: '2026-10-02T10:00:00.000Z',
+    data: {
+      attemptId: 'attempt-1',
+      seq: 0,
+      observedAt: '2026-10-02T10:00:00.000Z',
+      event: { type: 'tool_call', toolCallId: 'denied-id', name: 'Bash' },
+    },
+  };
+  const open = new Map<string, { name: string; observedAt: string }>();
+  workflowEventLine(row, true, open);
+  const terminal = {
+    ...row,
+    data: {
+      attemptId: 'attempt-1',
+      seq: 1,
+      observedAt: '2026-10-02T10:00:00.042Z',
+      event: {
+        type: 'tool_call_update',
+        toolCallId: 'denied-id',
+        status: 'failed',
+        refused: true,
+        output: 'Provider policy denied this call',
+      },
+    },
+  };
+  const refused = workflowEventLine(terminal, true, open);
+  expect(refused).toContain('Bash');
+  expect(refused).toContain('refused');
+  expect(refused).not.toContain('failed');
+  expect(open.size).toBe(0);
+  const ordinary = workflowEventLine(
+    {
+      ...terminal,
+      data: {
+        ...terminal.data,
+        event: { type: 'tool_call_update', toolCallId: 'denied-id', status: 'failed' },
+      },
+    },
+    true,
+    open
+  );
+  expect(ordinary).toContain('failed');
+  expect(ordinary).not.toContain('refused');
+});
 
 /** An output root in which `runId` recorded a verification build, as `docker build --iidfile` does. */
 async function recordedBuildRoot(runId: string): Promise<string> {
