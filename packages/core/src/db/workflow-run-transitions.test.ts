@@ -506,12 +506,12 @@ describe('workflow run transitions', () => {
 
       const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
       expect(query).toContain('metadata = ');
-      expect(query).toContain('status NOT IN ($3, $4)');
+      expect(query).toContain('status NOT IN ($2, $3)');
       expect(params).toEqual([
         'workflow-run-123',
-        JSON.stringify({ cancelled_by_node: { node_id: 'stop', reason: 'rejected on purpose' } }),
         'completed',
         'cancelled',
+        JSON.stringify({ cancelled_by_node: { node_id: 'stop', reason: 'rejected on purpose' } }),
       ]);
     });
 
