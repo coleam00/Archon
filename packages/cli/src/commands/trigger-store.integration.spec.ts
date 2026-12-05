@@ -1873,6 +1873,29 @@ test("a fire's config and models are stored with the receipt, and the start it e
   }
 }, 60_000);
 
+test('trigger execute accepts a start that ends at its own cancel node', async () => {
+  const { host, project, configPath, restore } = await fireFixture();
+  await writeFile(
+    join(project, '.archon/workflows/portable.yaml'),
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: stop\n    cancel: nothing to start\n'
+  );
+  try {
+    await triggerCommand(host, 'fire', [], { binding: configPath }, { dispatch: noDispatch });
+    const [receipt] = await host.deps.store.listStartReceipts(10);
+    const disposition = (await host.deps.store.getStartReceipt(receipt.id))?.bindings[0]
+      ?.disposition;
+    if (disposition?.status !== 'admitted') throw new Error('Expected the start to be admitted');
+
+    await triggerCommand(host, 'execute', [disposition.requestId], { host: 'host' });
+    expect(await host.deps.store.getWorkflowRun(disposition.runId)).toMatchObject({
+      status: 'cancelled',
+      metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to start' } },
+    });
+  } finally {
+    restore();
+  }
+}, 60_000);
+
 test('a fire from inside a run records that run, and the started run and its request show it', async () => {
   const { host, configPath, restore } = await fireFixture();
   const requester = await host.deps.store.createWorkflowRun({
