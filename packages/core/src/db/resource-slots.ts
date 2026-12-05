@@ -36,7 +36,10 @@ import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-pri
  * - `attempt`: one provider attempt, released by its owner when the provider stream
  *   has closed, or here when its owner process is provably gone (`@archon/paths/process-owner`).
  */
-import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import {
+  TERMINAL_WORKFLOW_STATUSES,
+  type WorkflowRunStatus,
+} from '@archon/workflows/schemas/workflow-run';
 import { loadResourceCapacities, loadRunLimit } from '../config/concurrency-config';
 import { getDatabase, getDatabaseType, getDialect } from './connection';
 import { parseJsonObject } from './workflow-run-normalization';
@@ -55,6 +58,11 @@ export type TransactionQuery = Parameters<
 export type ResourceSlotHolder =
   | { kind: 'run'; id: string }
   | { kind: 'attempt'; id: string; owner: ProcessOwner };
+
+// For a lookup of one run by id, where the primary key is the access path. Reads of the live
+// runs as a set use `liveRunCondition()` instead, whose positive form steers both planners to
+// the live-run indexes; here it would steer Postgres off the key onto them.
+const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
 /**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
@@ -369,7 +377,7 @@ export async function liveResourceSlotHolders(
         AND NOT EXISTS (
           SELECT 1 FROM remote_agent_workflow_runs w
            WHERE w.id = ${holderRunId}
-             AND ${liveRunCondition('w')}
+             AND w.status NOT IN (${terminalList})
         )`;
   if (!readOnly)
     await query(
@@ -632,7 +640,7 @@ export async function listSlotOccupancy(
             (SELECT COUNT(*) FROM remote_agent_resource_slot_holders h
               WHERE h.resource_key = s.resource_key AND h.holder_kind = 'run'
                 AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs w
-                             WHERE w.id = ${holderRunId} AND ${liveRunCondition('w')})) AS held
+                             WHERE w.id = ${holderRunId} AND w.status NOT IN (${terminalList}))) AS held
        FROM remote_agent_resource_slots s WHERE s.resource_key IN (${named})`,
     [...resources]
   );

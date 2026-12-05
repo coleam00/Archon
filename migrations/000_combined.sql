@@ -1194,10 +1194,10 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_last_activity
 -- Live runs only, so admission's reads and the path lock's lookup never read terminal history.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_live
   ON remote_agent_workflow_runs(started_at, id)
-  WHERE status NOT IN ('completed', 'failed', 'cancelled');
+  WHERE status IN ('pending', 'running', 'paused');
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_live_path
   ON remote_agent_workflow_runs(working_path)
-  WHERE status NOT IN ('completed', 'failed', 'cancelled');
+  WHERE status IN ('pending', 'running', 'paused');
 -- The wake pass's candidates: paused runs and failed runs with an untriggered quota schedule.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_wake
   ON remote_agent_workflow_runs(status)

@@ -121,7 +121,8 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
    * Admission reads live runs inside its write transaction, the path lock looks up one
    * checkout, and the wake pass runs every 5 s. On a failure-heavy history whose quota
    * schedules already triggered, beside many paused runs on other checkouts, each must touch
-   * only live runs and wake candidates.
+   * only live runs and wake candidates: right after the history is loaded, before the planner
+   * has statistics for it, and after ANALYZE.
    */
   test('admission, path-lock and wake reads stay off the run history', async () => {
     const { rows } = await db.query<{ id: string }>(
@@ -129,6 +130,9 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
        VALUES ('test', 'history') RETURNING id`
     );
     const conversationId = rows[0].id;
+    // A restored or bulk-loaded history has no statistics until autoanalyze reaches it; keep
+    // it from arriving in the middle of the test. This scratch database is the test's own.
+    await db.query('ALTER TABLE remote_agent_workflow_runs SET (autovacuum_enabled = false)');
     // A long-lived item carries two thirds of the history.
     const item = (
       await db.query<{ id: string }>(
@@ -162,7 +166,6 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
               '{"scheduled_resume":{"resumeAt":"2025-06-01T00:00:00.000Z"}}'::jsonb`,
       [conversationId, item]
     );
-    await db.query('ANALYZE remote_agent_workflow_runs');
 
     const statements: { sql: string; params: unknown[] }[] = [];
     const record = <U>(sql: string, params: unknown[] = []) => {
@@ -216,23 +219,25 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
         { work: own, seqScans: seq }
       );
     };
-    const work: Record<string, { work: number; seqScans: number }> = {};
-    for (const [name, { sql, params }] of Object.entries(queries)) {
-      const explained = await db.query<{ 'QUERY PLAN': [{ Plan: PlanNode }] }>(
-        `EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`,
-        params
-      );
-      work[name] = runTableWork(explained.rows[0]['QUERY PLAN'][0].Plan);
-    }
     // The history is 30,000 runs. Admission and the wake pass may read the live runs and
     // candidates (running, paused, the due schedule and the first test's live run); the path
     // lookup reads only the live runs on its checkout, which has none.
     const live = 6 + 2000 + 1 + 1;
-    expect(
-      Object.entries(work).filter(
-        ([name, { work: rows, seqScans }]) =>
-          seqScans > 0 || rows > (name === 'pathLock' ? 0 : live)
-      )
-    ).toEqual([]);
+    const historyReads = async (): Promise<[string, { work: number; seqScans: number }][]> => {
+      const offenders: [string, { work: number; seqScans: number }][] = [];
+      for (const [name, { sql, params }] of Object.entries(queries)) {
+        const explained = await db.query<{ 'QUERY PLAN': [{ Plan: PlanNode }] }>(
+          `EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`,
+          params
+        );
+        const work = runTableWork(explained.rows[0]['QUERY PLAN'][0].Plan);
+        if (work.seqScans > 0 || work.work > (name === 'pathLock' ? 0 : live))
+          offenders.push([name, work]);
+      }
+      return offenders;
+    };
+    expect(await historyReads()).toEqual([]);
+    await db.query('ANALYZE remote_agent_workflow_runs');
+    expect(await historyReads()).toEqual([]);
   });
 });

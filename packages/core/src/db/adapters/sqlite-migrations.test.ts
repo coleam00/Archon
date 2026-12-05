@@ -735,15 +735,23 @@ describe('run indexes for admission, the path lock and the wake pass', () => {
     };
 
     // Every access to the run table goes through the primary key or an index that holds only
-    // live runs or wake candidates. Other tables (q, h) and the recursive CTE are not runs.
+    // live runs or wake candidates. Other tables (q, h) and the recursive CTE are not runs. The
+    // status index searched by status is bounded too where the only status term is
+    // `liveRunCondition()`, whose equalities name live statuses; the wake query names its index.
     const runTable = /^(SCAN|SEARCH) (remote_agent_workflow_runs|w|p|r)\b/;
     const bounded =
       /USING (COVERING )?INDEX (idx_workflow_runs_(live|live_path|wake)\b|sqlite_autoindex_remote_agent_workflow_runs_1 \(id=\?\))/;
+    const liveStatusSearch = /USING (COVERING )?INDEX idx_workflow_runs_status \(status=\?\)$/;
     const historyReads = (): string[] =>
       Object.entries(reads).flatMap(([name, sql]) =>
         (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
           .map(row => row.detail)
-          .filter(detail => runTable.test(detail) && !bounded.test(detail))
+          .filter(
+            detail =>
+              runTable.test(detail) &&
+              !bounded.test(detail) &&
+              !(name !== 'wake' && liveStatusSearch.test(detail))
+          )
           .map(detail => `${name}: ${detail}`)
       );
     expect(historyReads()).toEqual([]);

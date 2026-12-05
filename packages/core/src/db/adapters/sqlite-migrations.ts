@@ -336,10 +336,10 @@ function addWorkflowRunColumns(db: Database): void {
   // lookup never read terminal history. SQLite uses a partial index only when the query states
   // its predicate as written: it is `liveRunCondition()` in workflow-run-reads.ts.
   db.run(
-    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_live ON remote_agent_workflow_runs(started_at, id) WHERE status NOT IN ('completed', 'failed', 'cancelled')"
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_live ON remote_agent_workflow_runs(started_at, id) WHERE status IN ('pending', 'running', 'paused')"
   );
   db.run(
-    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_live_path ON remote_agent_workflow_runs(working_path) WHERE status NOT IN ('completed', 'failed', 'cancelled')"
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_live_path ON remote_agent_workflow_runs(working_path) WHERE status IN ('pending', 'running', 'paused')"
   );
   // The 5 s wake pass's candidates: paused runs and failed runs with a quota schedule an older
   // binary left untriggered. The predicate is the `candidate` term of

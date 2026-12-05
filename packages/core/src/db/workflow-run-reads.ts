@@ -13,6 +13,8 @@ import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/w
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   TERMINAL_WORKFLOW_STATUSES,
+  isTerminalRunStatus,
+  workflowRunStatusSchema,
 } from '@archon/workflows/schemas/workflow-run';
 import { getDatabaseType, getDialect, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
@@ -205,15 +207,21 @@ export async function getPausedWorkflowRun(
 export { STALE_PENDING_AGE_MS } from '@archon/workflows/workflow-path-lock';
 
 /**
- * The term that keeps a run read to live runs: `status NOT IN (<terminal statuses>)`, on
- * `alias.status` when given. It is the predicate of the live-run partial indexes
- * (`idx_workflow_runs_live`, `idx_workflow_runs_live_path`), and SQLite uses a partial index
- * only when the query repeats its terms as written, list order included, so a read that wants
- * them states this term.
+ * The term that keeps a run read to live runs: `status IN (<every status that is not
+ * terminal>)`, on `alias.status` when given. Every writer holds `status` to
+ * `workflowRunStatusSchema`, so it selects the same rows as `NOT IN (<terminal statuses>)`.
+ * It is stated positively for both planners. Postgres estimates a `NOT IN` it has no statistics
+ * for as nearly every row, and so scans a restored or bulk-loaded history until it is analyzed.
+ * It is the predicate of the live-run partial indexes (`idx_workflow_runs_live`,
+ * `idx_workflow_runs_live_path`), and SQLite uses a partial index only when the query repeats
+ * its terms as written, list order included.
  */
 export function liveRunCondition(alias?: string): string {
-  const statuses = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
-  return `${alias === undefined ? '' : `${alias}.`}status NOT IN (${statuses})`;
+  const statuses = workflowRunStatusSchema.options
+    .filter(status => !isTerminalRunStatus(status))
+    .map(status => `'${status}'`)
+    .join(', ');
+  return `${alias === undefined ? '' : `${alias}.`}status IN (${statuses})`;
 }
 
 export function activeWorkflowPathHolderCondition(): string {
