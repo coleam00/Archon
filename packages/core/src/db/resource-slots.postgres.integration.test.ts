@@ -398,6 +398,62 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     }
   });
 
+  test('a claim waiting on hold set that has written but not committed is refused', async () => {
+    const [id] = await pendingRuns(1);
+    let reached!: () => void;
+    const atCommit = new Promise<void>(resolve => (reached = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>(resolve => (resume = resolve));
+    pauseBeforeCommit = () => {
+      reached();
+      return resumed;
+    };
+    let set: Promise<unknown> | undefined;
+    try {
+      set = hold.setInstallHold({ setBy: 'test' });
+      await atCommit;
+      const claim = transitions.claimPendingWorkflowRun(id);
+      claim.catch(() => undefined);
+      const stop = { done: false };
+      const first = await Promise.race([admissionWaiter(stop), claim.then(() => 'claimed')]);
+      stop.done = true;
+      expect(first).toBe('waiting');
+      resume();
+      await set;
+      await expect(claim).rejects.toBeInstanceOf(InstallHeldError);
+    } finally {
+      pauseBeforeCommit = undefined;
+      resume();
+      await set?.catch(() => undefined);
+      await hold.liftInstallHold();
+    }
+  });
+
+  test('a run limit tightened while a claim waits for the exclusive lock decides that claim', async () => {
+    await db.query(`UPDATE remote_agent_workflow_runs SET status = 'completed'`);
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status)
+       VALUES ($1, $2, 'test', '', 'running')`,
+      [crypto.randomUUID(), conversationId]
+    );
+    const [id] = await pendingRuns(1);
+    await writeRunLimit(2);
+    // Another reader holds the lock shared: the claim gets it shared too, reads the limit, and
+    // then waits for the lock exclusive.
+    const release = await holdAdmission('shared');
+    try {
+      const claim = transitions.claimPendingWorkflowRun(id);
+      claim.catch(() => undefined);
+      expect(await admissionWaiter({ done: false })).toBe('waiting');
+      await writeRunLimit(1);
+      await release();
+      await expect(claim).rejects.toBeInstanceOf(RunLimitError);
+    } finally {
+      await release();
+      await writeRunLimit(undefined);
+    }
+  });
+
   test('a run limit written while a claim waits for the lock decides that claim', async () => {
     await db.query(`UPDATE remote_agent_workflow_runs SET status = 'completed'`);
     await db.query(
