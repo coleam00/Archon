@@ -414,8 +414,8 @@ export function runOwnerLossWatch(store: RunAttentionReadStore): RunOwnerLossWat
  * `owner_lost`: a running row, or a paused parent whose sub-run tree runs in its process.
  * Null when the row's state needs no owner (an ordinary pause, a pending or terminal row),
  * so it makes no ownership claim.
- * Reads only this process's own ownership, the owner endpoints and the stored row: how long the run has been quiet is
- * not an input, and the run is never mutated.
+ * Reads only this process's own ownership, the owner endpoints and the stored row: how long
+ * the run has been quiet is not an input, and the run is never mutated.
  */
 export async function observeRunOwner(
   store: RunAttentionReadStore,
