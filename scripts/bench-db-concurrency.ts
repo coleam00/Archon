@@ -7,9 +7,19 @@
  * Section A, SQLite run completion. `insertTerminalWorkflowEvent`
  * (packages/core/src/db/workflow-terminal-event.ts) reads every event of the run
  * after the winning UPDATE, so the read and the fold run while the transaction
- * holds the SQLite write lock. The section times `completeWorkflowRun` on runs of
- * growing size, the terminal transaction from BEGIN to COMMIT, the events SELECT
- * alone, and the write latency of a second process writing events meanwhile.
+ * holds the SQLite write lock. The section completes runs of growing size through
+ * `completeWorkflowRun` twice: alone (isolated), and under the #6706 load, where
+ * LOAD_PROCESSES processes each run one read-then-write transaction a second and
+ * insert ten events a second. For each completion it reports, from the real
+ * completion path:
+ *   - transaction latency: the `withTransaction` call until it resolves, including
+ *     any wait for another connection's lock and any busy retry;
+ *   - lock held: from the end of the transaction's first write statement (the
+ *     winning UPDATE, when SQLite has granted the write lock) to COMMIT, on the
+ *     attempt that committed;
+ *   - event read: the SELECTs on remote_agent_workflow_events the transaction ran;
+ * and, under load, the latency of the load operations that started in the second
+ * before completion against those that started while it ran.
  *
  * Section B, PostgreSQL event inserts. Every insert fires
  * `archon_workflow_event_order` (migrations/000_combined.sql), which takes the one
@@ -18,10 +28,11 @@
  * as shipped and then with the trigger dropped on the scratch database (control).
  *
  * Verdict thresholds, stated before measuring:
- *   A needs work when, for a 10k-event run, the terminal transaction holds the write
- *     lock over 100 ms, or the concurrent writer's p99 during completion rises above
- *     100 ms from its baseline. (#6706: p99 stays under 80 ms under heavy load with
- *     the fixed adapter; plain writes run at a p99 of 13 ms.)
+ *   A needs work when, for any run of 10k events or more, the terminal transaction
+ *     holds the write lock over 100 ms, or completing it under the #6706 load lifts
+ *     the load's p99 latency by more than 100 ms over the p99 of the second before.
+ *     (#6706: p99 stays under 80 ms under heavy load with the fixed adapter; plain
+ *     writes run at a p99 of 13 ms.)
  *   B needs work when, at 32 or more writers, the trigger costs over 25% of insert
  *     throughput or more than doubles p99 insert latency against the control. Sanity
  *     bound: with the trigger, 32 writers should not fall below SQLite's 5,600
@@ -30,9 +41,10 @@
  *
  * Usage:
  *   bun run bench:db-concurrency --sqlite
- *   bun run bench:db-concurrency --pg 'postgresql:///postgres?host=/tmp/pgdir&port=5432'
- * Options: --events 1000,10000,50000,100000  --payload 256,4096  --repeats 3
- *          --writers 1,8,32,64  --seconds 10
+ *   bun run bench:db-concurrency --pg 'postgresql:///postgres?host=/tmp/pgdir'
+ * Options: --events 1000,10000,50000,100000  --payload 256,4096  --repeats 5
+ *          --load-processes 40  --writers 1,8,32,64  --seconds 10
+ * Any option changes the workload, and the output then labels itself a smoke run.
  *
  * Scratch data only. The script sets ARCHON_HOME to a new temporary directory before
  * loading @archon/core, so the SQLite half never opens the operator's database. The
@@ -49,10 +61,18 @@ import { join } from 'path';
 const SCRATCH_DB = 'archon_bench_db_concurrency';
 /** Node-record events per run: one node_started and one node_completed per node. */
 const NODES = 20;
-const WRITER_INTERVAL_MS = 20; // the concurrent SQLite writer's 50 writes/s
+/** The #6706 load: per process, one read-then-write transaction and ten inserts a second. */
+const LOAD_TXN_INTERVAL_MS = 1000;
+const LOAD_INSERT_INTERVAL_MS = 100;
 const MARK = 'BENCH ';
+const WORKLOAD_FLAGS = ['events', 'payload', 'repeats', 'load-processes', 'writers', 'seconds'];
 
 type Sample = [start: number, ms: number];
+interface WorkerReport {
+  inserts: Sample[];
+  txns: Sample[];
+  errors: number;
+}
 
 const now = (): number => performance.timeOrigin + performance.now();
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
@@ -84,6 +104,13 @@ function flag(name: string): string | undefined {
 const numbers = (name: string, fallback: string): number[] =>
   (flag(name) ?? fallback).split(',').map(Number);
 
+function workloadLabel(): string {
+  const changed = WORKLOAD_FLAGS.filter(name => flag(name) !== undefined);
+  return changed.length === 0
+    ? 'Reference workload.'
+    : `SMOKE RUN: --${changed.join(', --')} changed, so this is not the reference workload.`;
+}
+
 function payload(bytes: number): Record<string, unknown> {
   return { type: 'assistant', text: 'x'.repeat(bytes) };
 }
@@ -100,8 +127,9 @@ async function engine(): Promise<{
     events: await import('@archon/core/db/workflow-events'),
   };
 }
+type Engine = Awaited<ReturnType<typeof engine>>;
 
-async function createRunningRun(e: Awaited<ReturnType<typeof engine>>): Promise<string> {
+async function createRunningRun(e: Engine): Promise<string> {
   const run = await e.transitions.createWorkflowRun({
     workflow_name: 'bench-db-concurrency',
     user_message: 'bench',
@@ -120,6 +148,8 @@ async function createRunningRun(e: Awaited<ReturnType<typeof engine>>): Promise<
 // ---------------------------------------------------------------------------
 // Workers. Each is this script run again with --worker, reporting on stdout
 // lines that start with MARK, and taking "go" and "stop" on stdin.
+//   sqlite-load: the #6706 load for one run until "stop".
+//   pg-writer: back-to-back event inserts for one run for --seconds.
 // ---------------------------------------------------------------------------
 
 async function worker(kind: string): Promise<void> {
@@ -130,12 +160,21 @@ async function worker(kind: string): Promise<void> {
   const query = (sql: string, params?: unknown[]): ReturnType<typeof db.query> =>
     db.query(sql, params);
   await db.query('SELECT 1'); // finish opening (and, on PostgreSQL, schema init) first
-  const write = (): Promise<void> =>
+  const insert = (): Promise<void> =>
     e.events.insertWorkflowEvent(query, {
       workflow_run_id: runId,
       event_type: 'provider_event',
       step_name: 'writer',
       data: payload(bytes),
+    });
+  // Read-then-write, like the admission checks #6706 names: scan, then write.
+  const readThenWrite = (): Promise<void> =>
+    db.withTransaction(async q => {
+      await q("SELECT count(*) AS n FROM remote_agent_workflow_runs WHERE status = 'running'");
+      await q(
+        `UPDATE remote_agent_workflow_runs SET last_activity_at = ${e.connection.getDialect().now()} WHERE id = $1`,
+        [runId]
+      );
     });
 
   let started = false;
@@ -150,32 +189,33 @@ async function worker(kind: string): Promise<void> {
   console.log(`${MARK}${JSON.stringify({ ready: true })}`);
   while (!started) await sleep(5);
 
-  const samples: Sample[] = [];
-  let errors = 0;
-  if (kind === 'sqlite-writer') {
-    while (!stopped) {
-      const t = now();
-      try {
-        await write();
-        samples.push([t, now() - t]);
-      } catch (error) {
-        if (errors++ === 0) console.error(`${kind} write failed (counted in errors):`, error);
-      }
-      await sleep(Math.max(0, WRITER_INTERVAL_MS - (now() - t)));
+  const report: WorkerReport = { inserts: [], txns: [], errors: 0 };
+  const timed = async (into: Sample[], op: () => Promise<void>): Promise<void> => {
+    const t = now();
+    try {
+      await op();
+      into.push([t, now() - t]);
+    } catch (error) {
+      if (report.errors++ === 0) console.error(`${kind} write failed (counted in errors):`, error);
     }
+  };
+  if (kind === 'sqlite-load') {
+    const paced = async (intervalMs: number, into: Sample[], op: () => Promise<void>) => {
+      while (!stopped) {
+        const t = now();
+        await timed(into, op);
+        await sleep(Math.max(0, intervalMs - (now() - t)));
+      }
+    };
+    await Promise.all([
+      paced(LOAD_INSERT_INTERVAL_MS, report.inserts, insert),
+      paced(LOAD_TXN_INTERVAL_MS, report.txns, readThenWrite),
+    ]);
   } else {
     const deadline = now() + Number(flag('seconds') ?? 10) * 1000;
-    while (now() < deadline) {
-      const t = now();
-      try {
-        await write();
-        samples.push([t, now() - t]);
-      } catch (error) {
-        if (errors++ === 0) console.error(`${kind} write failed (counted in errors):`, error);
-      }
-    }
+    while (now() < deadline) await timed(report.inserts, insert);
   }
-  console.log(`${MARK}${JSON.stringify({ samples, errors })}`);
+  console.log(`${MARK}${JSON.stringify(report)}`);
   await e.connection.closeDatabase();
   process.exit(0);
 }
@@ -218,154 +258,233 @@ function send(w: Spawned, line: string): void {
   void w.proc.stdin.flush();
 }
 
+/** Collect every worker's report, refusing a result in which any worker did no work. */
+async function collect(spawned: Spawned[], kinds: (keyof WorkerReport)[]): Promise<WorkerReport[]> {
+  const reports = (await Promise.all(spawned.map(next))) as unknown as WorkerReport[];
+  await Promise.all(spawned.map(w => w.proc.exited));
+  for (const kind of kinds) {
+    const idle = reports.filter(r => (r[kind] as Sample[]).length === 0).length;
+    if (idle > 0)
+      throw new Error(`${idle} of ${spawned.length} workers recorded no successful ${kind}`);
+  }
+  return reports;
+}
+
 // ---------------------------------------------------------------------------
 // Section A: SQLite run completion
 // ---------------------------------------------------------------------------
 
+interface TxnTiming {
+  latencyMs: number;
+  lockHeldMs: number;
+  eventReadMs: number;
+  attempts: number;
+}
+
+/**
+ * Times every transaction on `db` from the real path, without copying its SQL.
+ * The adapter may run the callback more than once (busy retry); each run resets the
+ * marks, so the figures describe the attempt that committed. Statements are told
+ * apart by their own SQL text, which this harness reads only to time them.
+ */
+function instrumentTransactions(
+  db: ReturnType<Engine['connection']['getDatabase']>
+): () => TxnTiming {
+  let last: TxnTiming = { latencyMs: NaN, lockHeldMs: NaN, eventReadMs: NaN, attempts: 0 };
+  const original = db.withTransaction.bind(db);
+  db.withTransaction = (async fn => {
+    const called = now();
+    let attempts = 0;
+    let lockedAt = NaN;
+    let eventReadMs = 0;
+    try {
+      return await original(query => {
+        attempts++;
+        lockedAt = NaN;
+        eventReadMs = 0;
+        const timed = (async (sql: string, params?: unknown[]) => {
+          const t = now();
+          const result = await query(sql, params);
+          const end = now();
+          // A deferred transaction takes the write lock at its first write; when that
+          // statement returns, SQLite has granted it.
+          if (Number.isNaN(lockedAt) && /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) lockedAt = end;
+          if (/^\s*SELECT\b[\s\S]*\bFROM\s+remote_agent_workflow_events\b/i.test(sql))
+            eventReadMs += end - t;
+          return result;
+        }) as typeof query;
+        return fn(timed);
+      });
+    } finally {
+      const end = now();
+      last = { latencyMs: end - called, lockHeldMs: end - lockedAt, eventReadMs, attempts };
+    }
+  }) as typeof db.withTransaction;
+  return () => last;
+}
+
 async function sqliteSection(home: string): Promise<void> {
   const eventCounts = numbers('events', '1000,10000,50000,100000');
   const payloads = numbers('payload', '256,4096');
-  const repeats = Number(flag('repeats') ?? 3);
+  const repeats = Number(flag('repeats') ?? 5);
+  const loadProcesses = Number(flag('load-processes') ?? 40);
   delete process.env.DATABASE_URL;
   const e = await engine();
   const db = e.connection.getDatabase();
 
-  // Measurement shim: time every transaction from queueing BEGIN to COMMIT. The
-  // harness issues nothing else meanwhile, so for completeWorkflowRun this is the
-  // span the terminal transaction holds the write lock.
-  let lastTxnMs = 0;
-  const original = db.withTransaction.bind(db);
-  db.withTransaction = (async fn => {
-    const t = now();
-    try {
-      return await original(fn);
-    } finally {
-      lastTxnMs = now() - t;
-    }
-  }) as typeof db.withTransaction;
-
-  const writerRun = await createRunningRun(e);
-  const writer = spawnWorker('sqlite-writer', ['--run', writerRun], {
-    ARCHON_HOME: home,
-    LOG_LEVEL: 'error',
-  });
-  await next(writer);
-  send(writer, 'go');
-
-  interface Window {
+  interface Case {
     label: string;
+    events: number;
     payload: number;
-    t0: number;
-    t1: number;
-    selectMs: number;
-    holdMs: number;
-    totalMs: number;
   }
-  const windows: Window[] = [];
-  const cases: { label: string; providerEvents: number; payload: number }[] = [
-    { label: `control (${NODES * 2} node events)`, providerEvents: 0, payload: 0 },
-    ...eventCounts.flatMap(n =>
-      payloads.map(p => ({ label: String(n), providerEvents: n - NODES * 2, payload: p }))
-    ),
+  const cases: Case[] = [
+    { label: `control (${NODES * 2} node events)`, events: NODES * 2, payload: 0 },
+    ...eventCounts.flatMap(n => payloads.map(p => ({ label: String(n), events: n, payload: p }))),
   ];
-  for (const c of cases) {
-    for (let rep = 0; rep < repeats; rep++) {
-      const id = await createRunningRun(e);
-      // Seeding is not measured: one bulk transaction through the event writer.
-      await db.withTransaction(async query => {
-        const insert = (data: Parameters<typeof e.events.insertWorkflowEvent>[1]): Promise<void> =>
-          e.events.insertWorkflowEvent(query, data);
-        const perNode = Math.floor(c.providerEvents / NODES);
-        for (let node = 0; node < NODES; node++) {
-          const step_name = `node-${node}`;
-          await insert({ workflow_run_id: id, event_type: 'node_started', step_name, data: {} });
-          for (let i = 0; i < perNode; i++)
-            await insert({
-              workflow_run_id: id,
-              event_type: 'provider_event',
-              step_name,
-              data: payload(c.payload),
-            });
+
+  // Seeding is not measured: one bulk transaction per run through the event writer,
+  // then a count, so a row reports only the workload it names.
+  const seed = async (c: Case): Promise<string> => {
+    const id = await createRunningRun(e);
+    const providerEvents = c.events - NODES * 2;
+    await db.withTransaction(async query => {
+      const insert = (data: Parameters<typeof e.events.insertWorkflowEvent>[1]): Promise<void> =>
+        e.events.insertWorkflowEvent(query, data);
+      for (let node = 0; node < NODES; node++) {
+        const step_name = `node-${node}`;
+        const forNode =
+          Math.floor(providerEvents / NODES) + (node < providerEvents % NODES ? 1 : 0);
+        await insert({ workflow_run_id: id, event_type: 'node_started', step_name, data: {} });
+        for (let i = 0; i < forNode; i++)
           await insert({
             workflow_run_id: id,
-            event_type: 'node_completed',
+            event_type: 'provider_event',
             step_name,
-            data: { duration_ms: 1 },
+            data: payload(c.payload),
           });
-        }
-      });
-      // The events SELECT alone. A copy of the one in insertTerminalWorkflowEvent
-      // (packages/core/src/db/workflow-terminal-event.ts); keep it the same text.
-      let selectMs = 0;
-      await db.withTransaction(async query => {
-        const t = now();
-        await query(
-          `SELECT event_type, step_name, data FROM remote_agent_workflow_events
-     WHERE workflow_run_id = $1
-     ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-          [id]
-        );
-        selectMs = now() - t;
-      });
-      await sleep(1200); // the writer's baseline second, after seeding's lock is gone
-      const t0 = now();
-      const result = await e.transitions.completeWorkflowRun(id, { duration_ms: 1 });
-      const t1 = now();
-      if (result === null || result === undefined) throw new Error(`run ${id} did not complete`);
-      windows.push({
-        label: c.label,
-        payload: c.payload,
-        t0,
-        t1,
-        selectMs,
-        holdMs: lastTxnMs,
-        totalMs: t1 - t0,
-      });
+        await insert({
+          workflow_run_id: id,
+          event_type: 'node_completed',
+          step_name,
+          data: { duration_ms: 1 },
+        });
+      }
+    });
+    const counted = await db.query<{ n: number }>(
+      'SELECT count(*) AS n FROM remote_agent_workflow_events WHERE workflow_run_id = $1',
+      [id]
+    );
+    if (Number(counted.rows[0]?.n) !== c.events)
+      throw new Error(`run ${id} holds ${counted.rows[0]?.n} events, expected ${c.events}`);
+    return id;
+  };
+  const modes = ['isolated', 'under load'] as const;
+  const seeded = new Map<string, string[]>();
+  const key = (mode: string, c: Case): string => `${mode}|${c.label}|${c.payload}`;
+  for (const mode of modes)
+    for (const c of cases) {
+      const ids: string[] = [];
+      for (let rep = 0; rep < repeats; rep++) ids.push(await seed(c));
+      seeded.set(key(mode, c), ids);
+    }
+
+  const lastTxn = instrumentTransactions(db);
+  interface Completion extends TxnTiming {
+    t0: number;
+    t1: number;
+    totalMs: number;
+  }
+  const results = new Map<string, Completion[]>();
+  const complete = async (mode: string, c: Case, id: string): Promise<void> => {
+    const t0 = now();
+    const result = await e.transitions.completeWorkflowRun(id, { duration_ms: 1 });
+    const t1 = now();
+    if (result === null || result === undefined) throw new Error(`run ${id} did not complete`);
+    const list = results.get(key(mode, c)) ?? [];
+    list.push({ ...lastTxn(), t0, t1, totalMs: t1 - t0 });
+    results.set(key(mode, c), list);
+  };
+
+  for (const c of cases)
+    for (const id of seeded.get(key('isolated', c)) ?? []) {
+      await complete('isolated', c, id);
+    }
+
+  const loadRuns: string[] = [];
+  for (let i = 0; i < loadProcesses; i++) loadRuns.push(await createRunningRun(e));
+  const load = loadRuns.map(run =>
+    spawnWorker('sqlite-load', ['--run', run], { ARCHON_HOME: home, LOG_LEVEL: 'error' })
+  );
+  for (const w of load) await next(w);
+  for (const w of load) send(w, 'go');
+  await sleep(3000); // let the load settle before the first baseline second
+  for (const c of cases)
+    for (const id of seeded.get(key('under load', c)) ?? []) {
+      await sleep(1200); // this completion's baseline second
+      await complete('under load', c, id);
       await sleep(300);
     }
-  }
-  send(writer, 'stop');
-  const report = (await next(writer)) as { samples: Sample[]; errors: number };
-  await writer.proc.exited;
+  for (const w of load) send(w, 'stop');
+  const reports = await collect(load, ['inserts', 'txns']);
   await e.connection.closeDatabase();
 
-  const overlapping = (from: number, to: number): number[] =>
-    report.samples.filter(([s, ms]) => s <= to && s + ms >= from).map(([, ms]) => ms);
-  const rows: (string | number)[][] = [];
-  for (const c of cases) {
-    const ws = windows.filter(w => w.label === c.label && w.payload === c.payload);
-    const during = ws.flatMap(w => overlapping(w.t0, w.t1));
-    const baseline = ws.flatMap(w => overlapping(w.t0 - 1000, w.t0 - 1));
-    rows.push([
-      c.label,
-      c.payload,
-      median(ws.map(w => w.selectMs)),
-      median(ws.map(w => w.holdMs)),
-      max(ws.map(w => w.holdMs)),
-      median(ws.map(w => w.totalMs)),
-      `${fmt(pct(baseline, 50))} / ${fmt(pct(baseline, 99))} / ${fmt(max(baseline))}`,
-      `${fmt(pct(during, 50))} / ${fmt(pct(during, 99))} / ${fmt(max(during))} (n=${during.length})`,
-    ]);
-  }
   console.log(
-    `\n## Section A: SQLite run completion (${repeats} runs per row, times in ms)\n` +
+    `\n## Section A: SQLite run completion (${repeats} runs per row, times in ms)\n${workloadLabel()}\n` +
       `Each run: ${NODES} nodes, a node_started and node_completed per node, the rest ` +
-      'provider_event rows split across the nodes, each with a `data` payload of the given bytes.\n' +
-      `Writer: a second process on the same file writing one provider_event every ${WRITER_INTERVAL_MS} ms; ` +
-      `${report.errors} of its writes failed.\n`
+      'provider_event rows split across the nodes, each with a `data` payload of the given bytes. ' +
+      'Every run is counted before it is completed.\n' +
+      'Txn latency: the terminal transaction from the call to COMMIT, waits and retries included. ' +
+      'Lock held: from the end of its first write to COMMIT, on the attempt that committed. ' +
+      'Event read: its SELECTs on the events table.\n'
   );
+  const figures = (cs: Completion[]): (string | number)[] => [
+    median(cs.map(r => r.latencyMs)),
+    median(cs.map(r => r.lockHeldMs)),
+    max(cs.map(r => r.lockHeldMs)),
+    median(cs.map(r => r.eventReadMs)),
+    max(cs.map(r => r.attempts)),
+    median(cs.map(r => r.totalMs)),
+  ];
+  const timingHeaders = [
+    'txn latency median',
+    'lock held median',
+    'lock held max',
+    'event read median',
+    'attempts max',
+    'completeWorkflowRun median',
+  ];
+  console.log('### Isolated: no other process on the database\n');
   table(
-    [
-      'events',
-      'payload B',
-      'SELECT median',
-      'txn hold median',
-      'txn hold max',
-      'completeWorkflowRun median',
-      'writer baseline p50/p99/max',
-      'writer during completion p50/p99/max',
-    ],
-    rows
+    ['events', 'payload B', ...timingHeaders],
+    cases.map(c => [c.events, c.payload, ...figures(results.get(key('isolated', c)) ?? [])])
+  );
+
+  const errors = reports.reduce((n, r) => n + r.errors, 0);
+  console.log(
+    `\n### Under the #6706 load: ${loadProcesses} processes, each one read-then-write ` +
+      `transaction every ${LOAD_TXN_INTERVAL_MS} ms and one provider_event insert every ` +
+      `${LOAD_INSERT_INTERVAL_MS} ms; ${errors} load operations failed\n` +
+      'Load p50/p99: latency of the load operations that started in the second before each ' +
+      'completion -> of those that started while it ran, over all runs of the row (n = the ' +
+      'latter). An operation that started earlier is left out: under this load a busy retry can ' +
+      'last seconds (#6706), and it would otherwise be charged to every completion it spans.\n'
+  );
+  const startedIn = (kind: 'inserts' | 'txns', from: number, to: number): number[] =>
+    reports.flatMap(r => r[kind].filter(([s]) => s >= from && s <= to).map(([, ms]) => ms));
+  const shift = (kind: 'inserts' | 'txns', cs: Completion[]): string => {
+    const before = cs.flatMap(r => startedIn(kind, r.t0 - 1000, r.t0));
+    const during = cs.flatMap(r => startedIn(kind, r.t0, r.t1));
+    return (
+      `${fmt(pct(before, 50))}/${fmt(pct(before, 99))} -> ` +
+      `${fmt(pct(during, 50))}/${fmt(pct(during, 99))} (n=${during.length})`
+    );
+  };
+  table(
+    ['events', 'payload B', ...timingHeaders, 'load insert p50/p99', 'load txn p50/p99'],
+    cases.map(c => {
+      const cs = results.get(key('under load', c)) ?? [];
+      return [c.events, c.payload, ...figures(cs), shift('inserts', cs), shift('txns', cs)];
+    })
   );
 }
 
@@ -403,8 +522,9 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
     const version = (await db.query<{ server_version: string }>('SHOW server_version')).rows[0];
     console.log(`\n## Section B: PostgreSQL ${version?.server_version} event inserts`);
     console.log(
-      `Each writer is its own process with its own adapter and run, inserting one ${bytes}-byte ` +
-        `provider_event per autocommit statement for ${seconds} s. Latency in ms.\n`
+      `${workloadLabel()}\nEach writer is its own process with its own adapter and run, inserting ` +
+        `one ${bytes}-byte provider_event per autocommit statement for ${seconds} s. Every writer ` +
+        'must record successful inserts for a row to be reported. Latency in ms.\n'
     );
     const runs: string[] = [];
     for (let i = 0; i < Math.max(...writerCounts); i++) runs.push(await createRunningRun(e));
@@ -425,6 +545,7 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
             { ARCHON_HOME: home, DATABASE_URL: url, LOG_LEVEL: 'error' }
           )
         );
+      if (spawned.length !== writers) throw new Error(`only ${spawned.length} runs for ${writers}`);
       for (const w of spawned) await next(w);
       // Dropped only once every writer has opened: a worker's schema init can find the
       // schema not current and re-apply 000_combined.sql, which recreates the trigger.
@@ -449,16 +570,12 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
           await sleep(500);
         }
       })();
-      const reports = (await Promise.all(spawned.map(next))) as {
-        samples: Sample[];
-        errors: number;
-      }[];
+      const reports = await collect(spawned, ['inserts']);
       sampling = false;
       await sampler;
-      await Promise.all(spawned.map(w => w.proc.exited));
       if ((await triggerPresent()) !== trigger)
         throw new Error('trigger state changed while measuring');
-      const latencies = reports.flatMap(r => r.samples.map(([, ms]) => ms));
+      const latencies = reports.flatMap(r => r.inserts.map(([, ms]) => ms));
       return {
         writers,
         perSecond: latencies.length / seconds,
@@ -473,8 +590,8 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
     const on: Record<string, number>[] = [];
     for (const w of writerCounts) on.push(await measure(w, true));
     const order = (
-      await db.query<{ n: string; ordered: string; distinct_orders: string }>(
-        `SELECT count(*) AS n, count(event_order) AS ordered,
+      await db.query<{ n: string; numbered: string; distinct_orders: string }>(
+        `SELECT count(*) AS n, count(event_order) AS numbered,
                 count(DISTINCT event_order) AS distinct_orders
          FROM remote_agent_workflow_events`
       )
@@ -523,11 +640,13 @@ async function postgresSection(serverUrl: string, home: string): Promise<void> {
         ];
       })
     );
-    const ordered =
-      order !== undefined && order.n === order.ordered && order.n === order.distinct_orders;
+    // Non-null and distinct is all a count can show. It says nothing about whether a
+    // lower event_order can commit after a higher one, which is what a reader paging
+    // by event_order depends on and what the lock's commit-time ordering provides.
     console.log(
-      `\nOrdering after the trigger-on runs: ${order?.n} events, ${order?.ordered} with an ` +
-        `event_order, ${order?.distinct_orders} distinct: ${ordered ? 'strictly ordered' : 'NOT ORDERED'}.`
+      `\nevent_order after the trigger-on runs: ${order?.n} events, ${order?.numbered} with an ` +
+        `event_order, ${order?.distinct_orders} distinct. This checks non-null and distinct ` +
+        'only, not that event_order follows commit order.'
     );
   } finally {
     psql(serverUrl, `DROP DATABASE IF EXISTS ${SCRATCH_DB} WITH (FORCE)`);
@@ -545,8 +664,8 @@ async function main(): Promise<void> {
   if (!sqlite && !pg) {
     console.error(
       'usage: bun run bench:db-concurrency [--sqlite] [--pg <url of a server you started>]\n' +
-        '       [--events 1000,10000,50000,100000] [--payload 256,4096] [--repeats 3]\n' +
-        '       [--writers 1,8,32,64] [--seconds 10]'
+        '       [--events 1000,10000,50000,100000] [--payload 256,4096] [--repeats 5]\n' +
+        '       [--load-processes 40] [--writers 1,8,32,64] [--seconds 10]'
     );
     process.exit(1);
   }
