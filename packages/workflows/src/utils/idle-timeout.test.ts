@@ -170,7 +170,10 @@ describe('withIdleTimeout', () => {
       expect(state.done).toBe(true);
     });
 
-    test('silence counts from a hold ending mid-tick, not from the tick start', async () => {
+    test.each([
+      ['awake', false],
+      ['suspended right after', true],
+    ])('silence counts from a hold ending mid-tick (%s)', async (_label, suspended) => {
       jest.useFakeTimers();
       const onTimeout = mock(() => {});
       let heldUntil = Infinity;
@@ -187,9 +190,18 @@ describe('withIdleTimeout', () => {
       })();
       await settle();
 
+      // The hold ends halfway through a tick, so that tick charges only its last 500 ms.
       await stayAwake(2_500);
       heldUntil = Date.now();
-      await stayAwake(TIMEOUT_MS - 1);
+      let remaining = TIMEOUT_MS;
+      if (suspended) {
+        // The sample that ends the tick comes late: the suspension adds nothing to it.
+        jest.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+        jest.advanceTimersToNextTimer();
+        await settle();
+        remaining -= 500;
+      }
+      await stayAwake(remaining - 1);
       expect(onTimeout).not.toHaveBeenCalled();
 
       await stayAwake(1);

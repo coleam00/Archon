@@ -82,8 +82,10 @@ export async function* withIdleTimeout<T>(
       clearTimeout(timer);
       const silentSince = Math.max(tickStartedAt, heldUntil?.() ?? 0);
       if (silentSince > tickStartedAt) idleMs = 0;
-      // Wall-clock time beyond the scheduled delay was spent suspended.
-      idleMs += Math.max(0, Math.min(Date.now() - silentSince, tickMs));
+      // Wall-clock time beyond the scheduled delay was spent suspended, so the tick ends at
+      // most at its scheduled end; only the part of it after the hold ended is silence.
+      const tickEndedAt = Math.min(Date.now(), tickStartedAt + tickMs);
+      idleMs += Math.max(0, tickEndedAt - silentSince);
 
       if (settled !== TICK) {
         result = settled;
