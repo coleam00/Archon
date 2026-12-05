@@ -1,6 +1,6 @@
 import { createLogger } from '@archon/paths';
 import { mergeTokenUsage, modelCallUsageSchema, type TokenUsage } from '@archon/provider-contract';
-import { COST_TOLERANCE_USD, sumFanOutTokens, sumReportedCost } from './dag/usage';
+import { sumFanOutTokens, sumReportedCost } from './dag/usage';
 import {
   readDeferredNodeUsageEvent,
   readNodeRecordEvent,
@@ -65,8 +65,6 @@ export interface DagUsageFold {
   readonly childUsagePaths: Map<string, Set<string>>;
   readonly opaqueChildUsagePaths: Map<string, Set<string>>;
   readonly unattributedChildUsagePaths: Set<string>;
-  /** Metrics whose row amount its own `child_usage` baselines do not account for. */
-  readonly unreconciledChildUsagePaths: Map<string, Set<'usd' | 'inputTokens' | 'outputTokens'>>;
   readonly latestNodeKindByPath: Map<string, NodeDescriptor['kind']>;
 }
 
@@ -79,7 +77,6 @@ export function newDagUsageFold(runId: string): DagUsageFold {
     childUsagePaths: new Map(),
     opaqueChildUsagePaths: new Map(),
     unattributedChildUsagePaths: new Set(),
-    unreconciledChildUsagePaths: new Map(),
     latestNodeKindByPath: new Map(),
   };
 }
@@ -506,26 +503,14 @@ function foldReportedChildUsage(
 function foldChildUsage(fold: DagUsageFold, record: ReadNodeRecordEvent): void {
   const { data, path } = record;
   if (data.child_usage !== undefined) {
-    const prior = new Map(
-      data.child_usage.map(usage => [
-        usage.childRunId,
-        fold.reportedChildUsage.get(usage.childRunId),
-      ])
-    );
-    const own = readUsage(fold, path, record.rawUsage);
     foldReportedChildUsage(fold, data.child_usage);
     for (const usage of data.child_usage) recordChildUsagePath(fold, usage.childRunId, path);
-    // A row that keeps an increment in the total must be the increment its children
-    // report. A total already replaces the segment it covers, so it need not equal them.
-    if (nodeCostScope(data) !== 'total')
-      recordUnreconciledChildUsage(fold, path, own, data.child_usage, prior);
     return;
   }
   if (data.type !== 'workflow') return;
   const usage = readUsage(fold, path, record.rawUsage);
   // A zero increment has no amount to allocate among children.
   const zeroIncrement =
-    usage.costPartial !== true &&
     (usage.costUsd ?? 0) === 0 &&
     !usage.tokensUnknown &&
     Object.values(usage.tokens ?? {}).every(
@@ -552,70 +537,6 @@ function foldChildUsage(fold: DagUsageFold, record: ReadNodeRecordEvent): void {
       tokensUnknown: contributions.some(value => value.tokensUnknown),
     });
   }
-}
-
-type ChildUsageBaseline = { costUsd?: number; tokens?: TokenUsage; tokensUnknown?: boolean };
-
-/** What the row's `child_usage` baselines gained over the ones the fold already holds. */
-function childUsageDeltas(
-  reported: NonNullable<ReadNodeRecordEvent['data']['child_usage']>,
-  prior: ReadonlyMap<string, ChildUsageBaseline | undefined>
-): { costUsd?: number; input?: number; output?: number } {
-  let costUsd = 0;
-  let input = 0;
-  let output = 0;
-  for (const usage of reported) {
-    const before = prior.get(usage.childRunId);
-    if (usage.costUsd === undefined) costUsd = Number.NaN;
-    else if (!Number.isNaN(costUsd)) costUsd += Math.max(0, usage.costUsd - (before?.costUsd ?? 0));
-    if (usage.tokens === undefined || usage.tokensUnknown === true) {
-      input = Number.NaN;
-      output = Number.NaN;
-    } else if (!Number.isNaN(input)) {
-      input += Math.max(0, usage.tokens.input - (before?.tokens?.input ?? 0));
-      output += Math.max(0, usage.tokens.output - (before?.tokens?.output ?? 0));
-    }
-  }
-  return {
-    ...(Number.isNaN(costUsd) ? {} : { costUsd }),
-    ...(Number.isNaN(input) ? {} : { input, output }),
-  };
-}
-
-function costUnreconciled(own: UsageContribution, reported: number | undefined): boolean {
-  if (own.costUsd === undefined || own.costPartial === true) return false;
-  return reported === undefined || Math.abs(own.costUsd - reported) > COST_TOLERANCE_USD;
-}
-
-function tokensUnreconciled(
-  own: UsageContribution,
-  input: number | undefined,
-  output: number | undefined
-): ('inputTokens' | 'outputTokens')[] {
-  if (own.tokens === undefined || own.tokensUnknown === true) return [];
-  if (input === undefined || output === undefined) return ['inputTokens', 'outputTokens'];
-  return [
-    ...(own.tokens.input === input ? [] : ['inputTokens' as const]),
-    ...(own.tokens.output === output ? [] : ['outputTokens' as const]),
-  ];
-}
-
-function recordUnreconciledChildUsage(
-  fold: DagUsageFold,
-  path: string,
-  own: UsageContribution,
-  reported: NonNullable<ReadNodeRecordEvent['data']['child_usage']>,
-  prior: ReadonlyMap<string, ChildUsageBaseline | undefined>
-): void {
-  const deltas = childUsageDeltas(reported, prior);
-  const missed = [
-    ...(costUnreconciled(own, deltas.costUsd) ? (['usd'] as const) : []),
-    ...tokensUnreconciled(own, deltas.input, deltas.output),
-  ];
-  if (missed.length === 0) return;
-  const metrics = fold.unreconciledChildUsagePaths.get(path) ?? new Set();
-  for (const metric of missed) metrics.add(metric);
-  fold.unreconciledChildUsagePaths.set(path, metrics);
 }
 
 export function countedUsage(

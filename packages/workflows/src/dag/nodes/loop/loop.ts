@@ -248,6 +248,8 @@ function initialLoopState(
   return {
     execution: resumedExecution,
     lastStartedIteration: resume.startIteration - 1,
+    // A resumed gate follows a provider-backed iteration and carries its spend forward.
+    providerCalled: resume.gate !== undefined,
     sessionId: resume.gate?.sessionId ?? undefined,
     stopReason:
       resumedExecution.spend.stopReason.source === 'provider'

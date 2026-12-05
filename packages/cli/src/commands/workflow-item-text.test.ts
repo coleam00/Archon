@@ -1,18 +1,22 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '@archon/workflows/item-read';
-import { unknownRunUsageReport } from '@archon/workflows/run-usage-report';
+import type { UsageCoverage } from '@archon/workflows/schemas/run-usage-report';
 import { itemReadLines } from './workflow-item-text';
 
 // The hosts this install drains; the fixture's starts wait on 'host'.
 const SERVED: ReadonlySet<string> = new Set(['host']);
 
-const noHistory = unknownRunUsageReport(
-  {
-    id: 'run-done-1',
-    metadata: { total_cost_usd: 0.5, total_tokens_in: 100, total_tokens_out: 20 },
-  },
-  'history_absent'
-).coverage;
+const unknownMetric = {
+  state: 'unknown' as const,
+  recordedNodes: 0,
+  expectedNodes: null,
+  gaps: [{ reason: 'history_absent' as const }],
+};
+const noHistory: UsageCoverage = {
+  usd: unknownMetric,
+  inputTokens: unknownMetric,
+  outputTokens: unknownMetric,
+};
 
 const read: ItemRead = {
   item: { id: 'item-row', projectKey: 'acme/web', key: 'issue-7' },
@@ -25,6 +29,7 @@ const read: ItemRead = {
       pack: null,
       status: 'completed',
       outcome: 'succeeded',
+      observes: false,
       startedAt: '2026-11-01T09:00:00.000Z',
       completedAt: '2026-11-01T09:30:00.000Z',
       cause: null,
@@ -47,6 +52,7 @@ const read: ItemRead = {
     {
       requestId: 'b6f1c2d4-0000-4000-8000-000000000001',
       workflow: 'review',
+      role: 'step',
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T09:35:00.000Z',

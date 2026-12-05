@@ -9355,6 +9355,7 @@ export interface components {
         startedAt: string;
         /** Format: date-time */
         completedAt: string | null;
+        observes: boolean;
         cause:
           | {
               /** @enum {string} */
@@ -9539,6 +9540,8 @@ export interface components {
       queued: {
         requestId: string;
         workflow: string | null;
+        /** @enum {string} */
+        role: 'step' | 'observer';
         resource: string;
         hostId: string;
         /** Format: date-time */
@@ -10604,6 +10607,7 @@ export interface components {
           startedAt: string;
           /** Format: date-time */
           completedAt: string | null;
+          observes: boolean;
           cause:
             | {
                 /** @enum {string} */
@@ -10788,6 +10792,8 @@ export interface components {
         queued: {
           requestId: string;
           workflow: string | null;
+          /** @enum {string} */
+          role: 'step' | 'observer';
           resource: string;
           hostId: string;
           /** Format: date-time */

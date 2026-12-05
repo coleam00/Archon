@@ -212,6 +212,25 @@ function resolveEvidence(
   return { result: { evidence }, cycleCut };
 }
 
+export async function readRunUsageReport(
+  store: RunUsageReadStore,
+  run: WorkflowRun,
+  options: { events?: readonly WorkflowEventRow[] } = {}
+): Promise<RunUsageReport> {
+  if (options.events === undefined) {
+    const reports = await readRunUsageReports(store, [run]);
+    return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+  }
+  const histories = new Map<string, UsageHistory>();
+  const unavailable = new Map<string, UsageEvidence>();
+  histories.set(run.id, readHistory(run, options.events));
+  await loadReferencedChildren(store, [run], histories, unavailable);
+  const resolved = resolveEvidence(run.id, histories, unavailable, new Map(), new Set());
+  return 'evidence' in resolved.result
+    ? toRunUsageReport(resolved.result.evidence)
+    : unknownRunUsageReport(run, 'history_unavailable');
+}
+
 export async function readRunUsageReports(
   store: RunUsageReadStore,
   roots: readonly WorkflowRun[]
@@ -221,25 +240,17 @@ export async function readRunUsageReports(
   await loadHistories(store, roots, histories, unavailable);
   await loadReferencedChildren(store, roots, histories, unavailable);
   const cache = new Map<string, UsageEvidence>();
-  const result = new Map<string, RunUsageReport>();
+  const reports = new Map<string, RunUsageReport>();
   for (const root of roots) {
     const resolved = resolveEvidence(root.id, histories, unavailable, cache, new Set());
-    result.set(
+    reports.set(
       root.id,
       'evidence' in resolved.result
         ? toRunUsageReport(resolved.result.evidence)
         : unknownRunUsageReport(root, 'history_unavailable')
     );
   }
-  return result;
-}
-
-export async function readRunUsageReport(
-  store: RunUsageReadStore,
-  run: WorkflowRun
-): Promise<RunUsageReport> {
-  const reports = await readRunUsageReports(store, [run]);
-  return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+  return reports;
 }
 
 /**

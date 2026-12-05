@@ -67,6 +67,7 @@ import {
 import { loadResourceCapacities } from '../config/concurrency-config';
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
+import { launchRunsStep } from './item-step';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { storableIntent } from './start-receipt-writes';
@@ -610,7 +611,6 @@ export function storedWorkflowName(launch: unknown): string | null {
     return null;
   }
 }
-
 export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
      SELECT r.id, r.resource_key, r.host_id, r.launch, r.created_at, r.queue_position,
        ${queueRankSql('r')} AS queue_rank,
@@ -620,7 +620,6 @@ export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
        FROM remote_agent_resource_start_requests r
       WHERE r.item_id = $1 AND r.status = 'queued'
       ORDER BY ${queueOrderSql('r')}`;
-
 export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemStart[]> {
   const result = await getDatabase().query<{
     id: string;
@@ -636,6 +635,7 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
   return result.rows.map(row => ({
     requestId: row.id,
     workflow: storedWorkflowName(row.launch),
+    role: launchRunsStep(row.launch),
     resource: row.resource_key,
     hostId: row.host_id,
     queuedAt: toHydratedTimestamp(row.created_at).toISOString(),
