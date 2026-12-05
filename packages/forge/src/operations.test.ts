@@ -1,10 +1,41 @@
 import { expect, test } from 'bun:test';
+import { resolve } from 'node:path';
 import {
   checksObservationSchema,
+  forgeRequestSchema,
   pluginMetadataSchema,
   summarizeChecks,
   type CheckObservation,
 } from './operations';
+
+test('pr.push requires a checkout and pinned commit object IDs', () => {
+  const request = {
+    operationId: 'push',
+    op: 'pr.push',
+    ref: { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 },
+    checkout: resolve('checkout'),
+    commit: 'a'.repeat(40),
+    expectedHead: 'b'.repeat(40),
+  };
+  expect(forgeRequestSchema.safeParse(request).success).toBe(true);
+  expect(
+    forgeRequestSchema.safeParse({
+      ...request,
+      commit: 'a'.repeat(64),
+      expectedHead: 'b'.repeat(64),
+    }).success
+  ).toBe(true);
+  for (const field of ['ref', 'checkout', 'commit', 'expectedHead']) {
+    const missing = Object.fromEntries(Object.entries(request).filter(([key]) => key !== field));
+    expect(forgeRequestSchema.safeParse(missing).success).toBe(false);
+  }
+  expect(forgeRequestSchema.safeParse({ ...request, checkout: 'relative/checkout' }).success).toBe(
+    false
+  );
+  for (const field of ['commit', 'expectedHead'])
+    for (const value of ['HEAD', 'abc123', '-f', 'a'.repeat(39), 'g'.repeat(40)])
+      expect(forgeRequestSchema.safeParse({ ...request, [field]: value }).success).toBe(false);
+});
 
 const failed: CheckObservation = {
   unit: { kind: 'commit_status', id: '42', name: 'external-ci' },

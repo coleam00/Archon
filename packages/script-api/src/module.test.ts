@@ -405,6 +405,11 @@ test('the declaration alone type-checks a script against the forge and state con
     `import { ForgeError, ItemWriteError, forge, input, item, linkItem, outcomes, recordChange, recordLanding, recordMerge, recordTitle, runResult, state, trigger } from 'archon:script';
 const repo = { host: 'forge.example', path: 'team/repo' };
 const view = forge('pr.view', { selector: { kind: 'number', ref: { repo, number: 7 } } });
+const pushed = forge('pr.push', { ref: { repo, number: 7 }, checkout: '/checkout', commit: 'b'.repeat(40), expectedHead: 'a'.repeat(40) });
+export const changed: boolean = pushed.changed;
+export const pushedHead: string | null = pushed.pr.head_revision;
+// @ts-expect-error a push requires the head the caller read
+forge('pr.push', { ref: { repo, number: 7 }, checkout: '/checkout', commit: 'b'.repeat(40) });
 export const head: string | undefined = view?.pr.head;
 export const name: string = input('name');
 // @ts-expect-error a request field the forge does not define

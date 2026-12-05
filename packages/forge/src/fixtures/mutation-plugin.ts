@@ -31,6 +31,7 @@ const OPS = [
   'pr.ready',
   'pr.draft',
   'pr.close',
+  'pr.push',
   'comment.upsert',
   'pr.merge',
   'checks.rerun',
@@ -77,6 +78,7 @@ else {
     headRepo?: PluginRef['repo'];
     head?: string;
     headRevision?: string;
+    commit?: string;
     base?: string;
     draft?: boolean;
     body?: string;
@@ -112,7 +114,7 @@ else {
     is_draft: input.op === 'pr.create' ? (input.draft ?? false) : input.op === 'pr.draft',
     state: mode === 'not-open' ? 'closed' : 'open',
     head_repo: input.headRepo ?? repo,
-    head_revision: input.headRevision ?? 'headsha',
+    head_revision: input.commit ?? input.headRevision ?? 'headsha',
     base_revision: 'basesha',
     maintainer_can_modify: null,
   };
@@ -180,44 +182,53 @@ else {
 
   /** An applied answer that does not answer the request it was sent. */
   const mismatched = (): unknown => {
-    if (input.op === 'workitem.label.add') return answer(ref, { workitem: subject, labels: [] });
-    if (input.op === 'workitem.label.remove')
-      return answer(ref, { workitem: subject, labels: [input.name] });
-    if (input.op === 'workitem.list') return listed([{ ...subject, state: 'closed' }]);
-    if (input.op === 'pr.merge')
-      return answer(ref, {
-        ...mergeValue(),
-        pr: { ...pr, state: 'merged', head_revision: 'wrong' },
-      });
-    if (input.op === 'checks.rerun')
-      return answer(ref, { ref, revision: input.revision, units: input.units });
-    if (input.op === 'pr.create')
-      return answer(repo, { pr: { ...pr, head_revision: 'another-revision' } });
-    if (input.op === 'pr.ready' || input.op === 'pr.draft')
-      return answer(ref, { pr: { ...pr, is_draft: !pr.is_draft } });
-    if (input.op === 'pr.close') return answer(ref, { pr });
-    if (input.op === 'comment.upsert')
-      return answer(ref, { comment: { ...comment, bodyDigest: digest('something else') } });
-    if (input.op === 'workitem.comment.upsert')
-      return answer(ref, {
-        workitem: subject,
-        comment: { ...comment, bodyDigest: digest('something else') },
-      });
-    if (input.op === 'workitem.close')
-      return answer(ref, { workitem: { ...subject, state: 'closed' }, reason: 'not_planned' });
-    if (input.op === 'pr.thread.reply')
-      return answer(ref, {
-        thread: input.thread,
-        comment: { ...comment, bodyDigest: digest('something else') },
-      });
-    if (input.op === 'pr.thread.resolve')
-      return answer(ref, { thread: 'another-thread', resolved: true });
-    if (input.op === 'workitem.edit-body')
-      return answer(ref, {
-        workitem: { ...subject, kind: 'issue' },
-        bodyDigest: digest('something else'),
-      });
-    return answer(ref, { pr, bodyDigest: digest('something else') });
+    switch (input.op) {
+      case 'workitem.label.add':
+        return answer(ref, { workitem: subject, labels: [] });
+      case 'workitem.label.remove':
+        return answer(ref, { workitem: subject, labels: [input.name] });
+      case 'workitem.list':
+        return listed([{ ...subject, state: 'closed' }]);
+      case 'pr.merge':
+        return answer(ref, {
+          ...mergeValue(),
+          pr: { ...pr, state: 'merged', head_revision: 'wrong' },
+        });
+      case 'checks.rerun':
+        return answer(ref, { ref, revision: input.revision, units: input.units });
+      case 'pr.create':
+        return answer(repo, { pr: { ...pr, head_revision: 'another-revision' } });
+      case 'pr.push':
+        return answer(ref, { pr: { ...pr, head_revision: 'another-revision' } });
+      case 'pr.ready':
+      case 'pr.draft':
+        return answer(ref, { pr: { ...pr, is_draft: !pr.is_draft } });
+      case 'pr.close':
+        return answer(ref, { pr });
+      case 'comment.upsert':
+        return answer(ref, { comment: { ...comment, bodyDigest: digest('something else') } });
+      case 'workitem.comment.upsert':
+        return answer(ref, {
+          workitem: subject,
+          comment: { ...comment, bodyDigest: digest('something else') },
+        });
+      case 'workitem.close':
+        return answer(ref, { workitem: { ...subject, state: 'closed' }, reason: 'not_planned' });
+      case 'pr.thread.reply':
+        return answer(ref, {
+          thread: input.thread,
+          comment: { ...comment, bodyDigest: digest('something else') },
+        });
+      case 'pr.thread.resolve':
+        return answer(ref, { thread: 'another-thread', resolved: true });
+      case 'workitem.edit-body':
+        return answer(ref, {
+          workitem: { ...subject, kind: 'issue' },
+          bodyDigest: digest('something else'),
+        });
+      default:
+        return answer(ref, { pr, bodyDigest: digest('something else') });
+    }
   };
 
   const mergeValue = (): Record<string, unknown> => ({
@@ -408,6 +419,7 @@ else {
         bodyDigest: digest(input.body ?? ''),
       }),
     'pr.edit-body': editReply,
+    'pr.push': () => answer(ref, { pr }),
     resolve: editReply,
     'checks.state': editReply,
     'workitem.view': editReply,

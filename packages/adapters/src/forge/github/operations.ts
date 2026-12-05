@@ -70,6 +70,7 @@ export const githubPluginMetadata = {
     'pr.ready',
     'pr.draft',
     'pr.close',
+    'pr.push',
     'comment.upsert',
     'pr.merge',
     'checks.rerun',
