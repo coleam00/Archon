@@ -13,13 +13,11 @@
  * insert ten events a second. For each completion it reports, from the real
  * completion path:
  *   - transaction latency: the `withTransaction` call until it resolves, including
- *     any wait for another connection's lock and any busy retry;
- *   - write to commit: from the end of the transaction's first write statement (the
- *     winning UPDATE, when SQLite has granted the write lock) until COMMIT returns, on
- *     the attempt that committed. An upper bound on the write-lock hold: in WAL mode
- *     COMMIT can also run an automatic checkpoint after it has released the lock;
+ *     any wait for another connection's lock and any busy retry. An upper bound on
+ *     the write-lock hold, which can only begin and end inside it;
  *   - event read: the SELECTs on remote_agent_workflow_events the transaction ran.
- *     They run between the first write and COMMIT, so a lower bound on the hold;
+ *     They run after the winning UPDATE has taken the write lock and before COMMIT,
+ *     so a lower bound on the hold;
  * and, under load, the load's insert latency in the second before each completion and
  * while it ran. That latency is descriptive only: under this load the adapter's busy
  * retries (#6706) set the tail, so it cannot attribute a stall to the completion.
@@ -38,8 +36,9 @@
  *     holds the write lock over 100 ms (median of the row, alone or under load). Every
  *     other writer waits that long. (#6706: p99 stays under 80 ms under heavy load with
  *     the fixed adapter; plain writes run at a p99 of 13 ms.) The hold lies between the
- *     event read and write to commit, so a row is over when its event read exceeds
- *     100 ms, under when its write to commit stays below it, and undetermined otherwise.
+ *     event read and the transaction latency, so a row is over when its event read
+ *     exceeds 100 ms, under when its transaction latency stays below it, and
+ *     undetermined otherwise.
  *   B needs work when, at 32 or more writers, the trigger costs over 25% of insert
  *     throughput or more than doubles p99 insert latency against the control. Sanity
  *     bound: with the trigger, 32 writers should not fall below SQLite's 5,600
@@ -306,7 +305,6 @@ async function withWorkers<T>(spawned: Spawned[], body: () => Promise<T>): Promi
 
 interface TxnTiming {
   latencyMs: number;
-  lockHeldMs: number;
   eventReadMs: number;
   attempts: number;
 }
@@ -314,40 +312,34 @@ interface TxnTiming {
 /**
  * Times every transaction on `db` from the real path, without copying its SQL.
  * The adapter may run the callback more than once (busy retry); each run resets the
- * marks, so the figures describe the attempt that committed. Statements are told
+ * event read, so it describes the attempt that committed. Statements are told
  * apart by their own SQL text, which this harness reads only to time them.
  */
 function instrumentTransactions(
   db: ReturnType<Engine['connection']['getDatabase']>
 ): () => TxnTiming {
-  let last: TxnTiming = { latencyMs: NaN, lockHeldMs: NaN, eventReadMs: NaN, attempts: 0 };
+  let last: TxnTiming = { latencyMs: NaN, eventReadMs: NaN, attempts: 0 };
   const original = db.withTransaction.bind(db);
   db.withTransaction = (async fn => {
     const called = now();
     let attempts = 0;
-    let lockedAt = NaN;
     let eventReadMs = 0;
     try {
       return await original(query => {
         attempts++;
-        lockedAt = NaN;
         eventReadMs = 0;
         const timed = (async (sql: string, params?: unknown[]) => {
           const t = now();
           const result = await query(sql, params);
-          const end = now();
-          // A deferred transaction takes the write lock at its first write; when that
-          // statement returns, SQLite has granted it.
-          if (Number.isNaN(lockedAt) && /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) lockedAt = end;
           if (/^\s*SELECT\b[\s\S]*\bFROM\s+remote_agent_workflow_events\b/i.test(sql))
-            eventReadMs += end - t;
+            eventReadMs += now() - t;
           return result;
         }) as typeof query;
         return fn(timed);
       });
     } finally {
       const end = now();
-      last = { latencyMs: end - called, lockHeldMs: end - lockedAt, eventReadMs, attempts };
+      last = { latencyMs: end - called, eventReadMs, attempts };
     }
   }) as typeof db.withTransaction;
   return () => last;
@@ -463,23 +455,20 @@ function printSqliteResults(
       'provider_event rows split across the nodes, each with a `data` payload of the given bytes. ' +
       'Every run is counted before it is completed.\n' +
       'Txn latency: the terminal transaction from the call until COMMIT returns, waits and ' +
-      'retries included. Write to commit: from the end of its first write until COMMIT returns, ' +
-      'on the attempt that committed; an upper bound on the write-lock hold, because COMMIT may ' +
-      'also run an automatic WAL checkpoint after releasing the lock. Event read: its SELECTs on ' +
-      'the events table, which run between the first write and COMMIT, so a lower bound on the hold.\n'
+      'retries included; an upper bound on the write-lock hold. Event read: its SELECTs on the ' +
+      'events table, which run after the winning UPDATE takes the lock and before COMMIT; a ' +
+      'lower bound on the hold.\n'
   );
   const figures = (cs: Completion[]): (string | number)[] => [
     median(cs.map(r => r.latencyMs)),
-    median(cs.map(r => r.lockHeldMs)),
-    max(cs.map(r => r.lockHeldMs)),
+    max(cs.map(r => r.latencyMs)),
     median(cs.map(r => r.eventReadMs)),
     max(cs.map(r => r.attempts)),
     median(cs.map(r => r.totalMs)),
   ];
   const timingHeaders = [
     'txn latency median',
-    'write to commit median',
-    'write to commit max',
+    'txn latency max',
     'event read median',
     'attempts max',
     'completeWorkflowRun median',
