@@ -230,7 +230,7 @@ assistants:
     maxConcurrent: 2                    # install-wide cap on concurrent Pi attempts; read from ~/.archon/config.yaml
 ```
 
-`env` applies to the whole process, and `maxConcurrent` is an install-wide cap enforced by [provider admission](/reference/configuration/#provider-concurrency-caps); a per-run `--config` layer refuses both. Use codebase env vars, not `assistants.pi.env`, for secrets that vary per project.
+`env` applies to the whole process, and `maxConcurrent` is an install-wide cap enforced by [provider admission](/reference/configuration/#provider-concurrency-caps); repository `.archon/config.yaml` and per-run `--config` layers refuse both. Set them in `~/.archon/config.yaml`. Use codebase env vars, not `assistants.pi.env`, for secrets that vary per project.
 
 Model references can nest slashes, as in `openrouter/qwen/qwen3-coder`. Archon reads Pi's model catalog from `~/.pi/agent/models-store.json`, or `$PI_CODING_AGENT_DIR/models-store.json` when that variable is set. If a model is newer than your catalog, run `pi update --models` and retry. Archon never refreshes the catalog itself and never substitutes another model when a lookup fails.
 
