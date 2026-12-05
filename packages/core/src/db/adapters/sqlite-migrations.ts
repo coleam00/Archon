@@ -513,6 +513,18 @@ function addReceiptBindingColumns(db: Database): void {
   if (!columns.has('refusal')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN refusal TEXT');
   }
+  // The start ledger is read whole every time an attention stream catches up, and each read
+  // wants one preparation status, so the status has to lead. The existing index leads with
+  // host_id, which every one of those reads leaves out. The ordering column follows the status
+  // and the binding id closes it, so the two single-status reads — `preparing` and `rejected`,
+  // which order by updated_at — neither scan nor sort. The held starts ask for two statuses,
+  // so their rows are merged and sorted however they are indexed; one index serves them too,
+  // and a second on created_at would be write cost and schema surface for no read.
+  // See migrations/000_combined.sql.
+  db.run(
+    `CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
+       ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id)`
+  );
 }
 
 // A binding's start limit and the limit it grants, beside the intent for the same reason,
