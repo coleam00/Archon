@@ -77,6 +77,7 @@ export const CANCELLED_BY_NODE_METADATA_KEY = 'cancelled_by_node';
  * a newer binary may add a field.
  */
 export const cancelledByNodeMetadataSchema = z.object({ node_id: z.string(), reason: z.string() });
+export type CancelledByNodeMetadata = z.infer<typeof cancelledByNodeMetadataSchema>;
 
 /** The node that ended a run, and the reason it gave. */
 export const cancelledByNodeSchema = z.object({ nodeId: z.string(), reason: z.string() });

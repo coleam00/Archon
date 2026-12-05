@@ -4,6 +4,7 @@ import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { PAUSE_CAUSE_METADATA_KEY, type PauseCause } from '../schemas/pause-cause';
 import {
   CANCELLED_BY_NODE_METADATA_KEY,
+  type CancelledByNodeMetadata,
   type RunCancelReason,
 } from '../schemas/run-terminal-reason';
 import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
@@ -184,7 +185,10 @@ export function cancelledByNodeMetadata(
 ): Record<string, unknown> {
   if (event?.cancel_reason !== 'halt_node' || event.step_name === undefined) return {};
   return {
-    [CANCELLED_BY_NODE_METADATA_KEY]: { node_id: event.step_name, reason: event.reason ?? '' },
+    [CANCELLED_BY_NODE_METADATA_KEY]: {
+      node_id: event.step_name,
+      reason: event.reason ?? '',
+    } satisfies CancelledByNodeMetadata,
   };
 }
 
