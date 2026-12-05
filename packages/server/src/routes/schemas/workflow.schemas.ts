@@ -525,6 +525,11 @@ export const runsNeedingAttentionResponseSchema = z
      * answer route enforces. A ref absent here is one the caller may answer.
      */
     answerRefusals: z.record(z.string(), z.string()),
+    /**
+     * Each listed item no run holds, by ref: the lines `archon workflow attention` prints
+     * under its heading, the next step included.
+     */
+    lines: z.record(z.string(), z.array(z.string())),
     degraded: z.array(attentionDegradedSchema).optional(),
   })
   .openapi('RunsNeedingAttentionResponse');

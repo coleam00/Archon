@@ -2,7 +2,13 @@ import type { paths } from '@/lib/api.generated';
 import type { ListRunsOptions, RunsAttention } from '../primitives/run';
 export type { ListRunsOptions, RunsAttention } from '../primitives/run';
 import { requestJson, buildApiUrl } from '../lib/http';
-import { isItemAsk, toOwnerLostHolders, toRun, type Run } from '../primitives/run';
+import {
+  isItemAsk,
+  toAttentionEntries,
+  toOwnerLostHolders,
+  toRun,
+  type Run,
+} from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
 import type { KnownPath } from '../lib/run-paths';
 import type { components } from '@/lib/api.generated';
@@ -49,6 +55,7 @@ export async function listRunsNeedingAttention(): Promise<RunsAttention> {
     runs: res.runs.map(toRun),
     ownerLost: toOwnerLostHolders(res.items),
     asks: res.items.filter(isItemAsk),
+    entries: toAttentionEntries(res.items, res.lines),
     answerRefusals: res.answerRefusals,
     itemIds: new Set(res.items.flatMap(item => (item.item === undefined ? [] : [item.item.id]))),
     refs: new Set(res.items.map(item => item.ref)),

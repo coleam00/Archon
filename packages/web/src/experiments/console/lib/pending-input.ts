@@ -1,11 +1,17 @@
 /**
  * What waits on the operator in a scope: paused runs that need input, runs holding an item
- * while their owner is gone, and the asks completed runs left on items. The runs page pins
- * it above its feed and the Needs you page shows it for the whole install.
+ * while their owner is gone, the asks completed runs left on items, and the other entries no
+ * run holds (stopped items, refused starts and the like). The runs page pins it above its feed
+ * and the Needs you page shows it for the whole install.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useItemAsks, type ItemAsks } from '../components/ItemAsksSection';
-import type { OwnerLostHolder, Run } from '../primitives/run';
+import {
+  attentionEntriesIn,
+  type AttentionEntry,
+  type OwnerLostHolder,
+  type Run,
+} from '../primitives/run';
 import * as skill from '../skills';
 import { useEntity } from '../store/cache';
 import { K, type Scope } from '../store/keys';
@@ -21,6 +27,8 @@ export interface PendingInput {
   visible: Run[];
   /** In-scope runs holding their item while their owner is gone. */
   ownerLost: OwnerLostHolder[];
+  /** In-scope entries no run holds that are not asks, each with the CLI's text. */
+  entries: AttentionEntry[];
   promotedRunIds: ReadonlySet<string>;
   error: Error | undefined;
   dismiss: (runId: string) => void;
@@ -82,9 +90,11 @@ export function usePendingInput(scope: Scope): PendingInput {
       ),
     [attentionRuns, scope]
   );
+  const entries = useMemo(() => attentionEntriesIn(attentionRuns, scope), [attentionRuns, scope]);
   return {
     visible,
     ownerLost,
+    entries,
     promotedRunIds,
     degraded,
     error,

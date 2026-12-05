@@ -115,7 +115,7 @@ test('a filter shows only that item under a bar naming it, with Show all back to
   const doc = render('/console/p/web/needs-you?item=198');
   expect(rowsIn(doc)).toEqual(['issue-198']);
   const bar = doc.querySelector('[data-filter-bar]');
-  expect(bar?.textContent).toContain('Showing asks for');
+  expect(bar?.textContent).toContain('Showing what needs you on');
   expect(bar?.querySelector('[data-item-filter="198"]')?.textContent).toContain('#198');
   expect(bar?.textContent).toContain('Asks show in full');
   expect(bar?.querySelector('[data-filter-clear]')?.getAttribute('href')).toBe(

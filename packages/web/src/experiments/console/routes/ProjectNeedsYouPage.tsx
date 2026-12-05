@@ -1,5 +1,10 @@
 /**
- * A project's open asks on a tab of their own. One row an item with asks, newest first: its key
+ * What needs the operator in a project, on a tab of its own: the entries no run holds that
+ * `archon workflow attention` lists other than asks (stopped items, refused starts and the like),
+ * each card printing the CLI's own lines and next step (`AttentionEntryList`), then the open asks.
+ * Paused runs are on the Runs tab's banner, not here.
+ *
+ * One ask row an item with asks, newest first: its key
  * and title as the board prints them, the stage it is at, how long it has waited, the question
  * and the suggested option. A row is a disclosure: its chevron header opens Archon's own ask
  * section (`ItemAsksSection`) as the row's child, inside the row's frame and indented under it,
@@ -12,13 +17,14 @@
  * The install-wide Needs you page is separate.
  *
  * `?item=<key>` (repeatable or comma-separated; a raw key or an issue number) shows only those
- * items' asks under a filter bar naming each item, with its own remove link when there are
- * several, and "Show all". A filtered item with one ask opens that ask directly. While the asks
+ * items' entries and asks under a filter bar naming each item, with its own remove link when
+ * there are several, and "Show all". A filtered item with one ask opens that ask directly. While the asks
  * are still being read the body shows skeleton rows and never says nothing needs you (#222).
  */
 import { ChevronRight, X } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router';
+import { AttentionEntryList } from '../components/AttentionEntryList';
 import { EmptyState } from '../components/EmptyState';
 import {
   askGroupKey,
@@ -34,7 +40,7 @@ import { humaniseId, itemTitle } from '../factory/lib/item-card';
 import { useBoardItems } from '../factory/useBoardItems';
 import { relativeTime } from '../lib/format';
 import { displayItemKey, matchesItemFilter, openAsksOf } from '../lib/item-key';
-import type { ItemAsk } from '../primitives/run';
+import { attentionEntriesIn, type AttentionEntry, type ItemAsk } from '../primitives/run';
 import type { Project } from '../primitives/project';
 import * as skill from '../skills';
 import type { ItemRead } from '../skills/items';
@@ -282,7 +288,7 @@ function FilterBar({ entries }: { entries: readonly FilterEntry[] }): ReactEleme
       data-filter-bar
       className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-console-12 border border-border bg-accent-bright/10 px-4 py-3"
     >
-      <span className="text-sm text-text-secondary">Showing asks for</span>
+      <span className="text-sm text-text-secondary">Showing what needs you on</span>
       <ul className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
         {entries.map(entry => (
           <li
@@ -350,6 +356,7 @@ function filterEntry(
   value: string,
   from: {
     asks: readonly ItemAsk[];
+    entries: readonly AttentionEntry[];
     boardReads: readonly ItemRead[];
     readOf: (ask: ItemAsk) => ItemRead | undefined;
     titles: ForgeTitles;
@@ -364,14 +371,20 @@ function filterEntry(
       : boardRead !== undefined
         ? readKeyAndTitle(boardRead, from.titles)
         : { keyText: displayItemKey(value), title: '' };
-  return { value, ...named, none: from.read && ask === undefined };
+  const entry = from.entries.some(candidate => matchesItemFilter(candidate, value));
+  return { value, ...named, none: from.read && ask === undefined && !entry };
 }
 
-/** The header's status: the read's error, else that the asks are being read, else their count. */
-function statusLine(error: Error | undefined, read: boolean, count: number): string {
+/**
+ * The header's status: the read's error, else that the list is being read, else the open asks
+ * and, when there are any, the other entries beside them.
+ */
+function statusLine(error: Error | undefined, read: boolean, asks: number, others: number): string {
   if (error !== undefined) return error.message;
   if (!read) return 'Reading asks…';
-  return `${String(count)} open ${count === 1 ? 'ask' : 'asks'}`;
+  const open = `${String(asks)} open ${asks === 1 ? 'ask' : 'asks'}`;
+  if (others === 0) return open;
+  return `${String(asks + others)} need you: ${open}, ${String(others)} ${others === 1 ? 'other' : 'others'}`;
 }
 
 function emptyTitle(entries: readonly FilterEntry[]): string {
@@ -405,9 +418,10 @@ export function ProjectNeedsYouPage(): ReactElement {
       ...boardReads.filter(read => wanted.some(value => matchesItemFilter(read, value))),
     ]),
   ]);
-  const shown = (ask: ItemAsk): boolean =>
-    wanted.length === 0 || wanted.some(value => matchesItemFilter(ask, value));
+  const shown = (of: { item?: { key: string } }): boolean =>
+    wanted.length === 0 || wanted.some(value => matchesItemFilter(of, value));
   const asks = itemAsks.asks.filter(shown);
+  const stuck = attentionEntriesIn(attention, projectId).filter(shown);
   const rows = rowsOf(
     asks,
     itemAsks.answered.filter(record => shown(record.ask))
@@ -418,10 +432,17 @@ export function ProjectNeedsYouPage(): ReactElement {
   // A filtered link to an item with one ask is a link to that ask, so it opens.
   const openOnly = wanted.length > 0 && rows.length === 1 && rows[0]?.asks.length === 1;
   const entries = wanted.map(value =>
-    filterEntry(value, { asks, boardReads, readOf, titles, read: attention !== undefined })
+    filterEntry(value, {
+      asks,
+      entries: stuck,
+      boardReads,
+      readOf,
+      titles,
+      read: attention !== undefined,
+    })
   );
   const reading = attention === undefined && error === undefined;
-  const empty = rows.length === 0 && error === undefined;
+  const empty = rows.length === 0 && stuck.length === 0 && error === undefined;
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="flex flex-col gap-3 border-b border-border px-4 py-4 md:px-6">
@@ -430,7 +451,7 @@ export function ProjectNeedsYouPage(): ReactElement {
             {project?.name ?? 'Project'}
           </h1>
           <p role="status" className="text-xs text-text-tertiary">
-            {statusLine(error, attention !== undefined, open)}
+            {statusLine(error, attention !== undefined, open, stuck.length)}
           </p>
         </div>
         <ProjectViewTabs projectId={projectId} active="needs-you" />
@@ -445,18 +466,21 @@ export function ProjectNeedsYouPage(): ReactElement {
         ) : empty ? (
           <EmptyState title={emptyTitle(entries)} />
         ) : (
-          <ul className="flex flex-col gap-3">
-            {rows.map(row => (
-              <AskRow
-                key={row.key}
-                row={row}
-                read={readOf(row.newest)}
-                titles={titles}
-                itemAsks={itemAsks}
-                startOpen={linked === itemAsksAnchor(row.key) || openOnly}
-              />
-            ))}
-          </ul>
+          <>
+            <AttentionEntryList entries={stuck} showProject={false} />
+            <ul className="flex flex-col gap-3">
+              {rows.map(row => (
+                <AskRow
+                  key={row.key}
+                  row={row}
+                  read={readOf(row.newest)}
+                  titles={titles}
+                  itemAsks={itemAsks}
+                  startOpen={linked === itemAsksAnchor(row.key) || openOnly}
+                />
+              ))}
+            </ul>
+          </>
         )}
       </div>
     </section>

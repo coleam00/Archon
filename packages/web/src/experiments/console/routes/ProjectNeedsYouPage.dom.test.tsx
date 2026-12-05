@@ -8,7 +8,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import type { ItemAsk } from '../primitives/run';
+import type { AttentionEntry, ItemAsk } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -42,12 +42,14 @@ afterEach(async () => {
 
 async function mount(
   path: string,
-  asks: ItemAsk[] = [ask('ask:a', 'issue-198'), ask('ask:c', 'issue-200')]
+  asks: ItemAsk[] = [ask('ask:a', 'issue-198'), ask('ask:c', 'issue-200')],
+  entries: AttentionEntry[] = []
 ): Promise<HTMLElement> {
   set(K.runsAttention, {
     runs: [],
     ownerLost: [],
     asks,
+    entries,
     answerRefusals: {},
     // Every listed item is held open, as the server says, so Dismiss shows only once a refetch
     // has taken an item off the list.
@@ -218,4 +220,76 @@ test('after a reload the attention list alone decides the rows', async () => {
   } finally {
     server.restore();
   }
+});
+
+/** A stopped item of `codebaseId` on `key`, with the lines the server wrote for it. */
+function stopped(ref: string, key: string, lines: string[], codebaseId = 'web'): AttentionEntry {
+  return {
+    ref,
+    kind: 'stopped',
+    project: { key: `acme/${codebaseId}`, codebaseId, name: codebaseId },
+    item: { id: `id-${key}`, projectKey: `acme/${codebaseId}`, key },
+    pausedAt: null,
+    lines,
+  };
+}
+
+// The three stops the CLI lists as `stopped:<run-id>` in #6666, with the lines it prints for them.
+const failed = stopped('stopped:run-1', 'issue-198', [
+  'stage-build failed: Provider plugin claude protocol failed: provider stream ended before settled',
+  'start it again from its record, which closes this: archon workflow run --supersedes run-1',
+]);
+const refused = stopped('stopped:run-2', 'issue-300', [
+  "link ended as 'waiting'; a start it caused was refused",
+  'the start of attend (binding b-1) was refused before launch at 2026-12-01T10:00:00.000Z: preparing its launch failed',
+  'see the refusal: archon trigger inspect receipt-1',
+]);
+const unfollowed = stopped('stopped:run-3', 'issue-301', [
+  "split ended as 'waiting'; no step followed it and it left no ask (a stage that observes the item moves it on not at all)",
+]);
+const elsewhere = stopped('stopped:run-4', 'issue-400', ['build failed'], 'api');
+
+const entryLines = (root: HTMLElement, ref: string): string[] =>
+  [...root.querySelectorAll(`[data-attention-entry="${ref}"] p`)].map(
+    line => line.textContent ?? ''
+  );
+
+test('stopped items show with the lines the CLI prints, and count in the badge and the status', async () => {
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    failed,
+    refused,
+    unfollowed,
+    elsewhere,
+  ]);
+  for (const entry of [failed, refused, unfollowed])
+    expect(entryLines(root, entry.ref)).toEqual(entry.lines);
+  expect(root.querySelector('[data-attention-entry="stopped:run-4"]')).toBeNull();
+  expect(root.querySelector('[data-attention-entry="stopped:run-1"]')?.textContent).toContain(
+    '#198'
+  );
+  // The badge counts what the tab draws: two asks and three stops.
+  expect(root.querySelector('[data-needs-count]')?.textContent).toBe('5');
+  expect(root.querySelector('[role="status"]')?.textContent).toBe(
+    '5 need you: 2 open asks, 3 others'
+  );
+});
+
+test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {
+  const root = await mount('/console/p/web/needs-you?item=300', undefined, [failed, refused]);
+  expect(
+    [...root.querySelectorAll('[data-attention-entry]')].map(card =>
+      card.getAttribute('data-attention-entry')
+    )
+  ).toEqual(['stopped:run-2']);
+  expect(rowsIn(root)).toEqual([]);
+  expect(root.querySelector('[data-item-filter="300"]')?.textContent).not.toContain('nothing open');
+  expect(root.querySelector('[role="status"]')?.textContent).toBe(
+    '1 need you: 0 open asks, 1 other'
+  );
+});
+
+test('a project with only a stopped item is not empty', async () => {
+  const root = await mount('/console/p/web/needs-you', [], [unfollowed]);
+  expect(root.textContent).not.toContain('Nothing needs you');
+  expect(entryLines(root, 'stopped:run-3')).toEqual(unfollowed.lines);
 });

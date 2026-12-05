@@ -7153,6 +7153,9 @@ export interface components {
       answerRefusals: {
         [key: string]: string;
       };
+      lines: {
+        [key: string]: string[];
+      };
       degraded?: {
         /** @enum {string} */
         type: 'degraded';

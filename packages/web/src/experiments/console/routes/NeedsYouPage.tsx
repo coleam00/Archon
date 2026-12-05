@@ -1,7 +1,9 @@
 /**
  * Everything that waits on the operator across the install's projects: paused runs that need
- * input and the asks completed runs left on items. It is the runs page's pending-input list
- * on a page of its own, drawn by the same component and answered the same way.
+ * input, the asks completed runs left on items, and the entries no run holds that `archon
+ * workflow attention` lists, such as stopped items, each with its next step. It is the runs
+ * page's pending-input list on a page of its own, drawn by the same component and answered the
+ * same way; only this page draws the entries.
  */
 import type { ReactElement } from 'react';
 import { EmptyState } from '../components/EmptyState';
@@ -11,7 +13,11 @@ import { ALL_SCOPE } from '../store/keys';
 
 export function NeedsYouPage(): ReactElement {
   const pending = usePendingInput(ALL_SCOPE);
-  const count = pending.visible.length + pending.ownerLost.length + pending.itemAsks.asks.length;
+  const count =
+    pending.visible.length +
+    pending.ownerLost.length +
+    pending.entries.length +
+    pending.itemAsks.asks.length;
   const shown = count + pending.itemAsks.answered.length;
   return (
     <section className="flex h-full min-h-0 flex-col">
@@ -33,6 +39,7 @@ export function NeedsYouPage(): ReactElement {
           <PendingInputList
             runs={pending.visible}
             ownerLost={pending.ownerLost}
+            entries={pending.entries}
             showProject
             onDismiss={pending.dismiss}
             itemAsks={pending.itemAsks}
