@@ -1,6 +1,5 @@
 import { NO_ITEM_ASKS, type ItemAsks } from '../components/ItemAsksSection';
 import type { ItemAsk } from '../primitives/run';
-import { unrecordedSpend } from '../primitives/run.test-fixtures';
 import type { ItemRead } from '../skills/items';
 
 /**
@@ -21,12 +20,12 @@ export function itemOn(
       state,
       pack: workflow === null ? null : 'Wirasm.archon-software-factory',
     },
-    spend: unrecordedSpend(),
     runs: [
       {
         id: `run-${key}`,
         workflow: workflow ?? 'by-hand',
         pack: workflow === null ? null : { key: 'Wirasm.archon-software-factory', workflow },
+        observes: false,
         status: state === 'running' ? 'running' : 'completed',
         outcome: null,
         startedAt: '2026-11-20T10:00:00.000Z',
@@ -34,7 +33,7 @@ export function itemOn(
         cause: null,
         awaitingExecution: null,
         startLimit: null,
-        spend: unrecordedSpend(),
+        spend: { usd: null, inputTokens: null, outputTokens: null },
         heldBehind: null,
         operatorPause: null,
         hasResult: false,

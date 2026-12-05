@@ -9226,109 +9226,6 @@ export interface components {
       unset?: string[];
     };
     ItemRead: {
-      spend: {
-        usd: number | null;
-        inputTokens: number | null;
-        outputTokens: number | null;
-        coverage: {
-          usd: {
-            /** @enum {string} */
-            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            recordedNodes: number;
-            expectedNodes: number | null;
-            gaps: {
-              path?: string;
-              /** @enum {string} */
-              reason:
-                | 'unsupported'
-                | 'not_reported'
-                | 'unknown'
-                | 'not_applicable'
-                | 'invalid'
-                | 'incomplete'
-                | 'history_unavailable'
-                | 'history_absent'
-                | 'record_unreadable'
-                | 'measurement_source_absent'
-                | 'node_kind_unavailable'
-                | 'unfinished_execution'
-                | 'total_unavailable'
-                | 'total_invalid'
-                | 'total_mismatch'
-                | 'scope_unattributed'
-                | 'child_unavailable'
-                | 'child_usage_mismatch'
-                | 'child_cycle'
-                | 'partial_measurement';
-              runId?: string;
-            }[];
-          };
-          inputTokens: {
-            /** @enum {string} */
-            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            recordedNodes: number;
-            expectedNodes: number | null;
-            gaps: {
-              path?: string;
-              /** @enum {string} */
-              reason:
-                | 'unsupported'
-                | 'not_reported'
-                | 'unknown'
-                | 'not_applicable'
-                | 'invalid'
-                | 'incomplete'
-                | 'history_unavailable'
-                | 'history_absent'
-                | 'record_unreadable'
-                | 'measurement_source_absent'
-                | 'node_kind_unavailable'
-                | 'unfinished_execution'
-                | 'total_unavailable'
-                | 'total_invalid'
-                | 'total_mismatch'
-                | 'scope_unattributed'
-                | 'child_unavailable'
-                | 'child_usage_mismatch'
-                | 'child_cycle'
-                | 'partial_measurement';
-              runId?: string;
-            }[];
-          };
-          outputTokens: {
-            /** @enum {string} */
-            state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            recordedNodes: number;
-            expectedNodes: number | null;
-            gaps: {
-              path?: string;
-              /** @enum {string} */
-              reason:
-                | 'unsupported'
-                | 'not_reported'
-                | 'unknown'
-                | 'not_applicable'
-                | 'invalid'
-                | 'incomplete'
-                | 'history_unavailable'
-                | 'history_absent'
-                | 'record_unreadable'
-                | 'measurement_source_absent'
-                | 'node_kind_unavailable'
-                | 'unfinished_execution'
-                | 'total_unavailable'
-                | 'total_invalid'
-                | 'total_mismatch'
-                | 'scope_unattributed'
-                | 'child_unavailable'
-                | 'child_usage_mismatch'
-                | 'child_cycle'
-                | 'partial_measurement';
-              runId?: string;
-            }[];
-          };
-        };
-      };
       item: {
         id: string;
         projectKey: string;
@@ -9355,6 +9252,7 @@ export interface components {
         startedAt: string;
         /** Format: date-time */
         completedAt: string | null;
+        observes: boolean;
         cause:
           | {
               /** @enum {string} */
@@ -9396,104 +9294,6 @@ export interface components {
           usd: number | null;
           inputTokens: number | null;
           outputTokens: number | null;
-          coverage: {
-            usd: {
-              /** @enum {string} */
-              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              recordedNodes: number;
-              expectedNodes: number | null;
-              gaps: {
-                path?: string;
-                /** @enum {string} */
-                reason:
-                  | 'unsupported'
-                  | 'not_reported'
-                  | 'unknown'
-                  | 'not_applicable'
-                  | 'invalid'
-                  | 'incomplete'
-                  | 'history_unavailable'
-                  | 'history_absent'
-                  | 'record_unreadable'
-                  | 'measurement_source_absent'
-                  | 'node_kind_unavailable'
-                  | 'unfinished_execution'
-                  | 'total_unavailable'
-                  | 'total_invalid'
-                  | 'total_mismatch'
-                  | 'scope_unattributed'
-                  | 'child_unavailable'
-                  | 'child_usage_mismatch'
-                  | 'child_cycle'
-                  | 'partial_measurement';
-                runId?: string;
-              }[];
-            };
-            inputTokens: {
-              /** @enum {string} */
-              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              recordedNodes: number;
-              expectedNodes: number | null;
-              gaps: {
-                path?: string;
-                /** @enum {string} */
-                reason:
-                  | 'unsupported'
-                  | 'not_reported'
-                  | 'unknown'
-                  | 'not_applicable'
-                  | 'invalid'
-                  | 'incomplete'
-                  | 'history_unavailable'
-                  | 'history_absent'
-                  | 'record_unreadable'
-                  | 'measurement_source_absent'
-                  | 'node_kind_unavailable'
-                  | 'unfinished_execution'
-                  | 'total_unavailable'
-                  | 'total_invalid'
-                  | 'total_mismatch'
-                  | 'scope_unattributed'
-                  | 'child_unavailable'
-                  | 'child_usage_mismatch'
-                  | 'child_cycle'
-                  | 'partial_measurement';
-                runId?: string;
-              }[];
-            };
-            outputTokens: {
-              /** @enum {string} */
-              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              recordedNodes: number;
-              expectedNodes: number | null;
-              gaps: {
-                path?: string;
-                /** @enum {string} */
-                reason:
-                  | 'unsupported'
-                  | 'not_reported'
-                  | 'unknown'
-                  | 'not_applicable'
-                  | 'invalid'
-                  | 'incomplete'
-                  | 'history_unavailable'
-                  | 'history_absent'
-                  | 'record_unreadable'
-                  | 'measurement_source_absent'
-                  | 'node_kind_unavailable'
-                  | 'unfinished_execution'
-                  | 'total_unavailable'
-                  | 'total_invalid'
-                  | 'total_mismatch'
-                  | 'scope_unattributed'
-                  | 'child_unavailable'
-                  | 'child_usage_mismatch'
-                  | 'child_cycle'
-                  | 'partial_measurement';
-                runId?: string;
-              }[];
-            };
-          };
         };
         heldBehind: {
           runId: string;
@@ -9539,6 +9339,8 @@ export interface components {
       queued: {
         requestId: string;
         workflow: string | null;
+        /** @enum {string} */
+        role: 'step' | 'observer';
         resource: string;
         hostId: string;
         /** Format: date-time */
@@ -10475,109 +10277,6 @@ export interface components {
         until: string;
       };
       items: {
-        spend: {
-          usd: number | null;
-          inputTokens: number | null;
-          outputTokens: number | null;
-          coverage: {
-            usd: {
-              /** @enum {string} */
-              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              recordedNodes: number;
-              expectedNodes: number | null;
-              gaps: {
-                path?: string;
-                /** @enum {string} */
-                reason:
-                  | 'unsupported'
-                  | 'not_reported'
-                  | 'unknown'
-                  | 'not_applicable'
-                  | 'invalid'
-                  | 'incomplete'
-                  | 'history_unavailable'
-                  | 'history_absent'
-                  | 'record_unreadable'
-                  | 'measurement_source_absent'
-                  | 'node_kind_unavailable'
-                  | 'unfinished_execution'
-                  | 'total_unavailable'
-                  | 'total_invalid'
-                  | 'total_mismatch'
-                  | 'scope_unattributed'
-                  | 'child_unavailable'
-                  | 'child_usage_mismatch'
-                  | 'child_cycle'
-                  | 'partial_measurement';
-                runId?: string;
-              }[];
-            };
-            inputTokens: {
-              /** @enum {string} */
-              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              recordedNodes: number;
-              expectedNodes: number | null;
-              gaps: {
-                path?: string;
-                /** @enum {string} */
-                reason:
-                  | 'unsupported'
-                  | 'not_reported'
-                  | 'unknown'
-                  | 'not_applicable'
-                  | 'invalid'
-                  | 'incomplete'
-                  | 'history_unavailable'
-                  | 'history_absent'
-                  | 'record_unreadable'
-                  | 'measurement_source_absent'
-                  | 'node_kind_unavailable'
-                  | 'unfinished_execution'
-                  | 'total_unavailable'
-                  | 'total_invalid'
-                  | 'total_mismatch'
-                  | 'scope_unattributed'
-                  | 'child_unavailable'
-                  | 'child_usage_mismatch'
-                  | 'child_cycle'
-                  | 'partial_measurement';
-                runId?: string;
-              }[];
-            };
-            outputTokens: {
-              /** @enum {string} */
-              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              recordedNodes: number;
-              expectedNodes: number | null;
-              gaps: {
-                path?: string;
-                /** @enum {string} */
-                reason:
-                  | 'unsupported'
-                  | 'not_reported'
-                  | 'unknown'
-                  | 'not_applicable'
-                  | 'invalid'
-                  | 'incomplete'
-                  | 'history_unavailable'
-                  | 'history_absent'
-                  | 'record_unreadable'
-                  | 'measurement_source_absent'
-                  | 'node_kind_unavailable'
-                  | 'unfinished_execution'
-                  | 'total_unavailable'
-                  | 'total_invalid'
-                  | 'total_mismatch'
-                  | 'scope_unattributed'
-                  | 'child_unavailable'
-                  | 'child_usage_mismatch'
-                  | 'child_cycle'
-                  | 'partial_measurement';
-                runId?: string;
-              }[];
-            };
-          };
-        };
         item: {
           id: string;
           projectKey: string;
@@ -10604,6 +10303,7 @@ export interface components {
           startedAt: string;
           /** Format: date-time */
           completedAt: string | null;
+          observes: boolean;
           cause:
             | {
                 /** @enum {string} */
@@ -10645,104 +10345,6 @@ export interface components {
             usd: number | null;
             inputTokens: number | null;
             outputTokens: number | null;
-            coverage: {
-              usd: {
-                /** @enum {string} */
-                state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-                recordedNodes: number;
-                expectedNodes: number | null;
-                gaps: {
-                  path?: string;
-                  /** @enum {string} */
-                  reason:
-                    | 'unsupported'
-                    | 'not_reported'
-                    | 'unknown'
-                    | 'not_applicable'
-                    | 'invalid'
-                    | 'incomplete'
-                    | 'history_unavailable'
-                    | 'history_absent'
-                    | 'record_unreadable'
-                    | 'measurement_source_absent'
-                    | 'node_kind_unavailable'
-                    | 'unfinished_execution'
-                    | 'total_unavailable'
-                    | 'total_invalid'
-                    | 'total_mismatch'
-                    | 'scope_unattributed'
-                    | 'child_unavailable'
-                    | 'child_usage_mismatch'
-                    | 'child_cycle'
-                    | 'partial_measurement';
-                  runId?: string;
-                }[];
-              };
-              inputTokens: {
-                /** @enum {string} */
-                state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-                recordedNodes: number;
-                expectedNodes: number | null;
-                gaps: {
-                  path?: string;
-                  /** @enum {string} */
-                  reason:
-                    | 'unsupported'
-                    | 'not_reported'
-                    | 'unknown'
-                    | 'not_applicable'
-                    | 'invalid'
-                    | 'incomplete'
-                    | 'history_unavailable'
-                    | 'history_absent'
-                    | 'record_unreadable'
-                    | 'measurement_source_absent'
-                    | 'node_kind_unavailable'
-                    | 'unfinished_execution'
-                    | 'total_unavailable'
-                    | 'total_invalid'
-                    | 'total_mismatch'
-                    | 'scope_unattributed'
-                    | 'child_unavailable'
-                    | 'child_usage_mismatch'
-                    | 'child_cycle'
-                    | 'partial_measurement';
-                  runId?: string;
-                }[];
-              };
-              outputTokens: {
-                /** @enum {string} */
-                state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-                recordedNodes: number;
-                expectedNodes: number | null;
-                gaps: {
-                  path?: string;
-                  /** @enum {string} */
-                  reason:
-                    | 'unsupported'
-                    | 'not_reported'
-                    | 'unknown'
-                    | 'not_applicable'
-                    | 'invalid'
-                    | 'incomplete'
-                    | 'history_unavailable'
-                    | 'history_absent'
-                    | 'record_unreadable'
-                    | 'measurement_source_absent'
-                    | 'node_kind_unavailable'
-                    | 'unfinished_execution'
-                    | 'total_unavailable'
-                    | 'total_invalid'
-                    | 'total_mismatch'
-                    | 'scope_unattributed'
-                    | 'child_unavailable'
-                    | 'child_usage_mismatch'
-                    | 'child_cycle'
-                    | 'partial_measurement';
-                  runId?: string;
-                }[];
-              };
-            };
           };
           heldBehind: {
             runId: string;
@@ -10788,6 +10390,8 @@ export interface components {
         queued: {
           requestId: string;
           workflow: string | null;
+          /** @enum {string} */
+          role: 'step' | 'observer';
           resource: string;
           hostId: string;
           /** Format: date-time */
@@ -13197,7 +12801,7 @@ export interface components {
             outputTokens: number | null;
           };
           coverage: {
-            usd: {
+            usd?: {
               /** @enum {string} */
               state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
               recordedNodes: number;
@@ -13229,7 +12833,7 @@ export interface components {
                 runId?: string;
               }[];
             };
-            inputTokens: {
+            inputTokens?: {
               /** @enum {string} */
               state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
               recordedNodes: number;
@@ -13261,7 +12865,7 @@ export interface components {
                 runId?: string;
               }[];
             };
-            outputTokens: {
+            outputTokens?: {
               /** @enum {string} */
               state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
               recordedNodes: number;

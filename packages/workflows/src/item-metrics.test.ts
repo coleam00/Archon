@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ItemRead, ItemRun } from './item-read';
 import { evaluateItemMetrics } from './item-metrics';
-import { aggregateUsageReports } from './run-usage-report';
 import type { ItemMetricDefinition } from './schemas/item-metric';
 
 function run(workflow: string, startedAt: string, outcome: string | null = null): ItemRun {
@@ -9,6 +8,7 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
     id: `${workflow}-${startedAt}`,
     workflow,
     pack: null,
+    observes: false,
     status: 'completed',
     outcome,
     startedAt,
@@ -16,12 +16,7 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
     cause: null,
     awaitingExecution: null,
     startLimit: null,
-    spend: {
-      usd: null,
-      inputTokens: null,
-      outputTokens: null,
-      coverage: aggregateUsageReports([]).coverage,
-    },
+    spend: { usd: null, inputTokens: null, outputTokens: null },
     heldBehind: null,
     operatorPause: null,
     hasResult: false,
@@ -33,7 +28,6 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
 function read(key: string, runs: ItemRun[], mergedAt: string | null): ItemRead {
   return {
     item: { id: key, projectKey: 'acme/web', key },
-    spend: { ...aggregateUsageReports([]).totals, coverage: aggregateUsageReports([]).coverage },
     standing: { runId: runs.at(-1)?.id ?? null, state: 'resting', pack: null },
     runs,
     queued: [],

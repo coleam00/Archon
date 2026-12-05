@@ -38,6 +38,7 @@ import {
   type ItemMergeDegraded,
 } from './schemas/item-merge';
 import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schemas/item-landing';
+import { observesItemRecorded } from './schemas/item-role';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -47,6 +48,7 @@ import { itemDependencySchema, readDependsOn } from './item-depends-on';
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
 import { recordSurfaceSchema } from './schemas/record-surface';
+import { parseRunUsage } from './schemas/run-usage';
 import { itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowRunStatusSchema } from './schemas/run-status';
 import {
@@ -86,8 +88,6 @@ import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } fro
 import { readLinked } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
 import { askAnswers, itemAnswer } from './item-answers';
-import { recordedSpendSchema, type RunUsageReport } from './schemas/run-usage-report';
-import { readItemUsage } from './run-usage-read';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -112,6 +112,8 @@ export const itemHeldBehindSchema = z.object({
 export type ItemHeldBehind = z.infer<typeof itemHeldBehindSchema>;
 
 export const itemRunSchema = runFieldsSchema.extend({
+  /** Whether this run observes its item rather than acting as one of its steps. */
+  observes: z.boolean(),
   /**
    * What started the run, read from the start receipt its start recorded: a run that
    * ended (on this item, or on an item linked to it), a node that fired it, or another
@@ -128,7 +130,11 @@ export const itemRunSchema = runFieldsSchema.extend({
    */
   startLimit: z.string().nullable(),
   /** The totals recorded on the run row; null where the run recorded no figure. */
-  spend: recordedSpendSchema,
+  spend: z.object({
+    usd: z.number().nullable(),
+    inputTokens: z.number().nullable(),
+    outputTokens: z.number().nullable(),
+  }),
   /**
    * Set while the run is a pending start waiting for another run of its workflow on the
    * item, and kept on a start that was refused for it (`--no-wait`), which is cancelled.
@@ -322,7 +328,6 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * where the item stands: see `itemStandingSchema`.
  */
 export const itemReadSchema = z.object({
-  spend: recordedSpendSchema,
   item: workflowItemSchema,
   standing: itemStandingSchema,
   runs: z.array(itemRunSchema),
@@ -362,7 +367,6 @@ export interface ItemReadSource extends AttentionQueueSource {
     Pick<
       IWorkflowStore,
       | 'getItemRuns'
-      | 'getWorkflowRunsByIds'
       | 'listEventsForRuns'
       | 'listItemRulings'
       | 'getItemMerge'
@@ -421,18 +425,23 @@ async function itemRun(
   request: ResourceStartRequestInspection | null,
   heldBehind: ItemHeldBehind | null,
   terminalEvents: ReadonlyMap<string, WorkflowEventRow[]>,
-  startLimit: string | null,
-  report: RunUsageReport
+  startLimit: string | null
 ): Promise<ItemRun> {
   // The receipt stays the one owner of why a start happened; this only reads it.
   const receiptId = readResourceStartReceiptId(run.metadata);
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
+  const usage = parseRunUsage(run.metadata);
   return {
     ...runFields(run),
+    observes: observesItemRecorded(run.metadata),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,
-    spend: { ...report.totals, coverage: report.coverage },
+    spend: {
+      usd: usage.costUsd ?? null,
+      inputTokens: usage.tokens?.input ?? null,
+      outputTokens: usage.tokens?.output ?? null,
+    },
     heldBehind,
     operatorPause: operatorPause(run),
     ...readResult(run, terminalEvents.get(run.id) ?? []),
@@ -751,8 +760,6 @@ export async function placeItem(
       ...facts
     } = await readItemFacts(source, found.item, merge, linkReads, end);
     const terminalEvents = await completionEvents(source, own.values);
-    const missing = own.degraded.map(r => r.runId);
-    const usage = await readItemUsage(source.store, own.values, missing);
     const asks = splitAttentionRead(await source.store.listItemAsks(found.item.id));
     const answers = [
       ...[...events.values()].flat().map(itemAnswer),
@@ -780,19 +787,17 @@ export async function placeItem(
         heldBehind: (await holds.skippedHeldBehind(start)) ?? null,
       });
     return {
-      spend: { ...usage.aggregate.totals, coverage: usage.aggregate.coverage },
       item: found.item,
       standing,
       runs: await Promise.all(
-        own.values.map(async (run, index) =>
+        own.values.map(async run =>
           itemRun(
             source,
             run,
             holds.request(run.id),
             (await holds.runHeldBehind(run)) ?? null,
             terminalEvents,
-            startLimits.countedUnder[run.id] ?? null,
-            usage.reports[index]
+            startLimits.countedUnder[run.id] ?? null
           )
         )
       ),

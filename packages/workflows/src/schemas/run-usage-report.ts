@@ -1,21 +1,5 @@
 import { z } from 'zod';
-import {
-  nodeDescriptorSchema,
-  nodeInvocationSchema,
-  unavailableMeasurementSchema,
-} from './node-execution';
-
-/** Which run and node a usage record is about. Internal to the report builder. */
-export const usageNodeIdentitySchema = z.object({
-  runId: z.string(),
-  path: z.string(),
-  nodeKind: z.enum(nodeDescriptorSchema.options.map(option => option.shape.kind.value)).optional(),
-  provider: z.string().optional(),
-  invocationId: z.string().optional(),
-  loopPath: nodeInvocationSchema.shape.loopPath.optional(),
-  attemptId: z.string().optional(),
-});
-export type UsageNodeIdentity = z.infer<typeof usageNodeIdentitySchema>;
+import { unavailableMeasurementSchema } from './node-execution';
 
 /** What the report builder found about evidence it could not use. */
 export const usageLimitationReasonSchema = z.enum([
@@ -82,28 +66,18 @@ export const metricCoverageSchema = z.object({
 export type MetricCoverage = z.infer<typeof metricCoverageSchema>;
 
 export const usageTotalsSchema = z.object({
-  usd: z.number().nonnegative().nullable(),
-  inputTokens: z.number().int().nonnegative().nullable(),
-  outputTokens: z.number().int().nonnegative().nullable(),
+  usd: z.number().nullable(),
+  inputTokens: z.number().nullable(),
+  outputTokens: z.number().nullable(),
 });
 export type UsageTotals = z.infer<typeof usageTotalsSchema>;
 export type UsageMetric = keyof UsageTotals;
 export const USAGE_METRICS = usageTotalsSchema.keyof().options;
 // Keyed by the totals schema, so coverage cannot gain or lose a metric the totals lack.
-// Enumerated rather than a record: a script's declaration names these keys, and a record
-// states them only as `propertyNames`, which is not an object type.
-const coverageShape: Record<UsageMetric, typeof metricCoverageSchema> = {
-  usd: metricCoverageSchema,
-  inputTokens: metricCoverageSchema,
-  outputTokens: metricCoverageSchema,
-};
-export const usageCoverageSchema = z.object(coverageShape);
+export const usageCoverageSchema = z.record(z.enum(USAGE_METRICS), metricCoverageSchema);
 export type UsageCoverage = z.infer<typeof usageCoverageSchema>;
 export const runUsageReportSchema = z.object({
   totals: usageTotalsSchema,
   coverage: usageCoverageSchema,
 });
 export type RunUsageReport = z.infer<typeof runUsageReportSchema>;
-
-/** What a run or an item spent, beside what each figure's coverage can claim. */
-export const recordedSpendSchema = usageTotalsSchema.extend({ coverage: usageCoverageSchema });

@@ -2467,43 +2467,6 @@ declare module 'archon:script' {
 
   /** The item a run belongs to: its runs, open questions, answers with rulings, oldest first, and links. */
   export type ItemRead = {
-    readonly spend: {
-      readonly usd: number | null;
-      readonly inputTokens: number | null;
-      readonly outputTokens: number | null;
-      readonly coverage: {
-        readonly usd: {
-          readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-          readonly recordedNodes: number;
-          readonly expectedNodes: number | null;
-          readonly gaps: ReadonlyArray<{
-            readonly path?: string;
-            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-            readonly runId?: string;
-          }>;
-        };
-        readonly inputTokens: {
-          readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-          readonly recordedNodes: number;
-          readonly expectedNodes: number | null;
-          readonly gaps: ReadonlyArray<{
-            readonly path?: string;
-            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-            readonly runId?: string;
-          }>;
-        };
-        readonly outputTokens: {
-          readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-          readonly recordedNodes: number;
-          readonly expectedNodes: number | null;
-          readonly gaps: ReadonlyArray<{
-            readonly path?: string;
-            readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-            readonly runId?: string;
-          }>;
-        };
-      };
-    };
     readonly item: {
       readonly id: string;
       readonly projectKey: string;
@@ -2526,6 +2489,7 @@ declare module 'archon:script' {
       readonly outcome: string | null;
       readonly startedAt: string;
       readonly completedAt: string | null;
+      readonly observes: boolean;
       readonly cause: {
         readonly kind: 'run_ended';
         readonly runId: string;
@@ -2557,38 +2521,6 @@ declare module 'archon:script' {
         readonly usd: number | null;
         readonly inputTokens: number | null;
         readonly outputTokens: number | null;
-        readonly coverage: {
-          readonly usd: {
-            readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            readonly recordedNodes: number;
-            readonly expectedNodes: number | null;
-            readonly gaps: ReadonlyArray<{
-              readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-              readonly runId?: string;
-            }>;
-          };
-          readonly inputTokens: {
-            readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            readonly recordedNodes: number;
-            readonly expectedNodes: number | null;
-            readonly gaps: ReadonlyArray<{
-              readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-              readonly runId?: string;
-            }>;
-          };
-          readonly outputTokens: {
-            readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            readonly recordedNodes: number;
-            readonly expectedNodes: number | null;
-            readonly gaps: ReadonlyArray<{
-              readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-              readonly runId?: string;
-            }>;
-          };
-        };
       };
       readonly heldBehind: {
         readonly runId: string;
@@ -2626,6 +2558,7 @@ declare module 'archon:script' {
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
       readonly workflow: string | null;
+      readonly role: 'step' | 'observer';
       readonly resource: string;
       readonly hostId: string;
       readonly queuedAt: string;
@@ -3373,43 +3306,6 @@ declare module 'archon:script' {
       readonly until: string;
     };
     readonly items: ReadonlyArray<{
-      readonly spend: {
-        readonly usd: number | null;
-        readonly inputTokens: number | null;
-        readonly outputTokens: number | null;
-        readonly coverage: {
-          readonly usd: {
-            readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            readonly recordedNodes: number;
-            readonly expectedNodes: number | null;
-            readonly gaps: ReadonlyArray<{
-              readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-              readonly runId?: string;
-            }>;
-          };
-          readonly inputTokens: {
-            readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            readonly recordedNodes: number;
-            readonly expectedNodes: number | null;
-            readonly gaps: ReadonlyArray<{
-              readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-              readonly runId?: string;
-            }>;
-          };
-          readonly outputTokens: {
-            readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-            readonly recordedNodes: number;
-            readonly expectedNodes: number | null;
-            readonly gaps: ReadonlyArray<{
-              readonly path?: string;
-              readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-              readonly runId?: string;
-            }>;
-          };
-        };
-      };
       readonly item: {
         readonly id: string;
         readonly projectKey: string;
@@ -3432,6 +3328,7 @@ declare module 'archon:script' {
         readonly outcome: string | null;
         readonly startedAt: string;
         readonly completedAt: string | null;
+        readonly observes: boolean;
         readonly cause: {
           readonly kind: 'run_ended';
           readonly runId: string;
@@ -3463,38 +3360,6 @@ declare module 'archon:script' {
           readonly usd: number | null;
           readonly inputTokens: number | null;
           readonly outputTokens: number | null;
-          readonly coverage: {
-            readonly usd: {
-              readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              readonly recordedNodes: number;
-              readonly expectedNodes: number | null;
-              readonly gaps: ReadonlyArray<{
-                readonly path?: string;
-                readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-                readonly runId?: string;
-              }>;
-            };
-            readonly inputTokens: {
-              readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              readonly recordedNodes: number;
-              readonly expectedNodes: number | null;
-              readonly gaps: ReadonlyArray<{
-                readonly path?: string;
-                readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-                readonly runId?: string;
-              }>;
-            };
-            readonly outputTokens: {
-              readonly state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
-              readonly recordedNodes: number;
-              readonly expectedNodes: number | null;
-              readonly gaps: ReadonlyArray<{
-                readonly path?: string;
-                readonly reason: 'unsupported' | 'not_reported' | 'unknown' | 'not_applicable' | 'invalid' | 'incomplete' | 'history_unavailable' | 'history_absent' | 'record_unreadable' | 'measurement_source_absent' | 'node_kind_unavailable' | 'unfinished_execution' | 'total_unavailable' | 'total_invalid' | 'total_mismatch' | 'scope_unattributed' | 'child_unavailable' | 'child_usage_mismatch' | 'child_cycle' | 'partial_measurement';
-                readonly runId?: string;
-              }>;
-            };
-          };
         };
         readonly heldBehind: {
           readonly runId: string;
@@ -3532,6 +3397,7 @@ declare module 'archon:script' {
       readonly queued: ReadonlyArray<{
         readonly requestId: string;
         readonly workflow: string | null;
+        readonly role: 'step' | 'observer';
         readonly resource: string;
         readonly hostId: string;
         readonly queuedAt: string;

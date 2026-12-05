@@ -5,7 +5,6 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { matchesItemFilter } from '../lib/item-key';
 import { ProjectNeedsYouPage } from './ProjectNeedsYouPage';
 import type { ItemAsk } from '../primitives/run';
-import { unrecordedSpend } from '../primitives/run.test-fixtures';
 import type { ItemRead } from '../skills/items';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
@@ -42,7 +41,6 @@ function read(key: string, partOf: string | null = null): ItemRead {
   return {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: null },
     standing: { runId: `run-${key}`, state: 'waiting', pack: null },
-    spend: unrecordedSpend(),
     runs: [],
     queued: [],
     skipped: [],

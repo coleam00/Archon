@@ -71,12 +71,17 @@ export function parseRunUsage(
   metadata: WorkflowRun['metadata'],
   options?: { partialTokens: true }
 ): PartialRunUsageFigures {
+  const input = metadata[tokenFields.input];
+  const output = metadata[tokenFields.output];
   const cost = metadata[fields.cost];
-  const recordedAxis = (field: string): boolean => Object.hasOwn(metadata, field);
-  const validAxis = (field: string): boolean => {
-    const value = metadata[field];
-    return typeof value === 'number' && Number.isInteger(value) && value >= 0;
-  };
+  const tokensUnknown =
+    hasUnknownTokenTotal(metadata) ||
+    (!options?.partialTokens &&
+      (Object.hasOwn(metadata, tokenFields.input) || Object.hasOwn(metadata, tokenFields.output)) &&
+      (typeof input !== 'number' ||
+        !Number.isFinite(input) ||
+        typeof output !== 'number' ||
+        !Number.isFinite(output)));
   const parsedTokens = (
     options?.partialTokens ? partialTokensSchema : persistedTokensSchema
   ).safeParse(
@@ -87,12 +92,6 @@ export function parseRunUsage(
       })
     )
   );
-  // A present but unusable axis leaves the pair unusable, exactly like a missing one.
-  const tokensUnknown =
-    hasUnknownTokenTotal(metadata) ||
-    (!options?.partialTokens &&
-      (recordedAxis(tokenFields.input) || recordedAxis(tokenFields.output)) &&
-      !(validAxis(tokenFields.input) && validAxis(tokenFields.output) && parsedTokens.success));
   const tokens = !tokensUnknown && parsedTokens.success ? parsedTokens.data : undefined;
   return {
     costUsd: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : undefined,

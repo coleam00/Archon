@@ -1,7 +1,8 @@
 /**
  * The board of a project that runs a staged pack: its work orders, its open items under the
  * stage each is on, a last column of the items merged in the last week, the ones that need a
- * decision, the ones set aside, and the asks that wait. A Table view lists the same items.
+ * decision, the ones set aside, the ones only a survey has read, and the asks that wait. A
+ * Table view lists the same items.
  *
  * It decides nothing. Whether an item is open is the item read's `standing`, the stages and
  * their order are the pack graph's, and the stage an item stands at is `placeFor`'s: its run's
@@ -27,7 +28,7 @@ import { useFactoryCards } from '../factory/cards-context';
 import { FactoryCardsProvider, useForgeTitles } from '../factory/FactoryCards';
 import { askReadOf } from '../factory/lib/item-asks';
 import { MergedColumn } from '../factory/MergedColumn';
-import { SetAsideStrip } from '../factory/SetAsideStrip';
+import { SetAsideStrip, SurveyedStrip } from '../factory/SetAsideStrip';
 import { useBoardItems } from '../factory/useBoardItems';
 import { WorkOrdersStrip } from '../factory/WorkOrdersStrip';
 import {
@@ -36,12 +37,13 @@ import {
   packBoard,
   placeFor,
   projectSetAside,
+  projectSurveyed,
   type PackBoardGroups,
   type Place,
 } from '../factory/lib/board-numbers';
 import type { FactoryWords } from '../factory/lib/graph-view';
 import type { TableRow } from '../factory/lib/board-table';
-import { itemMatches, outcomeWordsFor } from '../factory/lib/item-card';
+import { itemMatches, outcomeWordsFor, outcomeWordsForRun } from '../factory/lib/item-card';
 import { workOrders } from '../factory/lib/work-orders';
 import type { Project } from '../primitives/project';
 import * as skill from '../skills';
@@ -508,6 +510,7 @@ function PackBoards({
 /**
  * The project's items set aside: those that ended without merging or rest, and the open ones
  * at no stage: a pack's that no stage of its flow holds, and those standing at no pack's run.
+ * Above it, the items only a survey has read: backlog, not set aside, with the survey's verdict.
  */
 function BoardSetAside({
   projectId,
@@ -536,13 +539,17 @@ function BoardSetAside({
       .filter(read => isMoving(read) && read.standing.pack === null)
       .map(read => ({ read, why: ON_NO_PACK })),
   ];
+  const entries = projectSetAside(items, read => outcomeWordsFor(cardPacks, read), unplaced).filter(
+    entry => matches(entry.read)
+  );
+  const surveyed = projectSurveyed(items, outcomeWordsForRun(cardPacks)).filter(entry =>
+    matches(entry.read)
+  );
   return (
-    <SetAsideStrip
-      projectId={projectId}
-      entries={projectSetAside(items, read => outcomeWordsFor(cardPacks, read), unplaced).filter(
-        entry => matches(entry.read)
-      )}
-    />
+    <>
+      <SurveyedStrip projectId={projectId} entries={surveyed} />
+      <SetAsideStrip projectId={projectId} entries={entries} />
+    </>
   );
 }
 
