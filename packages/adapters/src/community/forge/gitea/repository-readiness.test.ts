@@ -28,6 +28,7 @@ const mockCloneRepository = mock<typeof import('@archon/git')['cloneRepository']
 const mockAddSafeDirectory = mock(async () => undefined);
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   cloneRepository: mockCloneRepository,
   syncRepository: mock(async () => ({ ok: true, value: undefined })),
   addSafeDirectory: mockAddSafeDirectory,

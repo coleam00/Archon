@@ -628,6 +628,7 @@ export const mockGetCurrentBranchStrict = mock(
   async (): Promise<string | null> => 'feature/adopted'
 );
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getCurrentBranchStrict: mockGetCurrentBranchStrict,
   verifyWorktreeOwnership: mock(async () => {}),
   getDefaultRemote: mockGetDefaultRemote,

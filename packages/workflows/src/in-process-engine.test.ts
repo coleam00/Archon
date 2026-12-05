@@ -71,6 +71,7 @@ mock.module('@archon/paths', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getDefaultBranch: mock(async () => 'main'),
   getDefaultRemote: mock(async () => 'origin'),
   toRepoPath: mock((p: string) => p),

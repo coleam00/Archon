@@ -89,6 +89,7 @@ mock.module('@archon/core', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   isWorktreePath: mock(async () => false),
   cloneRepository: mock(async () => ({ ok: true, value: undefined })),
   syncRepository: mock(async () => ({ ok: true, value: undefined })),

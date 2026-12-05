@@ -280,7 +280,7 @@ On every start the entrypoint fixes ownership of both paths, touching only files
 
 - `ARCHON_HOME` has no effect inside the container, which always uses `/.archon`. Use `ARCHON_DATA` to choose where that lives on the host.
 - A bind-mounted home starts with an empty `~/.gitconfig`, because Docker copies image content into new named volumes but never into bind mounts. The entrypoint still adds the `safe.directory` entries Archon needs. Set your Git identity with `git config --global` inside the container.
-- `safe.directory` entries added at runtime stay in the home volume, even after the checkout is gone. Archon never removes them, because concurrent setup may rely on the same entry. See [Git directory trust](/reference/security/#git-directory-trust).
+- Archon adds a `safe.directory` entry at runtime only for a path Git would refuse on ownership, and removes a worktree's entry when it destroys the worktree. Entries for clones, and entries from earlier versions, stay in the home volume after the checkout is gone. See [Git directory trust](/reference/security/#git-directory-trust).
 - To keep Pi's data on the data volume, set `PI_CODING_AGENT_DIR=/.archon/pi` before the container starts.
 - To wipe the home volume: `docker compose down && docker volume rm archon_archon_user_home`.
 
