@@ -273,6 +273,11 @@ scratch PostgreSQL you started for it. With no server named it exits before conn
 not read `DATABASE_URL` from `.env`. A statement that applies cleanly to a fresh install can
 abort the whole apply on an upgrade, and nothing before that job catches it.
 
+**Database concurrency**: to measure a change to transactions, locking or a hot store path under
+many concurrent runs, run `bun --no-env-file run scripts/bench/db-concurrency.ts` before and after
+it on one machine. It runs by hand only, on a scratch database it creates and removes; its header
+lists the flags.
+
 **SDLC workflows**: We do not accept pull requests from outside contributors
 that change `.archon/workflows/sdlc/`. Open an issue instead and describe the
 problem or change you want the maintainers to consider. Maintainers change the
