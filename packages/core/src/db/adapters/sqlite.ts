@@ -6,7 +6,7 @@ import { Database, SQLiteError, constants, type SQLQueryBindings } from 'bun:sql
 import { existsSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { pathToFileURL } from 'node:url';
-import type { IDatabase, QueryResult, SqlDialect } from './types';
+import type { IDatabase, QueryResult, SqlDialect, TransactionOptions } from './types';
 import { createLogger } from '@archon/paths';
 import { APP_VERSION } from '../schema-version';
 import { DatabaseSchemaNotCurrentError } from './read-only';
@@ -202,18 +202,25 @@ export class SqliteAdapter implements IDatabase {
   }
 
   async withTransaction<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    { readOnly = false }: TransactionOptions = {}
   ): Promise<T> {
     this.assertNotInOwnTransaction();
     const execute = this.execute.bind(this);
-    const runOnce = async (): Promise<T> => {
-      // IMMEDIATE takes the write lock at BEGIN, waiting for it under busy_timeout. A
-      // deferred BEGIN took it at the first write instead, and when another process had
-      // committed since the block's first read, that write failed SQLITE_BUSY_SNAPSHOT
-      // however long it waited: the block rolled back and reran while every other call
-      // in this process queued behind it. Holding the lock from BEGIN, in WAL mode no
-      // statement in the block, COMMIT included, can fail busy.
-      await execute('BEGIN IMMEDIATE');
+    return this.serialize(async () => {
+      if (readOnly) {
+        // A deferred BEGIN takes no lock until the first read, which pins one WAL snapshot
+        // and never waits on a writer. query_only makes a write fail instead of upgrading
+        // to the writer lock, where a stale snapshot would fail SQLITE_BUSY_SNAPSHOT.
+        await execute('BEGIN');
+        await execute('PRAGMA query_only = ON');
+      } else {
+        // IMMEDIATE takes the write lock at BEGIN, so another process's commit can't make a
+        // later write fail SQLITE_BUSY_SNAPSHOT, as a deferred BEGIN's could. In WAL mode
+        // nothing after BEGIN fails busy. Only BEGIN is retried (busy past busy_timeout,
+        // before the block ran), so the block runs once.
+        await retryWhileBusy('transaction', () => execute('BEGIN IMMEDIATE'));
+      }
       try {
         const result = await this.transactionScope.run(this, () => fn(execute));
         await execute('COMMIT');
@@ -225,11 +232,10 @@ export class SqliteAdapter implements IDatabase {
           getLog().error({ err: rollbackError as Error }, 'db.sqlite_transaction_rollback_failed');
         }
         throw e;
+      } finally {
+        if (readOnly) await execute('PRAGMA query_only = OFF');
       }
-    };
-    // BEGIN IMMEDIATE fails SQLITE_BUSY when another process holds the write lock past
-    // busy_timeout. Nothing in the block has run, so it is retried from BEGIN.
-    return this.serialize(() => retryWhileBusy('transaction', runOnce));
+    });
   }
 
   /**

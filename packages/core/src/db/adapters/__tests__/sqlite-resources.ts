@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { SqliteAdapter, sqliteDialect } from '../sqlite';
 import { Database, type Statement } from 'bun:sqlite';
 import { readFileSync, unlinkSync } from 'fs';
@@ -138,18 +138,34 @@ export function registerBusyLocksTests(shared: ReturnType<typeof setupSqliteTest
 
     test('a transaction waits out a held write lock and runs its block once', async () => {
       await lockedAdapter();
-      const released = Bun.sleep(150).then(() => holder.run('COMMIT'));
+      // Each attempt fails busy at once; the retry's clock and sleeps are simulated, so a
+      // day passes while the lock is held without the test waiting for it.
+      await adapter.query('PRAGMA busy_timeout = 0');
+      const startedAt = Date.now();
+      let now = startedAt;
+      const day = 24 * 60 * 60 * 1000;
+      const clock = spyOn(Date, 'now').mockImplementation(() => now);
+      const sleep = spyOn(Bun, 'sleep').mockImplementation(async ms => {
+        now += Number(ms);
+        // A deadline anywhere under a day would have given up by now.
+        if (now - startedAt >= day && holder.inTransaction) holder.run('COMMIT');
+      });
       let attempts = 0;
 
-      await adapter.withTransaction(async query => {
-        attempts++;
-        await query(
-          `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)`,
-          ['cb-tx', 'cb-tx', '/tmp/test-cwd']
-        );
-      });
-      await released;
+      try {
+        await adapter.withTransaction(async query => {
+          attempts++;
+          await query(
+            `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)`,
+            ['cb-tx', 'cb-tx', '/tmp/test-cwd']
+          );
+        });
+      } finally {
+        clock.mockRestore();
+        sleep.mockRestore();
+      }
 
+      expect(now - startedAt).toBeGreaterThanOrEqual(day);
       expect(attempts).toBe(1);
       expect(await codebaseCount()).toBe(1);
     });

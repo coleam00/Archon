@@ -10,6 +10,14 @@ export interface QueryResult<T> {
   readonly rowCount: number;
 }
 
+export interface TransactionOptions {
+  /**
+   * The block only reads. SQLite then opens a deferred transaction that reads one snapshot
+   * without taking the writer lock, and refuses any write in it. PostgreSQL ignores it.
+   */
+  readOnly?: boolean;
+}
+
 /**
  * Minimal database interface that both PostgreSQL and SQLite implement
  */
@@ -31,10 +39,12 @@ export interface IDatabase {
    * outside the transaction. SQLite takes the write lock before `fn` runs, so it waits
    * instead of rerunning.
    * @param fn - Callback receiving a transaction-scoped query function
+   * @param options - See `TransactionOptions`
    * @returns The callback's return value
    */
   withTransaction<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    options?: TransactionOptions
   ): Promise<T>;
 
   /**

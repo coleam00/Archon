@@ -32,10 +32,17 @@ export async function getInstallHold(): Promise<InstallHold | null> {
  * The run limit, how many run trees count against it and the queued starts only it holds now
  * (`readRunLimitWaiting`); null when no limit is set. Read under `lockAdmission` from the
  * decision the drain admits from, so a start reported waiting is one the next drain holds.
+ * On SQLite this status read must not wait on the writer lock: it reads one snapshot in a
+ * read-only transaction, without the slot locks and dead-holder releases admission takes.
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
   if ((await loadRunLimit()) === undefined) return null;
-  return getDatabase().withTransaction(async query => {
+  const db = getDatabase();
+  if (db.dialect === 'sqlite')
+    return db.withTransaction(query => readRunLimitWaiting(query, { readOnly: true }), {
+      readOnly: true,
+    });
+  return db.withTransaction(async query => {
     await lockAdmission(query);
     return readRunLimitWaiting(query);
   });

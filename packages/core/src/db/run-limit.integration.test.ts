@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -118,6 +119,23 @@ describe('run limit', () => {
     expect(await drainHost()).toEqual([]);
     await end(first.id);
     expect(await drainHost()).toEqual([second.id]);
+  });
+
+  test('the run-limit read does not wait on another connection holding the writer lock', async () => {
+    await setRunLimit(1);
+    await bound();
+    const second = await bound();
+    const holder = new Database(join(root, 'archon.db'));
+    try {
+      holder.run('BEGIN IMMEDIATE');
+      // The adapter waits for a held writer lock with no deadline, so a read that needed it
+      // would not finish until the holder lets go below.
+      expect(await store.getRunLimit()).toEqual({ limit: 1, live: 1, waiting: [second.id] });
+      expect(holder.inTransaction).toBe(true);
+    } finally {
+      if (holder.inTransaction) holder.run('ROLLBACK');
+      holder.close();
+    }
   });
 
   test('a start the resource refuses keeps its resource blocker and is not waiting for the limit', async () => {
