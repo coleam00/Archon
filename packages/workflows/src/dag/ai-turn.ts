@@ -1,5 +1,10 @@
 import { type NodeFailureKind } from '../schemas/node-execution';
-import type { MessageChunk, ProviderCapabilities, ProviderEvent } from '@archon/provider-contract';
+import type {
+  MessageChunk,
+  ProviderAdmissionEvent,
+  ProviderCapabilities,
+  ProviderEvent,
+} from '@archon/provider-contract';
 import { providerEventSchema, type ProviderFailure } from '@archon/provider-contract';
 import { nodeFailureKindOf } from '../executor-shared';
 import { getLog } from './log';
@@ -24,6 +29,25 @@ const PROVIDER_EVENT_TYPES: ReadonlySet<MessageChunk['type']> = new Set(
  */
 export function isProviderEvent(chunk: MessageChunk): chunk is ProviderEvent {
   return PROVIDER_EVENT_TYPES.has(chunk.type);
+}
+
+/**
+ * One stream pass's provider-admission wait. A capped provider's sendQuery waits for a slot
+ * before the provider starts; that wait is queue time, not silence, so the idle watchdog holds
+ * while it lasts. A stale-resume retry inside the pass takes a new slot and reports `waiting`
+ * again through the same observer.
+ */
+export function admissionWait(): {
+  onAdmission: (event: ProviderAdmissionEvent) => void;
+  waiting: () => boolean;
+} {
+  let waiting = false;
+  return {
+    onAdmission: event => {
+      waiting = event.state === 'waiting';
+    },
+    waiting: () => waiting,
+  };
 }
 
 export interface WatchdogReset {

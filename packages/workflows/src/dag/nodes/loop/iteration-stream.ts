@@ -1,6 +1,11 @@
 import { ParentStatusReadError } from '../../../parent-status-read';
 import { awaitingTurnSettlement } from '@archon/provider-contract';
-import type { MessageChunk, ProviderFailure, TokenUsage } from '@archon/provider-contract';
+import type {
+  MessageChunk,
+  ProviderAdmissionEvent,
+  ProviderFailure,
+  TokenUsage,
+} from '@archon/provider-contract';
 import { sessionPreview } from '@archon/provider-contract';
 import {
   type TurnCutOff,
@@ -11,6 +16,7 @@ import {
   type StructuredOutputPass,
   NodeFailure,
   providerReportedFailure,
+  admissionWait,
   assertResultBeforeSettlement,
   isProviderEvent,
 } from '../../ai-turn';
@@ -489,7 +495,8 @@ function iterationChunks(
   i: number,
   attempt: StreamedAttempt,
   finalPrompt: string,
-  position: AttemptPosition
+  position: AttemptPosition,
+  onAdmission: (event: ProviderAdmissionEvent) => void
 ): { pass: StructuredOutputPass; generator: AsyncGenerator<MessageChunk> } {
   const { ctx, node } = run;
   const pass = structuredOutputPass(
@@ -506,6 +513,7 @@ function iterationChunks(
       ...run.resolvedOptions,
       env: run.iterationEnv,
       abortSignal: attempt.abort.signal,
+      onAdmission,
       ...(attempt.stallMessages.turnMessages
         ? { turnMessages: attempt.stallMessages.turnMessages }
         : {}),
@@ -541,7 +549,16 @@ async function consumeIterationStream(
   const { attempt, watchdogResets } = scope;
   const { providerEvents } = attempt;
   const finalPrompt = attemptPrompt(run, state, i, listings, scope.position.reask);
-  const { pass, generator } = iterationChunks(run, state, i, attempt, finalPrompt, scope.position);
+  const admission = admissionWait();
+  const { pass, generator } = iterationChunks(
+    run,
+    state,
+    i,
+    attempt,
+    finalPrompt,
+    scope.position,
+    admission.onAdmission
+  );
   const effectiveIdleTimeout = node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS;
   const shouldStopStream = (): Promise<boolean> => stopStreamIfRunStopped(run, i, attempt);
   try {
@@ -576,10 +593,11 @@ async function consumeIterationStream(
         watchdogResets.observe(type, resetAt);
       },
       () =>
-        !attempt.awaitingSettlement &&
-        (providerEvents.hasOpenTools() ||
-          (capabilities.backgroundWork === 'reported' &&
-            providerEvents.liveSubtaskIds().length > 0)),
+        admission.waiting() ||
+        (!attempt.awaitingSettlement &&
+          (providerEvents.hasOpenTools() ||
+            (capabilities.backgroundWork === 'reported' &&
+              providerEvents.liveSubtaskIds().length > 0))),
       shouldStopStream
     )) {
       attempt.awaitingSettlement = awaitingTurnSettlement(attempt.awaitingSettlement, msg);

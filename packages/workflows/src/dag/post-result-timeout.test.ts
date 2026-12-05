@@ -115,6 +115,34 @@ describe('post-result turn settlement timeout', () => {
       );
       expect(store.completeWorkflowRun).toHaveBeenCalled();
     });
+
+    it(`${kind}: does not count a provider-slot wait as idle`, async () => {
+      let aborted = false;
+      const store = await run(kind, async function* (_prompt, _cwd, _session, options) {
+        const slot = { provider: 'codex', attemptId: 'slot', capacity: 1 };
+        options?.onAdmission?.({ ...slot, state: 'waiting' });
+        await waitForAbort(options?.abortSignal);
+        aborted = options?.abortSignal?.aborted ?? false;
+        options?.onAdmission?.({ ...slot, state: 'admitted' });
+        yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
+        yield { type: 'settled' };
+      });
+      expect(aborted).toBe(false);
+      expect(store.completeWorkflowRun).toHaveBeenCalled();
+    });
+
+    it(`${kind}: times out a stream that stalls after admission`, async () => {
+      const store = await run(kind, async function* (_prompt, _cwd, _session, options) {
+        const slot = { provider: 'codex', attemptId: 'slot', capacity: 1 };
+        options?.onAdmission?.({ ...slot, state: 'waiting' });
+        options?.onAdmission?.({ ...slot, state: 'admitted' });
+        await waitForAbort(options?.abortSignal);
+        if (!options?.abortSignal?.aborted) yield { type: 'result', text: 'Late.' };
+      });
+      const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
+      expect(failure?.data?.failure_kind).toBe('timeout');
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    });
   }
 
   for (const kind of ['agent', 'loop'] as const) {
