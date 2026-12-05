@@ -26,8 +26,12 @@ import {
   operator,
 } from '../test/orchestrator-agent-harness';
 import { handleMessage } from './orchestrator-agent';
-import { resolveChatModelRequest, resolveTitleRequest } from './chat-request';
-import { buildAiProfile } from '@archon/workflows/model-validation';
+import { resolveChatModelRequest, resolveTitleRequest, titleRequestOptions } from './chat-request';
+import {
+  buildAiProfile,
+  TIER_SETTINGS_PATH,
+  TierResolutionError,
+} from '@archon/workflows/model-validation';
 
 // ─── resolveUserProviderEnvForChat — per-user credential injection ────────────
 
@@ -691,6 +695,57 @@ describe('resolveChatModelRequest', () => {
       { assistants: { claude: {}, codex: {} }, tiers }
     );
     expect(req.model).toBe('sonnet');
+  });
+
+  describe('provider without built-in tier defaults and no tier configured (pi)', () => {
+    const piConfig = (model?: string) => ({
+      assistants: { claude: {}, codex: {}, pi: model === undefined ? {} : { model } },
+      tiers: undefined,
+    });
+    const thrownBy = (fn: () => unknown): Error => {
+      try {
+        fn();
+      } catch (err) {
+        return err as Error;
+      }
+      throw new Error('expected a throw');
+    };
+
+    // Tiers are the one contract chat resolves through (#3007): the install model never
+    // stands in for a missing tier, whether it is concrete, 'inherit' or unset.
+    test.each([['litellm/qwen3.6-chat'], ['inherit'], [undefined]])(
+      'chat raises the tier error naming large, chat and Settings (install model %p)',
+      model => {
+        const err = thrownBy(() =>
+          resolveChatModelRequest(buildAiProfile('pi'), 'pi', {}, piConfig(model))
+        );
+        expect(err).toBeInstanceOf(TierResolutionError);
+        expect(err.message).toContain("The 'large' model tier (used for chat)");
+        expect(err.message).toContain(TIER_SETTINGS_PATH);
+        expect(err.message).toContain('archon ai tier set large pi <model>');
+      }
+    );
+
+    test.each([['litellm/qwen3.6-chat'], ['inherit'], [undefined]])(
+      'titles raise the tier error naming small, titles and Settings (install model %p)',
+      model => {
+        const err = thrownBy(() =>
+          titleRequestOptions(buildAiProfile('pi'), 'pi', piConfig(model))
+        );
+        expect(err).toBeInstanceOf(TierResolutionError);
+        expect(err.message).toContain("The 'small' model tier (used for conversation titles)");
+        expect(err.message).toContain(TIER_SETTINGS_PATH);
+        expect(err.message).toContain('archon ai tier set small pi <model>');
+      }
+    );
+
+    test('a configured tier resolves as before', () => {
+      const tiers = { large: { provider: 'pi', model: 'ollama/qwen3-coder:480b' } };
+      const profile = buildAiProfile('pi', { repoTiers: tiers });
+      const req = resolveChatModelRequest(profile, 'pi', {}, { ...piConfig(), tiers });
+      expect(req.model).toBe('ollama/qwen3-coder:480b');
+      expect(req.matchedTier).toBe('large');
+    });
   });
 });
 
