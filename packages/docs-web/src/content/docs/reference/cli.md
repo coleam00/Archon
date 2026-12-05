@@ -1501,7 +1501,7 @@ archon workflow attention --watch --notices --json                 # also runs t
 archon workflow attention --notices --since 24h --json             # the notices runs emitted in a window
 archon workflow attention --notices --since 24h --count-by label:kind
 archon workflow attention --watch --protocol --json                # the full sync protocol, for programs
-archon workflow attention --watch --protocol --json --after <cursor>  # resume it
+archon workflow attention --watch --json --after <cursor>          # resume from a cursor
 ```
 
 The default scope is the current project, resolved from the working directory as [`state`](#state) resolves it. `--all` covers the install. `--project` takes a codebase id, a codebase name, or a project key such as `@cwd/scratch-<digest>`; copy the exact key from `items[].project.key` in `archon workflow attention --all --json`. A run is in scope when its codebase id matches, when both sides have one, and otherwise when its project key matches, so a run paused before its codebase was renamed is still listed under the new name. Under [`--chat-project-id`](#global-options), list, count and watch use the selected project whatever the working directory; `--all` and a `--project` naming another project are rejected.
@@ -1563,7 +1563,7 @@ filter in the pipe can hold lines until the watch ends. Scope and `--label` work
 
 **`--notices`**, with `--watch`, also writes the `needs: "nothing"` lines that say what
 happened to work: a run that completed, was cancelled or resumed, and each [`workflow notice`](#workflow-notice) a run emits. It leaves
-out `ready` and `bookmark`. It cannot be combined with `--protocol`.
+out `ready`. It cannot be combined with `--protocol`.
 
 **`--notices --since <40m|24h|7d|2w|ISO>`**, without `--watch`, lists the notices runs emitted
 in the window, oldest first, one line each: time, text, labels. Scope and
@@ -1576,7 +1576,7 @@ own copy of the open set: one `attention` line per open
 item in scope and an identifier-free `degraded` warning for each batch report of an affected
 paused run (an unreadable row or a readable parent whose descendant cannot be read),
 then `ready`, then follows changes any process commits, as
-`attention`, `resolved`, `unmatched`, `terminal`, `resumed`, `owner_lost` and idle `bookmark` lines.
+`attention`, `resolved`, `unmatched`, `terminal`, `resumed`, `owner_lost` and `notice` lines.
 Every run line carries the run's `workflow` and `parentRunId`, so a consumer can keep
 top-level runs or one parent's children. A failed `terminal` line carries `cause` with the
 failed node and its recorded error class when available; `cause` is null for failures
@@ -1590,10 +1590,9 @@ Repeated run-projection failures send an identifier-free `degraded` line with
 readable deliveries can continue while unreadable deliveries are omitted. An open ask whose row turns unreadable stays open, with one `degraded` line, rather than reading as `resolved`. Store-wide
 projection outages retain the cursor and retry. Check the operator log and reconnect
 after repair to refresh the open set; replay from before the gap for historical transitions.
-Later bookmarks do not establish repaired coverage.
 With `--json` each line is one compact JSON object; without it, a short sentence per
 change. Scope and `--label` work as for the list; `--sort`, `--count-by` and a run id are
-refused. **`--after <cursor>`**, valid only with `--protocol`, takes the `cursor` of an earlier line and, after the
+refused. **`--after <cursor>`**, valid with `--watch`, takes the `cursor` of an earlier line and, after the
 snapshot, replays readable feed events strictly after it. Multiple lines can share an
 event cursor; resuming after it excludes all of them. For a partially handled event,
 replay from an earlier checkpoint as described in the guide. A `degraded` warning means replay may have

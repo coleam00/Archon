@@ -154,10 +154,20 @@ export const storedItemAskSchema = z
     ...askFields,
     // `label` comes from the workflow's declared options (`returns.options[].label`).
     options: z
-      .array(askOptionSchema.extend({ label: z.string().min(1).optional() }).loose())
+      .array(
+        askOptionSchema
+          .extend({
+            label: z.string().min(1).optional(),
+            requires_text: z.boolean().optional(),
+          })
+          .loose()
+      )
       .min(2),
     recommendation: attentionRecommendationSchema.loose().nullable(),
     no_recommendation: z.string().min(1).optional(),
+    facts: z
+      .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+      .optional(),
   })
   .superRefine(refineAsk);
 export type StoredAsk = z.infer<typeof storedItemAskSchema>;
@@ -303,6 +313,8 @@ export type ItemAskCloseResult =
 export const asksSettledDataSchema = z.object({
   answered: z.number().int().nonnegative(),
   withdrawn: z.number().int().nonnegative(),
+  receiptIds: z.array(z.string()).optional(),
+  refusedReasons: z.array(z.string()).optional(),
 });
 export type AsksSettledData = z.infer<typeof asksSettledDataSchema>;
 

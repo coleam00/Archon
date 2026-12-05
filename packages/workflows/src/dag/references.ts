@@ -39,6 +39,7 @@ import {
   hostCliEnvironment,
 } from '../exec-environment';
 import { substituteWorkflowVariables, type TemplateReferences } from '../workflow-variables';
+import { type PersistedAttentionOption, splitPersistedAttentionOptions } from '../schemas/run-wait';
 import {
   type AttentionOption,
   type AttentionRecommendation,
@@ -727,7 +728,11 @@ export function resolveAttentionDeclaration(
   nodeId: string,
   condition: Extract<WaitCondition, { kind: 'attention' }>,
   nodeOutputs: ReadonlyMap<string, NodeOutput>
-): { options?: AttentionOption[]; recommendation?: AttentionRecommendation } {
+): {
+  options?: PersistedAttentionOption[];
+  requiresTextOptions?: string[];
+  recommendation?: AttentionRecommendation;
+} {
   const declared = resolveAttentionOptions(nodeId, condition.options, nodeOutputs);
   const recommendation =
     typeof condition.recommendation === 'string'
@@ -747,10 +752,14 @@ export function resolveAttentionDeclaration(
     ...(condition.other === true ? { other: true } : {}),
   });
   if (problem !== undefined) throw new Error(`Wait node '${nodeId}': ${problem}`);
+  // Persist `requires_text` outside `options[]` (`requiresTextOptions`) so older binaries still read `options[]`.
+  const split = declared === undefined ? undefined : splitPersistedAttentionOptions(declared);
   const options =
-    condition.other === true ? [...(declared ?? []), OTHER_ATTENTION_OPTION] : declared;
+    condition.other === true ? [...(split?.options ?? []), OTHER_ATTENTION_OPTION] : split?.options;
+  const requiresTextOptions = split?.requiresTextOptions;
   return {
     ...(options !== undefined ? { options } : {}),
+    ...(requiresTextOptions !== undefined ? { requiresTextOptions } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),
   };
 }

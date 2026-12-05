@@ -59,6 +59,7 @@ export function refineOptionIds(
  */
 export const declaredAskOptionSchema = askOptionSchema.extend({
   label: z.string().trim().min(1).max(80).optional(),
+  requires_text: z.boolean().optional(),
 });
 export type DeclaredAskOption = z.infer<typeof declaredAskOptionSchema>;
 
@@ -84,6 +85,7 @@ export const stageAskOptionsSchema = z
       label: z.string().optional(),
       does: z.string().optional(),
       cost: z.string().optional(),
+      requires_text: z.boolean().optional(),
     })
   )
   .nullable();

@@ -600,6 +600,19 @@ nodes:
     expect(result.error).toBeNull();
   });
 
+  it('loads a producer whose items declare { id, label?, requires_text? }', () => {
+    const result = parseWithOptionsItems({
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        label: { type: 'string' },
+        requires_text: { type: 'boolean' },
+      },
+      required: ['id'],
+    });
+    expect(result.error).toBeNull();
+  });
+
   it.each([
     ['items that are strings', { type: 'string' }],
     ['an id that is not required', { type: 'object', properties: { id: { type: 'string' } } }],
@@ -619,7 +632,7 @@ nodes:
     const result = parseWithOptionsItems(items);
     expect(result.error?.error).toContain("Node 'ask' field 'wait.options'");
     expect(result.error?.error).toContain(
-      "must be an array of objects declaring only { id: string; label?: string; does?: string; value?: any } in 'plan's output_format"
+      "must be an array of objects declaring only { id: string; label?: string; does?: string; value?: any; requires_text?: boolean } in 'plan's output_format"
     );
   });
 

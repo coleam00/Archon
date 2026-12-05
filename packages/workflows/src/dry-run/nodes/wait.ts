@@ -36,7 +36,13 @@ export function simulateWait(
     const hydrated = completedOutput(
       node,
       condition.kind === 'attention'
-        ? stubAnswerOutput(node, condition, answer, attention?.options)
+        ? stubAnswerOutput(
+            node,
+            condition,
+            answer,
+            attention?.options,
+            attention?.requiresTextOptions
+          )
         : answer
     );
     outputs.set(node.id, hydrated);
@@ -103,7 +109,8 @@ function stubAnswerOutput(
   node: DagNode,
   condition: Extract<WaitCondition, { kind: 'attention' }>,
   answer: DryRunStubValue,
-  options: readonly AttentionOption[] | undefined
+  options: readonly AttentionOption[] | undefined,
+  requiresTextOptions?: readonly string[]
 ): DryRunStubValue {
   // The output contract already held, so a string stub is one JSON document.
   const raw: unknown = typeof answer === 'string' ? JSON.parse(answer) : answer;
@@ -111,7 +118,7 @@ function stubAnswerOutput(
   const parsed = attentionAnswerSchema.safeParse(fields);
   const chosen = chosenIds(parsed.data);
   const problem = attentionAnswerProblem(
-    { form: condition.form, options, other: condition.other },
+    { form: condition.form, options, requiresTextOptions, other: condition.other },
     { choose: chosen, text: parsed.data?.text ?? '' }
   );
   if (problem !== undefined)

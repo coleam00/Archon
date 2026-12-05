@@ -9,6 +9,7 @@ import {
   OTHER_ATTENTION_OPTION,
   attentionFormSchema,
   attentionLabelsSchema,
+  attentionOptionIdSchema,
   attentionOptionSchema,
   attentionRecommendationSchema,
   type AttentionForm,
@@ -93,6 +94,31 @@ export const attentionAnsweringRunSchema = z.object({
 export type AttentionAnsweringRun = z.infer<typeof attentionAnsweringRunSchema>;
 
 /**
+ * Stored option shape in `metadata.wait.options`: omits `requires_text` so older binaries
+ * that parse `options[]` strictly (4 keys: `id`, `label`, `does`, `value`) still read the wait.
+ * Text requirements live at top-level `requiresTextOptions`, which older `readWorkflowWaitContext`
+ * filters out via `workflowWaitContextKeys`.
+ */
+export const persistedAttentionOptionSchema = attentionOptionSchema.omit({ requires_text: true });
+export type PersistedAttentionOption = z.infer<typeof persistedAttentionOptionSchema>;
+
+/** Split authored options into the 4-key persisted option shape and top-level `requiresTextOptions`. */
+export function splitPersistedAttentionOptions(options: readonly AttentionOption[]): {
+  options: PersistedAttentionOption[];
+  requiresTextOptions?: string[];
+} {
+  const requiresTextOptions: string[] = [];
+  const persisted = options.map(({ requires_text, ...option }) => {
+    if (requires_text === true) requiresTextOptions.push(option.id);
+    return option;
+  });
+  return {
+    options: persisted,
+    ...(requiresTextOptions.length > 0 ? { requiresTextOptions } : {}),
+  };
+}
+
+/**
  * An attention wait paused before answers existed has only `waitingSince` and `message`:
  * no `pauseId`, it reads as the `message` form, and only `resume` continues it. A newer
  * wait carries its occurrence, its form, resolved options and recommendation, and once
@@ -108,7 +134,8 @@ const workflowWaitAttentionFields = {
   message: z.string().trim().min(1),
   pauseId: z.string().min(1).optional(),
   form: attentionFormSchema.optional(),
-  options: z.array(attentionOptionSchema).optional(),
+  options: z.array(persistedAttentionOptionSchema).optional(),
+  requiresTextOptions: z.array(attentionOptionIdSchema).optional(),
   other: z.literal(true).optional(),
   recommendation: attentionRecommendationSchema.optional(),
   answer: attentionAnswerSchema.optional(),
@@ -214,8 +241,15 @@ export function pausedUsageLimitWait(
   return wait?.kind === 'quota' ? wait : undefined;
 }
 
+/** An option as a wait or queue item carries it (`requires_text` on waits, `requiresText` on items). */
+type AnswerableOption = AttentionOption & { requiresText?: boolean };
+
 /** The form and literal options an attention wait declares, paused or authored. */
-type AttentionDeclaration = { form?: AttentionForm; options?: readonly AttentionOption[] };
+type AttentionDeclaration = {
+  form?: AttentionForm;
+  options?: readonly AnswerableOption[];
+  requiresTextOptions?: readonly string[];
+};
 
 /** The form an attention wait is answered in; a wait from before forms is a message. */
 export function attentionForm(wait: AttentionDeclaration): AttentionForm {
@@ -223,15 +257,22 @@ export function attentionForm(wait: AttentionDeclaration): AttentionForm {
 }
 
 /** The ids an attention wait's answer may choose from: none for a message. */
-export function attentionOptions(wait: AttentionDeclaration): readonly AttentionOption[] {
+export function attentionOptions(wait: AttentionDeclaration): readonly AnswerableOption[] {
   switch (attentionForm(wait)) {
     case 'message':
       return [];
     case 'approval':
       return APPROVAL_ATTENTION_OPTIONS;
     case 'select':
-    case 'multi_select':
-      return wait.options ?? [];
+    case 'multi_select': {
+      const options = wait.options ?? [];
+      const flagged = wait.requiresTextOptions;
+      if (flagged === undefined || flagged.length === 0) return options;
+      const flaggedSet = new Set(flagged);
+      return options.map(option =>
+        flaggedSet.has(option.id) ? { ...option, requires_text: true } : option
+      );
+    }
   }
 }
 
@@ -283,6 +324,23 @@ function otherTextProblem(
 }
 
 /**
+ * Why an answer choosing an option with `requires_text` / `requiresText` is refused,
+ * or undefined when it carries non-empty text or no chosen option requires text.
+ */
+function optionTextProblem(
+  options: readonly AnswerableOption[],
+  choose: readonly string[],
+  text: string
+): string | undefined {
+  if (text.trim() !== '') return undefined;
+  const missing = choose.find(id => {
+    const option = options.find(candidate => candidate.id === id);
+    return option?.requiresText === true || option?.requires_text === true;
+  });
+  return missing === undefined ? undefined : `needs text with option '${missing}'.`;
+}
+
+/**
  * Why `answer` does not answer `wait`, or undefined when it does. Every answer surface,
  * and a dry run's authored answer, holds this one rule.
  */
@@ -291,11 +349,13 @@ export function attentionAnswerProblem(
   answer: { choose: readonly string[]; text: string }
 ): string | undefined {
   const form = attentionForm(wait);
-  const declared = attentionOptions(wait).map(option => option.id);
+  const declaredOptions = attentionOptions(wait);
+  const declared = declaredOptions.map(option => option.id);
   return (
     attentionChoiceProblem(form, declared, answer.choose) ??
     messageTextProblem(form, answer.text) ??
-    otherTextProblem(wait.other, answer.choose, answer.text)
+    otherTextProblem(wait.other, answer.choose, answer.text) ??
+    optionTextProblem(declaredOptions, answer.choose, answer.text)
   );
 }
 

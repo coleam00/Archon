@@ -25,7 +25,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureWorkflowCommand } from '../test-support/command';
-import { workflowAnswerCommand, workflowGetCommand, workflowRunCommand } from './workflow';
+import {
+  workflowAnswerCommand,
+  workflowAnswerRefCommand,
+  workflowGetCommand,
+  workflowRunCommand,
+} from './workflow';
 import { workflowAttentionCommand, type WorkflowAttentionOptions } from './workflow-attention';
 import { attentionStreamText } from './workflow-attention-text';
 
@@ -387,7 +392,7 @@ test('a run that completes with a failed outcome says why on its watch line and 
 }, 30_000);
 
 test('a run started and answered by another process reaches the watch from the store alone; the quiet watch writes its open ask, and --after replays it', async () => {
-  const fixture = makeFixture({ 'watch-ask': ASK });
+  const fixture = makeFixture({ 'watch-ask': ASK, 'watch-red': RED });
   const watch = startWatch(fixture);
   await watch.next('ready', line => line.type === 'ready');
   await inProcess(fixture, async (host, stdout) => {
@@ -439,6 +444,17 @@ test('a run started and answered by another process reaches the watch from the s
       expect(replay.lines.filter(ofRun(runId, 'attention'))).toEqual([]);
     } finally {
       expect(await replay.stop()).toBe(0);
+    }
+
+    // A quiet watch takes `--after` too: a run that ended before it started still reaches it.
+    await runInProcess(host, fixture, 'watch-red');
+    const quietReplay = cliWatchInProcess(host, fixture, stdout, { after: String(opened.cursor) });
+    try {
+      expect(
+        await quietReplay.next('quiet replayed terminal', ofWorkflow('watch-red', 'terminal'))
+      ).toMatchObject({ status: 'completed', outcome: 'failed', needs: 'look' });
+    } finally {
+      expect(await quietReplay.stop()).toBe(0);
     }
   });
 }, 60_000);
@@ -545,3 +561,69 @@ test('fan-out questions have independent stream identities and resolve second fi
     }
   });
 }, 30_000);
+
+test('answering an ask that no binding watches resolves it and says the follow-up was skipped', async () => {
+  const askSpec = JSON.stringify({
+    summary: 'planned',
+    asks: [
+      {
+        question: 'Keep the flag?',
+        context: 'No trigger binding watches asks in this project.',
+        options: [
+          { id: 'keep', does: 'Keep it.', cost: 'None.' },
+          { id: 'drop', does: 'Drop it.', cost: 'Breaks callers.' },
+        ],
+        recommendation: { option: 'keep', why: 'Safe.' },
+        artifacts: [],
+      },
+    ],
+  });
+  const fixture = makeFixture({
+    'leave-ask':
+      'name: leave-ask\ndescription: Leaves one ask.\nmutates_checkout: false\n' +
+      'returns: { node: decide, asks: asks }\nnodes:\n' +
+      `  - id: decide\n    bash: |\n      echo '${askSpec}'\n` +
+      '    output_format:\n      type: object\n      properties:\n        summary: { type: string }\n      required: [summary]\n',
+  });
+  await inProcess(fixture, async host => {
+    // Initialize schema before starting the watcher so the SQLite store exists.
+    expect(
+      await workflowAttentionCommand(host, fixture.projectRoot, undefined, {
+        json: true,
+        labels: [],
+      })
+    ).toBe(0);
+    const watch = await watchInProcess(host);
+    try {
+      await workflowRunCommand(host, fixture.projectRoot, 'leave-ask', 'go', {
+        folder: true,
+        item: 'issue-1',
+      }).catch(() => undefined);
+      const opened = await watch.next(
+        'ask attention',
+        line =>
+          line.type === 'attention' &&
+          typeof (line.item as { ref?: unknown } | undefined)?.ref === 'string' &&
+          (line.item as { ref: string }).ref.startsWith('ask:')
+      );
+      const askRef = (opened.item as { ref: string }).ref;
+      expect(
+        await workflowAnswerRefCommand(
+          host,
+          { ref: askRef, selection: { choose: ['keep'] } },
+          false
+        )
+      ).toBe(0);
+      expect(
+        await watch.next('ask resolved', line => line.type === 'resolved' && line.ref === askRef)
+      ).toMatchObject({
+        type: 'resolved',
+        ref: askRef,
+        reason: 'answered',
+        followUp: { status: 'skipped', reason: 'no_matching_binding' },
+      });
+    } finally {
+      await watch.close();
+    }
+  });
+}, 60_000);

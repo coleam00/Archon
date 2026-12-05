@@ -102,16 +102,17 @@ function staleAnswer(
   if (persisted.owner === 'node' && ctx.priorCompletedNodes === undefined) return undefined;
   const condition = waitCondition(node.wait);
   if (condition.kind !== 'attention') return undefined;
-  const { options = [], recommendation } = resolveAttentionDeclaration(
-    node.id,
-    condition,
-    ctx.nodeOutputs
-  );
+  const {
+    options = [],
+    requiresTextOptions,
+    recommendation,
+  } = resolveAttentionDeclaration(node.id, condition, ctx.nodeOutputs);
   const same =
     render(condition.message).trim() === persisted.message &&
     condition.form === attentionForm(persisted) &&
     // Key order is not part of the question: a store may reorder object keys (jsonb does).
     isDeepStrictEqual(options, persisted.options ?? []) &&
+    isDeepStrictEqual(requiresTextOptions ?? [], persisted.requiresTextOptions ?? []) &&
     isDeepStrictEqual(recommendation, persisted.recommendation);
   if (same) return undefined;
   const changed =
@@ -262,7 +263,7 @@ function renderUntil(pass: WaitPass, timestamp: string): string {
 
 function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 'attention' }>) {
   const { node, render, discarded } = pass;
-  const { message, options, recommendation, labels } = resolveAttentionAsk(
+  const { message, options, requiresTextOptions, recommendation, labels } = resolveAttentionAsk(
     node.id,
     condition,
     pass.ctx.nodeOutputs,
@@ -275,6 +276,7 @@ function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 
     pauseId: randomUUID(),
     form: condition.form,
     ...(options !== undefined ? { options } : {}),
+    ...(requiresTextOptions !== undefined ? { requiresTextOptions } : {}),
     ...(condition.other === true ? { other: true as const } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),
     ...(labels !== undefined ? { labels } : {}),

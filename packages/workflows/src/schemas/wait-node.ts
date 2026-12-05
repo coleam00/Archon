@@ -15,7 +15,7 @@ import { MAX_DURABLE_WAIT_MS } from './durable-wait';
 export const attentionFormSchema = z.enum(['message', 'approval', 'select', 'multi_select']);
 export type AttentionForm = z.infer<typeof attentionFormSchema>;
 
-const attentionOptionIdSchema = z
+export const attentionOptionIdSchema = z
   .string()
   .regex(
     AGENT_ID_REGEX,
@@ -33,6 +33,7 @@ export const attentionOptionSchema = z.strictObject({
   label: z.string().min(1).optional(),
   does: z.string().min(1).optional(),
   value: jsonValueSchema.optional(),
+  requires_text: z.boolean().optional(),
 });
 export type AttentionOption = z.infer<typeof attentionOptionSchema>;
 

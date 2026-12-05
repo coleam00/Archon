@@ -74,7 +74,7 @@ export interface WorkflowAttentionOptions {
    * the notices emitted in that window, or count them with `countBy`.
    */
   notices?: boolean;
-  /** With `watch` and `protocol`: replay readable feed events strictly after this cursor. */
+  /** With `watch`: replay readable feed events strictly after this cursor. */
   after?: string;
 }
 
@@ -270,7 +270,7 @@ function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
     needs('--notices', '--watch, or --since to list the notices of a window');
   if (opts.notices && opts.protocol)
     throw new Error('workflow attention --watch takes --notices or --protocol, not both');
-  if (opts.after !== undefined && !opts.protocol) needs('--after', '--watch --protocol');
+  if (opts.after !== undefined && !opts.watch) needs('--after', '--watch');
   if (opts.since !== undefined && opts.countBy === undefined && !opts.notices)
     needs('--since', '--count-by or --notices');
   if (opts.since !== undefined && opts.watch)

@@ -36,6 +36,7 @@ import {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
+import { createCurrentFactsReader } from './attention-facts';
 import { wakerAbsence } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
@@ -76,6 +77,7 @@ export function attentionQueueSource<
 } {
   return {
     store,
+    readCurrentFacts: createCurrentFactsReader(store),
     itemsWithoutRun: async () => [
       ...(await openAskItems(store)),
       ...(await overdueWaitItems(store)),
@@ -160,10 +162,11 @@ export function withNoWakerItem<
 /** What the attention watch takes from a host's queue source: everything but the store. */
 export function watchSource(
   source: AttentionQueueSource
-): Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
+): Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun' | 'readCurrentFacts'> {
   return {
     branchOf: source.branchOf,
     ...(source.itemsWithoutRun === undefined ? {} : { itemsWithoutRun: source.itemsWithoutRun }),
+    ...(source.readCurrentFacts === undefined ? {} : { readCurrentFacts: source.readCurrentFacts }),
   };
 }
 

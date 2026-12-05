@@ -6132,6 +6132,7 @@ export interface components {
             label?: string;
             does?: string;
             value?: unknown;
+            requires_text?: boolean;
           }[];
           /** @enum {boolean} */
           other?: true;
@@ -6651,6 +6652,7 @@ export interface components {
           /** @description What this option costs: what is given up, what breaks, what has to follow. */
           cost: string;
           label?: string;
+          requires_text?: boolean;
         }[];
         waits?: string;
         ends?: string[];
@@ -6998,6 +7000,7 @@ export interface components {
                   label?: string;
                   does?: string;
                   value?: unknown;
+                  requires_text?: boolean;
                 }[]
               | string;
             recommendation?:
@@ -7924,6 +7927,7 @@ export interface components {
             does?: string;
             value?: unknown;
           }[];
+          requiresTextOptions?: string[];
           /** @enum {boolean} */
           other?: true;
           recommendation?: {
@@ -8081,6 +8085,7 @@ export interface components {
             does?: string;
             value?: unknown;
           }[];
+          requiresTextOptions?: string[];
           /** @enum {boolean} */
           other?: true;
           recommendation?: {
@@ -8190,6 +8195,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           run?: {
             id: string;
             workflow: string;
@@ -8216,7 +8226,9 @@ export interface components {
             label?: string;
             does?: string;
             value?: unknown;
+            requires_text?: boolean;
             cost?: string;
+            requiresText?: boolean;
           }[];
           /** @enum {boolean} */
           other?: true;
@@ -8261,6 +8273,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           run: {
             id: string;
             workflow: string;
@@ -8303,6 +8320,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           run: {
             id: string;
             workflow: string;
@@ -8346,6 +8368,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           run: {
             id: string;
             workflow: string;
@@ -8396,6 +8423,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           run: {
             id: string;
             workflow: string;
@@ -8441,6 +8473,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           waitingIn: {
             runId: string;
             workflow: string;
@@ -8474,6 +8511,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           stoppedIn: {
             runId: string;
             workflow: string;
@@ -8538,6 +8580,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           start: {
             receiptId: string;
             bindingId: string;
@@ -8583,6 +8630,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           start: {
             receiptId: string;
             bindingId: string;
@@ -8614,6 +8666,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           start: {
             requestId: string;
             resource: string;
@@ -8643,6 +8700,11 @@ export interface components {
           };
           /** Format: date-time */
           pausedAt: string | null;
+          stale?: {
+            reasons: string[];
+            /** Format: date-time */
+            detectedAt?: string;
+          };
           continuations: {
             runId: string;
             workflow: string;
@@ -8743,6 +8805,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run?: {
               id: string;
               workflow: string;
@@ -8769,7 +8836,9 @@ export interface components {
               label?: string;
               does?: string;
               value?: unknown;
+              requires_text?: boolean;
               cost?: string;
+              requiresText?: boolean;
             }[];
             /** @enum {boolean} */
             other?: true;
@@ -8814,6 +8883,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run: {
               id: string;
               workflow: string;
@@ -8856,6 +8930,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run: {
               id: string;
               workflow: string;
@@ -8899,6 +8978,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run: {
               id: string;
               workflow: string;
@@ -8949,6 +9033,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run: {
               id: string;
               workflow: string;
@@ -8994,6 +9083,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             waitingIn: {
               runId: string;
               workflow: string;
@@ -9027,6 +9121,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             stoppedIn: {
               runId: string;
               workflow: string;
@@ -9091,6 +9190,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             start: {
               receiptId: string;
               bindingId: string;
@@ -9136,6 +9240,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             start: {
               receiptId: string;
               bindingId: string;
@@ -9167,6 +9276,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             start: {
               requestId: string;
               resource: string;
@@ -9196,6 +9310,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             continuations: {
               runId: string;
               workflow: string;
@@ -9448,6 +9567,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run?: {
               id: string;
               workflow: string;
@@ -9474,7 +9598,9 @@ export interface components {
               label?: string;
               does?: string;
               value?: unknown;
+              requires_text?: boolean;
               cost?: string;
+              requiresText?: boolean;
             }[];
             /** @enum {boolean} */
             other?: true;
@@ -9519,6 +9645,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run: {
               id: string;
               workflow: string;
@@ -9561,6 +9692,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run: {
               id: string;
               workflow: string;
@@ -9604,6 +9740,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run: {
               id: string;
               workflow: string;
@@ -9654,6 +9795,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             run: {
               id: string;
               workflow: string;
@@ -9699,6 +9845,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             waitingIn: {
               runId: string;
               workflow: string;
@@ -9732,6 +9883,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             stoppedIn: {
               runId: string;
               workflow: string;
@@ -9796,6 +9952,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             start: {
               receiptId: string;
               bindingId: string;
@@ -9841,6 +10002,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             start: {
               receiptId: string;
               bindingId: string;
@@ -9872,6 +10038,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             start: {
               requestId: string;
               resource: string;
@@ -9901,6 +10072,11 @@ export interface components {
             };
             /** Format: date-time */
             pausedAt: string | null;
+            stale?: {
+              reasons: string[];
+              /** Format: date-time */
+              detectedAt?: string;
+            };
             continuations: {
               runId: string;
               workflow: string;
@@ -10499,6 +10675,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               run?: {
                 id: string;
                 workflow: string;
@@ -10525,7 +10706,9 @@ export interface components {
                 label?: string;
                 does?: string;
                 value?: unknown;
+                requires_text?: boolean;
                 cost?: string;
+                requiresText?: boolean;
               }[];
               /** @enum {boolean} */
               other?: true;
@@ -10570,6 +10753,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               run: {
                 id: string;
                 workflow: string;
@@ -10612,6 +10800,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               run: {
                 id: string;
                 workflow: string;
@@ -10655,6 +10848,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               run: {
                 id: string;
                 workflow: string;
@@ -10705,6 +10903,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               run: {
                 id: string;
                 workflow: string;
@@ -10756,6 +10959,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               waitingIn: {
                 runId: string;
                 workflow: string;
@@ -10789,6 +10997,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               stoppedIn: {
                 runId: string;
                 workflow: string;
@@ -10853,6 +11066,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               start: {
                 receiptId: string;
                 bindingId: string;
@@ -10898,6 +11116,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               start: {
                 receiptId: string;
                 bindingId: string;
@@ -10929,6 +11152,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               start: {
                 requestId: string;
                 resource: string;
@@ -10958,6 +11186,11 @@ export interface components {
               };
               /** Format: date-time */
               pausedAt: string | null;
+              stale?: {
+                reasons: string[];
+                /** Format: date-time */
+                detectedAt?: string;
+              };
               continuations: {
                 runId: string;
                 workflow: string;
@@ -11474,6 +11707,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 run?: {
                   id: string;
                   workflow: string;
@@ -11500,7 +11738,9 @@ export interface components {
                   label?: string;
                   does?: string;
                   value?: unknown;
+                  requires_text?: boolean;
                   cost?: string;
+                  requiresText?: boolean;
                 }[];
                 /** @enum {boolean} */
                 other?: true;
@@ -11545,6 +11785,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 run: {
                   id: string;
                   workflow: string;
@@ -11587,6 +11832,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 run: {
                   id: string;
                   workflow: string;
@@ -11630,6 +11880,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 run: {
                   id: string;
                   workflow: string;
@@ -11680,6 +11935,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 run: {
                   id: string;
                   workflow: string;
@@ -11731,6 +11991,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 waitingIn: {
                   runId: string;
                   workflow: string;
@@ -11764,6 +12029,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 stoppedIn: {
                   runId: string;
                   workflow: string;
@@ -11828,6 +12098,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 start: {
                   receiptId: string;
                   bindingId: string;
@@ -11873,6 +12148,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 start: {
                   receiptId: string;
                   bindingId: string;
@@ -11904,6 +12184,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 start: {
                   requestId: string;
                   resource: string;
@@ -11933,6 +12218,11 @@ export interface components {
                 };
                 /** Format: date-time */
                 pausedAt: string | null;
+                stale?: {
+                  reasons: string[];
+                  /** Format: date-time */
+                  detectedAt?: string;
+                };
                 continuations: {
                   runId: string;
                   workflow: string;
@@ -11977,6 +12267,31 @@ export interface components {
                 nodePath: string;
               } | null;
               answeredAt: string | null;
+              followUp?:
+                | {
+                    /** @enum {string} */
+                    status: 'started';
+                    runs: {
+                      runId: string;
+                      workflow: string;
+                    }[];
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'pending';
+                    receiptIds: string[];
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'skipped';
+                    /** @enum {string} */
+                    reason:
+                      | 'no_matching_binding'
+                      | 'waiting_for_other_asks'
+                      | 'start_refused'
+                      | 'no_continuation';
+                    details?: string[];
+                  };
             }
           | {
               /** @enum {string} */
@@ -13692,6 +14007,7 @@ export interface components {
               label?: string;
               does?: string;
               cost?: string;
+              requires_text?: boolean;
             }[]
           | null;
         nodes: {

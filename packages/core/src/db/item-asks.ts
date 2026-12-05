@@ -226,25 +226,40 @@ async function recordSettlement(
   closedAs: readonly (string | null)[],
   startsOnSettle: StartsOnSettle | undefined
 ): Promise<readonly SourceReceiptAcceptance[]> {
+  let receipts: readonly SourceReceiptAcceptance[] = [];
+  const storedIds = new Map<SourceReceiptAcceptance, string>();
+  if (startsOnSettle !== undefined) {
+    // Read after this close, so the closing ask carries its answer.
+    const settledSet = await query<AskRow>(
+      'SELECT * FROM remote_agent_item_asks WHERE run_id = $1 ORDER BY position',
+      [runId]
+    );
+    const itemId = settledSet.rows[0]?.item_id;
+    receipts = startsOnSettle(
+      settledSet.rows.map(readAskOrThrow),
+      await readRunMetadataIn(query, runId),
+      itemId === undefined ? [] : await readItemAsksIn(query, itemId)
+    );
+    for (const receipt of receipts) {
+      storedIds.set(receipt, (await insertStartReceipt(query, receipt)).receiptId);
+    }
+    await recordRefusedHandoffStops(query, receipts);
+  }
+  const receiptIds = receipts
+    .filter(acceptance => acceptance.bindings.length > 0)
+    .map(acceptance => storedIds.get(acceptance) ?? acceptance.receipt.id);
+  const refusedReasons = receipts.flatMap(acceptance =>
+    (acceptance.evaluatedBindings ?? []).flatMap(evaluated =>
+      evaluated.status === 'rejected' ? [evaluated.reason] : []
+    )
+  );
   const data: AsksSettledData = {
     answered: closedAs.filter(as => as === 'answered').length,
     withdrawn: closedAs.filter(as => as === 'withdrawn').length,
+    receiptIds,
+    ...(refusedReasons.length > 0 ? { refusedReasons } : {}),
   };
   await insertWorkflowEvent(query, { workflow_run_id: runId, event_type: 'asks_settled', data });
-  if (startsOnSettle === undefined) return [];
-  // Read after this close, so the closing ask carries its answer.
-  const settledSet = await query<AskRow>(
-    'SELECT * FROM remote_agent_item_asks WHERE run_id = $1 ORDER BY position',
-    [runId]
-  );
-  const itemId = settledSet.rows[0]?.item_id;
-  const receipts = startsOnSettle(
-    settledSet.rows.map(readAskOrThrow),
-    await readRunMetadataIn(query, runId),
-    itemId === undefined ? [] : await readItemAsksIn(query, itemId)
-  );
-  for (const receipt of receipts) await insertStartReceipt(query, receipt);
-  await recordRefusedHandoffStops(query, receipts);
   return receipts;
 }
 

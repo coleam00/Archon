@@ -498,4 +498,64 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       await harness.close();
     }
   });
+
+  test('asks_settled event records the stored receiptId when insertStartReceipt replays an existing receipt', async () => {
+    const harness = await makeHarness();
+    try {
+      const runId = await completeWithAsks(harness, [ask('Ship it?')]);
+      const [ref] = await openRefs(harness);
+      const existingId = randomUUID();
+      const replayedId = randomUUID();
+      const sharedReceiptFields = {
+        sourceInstanceId: 'replay-test-source',
+        deliveryId: runId,
+        contentDigest: 'replay-digest',
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+      };
+      const makeAcceptance = (id: string): SourceReceiptAcceptance => ({
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: 'build',
+            bindingRevision: null,
+            hostId: 'factory-host',
+            runAsUserId: 'factory-operator',
+            resource: 'build',
+            capacity: 1,
+            overlap: 'queue',
+            launch: {
+              cwd: PROJECT_CWD,
+              workflowName: 'build',
+              inputs: {},
+              isolation: { kind: 'default' },
+            },
+          },
+        ],
+        receipt: { id, ...sharedReceiptFields },
+      });
+      await harness.store.acceptStartReceipt(makeAcceptance(existingId));
+
+      const itemAsks = await import('./item-asks');
+      await itemAsks.answerItemAsk(
+        {
+          askId: (ref ?? '').slice('ask:'.length),
+          answer: { decision: 'keep', text: '' },
+          via: 'cli',
+          by: null,
+          fromRun: null,
+        },
+        () => [makeAcceptance(replayedId)]
+      );
+
+      const events = await settledEvents(harness, runId);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ receiptIds: [existingId] });
+      expect(await harness.store.getStartReceipt(existingId)).not.toBeNull();
+      expect(await harness.store.getStartReceipt(replayedId)).toBeNull();
+    } finally {
+      await harness.close();
+    }
+  });
 }

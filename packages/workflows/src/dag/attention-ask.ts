@@ -1,7 +1,7 @@
 import type { NodeOutput } from '../schemas';
+import type { PersistedAttentionOption } from '../schemas/run-wait';
 import {
   type AttentionLabels,
-  type AttentionOption,
   type AttentionRecommendation,
   type WaitCondition,
 } from '../schemas/wait-node';
@@ -15,7 +15,8 @@ export function resolveAttentionAsk(
   render: (text: string) => string
 ): {
   message: string;
-  options?: AttentionOption[];
+  options?: PersistedAttentionOption[];
+  requiresTextOptions?: string[];
   recommendation?: AttentionRecommendation;
   labels?: AttentionLabels;
 } {
@@ -23,7 +24,11 @@ export function resolveAttentionAsk(
   if (message === '') {
     throw new Error(`Wait node '${nodeId}' resolved 'attention' to an empty message`);
   }
-  const { options, recommendation } = resolveAttentionDeclaration(nodeId, condition, nodeOutputs);
+  const { options, requiresTextOptions, recommendation } = resolveAttentionDeclaration(
+    nodeId,
+    condition,
+    nodeOutputs
+  );
   const labels =
     condition.labels === undefined
       ? undefined
@@ -33,6 +38,7 @@ export function resolveAttentionAsk(
   return {
     message,
     ...(options !== undefined ? { options } : {}),
+    ...(requiresTextOptions !== undefined ? { requiresTextOptions } : {}),
     ...(recommendation !== undefined ? { recommendation } : {}),
     ...(labels !== undefined ? { labels } : {}),
   };
