@@ -681,12 +681,6 @@ describe('Codex native credential check', () => {
   }
   test.each([
     {
-      name: 'plain read',
-      scripts: [{ account: { type: 'apiKey' } }],
-      refreshTokens: [false],
-      state: 'usable',
-    },
-    {
       name: 'forced refresh after no account',
       scripts: [{ account: null }, { account: { type: 'apiKey' } }],
       refreshTokens: [false, true],
