@@ -207,9 +207,7 @@ async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> 
   )
     return null;
   const predecessor = await workflowDb.getWorkflowRun(run.adopted_from_run_id);
-  return predecessor?.codebase_id === run.codebase_id && predecessor.codebase_id !== null
-    ? predecessor.id
-    : null;
+  return predecessor?.codebase_id === run.codebase_id ? predecessor.id : null;
 }
 
 export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
