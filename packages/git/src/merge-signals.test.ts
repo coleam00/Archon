@@ -37,13 +37,8 @@ import { toBranchName, toRepoPath, toWorktreePath } from './types';
 
 const trackTempRoot = trackTempRoots();
 
-// A commit starts `git maintenance run --auto --detach`. From git 2.54 that includes
-// worktree-prune, which deletes a `.git/worktrees/<name>` that has no `locked` or `gitdir`
-// file yet: exactly the state a `worktree add` right after the commit is in, so the add
-// fails with "could not open .../locked" (#6628). The fixtures need no maintenance.
 function git(cwd: string, ...args: string[]): string {
-  const config = ['-c', 'maintenance.auto=false', '-c', 'user.email=t@e.com', '-c', 'user.name=T'];
-  const result = Bun.spawnSync(['git', ...config, ...args], {
+  const result = Bun.spawnSync(['git', '-c', 'user.email=t@e.com', '-c', 'user.name=T', ...args], {
     cwd,
     stdout: 'pipe',
     stderr: 'pipe',

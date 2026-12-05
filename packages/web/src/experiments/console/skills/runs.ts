@@ -4,10 +4,13 @@ export type { ListRunsOptions, RunsAttention } from '../primitives/run';
 import { requestJson, buildApiUrl } from '../lib/http';
 import { isItemAsk, toOwnerLostHolders, toRun, type Run } from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
+import type { KnownPath } from '../lib/run-paths';
 import type { components } from '@/lib/api.generated';
 
 type DashboardRunsResponse = components['schemas']['DashboardRunsResponse'];
 export type RunCounts = DashboardRunsResponse['counts'];
+export type EndTurnStalls =
+  paths['/api/workflows/runs/{runId}/end-turn']['post']['requestBody']['content']['application/json']['stalls'];
 
 function normalizeCounts(c: Partial<RunCounts>): RunCounts {
   return {
@@ -61,17 +64,27 @@ export async function listGlobalCounts(): Promise<RunCounts> {
 
 export async function getRun(
   id: string
-): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[] }> {
+): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[]; knownPaths: KnownPath[] }> {
   const res = await requestJson('/api/workflows/runs/{runId}', 'get', { params: { runId: id } });
   return {
     run: toRun(res.run),
     events: res.events.map(toRunEvent),
     nodes: res.run.nodes,
+    knownPaths: res.run.known_paths,
   };
 }
 
 export async function cancelRun(id: string): Promise<void> {
   await requestJson('/api/workflows/runs/{runId}/cancel', 'post', { params: { runId: id } });
+}
+
+/** Records a request to end stalled tool turns; resolves to the server's account of it. */
+export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise<string> {
+  const res = await requestJson('/api/workflows/runs/{runId}/end-turn', 'post', {
+    params: { runId: id },
+    body: { stalls },
+  });
+  return res.message;
 }
 
 type RespondWorkflowRunBody = components['schemas']['RespondWorkflowRunBody'];

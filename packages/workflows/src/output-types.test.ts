@@ -360,7 +360,7 @@ nodes:
   await writePackWorkflow('other', 'alpha-flow', workflow.replace('check', '../bad/name'));
   await writeFile(target, workflow.replace('check', 'missing'));
   await expect(generate({ target, out: 'bad.ts' })).rejects.toThrow(
-    'alpha/.shared/schemas/missing.yaml'
+    join('alpha', '.shared', 'schemas', 'missing.yaml')
   );
 });
 
@@ -421,7 +421,7 @@ nodes:
   }
   for (const [index, name] of ['first', 'second'].entries()) {
     await expect(generate({ target: paths[index]!, out: 'bad.ts' })).rejects.toThrow(
-      `both/.shared/schemas/missing-${name}.yaml`
+      join('both', '.shared', 'schemas', `missing-${name}.yaml`)
     );
   }
 });
@@ -441,5 +441,5 @@ test('CHECK-21 INTEG-5 single-file types report the discovery error of a workflo
       target: join(cwd, '.archon', 'workflows', 'linked', 'flow', 'flow.yaml'),
       out: 'bad.ts',
     })
-  ).rejects.toThrow('linked/.shared/schemas/missing.yaml');
+  ).rejects.toThrow(join('linked', '.shared', 'schemas', 'missing.yaml'));
 });

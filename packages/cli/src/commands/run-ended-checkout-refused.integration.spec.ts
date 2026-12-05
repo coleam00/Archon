@@ -107,7 +107,7 @@ printf '{"outcome": "return"}'`
     const fired = await fixture.cli(route.trigger, [
       'trigger',
       'fire',
-      '--config',
+      '--binding',
       join(fixture.home, 'triggers', 'after-pinned.json'),
     ]);
     expect(fired.exitCode).not.toBe(0);

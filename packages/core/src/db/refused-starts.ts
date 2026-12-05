@@ -108,7 +108,7 @@ async function laterStepStarts(): Promise<Set<string>> {
   );
   return new Set(
     later.rows
-      .filter(row => launchRunsStep(row.launch ?? null))
+      .filter(row => launchRunsStep(row.launch ?? null) === 'step')
       .map(row => JSON.stringify([String(row.receipt_id), row.binding_id]))
   );
 }

@@ -374,6 +374,53 @@ describe('loop node completion channels', () => {
     expect(calls).toBe(2);
   });
 
+  for (const mode of ['stream', 'batch'] as const) {
+    it(`marks the relayed loop text with the step its provider events use (${mode})`, async () => {
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'Working. <promise>COMPLETE</promise>' };
+        yield { type: 'result', sessionId: 's-relay' };
+      });
+      const store = createMockStore();
+      const platform = createMockPlatform();
+      platform.getStreamingMode.mockReturnValue(mode);
+
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          platform,
+          cwd: testDir,
+          workflow: {
+            name: 'dag-loop-relay',
+            nodes: [
+              {
+                id: 'my-loop',
+                kind: 'loop',
+                loop: {
+                  fresh_context: false,
+                  prompt: 'Keep working.',
+                  max_iterations: 2,
+                  until: 'COMPLETE',
+                },
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun('loop-relay'),
+        })
+      );
+
+      const recordedSteps = new Set(
+        persistedEvents(store)
+          .filter(event => event.event_type === 'provider_event')
+          .map(event => event.step_name)
+      );
+      expect([...recordedSteps]).toEqual(['my-loop']);
+      const marked = platform.sendMessage.mock.calls
+        .filter(([, , metadata]) => metadata?.nodeText !== undefined)
+        .map(([, message, metadata]) => [message, metadata?.nodeText]);
+      expect(marked).toEqual([['Working.', { stepName: 'my-loop' }]]);
+    });
+  }
+
   it('skips until_bash on an iteration whose until signal already fired', async () => {
     // Parity with executeLoopGroupNode's identical short-circuit (see the
     // loop_group "EDGE G" test). The variants disagreed until #2563: `loop:` ran

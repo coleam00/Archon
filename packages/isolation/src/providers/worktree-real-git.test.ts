@@ -41,6 +41,7 @@ import * as gitModule from '@archon/git';
 
 import { WorktreeProvider } from './worktree';
 import { postCheckoutHookExists } from './worktree/setup-lock';
+import { gitListsConfiguredHooks } from './git-hook-support';
 import type { IsolationRequest } from '../types';
 import {
   isKnownIsolationError,
@@ -218,8 +219,7 @@ describe('WorktreeProvider against real git', () => {
     await git(templateRepo, 'config', 'commit.gpgsign', 'false');
     await writeFile(join(templateRepo, 'README.md'), '# fixture\n');
     await git(templateRepo, 'add', 'README.md');
-    // Detached maintenance can delete its lock file while a test copies this template.
-    await git(templateRepo, '-c', 'maintenance.auto=false', 'commit', '-qm', 'initial commit');
+    await git(templateRepo, 'commit', '-qm', 'initial commit');
     await git(templateRepo, 'branch', TASK_BRANCH);
   });
 
@@ -331,22 +331,26 @@ describe('WorktreeProvider against real git', () => {
     expect(await registeredWorktrees()).toContain(resolve(worktreePath));
   });
 
-  test('preserves output when a configured hook removes the index', async () => {
-    const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
-    await git(repoPath, 'config', 'hook.provider.event', 'post-checkout');
-    await git(
-      repoPath,
-      'config',
-      'hook.provider.command',
-      'gd=$(git rev-parse --absolute-git-dir); rm "$gd/index"; printf configured-work > notes.txt; echo configured-hook-failure >&2; exit 42'
-    );
+  // An older git never runs a hook defined in config, so there is nothing to preserve.
+  test.skipIf(!gitListsConfiguredHooks)(
+    'preserves output when a configured hook removes the index',
+    async () => {
+      const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
+      await git(repoPath, 'config', 'hook.provider.event', 'post-checkout');
+      await git(
+        repoPath,
+        'config',
+        'hook.provider.command',
+        'gd=$(git rev-parse --absolute-git-dir); rm "$gd/index"; printf configured-work > notes.txt; echo configured-hook-failure >&2; exit 42'
+      );
 
-    const error = await provider.create(request).catch((error: unknown) => error);
-    if (!(error instanceof Error)) throw new Error('Expected configured hook failure');
-    expect(error.message).toContain('configured-hook-failure');
-    expect(await readFile(join(worktreePath, 'notes.txt'), 'utf8')).toBe('configured-work');
-    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
-  });
+      const error = await provider.create(request).catch((error: unknown) => error);
+      if (!(error instanceof Error)) throw new Error('Expected configured hook failure');
+      expect(error.message).toContain('configured-hook-failure');
+      expect(await readFile(join(worktreePath, 'notes.txt'), 'utf8')).toBe('configured-work');
+      expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+    }
+  );
 
   test.skipIf(process.platform === 'win32')(
     'allows worktree creation when the hook probe is inconclusive',

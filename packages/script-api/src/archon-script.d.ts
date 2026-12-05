@@ -2489,6 +2489,11 @@ declare module 'archon:script' {
       readonly outcome: string | null;
       readonly startedAt: string;
       readonly completedAt: string | null;
+      readonly cancelledByNode: {
+        readonly nodeId: string;
+        readonly reason: string;
+      } | null;
+      readonly observes: boolean;
       readonly cause: {
         readonly kind: 'run_ended';
         readonly runId: string;
@@ -2557,6 +2562,7 @@ declare module 'archon:script' {
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
       readonly workflow: string | null;
+      readonly role: 'step' | 'observer';
       readonly resource: string;
       readonly hostId: string;
       readonly queuedAt: string;
@@ -3326,6 +3332,11 @@ declare module 'archon:script' {
         readonly outcome: string | null;
         readonly startedAt: string;
         readonly completedAt: string | null;
+        readonly cancelledByNode: {
+          readonly nodeId: string;
+          readonly reason: string;
+        } | null;
+        readonly observes: boolean;
         readonly cause: {
           readonly kind: 'run_ended';
           readonly runId: string;
@@ -3394,6 +3405,7 @@ declare module 'archon:script' {
       readonly queued: ReadonlyArray<{
         readonly requestId: string;
         readonly workflow: string | null;
+        readonly role: 'step' | 'observer';
         readonly resource: string;
         readonly hostId: string;
         readonly queuedAt: string;
@@ -4157,6 +4169,10 @@ declare module 'archon:script' {
     readonly outcome: string | null;
     readonly startedAt: string;
     readonly completedAt: string | null;
+    readonly cancelledByNode: {
+      readonly nodeId: string;
+      readonly reason: string;
+    } | null;
     readonly result: {
       readonly kind: 'result';
       readonly value: unknown;
@@ -4532,6 +4548,16 @@ declare module 'archon:script' {
        * Left out, a fire from a run on an item inherits it.
        */
       readonly item?: string | null;
+      /**
+       * The run config layer these starts run on (`--config`), outranking the config the item
+       * carries. Relative paths resolve against the script's working directory.
+       */
+      readonly config?: string;
+      /**
+       * Tier and `@alias` rebindings for these starts (`--model <name>=<spec>`), as the flag
+       * takes them.
+       */
+      readonly model?: readonly string[];
   }
   /** A fire's receipt and the admission its binding's request got; null when it got none. */
   export interface TriggerFired {

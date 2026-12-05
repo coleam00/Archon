@@ -38,6 +38,7 @@ import {
   type ItemMergeDegraded,
 } from './schemas/item-merge';
 import { itemLandingUnresolvedSchema, resolvedItemLandingSchema } from './schemas/item-landing';
+import { observesItemRecorded } from './schemas/item-role';
 import { itemPrioritySchema } from './schemas/item-priority';
 import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
@@ -111,6 +112,8 @@ export const itemHeldBehindSchema = z.object({
 export type ItemHeldBehind = z.infer<typeof itemHeldBehindSchema>;
 
 export const itemRunSchema = runFieldsSchema.extend({
+  /** Whether this run observes its item rather than acting as one of its steps. */
+  observes: z.boolean(),
   /**
    * What started the run, read from the start receipt its start recorded: a run that
    * ended (on this item, or on an item linked to it), a node that fired it, or another
@@ -430,6 +433,7 @@ async function itemRun(
   const usage = parseRunUsage(run.metadata);
   return {
     ...runFields(run),
+    observes: observesItemRecorded(run.metadata),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,

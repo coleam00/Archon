@@ -79,10 +79,10 @@ async function insertCodebase(
 ): Promise<Codebase> {
   assertAbsoluteDefaultCwd(data.default_cwd, data.name);
   // Reading every registered project's remote identity runs git for seconds. Inside the
-  // transaction, any write another process commits meanwhile fails the INSERT with
-  // SQLITE_BUSY_SNAPSHOT and the block replays, reads included, so under steady writers it
-  // never finishes. The reads happen here; the transaction reads only rows that are new or
-  // changed since. A folder project owns no remote, so nothing is read for it.
+  // transaction it would hold SQLite's write lock that long (the adapter takes it at
+  // BEGIN), stalling every other writer on the install. The reads happen here; the
+  // transaction reads only rows that are new or changed since. A folder project owns no
+  // remote, so nothing is read for it.
   const knownIdentities =
     data.kind === 'folder'
       ? undefined
@@ -154,13 +154,11 @@ export async function removeUnregisteredCheckout(
 ): Promise<void> {
   await removeCheckoutUnlessRegistered(path, remove, detachIfUnregistered =>
     getDatabase().withTransaction(async query => {
+      // SQLite holds its write lock from BEGIN, before filesystem ownership is checked.
       if (getDatabaseType() === 'postgresql') {
         await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
           CODEBASE_IDENTITY_LOCK,
         ]);
-      } else {
-        // BEGIN is deferred; reserve the SQLite writer before checking filesystem ownership.
-        await query('UPDATE remote_agent_codebases SET id = id WHERE 1 = 0');
       }
       await detachIfUnregistered(
         async () => (await query<Codebase>('SELECT * FROM remote_agent_codebases')).rows
@@ -378,7 +376,7 @@ const CODEBASE_IDENTITY_LOCK = JSON.stringify(['codebase-rename']);
  * still change the case of its own name. The check reads every name inside the
  * transaction, after the PostgreSQL identity lock that registrations share, so
  * a concurrent rename or registration cannot claim the name between the check
- * and the UPDATE. SQLite retries a transaction whose read snapshot went stale.
+ * and the UPDATE. SQLite holds its write lock from BEGIN.
  */
 export async function renameCodebase(id: string, name: string): Promise<Codebase> {
   const current = await getCodebase(id);
@@ -445,7 +443,7 @@ export async function deleteCodebase(
   getLog().debug({ codebaseId: id }, 'db.codebase_delete_cascade_started');
   await getDatabase().withTransaction(async query => {
     // PostgreSQL FK inserts take a key-share lock on the parent. FOR UPDATE
-    // serializes registration with deletion; SQLite retries stale write snapshots.
+    // serializes registration with deletion; SQLite holds its write lock from BEGIN.
     await query(
       'SELECT id FROM remote_agent_codebases WHERE id = $1' +
         (getDatabaseType() === 'postgresql' ? ' FOR UPDATE' : ''),

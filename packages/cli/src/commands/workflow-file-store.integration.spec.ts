@@ -409,7 +409,7 @@ nodes:
   /** A fire in this process; an admitted start runs here in the foreground until it pauses. */
   const fire = async (path: string): Promise<ResourceStartDisposition> =>
     disposition(
-      await inProcess(host => triggerCommand(host, 'fire', [], { config: path }, { env: {} }))
+      await inProcess(host => triggerCommand(host, 'fire', [], { binding: path }, { env: {} }))
     );
   const drain = () => inProcess(host => triggerCommand(host, 'drain', [], { host: 'timer-host' }));
   async function paused(id: string): Promise<void> {
@@ -681,7 +681,9 @@ nodes:
       const result = await captureCommand({}, run);
       return { code: result.status, output: result.stdout, error: result.stderr };
     };
-    const fired = await command(() => triggerCommand(host, 'fire', [], { config }, { env: {} }));
+    const fired = await command(() =>
+      triggerCommand(host, 'fire', [], { binding: config }, { env: {} })
+    );
     expect(fired, fired.output + fired.error).toMatchObject({ code: 0 });
     const store = host.deps.store;
     const {

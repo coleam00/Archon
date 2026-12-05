@@ -56,9 +56,9 @@ export function authorizeRunAction(
 export class RunActionForbiddenError extends Error {
   constructor(
     readonly action: RunAction,
-    starterUserId: string | null | undefined
+    starterUserId: string | null | undefined,
+    verb: string = action === 'respond' ? 'respond to' : action
   ) {
-    const verb = action === 'respond' ? 'respond to' : action;
     super(
       (starterUserId === null
         ? `This run has no recorded starter; only an admin can ${verb} it.`

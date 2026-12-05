@@ -397,8 +397,47 @@ describe('workflow-events', () => {
       mockQuery.mockRejectedValueOnce(new Error('connection lost'));
 
       await expect(listEventsForRuns(['run-a'], ['node_started'])).rejects.toThrow(
-        'Failed to list events for runs: connection lost'
+        'Failed to list events for runs'
       );
+    });
+
+    test('keeps a malformed row out of the log and the error it throws', async () => {
+      const privateText = 'PRIVATE_EVENT_TEXT';
+      const data = `{"broken":${privateText}}`;
+      expect(() => JSON.parse(data)).toThrow(privateText);
+      mockQuery.mockResolvedValueOnce(
+        createQueryResult([
+          {
+            id: 'event-private',
+            workflow_run_id: 'run-a',
+            step_name: 'plan',
+            event_type: 'node_started',
+            data,
+          },
+        ])
+      );
+      mockLogger.error.mockClear();
+
+      const error = await listEventsForRuns(['run-a'], ['node_started'], {
+        strict: true,
+      }).then(
+        () => null,
+        (caught: unknown) => caught
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(
+        'Event event-private of run run-a holds data that is not JSON'
+      );
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        { runId: 'run-a', eventId: 'event-private' },
+        'db.workflow_event_data_unreadable'
+      );
+      expect(mockLogger.error).toHaveBeenCalledTimes(1);
+      const capturedLogs = JSON.stringify(
+        [mockLogger.warn.mock.calls, mockLogger.error.mock.calls],
+        (_key, value: unknown) => (value instanceof Error ? value.message : value)
+      );
+      expect(`${(error as Error).message}\n${capturedLogs}`).not.toContain(privateText);
     });
 
     test('returns an empty map without querying for an empty run list', async () => {

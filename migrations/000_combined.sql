@@ -766,6 +766,9 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS refusal
 -- the count is derived from these rows, so no counter has to agree with them.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS grants_limit TEXT;
+-- A fire's own choices for its starts (`trigger fire --config`, `--model`), kept beside
+-- `intent` because an older binary parses that column strictly.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_overrides TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 
@@ -1179,8 +1182,12 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id
   ON remote_agent_workflow_runs(user_id) WHERE user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_run
   ON remote_agent_workflow_runs(parent_run_id) WHERE parent_run_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_workflow_runs_item
-  ON remote_agent_workflow_runs(item_id) WHERE item_id IS NOT NULL;
+-- An item's runs, in start order: the stopped-item read compares start times, so the key
+-- carries one. It replaces the single-column index, which could not answer that comparison
+-- without visiting every run of the item.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started
+  ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL;
+DROP INDEX IF EXISTS idx_workflow_runs_item;
 -- Open-work inbox (#2747): adopter lookup by adopted run.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_adopted_from
   ON remote_agent_workflow_runs(adopted_from_run_id) WHERE adopted_from_run_id IS NOT NULL;
@@ -1188,6 +1195,19 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_adopted_from
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_last_activity
   ON remote_agent_workflow_runs(last_activity_at)
   WHERE status = 'running';
+-- Live runs only, so admission's reads and the path lock's lookup never read terminal history.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_live
+  ON remote_agent_workflow_runs(started_at, id)
+  WHERE status IN ('pending', 'running', 'paused');
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_live_path
+  ON remote_agent_workflow_runs(working_path)
+  WHERE status IN ('pending', 'running', 'paused');
+-- The wake pass's candidates: paused runs and failed runs with an untriggered quota schedule.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_wake
+  ON remote_agent_workflow_runs(status)
+  WHERE (status = 'paused' OR (status = 'failed'
+    AND metadata->'scheduled_resume'->>'resumeAt' IS NOT NULL
+    AND metadata->'scheduled_resume'->>'triggeredAt' IS NULL));
 
 CREATE INDEX IF NOT EXISTS idx_state_revisions_created_at ON remote_agent_state_revisions(created_at);
 

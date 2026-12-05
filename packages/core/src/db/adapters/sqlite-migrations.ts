@@ -163,6 +163,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_start_overrides_column_failed',
+    apply: addStartOverridesColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_completed_outcome_column_failed',
     apply: addCompletedOutcomeColumn,
   },
@@ -325,6 +331,22 @@ function addWorkflowRunColumns(db: Database): void {
   );
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
+  );
+  // Live runs only, so admission's reads inside its write transaction and the path lock's
+  // lookup never read terminal history. SQLite uses a partial index only when the query states
+  // its predicate as written: it is `liveRunCondition()` in workflow-run-reads.ts.
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_live ON remote_agent_workflow_runs(started_at, id) WHERE status IN ('pending', 'running', 'paused')"
+  );
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_live_path ON remote_agent_workflow_runs(working_path) WHERE status IN ('pending', 'running', 'paused')"
+  );
+  // The 5 s wake pass's candidates: paused runs and failed runs with a quota schedule an older
+  // binary left untriggered. The predicate is the `candidate` term of
+  // `dueWorkflowContinuationsSql`, which names this index with INDEXED BY. The json_valid guard
+  // is that term's own text, and it keeps a write of malformed metadata from failing.
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_wake ON remote_agent_workflow_runs(status) WHERE (status = 'paused' OR (status = 'failed' AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.scheduled_resume.resumeAt') END IS NOT NULL AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.scheduled_resume.triggeredAt') END IS NULL))"
   );
 }
 
@@ -536,6 +558,14 @@ function addStartLimitColumns(db: Database): void {
       db.run(`ALTER TABLE remote_agent_resource_start_requests ADD COLUMN ${column} TEXT`);
 }
 
+// A fire's `--config` and `--model` for its starts, beside the intent for the same reason:
+// an older binary parses `intent` strictly and would refuse a key it does not know.
+function addStartOverridesColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('start_overrides')) {
+    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN start_overrides TEXT');
+  }
+}
+
 // A receipt records the key a start named; its start request and the run point at the item.
 function addItemColumns(db: Database): void {
   if (!columnNames(db, 'remote_agent_items').has('title')) {
@@ -561,9 +591,14 @@ function addItemColumns(db: Database): void {
   if (!columnNames(db, 'remote_agent_items').has('moved_on_tie')) {
     db.run('ALTER TABLE remote_agent_items ADD COLUMN moved_on_tie INTEGER');
   }
+  // An item's runs, in start order. `(item_id)` alone left the stopped-item read visiting every
+  // run of the item to answer "is a later step run still owed", parsing each one's metadata; the
+  // start time is the key it compares, so the same seek answers from the index. It replaces the
+  // single-column index rather than joining it, so the table keeps one.
   db.run(
-    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item ON remote_agent_workflow_runs(item_id) WHERE item_id IS NOT NULL'
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL'
   );
+  db.run('DROP INDEX IF EXISTS idx_workflow_runs_item');
   // The item read finds an item's starts by status and a receipt binding's start.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_resource_start_item ON remote_agent_resource_start_requests(item_id, status)'

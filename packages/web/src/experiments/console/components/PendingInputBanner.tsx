@@ -118,7 +118,7 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
             className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-warning"
           />
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
-            {runStatusLabel(run)}
+            {runStatusLabel(run, Date.now())}
           </span>
           <span className="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden />
           <span className="text-sm font-medium text-text-primary">{run.workflow}</span>
