@@ -1,7 +1,7 @@
 import { create as createIsolationEnvironment } from './isolation-environments';
 import { toBranchName } from '@archon/git';
 // @archon-test-isolated
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -1282,6 +1282,58 @@ describe('durable resource starts', () => {
 });
 
 describe('resource slot holders', () => {
+  test('a waiting hand start reads its slot as full only while live holders fill it', async () => {
+    const store = createWorkflowStore();
+    const holder = crypto.randomUUID();
+    await admitResourceStart({
+      resource: 'pool',
+      capacity: 1,
+      hostId: 'host',
+      overlap: 'queue',
+      launch: launch(holder),
+    });
+    const pendingRun = async () =>
+      (
+        await store.createWorkflowRun({
+          id: crypto.randomUUID(),
+          workflow_name: 'test',
+          user_message: '',
+        })
+      ).id;
+    const [cancelled, waiting] = [await pendingRun(), await pendingRun()];
+    const full = (runId: string) =>
+      store.pendingRunSlotFull({ resource: 'pool', capacity: 1, runId });
+    const setCapacity = (capacity: number) =>
+      writeFile(join(root, 'config.yaml'), `concurrency:\n  resources:\n    pool: ${capacity}\n`);
+
+    // The read takes no write lock: it opens no transaction, even when it finds the slot full.
+    const transactions = spyOn(getDatabase(), 'withTransaction');
+    try {
+      expect(await full(waiting)).toBe(true);
+      expect(transactions).not.toHaveBeenCalled();
+    } finally {
+      transactions.mockRestore();
+    }
+    expect(
+      await store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(waiting) })
+    ).toEqual({ kind: 'run', id: holder });
+    await setCapacity(2);
+    expect(await full(waiting)).toBe(false);
+    await setCapacity(1);
+    expect(await full(cancelled)).toBe(true);
+    await store.cancelWorkflowRun(cancelled);
+    expect(await full(cancelled)).toBe(false);
+
+    await getDatabase().query(
+      "UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1",
+      [holder]
+    );
+    expect(await full(waiting)).toBe(false);
+    expect(
+      await store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(waiting) })
+    ).toBeNull();
+  });
+
   test('release follows the run state and looks the run up by its primary key', async () => {
     const live = crypto.randomUUID();
     const ended = crypto.randomUUID();

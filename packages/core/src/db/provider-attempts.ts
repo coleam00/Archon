@@ -11,6 +11,7 @@ import { PROVIDER_RESOURCE_PREFIX } from '@archon/workflows/schemas/resource-sta
 import { getDatabase } from './connection';
 import {
   addResourceSlotHolder,
+  countLiveSlotHolders,
   liveResourceSlotHolders,
   lockConfiguredResourceSlot,
   removeResourceSlotHolder,
@@ -31,6 +32,12 @@ export function providerResourceKey(provider: string): string {
 /**
  * Admit one attempt when fewer than `capacity` live holders remain. Dead same-host
  * owners are released inside the same slot lock before counting.
+ *
+ * A waiter calls this about once a second, so a plain read comes first: while the slot is
+ * already full the attempt is refused without opening a write transaction. The read can
+ * only refuse; every admission is still decided under the slot lock. A stale read that
+ * misses a new holder costs one transaction that refuses, and a holder whose owner is
+ * provably gone is not counted, so the transaction still reaches it and releases it.
  */
 export async function tryAdmitProviderAttempt(input: {
   provider: string;
@@ -39,6 +46,8 @@ export async function tryAdmitProviderAttempt(input: {
   owner?: ProcessOwner;
 }): Promise<{ admitted: boolean; live: number }> {
   const resource = providerResourceKey(input.provider);
+  const seen = await countLiveSlotHolders(resource);
+  if (seen >= input.capacity) return { admitted: false, live: seen };
   return getDatabase().withTransaction(async query => {
     await lockConfiguredResourceSlot(query, resource, input.capacity);
     const live = (await liveResourceSlotHolders(query, resource)).length;
