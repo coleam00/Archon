@@ -7,6 +7,45 @@ import type { MergedConfig } from '@archon/core';
 import { checkAssistantLogin, type AssistantLoginDeps } from './doctor-assistant-login';
 
 describe('checkAssistantLogin', () => {
+  it('does not mark a gateway connected row usable without checking its stored status', async () => {
+    const checkCredential = mock(async () => ({
+      state: 'not_connected' as const,
+      source: 'native' as const,
+    }));
+    const result = await checkAssistantLogin({}, async () => ({
+      assistant: 'codex',
+      vendor: 'openai-gateway',
+      connectedVendors: ['openai-gateway'],
+      provider: { checkCredential },
+      credentialStatus: {
+        state: 'unusable',
+        source: 'archon',
+        evidence: 'unreadable selected key',
+      },
+    }));
+    expect(result.status).toBe('fail');
+    expect(checkCredential).not.toHaveBeenCalled();
+  });
+  it('refuses an inconclusive selected gateway credential rather than reporting a native login pass', async () => {
+    const result = await checkAssistantLogin({}, async () => ({
+      assistant: 'claude',
+      vendor: 'anthropic-gateway',
+      connectedVendors: ['anthropic-gateway'],
+      provider: {
+        checkCredential: mock(async () => ({
+          state: 'usable' as const,
+          source: 'native' as const,
+        })),
+      },
+      credentialStatus: {
+        state: 'check_failed',
+        source: 'archon',
+        evidence: 'could not read gateway',
+      },
+    }));
+    expect(result.status).toBe('fail');
+  });
+
   const config: MergedConfig = {
     botName: 'test',
     assistant: 'claude',
@@ -18,6 +57,103 @@ describe('checkAssistantLogin', () => {
     commands: { autoLoad: false },
     defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
   };
+
+  it('selects the configured gateway row and refuses its failed read even with a native subscription connected', async () => {
+    const core = await import('@archon/core');
+    const userDb = await import('@archon/core/db/users');
+    const { CodexProvider, registerBuiltinProviders } = await import(
+      '@archon/providers/in-process'
+    );
+    registerBuiltinProviders();
+    const load = spyOn(core, 'loadConfig').mockResolvedValue({
+      ...config,
+      assistant: 'codex',
+      assistants: {
+        ...config.assistants,
+        codex: { baseUrl: 'https://gateway.example.com/v1', credential: 'openai-gateway' },
+      },
+    });
+    const user = spyOn(userDb, 'findOrCreateUserByPlatformIdentity').mockResolvedValue({
+      id: 'cli-user',
+      display_name: null,
+      email: null,
+      role: 'member',
+      created_at: new Date(0),
+      updated_at: new Date(0),
+    });
+    const rows = spyOn(core, 'listUserProviderKeys').mockResolvedValue([
+      { provider: 'openai', kind: 'oauth', label: null },
+      { provider: 'openai-gateway', kind: 'api_key', label: null },
+    ]);
+    const stored = spyOn(core, 'getStoredCredentialStatus').mockResolvedValue({
+      state: 'unusable',
+      source: 'archon',
+      evidence: 'unreadable gateway',
+    });
+    const native = spyOn(CodexProvider.prototype, 'checkCredential');
+    try {
+      expect((await checkAssistantLogin({ ARCHON_USER_ID: 'operator' })).status).toBe('fail');
+      expect(stored).toHaveBeenCalledWith('cli-user', 'openai-gateway');
+      expect(native).not.toHaveBeenCalled();
+      stored.mockResolvedValue({ state: 'usable', source: 'archon' });
+      expect((await checkAssistantLogin({ ARCHON_USER_ID: 'operator' })).status).toBe('pass');
+      rows.mockRejectedValue(new Error('unavailable'));
+      expect((await checkAssistantLogin({ ARCHON_USER_ID: 'operator' })).status).toBe('fail');
+      expect(native).not.toHaveBeenCalled();
+    } finally {
+      native.mockRestore();
+      stored.mockRestore();
+      rows.mockRestore();
+      user.mockRestore();
+      load.mockRestore();
+    }
+  });
+
+  it('gateway doctor uses a configured key when no stored gateway row exists', async () => {
+    const core = await import('@archon/core');
+    const { registerBuiltinProviders } = await import('@archon/providers/in-process');
+    registerBuiltinProviders();
+    const load = spyOn(core, 'loadConfig').mockResolvedValue({
+      ...config,
+      assistant: 'codex',
+      assistants: {
+        ...config.assistants,
+        codex: { baseUrl: 'https://gateway.example.com/v1', credential: 'openai-gateway' },
+      },
+      envVars: { ARCHON_OPENAI_GATEWAY_API_KEY: 'configured-gateway-key' },
+    });
+    try {
+      expect((await checkAssistantLogin({})).status).toBe('pass');
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  it('a file-store gateway checks its scoped key without consulting an unrelated credential database', async () => {
+    const core = await import('@archon/core');
+    const store = await import('@archon/core/config/store-selection');
+    const { registerBuiltinProviders } = await import('@archon/providers/in-process');
+    registerBuiltinProviders();
+    const load = spyOn(core, 'loadConfig').mockResolvedValue({
+      ...config,
+      assistant: 'codex',
+      assistants: {
+        ...config.assistants,
+        codex: { baseUrl: 'https://gateway.example.com/v1', credential: 'openai-gateway' },
+      },
+      envVars: { ARCHON_OPENAI_GATEWAY_API_KEY: 'file-store-gateway-key' },
+    });
+    const selection = spyOn(store, 'loadStoreSelection').mockResolvedValue('files');
+    const rows = spyOn(core, 'listUserProviderKeys');
+    try {
+      expect((await checkAssistantLogin({ ARCHON_USER_ID: 'operator' })).status).toBe('pass');
+      expect(rows).not.toHaveBeenCalled();
+    } finally {
+      rows.mockRestore();
+      selection.mockRestore();
+      load.mockRestore();
+    }
+  });
 
   const deps = (
     state: import('@archon/provider-contract').CredentialStatus

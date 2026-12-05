@@ -30,6 +30,11 @@ import {
 } from '@archon/providers';
 import { descriptor as piDescriptor } from '@archon/providers/pi/descriptor';
 import { PI_AUTH_PATH_ENV } from '@archon/providers/pi/auth-path-env';
+import {
+  GATEWAY_CREDENTIAL_ENV,
+  isGatewayCredential,
+  requireGatewayApiKey,
+} from '@archon/providers/gateway';
 import { PI_AUTH_JSON_RELATIVE_PATH } from '@archon/workflows/deps';
 
 export { LEGACY_VENDOR_ALIASES, normalizeCredentialVendor } from '@archon/providers';
@@ -64,7 +69,7 @@ export const KNOWN_VENDORS: ReadonlySet<string> = new Set<string>(
   // Every key-vendor in the generated map is deliverable. Ambient-ONLY vendors
   // (amazon-bedrock) are absent from the env map by construction; google-vertex
   // appears in both (API key OR ambient ADC) and stays connectable.
-  Object.keys(PI_PROVIDER_ENV_VARS)
+  [...Object.keys(PI_PROVIDER_ENV_VARS), ...Object.keys(GATEWAY_CREDENTIAL_ENV)]
 );
 
 /**
@@ -74,6 +79,13 @@ export const KNOWN_VENDORS: ReadonlySet<string> = new Set<string>(
  */
 export function deliverCredential(provider: string, cred: ResolvedCredential): DeliveryResult {
   const vendor = normalizeCredentialVendor(provider);
+  if (isGatewayCredential(vendor)) {
+    if (cred.kind !== 'api_key')
+      throw new Error(`Gateway credential '${vendor}' supports API keys only.`);
+    const env = { [GATEWAY_CREDENTIAL_ENV[vendor]]: cred.apiKey };
+    requireGatewayApiKey(vendor, env);
+    return { env };
+  }
   switch (vendor) {
     case 'anthropic':
       return deliverAnthropic(cred);

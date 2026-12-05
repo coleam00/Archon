@@ -9,7 +9,7 @@ import type { CredentialStatus } from '@archon/provider-contract';
 import type { IAgentProvider } from '../types';
 import { resolveClaudeBinaryPath } from './binary-resolver';
 import { parseClaudeConfig, resolveSettingSources } from './config';
-import { buildContainerSpawn, buildDockerExecPrefix } from './container-spawn';
+import { buildContainerSpawn, buildDockerExecPrefix, dockerClientEnv } from './container-spawn';
 
 const nativeHelperSettingsSchema = z.object({
   response: z.object({
@@ -69,7 +69,7 @@ async function checkNativeKeyHelper(
           'check-credential',
           settings.apiKeyHelper,
         ],
-        { signal: request.signal, windowsHide: true },
+        { env: dockerClientEnv(env), signal: request.signal, windowsHide: true },
         onResult
       );
     } else {

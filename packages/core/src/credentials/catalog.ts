@@ -24,6 +24,7 @@ import {
 } from '@archon/provider-contract';
 import { KNOWN_VENDORS, normalizeCredentialVendor } from './delivery';
 import { SUBSCRIPTION_PROVIDERS } from './oauth-providers';
+import { GATEWAY_CREDENTIAL_ENV, isGatewayCredential } from '@archon/providers/gateway';
 
 export interface VendorCatalogEntry {
   vendor: string;
@@ -151,6 +152,7 @@ const EXTRA_INSTALL_ENV_VARS: Record<string, Record<string, string[]>> = {
 };
 
 function hasInstallEnv(agent: string, vendor: string): boolean {
+  if (isGatewayCredential(vendor)) return Boolean(process.env[GATEWAY_CREDENTIAL_ENV[vendor]]);
   const vars = [
     ...(PI_PROVIDER_ENV_VARS[vendor] ?? []),
     ...(EXTRA_INSTALL_ENV_VARS[agent]?.[vendor] ?? []),

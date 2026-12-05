@@ -109,3 +109,59 @@ test('a snapshot without a configured default provider is plain JSON', () => {
   );
   expect(JSON.parse(JSON.stringify(snapshot))).toStrictEqual(snapshot);
 });
+
+test('a gateway route is frozen across continuation while secrets and binary paths remain live', () => {
+  const current = config();
+  const claude = {
+    baseUrl: 'https://launch.example.com',
+    credential: 'anthropic-gateway',
+    headers: { 'X-Team': 'launch' },
+  };
+  const codex = {
+    baseUrl: 'https://launch.example.com/v1',
+    credential: 'openai-gateway',
+    headers: { 'X-Team': 'launch' },
+  };
+  current.assistants.claude = { ...claude, claudeBinaryPath: '/launch/claude' };
+  current.assistants.codex = { ...codex, codexBinaryPath: '/launch/codex' };
+  current.envVars = {
+    ARCHON_ANTHROPIC_GATEWAY_API_KEY: 'launch-secret',
+    ARCHON_OPENAI_GATEWAY_API_KEY: 'launch-secret',
+  };
+  const snapshot = createRunAiConfigurationSnapshot(
+    providerRegistry,
+    current,
+    buildAiProfile('claude'),
+    {}
+  );
+  expect(snapshot.assistants.claude).toEqual(claude);
+  expect(snapshot.assistants.codex).toEqual(codex);
+  expect(JSON.stringify(snapshot)).not.toContain('launch-secret');
+  current.assistants.claude = {
+    baseUrl: 'https://live.example.com',
+    credential: 'anthropic-gateway',
+    claudeBinaryPath: '/live/claude',
+  };
+  current.assistants.codex = { codexBinaryPath: '/live/codex' };
+  current.envVars = { ARCHON_OPENAI_GATEWAY_API_KEY: 'live-secret' };
+  restoreRunAiConfigurationDefaults(providerRegistry, current, snapshot);
+  expect(current.assistants.claude).toEqual({ ...claude, claudeBinaryPath: '/live/claude' });
+  expect(current.assistants.codex).toEqual({ ...codex, codexBinaryPath: '/live/codex' });
+  expect(current.envVars).toEqual({ ARCHON_OPENAI_GATEWAY_API_KEY: 'live-secret' });
+});
+
+test('adding a gateway after launch does not reroute a recorded native run', () => {
+  const current = config();
+  const snapshot = createRunAiConfigurationSnapshot(
+    providerRegistry,
+    current,
+    buildAiProfile('claude'),
+    {}
+  );
+  current.assistants.codex = {
+    baseUrl: 'https://later.example.com/v1',
+    credential: 'openai-gateway',
+  };
+  restoreRunAiConfigurationDefaults(providerRegistry, current, snapshot);
+  expect(current.assistants.codex).toEqual({});
+});

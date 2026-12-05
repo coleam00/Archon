@@ -5,7 +5,7 @@ import {
   isMaintainedProvider,
   hasValidProviderCapabilities,
   type ProviderRegistration,
-  type ProviderDefaults,
+  providerConfigIssue,
 } from '@archon/provider-contract';
 import {
   providerPluginDescriptorSchema,
@@ -41,8 +41,23 @@ export function processProviderRegistration(
       }
     : { install: legacySchema, run: legacySchema, snapshot: legacySchema };
   const specs = descriptor.credentials.specs;
+  const defaultVendor = descriptor.credentials.defaultVendor;
+  if (defaultVendor !== undefined && !specs.some(spec => spec.vendor === defaultVendor)) {
+    throw new Error(`Provider plugin ${descriptor.id}: default credential vendor is not declared`);
+  }
   const runSchema: z.core.JSONSchema.BaseSchema = config?.run ?? descriptor.configSchema;
   const runModel = modelConfigSchema(runSchema);
+  const parseConfig: ProviderRegistration['parseConfig'] = (raw, scope) => {
+    const parsed = schemas[scope].safeParse(raw);
+    if (!parsed.success) {
+      const issue = providerConfigIssue(parsed.error.issues[0]);
+      throw new InvalidProviderRunConfigError(
+        [...issue.path, ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : [])].join('.'),
+        issue.message
+      );
+    }
+    return z.record(z.string(), z.unknown()).parse(parsed.data);
+  };
   return {
     id: descriptor.id,
     displayName: descriptor.displayName,
@@ -52,9 +67,13 @@ export function processProviderRegistration(
     ...(descriptor.skillDiscovery ? { skillDiscovery: descriptor.skillDiscovery } : {}),
     credentials: {
       ...descriptor.credentials,
-      // Vendor lookup receives only a model, so unrelated required run settings
-      // must not prevent validation and normalization of the model field.
-      vendorFor(model): string | undefined {
+      vendorFor(model, assistantConfig): string | undefined {
+        if (defaultVendor !== undefined) {
+          const selected = assistantConfig
+            ? (parseConfig(assistantConfig, 'run').credential ?? defaultVendor)
+            : defaultVendor;
+          return specs.find(spec => spec.vendor === selected)?.vendor;
+        }
         if (specs.length === 1) return specs[0].vendor;
         if (model === undefined) return undefined;
         const parsed = runModel.safeParse({ model });
@@ -63,17 +82,7 @@ export function processProviderRegistration(
         return specs.find(spec => spec.vendor === prefix)?.vendor;
       },
     },
-    parseConfig(raw, scope): ProviderDefaults {
-      const parsed = schemas[scope].safeParse(raw);
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0];
-        throw new InvalidProviderRunConfigError(
-          [...issue.path, ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : [])].join('.'),
-          issue.message
-        );
-      }
-      return z.record(z.string(), z.unknown()).parse(parsed.data);
-    },
+    parseConfig,
     factory: () => new ProcessAgentProvider(descriptor, argv, origin),
   };
 }

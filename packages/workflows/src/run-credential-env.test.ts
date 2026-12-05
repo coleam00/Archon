@@ -1,13 +1,41 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { delimiter } from 'path';
-import { resolveWorkflowGithubEnvironment } from './run-credential-env';
+import {
+  resolveWorkflowGithubEnvironment,
+  resolveUserProviderEnvForWorkflow,
+} from './run-credential-env';
 const mockLogFn = mock(() => {});
 const actualPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...actualPaths,
   createLogger: () => ({ debug: mockLogFn, info: mockLogFn, warn: mockLogFn, error: mockLogFn }),
 }));
+
+it('workflow delivery requests only the selected gateway vendor and protects its scoped key', async () => {
+  const getUserProviderEnv = mock(async () => ({
+    env: { ARCHON_OPENAI_GATEWAY_API_KEY: 'gateway-key' },
+    files: [],
+    protectedValues: ['gateway-key'],
+  }));
+  const result = await resolveUserProviderEnvForWorkflow(
+    { isPerUserProviderKeysEnabled: () => true, getUserProviderEnv },
+    'user',
+    '/run/artifacts',
+    [{ provider: 'codex', vendor: 'openai-gateway' }],
+    new Set(['openai-gateway'])
+  );
+  expect(getUserProviderEnv).toHaveBeenCalledWith(
+    'user',
+    '/run/artifacts',
+    ['openai-gateway'],
+    ['openai-gateway']
+  );
+  expect(result).toEqual({
+    env: { ARCHON_OPENAI_GATEWAY_API_KEY: 'gateway-key' },
+    protectedValues: ['gateway-key'],
+  });
+});
 
 describe('gh shim activation', () => {
   let previousPort: string | undefined;

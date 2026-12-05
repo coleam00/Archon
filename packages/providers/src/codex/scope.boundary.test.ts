@@ -71,6 +71,8 @@ let hookLog: string;
 let stub: ReturnType<typeof Bun.serve>;
 /** A model request as the stub received it, with the credential headers it carried. */
 interface ModelRequest {
+  path: string;
+  team: string | null;
   body: string;
   authorization: string | null;
   accountId: string | null;
@@ -217,6 +219,8 @@ beforeAll(async () => {
     async fetch(request) {
       if (request.method === 'POST' && new URL(request.url).pathname.endsWith('/responses')) {
         modelRequests.push({
+          path: new URL(request.url).pathname,
+          team: request.headers.get('x-team'),
           body: await request.text(),
           authorization: request.headers.get('authorization'),
           accountId: request.headers.get('chatgpt-account-id'),
@@ -1041,6 +1045,141 @@ describe('Codex auth paths keep the user’s own home on the real binary', () =>
       expect(await seen()).toEqual(ALPHA_ONLY);
     },
     testTimeout(40_000)
+  );
+});
+
+describe('portable Responses gateway on the pinned Codex binary', () => {
+  const key = 'gateway-boundary-api-key';
+  const options = (): SendQueryOptions => ({
+    assistantConfig: {
+      model: 'stub-model',
+      baseUrl: `http://127.0.0.1:${stub.port}/v1`,
+      credential: 'openai-gateway',
+      headers: { 'X-Team': 'platform' },
+    },
+    env: { ARCHON_OPENAI_GATEWAY_API_KEY: key, CODEX_API_KEY: 'native-key', ...MANAGED_ENV },
+    nodeConfig: { nodeId: 'gateway' },
+  });
+  function answer(text: string): Response {
+    const item = {
+      type: 'message',
+      id: 'msg_gateway',
+      role: 'assistant',
+      content: [{ type: 'output_text', text, annotations: [] }],
+    };
+    const events = [
+      { type: 'response.output_item.done', output_index: 0, item },
+      {
+        type: 'response.completed',
+        response: {
+          id: 'resp_gateway',
+          status: 'completed',
+          output: [item],
+          usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+        },
+      },
+    ];
+    return new Response(
+      events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } }
+    );
+  }
+  function assertGatewayRequests(): void {
+    expect(modelRequests.length).toBeGreaterThan(0);
+    for (const request of modelRequests) {
+      expect(request).toMatchObject({
+        path: '/v1/responses',
+        team: 'platform',
+        authorization: `Bearer ${key}`,
+        accountId: null,
+      });
+      expect(request.body).toContain('USER-GUIDANCE-MARKER');
+      expect(request.body).toContain('PROJECT-GUIDANCE-MARKER');
+      expect(request.body).not.toContain('AMBIENT-CATALOGUE-MARKER');
+      expect(request.body).not.toContain('AMBIENT-BODY-MARKER');
+    }
+  }
+  test(
+    'start, resume, and fork POST /v1/responses with native guidance, hooks, and scope intact',
+    async () => {
+      const authPath = join(home, 'auth.json');
+      await writeFile(
+        authPath,
+        JSON.stringify({
+          auth_mode: 'chatgpt',
+          tokens: {
+            id_token: MANAGED_TOKEN,
+            access_token: MANAGED_TOKEN,
+            refresh_token: 'native-refresh-token',
+            account_id: 'acct-boundary',
+          },
+          last_refresh: new Date().toISOString(),
+        })
+      );
+      const authBefore = await sha256(authPath);
+      const before = await userFileHashes();
+      modelReply = () => answer('Gateway answer.');
+      const first = resultOf(await runRequest(options()));
+      expect(first.isError).not.toBe(true);
+      if (!first.sessionId) throw new Error('thread missing');
+      const resumed = resultOf(await runRequest(options(), first.sessionId));
+      expect(resumed.isError).not.toBe(true);
+      expect(resumed.sessionId).toBe(first.sessionId);
+      const forked = resultOf(
+        await runRequest({ ...options(), forkSession: true }, first.sessionId)
+      );
+      expect(forked.isError).not.toBe(true);
+      expect(forked.sessionId).not.toBe(first.sessionId);
+      expect(modelRequests).toHaveLength(3);
+      assertGatewayRequests();
+      expect(await seen()).toEqual({
+        tools: [],
+        skills: [],
+        hooks: ['user', 'user', 'user'],
+        guidance: true,
+      });
+      expect(await userFileHashes()).toEqual(before);
+      expect(await sha256(authPath)).toBe(authBefore);
+    },
+    testTimeout(30_000)
+  );
+  test(
+    'structured-output second process and named plugins keep the same gateway and native files',
+    async () => {
+      const before = await userFileHashes();
+      let replies = 0;
+      modelReply = () => answer(replies++ === 0 ? 'REVIEW-FINDING-MARKER' : JSON.stringify(ANSWER));
+      const request = options();
+      const final = resultOf(
+        await runRequest({
+          ...request,
+          assistantConfig: {
+            ...request.assistantConfig,
+            toolFreeStructuredOutputModels: ['stub-model'],
+          },
+          nodeConfig: { nodeId: 'review', plugins: ['alpha@fixture'] },
+          outputFormat: {
+            type: 'json_schema',
+            schema: {
+              type: 'object',
+              properties: { summary: { type: 'string' } },
+              required: ['summary'],
+              additionalProperties: false,
+            },
+          },
+        })
+      );
+      expect(final.isError).not.toBe(true);
+      expect(final.structuredOutput).toEqual(ANSWER);
+      expect(modelRequests).toHaveLength(2);
+      assertGatewayRequests();
+      expect(modelRequests[0].body).toContain('alpha-MARKER');
+      expect(modelRequests[0].body).not.toContain('beta-MARKER');
+      expect(requestTools(modelRequests[1].body)).toEqual([]);
+      expect(await userFileHashes()).toEqual(before);
+      expect(await Bun.file(join(home, 'auth.json')).exists()).toBe(false);
+    },
+    testTimeout(30_000)
   );
 });
 

@@ -11,6 +11,8 @@ import { resolveCodexBinary } from './binary-resolver';
 import { parseCodexConfig } from './config';
 import { CODEX_CREDENTIAL_ENV } from './credential-env';
 import type { ConfigReadResponse } from './protocol/v2/ConfigReadResponse';
+import { codexGatewayConfig } from './gateway';
+import type { CodexConfig } from './turn-params';
 
 /** A credential Archon hands the app-server in memory, never through the user's CODEX_HOME. */
 export type CodexLogin = Extract<
@@ -51,6 +53,7 @@ export function codexLaunch(
 ): {
   config: CodexProviderDefaults;
   env: Record<string, string>;
+  gateway: CodexConfig;
   resolveBinary: () => ReturnType<typeof resolveCodexBinary>;
 } {
   const config = parseCodexConfig(assistantConfig ?? {});
@@ -73,6 +76,7 @@ export function codexLaunch(
   return {
     config,
     env,
+    gateway: codexGatewayConfig(config, env),
     resolveBinary: () => resolveCodexBinary(config.codexBinaryPath),
   };
 }

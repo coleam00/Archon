@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createLogger } from '@archon/paths';
 import { consumesStoredCredential } from '@archon/provider-contract';
 import { getRegistration, isRegisteredProvider } from '@archon/providers';
+import { isGatewayCredential, requireGatewayApiKey } from '@archon/providers/gateway';
 import { buildPiAuthJson, deliverCredential, PI_AUTH_PATH_ENV } from '../credentials/delivery';
 import {
   resolveUserProviderCredentials,
@@ -33,17 +34,19 @@ function skipTitle(reason: string): TitleCredential {
 async function resolveTitleCredential(
   provider: string,
   model: string | undefined,
+  assistantConfig: Record<string, unknown> | undefined,
   strict: boolean,
   userId: string | undefined,
   credentials: readonly UserProviderCredential[] | undefined
 ): Promise<TitleCredential> {
-  if (!strict && credentials === undefined) return AMBIENT;
-  if (strict && !userId) return skipTitle('missing_identity');
-  // Outside strict mode a credential the user has not supplied falls back to the ambient one.
-  const unavailable = (reason: string): TitleCredential => (strict ? skipTitle(reason) : AMBIENT);
-  if (!isRegisteredProvider(provider)) return unavailable('unknown_provider');
+  if (!isRegisteredProvider(provider)) return strict ? skipTitle('unknown_provider') : AMBIENT;
   const spec = getRegistration(provider).credentials;
-  const vendor = spec.vendorFor(model);
+  const vendor = spec.vendorFor(model, assistantConfig);
+  const gateway = isGatewayCredential(vendor);
+  if (!strict && !gateway && credentials === undefined) return AMBIENT;
+  if (strict && !userId) return skipTitle('missing_identity');
+  const unavailable = (reason: string): TitleCredential =>
+    strict && !gateway ? skipTitle(reason) : AMBIENT;
   if (vendor === undefined) return unavailable('unresolved_vendor');
   const records =
     credentials ?? (userId ? await resolveUserProviderCredentials(userId, vendor) : []);
@@ -91,6 +94,7 @@ export async function generateTitleForUser(
     log.warn({ conversationDbId, provider: request.provider, reason }, 'title.credential_skipped');
   };
   try {
+    if (request.refusal) return skip(request.refusal);
     const strict = isPerUserGitHubEnabled();
     const options = {
       ...request.options,
@@ -99,6 +103,7 @@ export async function generateTitleForUser(
     const resolved = await resolveTitleCredential(
       request.provider,
       options.model,
+      options.assistantConfig,
       strict,
       userId,
       credentials
@@ -111,6 +116,14 @@ export async function generateTitleForUser(
       options.userCredentialEnvKeys = Object.keys(env);
       options.protectedEnvKeys = [...(options.protectedEnvKeys ?? []), ...Object.keys(env)];
     }
+    const vendor = isRegisteredProvider(request.provider)
+      ? getRegistration(request.provider).credentials.vendorFor(
+          options.model,
+          options.assistantConfig
+        )
+      : undefined;
+    if (isGatewayCredential(vendor))
+      requireGatewayApiKey(vendor, { ...process.env, ...options.env });
     await generateAndSetTitle(
       conversationDbId,
       userMessage,

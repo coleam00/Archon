@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import type { ExecutionContext } from '../types';
-import { buildDockerExecTranscriptReadArgs } from './container-spawn';
+import { buildDockerExecTranscriptReadArgs, dockerClientEnv } from './container-spawn';
 import type { BaselineModelUsage, SpendBaseline } from './session-spend';
 
 const costStateSchema = z.object({
@@ -126,6 +126,12 @@ export async function readSessionSpendBaseline(
           'docker',
           args,
           {
+            env: dockerClientEnv({
+              ...input.env,
+              ...(input.env.CLAUDE_CONFIG_DIR === undefined
+                ? {}
+                : { CLAUDE_CONFIG_DIR: input.env.CLAUDE_CONFIG_DIR.normalize('NFC') }),
+            }),
             timeout: 60_000,
             // Match the host readFile path: long transcripts routinely exceed a fixed cap.
             maxBuffer: Infinity,
@@ -145,7 +151,7 @@ export async function readSessionSpendBaseline(
     return parseSessionSpend(transcript, sessionId);
   } catch (error) {
     input.signal?.throwIfAborted();
-    // execFile errors include credential-bearing docker argv; log only a machine code.
+    // Subprocess errors can contain transcript contents; log only a machine code.
     createLogger('provider.claude').warn(
       {
         code: error instanceof Error && 'code' in error ? error.code : undefined,

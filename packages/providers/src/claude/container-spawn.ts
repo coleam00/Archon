@@ -35,7 +35,7 @@ import { createLogger } from '@archon/paths';
 export type Spawner = (
   command: string,
   args: string[],
-  options: { stdio: unknown }
+  options: { stdio: unknown; env?: NodeJS.ProcessEnv }
 ) => ChildProcess;
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -120,16 +120,7 @@ export function buildDockerExecTranscriptReadArgs(
     'cat "$found"',
   ].join('\n');
   return [
-    ...buildDockerExecPrefix(
-      execContext,
-      cwd,
-      env.CLAUDE_CONFIG_DIR === undefined
-        ? env
-        : {
-            ...env,
-            CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR.normalize('NFC'),
-          }
-    ),
+    ...buildDockerExecPrefix(execContext, cwd, env),
     'sh',
     '-c',
     script,
@@ -138,7 +129,7 @@ export function buildDockerExecTranscriptReadArgs(
   ];
 }
 
-/** `exec -i [-u user] [-w cwd] -e K=V... <container>`, shared by container commands. */
+/** `exec -i [-u user] [-w cwd] -e K... <container>`, shared by container commands. */
 export function buildDockerExecPrefix(
   execContext: Extract<ExecutionContext, { kind: 'container' }>,
   cwd: string | undefined,
@@ -149,10 +140,21 @@ export function buildDockerExecPrefix(
   if (cwd) args.push('-w', cwd);
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined || CONTAINER_ENV_DENYLIST.has(key)) continue;
-    args.push('-e', `${key}=${value}`);
+    args.push('-e', key);
   }
   args.push(execContext.containerId);
   return args;
+}
+
+export function dockerClientEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    ...Object.fromEntries(
+      Object.entries(env).filter(
+        ([key, value]) => value !== undefined && !CONTAINER_ENV_DENYLIST.has(key)
+      )
+    ),
+  };
 }
 
 /** Strip Node's `SIG` prefix for `kill` (which takes `TERM`/`KILL`). */
@@ -213,6 +215,7 @@ export function buildContainerSpawn(
     // 'pipe','pipe','inherit' stdio makes stdin/stdout non-null.
     const child = spawnFn('docker', dockerArgs, {
       stdio: ['pipe', 'pipe', 'inherit'],
+      env: dockerClientEnv(options.env),
     });
 
     // The 'pipe','pipe' stdio guarantees stdin/stdout are present; guard rather

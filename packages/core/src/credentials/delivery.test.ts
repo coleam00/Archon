@@ -9,6 +9,22 @@ import {
   type ResolvedCredential,
 } from './delivery';
 
+test('gateway API keys have distinct scoped delivery and cannot consume direct subscriptions', () => {
+  expect(
+    deliverCredential('anthropic-gateway', { kind: 'api_key', apiKey: 'gateway-key' })
+  ).toEqual({ env: { ARCHON_ANTHROPIC_GATEWAY_API_KEY: 'gateway-key' } });
+  expect(deliverCredential('openai-gateway', { kind: 'api_key', apiKey: 'gateway-key' })).toEqual({
+    env: { ARCHON_OPENAI_GATEWAY_API_KEY: 'gateway-key' },
+  });
+  for (const vendor of ['anthropic-gateway', 'openai-gateway']) {
+    expect(KNOWN_VENDORS.has(vendor)).toBe(true);
+    expect(() =>
+      deliverCredential(vendor, { kind: 'oauth', oauthApiKey: 'subscription', rawCreds: {} })
+    ).toThrow();
+    expect(() => deliverCredential(vendor, { kind: 'api_key', apiKey: 'bad\r\nkey' })).toThrow();
+  }
+});
+
 function apiKey(key = 'sk-test-123'): ResolvedCredential {
   return { kind: 'api_key', apiKey: key };
 }

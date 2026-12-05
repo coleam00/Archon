@@ -121,13 +121,14 @@ describe('buildPluginListCommand', () => {
       '-w',
       '/workspace',
       '-e',
-      'CLAUDE_CONFIG_DIR=/home/app/.claude',
+      'CLAUDE_CONFIG_DIR',
       'c1',
       'claude',
       'plugin',
       'list',
       '--json',
     ]);
+    expect(cmd.env.CLAUDE_CONFIG_DIR).toBe('/home/app/.claude');
   });
 
   test('a host run uses the pinned binary', () => {

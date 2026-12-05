@@ -17,6 +17,8 @@ import {
   type InconclusiveCredentialCheck,
   WorkflowCredentialPreflightError,
 } from './run-preflight';
+import { parseClaudeConfigStrict } from '@archon/providers/claude/config';
+import { parseCodexConfigStrict } from '@archon/providers/codex/config';
 
 beforeAll(() => {
   registerBuiltinProviders();
@@ -27,6 +29,80 @@ const config: WorkflowConfig = {
   assistants: { claude: {}, codex: {}, pi: { model: 'anthropic/sonnet' } },
   commands: {},
 };
+
+for (const [provider, vendor] of [
+  ['claude', 'anthropic-gateway'],
+  ['codex', 'openai-gateway'],
+] as const) {
+  test(`${provider} gateway requirements choose only its gateway credential across every node`, async () => {
+    const { deps, checkCredential } = fixture();
+    const { getUserProviderCredential } = deps;
+    deps.loadConfig.mockResolvedValue({
+      ...config,
+      assistant: provider,
+      assistants: {
+        ...config.assistants,
+        [provider]: { baseUrl: 'https://gateway.example.com/v1', credential: vendor },
+      },
+    });
+    const workflow = makeTestResolvedWorkflow({
+      name: 'gateway',
+      nodes: [
+        { id: 'one', provider, prompt: 'go' },
+        { id: 'two', provider, model: 'gateway-model', prompt: 'go' },
+      ],
+    });
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'user' });
+    expect(prepared.requirements.map(requirement => requirement.vendor)).toEqual([vendor, vendor]);
+    getUserProviderCredential.mockResolvedValue({
+      kind: 'api_key',
+      getStatus: async () => ({ state: 'usable', source: 'archon' }),
+    });
+    await assertRunCredentials(deps, prepared, { cwd: '/p' });
+    expect(getUserProviderCredential).toHaveBeenCalledWith('user', vendor);
+    expect(getUserProviderCredential).toHaveBeenCalledTimes(1);
+    expect(checkCredential).not.toHaveBeenCalled();
+    expect([...prepared.connectedVendors]).toEqual([vendor]);
+  });
+  test(`${provider} selected gateway refuses invalid or inconclusive stored credentials and never native-falls-back`, async () => {
+    const { deps, checkCredential } = fixture({ state: 'usable', source: 'native' });
+    const { getUserProviderCredential } = deps;
+    deps.loadConfig.mockResolvedValue({
+      ...config,
+      assistant: provider,
+      assistants: {
+        ...config.assistants,
+        [provider]: { baseUrl: 'https://gateway.example.com/v1', credential: vendor },
+      },
+    });
+    const workflow = makeTestResolvedWorkflow({
+      name: 'gateway',
+      nodes: [{ id: 'one', provider, prompt: 'go' }],
+    });
+    for (const status of [
+      { state: 'unusable', source: 'archon', evidence: 'bad stored key' },
+      { state: 'check_failed', source: 'archon', evidence: 'could not decrypt' },
+    ] as const) {
+      getUserProviderCredential.mockResolvedValue({
+        kind: 'api_key',
+        getStatus: async () => status,
+      });
+      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'user' });
+      await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toBeInstanceOf(
+        WorkflowCredentialPreflightError
+      );
+    }
+    getUserProviderCredential.mockResolvedValue({
+      kind: 'oauth',
+      getStatus: async () => ({ state: 'usable', source: 'archon' }),
+    });
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'user' });
+    await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toBeInstanceOf(
+      WorkflowCredentialPreflightError
+    );
+    expect(checkCredential).not.toHaveBeenCalled();
+  });
+}
 function fixture(status: CredentialStatus = { state: 'not_checked', source: 'native' }) {
   const checkCredential = mock<IAgentProvider['checkCredential']>(async () => status);
   const provider: IAgentProvider = {
@@ -520,8 +596,8 @@ test('continuation retains launch AI values while native settings and environmen
   expect(resumed.scope).toEqual(launch.scope);
   expect(resumed.config.assistant).toBe('claude');
   // Widen to the providers' own shapes: native settings ride beyond WorkflowConfig's view.
-  const claude: ClaudeProviderDefaults = resumed.config.assistants.claude;
-  const codex: CodexProviderDefaults = resumed.config.assistants.codex;
+  const claude = parseClaudeConfigStrict(resumed.config.assistants.claude);
+  const codex = parseCodexConfigStrict(resumed.config.assistants.codex);
   expect(claude).toEqual({
     model: 'sonnet',
     settingSources: ['project'],

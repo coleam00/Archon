@@ -168,6 +168,7 @@ export {
   normalizeConfigString,
   normalizedConfigString,
   snapshotConfigSchema,
+  providerConfigIssue,
 } from './config-schema';
 
 export { nativeToolInputParser } from './native-tools';

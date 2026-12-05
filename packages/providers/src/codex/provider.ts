@@ -36,6 +36,8 @@ import { parseCodexConfig, type CodexProviderDefaults } from './config';
 import { buildCodexNativeTools } from './native-tools';
 import { CODEX_CAPABILITIES } from './capabilities';
 import { CODEX_CREDENTIAL_ENV } from './credential-env';
+import { gatewayCredentialStatus, requireGatewayApiKey } from '../shared/gateway';
+import { appServerArgs } from './app-server-options';
 import { type CodexBinary, resolveCodexBinaryWithSource } from './binary-resolver';
 import { BUNDLED_VERSION, createLogger } from '@archon/paths';
 import { closeOpenToolCalls } from '../shared/tool-calls';
@@ -160,24 +162,6 @@ async function* nodeMcpServers(
   return mcpServers;
 }
 
-function appServerArgs(
-  login: CodexLogin | undefined,
-  nodePlugins: readonly string[] | undefined,
-  modelCatalogPath?: string
-) {
-  return [
-    // An Archon-supplied login stays out of the user's CODEX_HOME; without one Codex
-    // uses the user's own login there.
-    ...(login ? ['-c', 'cli_auth_credentials_store="ephemeral"'] : []),
-    // A user who turned plugins off globally gets an empty `plugin/installed`, so a
-    // node that names plugins could not find them. This process serves only this
-    // node's thread, and the thread config switches off every plugin it does not name.
-    ...(nodePlugins?.length ? ['-c', 'features.plugins=true'] : []),
-    // TOML basic strings take JSON string escapes, so a Windows path survives.
-    ...(modelCatalogPath ? ['-c', `model_catalog_json=${JSON.stringify(modelCatalogPath)}`] : []),
-  ];
-}
-
 /** A turn's result as `sendQuery` reports it, with the thread id as Archon's session id. */
 function reportResult(
   result: ResultChunk,
@@ -284,10 +268,11 @@ export class CodexProvider implements IAgentProvider {
     request: Parameters<IAgentProvider['checkCredential']>[0]
   ): Promise<CredentialStatus> {
     const { signal } = request;
-    const { env, resolveBinary } = codexLaunch(request.assistantConfig, request.env);
+    const { config, env, resolveBinary } = codexLaunch(request.assistantConfig, request.env);
     let onAbort: (() => void) | undefined;
     try {
       signal.throwIfAborted();
+      if (config.credential) return gatewayCredentialStatus(config.credential, env);
       if (codexLogin(env)) return { state: 'usable', source: 'native' };
       // Created only once a process is due: every await below races it, so its rejection
       // is always observed. One subscription spans both processes and their cleanup.
@@ -453,6 +438,7 @@ export class CodexProvider implements IAgentProvider {
       if (abortSignal?.aborted) {
         throw new Error('Query aborted');
       }
+      if (launch.config.credential) requireGatewayApiKey(launch.config.credential, launch.env);
       const tools = buildCodexNativeTools(nativeTools ?? []);
       catalogId = toolCatalogId(tools);
       const resumeThreadId = resumeSessionId
@@ -470,7 +456,10 @@ export class CodexProvider implements IAgentProvider {
         model,
         titleRequest,
         nodePlugins,
-        threadConfig: buildThreadConfig(config, mcpServers, nodePlugins !== undefined),
+        threadConfig: {
+          ...buildThreadConfig(config, mcpServers, nodePlugins !== undefined),
+          ...launch.gateway,
+        },
         modelReasoningEffort: config.modelReasoningEffort,
         splitsStructuredOutput: !titleRequest && splitsStructuredOutput(launch.config, model),
         run,
@@ -481,7 +470,7 @@ export class CodexProvider implements IAgentProvider {
       ): AppServerConnection =>
         AppServerConnection.start(
           binary,
-          appServerArgs(login, plugins, modelCatalogPath),
+          appServerArgs(login, plugins, launch.gateway, modelCatalogPath),
           launch.env,
           this.spawner,
           {
@@ -506,7 +495,12 @@ export class CodexProvider implements IAgentProvider {
         abortSignal,
       });
       if (call.toolTurnResult && finalTurn) {
-        const finalRequest = finalTurnRequestOf(request, finalTurn.turnParams, config);
+        const finalRequest = finalTurnRequestOf(
+          request,
+          finalTurn.turnParams,
+          config,
+          launch.gateway
+        );
         yield* this.finalTurn(
           run,
           finalRequest,
@@ -693,7 +687,8 @@ function withToolTurnOf(final: ResultChunk, toolTurn: ResultChunk | undefined): 
 function finalTurnRequestOf(
   request: Omit<TurnRequest, 'connection'>,
   turnParams: TurnRequest['turnParams'],
-  launchConfig: CodexProviderDefaults
+  launchConfig: CodexProviderDefaults,
+  gateway: CodexConfig
 ): Omit<TurnRequest, 'connection' | 'resumeSessionId'> {
   return {
     ...request,
@@ -703,7 +698,11 @@ function finalTurnRequestOf(
     nodePlugins: [],
     threadParams: {
       ...request.threadParams,
-      config: { ...buildThreadConfig(launchConfig, undefined, true), ...TOOL_FREE_THREAD_CONFIG },
+      config: {
+        ...buildThreadConfig(launchConfig, undefined, true),
+        ...TOOL_FREE_THREAD_CONFIG,
+        ...gateway,
+      },
     },
     turnParams,
     hasOutputFormat: true,
@@ -751,9 +750,11 @@ function turnRequestOf(
     cwd,
     resumeSessionId: inputs.resumeThreadId,
     forkSession: requestOptions?.forkSession === true,
-    authoritativeCredential: Object.values(CODEX_CREDENTIAL_ENV).some(
-      key => requestOptions?.userCredentialEnvKeys?.includes(key) && requestOptions.env?.[key]
-    ),
+    authoritativeCredential:
+      inputs.login !== undefined &&
+      Object.values(CODEX_CREDENTIAL_ENV).some(
+        key => requestOptions?.userCredentialEnvKeys?.includes(key) && requestOptions.env?.[key]
+      ),
     threadParams: {
       sandbox: inputs.titleRequest ? 'read-only' : 'danger-full-access',
       approvalPolicy: 'never',

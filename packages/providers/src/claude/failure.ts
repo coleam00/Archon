@@ -18,6 +18,7 @@ import { createLogger } from '@archon/paths';
 import type { MessageChunk, ResultChunk } from '../types';
 import { ClassifiedProviderError, classOfHttpStatus } from '../shared/failure';
 import { pathKind } from './binary-resolver';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -224,6 +225,7 @@ export interface ThrownAt {
   hostCwd: string | undefined;
   resultReported: boolean;
   subtasksOpen: boolean;
+  credentialValues?: readonly string[];
 }
 
 /** Ends a query that threw: rethrows cancellation, otherwise logs and reports the failure. */
@@ -235,11 +237,14 @@ export function* thrownErrorChunks(thrown: unknown, at: ThrownAt): Generator<Mes
   if (at.callerAborted || (at.controller.signal.aborted && !timedOut)) {
     throw new Error('Query aborted');
   }
-  const failure = classifyClaudeThrownError(err, at.stderr, at.hostCwd);
+  const rawFailure = classifyClaudeThrownError(err, at.stderr, at.hostCwd);
+  const failure = {
+    ...rawFailure,
+    evidence: redactCredentialValues(rawFailure.evidence, at.credentialValues ?? []),
+  };
   getLog().error(
     {
-      err,
-      stderrContext: at.stderr,
+      evidence: failure.evidence,
       failureClass: failure.class,
       resultReported: at.resultReported,
     },

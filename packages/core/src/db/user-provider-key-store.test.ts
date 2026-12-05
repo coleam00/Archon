@@ -209,6 +209,21 @@ describe('user-provider-key-store', () => {
   });
 
   describe('getDecryptedProviderCredential', () => {
+    test('an invalid stored gateway key is unusable and never appears in logs', async () => {
+      const secret = 'invalid\r\ngateway-key';
+      for (const vendor of ['anthropic-gateway', 'openai-gateway']) {
+        mockQuery.mockResolvedValueOnce(
+          createQueryResult([
+            apiKeyRow({
+              provider: vendor,
+              api_key_encrypted: encryptToken(secret, getEncryptionKey()),
+            }),
+          ])
+        );
+        expect((await getDecryptedProviderCredential('user-1', vendor)).state).toBe('unusable');
+      }
+      expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(secret);
+    });
     test('returns decrypted api_key credential', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([apiKeyRow()]));
       const cred = await getDecryptedProviderCredential('user-1', 'openrouter');

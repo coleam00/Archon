@@ -121,9 +121,13 @@ export type ProviderCredentialCatalog =
   | {
       kind: 'static';
       specs: CredentialSpec[];
-      vendorFor(model: string | undefined): string | undefined;
+      defaultVendor?: string;
+      vendorFor(model: string | undefined, assistantConfig?: ProviderDefaults): string | undefined;
     }
-  | { kind: 'dynamic'; vendorFor(model: string | undefined): undefined };
+  | {
+      kind: 'dynamic';
+      vendorFor(model: string | undefined, assistantConfig?: ProviderDefaults): undefined;
+    };
 
 /** How a user's stored credential was connected: a pasted key, or a subscription login. */
 export const STORED_CREDENTIAL_KINDS = ['api_key', 'oauth'] as const;

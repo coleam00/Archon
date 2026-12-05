@@ -2,13 +2,10 @@
  * Codex provider config: the schema owns the shape, and the defaults type is
  * derived from it.
  */
-import {
-  EFFORT_LADDER,
-  snapshotConfigSchema,
-  type ProviderConfigScope,
-} from '@archon/provider-contract';
+import { EFFORT_LADDER, type ProviderConfigScope } from '@archon/provider-contract';
 import { z } from 'zod';
-import { configStringSchema, parseConfigLenient, parseConfigSchema } from '../shared/run-config';
+import { configStringSchema, parseConfigSchema } from '../shared/run-config';
+import { gatewayConfigSchemas } from '../shared/gateway';
 import type { WebSearchMode } from './protocol/WebSearchMode';
 
 /**
@@ -43,18 +40,13 @@ const localFields = {
    */
   toolFreeStructuredOutputModels: z.array(configStringSchema).optional(),
 };
-const fields = { ...portableFields, ...localFields };
-export const configSchemas = {
-  install: z.strictObject(fields),
-  run: z.strictObject(fields),
-  snapshot: snapshotConfigSchema(portableFields, localFields),
-};
+export const configSchemas = gatewayConfigSchemas(portableFields, localFields, 'openai-gateway');
 
 export type CodexProviderDefaults = z.output<typeof configSchemas.install>;
 
-/** Parse raw assistantConfig into typed Codex defaults, dropping invalid values. */
+/** Prune invalid native defaults but refuse invalid gateway routes rather than changing auth. */
 export function parseCodexConfig(raw: Record<string, unknown>): CodexProviderDefaults {
-  return parseConfigLenient(configSchemas.install, raw, 'codex');
+  return configSchemas.runtime(raw, 'codex');
 }
 
 export function parseCodexConfigStrict(

@@ -172,7 +172,7 @@ test('container reader uses the session user/env and passes the UUID as an argum
     sessionId
   );
   expect(args.slice(0, 6)).toEqual(['exec', '-i', '-u', 'operator', '-w', '/work']);
-  expect(args).toContain('CLAUDE_CONFIG_DIR=' + root);
+  expect(args).toContain('CLAUDE_CONFIG_DIR');
   expect(args).not.toContain('HOME=/host');
   expect(args).not.toContain('PATH=/host/bin');
 });
@@ -256,10 +256,9 @@ test.skipIf(process.platform === 'win32').each([
       const containerEnv: NodeJS.ProcessEnv = { HOME: home };
       for (let index = 0; index < shell; index++) {
         if (args[index] !== '-e') continue;
-        const assignment = args[index + 1];
-        if (assignment === undefined) throw new Error('missing docker environment value');
-        const equals = assignment.indexOf('=');
-        containerEnv[assignment.slice(0, equals)] = assignment.slice(equals + 1);
+        const name = args[index + 1];
+        if (name === undefined) throw new Error('missing docker environment name');
+        containerEnv[name] = options.env?.[name];
       }
       return execFile(
         'sh',

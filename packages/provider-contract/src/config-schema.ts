@@ -4,6 +4,12 @@ export const CONFIG_STRING_NORMALIZATION_KEY = 'x-archon-normalize';
 export const configStringNormalizationSchema = z.enum(['trim', 'slash-separated']);
 type ConfigStringNormalization = z.infer<typeof configStringNormalizationSchema>;
 
+export function providerConfigIssue(issue: z.core.$ZodIssue): z.core.$ZodIssue {
+  if (issue.code !== 'invalid_union') return issue;
+  const selected = [...issue.errors].sort((left, right) => left.length - right.length)[0]?.[0];
+  return selected ? providerConfigIssue(selected) : issue;
+}
+
 export function normalizeConfigString(value: string, mode: ConfigStringNormalization): string {
   if (mode === 'trim') return value.trim();
   const slash = value.indexOf('/');
