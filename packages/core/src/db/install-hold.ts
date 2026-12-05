@@ -100,12 +100,10 @@ export interface PreparingBinding {
 
 /**
  * Every binding a process is preparing now (`preparation_status = 'preparing'`), with the
- * process that claimed it. A claim by an older binary records none, and a record that does
- * not read is treated the same: such a preparer can never be proven gone.
- */
-/**
- * Every binding a process is preparing now, with its owner. Exported, with `heldStartsSql`, so the
- * index test in `sqlite-migrations.test.ts` asserts the statement that ships, not a copy of it.
+ * process that claimed it, oldest update first. A claim by an older binary records none, and a
+ * record that does not read is treated the same: such a preparer can never be proven gone.
+ * Exported, with `heldStartsSql`, so the index test in `sqlite-migrations.test.ts` explains the
+ * statements that ship, not copies of them.
  */
 export const preparingBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
             b.preparation_owner, b.preparation_process, b.updated_at, r.item_key AS receipt_item_key

@@ -672,10 +672,10 @@ describe('start ledger indexes', () => {
   };
 
   /**
-   * Every attention stream reads the start ledger whole each time its tail reaches the head: the
-   * bindings being prepared, the held starts and the refusals. Each asks for one preparation
-   * status and names no host, so `idx_start_binding_preparation` — which leads with host_id —
-   * cannot serve them, and each read was a full scan of the table.
+   * The start ledger's three reads belong to the hold commands and the item readers: the bindings
+   * being prepared, the held starts and the refusals. Each asks for a preparation status and names
+   * no host, so `idx_start_binding_preparation` — which leads with host_id — cannot serve them, and
+   * each read was a full scan of the table.
    */
   test('are created on an existing database and serve the ledger reads', async () => {
     const path = await upgradeFixturePath();
@@ -727,32 +727,46 @@ describe('start ledger indexes', () => {
     expect(plan(heldStartsSql)).not.toMatch(/^SCAN b\b/m);
   });
 
-  test('return the ledger reads in the order the index promises', async () => {
+  test('return every ledger read in the order its statement promises', async () => {
     const path = await upgradeFixturePath();
     await new SqliteAdapter(path).close();
     const raw = new Database(path);
     try {
-      // Two bindings of one receipt, with distinct timestamps and one tie on the sort key, so a
-      // reversed or dropped key in the index shows up as a different order.
       raw.run(`INSERT INTO remote_agent_start_receipts
-                 (id, source_instance_id, content_digest, received_at, outcome)
-               VALUES ('r1', 'source', 'digest', '2026-01-01T00:00:00Z', 'matched')`);
-      for (const [binding, status, updatedAt, createdAt] of [
-        ['b', 'preparing', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z'],
-        ['a', 'preparing', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z'],
-        ['c', 'preparing', '2026-01-01T00:00:01Z', '2026-01-01T00:00:01Z'],
+                 (id, source_instance_id, content_digest, received_at, outcome, item_key)
+               VALUES ('r1', 'source', 'digest', '2026-01-01T00:00:00Z', 'matched', 'item-1')`);
+      // Every guarantee the reads make is broken by one row here: a wrong sort column answers a
+      // different order, and a missing or reversed tie-breaker falls back to insertion order, so
+      // each read's rows are inserted in an order the read must not return. The held rows sort by
+      // `created_at, binding_id` while their `updated_at` runs the other way; the preparing and
+      // refused rows sort by `updated_at, binding_id`.
+      for (const [binding, status, created, updated, refusal] of [
+        // Preparing: `c` is the oldest update, `a` and `b` tie and are broken by binding id.
+        ['b', 'preparing', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z', null],
+        ['a', 'preparing', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z', null],
+        ['c', 'preparing', '2026-01-01T00:00:03Z', '2026-01-01T00:00:01Z', null],
+        // Held: both statuses the read asks for, oldest created first, one tie on it.
+        ['h1', 'pending', '2026-01-01T00:00:09Z', '2026-01-01T00:00:01Z', null],
+        ['h4', 'pending', '2026-01-01T00:00:05Z', '2026-01-01T00:00:09Z', null],
+        ['h3', 'pending', '2026-01-01T00:00:07Z', '2026-01-01T00:00:02Z', null],
+        ['h2', 'failed', '2026-01-01T00:00:07Z', '2026-01-01T00:00:08Z', null],
+        // Refused: one status, ordered by update, one tie on it.
+        ['x2', 'rejected', '2026-01-01T00:00:02Z', '2026-01-01T00:00:06Z', '{"reason":"two"}'],
+        ['x1', 'rejected', '2026-01-01T00:00:01Z', '2026-01-01T00:00:06Z', '{"reason":"one"}'],
+        ['x3', 'rejected', '2026-01-01T00:00:03Z', '2026-01-01T00:00:02Z', '{"reason":"three"}'],
       ] as const)
         raw.run(
           `INSERT INTO remote_agent_start_receipt_bindings
-             (receipt_id, binding_id, host_id, preparation_status, preparation_owner, updated_at, created_at)
-           VALUES ('r1', ?, 'host', ?, 'owner', ?, ?)`,
-          [binding, status, updatedAt, createdAt]
+             (receipt_id, binding_id, host_id, preparation_status, preparation_owner, refusal,
+              created_at, updated_at)
+           VALUES ('r1', ?, 'host', ?, ?, ?, ?, ?)`,
+          [binding, status, status === 'preparing' ? 'owner' : null, refusal, created, updated]
         );
       const read = (sql: string): string[] =>
         (raw.query(sql).all() as { binding_id: string }[]).map(row => row.binding_id);
-      // `c` first (later timestamp sorts last), then the tie broken by binding id, `a` before `b`.
       expect(read(preparingBindingsSql)).toEqual(['c', 'a', 'b']);
-      expect(read(heldStartsSql)).toEqual([]);
+      expect(read(heldStartsSql)).toEqual(['h4', 'h2', 'h3', 'h1']);
+      expect(read(refusedStartBindingsSql)).toEqual(['x3', 'x1', 'x2']);
     } finally {
       raw.close();
     }
