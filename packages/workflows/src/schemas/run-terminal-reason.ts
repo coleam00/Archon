@@ -79,8 +79,11 @@ export const CANCELLED_BY_NODE_METADATA_KEY = 'cancelled_by_node';
 export const cancelledByNodeMetadataSchema = z.object({ node_id: z.string(), reason: z.string() });
 export type CancelledByNodeMetadata = z.infer<typeof cancelledByNodeMetadataSchema>;
 
-/** The node that ended a run, and the reason it gave. */
-export const cancelledByNodeSchema = z.object({ nodeId: z.string(), reason: z.string() });
+/** The node that ended a run, and the reason it gave: the record's fields under the result's names. */
+export const cancelledByNodeSchema = z.object({
+  nodeId: cancelledByNodeMetadataSchema.shape.node_id,
+  reason: cancelledByNodeMetadataSchema.shape.reason,
+});
 export type CancelledByNode = z.infer<typeof cancelledByNodeSchema>;
 
 /** The node and reason of a run ended by its own `cancel:` node; undefined for every other run. */
