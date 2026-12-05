@@ -81,3 +81,13 @@ export const runUsageReportSchema = z.object({
   coverage: usageCoverageSchema,
 });
 export type RunUsageReport = z.infer<typeof runUsageReportSchema>;
+
+/** What a run or an item spent, beside what each figure's coverage can claim. */
+export const recordedSpendSchema = usageTotalsSchema.extend({
+  // Explicit keys give the script API an object type; a record states only propertyNames.
+  coverage: z.object({
+    usd: metricCoverageSchema,
+    inputTokens: metricCoverageSchema,
+    outputTokens: metricCoverageSchema,
+  }),
+});

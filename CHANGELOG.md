@@ -27,6 +27,7 @@ This is a minor release: retention is on by default, and it adds stored shapes (
 
 ### Added
 
+- Run results, settled result cards, `workflow get --json` (`usage`) and run-detail API responses (`run.usage`) report recorded cost and gross-token totals with executed AI-node contributor counts, named measurement gaps and read limitations. Complete coverage replaces the unconditional completeness warning; missing amounts stay missing. Item reads add `spend.coverage` per own run and aggregate `spend` across those runs without adding child totals twice. Coverage is read-only and also applies to historical runs; provider reporting and persisted shapes are unchanged. (Refs #5793)
 - `archon home status [--json]` reports what the Archon home holds, for the home and each project: the bytes of frozen workflow sources, artifacts, logs and worktrees, each split into what the next retention pass frees, orphans, recent and held, plus the database's size and event rows per project, the runs retention keeps and why, and every path that links elsewhere. It changes nothing. (#6558)
 - Retention also deletes ended runs' streamed provider events (blocks of reply and reasoning text, and heartbeats) from the events table and the archive. Every other event stays, including tool calls, asks, answers and audit records. `workflow cleanup --retention` reports the row count. (#6562)
 - The engine records an item's merge however the change was merged: by `archon forge pr.merge`, `gh pr merge`, the forge's web UI or a merge queue. When a run on an item ends and the item has a recorded change (its pull request) but no merge, the engine reads the merge from the forge and records the commit, time and landing branch. `archon forge pr.create` records the change by itself; `archon workflow change --item <key> --change <url>` and `recordChange()` in `archon:script` record one made another way. Forge plugins can report `merge_commit` on `pr.view`. A merge made after an item's last run has ended is recorded when the next run on it ends. (#6580)
@@ -79,7 +80,6 @@ A release install can be set up by a coding agent end to end: the installer need
 ### Fixed
 
 - The curl installer no longer stops at a `sudo` prompt it cannot answer. When `/usr/local/bin` would need `sudo`, it installs into `~/.local/bin` or `~/bin` when that folder is on the PATH and says so. When neither works it prints both choices before any password prompt, and with no terminal it stops before downloading. An `archon` already in `/usr/local/bin` is upgraded in place, and an explicit `INSTALL_DIR` is used exactly. (#6506)
-
 ## [0.17.1] - 2026-11-28
 
 The Console's project map loads, and `archon trigger check` finishes in about a minute, on a project with a pack's bindings installed.

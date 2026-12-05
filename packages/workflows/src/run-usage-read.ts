@@ -8,14 +8,22 @@ import {
 import { readNodeRecordEvent } from './node-record-reader';
 import { DEFERRED_NODE_USAGE_EVENT_TYPE } from './node-record-serialization';
 import {
+  aggregateUsageReports,
   collectRunUsageEvidence,
+  itemRunUsageReport,
+  notStartedUsageReport,
   toRunUsageReport,
   unknownRunUsageEvidence,
   unknownRunUsageReport,
   type ChildUsageReport,
   type UsageEvidence,
 } from './run-usage-report';
-import type { RunUsageReport, UsageLimitation } from './schemas/run-usage-report';
+import {
+  USAGE_METRICS,
+  type RunUsageReport,
+  type UsageLimitation,
+} from './schemas/run-usage-report';
+import { parseRunUsage } from './schemas/run-usage';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
@@ -204,18 +212,75 @@ function resolveEvidence(
   return { result: { evidence }, cycleCut };
 }
 
+export async function readRunUsageReports(
+  store: RunUsageReadStore,
+  roots: readonly WorkflowRun[]
+): Promise<Map<string, RunUsageReport>> {
+  const histories = new Map<string, UsageHistory>();
+  const unavailable = new Map<string, UsageEvidence>();
+  await loadHistories(store, roots, histories, unavailable);
+  await loadReferencedChildren(store, roots, histories, unavailable);
+  const cache = new Map<string, UsageEvidence>();
+  const result = new Map<string, RunUsageReport>();
+  for (const root of roots) {
+    const resolved = resolveEvidence(root.id, histories, unavailable, cache, new Set());
+    result.set(
+      root.id,
+      'evidence' in resolved.result
+        ? toRunUsageReport(resolved.result.evidence)
+        : unknownRunUsageReport(root, 'history_unavailable')
+    );
+  }
+  return result;
+}
+
 export async function readRunUsageReport(
   store: RunUsageReadStore,
   run: WorkflowRun,
   options: { events?: readonly WorkflowEventRow[] } = {}
 ): Promise<RunUsageReport> {
+  if (options.events === undefined) {
+    const reports = await readRunUsageReports(store, [run]);
+    return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+  }
   const histories = new Map<string, UsageHistory>();
   const unavailable = new Map<string, UsageEvidence>();
-  if (options.events === undefined) await loadHistories(store, [run], histories, unavailable);
-  else histories.set(run.id, readHistory(run, options.events));
+  histories.set(run.id, readHistory(run, options.events));
   await loadReferencedChildren(store, [run], histories, unavailable);
   const resolved = resolveEvidence(run.id, histories, unavailable, new Map(), new Set());
   return 'evidence' in resolved.result
     ? toRunUsageReport(resolved.result.evidence)
     : unknownRunUsageReport(run, 'history_unavailable');
+}
+
+/**
+ * The usage of an item's own runs: one report per run, built once from the run histories,
+ * and their sum. An own run the item read could not load reports itself as unavailable, so
+ * the sum stays unknown for what it would have contributed instead of reading as zero.
+ */
+export async function readItemUsage(
+  store: RunUsageReadStore,
+  runs: readonly WorkflowRun[],
+  missingRunIds: readonly string[]
+): Promise<{ reports: RunUsageReport[]; aggregate: RunUsageReport }> {
+  const read = await readRunUsageReports(store, runs);
+  const reports = runs.map(run => {
+    const resolved = read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+    // An admitted run that never started has no AI node to account for. A readable but empty
+    // history is the evidence; an unreadable one stays unknown.
+    const notStarted =
+      run.status === 'pending' &&
+      Object.values(resolved.totals).every(amount => amount === null) &&
+      USAGE_METRICS.every(metric =>
+        resolved.coverage[metric].gaps.some(gap => gap.reason === 'history_absent')
+      );
+    return itemRunUsageReport(run, notStarted ? notStartedUsageReport() : resolved);
+  });
+  const aggregate = aggregateUsageReports(reports, {
+    missingRunIds,
+    // A recorded figure with only one token axis says the token totals are unknown, as the
+    // item's spend is the sum of whole runs.
+    unknownTokens: runs.some(run => parseRunUsage(run.metadata).tokensUnknown === true),
+  });
+  return { reports, aggregate };
 }

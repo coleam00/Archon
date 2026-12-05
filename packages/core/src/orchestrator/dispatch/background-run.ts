@@ -7,6 +7,8 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight';
+import { readRunUsageReport } from '@archon/workflows/run-usage-read';
+import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import type { Conversation } from '../../types';
 import { toError } from '../../utils/error';
 import type { createWorkflowDeps } from '../../workflows/store-adapter';
@@ -36,6 +38,7 @@ export interface BackgroundRun {
   ctx: WorkflowRoutingContext;
   workflow: ResolvedWorkflow;
   engine: InProcessWorkflowEngine;
+  store: WorkflowDeps['store'];
   workerPlatformId: string;
   workerConv: Conversation;
   preCreatedRun: Awaited<ReturnType<WorkflowDeps['store']['createWorkflowRun']>>;
@@ -133,6 +136,22 @@ async function surfaceResult(run: BackgroundRun, result: SubmitResult): Promise<
     };
   } else {
     return;
+  }
+  try {
+    // Only a settled card reports usage; a handed-off run has nothing to read back yet.
+    if (!('handedOff' in result)) {
+      const persisted = await run.store.getWorkflowRun(card.runId);
+      if (persisted !== null) {
+        const usage = await readRunUsageReport(run.store, persisted);
+        card.message += `\n\n${formatUsageReport(usage).join('\n')}`;
+      } else {
+        card.message += '\n\nUsage: unavailable (persisted run unavailable)';
+        getLog().warn({ runId: card.runId }, 'workflow_output_usage_unavailable');
+      }
+    }
+  } catch (error) {
+    card.message += '\n\nUsage: unavailable (persisted run unavailable)';
+    getLog().warn({ err: toError(error), runId: card.runId }, 'workflow_output_usage_unavailable');
   }
   try {
     await ctx.platform.sendMessage(ctx.conversationId, card.message, {

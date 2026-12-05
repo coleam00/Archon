@@ -2,6 +2,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import * as paths from '@archon/paths';
 import {
+  readItemUsage,
   readRunUsageReport,
   USAGE_REPORT_EVENT_TYPES,
   type RunUsageReadStore,
@@ -516,5 +517,49 @@ describe('strict usage history reads', () => {
       path: 'fan__item',
       reason: 'scope_unattributed',
     });
+  });
+});
+
+describe('item usage', () => {
+  it('sums own-run totals once and names a run the item could not load', async () => {
+    const roots = [run('one'), run('two')];
+    const fixture = source(
+      roots,
+      roots.map(root => agentEvent(root.id))
+    );
+    const usage = await readItemUsage(fixture.store, roots, ['deleted']);
+    expect(fixture.calls).toHaveLength(1);
+    expect(usage.reports.map(report => report.totals)).toEqual([
+      { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+      { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+    ]);
+    expect(usage.aggregate.totals).toEqual({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+    expect(usage.aggregate.coverage.usd).toMatchObject({
+      state: 'partial',
+      recordedNodes: 2,
+      expectedNodes: null,
+    });
+    expect(usage.aggregate.coverage.usd.gaps).toContainEqual({
+      runId: 'deleted',
+      reason: 'history_unavailable',
+    });
+  });
+
+  it('keeps the item token total unknown when a run recorded one axis', async () => {
+    const single = run('one', { total_cost_usd: 0.25, total_tokens_in: 4 });
+    const fixture = source([single], [agentEvent('one')]);
+    const usage = await readItemUsage(fixture.store, [single], []);
+    expect(usage.reports[0].totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: null });
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.inputTokens.state).toBe('unknown');
+  });
+
+  it('reports an admitted run that never started as not applicable', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const fixture = source([pending], []);
+    const usage = await readItemUsage(fixture.store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('not_applicable');
+    expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.usd.state).toBe('not_applicable');
   });
 });

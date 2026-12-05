@@ -75,7 +75,8 @@ if (command === 'forge') {
   else writeFileSync(${JSON.stringify(join(root, 'notice.json'))}, JSON.stringify(args.slice(2)));
 } else if (command === 'workflow' && sub === 'runs') {
   const runId = args[args.indexOf('--item-of') + 1];
-  if (runId === 'on-item') answer({ item: { key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
+  if (runId === 'full-item') answer({ item: { key: 'full' }, spend: { usd: 0.5, inputTokens: 8, outputTokens: 4, coverage: { usd: { state: 'complete', recordedNodes: 2, expectedNodes: 2, gaps: [] }, inputTokens: { state: 'complete', recordedNodes: 2, expectedNodes: 2, gaps: [] }, outputTokens: { state: 'complete', recordedNodes: 2, expectedNodes: 2, gaps: [] } } } });
+  else if (runId === 'on-item') answer({ item: { key: 'issue-7' }, answers: [{ kind: 'ruling' }], spend: { usd: 0.25, inputTokens: 8, outputTokens: 4, coverage: { usd: { state: 'partial', recordedNodes: 1, expectedNodes: 2, gaps: [{ runId: 'fixture', path: 'review', reason: 'unsupported' }] }, inputTokens: { state: 'complete', recordedNodes: 2, expectedNodes: 2, gaps: [] }, outputTokens: { state: 'complete', recordedNodes: 2, expectedNodes: 2, gaps: [] } } } });
   else if (runId === 'no-item') answer({ ok: false, error: 'not_found', run: runId }, 1);
   else answer({ ok: false, error: 'database locked' }, 1);
 } else if (command === 'workflow' && sub === 'items') {
@@ -247,8 +248,31 @@ test('notice sends its text after the labels, and a refusal is the host error', 
 });
 
 test("item reads this run's item, null when the run is on none, and a host failure throws", () => {
+  process.env.WORKFLOW_ID = 'full-item';
+  expect(item()?.spend).toMatchObject({
+    usd: 0.5,
+    inputTokens: 8,
+    outputTokens: 4,
+    coverage: { usd: { state: 'complete', recordedNodes: 2, expectedNodes: 2, gaps: [] } },
+  });
   process.env.WORKFLOW_ID = 'on-item';
-  expect(item()).toEqual({ item: { key: 'issue-7' }, answers: [{ kind: 'ruling' }] } as never);
+  expect(item()).toMatchObject({
+    item: { key: 'issue-7' },
+    answers: [{ kind: 'ruling' }],
+    spend: {
+      usd: 0.25,
+      inputTokens: 8,
+      outputTokens: 4,
+      coverage: {
+        usd: {
+          state: 'partial',
+          recordedNodes: 1,
+          expectedNodes: 2,
+          gaps: [{ runId: 'fixture', path: 'review', reason: 'unsupported' }],
+        },
+      },
+    },
+  });
   process.env.WORKFLOW_ID = 'no-item';
   expect(item()).toBeNull();
   process.env.WORKFLOW_ID = 'broken';
@@ -444,6 +468,9 @@ export const nothing = runResult('run-1').result.value;
 export const rulings: string[] = (item()?.answers ?? []).flatMap(answer =>
   answer.kind === 'ruling' && answer.withdrawn === null ? [answer.text] : []
 );
+export const cost: number | null | undefined = item()?.spend.usd;
+export const coverage: number | null | undefined = item()?.spend.coverage.usd.expectedNodes;
+export const source: string | undefined = item()?.spend.coverage.usd.gaps[0]?.reason;
 `
   );
   const program = ts.createProgram([script, declaration], {
