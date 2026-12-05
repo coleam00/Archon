@@ -82,9 +82,8 @@ export async function lockAdmission(query: TransactionQuery): Promise<void> {
  * Take the admission lock shared for the rest of the transaction: the read that follows is
  * ordered against every `lockAdmission` holder (setting or lifting the hold, every admission
  * decision) without ordering readers against each other. Postgres advisory locks do not
- * upgrade, so a transaction that will take `lockAdmission` takes it before this: shared after
- * exclusive is granted at once, while exclusive after shared deadlocks with any other shared
- * holder doing the same. Private to this file so that rule has one caller to keep.
+ * upgrade: exclusive after shared deadlocks with any other shared holder doing the same, so
+ * only a transaction that will not take `lockAdmission` takes this (`installHoldRefusal`).
  */
 async function shareAdmission(query: TransactionQuery): Promise<void> {
   if (getDatabaseType() === 'postgresql')
@@ -180,31 +179,52 @@ export async function readInstallHold(query: TransactionQuery): Promise<InstallH
   return row ? { setBy: row.set_by, setAt: toHydratedTimestamp(row.set_at).toISOString() } : null;
 }
 
-/** Whether `runId` is a pending top-level run that nothing admitted: it has no start request. */
-async function isUnadmittedPendingRoot(query: TransactionQuery, runId: string): Promise<boolean> {
-  const unadmitted = await query(
-    `SELECT 1 FROM remote_agent_workflow_runs w
-      WHERE w.id = $1 AND w.status = 'pending' AND w.parent_run_id IS NULL
-        AND NOT EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)`,
-    [runId]
-  );
-  return unadmitted.rows.length > 0;
+/**
+ * The item of `runId` when it is a pending top-level run that nothing admitted (it has no start
+ * request): null when it names no item, undefined when it is not such a run.
+ */
+async function unadmittedPendingRoot(
+  query: TransactionQuery,
+  runId: string
+): Promise<{ itemId: string | null } | undefined> {
+  const row = (
+    await query<{ item_id: string | null }>(
+      `SELECT w.item_id FROM remote_agent_workflow_runs w
+        WHERE w.id = $1 AND w.status = 'pending' AND w.parent_run_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)`,
+      [runId]
+    )
+  ).rows[0];
+  return row === undefined ? undefined : { itemId: row.item_id };
 }
 
 /**
  * The refusal for claiming pending run `runId` while the hold is set, when nothing admitted
  * the run: a top-level run with no start request. A run admitted before the hold, and a
- * child of a running parent, are not new work and are never held. The hold is read under the
- * shared admission lock (`shareAdmission`), which its writers take exclusive, so claims do not
- * queue behind each other and none commits after the hold. Takes `lockAdmission` before this,
- * never after.
+ * child of a running parent, are not new work and are never held.
+ *
+ * The claim asks this first, so it also picks how the claim takes the admission lock. A run
+ * the item rule or the run limit will judge takes it exclusive here, and those checks then
+ * decide under the lock they already hold; a broken limit config counts as a limit, so the
+ * hold is still read first and `runLimitRefusal` reports the error under the lock. Any other
+ * run only reads the hold, so it takes the lock shared and claims do not queue behind each
+ * other; the hold's writers take it exclusive, so none commits after the hold. A limit
+ * configured after this choice is still read under the exclusive lock by `runLimitRefusal`,
+ * which then waits on other shared holders, or deadlocks with one doing the same and is
+ * rerun by the Postgres adapter, choosing exclusive this time.
  */
 export async function installHoldRefusal(
   query: TransactionQuery,
   runId: string
 ): Promise<InstallHeldError | undefined> {
-  if (!(await isUnadmittedPendingRoot(query, runId))) return undefined;
-  await shareAdmission(query);
+  const root = await unadmittedPendingRoot(query, runId);
+  if (root === undefined) return undefined;
+  const limited = await loadRunLimit().then(
+    limit => limit !== undefined,
+    () => true
+  );
+  if (root.itemId !== null || limited) await lockAdmission(query);
+  else await shareAdmission(query);
   const hold = await readInstallHold(query);
   return hold ? new InstallHeldError(hold) : undefined;
 }

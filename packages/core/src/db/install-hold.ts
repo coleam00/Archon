@@ -1,9 +1,9 @@
 /**
  * The install hold (`archon hold set|lift`): one row, present while no new run may be
  * admitted. Setting or lifting it takes `lockAdmission`. Every admission point reads it in
- * its own transaction under the same lock: exclusive for a resource admission, shared for a
- * hand start's claim (`installHoldRefusal`), so claims do not queue behind each other. Either
- * way an admission and a hold are ordered: none commits after the hold is set, and a start
+ * its own transaction under the same lock: exclusive for a resource admission, and shared for
+ * a hand start's claim that neither the item rule nor the run limit judges
+ * (`installHoldRefusal`), so those claims do not queue behind each other. Either way an admission and a hold are ordered: none commits after the hold is set, and a start
  * the hold turned back is pending again before the lift commits.
  */
 import { z } from 'zod';

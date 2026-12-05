@@ -55,6 +55,9 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   let transitions: typeof import('./workflow-run-transitions');
   let hold: typeof import('./install-hold');
   let conversationId: string;
+  let scratchUrl: URL;
+  // Set by a test to stop the next transaction after its last statement, before it commits.
+  let pauseBeforeCommit: (() => Promise<void>) | undefined;
   const previousHome = process.env.ARCHON_HOME;
   // A scratch home: the run limit is read from its config.yaml, never the operator's.
   let home: string;
@@ -65,15 +68,31 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     // SCRATCH_DB is a compile-time constant, safe to inline as an identifier.
     await admin.query(`DROP DATABASE IF EXISTS "${SCRATCH_DB}" WITH (FORCE)`);
     await admin.query(`CREATE DATABASE "${SCRATCH_DB}"`);
-    const scratchUrl = new URL(baseUrl!);
+    scratchUrl = new URL(baseUrl!);
     scratchUrl.pathname = `/${SCRATCH_DB}`;
 
     const { PostgresAdapter, postgresDialect } = await import('./adapters/postgres');
     db = new PostgresAdapter(scratchUrl.toString());
 
+    const withTransaction = <T>(fn: Parameters<typeof db.withTransaction<T>>[0]): Promise<T> =>
+      db.withTransaction(async query => {
+        const result = await fn(query);
+        const pause = pauseBeforeCommit;
+        pauseBeforeCommit = undefined;
+        if (pause) await pause();
+        return result;
+      });
+    const gated = new Proxy(db, {
+      get: (target, key) => {
+        if (key === 'withTransaction') return withTransaction;
+        const value = Reflect.get(target, key);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
     mock.module('./connection', () => ({
-      pool: db,
-      getDatabase: () => db,
+      pool: gated,
+      getDatabase: () => gated,
       getDialect: () => postgresDialect,
       getDatabaseType: () => 'postgresql',
     }));
@@ -288,52 +307,136 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     return ids;
   }
 
-  test('no claim gets past a hold set while claims run', async () => {
-    for (let round = 0; round < 5; round++) {
-      const ids = await pendingRuns(30);
-      const claims = ids.map(id => transitions.claimPendingWorkflowRun(id));
-      const set = hold.setInstallHold({ setBy: 'test' });
-      const settled = await Promise.allSettled(claims);
-      await set;
+  /** Take the admission lock on a connection of its own; `release` commits it. */
+  async function holdAdmission(mode: 'shared' | 'exclusive'): Promise<() => Promise<void>> {
+    const { Client } = await import('pg');
+    const client = new Client({ connectionString: scratchUrl.toString() });
+    await client.connect();
+    await client.query('BEGIN');
+    await client.query(
+      mode === 'shared'
+        ? 'SELECT pg_advisory_xact_lock_shared(1797)'
+        : 'SELECT pg_advisory_xact_lock(1797)'
+    );
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      await client.query('COMMIT');
+      await client.end();
+    };
+  }
 
-      const claimed: string[] = [];
-      for (const [index, result] of settled.entries()) {
-        if (result.status === 'rejected') {
-          expect(result.reason).toBeInstanceOf(InstallHeldError);
-        } else {
-          expect(result.value?.status).toBe('running');
-          claimed.push(ids[index]);
-        }
-      }
-      // A transaction id is assigned at its first write, and setting the hold writes only after
-      // every claim holding the lock shared has committed: a claim that started a run
-      // committed before the hold.
-      const holdXid = (
-        await db.query<{ xid: string }>(
-          'SELECT xmin::text AS xid FROM remote_agent_install_hold WHERE id = $1',
-          [slots.INSTALL_HOLD_ID]
-        )
-      ).rows[0].xid;
-      const claimedXids = await db.query<{ xid: string }>(
-        'SELECT xmin::text AS xid FROM remote_agent_workflow_runs WHERE id = ANY($1::uuid[])',
-        [claimed]
+  /** Resolves once some transaction waits for the admission lock; `stop` ends the polling. */
+  async function admissionWaiter(stop: { done: boolean }): Promise<'waiting' | undefined> {
+    while (!stop.done) {
+      const waiting = await db.query(
+        `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 1797 AND NOT granted`
       );
-      for (const { xid } of claimedXids.rows) expect(BigInt(xid)).toBeLessThan(BigInt(holdXid));
+      if (waiting.rows.length > 0) return 'waiting';
+      await Bun.sleep(5);
+    }
+    return undefined;
+  }
 
+  async function writeRunLimit(limit: number | undefined): Promise<void> {
+    const configPath = join(home, 'config.yaml');
+    if (limit === undefined) rmSync(configPath, { force: true });
+    else writeFileSync(configPath, `concurrency:\n  runs: ${limit}\n`);
+  }
+
+  test('a hand claim does not wait on another reader of the admission lock', async () => {
+    const [id] = await pendingRuns(1);
+    const release = await holdAdmission('shared');
+    const stop = { done: false };
+    try {
+      const first = await Promise.race([
+        transitions.claimPendingWorkflowRun(id),
+        admissionWaiter(stop),
+      ]);
+      expect(first).not.toBe('waiting');
+      expect((first as { status: string } | null)?.status).toBe('running');
+    } finally {
+      stop.done = true;
+      await release();
+    }
+  });
+
+  test('hold set waits for a claim that has made its write but not committed', async () => {
+    const [id] = await pendingRuns(1);
+    let reached!: () => void;
+    const atCommit = new Promise<void>(resolve => (reached = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>(resolve => (resume = resolve));
+    pauseBeforeCommit = () => {
+      reached();
+      return resumed;
+    };
+    let set: Promise<unknown> | undefined;
+    try {
+      const claim = transitions.claimPendingWorkflowRun(id);
+      await atCommit;
+      set = hold.setInstallHold({ setBy: 'test' });
+      const stop = { done: false };
+      const first = await Promise.race([admissionWaiter(stop), set.then(() => 'hold set')]);
+      stop.done = true;
+      expect(first).toBe('waiting');
+      const written = await db.query('SELECT 1 FROM remote_agent_install_hold');
+      expect(written.rows).toHaveLength(0);
+      resume();
+      expect((await claim)?.status).toBe('running');
+      await set;
       const [late] = await pendingRuns(1);
       await expect(transitions.claimPendingWorkflowRun(late)).rejects.toBeInstanceOf(
         InstallHeldError
       );
+    } finally {
+      pauseBeforeCommit = undefined;
+      resume();
+      await set?.catch(() => undefined);
       await hold.liftInstallHold();
-      expect((await transitions.claimPendingWorkflowRun(late))?.status).toBe('running');
+    }
+  });
+
+  test('a run limit written while a claim waits for the lock decides that claim', async () => {
+    await db.query(`UPDATE remote_agent_workflow_runs SET status = 'completed'`);
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status)
+       VALUES ($1, $2, 'test', '', 'running')`,
+      [crypto.randomUUID(), conversationId]
+    );
+    const [id] = await pendingRuns(1);
+    const release = await holdAdmission('exclusive');
+    try {
+      const claim = transitions.claimPendingWorkflowRun(id);
+      expect(await admissionWaiter({ done: false })).toBe('waiting');
+      await writeRunLimit(1);
+      await release();
+      await expect(claim).rejects.toBeInstanceOf(RunLimitError);
+    } finally {
+      await release();
+      await writeRunLimit(undefined);
+    }
+  });
+
+  test('a held claim reports the hold even when the run limit config is broken', async () => {
+    const [id] = await pendingRuns(1);
+    await hold.setInstallHold({ setBy: 'test' });
+    await writeRunLimit(0);
+    try {
+      await expect(transitions.claimPendingWorkflowRun(id)).rejects.toBeInstanceOf(
+        InstallHeldError
+      );
+    } finally {
+      await writeRunLimit(undefined);
+      await hold.liftInstallHold();
     }
   });
 
   test('claims that take the admission lock exclusive do not deadlock with shared ones', async () => {
     // Earlier tests leave running runs that would count against the limit.
     await db.query(`UPDATE remote_agent_workflow_runs SET status = 'completed'`);
-    const configPath = join(home, 'config.yaml');
-    writeFileSync(configPath, 'concurrency:\n  runs: 10\n');
+    await writeRunLimit(10);
     try {
       const itemId = (
         await db.query<{ id: string }>(
@@ -356,7 +459,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(10);
       expect(warnings).toEqual([]);
     } finally {
-      rmSync(configPath, { force: true });
+      await writeRunLimit(undefined);
     }
   });
 });
