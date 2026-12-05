@@ -5,12 +5,13 @@
  * which change belongs to which item.
  */
 import { z } from 'zod';
+import { fullGitObjectIdSchema } from '@archon/forge';
 import { recordSurfaceSchema } from './record-surface';
 import { attentionAnsweringRunSchema } from './run-wait';
 
 /** The forge's identity of the merged change, such as a pull request URL. Never parsed. */
 export const itemMergeChangeSchema = z.string().min(1).max(2048);
-export const itemMergeCommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u);
+export const itemMergeCommitSchema = fullGitObjectIdSchema;
 /** The merge time a caller reports: ISO, with an offset so it names one instant. */
 export const itemMergeAtSchema = z.iso.datetime({ offset: true });
 

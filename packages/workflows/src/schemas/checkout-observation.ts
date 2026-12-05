@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fullGitObjectIdSchema } from '@archon/forge';
 import { artifactPointerSchema } from './artifact-pointer';
 
 /**
@@ -15,7 +16,7 @@ import { artifactPointerSchema } from './artifact-pointer';
  * into every event and log.
  */
 
-export const gitObjectIdSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+export const gitObjectIdSchema = fullGitObjectIdSchema;
 
 /**
  * A repository-relative path exactly as Git reported it. A path whose bytes are not valid

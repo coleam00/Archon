@@ -138,6 +138,30 @@ describe('verified PR head pushes', () => {
     }
   );
 
+  test('a URL-delimiting head branch is read at its encoded ref endpoint', async () => {
+    const headBranch = 'feature#push';
+    const encodedRefspec = `${commit}:refs/heads/${headBranch}`;
+    github.state.head.ref = headBranch;
+    exec.mockImplementation(async (_command, args) => {
+      if (args[0] === 'check-ref-format') return { stdout: `${args[2]}\n`, stderr: '' };
+      if (args.includes('rev-parse')) return { stdout: `${commit}\n`, stderr: '' };
+      if (args.includes('push')) {
+        github.state.head.sha = commit;
+        github.head.revision = commit;
+        return { stdout: ` \t${encodedRefspec}\t${expectedHead}..${commit}\n`, stderr: '' };
+      }
+      throw new Error(`Unexpected Git invocation: ${args.join(' ')}`);
+    });
+    expect(await run()).toMatchObject({
+      ok: true,
+      result: { op: 'pr.push', value: { changed: true } },
+    });
+    const pushes = exec.mock.calls.filter(([, args]) => args.includes('push'));
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]![1].at(-1)).toBe(encodedRefspec);
+    expect(github.calls.some(url => url.includes('/git/ref/heads/feature%23push'))).toBe(true);
+  });
+
   test('an already-current PR is unchanged even when expectedHead is the previous head', async () => {
     github.state.head.sha = commit;
     expect(await run()).toMatchObject({ ok: true, result: { value: { changed: false } } });

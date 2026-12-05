@@ -42,6 +42,13 @@ export type ForgeSubjectRef = z.infer<typeof forgeSubjectRefSchema>;
 
 export const gitObjectIdSchema = nonEmpty;
 
+/**
+ * A full Git object id: 40 or 64 lowercase hex characters, never a revision expression or a
+ * branch name. The one owner of that vocabulary for the forge request, a checkout observation
+ * and an item-merge record, which must accept and reject the same ids.
+ */
+export const fullGitObjectIdSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+
 export const sourceActorAccountTypeSchema = z.enum(['user', 'bot', 'organization']);
 export type SourceActorAccountType = z.infer<typeof sourceActorAccountTypeSchema>;
 
