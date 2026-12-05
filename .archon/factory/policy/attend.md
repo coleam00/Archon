@@ -16,7 +16,7 @@ Recorded only for now (`alone: true` on the advice); nothing answers by itself y
 - A stage found a defect beside the item, recommends taking the change as it is, and the defect is filed or will be filed as its own issue: `take-as-is`.
 - A plan or split question whose recommended option keeps the item inside what its issue names, and adds no public shape: the recommended option.
 - A link ask where what the item waits on has landed: the recommended option.
-- A land-gate ask where every line of the land policy holds, the checks approved the change's current head (not an earlier commit), and the change touches none of the areas below that are always the maintainer's: `land`.
+- A land-gate ask where every line of the land policy holds, the checks approved the change's current head (not an earlier commit), and the change touches none of the areas above that are always the maintainer's: `land`.
 - A build ask that repeats a question an operator already answered on the same item, where nothing the answer depended on has changed: the option that answer chose.
 - A check ask after the rounds ran out where every open finding is a note under the test policy, including its spend, permission and secret exception: `take-as-is`, with the notes filed.
 
