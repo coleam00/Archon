@@ -299,6 +299,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
 
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
+      const store = createWorkflowStore();
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
@@ -306,9 +307,9 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           worker_platform_id: workerPlatformId,
           parent_platform_id: parentPlatformId,
           conversation_platform_id: conversationPlatformId ?? null,
-          owner_observation: await observeRunOwner(createWorkflowStore(), run),
+          owner_observation: await observeRunOwner(store, run),
           terminal_record: terminalRecord,
-          usage: await readRunUsageReport(createWorkflowStore(), run),
+          usage: await readRunUsageReport(store, run),
           // The console reads node state from here and keeps no fold of its own.
           nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
