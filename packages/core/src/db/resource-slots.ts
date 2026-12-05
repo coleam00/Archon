@@ -493,6 +493,9 @@ export async function removeResourceSlotHolder(
  * Whether admitting the pending run now would certainly find its slot full, read without a
  * transaction (`ResourceStartStore.pendingRunSlotFull`). Live holders that fill the capacity
  * block every admission `resourceStartBlocker` decides, whatever else the slot holds.
+ *
+ * Waiting hand starts are not queued among themselves: the first check after a slot frees takes
+ * it, and a slot freed by another process counts as free once that process commits the release.
  */
 export async function pendingRunSlotFull(input: {
   resource: string;

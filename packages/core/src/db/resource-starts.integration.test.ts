@@ -1342,6 +1342,87 @@ describe('resource slot holders', () => {
     ).toBeNull();
   });
 
+  // Waiting hand starts are not queued among themselves: the first check after a slot frees takes it.
+  describe('a hand start poll that overlaps a release', () => {
+    /** A slot of one held by a run, with two pending hand starts already held behind it. */
+    async function waitingBehind() {
+      const store = createWorkflowStore();
+      const holder = crypto.randomUUID();
+      await admitResourceStart({
+        resource: 'pool',
+        capacity: 1,
+        hostId: 'host',
+        overlap: 'queue',
+        launch: launch(holder),
+      });
+      const waiters: string[] = [];
+      for (let i = 0; i < 2; i++)
+        waiters.push(
+          (
+            await store.createWorkflowRun({
+              id: crypto.randomUUID(),
+              workflow_name: 'test',
+              user_message: '',
+            })
+          ).id
+        );
+      const admit = (runId: string) =>
+        store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(runId) });
+      for (const id of waiters) expect(await admit(id)).toEqual({ kind: 'run', id: holder });
+      // A later poll, as `holdWorkflowResource` makes it: the read first, admission only if it may fit.
+      const poll = async (runId: string) =>
+        (await store.pendingRunSlotFull({ resource: 'pool', capacity: 1, runId }))
+          ? 'full'
+          : admit(runId);
+      const [first, second] = waiters as [string, string];
+      return { holder, first, second, admit, poll };
+    }
+    const endRun = "UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = ?";
+
+    test('a release in another process counts from its commit: a poll during it waits for the next release', async () => {
+      const { holder, first, second, admit, poll } = await waitingBehind();
+      const other = new Database(join(root, 'archon.db'));
+      try {
+        other.run('BEGIN IMMEDIATE');
+        other.run(endRun, [holder]);
+        // The read takes no writer lock, so it returns at once and still sees the holder.
+        expect(
+          await Promise.race([poll(first), Bun.sleep(1000).then(() => 'blocked' as const)])
+        ).toBe('full');
+        other.run('COMMIT');
+      } finally {
+        other.close();
+      }
+      expect(await poll(second)).toBeNull();
+      // The earlier waiter is held again and keeps waiting; nothing fails it.
+      expect(await admit(first)).toEqual({ kind: 'run', id: second });
+    });
+
+    test("a release in the same process keeps the earlier waiter's place", async () => {
+      const { holder, first, second, poll } = await waitingBehind();
+      let ended!: () => void;
+      const releaseOpen = new Promise<void>(resolve => {
+        ended = resolve;
+      });
+      let commit!: () => void;
+      const committed = new Promise<void>(resolve => {
+        commit = resolve;
+      });
+      const release = getDatabase().withTransaction(async query => {
+        await query(endRun.replace('?', '$1'), [holder]);
+        ended();
+        await committed;
+      });
+      await releaseOpen;
+      // SQLite: the adapter runs this process's statements in order, so the read follows the commit.
+      const firstPoll = poll(first);
+      commit();
+      await release;
+      expect(await firstPoll).toBeNull();
+      expect(await poll(second)).toBe('full');
+    });
+  });
+
   test('release follows the run state and looks the run up by its primary key', async () => {
     const live = crypto.randomUUID();
     const ended = crypto.randomUUID();

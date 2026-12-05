@@ -38,6 +38,9 @@ export function providerResourceKey(provider: string): string {
  * only refuse; every admission is still decided under the slot lock. A stale read that
  * misses a new holder costs one transaction that refuses, and a holder whose owner is
  * provably gone is not counted, so the transaction still reaches it and releases it.
+ *
+ * Waiting attempts are not queued among themselves: the first check after a slot frees takes
+ * it, and a slot freed by another process counts as free once that process commits the release.
  */
 export async function tryAdmitProviderAttempt(input: {
   provider: string;

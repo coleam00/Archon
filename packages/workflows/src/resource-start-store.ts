@@ -710,10 +710,10 @@ export interface IResourceStartStore {
     launch: PreparedWorkflowLaunch;
   }): Promise<ResourceBlocker | null>;
   /**
-   * Whether `admitPendingRun` would certainly find `resource` full now: its live holders fill
-   * the capacity admission uses. A read that may be stale and never admits, so a waiting start
-   * takes no write lock between tries. False for a run no longer pending, so the next try sees
-   * a cancel; a store with no write lock to spare always answers false.
+   * Whether `admitPendingRun` would certainly find `resource` full now. A read that may be stale
+   * and never admits, so a waiting start takes no write lock between tries; core's implementation
+   * states the ordering it gives. False for a run no longer pending, so the next try sees a
+   * cancel; a store with no write lock to spare always answers false.
    */
   pendingRunSlotFull(input: {
     resource: string;

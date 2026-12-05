@@ -445,6 +445,66 @@ describe('attempt holder liveness', () => {
     expect(await attempt()).toEqual({ admitted: true, live: 1 });
   });
 
+  // Waiting attempts are not queued among themselves: the first check after a slot frees takes it.
+  describe('a poll that overlaps a release', () => {
+    const attempt = (attemptId: string) =>
+      tryAdmitProviderAttempt({ provider: PROVIDER, capacity: 1, attemptId });
+
+    /** A full slot of one holder, with two attempts already refused and waiting. */
+    async function waitingBehind(): Promise<{ holder: string; first: string; second: string }> {
+      const holder = await insertAttempt(currentProcessOwner);
+      const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+      for (const id of [first, second])
+        expect(await attempt(id)).toEqual({ admitted: false, live: 1 });
+      return { holder, first, second };
+    }
+
+    test('a release in another process counts from its commit: a poll during it waits for the next release', async () => {
+      const { holder, first, second } = await waitingBehind();
+      const other = new Database(join(root, 'archon.db'));
+      try {
+        other.run('BEGIN IMMEDIATE');
+        other.run('DELETE FROM remote_agent_resource_slot_holders WHERE holder_id = ?', [holder]);
+        // The poll reads without the writer lock, so it returns at once and still sees the holder.
+        expect(
+          await Promise.race([attempt(first), Bun.sleep(1000).then(() => 'blocked' as const)])
+        ).toEqual({ admitted: false, live: 1 });
+        other.run('COMMIT');
+      } finally {
+        other.close();
+      }
+      expect(await attempt(second)).toEqual({ admitted: true, live: 1 });
+      // The earlier waiter is refused again and keeps waiting; nothing fails it.
+      expect(await attempt(first)).toEqual({ admitted: false, live: 1 });
+    });
+
+    test("a release in the same process keeps the earlier waiter's place", async () => {
+      const { holder, first, second } = await waitingBehind();
+      let deleted!: () => void;
+      const releaseOpen = new Promise<void>(resolve => {
+        deleted = resolve;
+      });
+      let commit!: () => void;
+      const committed = new Promise<void>(resolve => {
+        commit = resolve;
+      });
+      const release = getDatabase().withTransaction(async query => {
+        await query('DELETE FROM remote_agent_resource_slot_holders WHERE holder_id = $1', [
+          holder,
+        ]);
+        deleted();
+        await committed;
+      });
+      await releaseOpen;
+      // SQLite: the adapter runs this process's statements in order, so the poll reads after the commit.
+      const firstPoll = attempt(first);
+      commit();
+      await release;
+      expect(await firstPoll).toEqual({ admitted: true, live: 1 });
+      expect(await attempt(second)).toEqual({ admitted: false, live: 1 });
+    });
+  });
+
   test('a same-host holder whose process is gone is released at the next admission', async () => {
     const child = Bun.spawn(['bun', '-e', '0']);
     await child.exited;
