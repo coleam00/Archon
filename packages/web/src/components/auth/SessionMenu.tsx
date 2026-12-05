@@ -2,6 +2,7 @@ import { useState, type ReactElement } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { authStatusQuery } from '@/lib/auth-status';
 import { signOut, useSession } from '@/lib/auth-client';
+import { withBasePath } from '@/lib/base-path';
 
 export function SessionMenu(): ReactElement | null {
   const { data: status } = useQuery(authStatusQuery);
@@ -21,7 +22,7 @@ export function SessionMenu(): ReactElement | null {
         return;
       }
       // A new identity must not inherit the previous console's in-memory cache.
-      window.location.assign('/login');
+      window.location.assign(withBasePath('/login'));
     } catch {
       setError('Could not reach the server. Try again.');
     } finally {

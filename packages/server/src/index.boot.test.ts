@@ -303,7 +303,10 @@ mock.module('./adapters/web/dashboard-event-poller', () => ({
 mock.module('./adapters/web/pg-notify-listener', () => ({
   PgNotifyListener: MockPgNotifyListener,
 }));
-mock.module('./static-cache', () => ({ serveWebUi: (): void => undefined }));
+const mockServeWebUi = mock(
+  (_app: unknown, _webDistPath: string, _basePath?: string): void => undefined
+);
+mock.module('./static-cache', () => ({ serveWebUi: mockServeWebUi }));
 mock.module('./routes/openapi-defaults', () => ({ validationErrorHook: (): void => undefined }));
 const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
@@ -526,6 +529,46 @@ describe('server conversation admission configuration', () => {
     } finally {
       await unlink(join(pluginsDir, 'config.yaml'));
       clearConfigCache();
+    }
+  });
+});
+
+describe('server ARCHON_BASE_PATH', () => {
+  test('an invalid base path stops startup before listening', async () => {
+    const webUiDev = process.env.WEB_UI_DEV;
+    delete process.env.WEB_UI_DEV;
+    process.env.ARCHON_BASE_PATH = 'tools';
+    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
+      port: 43210,
+    })) as unknown as typeof Bun.serve);
+    try {
+      const { startServer } = await import('./index');
+      await expect(startServer({ port: 12345, skipPlatformAdapters: true })).rejects.toThrow();
+      expect(serveSpy).not.toHaveBeenCalled();
+    } finally {
+      serveSpy.mockRestore();
+      delete process.env.ARCHON_BASE_PATH;
+      if (webUiDev !== undefined) process.env.WEB_UI_DEV = webUiDev;
+    }
+  });
+
+  test('a valid base path is passed to the web UI it serves', async () => {
+    const webUiDev = process.env.WEB_UI_DEV;
+    delete process.env.WEB_UI_DEV;
+    process.env.ARCHON_BASE_PATH = '/tools/archon/';
+    mockServeWebUi.mockClear();
+    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
+      port: 43210,
+    })) as unknown as typeof Bun.serve);
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345, skipPlatformAdapters: true, webDistPath: '/web-dist' });
+      expect(mockServeWebUi).toHaveBeenCalledTimes(1);
+      expect(mockServeWebUi.mock.calls[0]?.slice(1)).toEqual(['/web-dist', '/tools/archon']);
+    } finally {
+      serveSpy.mockRestore();
+      delete process.env.ARCHON_BASE_PATH;
+      if (webUiDev !== undefined) process.env.WEB_UI_DEV = webUiDev;
     }
   });
 });

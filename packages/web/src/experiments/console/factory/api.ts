@@ -5,6 +5,7 @@
  */
 import type { components, paths } from '@/lib/api.generated';
 import { HttpError } from '../lib/http';
+import { withBasePath } from '@/lib/base-path';
 
 export type RunRecords = components['schemas']['RunRecords'];
 export type RunRecord = RunRecords['records'][number];
@@ -33,7 +34,9 @@ function refusal(body: string): { error?: string; detail?: string } {
  * the way that helper does.
  */
 async function getRepeated<T>(path: keyof paths, query: URLSearchParams): Promise<T> {
-  const res = await fetch(`${path}?${query.toString()}`, { credentials: 'same-origin' });
+  const res = await fetch(`${withBasePath(path)}?${query.toString()}`, {
+    credentials: 'same-origin',
+  });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     const { error, detail } = refusal(body);

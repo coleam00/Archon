@@ -9,6 +9,7 @@ import { K } from '../store/keys';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
+import { withBasePath } from '@/lib/base-path';
 
 interface ProjectRailProps {
   onAddProject: () => void;
@@ -270,7 +271,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
       <div className="px-3.5 pb-2.5 pt-4">
         <div className="flex items-center gap-2.5 px-1 pb-4">
           <img
-            src="/favicon.png"
+            src={withBasePath('/favicon.png')}
             alt=""
             aria-hidden="true"
             width={22}

@@ -3,6 +3,7 @@ import { OpenAPIHono, z } from '@hono/zod-openapi';
 import { pool, type ConversationLockManager } from '@archon/core';
 import type { GitHubAdapter } from '@archon/adapters';
 import { getSourceWebDistDir } from '@archon/paths';
+import { parseBasePath } from './base-path';
 import { serveWebUi } from './static-cache';
 import type { WebAdapter } from './adapters/web';
 import { type ApiRoutes, registerApiRoutes } from './routes/api';
@@ -100,7 +101,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
       getLog().warn({ webDistPath }, 'web_dist_not_found');
     }
 
-    serveWebUi(app, webDistPath);
+    serveWebUi(app, webDistPath, parseBasePath(process.env.ARCHON_BASE_PATH));
   }
   return api;
 }
