@@ -62,11 +62,13 @@ export async function listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[
 /**
  * The read behind `listStoppedItemRuns`, named so a test can explain it.
  *
- * Every candidate is answered by two seeks: the item's runs, which one index carries in start
- * order, and the item row. Reading the item's runs is what an index on `item_id` alone left
- * expensive — the "is a later step run of this item still owed" check visited every run of the
- * item and parsed each one's metadata, so the stopped-item read cost the attention sweep ~100 ms
- * per pass on an install with 6 000 runs.
+ * Every candidate is answered by two seeks: the item's runs and the item row. The seek on the
+ * item's runs names `item_id` alone — `started_at` orders the entries a seek returns, it does not
+ * narrow the seek — so every run of the item is still visited. What an index on `item_id` alone
+ * left expensive is that the "is a later step run of this item still owed" check had to read each
+ * run's row for its start time and parse its metadata; with the start time in the key, a run that
+ * is not later is rejected from the key alone, which is what took the read from ~100 ms per pass
+ * on an install with 6 000 runs down to ~37 ms.
  */
 export function stoppedItemRunsSql(): string {
   const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
