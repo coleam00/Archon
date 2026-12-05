@@ -193,14 +193,25 @@ describe('provider admission wrapper', () => {
     expect(await holderCount()).toBe(0);
   });
 
-  test('a cap of 1 serializes attempts and reports the wait', async () => {
+  test('a cap of 1 serializes attempts, reports the wait and admits at the next default poll', async () => {
     await writeCaps({ [PROVIDER]: 1 });
     const first = gated();
     const second = gated();
     scripts.set('a', first.script).set('b', second.script);
     const events: ProviderAdmissionEvent[] = [];
     const waiting = waitingEvent();
-    const provider = getAgentProvider(PROVIDER, POLL_MS);
+    // The default one-second poll runs on a captured timer this test fires by hand.
+    const polls: (() => void)[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: () => void,
+      ms?: number
+    ) => {
+      if (ms !== 1000) return realSetTimeout(fn, ms);
+      polls.push(fn);
+      return realSetTimeout(() => undefined, 0);
+    }) as typeof setTimeout);
+    const provider = getAgentProvider(PROVIDER);
 
     const firstRun = drain(provider.sendQuery('a', '/tmp'));
     await first.started;
@@ -217,9 +228,20 @@ describe('provider admission wrapper', () => {
     expect(events.map(e => e.state)).toEqual(['waiting']);
     expect(await holderCount()).toBe(1);
 
-    first.release();
-    await firstRun;
-    await second.started;
+    try {
+      for (let tries = 0; polls.length === 0; tries++) {
+        if (tries > 200) throw new Error('the waiter did not poll at the one-second default');
+        await Bun.sleep(5);
+      }
+      first.release();
+      await firstRun;
+      // The poll already asleep when the slot frees is the one that admits.
+      polls[0]?.();
+      await second.started;
+      expect(polls).toHaveLength(1);
+    } finally {
+      timers.mockRestore();
+    }
     expect(events.map(e => e.state)).toEqual(['waiting', 'admitted']);
     second.release();
     await secondRun;

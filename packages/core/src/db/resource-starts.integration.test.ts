@@ -1,7 +1,7 @@
 import { create as createIsolationEnvironment } from './isolation-environments';
 import { toBranchName } from '@archon/git';
 // @archon-test-isolated
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -1306,7 +1306,14 @@ describe('resource slot holders', () => {
     const setCapacity = (capacity: number) =>
       writeFile(join(root, 'config.yaml'), `concurrency:\n  resources:\n    pool: ${capacity}\n`);
 
-    expect(await full(waiting)).toBe(true);
+    // The read takes no write lock: it opens no transaction, even when it finds the slot full.
+    const transactions = spyOn(getDatabase(), 'withTransaction');
+    try {
+      expect(await full(waiting)).toBe(true);
+      expect(transactions).not.toHaveBeenCalled();
+    } finally {
+      transactions.mockRestore();
+    }
     expect(
       await store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(waiting) })
     ).toEqual({ kind: 'run', id: holder });
