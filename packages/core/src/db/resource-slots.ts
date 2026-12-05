@@ -59,6 +59,9 @@ export type ResourceSlotHolder =
   | { kind: 'run'; id: string }
   | { kind: 'attempt'; id: string; owner: ProcessOwner };
 
+// `status NOT IN (${terminalList})` is the predicate of `idx_workflow_runs_live`, which keeps
+// admission's live-run reads off the terminal history. SQLite matches it by text, list order
+// included.
 const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
 /**
@@ -194,7 +197,7 @@ export async function installHoldRefusal(
  * asks `runLimitRefusal` for its parent), so a pending sub-run only ever stands in a tree that
  * already counted or took room.
  */
-async function countedTrees(query: TransactionQuery): Promise<string[]> {
+export async function countedTrees(query: TransactionQuery): Promise<string[]> {
   const counted = await query<{ id: string }>(
     `WITH RECURSIVE up(id, parent_run_id) AS (
        SELECT w.id, w.parent_run_id FROM remote_agent_workflow_runs w

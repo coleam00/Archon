@@ -139,15 +139,12 @@ function validJson(column: string, expr: string): string {
 }
 
 /**
- * Return a bounded set of runs eligible for a resume claim: due time, event and usage-limit
- * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
- * and runs released for an unreadable source. The answered clauses mirror
- * `continuablePause`, which the host re-checks when it builds the claim's cursor.
+ * The wake pass's candidate query: `$1` is now, `$2` the page size, `$3` its offset.
+ * `idx_workflow_runs_scheduled_resume` keeps the `failed` branch off the failed-run history:
+ * on SQLite its predicate is that branch's `status = 'failed'` and guarded
+ * `scheduled_resume.resumeAt` read, matched by their text; on Postgres it indexes the read.
  */
-export async function listDueWorkflowContinuations(
-  now: Date,
-  limit: number
-): Promise<WorkflowRun[]> {
+export function dueWorkflowContinuationsSql(): string {
   const dialect = getDialect();
   // A row whose metadata does not read is no candidate, so it cannot fail every waker's scan
   // and every attention read with it.
@@ -173,14 +170,7 @@ export async function listDueWorkflowContinuations(
   // triggered schedule, which must not place a later answered pause among timed rows.
   const dueAt = `COALESCE(${retryAt}, CASE WHEN status = 'paused' THEN ${resumeAt} END,
                CASE WHEN status = 'failed' THEN ${scheduledResumeAt} END)`;
-  try {
-    const due: WorkflowRun[] = [];
-    let offset = 0;
-    // SQL narrows the candidates; typed readers own the persisted cursor contract.
-    // Read past malformed candidates so they cannot consume the bounded due slots.
-    while (true) {
-      const result = await pool.query<WorkflowRunRow>(
-        `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
+  return `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
        WHERE (${retryAt} IS NULL OR ${retryAt} <= $1)
          AND ((status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NULL
                AND ${waitKind} IN ('time', 'event', 'quota')
@@ -191,9 +181,27 @@ export async function listDueWorkflowContinuations(
           OR (status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NOT NULL
               AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'))
        ORDER BY CASE WHEN ${dueAt} IS NULL THEN 1 ELSE 0 END, ${dueAt} ASC, id ASC
-       LIMIT $2 OFFSET $3`,
-        [now.toISOString(), limit, offset]
-      );
+       LIMIT $2 OFFSET $3`;
+}
+
+/**
+ * Return a bounded set of runs eligible for a resume claim: due time, event and usage-limit
+ * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
+ * and runs released for an unreadable source. The answered clauses mirror
+ * `continuablePause`, which the host re-checks when it builds the claim's cursor.
+ */
+export async function listDueWorkflowContinuations(
+  now: Date,
+  limit: number
+): Promise<WorkflowRun[]> {
+  const sql = dueWorkflowContinuationsSql();
+  try {
+    const due: WorkflowRun[] = [];
+    let offset = 0;
+    // SQL narrows the candidates; typed readers own the persisted cursor contract.
+    // Read past malformed candidates so they cannot consume the bounded due slots.
+    while (true) {
+      const result = await pool.query<WorkflowRunRow>(sql, [now.toISOString(), limit, offset]);
       for (const row of result.rows) {
         let run: WorkflowRun;
         try {
