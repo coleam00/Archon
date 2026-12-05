@@ -105,13 +105,14 @@ async function admit(
   );
 }
 
+type EndedOutcome =
+  | { status: 'completed' }
+  | { status: 'cancelled_by_node'; cancelledByNode: CancelledByNode }
+  | { status: 'failed'; error: string };
+
 type SettledOutcome = { runId: string; deferError?: string } & (
-  | {
-      kind: 'accepted';
-      status: 'paused' | 'completed' | 'failed';
-      error?: string;
-    }
-  | { kind: 'accepted'; status: 'cancelled_by_node'; cancelledByNode: CancelledByNode }
+  | { kind: 'accepted'; status: 'paused' }
+  | (EndedOutcome & { kind: 'accepted' })
   | {
       kind: 'accepted';
       status: 'handed_off';
@@ -124,10 +125,7 @@ type SettledOutcome = { runId: string; deferError?: string } & (
 /** How a continuation that neither paused nor handed off ended; a cancel node's end is not a failure. */
 function endedStatus(
   result: Exclude<WorkflowExecutionResult, { paused: true } | { handedOff: true; success: true }>
-):
-  | { status: 'completed' }
-  | { status: 'cancelled_by_node'; cancelledByNode: CancelledByNode }
-  | { status: 'failed'; error: string } {
+): EndedOutcome {
   if ('cancelledByNode' in result)
     return { status: 'cancelled_by_node', cancelledByNode: result.cancelledByNode };
   return result.success ? { status: 'completed' } : { status: 'failed', error: result.error };
