@@ -3,12 +3,7 @@ import type { Codebase } from '@archon/core/schemas/codebase';
 import {
   resolveWorkflowAdoption,
   type AdoptionLane,
-  type ResolvedWorkflowAdoption,
 } from '@archon/core/operations/workflow-adoption';
-import {
-  assertAdoptionWorktreePolicy,
-  judgeAdoptionLaneWorkflow,
-} from '@archon/core/operations/adoption-lane-workflow';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import {
   isTierName,
@@ -25,7 +20,6 @@ import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-
 import type { RequirementBearingWorkflow } from '@archon/workflows/utils/workflow-requirements';
 import { formatDeprecationNotice } from '@archon/workflows/deprecation';
 import type {
-  ResolvedWorkflow,
   WorkflowDefinition,
   WorkflowSource,
   WorkflowWithSource,
@@ -68,13 +62,8 @@ export type ContinuationDeclaration = {
  */
 export async function resolveContinuationDeclaration(
   host: WorkflowHost,
-  options: Pick<
-    WorkflowRunOptions,
-    'adoptRunId' | 'supersedesRunId' | 'container' | 'discoveryCwd'
-  >,
-  codebase: Codebase | null | undefined,
-  /** The workflow being started; only an adoption reads it, so a supersede-only lookup omits it. */
-  workflow: ResolvedWorkflow | undefined
+  options: Pick<WorkflowRunOptions, 'adoptRunId' | 'supersedesRunId' | 'container'>,
+  codebase: Codebase | null | undefined
 ): Promise<ContinuationDeclaration | undefined> {
   if (options.adoptRunId === undefined && options.supersedesRunId === undefined) return undefined;
   if (!codebase) {
@@ -108,7 +97,6 @@ export async function resolveContinuationDeclaration(
         codebaseKind: codebase.kind,
         containerRequested: options.container === true,
       });
-      await judgeAdoptedWorkflow(host, options, codebase, { adoptedRun, lane }, workflow);
       return { runId, adoptedRun, lane, stamp: { ...stamp, mode } };
     }
     case CONTINUATION_MODES.supersede:
@@ -116,34 +104,6 @@ export async function resolveContinuationDeclaration(
   }
   const exhaustive: never = mode;
   return exhaustive;
-}
-
-/**
- * Judge the worktree policy on the definition the adopted lane executes, as the web
- * dispatch does: the lane's own checkout or branch, unless `--workflow-source` names the
- * source, which then owns the graph wherever the run executes.
- */
-async function judgeAdoptedWorkflow(
-  host: WorkflowHost,
-  options: Pick<WorkflowRunOptions, 'discoveryCwd'>,
-  codebase: Codebase,
-  adoption: ResolvedWorkflowAdoption,
-  workflow: ResolvedWorkflow | undefined
-): Promise<void> {
-  if (workflow === undefined) throw new Error('An adoption needs the workflow it starts.');
-  if (options.discoveryCwd !== undefined) {
-    assertAdoptionWorktreePolicy(adoption, workflow);
-    return;
-  }
-  await judgeAdoptionLaneWorkflow(adoption, codebase.default_cwd, workflow, async cwd => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { workflows } = await discoverWorkflowsWithConfig(
-      cwd,
-      host.deps.loadConfig,
-      host.deps.providers
-    );
-    return workflows.map(entry => entry.workflow);
-  });
 }
 
 /**

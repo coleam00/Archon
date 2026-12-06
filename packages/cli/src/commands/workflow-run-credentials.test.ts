@@ -74,11 +74,7 @@ describe('workflow run credential launch refusal', () => {
       errors: [],
     });
     mockDiscoverWorkflowsWithConfig.mockImplementationOnce(discover);
-    // An adoption reads the branch once to judge its worktree policy and once to recapture.
-    if (adopt)
-      mockDiscoverWorkflowsWithConfig
-        .mockImplementationOnce(discover)
-        .mockImplementationOnce(discover);
+    if (adopt) mockDiscoverWorkflowsWithConfig.mockImplementationOnce(discover);
     const adoptedRunId = '11111111-1111-1111-1111-111111111111';
     if (adopt) {
       const workflowDb = await import('@archon/core/db/workflows');

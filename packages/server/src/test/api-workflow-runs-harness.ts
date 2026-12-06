@@ -127,7 +127,6 @@ export const mockFindConversationByPlatformId = mock(
       platform_type: string;
       deleted_at: Date | null;
       codebase_id: string | null;
-      cwd?: string;
     }
 );
 export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
@@ -137,9 +136,6 @@ export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessa
 export const mockWorkflowStartRefusal = mock<
   typeof import('@archon/core/operations/workflow-start-admission')['workflowStartRefusal']
 >(async () => undefined);
-export const realWorkflowStartRefusal = (
-  await import('@archon/core/operations/workflow-start-admission')
-).workflowStartRefusal;
 mock.module('@archon/core/operations/workflow-start-admission', () => ({
   workflowStartRefusal: mockWorkflowStartRefusal,
 }));

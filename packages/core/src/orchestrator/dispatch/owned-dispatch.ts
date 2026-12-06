@@ -46,7 +46,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   // before the adoption resolver reads the target's worktree or its holder.
   const continuation = await detectContinuation(scope, target.request, requested);
   if (continuation === undefined) return;
-  const adoption = await resolveDispatchAdoption(scope);
+  const adoption = await resolveDispatchAdoption(scope, requested);
   const adoptionLane = adoption?.lane;
   const { willContinueExistingRun } = continuation;
 

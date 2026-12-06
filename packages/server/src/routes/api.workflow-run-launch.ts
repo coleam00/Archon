@@ -43,12 +43,12 @@ const runWorkflowRoute = createRoute({
     'written or queued: a workflow that does not resolve, a missing required input, an ' +
     'undeclared key, or an unmet `requires:`. For the input refusals the reason is the text ' +
     '`archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP ' +
-    "400 when the run cannot be adopted, judged as the dispatch judges it: the project's " +
-    'codebase, and the worktree setting of the workflow as defined on the adopted worktree ' +
-    'or branch. A ' +
-    'fresh start whose conversation sits in a worktree, or that continues a paused run of the ' +
-    'same workflow in the conversation, is judged by the dispatch and is answered on ' +
-    'conversation SSE after an HTTP 200. `config` ' +
+    "400 when admission refuses the adoption: the project's codebase, a missing estate, a reused " +
+    'worktree that is not this project, or the worktree setting of the workflow it resolves. ' +
+    "An adoption's input and capability gates are still judged by the dispatch on the definition " +
+    'its lane executes. A start whose conversation sits in a worktree, or that continues a ' +
+    'paused run of the same workflow in the conversation, is judged by the dispatch and is ' +
+    'answered on conversation SSE after an HTTP 200. `config` ' +
     'supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. ' +
     'Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply ' +
     '`adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; ' +

@@ -8,7 +8,6 @@ import { prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { prepareWorkflowSource, type CapturedSourceOwner } from '@archon/workflows/run-source';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../../config/config-loader';
-import { assertAdoptionWorktreePolicy } from '../../operations/adoption-lane-workflow';
 import { resolveRegisteredWorktree } from '../../operations/workflow-adoption';
 import type { IPlatformAdapter, WorkflowRequest } from '../../types';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
@@ -80,11 +79,7 @@ export async function prepareExecutableSource(
   return captureFreshRunSource(scope, workflow, adoption, adoptedEnvironment);
 }
 
-/**
- * Capture a fresh run's source from where its lane executes, then judge an adoption's
- * worktree policy on the captured definition: the adopted lane's own decides. A refusal
- * comes before the reused worktree is recorded as adopted.
- */
+/** Capture a fresh run's source from where its lane executes. */
 async function captureFreshRunSource(
   scope: DispatchScope,
   workflow: ResolvedWorkflow,
@@ -95,7 +90,6 @@ async function captureFreshRunSource(
   const lane = adoption?.lane;
   if (lane?.kind === 'checkout-branch') {
     const branch = await captureFromTaskBranch(scope, lane, workflow, adoption);
-    if (branch && adoption) assertAdoptionWorktreePolicy(adoption, branch.workflow);
     return branch && { ...branch, adoptedEnvironment };
   }
   const captureCwd =
@@ -110,7 +104,6 @@ async function captureFreshRunSource(
     lane?.kind === 'reuse-worktree' ? captureCwd : undefined
   );
   if (!freshCaptured) return undefined; // capture failed, message already sent
-  if (adoption) assertAdoptionWorktreePolicy(adoption, freshCaptured.workflow);
   await recordAdoptedWorktree(scope, adoptedEnvironment);
   return {
     workflow: freshCaptured.workflow,

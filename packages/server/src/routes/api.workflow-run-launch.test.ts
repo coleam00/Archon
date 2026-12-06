@@ -2,9 +2,7 @@ import {
   mockFindConversationByPlatformId,
   mockHandleMessage,
   mockWorkflowStartRefusal,
-  realWorkflowStartRefusal,
   mockGetWorkflowRun,
-  mockGetCodebase,
   mockFindWorkflowRunsByIdPrefix,
   MOCK_COMPLETED_RUN,
   mockAddMessage,
@@ -17,17 +15,13 @@ import {
 } from '../test/api-workflow-runs-harness';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'fs/promises';
 import * as fsPromises from 'fs/promises';
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import * as auth from '../auth';
 import { workflowRunConfigKeys } from '@archon/core/config';
-import type { BranchName } from '@archon/git';
-import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import {
   workflowRunLaunchConfigSchema,
   workflowRunLaunchJsonSchema,
@@ -1411,196 +1405,6 @@ describe('POST /api/workflows/:name/run', () => {
       expect(mockHandleMessage).not.toHaveBeenCalled();
     } finally {
       release.resolve();
-    }
-  });
-
-  test('refuses at launch when the real adopted branch lacks the selected workflow', async () => {
-    const adoptedRunId = '0b1ee8da-1111-2222-3333-444455556666';
-    const repo = await mkdtemp(join(tmpdir(), 'archon-adoption-missing-workflow-'));
-    const git = (...args: string[]): void => {
-      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
-        cwd: repo,
-      });
-    };
-    const workflowFile = join(repo, '.archon', 'workflows', 'deploy.yaml');
-    const discovery = require('@archon/workflows/workflow-discovery')
-      .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    const adoption = await import('@archon/core/operations/workflow-adoption');
-    const resolve = spyOn(adoption, 'resolveWorkflowAdoption').mockResolvedValue({
-      adoptedRun: { ...MOCK_COMPLETED_RUN, id: adoptedRunId, codebase_id: 'cb-uuid-1' },
-      lane: {
-        kind: 'checkout-branch',
-        taskBranch: { kind: 'existing', branch: 'adopted' as BranchName },
-      },
-    });
-    try {
-      await mkdir(dirname(workflowFile), { recursive: true });
-      await writeFile(workflowFile, 'name: deploy\nnodes:\n  - id: plan\n    bash: echo plan\n');
-      git('init', '-q', '-b', 'main');
-      git('add', '.');
-      git('commit', '-q', '-m', 'checkout defines the workflow');
-      git('checkout', '-q', '--orphan', 'adopted');
-      await rm(workflowFile);
-      git('add', '-A');
-      git('commit', '-q', '--allow-empty', '-m', 'adopted branch lacks the workflow');
-      git('checkout', '-q', 'main');
-      discovery.mockImplementation(async (cwd: string) => ({
-        workflows: cwd === repo ? [makeTestWorkflowWithSource({ name: 'deploy' })] : [],
-        errors: [],
-      }));
-      mockFindConversationByPlatformId.mockResolvedValue({
-        ...MOCK_CONV,
-        codebase_id: 'cb-uuid-1',
-        cwd: repo,
-      });
-      mockGetCodebase.mockResolvedValue({
-        id: 'cb-uuid-1',
-        name: 'test-repo',
-        kind: 'repo',
-        default_cwd: repo,
-      });
-      mockGetWorkflowRun.mockResolvedValue({
-        ...MOCK_COMPLETED_RUN,
-        id: adoptedRunId,
-        codebase_id: 'cb-uuid-1',
-      });
-      mockWorkflowStartRefusal.mockImplementation(realWorkflowStartRefusal);
-      const { app } = makeApp();
-
-      const response = await app.request('/api/workflows/deploy/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversationId: 'web-test-abc',
-          message: 'Continue',
-          adopt_run_id: adoptedRunId,
-        }),
-      });
-
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({
-        error: expect.stringContaining("does not define workflow 'deploy'"),
-      });
-      expect(resolve).toHaveBeenCalledTimes(1);
-      expect(mockAddMessage).not.toHaveBeenCalled();
-      expect(mockHandleMessage).not.toHaveBeenCalled();
-    } finally {
-      resolve.mockRestore();
-      discovery.mockImplementation(async () => ({ workflows: [], errors: [] }));
-      mockGetCodebase.mockResolvedValue(null);
-      await removeTempTree(repo);
-    }
-  });
-
-  test('refuses at launch when the adopted branch definition gains a required input', async () => {
-    const adoptedRunId = '0b1ee8da-1111-2222-3333-444455556666';
-    const repo = await mkdtemp(join(tmpdir(), 'archon-adoption-required-input-'));
-    const home = await mkdtemp(join(tmpdir(), 'archon-adoption-required-input-home-'));
-    const originalHome = mockArchonHome;
-    const git = (...args: string[]): void => {
-      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
-        cwd: repo,
-      });
-    };
-    const workflowFile = join(repo, '.archon', 'workflows', 'deploy.yaml');
-    const discovery = require('@archon/workflows/workflow-discovery')
-      .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    const adoption = await import('@archon/core/operations/workflow-adoption');
-    const resolve = spyOn(adoption, 'resolveWorkflowAdoption').mockResolvedValue({
-      adoptedRun: { ...MOCK_COMPLETED_RUN, id: adoptedRunId, codebase_id: 'cb-uuid-1' },
-      lane: {
-        kind: 'checkout-branch',
-        taskBranch: { kind: 'existing', branch: 'adopted' as BranchName },
-      },
-    });
-    let write: ReturnType<typeof spyOn> | undefined;
-    try {
-      setMockArchonHome(home);
-      await mkdir(dirname(workflowFile), { recursive: true });
-      await writeFile(workflowFile, 'name: deploy\nnodes:\n  - id: plan\n    bash: echo plan\n');
-      git('init', '-q', '-b', 'main');
-      git('add', '.');
-      git('commit', '-q', '-m', 'checkout defines an optional input');
-      git('checkout', '-q', '--orphan', 'adopted');
-      await writeFile(
-        workflowFile,
-        [
-          'name: deploy',
-          'inputs:',
-          '  decision:',
-          '    required: true',
-          'nodes:',
-          '  - id: plan',
-          '    bash: echo plan',
-          '',
-        ].join('\n')
-      );
-      git('add', '.');
-      git('commit', '-q', '-m', 'adopted branch requires the input');
-      git('checkout', '-q', 'main');
-      discovery.mockImplementation(async (cwd: string) => {
-        if (cwd === repo) {
-          return { workflows: [makeTestWorkflowWithSource({ name: 'deploy' })], errors: [] };
-        }
-        const definition = Bun.YAML.parse(
-          readFileSync(join(cwd, '.archon', 'workflows', 'deploy.yaml'), 'utf8')
-        ) as { inputs?: Record<string, { required?: boolean }> };
-        return {
-          workflows: [
-            makeTestWorkflowWithSource({
-              name: 'deploy',
-              ...(definition.inputs ? { inputs: definition.inputs } : {}),
-            }),
-          ],
-          errors: [],
-        };
-      });
-      mockFindConversationByPlatformId.mockResolvedValue({
-        ...MOCK_CONV,
-        codebase_id: 'cb-uuid-1',
-        cwd: repo,
-      });
-      mockGetCodebase.mockResolvedValue({
-        id: 'cb-uuid-1',
-        name: 'test-repo',
-        kind: 'repo',
-        default_cwd: repo,
-      });
-      mockGetWorkflowRun.mockResolvedValue({
-        ...MOCK_COMPLETED_RUN,
-        id: adoptedRunId,
-        codebase_id: 'cb-uuid-1',
-      });
-      mockWorkflowStartRefusal.mockImplementation(realWorkflowStartRefusal);
-      write = spyOn(fsPromises, 'writeFile');
-      const { app } = makeApp();
-
-      const form = new FormData();
-      form.set('conversationId', 'web-test-abc');
-      form.set('message', 'Continue');
-      form.set('adopt_run_id', adoptedRunId);
-      form.set('files', new File(['details'], 'request.txt', { type: 'text/plain' }));
-      const response = await app.request('/api/workflows/deploy/run', {
-        method: 'POST',
-        body: form,
-      });
-
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({
-        error: expect.stringContaining("requires input 'decision'"),
-      });
-      expect(write).not.toHaveBeenCalled();
-      expect(existsSync(join(home, 'artifacts', 'uploads'))).toBe(false);
-      expect(mockAddMessage).not.toHaveBeenCalled();
-      expect(mockHandleMessage).not.toHaveBeenCalled();
-    } finally {
-      setMockArchonHome(originalHome);
-      write?.mockRestore();
-      resolve.mockRestore();
-      discovery.mockImplementation(async () => ({ workflows: [], errors: [] }));
-      mockGetCodebase.mockResolvedValue(null);
-      await removeTempTree(repo);
-      await removeTempTree(home);
     }
   });
 

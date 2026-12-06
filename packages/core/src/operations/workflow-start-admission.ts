@@ -1,8 +1,6 @@
 import { GitFailure, toRepoPath, toWorktreePath, verifyWorktreeOwnership } from '@archon/git';
-import { providerRegistry } from '@archon/providers';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { CONTINUATION_MODES } from '@archon/workflows/schemas/workflow-run';
-import { loadConfig } from '../config/config-loader';
 import * as codebaseDb from '../db/codebases';
 import * as sqlIsolation from '../db/isolation-environments';
 import { startWorkflow } from '../handlers/command-handler';
@@ -10,6 +8,7 @@ import { judgeSignatureGates } from '../orchestrator/dispatch/gates';
 import {
   declaredContinuationConflict,
   dispatchAnswersContinuation,
+  assertAdoptionWorktreePolicy,
   readContinuation,
 } from '../orchestrator/dispatch/request';
 import type { DispatchScope } from '../orchestrator/dispatch/scope';
@@ -17,7 +16,6 @@ import type { Conversation, WorkflowRequest } from '../types';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { createWorkflowDeps } from '../workflows/store-adapter';
 import type { RunActor } from './run-authorization';
-import { judgeAdoptionLaneWorkflow } from './adoption-lane-workflow';
 import {
   resolveRegisteredWorktree,
   resolveWorkflowAdoption,
@@ -40,24 +38,14 @@ export interface WorkflowStart {
 
 type Codebase = Awaited<ReturnType<typeof codebaseDb.getCodebase>>;
 
-/** The workflows defined at `cwd`, read live as the dispatch's capture of it would read them. */
-async function discoverAt(cwd: string): Promise<readonly ResolvedWorkflow[]> {
-  // Definition-free workflow commands must not load discovery into their CLI graph.
-  const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-  const { workflows } = await discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
-  return workflows.map(entry => entry.workflow);
-}
-
 /**
- * The shared adoption resolver, then the worktree policy judged on the definition the
- * adopted lane executes: the reused worktree's or the adopted branch's own, or for a lane
- * with no source of its own, `workflow` as `startWorkflow` resolved it for the dispatch.
- * A reused worktree is verified as the registered one before anything reads it, and the
- * signature gates judge that same definition, as the dispatch does after capture.
+ * The shared adoption resolver, then the worktree policy on `workflow` — the definition this
+ * start resolved — exactly as the dispatch judges it before it captures anything. A reused
+ * worktree is verified as the registered one before the dispatch reads it. The signature
+ * gates stay with the dispatch, which judges them on the definition its lane executes.
  */
 async function adoptionRefusal(
   adoptedRunId: string,
-  start: WorkflowStart,
   codebase: Codebase,
   workflow: ResolvedWorkflow
 ): Promise<string | undefined> {
@@ -86,22 +74,8 @@ async function adoptionRefusal(
         toRepoPath(codebase.default_cwd)
       );
     }
-    const laneWorkflow = await judgeAdoptionLaneWorkflow(
-      adoption,
-      codebase?.default_cwd,
-      workflow,
-      discoverAt
-    );
-    const verdict = await judgeSignatureGates(
-      {
-        conversationId: start.conversationId,
-        userId: start.actor.kind === 'user' ? start.actor.userId : undefined,
-        options: { inputs: start.inputs },
-      },
-      laneWorkflow,
-      false
-    );
-    return verdict.ok ? undefined : verdict.reason;
+    assertAdoptionWorktreePolicy(adoption, workflow);
+    return undefined;
   } catch (error) {
     if (error instanceof WorkflowAdoptionError || error instanceof GitFailure) return error.message;
     throw error;
@@ -115,12 +89,12 @@ async function adoptionRefusal(
  *
  * A declared adoption or supersede is first refused when the conversation's own open runs
  * make the dispatch refuse it. An adoption is then judged here, wherever its conversation
- * sits: the shared resolver picks the lane, and the worktree policy and signature gates are
- * judged on the definition that lane executes. Other starts get the dispatch's signature
- * gates on the workflow this conversation resolves, with three left to the dispatch: one
- * whose conversation sits in a worktree, one that continues a paused run (which runs the
- * definition frozen on that run), and one with more than one run it could continue, which
- * the dispatch lists.
+ * sits: the shared resolver picks the lane, and the worktree policy is judged on the workflow
+ * this conversation resolves. Other starts get the dispatch's signature gates on that
+ * workflow, with four left to the dispatch: an adoption, whose lane executes its own
+ * definition; one whose conversation sits in a worktree; one that continues a paused run
+ * (which runs the definition frozen on that run); and one with more than one run it could
+ * continue, which the dispatch lists.
  *
  * A conversation with no project resolves workflows as the dispatch does for it, and has no
  * run to continue.
@@ -163,7 +137,6 @@ async function judgeStartDefinition(
   if (declaredContinuation?.stamp.mode === CONTINUATION_MODES.adopt) {
     return adoptionRefusal(
       declaredContinuation.run.id,
-      start,
       scope?.codebase ?? null,
       request.definition
     );

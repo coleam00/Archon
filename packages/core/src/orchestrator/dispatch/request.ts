@@ -46,28 +46,49 @@ export async function resolveRequestedWorkflow(
   return request.definition;
 }
 
+/**
+ * A lane other than in-place inherits a worktree or branch estate; a workflow that opted out of
+ * worktrees runs in the parent checkout and has nothing to inherit, so honoring the adoption
+ * would mean silently dropping the lane. `workflow` is the definition this start resolved, so
+ * admission and dispatch refuse the same adoption with the same reason.
+ */
+export function assertAdoptionWorktreePolicy(
+  { adoptedRun, lane }: NonNullable<DispatchAdoption>,
+  workflow: Pick<ResolvedWorkflow, 'name' | 'worktree'>
+): void {
+  if (lane.kind === 'in-place' || workflow.worktree?.enabled !== false) return;
+  throw new WorkflowAdoptionError(
+    `Cannot adopt run '${adoptedRun.id}': workflow '${workflow.name}' disables ` +
+      'worktrees, so there is no worktree or branch estate to inherit. ' +
+      'Drop the adoption or run a worktree-isolated workflow.'
+  );
+}
+
 export async function resolveDispatchAdoption(
-  scope: DispatchScope
+  scope: DispatchScope,
+  workflow: ResolvedWorkflow
 ): Promise<DispatchAdoption | undefined> {
   const { codebase, declaredContinuation } = scope;
   // Between-run continuation (#2747): adoption is validated by the ONE resolver,
   // whatever surface declared it — CLI, API, or chat. A non-terminal target, a
   // cross-codebase id, or a missing estate refuses here, before any worktree is
-  // cut; the resolved lane then drives where the run actually executes. The worktree
-  // policy is judged once the lane's own definition is captured (`prepareExecutableSource`).
-  return declaredContinuation && continuationInheritsEstate(declaredContinuation.stamp.mode)
-    ? await resolveWorkflowAdoption({
-        deps: {
-          getRun: sqlWorkflow.getWorkflowRun,
-          getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
-          findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
-        },
-        adoptedRunId: declaredContinuation.run.id,
-        codebaseId: codebase.id,
-        codebasePath: codebase.default_cwd,
-        codebaseKind: codebase.kind,
-      })
-    : undefined;
+  // cut; the resolved lane then drives where the run actually executes.
+  const adoption =
+    declaredContinuation && continuationInheritsEstate(declaredContinuation.stamp.mode)
+      ? await resolveWorkflowAdoption({
+          deps: {
+            getRun: sqlWorkflow.getWorkflowRun,
+            getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
+            findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
+          },
+          adoptedRunId: declaredContinuation.run.id,
+          codebaseId: codebase.id,
+          codebasePath: codebase.default_cwd,
+          codebaseKind: codebase.kind,
+        })
+      : undefined;
+  if (adoption) assertAdoptionWorktreePolicy(adoption, workflow);
+  return adoption;
 }
 
 export interface Continuation {
