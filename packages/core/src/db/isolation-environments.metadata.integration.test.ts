@@ -18,21 +18,17 @@
  * fake.
  */
 import { describe, test, expect, mock } from 'bun:test';
-import { sameWorktreeRegistration } from '@archon/isolation/types';
+import {
+  sameWorktreeRegistration,
+  WorktreeRegistrationChangedError,
+} from '@archon/isolation/types';
 import { toBranchName } from '@archon/git';
+import { setLogSink } from '@archon/paths';
 
-const warnings = mock((_context: unknown, _message: string) => {});
-
-mock.module('@archon/paths', () => ({
-  createLogger: () => ({
-    info() {},
-    warn: warnings,
-    error() {},
-    debug() {},
-    trace() {},
-    fatal() {},
-  }),
-}));
+// The real logger, serialized as it would be written, so a test sees exactly what reaches
+// the log (an Error's message and stack included).
+const logLines: string[] = [];
+setLogSink(line => logLines.push(line));
 
 const { SqliteAdapter, sqliteDialect } = await import('./adapters/sqlite');
 const db = new SqliteAdapter(':memory:');
@@ -125,15 +121,19 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
     });
     // Simulate a corrupt column (external tampering / a bad write).
     await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
-      '{"secret-marker": not valid json',
+      // Bun's parse error quotes the unexpected token, so a logged SyntaxError would carry it.
+      '{"key": leakmarker}',
       created.id,
     ]);
-    warnings.mockClear();
+    logLines.length = 0;
 
     const fetched = await getById(created.id);
     expect(fetched?.metadata).toEqual({});
-    expect(warnings).toHaveBeenCalledWith({ envId: created.id }, 'db.metadata_not_object');
-    expect(JSON.stringify(warnings.mock.calls)).not.toContain('secret-marker');
+    const warnings = logLines.map(line => JSON.parse(line) as Record<string, unknown>);
+    expect(warnings).toContainEqual(
+      expect.objectContaining({ envId: created.id, msg: 'db.metadata_not_object' })
+    );
+    expect(logLines.join('')).not.toContain('leakmarker');
   });
 
   test.each(['null', '[1]', '7'])(
@@ -168,31 +168,41 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
     }
   );
 
-  test('a cleanup that observed non-object metadata refuses a registration replaced since', async () => {
-    const created = await create({
-      codebase_id: 'cb-1',
-      workflow_type: 'task',
-      workflow_id: 'wf-not-object-replaced',
-      provider: 'worktree',
-      working_path: '/tmp/ops-client-not-object-replaced',
-      branch_name: '' as never,
-      metadata: {},
-    });
-    await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
-      'null',
-      created.id,
-    ]);
-    const observed = await getById(created.id);
-    if (!observed) throw new Error('row missing');
-    await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
-      '{"replaced":true}',
-      created.id,
-    ]);
+  // A tokenless registration is fenced by its whole stored snapshot, so a change between
+  // two values that both read as {} is still a change.
+  test.each([
+    ['null', '{"replaced":true}'],
+    ['{}', '[1]'],
+    ['[1]', '7'],
+  ])(
+    'a cleanup that observed metadata %s refuses the row once it holds %s',
+    async (before, after) => {
+      const created = await create({
+        codebase_id: 'cb-1',
+        workflow_type: 'task',
+        workflow_id: `wf-replaced-${before}-${after}`,
+        provider: 'worktree',
+        working_path: `/tmp/ops-client-replaced-${before}-${after}`,
+        branch_name: '' as never,
+        metadata: {},
+      });
+      const setStored = (value: string) =>
+        db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+          value,
+          created.id,
+        ]);
+      await setStored(before);
+      const observed = await getById(created.id);
+      if (!observed) throw new Error('row missing');
+      await setStored(after);
 
-    const removed = mock(async () => {});
-    await expect(withWorktreeRegistration(observed, removed)).rejects.toThrow();
-    expect(removed).not.toHaveBeenCalled();
-  });
+      const removed = mock(async () => {});
+      await expect(withWorktreeRegistration(observed, removed)).rejects.toBeInstanceOf(
+        WorktreeRegistrationChangedError
+      );
+      expect(removed).not.toHaveBeenCalled();
+    }
+  );
 
   test('updateMetadata merge round-trips through the string column and reads back as an object', async () => {
     const created = await create({

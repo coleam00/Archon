@@ -42,6 +42,14 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
+ * The stored metadata, as JSON text, of each row this store read as `{}` (an empty object
+ * or a value that is not an object), keyed by the row object it returned. The tokenless registration fence compares
+ * this instead of the `{}` the row reads as. A row the caller copied is not found, and the
+ * fence then compares its `{}`, which refuses rather than accepts a changed row.
+ */
+const storedMetadataJson = new WeakMap<IsolationEnvironmentRow, string>();
+
+/**
  * Normalize an isolation-environment row so it matches the
  * `IsolationEnvironmentRow` type's promise for every consumer, regardless of
  * dialect. SQLite stores `metadata` as TEXT (a JSON string, `JSON.stringify`'d
@@ -62,7 +70,15 @@ function getLog(): ReturnType<typeof createLogger> {
  * re-anchoring. Mirrors `normalizeWorkflowRun` in workflows.ts.
  */
 function normalizeEnvironmentRow<T extends IsolationEnvironmentRow>(row: T): T {
-  row.metadata = normalizeMetadata(row.metadata, { envId: row.id });
+  const stored: unknown = row.metadata;
+  row.metadata = normalizeMetadata(stored, { envId: row.id });
+  // {} also stands for every stored value that is not an object; the fence needs which.
+  if (Object.keys(row.metadata).length === 0) {
+    storedMetadataJson.set(
+      row,
+      typeof stored === 'string' && getDatabaseType() === 'sqlite' ? stored : JSON.stringify(stored)
+    );
+  }
   if (typeof row.created_at === 'string') row.created_at = toHydratedTimestamp(row.created_at);
   return row;
 }
@@ -269,8 +285,8 @@ export async function updateStatus(
  * SQL that holds only while the row is still the observed worktree registration and no
  * process claims its removal. Placeholders start at `$${first}`. Older writers do not
  * rotate a registration token, so a tokenless observation is fenced with the whole
- * observed snapshot instead. Its metadata is compared as `normalizeEnvironmentRow` read it:
- * stored metadata that is not an object matches the observed {}.
+ * observed snapshot instead. Its metadata is compared as it was stored, not as it reads
+ * (see `storedMetadataJson`), so a change between two non-object values is still a change.
  */
 function observedRegistrationPredicate(
   observed: IsolationEnvironmentRow,
@@ -296,7 +312,7 @@ function observedRegistrationPredicate(
            ? `NOT EXISTS (
          WITH current_metadata AS (
            SELECT fullkey, CASE WHEN type = 'integer' THEN 'real' ELSE type END AS type, atom
-           FROM json_tree(CASE WHEN json_type(metadata) = 'object' THEN metadata ELSE '{}' END)
+           FROM json_tree(metadata)
          ), observed_metadata AS (
            SELECT fullkey, CASE WHEN type = 'integer' THEN 'real' ELSE type END AS type, atom
            FROM json_tree(${$(4)})
@@ -305,7 +321,7 @@ function observedRegistrationPredicate(
          UNION ALL
          SELECT * FROM (SELECT * FROM observed_metadata EXCEPT SELECT * FROM current_metadata)
        )`
-           : `CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END = ${$(4)}::jsonb`
+           : `metadata = ${$(4)}::jsonb`
        }
        AND codebase_id = ${$(5)} AND workflow_type = ${$(6)} AND workflow_id = ${$(7)}
        AND created_by_platform IS NOT DISTINCT FROM ${$(8)} AND created_by_user_id IS NOT DISTINCT FROM ${$(9)}`
@@ -320,7 +336,7 @@ function observedRegistrationPredicate(
     params.push(
       observed.branch_name,
       observed.created_at.toISOString(),
-      JSON.stringify(observed.metadata),
+      storedMetadataJson.get(observed) ?? JSON.stringify(observed.metadata),
       observed.codebase_id,
       observed.workflow_type,
       observed.workflow_id,
@@ -417,7 +433,7 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
     async () => {
       const result = await pool.query(
         `UPDATE remote_agent_isolation_environments
-         SET metadata = ${getDialect().jsonMerge('metadata', 2)}
+         SET metadata = ${claimMetadataSql(2)}
          WHERE id = $1 AND status = 'active'${predicate.sql}`,
         [
           observed.id,
@@ -429,6 +445,17 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
     }
   );
   if (!claimed) throw new WorktreeRegistrationChangedError(observed.id);
+}
+
+/**
+ * The removal claim's metadata write. Stored metadata that is not an object reads as {},
+ * so the claim replaces it with the owner instead of merging: PostgreSQL's `||` would make
+ * an array with no top-level owner, which the settle step and other writers cannot see.
+ */
+function claimMetadataSql(param: number): string {
+  const sqlite = getDatabaseType() === 'sqlite';
+  const isObject = sqlite ? "json_type(metadata) = 'object'" : "jsonb_typeof(metadata) = 'object'";
+  return `CASE WHEN ${isObject} THEN ${getDialect().jsonMerge('metadata', param)} ELSE $${String(param)}${sqlite ? '' : '::jsonb'} END`;
 }
 
 /** Drop this process's claim, retiring the registration in the same write when asked. */

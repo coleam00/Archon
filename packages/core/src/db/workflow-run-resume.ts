@@ -89,7 +89,7 @@ export async function listResumableRunsByParentConversation(
   }
 }
 
-type PriorRunRow = Pick<WorkflowRunRow, 'id' | 'status' | 'metadata' | 'files_retired_at'> & {
+type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_at'> & {
   resource_key?: string | null;
   item_id?: string | null;
 };
@@ -97,7 +97,7 @@ type PriorRunRow = Pick<WorkflowRunRow, 'id' | 'status' | 'metadata' | 'files_re
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
   const priorRows = await query<PriorRunRow>(
-    `SELECT w.id, w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
+    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
        FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q
          ON q.id = w.id AND q.status = 'admitted'
@@ -107,13 +107,17 @@ async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorR
   return priorRows.rows[0];
 }
 
-function priorMatchesCursor(prior: PriorRunRow, cursor: ResumeClaimCursor | undefined): boolean {
+function priorMatchesCursor(
+  id: string,
+  prior: PriorRunRow,
+  cursor: ResumeClaimCursor | undefined
+): boolean {
   return (
     cursor === undefined ||
     resumeCursorMatches(
       {
         status: workflowRunStatusSchema.parse(prior.status),
-        metadata: normalizeMetadata(prior.metadata, { workflowRunId: prior.id }),
+        metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
       },
       cursor
     )
@@ -318,7 +322,7 @@ export async function resumeWorkflowRun(
           prior.files_retired_at == null ? null : toHydratedTimestamp(prior.files_retired_at),
       });
       if (retired) return { retired };
-      if (!priorMatchesCursor(prior, cursor)) return { rowCount: 0 };
+      if (!priorMatchesCursor(id, prior, cursor)) return { rowCount: 0 };
       // An automatic claim never continues a run holding a live unknown outcome.
       if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
         return { rowCount: 0 };
