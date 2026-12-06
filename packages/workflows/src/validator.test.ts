@@ -2630,18 +2630,33 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     workflow?: Partial<WorkflowDefinition>;
     config?: Parameters<typeof validateWorkflowResources>[3];
     nodeId?: string;
+    /** Where the hint sends the operator: the node unless the field came from elsewhere. */
+    hint?: string;
   }[] = [
     { field: 'maxBudgetUsd', provider: 'codex', node: { maxBudgetUsd: 1 } },
     { field: 'effort', provider: 'opencode', node: { effort: 'high' } },
-    { field: 'effort', provider: 'opencode', node: {}, workflow: { effort: 'high' } },
+    {
+      field: 'effort',
+      provider: 'opencode',
+      node: {},
+      workflow: { effort: 'high' },
+      hint: 'workflow level',
+    },
     {
       field: 'effort',
       provider: 'opencode',
       node: { model: 'medium' },
       config: { tiers: { medium: { provider: 'opencode', model: 'a/b', effort: 'high' } } },
+      hint: 'tier or alias',
     },
     { field: 'fallbackModel', provider: 'codex', node: { fallbackModel: 'gpt-5' } },
-    { field: 'fallbackModel', provider: 'codex', node: {}, workflow: { fallbackModel: 'gpt-5' } },
+    {
+      field: 'fallbackModel',
+      provider: 'codex',
+      node: {},
+      workflow: { fallbackModel: 'gpt-5' },
+      hint: 'workflow level',
+    },
     { field: 'sandbox', provider: 'codex', node: { sandbox: { enabled: true } } },
     { field: 'settingSources', provider: 'codex', node: { settingSources: ['project'] } },
     { field: 'hooks', provider: 'codex', node: { hooks: { PreToolUse: [] } } },
@@ -2651,18 +2666,39 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
       node: { agents: { a: { description: 'd', prompt: 'p' } } },
     },
     { field: 'allowed_tools/denied_tools', provider: 'codex', node: { allowed_tools: ['Read'] } },
-    { field: 'env', provider: 'opencode', node: {}, config: { env: { TOKEN: 'x' } } },
-    { field: 'webSearchMode', provider: 'claude', node: {}, workflow: { webSearchMode: 'live' } },
+    {
+      field: 'env',
+      provider: 'opencode',
+      node: {},
+      config: { env: { TOKEN: 'x' } },
+      hint: 'config',
+    },
+    {
+      field: 'webSearchMode',
+      provider: 'claude',
+      node: {},
+      workflow: { webSearchMode: 'live' },
+      hint: 'workflow level',
+    },
     {
       field: 'fallbackModel',
       provider: 'codex',
       node: { approval: { message: 'Look', on_reject: { prompt: 'Fix it.' } } },
       workflow: { fallbackModel: 'gpt-5' },
       nodeId: 'step:on_reject',
+      hint: 'workflow level',
     },
   ];
 
-  for (const { field, provider, node, workflow, config, nodeId = 'step' } of cases) {
+  for (const {
+    field,
+    provider,
+    node,
+    workflow,
+    config,
+    nodeId = 'step',
+    hint = 'from the node',
+  } of cases) {
     test(`${field} on ${provider} (${JSON.stringify({ ...node, ...workflow, ...config })})`, async () => {
       const parsed = dagNodeSchema.parse({
         id: 'step',
@@ -2682,6 +2718,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
           level: 'warning',
           nodeId,
           message: runWarning(nodeId, field, provider),
+          hint: expect.stringContaining(hint),
         }),
       ]);
     });
@@ -2696,5 +2733,22 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
 
     expect(issues).toEqual([]);
+  });
+
+  test('the skills hint names the Codex invocation only for Codex', async () => {
+    const hintFor = async (provider: string) => {
+      const workflow = makeWorkflow(
+        'test',
+        [dagNodeSchema.parse({ id: 'step', prompt: 'Write.', skills: ['review'] })],
+        provider
+      );
+      const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+      return issues.find(issue => issue.level === 'error' && issue.field === 'skills')?.hint;
+    };
+
+    expect(await hintFor('codex')).toContain('$skill-name');
+    const opencodeHint = await hintFor('opencode');
+    expect(opencodeHint).toContain('optional: true');
+    expect(opencodeHint).not.toContain('$skill-name');
   });
 });

@@ -1,5 +1,6 @@
 import type { DagNode } from '../schemas';
 import {
+  type IgnoredField,
   type ScopedCapability,
   ignoredFieldsMessage,
   ignoredNodeFields,
@@ -12,24 +13,40 @@ import type { ValidationIssue } from './types';
 
 type ProviderCapabilities = NonNullable<NodeValidation['capabilities']>;
 
-const SCOPED_CAPABILITY_ISSUE: Record<ScopedCapability, { field: string; hint: string }> = {
-  mcp: {
-    field: 'mcp',
-    hint: 'Remove the mcp field, declare it optional (optional: true), or switch to a provider whose mcp capability is true',
-  },
-  skills: {
-    field: 'skills',
-    hint: 'Remove the required skills, declare them optional ({ name, optional: true }), or switch to a provider whose skills capability is true. Codex invokes an installed skill in the command or prompt with $skill-name',
-  },
-  plugins: {
-    field: 'plugins',
-    hint: 'Remove the plugins field or switch to a provider whose plugins capability is true',
-  },
-  nativeTools: {
-    field: 'tools',
-    hint: 'Remove the tools field or switch to a provider whose nativeTools capability is true',
-  },
+const SCOPED_CAPABILITY_HINT: Record<ScopedCapability, (provider: string) => string> = {
+  mcp: () =>
+    'Remove the mcp field, declare it optional (optional: true), or switch to a provider whose mcp capability is true',
+  skills: provider =>
+    provider === 'codex'
+      ? 'Remove the skills field and invoke an installed Codex skill explicitly in the command or prompt with $skill-name'
+      : 'Remove the required skills, declare them optional ({ name, optional: true }), or switch to a provider whose skills capability is true',
+  plugins: () =>
+    'Remove the plugins field or switch to a provider whose plugins capability is true',
+  nativeTools: () =>
+    'Remove the tools field or switch to a provider whose nativeTools capability is true',
 };
+
+/** The node field a scoped capability is named by. */
+const SCOPED_CAPABILITY_FIELD: Record<ScopedCapability, string> = {
+  mcp: 'mcp',
+  skills: 'skills',
+  plugins: 'plugins',
+  nativeTools: 'tools',
+};
+
+/** Where to change an ignored field, by where the node got it. */
+function ignoredFieldHint({ field, source }: IgnoredField): string {
+  switch (source) {
+    case 'node':
+      return `Remove ${field} from the node or switch to a provider that supports it`;
+    case 'workflow':
+      return `${field} is set at workflow level; remove it there or switch to a provider that supports it`;
+    case 'model ref':
+      return `${field} comes from the node's tier or alias; change that tier or alias, or switch to a provider that supports it`;
+    case 'config':
+      return `${field} comes from the install's config; the provider runs without it`;
+  }
+}
 
 /**
  * What the run decides about the node's provider, reported before it runs: named
@@ -47,7 +64,8 @@ export function validateProviderCapabilities(
     issues.push({
       level: 'error',
       nodeId,
-      ...SCOPED_CAPABILITY_ISSUE[capability],
+      field: SCOPED_CAPABILITY_FIELD[capability],
+      hint: SCOPED_CAPABILITY_HINT[capability](invocation.provider),
       message: scopedCapabilityMismatchMessage([
         { nodeId, provider: invocation.provider, capabilities: [capability] },
       ]),
@@ -55,16 +73,17 @@ export function validateProviderCapabilities(
   }
   const ignored = ignoredNodeFields(invocation.node, invocation.provider, capabilities, {
     effort: invocation.effort,
+    effortOrigin: invocation.effortOrigin,
     workflowOptions: validation.workflowOptions,
     envVars: validation.config?.env,
   });
-  for (const field of ignored) {
+  for (const entry of ignored) {
     issues.push({
       level: 'warning',
       nodeId,
-      field,
-      message: ignoredFieldsMessage(nodeId, invocation.provider, [field]),
-      hint: `Remove ${field} or switch to a provider that supports it`,
+      field: entry.field,
+      message: ignoredFieldsMessage(nodeId, invocation.provider, [entry.field]),
+      hint: ignoredFieldHint(entry),
     });
   }
   if (capabilities.toolRestrictions && capabilities.knownToolNames?.length) {

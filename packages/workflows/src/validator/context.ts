@@ -1,6 +1,7 @@
 import type { ProviderDescriptor, ProviderRegistry } from '@archon/provider-contract';
 import type { DagNode, EffortLevel, IncludeDirective, WorkflowDefinition } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
+import type { ResolutionOrigin } from '../node-model-resolution';
 import type { IgnoredFieldContext } from '../dag/provider-resolution';
 import type { ValidationConfig, ValidationIssue } from './types';
 
@@ -35,6 +36,7 @@ export interface NodeInvocation {
   provider: string;
   /** The reasoning depth the node asks for: declared, or from its tier. */
   effort: EffortLevel | undefined;
+  effortOrigin: ResolutionOrigin;
 }
 
 /**

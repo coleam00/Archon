@@ -29,6 +29,7 @@ import type { McpUnavailable } from '../schemas/node-execution';
 import { capturedSourceReadGuard } from '../workflow-source';
 import {
   type NodeModelResolution,
+  type ResolutionOrigin,
   resolveNodeModel,
   assistantModelDefaults,
 } from '../node-model-resolution';
@@ -297,9 +298,10 @@ export async function resolveNodeProviderAndModel(
   assertDispatchCapabilities(ctx, node, provider, caps);
   const ignored = ignoredNodeFields(node, provider, caps, {
     effort,
+    effortOrigin: resolution.effortOrigin,
     workflowOptions: workflowLevelOptions,
     envVars: config.envVars,
-  });
+  }).map(({ field }) => field);
 
   const aiFields = resolveNodeAiFields(node, workflowLevelOptions, resolveAiText);
   const baseOptions = baseQueryOptions(ctx, node, model, aiFields);
@@ -393,8 +395,17 @@ function assertDispatchCapabilities(
 export interface IgnoredFieldContext {
   /** The reasoning depth the node asks for: declared on it or its workflow, else its tier's. */
   effort: EffortLevel | undefined;
+  /** Where `effort` came from, as the resolution chain reports it. */
+  effortOrigin: ResolutionOrigin;
   workflowOptions: Pick<WorkflowLevelOptions, 'fallbackModel' | 'sandbox' | 'webSearchMode'>;
   envVars: Record<string, string> | undefined;
+}
+
+/** A field the provider ignores, and where the node got it. */
+export interface IgnoredField {
+  field: string;
+  /** `model ref` is the node's tier or `@alias`; `config` is the install's env vars. */
+  source: 'node' | 'workflow' | 'model ref' | 'config';
 }
 
 /**
@@ -406,28 +417,44 @@ export function ignoredNodeFields(
   node: DagNode,
   provider: string,
   caps: ProviderCapabilities,
-  { effort, workflowOptions, envVars }: IgnoredFieldContext
-): string[] {
-  const capChecks: [string, keyof ProviderCapabilities, boolean][] = [
+  { effort, effortOrigin, workflowOptions, envVars }: IgnoredFieldContext
+): IgnoredField[] {
+  const inherited = (own: unknown, workflow: unknown): IgnoredField['source'] | undefined =>
+    own !== undefined ? 'node' : workflow !== undefined ? 'workflow' : undefined;
+  const capChecks: [string, keyof ProviderCapabilities, IgnoredField['source'] | undefined][] = [
     [
       'allowed_tools/denied_tools',
       'toolRestrictions',
-      node.allowed_tools !== undefined || node.denied_tools !== undefined,
+      node.allowed_tools !== undefined || node.denied_tools !== undefined ? 'node' : undefined,
     ],
-    ['hooks', 'hooks', node.hooks !== undefined],
-    ['agents', 'agents', node.agents !== undefined],
-    ['effort', 'effortControl', effort !== undefined],
-    ['maxBudgetUsd', 'costControl', node.maxBudgetUsd !== undefined],
+    ['hooks', 'hooks', inherited(node.hooks, undefined)],
+    ['agents', 'agents', inherited(node.agents, undefined)],
+    [
+      'effort',
+      'effortControl',
+      effort === undefined
+        ? undefined
+        : effortOrigin === 'workflow' || effortOrigin === 'model ref'
+          ? effortOrigin
+          : 'node',
+    ],
+    ['maxBudgetUsd', 'costControl', inherited(node.maxBudgetUsd, undefined)],
     [
       'fallbackModel',
       'fallbackModel',
-      (node.fallbackModel ?? workflowOptions.fallbackModel) !== undefined,
+      inherited(node.fallbackModel, workflowOptions.fallbackModel),
     ],
-    ['sandbox', 'sandbox', (node.sandbox ?? workflowOptions.sandbox) !== undefined],
-    ['settingSources', 'settingSources', node.settingSources !== undefined],
-    ['env', 'envInjection', envVars !== undefined && Object.keys(envVars).length > 0],
+    ['sandbox', 'sandbox', inherited(node.sandbox, workflowOptions.sandbox)],
+    ['settingSources', 'settingSources', inherited(node.settingSources, undefined)],
+    [
+      'env',
+      'envInjection',
+      envVars !== undefined && Object.keys(envVars).length > 0 ? 'config' : undefined,
+    ],
   ];
-  const ignored = capChecks.filter(([, cap, isSet]) => isSet && !caps[cap]).map(([f]) => f);
+  const ignored = capChecks.flatMap(([field, cap, source]) =>
+    source !== undefined && !caps[cap] ? [{ field, source }] : []
+  );
 
   // `webSearchMode:` is Codex's alone — no other provider reads it, and #2556
   // decided it keeps no node-level form, making it the single workflow-level
@@ -439,7 +466,7 @@ export function ignoredNodeFields(
   // deprecated `modelReasoningEffort:` into `effort:`, so the executor sees one
   // provider-agnostic field and needs no Codex branch for it.
   if (provider !== 'codex' && workflowOptions.webSearchMode !== undefined) {
-    ignored.push('webSearchMode');
+    ignored.push({ field: 'webSearchMode', source: 'workflow' });
   }
   return ignored;
 }

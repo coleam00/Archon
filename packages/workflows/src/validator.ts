@@ -184,9 +184,9 @@ function resolveInvocations(
         }
         return;
       }
-      const { provider, effort } = resolved.resolution;
+      const { provider, effort, effortOrigin } = resolved.resolution;
       if (provider !== undefined) {
-        invocations.set(node, { node: invoked, provider, effort });
+        invocations.set(node, { node: invoked, provider, effort, effortOrigin });
       } else if (invoked.kind !== 'loop_group') {
         // A group without a provider passes none to its body; each body node reports.
         validation.issues.push(missingProviderIssue(invoked.id, new NoDefaultProviderError()));
