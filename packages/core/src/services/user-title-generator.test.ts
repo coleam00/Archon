@@ -4,11 +4,18 @@ import { readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import type { SendQueryOptions, MessageChunk } from '@archon/providers';
 import type { StoredCredential } from '../db/user-provider-key-store';
-import { registerInProcessProviders } from '@archon/providers/in-process';
+import { registerInProcessProviders, registerProvider } from '@archon/providers/in-process';
+import { getRegistration } from '@archon/providers';
 import { resolveUserProviderCredentials } from '../credentials/user-provider-resolution';
 import { PI_AUTH_PATH_ENV } from '../credentials/delivery';
 
 registerInProcessProviders();
+// A provider plugin may resolve its own credentials: a dynamic catalog stores none.
+registerProvider({
+  ...getRegistration('claude'),
+  id: 'dynamic-agent',
+  credentials: { kind: 'dynamic', vendorFor: () => undefined },
+});
 const list = mock(
   async (
     _user: string
@@ -84,7 +91,7 @@ test('missing identity, absent connection and dynamic vendors never send or chan
   await generateTitleForUser(
     'conv',
     'Private',
-    { provider: 'opencode', options: {} },
+    { provider: 'dynamic-agent', options: {} },
     '/tmp',
     'user-a'
   );
