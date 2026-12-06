@@ -1,0 +1,285 @@
+import { expect, test } from 'bun:test';
+import { join } from 'node:path';
+import { discoverPlugins } from './discovery';
+import { checkForgeAccess, dispatchForge, repoCredentialSource } from './dispatch';
+import type { PluginMetadata } from './operations';
+import type { ForgePluginConfig } from './plugin-config';
+import type { RepoRef } from './identity';
+
+const metadata = {
+  protocol: 1 as const,
+  name: 'test',
+  version: '1',
+  forge: 'test',
+  hosts: ['forge.example'],
+  remoteAliases: {
+    'SSH.Forge.Example': 'Forge.Example',
+    'ssh.forge.example:443': 'forge.example',
+  },
+  capabilities: ['resolve', 'repo.labels.list', 'pr.view'],
+  token_env: ['CANONICAL_TOKEN'],
+};
+
+function config(
+  plugins: PluginMetadata[],
+  hosts: ForgePluginConfig['hosts'] = {},
+  resolvedRepo?: RepoRef
+): ForgePluginConfig {
+  return {
+    plugins: plugins.map(plugin => ({
+      plugin: plugin.name,
+      command: process.execPath,
+      args: [
+        join(import.meta.dir, 'fixtures/remote-alias-plugin.ts'),
+        JSON.stringify(plugin),
+        JSON.stringify(resolvedRepo ?? { host: plugin.hosts[0] ?? '', path: 'team/repo' }),
+      ],
+    })),
+    hosts,
+    scanPath: false,
+  };
+}
+
+test.each(
+  ['metadata host', 'configured host', 'alias'].flatMap(claim =>
+    [false, true].map(reversed => ({ claim, reversed }))
+  )
+)(
+  'refuses a remote alias colliding with another plugin’s $claim (reversed: $reversed)',
+  async ({ claim, reversed }) => {
+    const other: PluginMetadata = {
+      ...metadata,
+      name: 'other',
+      hosts: [claim === 'metadata host' ? 'SSH.FORGE.EXAMPLE' : 'other.example'],
+      remoteAliases: claim === 'alias' ? { 'SSH.FORGE.EXAMPLE': 'other.example' } : {},
+    };
+    await expect(
+      discoverPlugins({
+        config: config(
+          reversed ? [other, metadata] : [metadata, other],
+          claim === 'configured host' ? { 'SSH.FORGE.EXAMPLE': 'other' } : {}
+        ),
+        env: {},
+      })
+    ).rejects.toMatchObject({ kind: 'duplicate_host' });
+  }
+);
+
+test('refuses conflicting case-insensitive aliases within one plugin', async () => {
+  await expect(
+    discoverPlugins({
+      config: config([
+        {
+          ...metadata,
+          hosts: ['forge.example', 'other.example'],
+          remoteAliases: {
+            'SSH.Forge.Example': 'forge.example',
+            'ssh.forge.example': 'other.example',
+          },
+        },
+      ]),
+      env: {},
+    })
+  ).rejects.toMatchObject({ kind: 'duplicate_host' });
+});
+
+test.each(['unclaimed.example', 'other.example', 'ssh.forge.example'])(
+  'refuses an alias whose canonical host %s is not served by its plugin',
+  async canonical => {
+    await expect(
+      discoverPlugins({
+        config: config([
+          {
+            ...metadata,
+            remoteAliases: { 'ssh.forge.example': 'forge.example', 'alternate.example': canonical },
+          },
+          { ...metadata, name: 'other', hosts: ['other.example'], remoteAliases: {} },
+        ]),
+        env: {},
+      })
+    ).rejects.toMatchObject({ kind: 'invalid_response' });
+  }
+);
+
+test.each([false, true].map(reversed => ({ reversed })))(
+  'refuses aliases that chain into two identities (reversed: $reversed)',
+  async ({ reversed }) => {
+    const declared = {
+      'ssh.forge.example': 'forge.example',
+      'forge.example': 'archive.example',
+    };
+    await expect(
+      discoverPlugins({
+        config: config([
+          {
+            ...metadata,
+            hosts: ['forge.example', 'archive.example'],
+            remoteAliases: reversed
+              ? { 'forge.example': 'archive.example', 'ssh.forge.example': 'forge.example' }
+              : declared,
+          },
+        ]),
+        env: {},
+      })
+    ).rejects.toMatchObject({ kind: 'invalid_response' });
+  }
+);
+
+test('an alias may target a configured host served by the same plugin', async () => {
+  const discovery = await discoverPlugins({
+    config: config(
+      [{ ...metadata, remoteAliases: { 'ssh.forge.example': 'configured.example' } }],
+      { 'configured.example': 'test' }
+    ),
+    env: {},
+  });
+  expect(discovery.remoteAliases.get('ssh.forge.example')).toBe('configured.example');
+  expect(discovery.byHost.get('configured.example')?.metadata.name).toBe('test');
+  expect(discovery.byHost.has('ssh.forge.example')).toBe(false);
+});
+
+test('alias resolution retains canonical identity and canonical credentials for reads and preflight', async () => {
+  const discovery = await discoverPlugins({
+    config: config([metadata], {
+      'forge.example': { plugin: 'test', token_env: 'CANONICAL_TOKEN' },
+      'ssh.forge.example': { plugin: 'test', token_env: 'ALIAS_TOKEN' },
+    }),
+    env: {},
+  });
+  const env = { CANONICAL_TOKEN: 'canonical-secret', ALIAS_TOKEN: 'alias-secret' };
+  const repo = { host: 'forge.example', path: 'team/repo' };
+  for (const remote of [
+    'git@SSH.Forge.Example:team/repo.git',
+    'ssh://git@ssh.forge.example:443/team/repo.git',
+  ]) {
+    const resolved = await dispatchForge(
+      { operationId: 'alias', op: 'resolve', remote },
+      { discovery, env }
+    );
+    expect(resolved.response).toMatchObject({
+      ok: true,
+      result: { op: 'resolve', value: { kind: 'resolved', repo } },
+    });
+    expect(resolved.plugin).toEqual({ name: 'test', version: '1' });
+    expect(resolved.audit.target).toEqual(repo);
+    if (
+      !resolved.response.ok ||
+      resolved.response.result.op !== 'resolve' ||
+      resolved.response.result.value.kind !== 'resolved'
+    ) {
+      throw new Error('Expected a resolved repository');
+    }
+    expect(resolved.response.result.value.repo).toEqual(repo);
+    const read = await dispatchForge(
+      { operationId: 'labels', op: 'repo.labels.list', repo: resolved.response.result.value.repo },
+      { discovery, env }
+    );
+    expect(read.response).toMatchObject({
+      ok: true,
+      result: { op: 'repo.labels.list', value: { repo } },
+    });
+    expect(read.credentialSource).toBe('CANONICAL_TOKEN');
+    const checked = await checkForgeAccess(
+      { remote, operations: ['repo.labels.list'] },
+      { discovery, env }
+    );
+    expect(checked).toEqual({
+      ok: true,
+      host: 'forge.example',
+      plugin: { name: 'test', version: '1' },
+      credentialSource: 'CANONICAL_TOKEN',
+    });
+  }
+  expect(repoCredentialSource(repo, discovery)?.names).toEqual(['CANONICAL_TOKEN']);
+});
+
+test('an alias to an exact port claim cannot retain a different authorizing host claim', async () => {
+  const repo = { host: 'forge.example:443', path: 'team/repo' };
+  const discovery = await discoverPlugins({
+    config: config(
+      [
+        {
+          ...metadata,
+          hosts: [repo.host],
+          remoteAliases: { 'ssh.forge.example': repo.host },
+        },
+        { ...metadata, name: 'other', remoteAliases: {} },
+      ],
+      {
+        [repo.host]: { plugin: 'test', token_env: 'PORT_TOKEN' },
+        'forge.example': { plugin: 'other', token_env: 'BARE_TOKEN' },
+      },
+      { ...repo, hostClaim: true }
+    ),
+    env: {},
+  });
+  const resolved = await dispatchForge(
+    { operationId: 'port-alias', op: 'resolve', remote: 'git@ssh.forge.example:team/repo.git' },
+    { discovery, env: {} }
+  );
+  if (
+    !resolved.response.ok ||
+    resolved.response.result.op !== 'resolve' ||
+    resolved.response.result.value.kind !== 'resolved'
+  ) {
+    throw new Error('Expected a resolved repository');
+  }
+  expect(resolved.response.result.value.repo).toEqual(repo);
+  const read = await dispatchForge(
+    { operationId: 'port-read', op: 'repo.labels.list', repo: resolved.response.result.value.repo },
+    { discovery, env: { PORT_TOKEN: 'canonical-secret', BARE_TOKEN: 'other-secret' } }
+  );
+  expect(read.response.ok).toBe(true);
+  expect(read.plugin?.name).toBe('test');
+  expect(read.credentialSource).toBe('PORT_TOKEN');
+});
+
+test('remote aliases do not add credential or qualified-operation host claims', async () => {
+  const discovery = await discoverPlugins({ config: config([metadata]), env: {} });
+  const repo = { host: 'ssh.forge.example', path: 'team/repo' };
+  expect(repoCredentialSource(repo, discovery)).toBeUndefined();
+  const read = await dispatchForge(
+    { operationId: 'alias-read', op: 'repo.labels.list', repo },
+    {
+      discovery,
+      env: { CANONICAL_TOKEN: 'canonical-secret' },
+    }
+  );
+  expect(read.response).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
+  const checked = await checkForgeAccess(
+    { host: repo.host, operations: ['repo.labels.list'] },
+    { discovery, env: {} }
+  );
+  expect(checked).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
+});
+
+test('an undeclared non-default port stays unresolved and selects no plugin', async () => {
+  const discovery = await discoverPlugins({
+    config: config([{ ...metadata, remoteAliases: { 'ssh.forge.example': 'forge.example' } }]),
+    env: {},
+  });
+  expect(discovery.byHost.has('ssh.forge.example:8443')).toBe(false);
+  const resolved = await dispatchForge(
+    {
+      operationId: 'undeclared-port',
+      op: 'resolve',
+      remote: 'ssh://git@ssh.forge.example:8443/team/repo.git',
+    },
+    { discovery, env: { CANONICAL_TOKEN: 'canonical-secret' } }
+  );
+  expect(resolved.response).toEqual({
+    operationId: 'undeclared-port',
+    ok: true,
+    result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
+  });
+  expect(resolved.plugin).toBeNull();
+  expect(
+    await checkForgeAccess(
+      {
+        remote: 'ssh://git@ssh.forge.example:8443/team/repo.git',
+        operations: ['repo.labels.list'],
+      },
+      { discovery, env: { CANONICAL_TOKEN: 'canonical-secret' } }
+    )
+  ).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
+});

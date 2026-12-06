@@ -126,28 +126,32 @@ function repoClaim(repo: RepoRef, host: string): string {
 
 /** The claim whose plugin serves `remote`, whose own host is `host`: what `resolve` selects. */
 function remotePluginHost(discovery: PluginDiscovery, remote: string, host: string): string {
+  const canonical = discovery.remoteAliases.get(host);
+  if (canonical !== undefined) return canonical;
   if (!discovery.byHost.has(host)) return httpsDefaultPortRemoteHost(remote) ?? host;
   return host;
 }
 
-function retainHostClaim(response: ForgeResponse, host: string, claim: string): ForgeResponse {
+function retainHostClaim(
+  response: ForgeResponse,
+  host: string,
+  claim: string,
+  metadata: PluginMetadata
+): ForgeResponse {
   if (!response.ok || response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
     return response;
+  // An alias host is not a claim of its own: its repository carries the canonical host's.
+  const aliased = Object.keys(metadata.remoteAliases ?? {}).some(
+    alias => normalizeHost(alias) === host
+  );
+  const repository = aliased ? claim : host;
   const value = response.result.value;
-  return {
-    ...response,
-    result: {
-      op: 'resolve',
-      value: {
-        ...value,
-        repo: {
-          ...value.repo,
-          host: normalizeHost(value.repo.host) === host ? value.repo.host : host,
-          hostClaim: host === claim ? undefined : true,
-        },
-      },
-    },
+  const repo: RepoRef = {
+    ...value.repo,
+    host: normalizeHost(value.repo.host) === repository ? value.repo.host : repository,
+    hostClaim: repository === claim ? undefined : true,
   };
+  return { ...response, result: { op: 'resolve', value: { ...value, repo } } };
 }
 
 function discoveryFailure(error: unknown): ForgeError {
@@ -731,7 +735,7 @@ async function runOperation(
       lost
     );
   }
-  return retainHostClaim(response.value, hosts.repository, hosts.selected);
+  return retainHostClaim(response.value, hosts.repository, hosts.selected, plugin.metadata);
 }
 
 function processFailure(outcome: PluginProcessResult): ForgeError | undefined {

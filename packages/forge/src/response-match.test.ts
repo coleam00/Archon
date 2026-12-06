@@ -14,6 +14,42 @@ const metadata = {
 };
 
 test.each([
+  ['SSH.FORGE.EXAMPLE', 'FORGE.EXAMPLE', true],
+  ['ssh.forge.example:443', 'forge.example', true],
+  ['ssh.forge.example', 'ssh.forge.example', false],
+  ['ssh.forge.example', 'other.example', false],
+  ['undeclared.example', 'forge.example', false],
+  ['ssh.forge.example:8443', 'forge.example', false],
+] as const)('an alias %s accepts only its declared canonical host %s', (host, observed, valid) => {
+  expect(
+    matchesForgeOperationResponse(
+      { operationId: 'alias', op: 'resolve', remote: `ssh://git@${host}/team/repo.git` },
+      {
+        operationId: 'alias',
+        ok: true,
+        result: {
+          op: 'resolve',
+          value: {
+            kind: 'resolved',
+            forge: 'test',
+            repo: { host: observed, path: 'team/repo' },
+            plugin: { name: 'test', version: '1.0.0' },
+          },
+        },
+      },
+      {
+        ...metadata,
+        remoteAliases: {
+          'SSH.Forge.Example': 'Forge.Example',
+          'ssh.forge.example:443': 'forge.example',
+        },
+      },
+      host.toLowerCase()
+    )
+  ).toBe(valid);
+});
+
+test.each([
   ['https://forge.example/team/repo', 'forge.example', true],
   ['https://forge.example:443/team/repo', 'forge.example', true],
   ['https://forge.example:443/team/repo', 'other.example', false],
