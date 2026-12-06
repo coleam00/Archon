@@ -190,7 +190,7 @@ async function sweepMissingPath(env: SweptEnvironment, sweep: ScheduledSweep): P
     });
     return true;
   }
-  const removeResult = await removeEnvironment(env, { force: false });
+  const removeResult = await removeEnvironment(env);
   recordRemoval(sweep.report, env.id, removeResult, 'path missing');
   return true;
 }
@@ -219,7 +219,6 @@ async function sweepMerged(
   }
 
   const mergedResult = await removeEnvironment(env, {
-    force: false,
     deleteRemoteBranch: true,
     release: check.release,
   });
@@ -238,7 +237,7 @@ async function sweepOnRemote(
 ): Promise<boolean> {
   const check = await checkOnRemoteRemoval(env, mainRepoPath, sweep.remoteTips);
   if (!check || check.blocker) return false;
-  const removal = await removeEnvironment(env, { force: false, release: check.release });
+  const removal = await removeEnvironment(env, { release: check.release });
   recordRemoval(sweep.report, env.id, removal, 'on remote', check.released);
   return true;
 }
@@ -260,7 +259,7 @@ async function sweepStale(
     return;
   }
 
-  const staleResult = await removeEnvironment(env, { force: false, release: check.release });
+  const staleResult = await removeEnvironment(env, { release: check.release });
   recordRemoval(sweep.report, env.id, staleResult, 'stale', check.released);
 }
 

@@ -160,15 +160,15 @@ export function isolationStatusReadTests(
         blocker: { reason: 'pending_handoff', waitingFor: 'preparation', fromRunId: from },
       });
     }
-    expect(await cleanupLock(other)).toEqual({ kind: 'free' });
+    expect(await cleanupLock(other)).toEqual({ kind: 'free', release: { kind: 'settled' } });
     for (const status of ['rejected', 'unmatched']) {
       await setBinding(status);
-      expect(await lock()).toEqual({ kind: 'free' });
+      expect(await lock()).toEqual({ kind: 'free', release: { kind: 'settled' } });
     }
 
     // Prepared and queued behind capacity: the request still waits for a slot.
     await setBinding('complete');
-    expect(await lock()).toEqual({ kind: 'free' });
+    expect(await lock()).toEqual({ kind: 'free', release: { kind: 'settled' } });
     const requestId = await queue();
     const queued = await lock();
     expect(queued).toMatchObject({
@@ -178,7 +178,7 @@ export function isolationStatusReadTests(
     expect(queued.kind === 'locked' && queued.blocker.display).toContain(
       `archon trigger withdraw ${requestId}`
     );
-    expect(await cleanupLock(other)).toEqual({ kind: 'free' });
+    expect(await cleanupLock(other)).toEqual({ kind: 'free', release: { kind: 'settled' } });
     const setRequest = (status: string) =>
       db.query('UPDATE remote_agent_resource_start_requests SET status = $1 WHERE id = $2', [
         status,
@@ -186,7 +186,7 @@ export function isolationStatusReadTests(
       ]);
     for (const status of ['withdrawn', 'skipped']) {
       await setRequest(status);
-      expect(await lock()).toEqual({ kind: 'free' });
+      expect(await lock()).toEqual({ kind: 'free', release: { kind: 'settled' } });
     }
 
     // Admitted: its run holds the checkout before its lane records an environment.
@@ -195,11 +195,11 @@ export function isolationStatusReadTests(
       kind: 'locked',
       blocker: { reason: 'live_run', runId: requestId, runStatus: 'pending' },
     });
-    expect(await cleanupLock(other)).toEqual({ kind: 'free' });
+    expect(await cleanupLock(other)).toEqual({ kind: 'free', release: { kind: 'settled' } });
     await db.query("UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1", [
       requestId,
     ]);
-    expect(await lock()).toEqual({ kind: 'free' });
+    expect(await lock()).toEqual({ kind: 'free', release: { kind: 'settled' } });
   });
 
   test('ownership moving to or from a waiting start during a lock read keeps the checkout', async () => {
@@ -353,7 +353,7 @@ export function isolationStatusReadTests(
     await asking.close('remote_agent_item_waits');
     await getDb().query('DELETE FROM remote_agent_start_receipt_bindings');
     expect(await holderOf(env.id)).toBeNull();
-    expect(await cleanupLock(env)).toEqual({ kind: 'free' });
+    expect(await cleanupLock(env)).toEqual({ kind: 'free', release: { kind: 'settled' } });
   });
 
   test('a refused asks_checkout record holds nothing', async () => {

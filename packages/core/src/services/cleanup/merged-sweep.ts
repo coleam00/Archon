@@ -199,7 +199,7 @@ async function removeOnRemoteEnvironment(
       sweep.result.skipped.push({ branchName: env.branch_name, reason: check.blocker.display });
       return true;
     }
-    const removeResult = await removeEnvironment(env, { force: false, release: check.release });
+    const removeResult = await removeEnvironment(env, { release: check.release });
     recordCleanupRemoval(sweep.result, env.branch_name, removeResult, check.released);
   } catch (error) {
     sweep.result.errors.push({ branchName: env.branch_name, error: (error as Error).message });

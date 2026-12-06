@@ -17,7 +17,10 @@ beforeEach(resetCleanupMocks);
 describe('removeEnvironment', () => {
   test('refuses container removal even with force', async () => {
     mockGetById.mockResolvedValue(makeEnvironment({ provider: 'container' }));
-    const result = await removeEnvironment(await selectedEnvironment(), { force: true });
+    const result = await removeEnvironment(await selectedEnvironment(), {
+      discardUncommittedWork: true,
+      overrideHolders: true,
+    });
     expect(result.skippedReason).toContain('not a worktree');
     expect(mockDestroy).not.toHaveBeenCalled();
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
@@ -79,7 +82,8 @@ describe('removeEnvironment', () => {
     async force => {
       mockGetById.mockResolvedValue(makeEnvironment());
       const result = await removeEnvironment(await selectedEnvironment(), {
-        force,
+        discardUncommittedWork: force,
+        overrideHolders: force,
         deleteRemoteBranch: true,
       });
       expect(result.worktreeRemoved).toBe(true);

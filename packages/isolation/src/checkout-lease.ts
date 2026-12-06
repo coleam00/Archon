@@ -8,6 +8,8 @@
  * stored state.
  */
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import type { IIsolationStore } from './store';
+import { sameWorktreeRegistration, WorktreeRegistrationChangedError } from './types';
 
 /**
  * When a cleanup sweep stops counting a failed run as a holder: once its outcome is
@@ -86,16 +88,30 @@ export type CheckoutRemoval<T> =
   | { kind: 'held'; holder: CheckoutHolder }
   | { kind: 'claimed'; result: T };
 
-/** A removal refused because the checkout is held; for callers whose refusal is a failure. */
-export class CheckoutHeldError extends Error {
-  constructor(readonly holder: CheckoutHolder) {
-    super(`${holder.display}; checkout kept`);
-    this.name = 'CheckoutHeldError';
-  }
+/** `remove`'s result; a held checkout throws, naming the holder, for callers whose refusal is a failure. */
+export function claimedOrThrow<T>(removal: CheckoutRemoval<T>): T {
+  if (removal.kind === 'held') throw new Error(`${removal.holder.display}; checkout kept`);
+  return removal.result;
 }
 
-/** `remove`'s result, or a CheckoutHeldError naming the holder. */
-export function claimedOrThrow<T>(removal: CheckoutRemoval<T>): T {
-  if (removal.kind === 'held') throw new CheckoutHeldError(removal.holder);
-  return removal.result;
+/**
+ * Retire the registration of a checkout whose directory is gone, through the lease. Another
+ * route retiring the same registration first is the same outcome, not a conflict: the
+ * claim fails on the destroyed row, and the row read after it says so. Any other change
+ * to the registration still throws WorktreeRegistrationChangedError.
+ */
+export async function retireMissingCheckout(
+  store: Pick<IIsolationStore, 'withCheckoutRemoval' | 'getById'>,
+  observed: Parameters<IIsolationStore['withCheckoutRemoval']>[0]
+): Promise<CheckoutRemoval<void>> {
+  try {
+    return await store.withCheckoutRemoval(observed, {}, markDestroyed => markDestroyed());
+  } catch (error) {
+    if (!(error instanceof WorktreeRegistrationChangedError)) throw error;
+    const current = await store.getById(observed.id);
+    if (current?.status === 'destroyed' && sameWorktreeRegistration(current, observed)) {
+      return { kind: 'claimed', result: undefined };
+    }
+    throw error;
+  }
 }

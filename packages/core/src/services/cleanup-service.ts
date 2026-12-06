@@ -117,7 +117,6 @@ export async function onConversationClosed(
   }
 
   const result = await removeEnvironment(env, {
-    force: false,
     deleteRemoteBranch: options?.merged,
   });
   if (result.skippedReason && result.skippedReason !== 'already destroyed') {

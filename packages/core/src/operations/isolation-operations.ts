@@ -5,7 +5,11 @@
  */
 import { getRegisteredPlatformPolicies, unknownPlatformReason } from '../platforms/registry';
 import { createLogger } from '@archon/paths';
-import { holderLogFields, type IsolationEnvironmentRow } from '@archon/isolation/types';
+import {
+  holderLogFields,
+  retireMissingCheckout,
+  type IsolationEnvironmentRow,
+} from '@archon/isolation/types';
 import * as isolationDb from '../db/isolation-environments';
 import { checkoutExists } from '../services/cleanup/checkout-presence';
 
@@ -66,9 +70,7 @@ async function reconcileGhosts(envs: readonly IsolationEnvironmentRow[]): Promis
     }
     try {
       if (await checkoutExists(env.working_path)) continue;
-      const removal = await isolationDb.withCheckoutRemoval(env, {}, markDestroyed =>
-        markDestroyed()
-      );
+      const removal = await retireMissingCheckout(isolationDb, env);
       if (removal.kind === 'held') {
         getLog().info(
           { envId: env.id, path: env.working_path, ...holderLogFields(removal.holder) },

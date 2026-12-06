@@ -277,6 +277,30 @@ export async function readCheckoutHolders(
   };
 }
 
+/**
+ * The newest run of codebase `codebaseId` that can still act in its main checkout
+ * (`checkoutPath`, where a run without a worktree works): the holder of a project's clone,
+ * which has no isolation environment for the lease to claim.
+ */
+export async function readMainCheckoutHolder(
+  codebaseId: string,
+  checkoutPath: string
+): Promise<CheckoutHolder | null> {
+  const params: unknown[] = [codebaseId, checkoutPath];
+  const unclaimable = placeholders(params, UNCLAIMABLE_WORKFLOW_STATUSES);
+  const result = await pool.query<{ id: string; status: string }>(
+    `SELECT id, status FROM remote_agent_workflow_runs
+     WHERE codebase_id = $1 AND working_path = $2 AND status NOT IN (${unclaimable})
+     ORDER BY started_at DESC
+     LIMIT 1`,
+    params
+  );
+  const row = result.rows[0];
+  return row
+    ? runHolder({ id: String(row.id), status: readWorkflowRunStatus(String(row.id), row.status) })
+    : null;
+}
+
 function toWaitingHandoff(row: {
   receipt_id: string | null;
   binding_id: string | null;

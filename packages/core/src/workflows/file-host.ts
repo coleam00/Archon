@@ -295,24 +295,11 @@ export async function createFileWorkflowHost(
           row.metadata = { ...row.metadata, ...metadata };
           return { result: undefined, changes: { documents: { 'host/isolation.json': rows } } };
         }),
-      updateStatus: (id, status, observed) =>
+      updateStatus: (id, status) =>
         commit(root, [], async () => {
           const rows = await environments();
-          const row = rows.find(row => row.id === id);
-          if (!row) throw new Error(`Isolation environment ${id} not found`);
-          if (
-            observed &&
-            (row.status !== 'destroyed' ||
-              !sameWorktreeRegistration(row, observed) ||
-              rows.some(
-                candidate =>
-                  candidate.status === 'active' &&
-                  candidate.codebase_id === observed.codebase_id &&
-                  candidate.workflow_type === observed.workflow_type &&
-                  candidate.workflow_id === observed.workflow_id
-              ))
-          )
-            throw new WorktreeRegistrationChangedError(id);
+          const row = rows.find(row => row.id === id && row.provider === 'container');
+          if (!row) throw new Error(`Container environment ${id} not found`);
           row.status = status;
           return { result: undefined, changes: { documents: { 'host/isolation.json': rows } } };
         }),

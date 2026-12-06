@@ -39,10 +39,14 @@ export interface ReleasedFailedRun {
   reason: FailedRunReleaseReason;
 }
 
+/**
+ * `free` and `released` carry the settlement's release of a failed run, which the removal
+ * claim (withCheckoutRemoval) must apply when it reads the holders again.
+ */
 export type CleanupRunLock =
-  | { kind: 'free' }
+  | { kind: 'free'; release: FailedRunRelease | undefined }
   | { kind: 'locked'; blocker: CheckoutHolder }
-  | ({ kind: 'released' } & ReleasedFailedRun)
+  | ({ kind: 'released'; release: FailedRunRelease } & ReleasedFailedRun)
   | { kind: 'unpushed'; runId: string | null; commits: number; display: string };
 
 const RELEASE_REASONS: Record<
@@ -73,9 +77,8 @@ export async function getCleanupRunLock(
   repoPath: RepoPath,
   settlement: CleanupSettlement
 ): Promise<CleanupRunLock> {
-  const { holder, releasedRun } = await readCheckoutHolders(env.id, {
-    release: failedRunRelease(settlement),
-  });
+  const release = failedRunRelease(settlement);
+  const { holder, releasedRun } = await readCheckoutHolders(env.id, { release });
   if (holder) return { kind: 'locked', blocker: holder };
   const commits =
     'remoteTips' in settlement
@@ -83,9 +86,14 @@ export async function getCleanupRunLock(
       : 0;
   if (commits > 0) return toUnpushedLock(env, releasedRun?.id ?? null, commits);
   // `on-remote` releases nothing, so a run it found already holds above.
-  return releasedRun && settlement.kind !== 'on-remote'
-    ? { kind: 'released', runId: releasedRun.id, reason: RELEASE_REASONS[settlement.kind] }
-    : { kind: 'free' };
+  return releasedRun && release && settlement.kind !== 'on-remote'
+    ? {
+        kind: 'released',
+        release,
+        runId: releasedRun.id,
+        reason: RELEASE_REASONS[settlement.kind],
+      }
+    : { kind: 'free', release };
 }
 
 /** What a settlement releases of a failed run's hold: nothing for `on-remote`. */
@@ -239,12 +247,15 @@ export async function checkRemoval(
     return { blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' } };
   }
   const lock = await getCleanupRunLock(env, repoPath, settlement);
-  const release = failedRunRelease(settlement);
   switch (lock.kind) {
     case 'free':
-      return { blocker: null, released: null, release };
+      return { blocker: null, released: null, release: lock.release };
     case 'released':
-      return { blocker: null, released: { runId: lock.runId, reason: lock.reason }, release };
+      return {
+        blocker: null,
+        released: { runId: lock.runId, reason: lock.reason },
+        release: lock.release,
+      };
     case 'locked':
       return { blocker: lock.blocker };
     case 'unpushed':

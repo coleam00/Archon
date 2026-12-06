@@ -35,6 +35,7 @@ import type {
 import {
   WorktreeRegistrationChangedError,
   holderLogFields,
+  retireMissingCheckout,
   sameWorktreeRegistration,
   worktreeRegistrationMetadata,
 } from './types';
@@ -543,26 +544,32 @@ export class IsolationResolver {
 
   /**
    * Best-effort retire the observed registration of a worktree whose path is gone, through
-   * the checkout lease: a registration something still holds stays active.
-   * Registration conflicts must stop resolution before it clears or replaces live state.
+   * the checkout lease. A registration something still holds stops resolution: it stays
+   * active, so replacing it (a new environment for the same workflow) or reporting it
+   * cleaned would act on a checkout a run, a start or open asks still count on.
+   * Registration conflicts stop resolution too, before it clears or replaces live state.
    */
   private async markDestroyedBestEffort(env: IsolationEnvironmentRow): Promise<void> {
+    let removal;
     try {
-      const removal = await this.store.withCheckoutRemoval(env, {}, markDestroyed =>
-        markDestroyed()
-      );
-      if (removal.kind === 'held') {
-        getLog().info(
-          { isolationEnvId: env.id, ...holderLogFields(removal.holder) },
-          'isolation_ghost_kept_for_holder'
-        );
-      }
+      removal = await retireMissingCheckout(this.store, env);
     } catch (cleanupError) {
       if (cleanupError instanceof WorktreeRegistrationChangedError) throw cleanupError;
       const err = cleanupError instanceof Error ? cleanupError : new Error(String(cleanupError));
       getLog().error(
         { err, errorType: err.constructor.name, isolationEnvId: env.id },
         'isolation_cleanup_failed'
+      );
+      return;
+    }
+    if (removal.kind === 'held') {
+      getLog().warn(
+        { isolationEnvId: env.id, ...holderLogFields(removal.holder) },
+        'isolation_missing_checkout_held'
+      );
+      throw new Error(
+        `Worktree ${env.working_path} is missing, but ${removal.holder.display}; its registration is kept. ` +
+          'Wait for that work to end or release it, then retry.'
       );
     }
   }

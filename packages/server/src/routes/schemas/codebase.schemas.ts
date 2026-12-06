@@ -53,15 +53,15 @@ export const renameCodebaseBodySchema = z
   .strict()
   .openapi('RenameCodebaseBody');
 
-/** DELETE /api/codebases/:id response. */
 /** DELETE /api/codebases/:id query. */
 export const deleteCodebaseQuerySchema = z.object({
   force: z.enum(['true', 'false']).optional().openapi({
     description:
-      'Remove the project and its worktrees even while a run, a waiting start, or open asks or waits hold one of them. Without it the request is refused with 409.',
+      '`true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, or a run works in the managed clone. It skips only that holder check. Without it such a request is refused with 409 and nothing is removed.',
   }),
 });
 
+/** DELETE /api/codebases/:id response. */
 export const deleteCodebaseResponseSchema = z
   .object({ success: z.boolean() })
   .openapi('DeleteCodebaseResponse');

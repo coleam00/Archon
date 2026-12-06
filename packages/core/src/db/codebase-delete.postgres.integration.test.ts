@@ -49,7 +49,7 @@ for (const provider of ['container', 'worktree'] as const) {
          VALUES ($1, 'test', 'workflow', $2, '/missing', 'branch', 'active')`,
             [project.id, provider]
           );
-          const deletion = deleteCodebase(project.id, { requireWorktreeCleanup: true });
+          const deletion = deleteCodebase(project.id);
           const outcome = deletion.then(
             () => null,
             (error: unknown) => error
@@ -102,9 +102,7 @@ for (const provider of ['container', 'worktree'] as const) {
             });
             expect(replacement.id).toBe(original.id);
             await expect(retire(original)).rejects.toThrow('changed during cleanup');
-            await expect(
-              deleteCodebase(project.id, { requireWorktreeCleanup: true })
-            ).rejects.toThrow(original.id);
+            await expect(deleteCodebase(project.id)).rejects.toThrow(original.id);
             const identical = await create({
               codebase_id: project.id,
               workflow_type: replacement.workflow_type,
@@ -115,11 +113,9 @@ for (const provider of ['container', 'worktree'] as const) {
             });
             expect(identical.id).toBe(replacement.id);
             await expect(retire(replacement)).rejects.toThrow('changed during cleanup');
-            await expect(
-              deleteCodebase(project.id, { requireWorktreeCleanup: true })
-            ).rejects.toThrow(identical.id);
+            await expect(deleteCodebase(project.id)).rejects.toThrow(identical.id);
             await retire(identical);
-            await deleteCodebase(project.id, { requireWorktreeCleanup: true });
+            await deleteCodebase(project.id);
             expect(await getCodebase(project.id)).toBeNull();
           }
         } finally {

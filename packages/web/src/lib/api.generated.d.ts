@@ -1497,7 +1497,7 @@ export interface paths {
     delete: {
       parameters: {
         query?: {
-          /** @description Remove the project and its worktrees even while a run, a waiting start, or open asks or waits hold one of them. Without it the request is refused with 409. */
+          /** @description `true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, or a run works in the managed clone. It skips only that holder check. Without it such a request is refused with 409 and nothing is removed. */
           force?: 'true' | 'false';
         };
         header?: never;
@@ -1526,7 +1526,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description A run, a waiting start, or open asks or waits hold one of its worktrees (retry with force=true to remove them anyway), active container environments remain, or a worktree was re-registered during cleanup */
+        /** @description A run, a waiting start, or open asks or waits hold one of its worktrees, or a run works in the managed clone (nothing is removed; retry with force=true to remove them anyway); active container environments remain; or a worktree was re-registered during cleanup */
         409: {
           headers: {
             [name: string]: unknown;
