@@ -57,7 +57,7 @@ export const renameCodebaseBodySchema = z
 export const deleteCodebaseQuerySchema = z.object({
   force: z.enum(['true', 'false']).optional().openapi({
     description:
-      '`true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, or a run works in the managed clone. It skips only that holder check. Without it such a request is refused with 409 and nothing is removed.',
+      '`true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, or a run works anywhere in the managed clone. It skips only that holder check. Without it such a request is refused with 409 and nothing is removed.',
   }),
 });
 

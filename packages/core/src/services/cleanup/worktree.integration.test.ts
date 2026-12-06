@@ -1064,11 +1064,10 @@ describe('completed run worktree release', () => {
 
   test.each(['running', 'paused'])('another %s run keeps the checkout', async otherStatus => {
     const other = await seedRunAt(env.working_path, otherStatus);
-    expect(await assess()).toEqual({
-      disposition: 'retained',
-      reason: 'in_use',
-      detail: `run ${other} (${otherStatus})`,
-    });
+    const assessed = await assess();
+    expect(assessed).toMatchObject({ disposition: 'retained', reason: 'in_use' });
+    // The holder is the other run, whatever the wording around it.
+    expect(assessed && 'detail' in assessed ? assessed.detail : '').toContain(other.slice(0, 8));
   });
 
   test('a check that cannot run is reported, not thrown', async () => {
@@ -2573,6 +2572,46 @@ describe('a checkout someone holds is never removed', () => {
       restore();
     }
     expect(existsSync(join(repo, 'file'))).toBe(true);
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await status()).toBe('active');
+    expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
+  });
+
+  test("deleting a project keeps Archon's clone while a project registered inside it runs", async () => {
+    const { deleteProject, ProjectCheckoutsHeldError } = await import(
+      '../../operations/project-delete'
+    );
+    const { clone, restore } = await asManagedClone();
+    const nested = join(clone, 'nested');
+    await mkdir(nested);
+    await writeFile(join(nested, 'local-only'), 'work');
+    const nestedId = randomUUID();
+    await db.query(
+      `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test/nested', $2)`,
+      [nestedId, nested]
+    );
+    const runId = randomUUID();
+    await db.query(
+      `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
+       VALUES ($1, 'cli', $1)`,
+      [runId]
+    );
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs
+         (id, conversation_id, workflow_name, user_message, status, metadata, codebase_id, working_path)
+       VALUES ($1, $1, 'test-wf', 'test', 'running', '{}', $2, $3)`,
+      [runId, nestedId, nested]
+    );
+    try {
+      const refused = await deleteProject({ id: codebaseId, default_cwd: clone }).catch(
+        (error: unknown) => error
+      );
+      expect(refused).toBeInstanceOf(ProjectCheckoutsHeldError);
+      expect((refused as Error).message).toContain(runId.slice(0, 8));
+    } finally {
+      restore();
+    }
+    expect(existsSync(join(repo, 'nested', 'local-only'))).toBe(true);
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
     expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();

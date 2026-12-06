@@ -307,7 +307,7 @@ async function readCheckoutHolders(
 }
 mock.module('../../db/isolation-env-users', () => ({
   readCheckoutHolders,
-  readMainCheckoutHolder: mock(async () => null),
+  readCheckoutTreeHolder: mock(async () => null),
   SETTLEABLE_WORKFLOW_STATUSES,
 }));
 

@@ -1524,11 +1524,15 @@ describe('DELETE /api/codebases/:id', () => {
         const [first, second] = checkouts as [string, string];
         const realLease = mockWithCheckoutRemoval.getMockImplementation()!;
         let runId = '';
+        let leases = 0;
+        // The holder starts on whichever worktree is claimed second, so the one claimed
+        // first is already claimed (and, were removal per claim, gone) when it is read.
         mockWithCheckoutRemoval.mockImplementation(async (observed, lease, removeIt) => {
-          if (observed.working_path === second && !runId) runId = await startRun(second);
+          if (++leases === 2) runId = await startRun(observed.working_path);
           return realLease(observed, lease, removeIt);
         });
         const response = await remove(force ? '?force=true' : '');
+        expect(runId).not.toBe('');
         if (force) {
           expect(response.status).toBe(200);
           expect([await gone(first), await gone(second)]).toEqual(['ENOENT', 'ENOENT']);
@@ -1539,6 +1543,7 @@ describe('DELETE /api/codebases/:id', () => {
         expect(((await response.json()) as { error: string }).error).toContain(runId.slice(0, 8));
         expect(mockRemoveWorktree).not.toHaveBeenCalled();
         expect((await stat(first)).isDirectory()).toBe(true);
+        expect((await stat(second)).isDirectory()).toBe(true);
         const envs = await realEnvironmentStore.listByCodebase(id);
         expect(envs.map(env => env.status)).toEqual(['active', 'active']);
         expect(await realCodebaseStore.getCodebase(id)).not.toBeNull();

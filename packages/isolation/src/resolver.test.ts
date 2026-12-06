@@ -1146,10 +1146,11 @@ describe('IsolationResolver', () => {
 
     test('keeps a created checkout a run started on before the rollback claim', async () => {
       const { resolver, destroyCalls, statusUpdates } = releaseHarness(async () => removed, {
-        withCheckoutRemoval: async () => ({
-          kind: 'held',
-          holder: runHolder({ id: 'run-holding-1', status: 'running' }),
-        }),
+        // A lease that honors force: only an unforced claim reads the holder.
+        withCheckoutRemoval: async (_observed, lease, remove) =>
+          lease.force
+            ? { kind: 'claimed', result: await remove(async () => {}) }
+            : { kind: 'held', holder: runHolder({ id: 'run-holding-1', status: 'running' }) },
       });
       await resolver.releaseUnlinked(created);
       expect(destroyCalls).toEqual([]);

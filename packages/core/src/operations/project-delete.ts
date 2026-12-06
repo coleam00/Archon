@@ -16,7 +16,7 @@ import {
 import { createLogger, isInsideArchonWorkspaces } from '@archon/paths';
 import * as codebaseDb from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
-import { readCheckoutHolders, readMainCheckoutHolder } from '../db/isolation-env-users';
+import { readCheckoutHolders, readCheckoutTreeHolder } from '../db/isolation-env-users';
 import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -98,7 +98,7 @@ export async function deleteProject(
   }
   const worktrees = environments.filter(env => env.provider === 'worktree');
   const managedClone = managedClonePath(codebase.default_cwd);
-  if (!force) await refuseHeldCheckouts(codebase, managedClone !== undefined, worktrees);
+  if (!force) await refuseHeldCheckouts(managedClone, worktrees);
   const outcome = await removeWorktrees(toRepoPath(codebase.default_cwd), worktrees, force, []);
   if (outcome?.kind === 'held') throw new ProjectCheckoutsHeldError([outcome.held]);
   if (outcome?.kind === 'failed')
@@ -110,14 +110,13 @@ export async function deleteProject(
 
 /** The early holder read: every holder of every checkout, for one complete refusal. */
 async function refuseHeldCheckouts(
-  codebase: { id: string; default_cwd: string },
-  removesClone: boolean,
+  managedClone: string | undefined,
   worktrees: readonly IsolationEnvironmentRow[]
 ): Promise<void> {
   const held: HeldCheckout[] = [];
-  const cloneHolder = removesClone
-    ? await readMainCheckoutHolder(codebase.id, codebase.default_cwd)
-    : null;
+  // The clone goes whole, so a run anywhere in it holds it: in place, or in a project
+  // registered inside it.
+  const cloneHolder = managedClone ? await readCheckoutTreeHolder(managedClone) : null;
   if (cloneHolder) held.push({ envId: null, holder: cloneHolder });
   for (const env of worktrees) {
     const { holder } = await readCheckoutHolders(env.id);
@@ -142,7 +141,8 @@ async function removeWorktrees(
   repo: RepoPath,
   worktrees: readonly IsolationEnvironmentRow[],
   force: boolean,
-  claimed: readonly { env: IsolationEnvironmentRow; markDestroyed: () => Promise<void> }[]
+  // Appended to as each claim is taken; read only inside the innermost claim.
+  claimed: { env: IsolationEnvironmentRow; markDestroyed: () => Promise<void> }[]
 ): Promise<RemovalOutcome> {
   const env = worktrees[claimed.length];
   if (!env) {
@@ -164,7 +164,10 @@ async function removeWorktrees(
   const removal = await isolationDb.withCheckoutRemoval(
     env,
     force ? { force: true } : {},
-    markDestroyed => removeWorktrees(repo, worktrees, force, [...claimed, { env, markDestroyed }])
+    markDestroyed => {
+      claimed.push({ env, markDestroyed });
+      return removeWorktrees(repo, worktrees, force, claimed);
+    }
   );
   if (removal.kind === 'held') {
     return { kind: 'held', held: { envId: env.id, holder: removal.holder } };
