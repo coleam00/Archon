@@ -215,8 +215,7 @@ export async function inspectProjectBaseBranch(
     const path = await canonicalizeProjectPath(source.path);
     const repoRoot = await findRepoRoot(path);
     if (!repoRoot) return { kind: 'folder' };
-    // Registration reads the remote at the root, so the prefill reads it there too.
-    const { selected: remote, names } = await registrationRemotes(repoRoot);
+    const { selected: remote, names } = await registrationRemotes(path);
     if (!remote) {
       return {
         kind: 'repo',
@@ -224,7 +223,7 @@ export async function inspectProjectBaseBranch(
         reason: names.length ? 'ambiguous_remote' : 'no_remote',
       };
     }
-    result = await inspectRemoteBranches({ kind: 'local', repoPath: toRepoPath(repoRoot), remote });
+    result = await inspectRemoteBranches({ kind: 'local', repoPath: toRepoPath(path), remote });
   }
   if (result.status === 'unavailable') {
     getLog().warn({ evidence: result.evidence }, 'registration.prefill_remote_unavailable');

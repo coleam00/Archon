@@ -5,6 +5,7 @@
  */
 import { existsSync } from 'fs';
 import { isAbsolute } from 'node:path';
+import { trustRegisteredPath } from '@archon/git';
 import { canonicalizeProjectPath } from '@archon/paths';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import * as db from '../db/conversations';
@@ -108,28 +109,16 @@ export async function registerProject({
   // one `registerFolder`, the CLI gate and `archon doctor` use. Calling a
   // different realpath variant here is what made a chat-registered project and a
   // CLI-registered project disagree on Windows and register two rows (#2927).
-  // It runs BEFORE the existence check so the path being validated is the path
-  // being stored — and because chat input gets no shell expansion, so `~/work`
-  // arrives literally and only this call can resolve it.
+  // Chat input gets no shell expansion, so `~/work` arrives literally and only
+  // this call can resolve it.
   const canonicalPath = await canonicalizeProjectPath(projectPath);
-
-  if (!existsSync(canonicalPath)) {
-    return `Path does not exist: ${canonicalPath}`;
-  }
 
   // Check if codebase already exists with this name
   const existing = await codebaseDb.listCodebaseRegistrations();
   const alreadyExists = existing.find(c => c.name.toLowerCase() === projectName.toLowerCase());
 
-  if (alreadyExists && !isAbsolute(alreadyExists.stored_default_cwd)) {
-    const target = await localProjectTarget(canonicalPath, folder);
-    if (target.kind === 'not_a_repository') return notARepository(projectName, target.path);
-    await codebaseDb.repairCodebaseRegistration(alreadyExists.id, {
-      default_cwd: target.path,
-      kind: target.kind,
-    });
-    return `Project "${projectName}" re-registered successfully!\nPath: ${target.path}\nID: ${alreadyExists.id}`;
-  }
+  if (alreadyExists && !isAbsolute(alreadyExists.stored_default_cwd))
+    return repairLegacyRegistration(alreadyExists.id, projectName, canonicalPath, folder);
 
   try {
     const registered = await registerLocalProject(codebaseDb, {
@@ -147,6 +136,23 @@ export async function registerProject({
       return `Could not register ${folder ? 'folder project' : 'project'}: ${error.message}`;
     throw error;
   }
+}
+
+/** Re-root a row an older version stored with a relative path. */
+async function repairLegacyRegistration(
+  id: string,
+  projectName: string,
+  canonicalPath: string,
+  folder: boolean | undefined
+): Promise<string> {
+  // A repair writes the path, so it must exist; a fresh registration leaves
+  // that to the shared operation, which first answers an exact row as it is.
+  if (!existsSync(canonicalPath)) return `Path does not exist: ${canonicalPath}`;
+  if (!folder) await trustRegisteredPath(canonicalPath);
+  const target = await localProjectTarget(canonicalPath, folder);
+  if (target.kind === 'not_a_repository') return notARepository(projectName, target.path);
+  await codebaseDb.repairCodebaseRegistration(id, { default_cwd: target.path, kind: target.kind });
+  return `Project "${projectName}" re-registered successfully!\nPath: ${target.path}\nID: ${id}`;
 }
 
 function notARepository(projectName: string, path: string): string {

@@ -210,7 +210,7 @@ curl -X POST http://localhost:3090/api/codebases \
   -d '{"path": "/home/user/projects/my-repo"}'
 ```
 
-A path inside a git repository registers that repository at its root, so `/home/user/projects/my-repo/packages/app` registers `/home/user/projects/my-repo`. A path that is already registered exactly answers `200` with that registration unchanged, even when its checkout is unavailable. Only a request that would change it is refused with `400`: `"folder": true` on a repository registration, or a `base_branch`. A subdirectory of a path registered as a folder project is refused with `400` without `"folder": true`, rather than answered with the folder project. A path in no git repository is refused with `422` and nothing is registered:
+A path inside a git repository registers that repository at its root, so `/home/user/projects/my-repo/packages/app` registers `/home/user/projects/my-repo`. A path that is already registered exactly answers `200` with that registration unchanged, even when its checkout is unavailable. Only a request that would change it is refused with `400`: `"folder": true` on a repository registration, or a `base_branch`. A path whose git repository root is registered as a folder project is refused with `400` without `"folder": true`, rather than answered with the folder project; a path in no git repository gets the `422` below even inside a folder project. A path in no git repository is refused with `422` and nothing is registered:
 
 ```json
 { "error": "Not a git repository: /home/user/notes", "detail": "Send \"folder\": true to register it as a folder project." }

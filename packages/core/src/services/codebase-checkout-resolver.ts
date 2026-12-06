@@ -1,6 +1,6 @@
 import type { Codebase } from '../types';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
-import { canonicalizeProjectPath, projectKeyForCodebase } from '@archon/paths';
+import { canonicalizeProjectPath, isPathInside, projectKeyForCodebase } from '@archon/paths';
 import {
   findRepoRoot,
   CanonicalRepoPathUnavailableError,
@@ -57,7 +57,12 @@ export async function findRegisteredCheckout(
   root = await canonicalizeProjectPath(root);
   const inside: Codebase[] = [];
   for (const codebase of await deps.listCodebaseClaims()) {
-    if (codebase.kind !== 'repo' || !isStrictlyInside(root, codebase.default_cwd)) continue;
+    if (
+      codebase.kind !== 'repo' ||
+      !isAbsolute(codebase.default_cwd) ||
+      !isPathInside(root, codebase.default_cwd)
+    )
+      continue;
     // A row whose path is gone cannot be shown to be in this checkout.
     const owner = await findRepoRoot(codebase.default_cwd).catch(() => null);
     if (owner && (await canonicalizeProjectPath(owner)) === root) inside.push(codebase);
@@ -69,12 +74,6 @@ export async function findRegisteredCheckout(
     );
   }
   return inside[0] ?? null;
-}
-
-function isStrictlyInside(root: string, path: string): boolean {
-  if (!isAbsolute(path)) return false;
-  const rel = relative(root, path);
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 /**

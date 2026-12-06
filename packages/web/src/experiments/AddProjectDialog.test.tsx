@@ -210,6 +210,7 @@ test('an already registered path submits without the folder choice or a base bra
   tree = render();
   expect(renderToStaticMarkup(tree)).toContain('This path is already registered');
   expect(renderToStaticMarkup(tree)).not.toContain('Base branch');
+  expect(control(tree, el => el.props.type === 'submit').disabled).toBe(false);
   control(tree, el => el.type === 'form').onSubmit?.({ preventDefault: noop });
   await Promise.resolve();
   expect(addPath).toHaveBeenCalledWith('/tmp/notes', null, false);

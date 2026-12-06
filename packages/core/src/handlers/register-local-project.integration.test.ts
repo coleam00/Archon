@@ -101,6 +101,18 @@ describe('registerLocalProject', () => {
     expect(await codebases.listCodebases()).toHaveLength(1);
   });
 
+  test('a root with two old subdirectory rows is refused as ambiguous', async () => {
+    const { root, codebases } = await setup();
+    const repo = await repository(join(root, 'repo'));
+    await mkdir(join(repo, 'docs'));
+    for (const dir of ['pkg', 'docs'])
+      await codebases.createCodebase({ name: dir, default_cwd: join(repo, dir), kind: 'repo' });
+    await expect(registerLocalProject(codebases, { path: repo })).rejects.toThrow(
+      'registered as several projects'
+    );
+    expect(await codebases.listCodebases()).toHaveLength(2);
+  });
+
   test('an exact registration answers unchanged even when its checkout is unavailable', async () => {
     const { root, codebases } = await setup();
     const repo = await repository(join(root, 'repo'));

@@ -222,8 +222,20 @@ test('prefill distinguishes unavailable remote, unknown HEAD, absent or ambiguou
   });
   const subdirectory = join(local, 'subdirectory');
   await mkdir(subdirectory);
-  // A subdirectory registers its root, so the prefill reads the root's configured remote.
   expect(await inspectProjectBaseBranch({ path: subdirectory })).toEqual({
+    kind: 'repo',
+    defaultBranch: null,
+    reason: 'ambiguous_remote',
+  });
+  // A local clone source in `url` previews the directory it clones; a local path
+  // to register previews its repository root, as registration does.
+  expect(await inspectProjectBaseBranch({ url: subdirectory })).toEqual({
+    kind: 'repo',
+    defaultBranch: null,
+    reason: 'ambiguous_remote',
+  });
+  const { inspectLocalProject } = await import('./register-local-project');
+  expect(await inspectLocalProject(await import('../db/codebases'), subdirectory)).toEqual({
     kind: 'repo',
     defaultBranch: null,
     reason: 'unknown_head',

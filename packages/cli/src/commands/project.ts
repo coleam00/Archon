@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { projectKeyForCodebase } from '@archon/paths';
 import { loadConfig } from '@archon/core/config/config-loader';
@@ -86,8 +85,6 @@ export async function projectAddCommand(
   host: WorkflowHost,
   opts: { path: string; json?: boolean; folder?: boolean; baseBranch?: string }
 ): Promise<number> {
-  if (!existsSync(opts.path))
-    return await refuse(`Error: Directory does not exist: ${opts.path}`, opts.json);
   const { registerLocalProject } = await import('@archon/core/handlers/register-local-project');
   const codebases = host.records.codebases;
   let codebase: Codebase | null;

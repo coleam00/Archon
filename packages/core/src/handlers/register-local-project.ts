@@ -60,11 +60,14 @@ export async function registerLocalProject(
   codebases: IWorkflowHostStore['codebases'],
   request: LocalProjectRequest
 ): Promise<LocalProjectRegistration> {
-  const exact = await codebases.findCodebaseByDefaultCwd(
-    await canonicalizeProjectPath(request.path)
-  );
+  const canonical = await canonicalizeProjectPath(request.path);
+  // An exact row decides before anything reads the filesystem, so a repeat
+  // answers the same on every surface even while the checkout is unavailable.
+  const exact = await codebases.findCodebaseByDefaultCwd(canonical);
   if (exact) return { status: 'registered', result: exactRegistration(exact, request) };
-  const target = await localProjectTarget(request.path, request.folder);
+  // Registration trusts the checkout; a preview through `localProjectTarget` does not.
+  if (!request.folder) await trustRegisteredPath(canonical);
+  const target = await localProjectTarget(canonical, request.folder);
   if (target.kind === 'not_a_repository') return { status: 'not_a_repository', path: target.path };
   const options = { name: request.name, baseBranch: request.baseBranch };
   const result =
@@ -90,7 +93,6 @@ export async function localProjectTarget(
 ): Promise<LocalProjectTarget> {
   const canonical = await canonicalizeProjectPath(path);
   if (folder) return { kind: 'folder', path: canonical };
-  await trustRegisteredPath(canonical);
   let root: string | null;
   try {
     root = await findRepoRoot(canonical);

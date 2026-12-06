@@ -127,6 +127,7 @@ const mockRepairCodebaseRegistration = mock<typeof CodebaseDb.repairCodebaseRegi
 );
 const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
 
+const mockFindCodebaseByDefaultCwd = mock(async (_cwd: string): Promise<Codebase | null> => null);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebases: mockListCodebases,
@@ -140,7 +141,7 @@ mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   repairCodebaseRegistration: mockRepairCodebaseRegistration,
-  findCodebaseByDefaultCwd: async () => null,
+  findCodebaseByDefaultCwd: (cwd: string) => mockFindCodebaseByDefaultCwd(cwd),
 }));
 
 // Registration itself is covered in ../handlers; these tests cover how chat routes to it.
@@ -1671,6 +1672,29 @@ describe('orchestrator-agent handleMessage', () => {
         expect(mockCreateCodebase).not.toHaveBeenCalled();
       } finally {
         repoSpy.mockRestore();
+      }
+    });
+
+    test('/register-project answers a registered path whose directory is gone', async () => {
+      mockExistsSync.mockReturnValue(false);
+      mockListCodebases.mockResolvedValue([]);
+      const gone = await canonicalizeForTest('/gone/app');
+      mockFindCodebaseByDefaultCwd.mockResolvedValueOnce({
+        ...mockCodebase,
+        name: 'my-app',
+        default_cwd: gone,
+      });
+      try {
+        await handleMessage(platform, 'chat-456', '/register-project my-app /gone/app', {
+          actor: operator,
+        });
+        expect(platform.sendMessage).toHaveBeenCalledWith(
+          'chat-456',
+          expect.stringContaining('is already registered')
+        );
+        expect(mockRegisterRepository).not.toHaveBeenCalled();
+      } finally {
+        mockExistsSync.mockReturnValue(true);
       }
     });
 
