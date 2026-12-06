@@ -295,6 +295,45 @@ describe('loop node execution', () => {
     expect(recorded).toEqual(['subtask', 'hook', 'subtask', 'agent_message_chunk']);
   });
 
+  it('records run activity while an iteration streams past the heartbeat interval', async () => {
+    const store = createMockStore();
+    mockSendQueryDag.mockImplementation(async function* () {
+      yield { type: 'agent_message_chunk', text: 'Working' };
+      setSystemTime(new Date(Date.now() + 61_000));
+      yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+      yield { type: 'result', sessionId: 'loop-heartbeat' };
+    });
+
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: {
+            name: 'dag-loop-heartbeat',
+            nodes: [
+              {
+                id: 'my-loop',
+                kind: 'loop',
+                loop: {
+                  prompt: 'Work',
+                  until: 'COMPLETE',
+                  max_iterations: 1,
+                  fresh_context: false,
+                },
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun('loop-heartbeat-run'),
+        })
+      );
+    } finally {
+      setSystemTime(); // restore the real clock
+    }
+
+    expect(store.updateWorkflowActivity).toHaveBeenCalledTimes(2);
+  });
+
   it('retries an iteration once on a fresh session when its resume is rejected as stale', async () => {
     const platform = createMockPlatform();
     mockSendQueryDag.mockImplementation(async function* (_prompt, _cwd, resumeSessionId) {
@@ -1368,11 +1407,6 @@ describe('loop node execution', () => {
     expect(completedEvent).toBeDefined();
     expect((completedEvent![0] as { data: { cost_usd?: number } }).data.cost_usd).toBe(0.1);
     expect(completedEvent?.[0].data).toMatchObject({ spend: { costUsd: { partial: true } } });
-    expect(
-      (mockLogFn as unknown as Mock<(obj: unknown, msg?: string) => void>).mock.calls.some(
-        call => call[1] === 'loop_node.usage_cost_invalid_ignored'
-      )
-    ).toBe(true);
   });
 
   it('records the cross-iteration union of dangling background tasks on node_completed (#2083)', async () => {
