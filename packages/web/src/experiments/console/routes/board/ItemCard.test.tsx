@@ -9,6 +9,7 @@ import { wordsOf } from '../../factory/lib/graph-view.test-fixtures';
 import { CardsContext } from '../../factory/cards-context';
 import type { CardPack } from '../../factory/lib/item-card';
 import type { ItemAsk } from '../../primitives/run';
+import { unrecordedSpend } from '../../primitives/run.test-fixtures';
 import type { ItemRead } from '../../skills/items';
 import { invalidate, set } from '../../store/cache';
 import { K } from '../../store/keys';
@@ -46,7 +47,7 @@ const run = (id: string, startedAt: string): ItemRead['runs'][number] => ({
   cause: null,
   awaitingExecution: null,
   startLimit: null,
-  spend: { usd: null, inputTokens: null, outputTokens: null },
+  spend: unrecordedSpend(),
   heldBehind: null,
   operatorPause: null,
   hasResult: false,
@@ -63,6 +64,8 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
       state: 'waiting',
       pack: runs.length === 0 ? null : 'flow',
     },
+    spend: unrecordedSpend(),
+    ownRunIds: runs.map(run => run.id),
     runs,
     queued: [],
     skipped: [],

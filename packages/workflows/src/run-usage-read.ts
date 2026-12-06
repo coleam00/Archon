@@ -8,14 +8,21 @@ import {
 import { readNodeRecordEvent } from './node-record-reader';
 import { DEFERRED_NODE_USAGE_EVENT_TYPE } from './node-record-serialization';
 import {
+  aggregateUsageReports,
   collectRunUsageEvidence,
+  itemRunUsageReport,
+  notStartedUsageReport,
   toRunUsageReport,
   unknownRunUsageEvidence,
   unknownRunUsageReport,
   type ChildUsageReport,
   type UsageEvidence,
 } from './run-usage-report';
-import type { RunUsageReport, UsageLimitation } from './schemas/run-usage-report';
+import {
+  USAGE_METRICS,
+  type RunUsageReport,
+  type UsageLimitation,
+} from './schemas/run-usage-report';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
@@ -209,13 +216,80 @@ export async function readRunUsageReport(
   run: WorkflowRun,
   options: { events?: readonly WorkflowEventRow[] } = {}
 ): Promise<RunUsageReport> {
+  if (options.events === undefined) {
+    const reports = await readRunUsageReports(store, [run]);
+    return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+  }
   const histories = new Map<string, UsageHistory>();
   const unavailable = new Map<string, UsageEvidence>();
-  if (options.events === undefined) await loadHistories(store, [run], histories, unavailable);
-  else histories.set(run.id, readHistory(run, options.events));
+  histories.set(run.id, readHistory(run, options.events));
   await loadReferencedChildren(store, [run], histories, unavailable);
   const resolved = resolveEvidence(run.id, histories, unavailable, new Map(), new Set());
   return 'evidence' in resolved.result
     ? toRunUsageReport(resolved.result.evidence)
     : unknownRunUsageReport(run, 'history_unavailable');
+}
+
+export async function readRunUsageReports(
+  store: RunUsageReadStore,
+  roots: readonly WorkflowRun[]
+): Promise<Map<string, RunUsageReport>> {
+  const histories = new Map<string, UsageHistory>();
+  const unavailable = new Map<string, UsageEvidence>();
+  await loadHistories(store, roots, histories, unavailable);
+  await loadReferencedChildren(store, roots, histories, unavailable);
+  const cache = new Map<string, UsageEvidence>();
+  const reports = new Map<string, RunUsageReport>();
+  for (const root of roots) {
+    const resolved = resolveEvidence(root.id, histories, unavailable, cache, new Set());
+    reports.set(
+      root.id,
+      'evidence' in resolved.result
+        ? toRunUsageReport(resolved.result.evidence)
+        : unknownRunUsageReport(root, 'history_unavailable')
+    );
+  }
+  return reports;
+}
+
+/**
+ * Whether a run's start never executed, so no AI node ran and no metric applies to it. Only a
+ * row that has not begun, or one cancelled before it ran (a start refused for the item), can
+ * be one, and the reader proves it from a history that read and holds nothing: no total, no
+ * recorded node, and no gap but the absent history and the total never recorded. A record the
+ * read could not decode, or a figure the row did record, keeps the run's own report.
+ */
+function neverStarted(run: WorkflowRun, report: RunUsageReport): boolean {
+  if (run.status !== 'pending' && run.status !== 'cancelled') return false;
+  if (Object.values(report.totals).some(amount => amount !== null)) return false;
+  return USAGE_METRICS.every(metric => {
+    const coverage = report.coverage[metric];
+    return (
+      coverage.recordedNodes === 0 &&
+      coverage.gaps.some(gap => gap.reason === 'history_absent') &&
+      coverage.gaps.every(
+        gap => gap.reason === 'history_absent' || gap.reason === 'total_unavailable'
+      )
+    );
+  });
+}
+
+/**
+ * The usage of an item's own runs: one report per run, built once from the run histories,
+ * and their sum. An own run the item read could not load reports itself as unavailable, so
+ * the sum stays unknown for what it would have contributed instead of reading as zero.
+ */
+export async function readItemUsage(
+  store: RunUsageReadStore,
+  runs: readonly WorkflowRun[],
+  missingRunIds: readonly string[]
+): Promise<{ reports: RunUsageReport[]; aggregate: RunUsageReport }> {
+  const read = await readRunUsageReports(store, runs);
+  const reports = runs.map(run => {
+    const resolved = read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
+    const report = neverStarted(run, resolved) ? notStartedUsageReport() : resolved;
+    return itemRunUsageReport(run, report);
+  });
+  const aggregate = aggregateUsageReports(reports, { missingRunIds });
+  return { reports, aggregate };
 }
