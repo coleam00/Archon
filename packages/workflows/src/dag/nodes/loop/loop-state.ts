@@ -56,6 +56,8 @@ export interface LoopRun {
 export interface LoopState {
   execution: NodeExecutionRecord;
   lastStartedIteration: number;
+  /** Whether this invocation dispatched a call or resumed a gate with provider evidence. */
+  providerCalled: boolean;
   sessionId: string | undefined;
   stopReason: string | undefined;
   numTurns: number | undefined;
@@ -137,6 +139,7 @@ export async function failLoopNode(
         numTurns: state.numTurns,
         resolvedModel: state.resolvedModel?.id,
         sessionId: state.sessionId,
+        providerNotCalled: !state.providerCalled,
         diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
       }
     )

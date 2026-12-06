@@ -75,14 +75,9 @@ const NESTED_SHORTHAND_WHEN_REF_PATTERN = new RegExp(
  * fails that branch (an input name cannot carry a sub-field) and backtracks into the
  * node branch, where {@link parseWhenAtom} rejects the reserved id explicitly.
  *
- * Exported for `scripts/node-ref-parity.test.ts`, which compares `.source` against the
- * web builder's hand-maintained copy of this grammar. Comparing the COMPILED pattern is
- * what makes that check immune to how either side spells its composition — the previous
- * text-scraping version broke the moment this constant became a `new RegExp(...)`
- * concatenation. No engine code outside this module reads it — `parseWhenAtom` is the
- * API, and callers that reach for the pattern instead are re-implementing it.
+ * `parseWhenAtom` is the API; callers that reach for the pattern are re-implementing it.
  */
-export const WHEN_ATOM_PATTERN = new RegExp(
+const WHEN_ATOM_PATTERN = new RegExp(
   '^(?:' +
     String.raw`\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})` +
     '|' +
@@ -92,7 +87,7 @@ export const WHEN_ATOM_PATTERN = new RegExp(
     String.raw`(?:'([^']*)'|(-?\d+(?:\.\d+)?|true|false))$`
 );
 
-export const LOOP_PREV_WHEN_ATOM_PATTERN = new RegExp(
+const LOOP_PREV_WHEN_ATOM_PATTERN = new RegExp(
   String.raw`^\$LOOP_PREV\.(${NODE_ID_SOURCE})\.output(?:\.(${OUTPUT_PATH_SOURCE}))?` +
     String.raw`\s*(${WHEN_OPERATORS.join('|')})\s*` +
     String.raw`(?:'([^']*)'|(-?\d+(?:\.\d+)?|true|false))$`

@@ -2,11 +2,11 @@ import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { rerunPath } from '../lib/rerun';
 import { OriginBadge } from './OriginBadge';
-import { RelativeRunStart } from './RelativeRunStart';
+import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
 import { shortRunId, formatElapsed, elapsedSince, formatCost } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
-import { statusTextClass } from '../lib/run-status';
+import { ENDED_BY_WORKFLOW_LABEL, statusTextClass, workflowEnding } from '../lib/run-status';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 
 interface RecentRunRowProps {
@@ -46,6 +46,7 @@ export function RecentRunRow({
     !run.id.startsWith('demo-') &&
     (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled');
   const glyph = STATUS_GLYPH[run.status] ?? '·';
+  const ending = workflowEnding(run);
 
   const onClick = (): void => {
     if (canOpen) navigate(runDetailPath(run));
@@ -75,7 +76,7 @@ export function RecentRunRow({
       <span
         className={`font-mono text-console-11 font-semibold uppercase tracking-wider ${statusTextClass[run.status]}`}
       >
-        {run.status}
+        {ending === null ? run.status : ENDED_BY_WORKFLOW_LABEL.toLowerCase()}
       </span>
       <RunOutcomeBadge outcome={run.outcome} />
     </span>
@@ -84,6 +85,16 @@ export function RecentRunRow({
   const renderRunSummary = (): ReactElement => (
     <>
       <span className="flex min-w-0 flex-1 basis-72 items-baseline gap-2.5">
+        {/* Which item this run is for. Rendered whole: an item key is the run's subject,
+            and half of one identifies nothing. Absent for a run on no item. */}
+        {run.itemKey != null ? (
+          <span
+            className="min-w-0 break-words font-mono text-console-11 text-text-tertiary"
+            title={`On item ${run.itemKey}`}
+          >
+            {run.itemKey}
+          </span>
+        ) : null}
         <span className="max-w-[60%] shrink-0 truncate font-mono text-console-13 font-bold text-text-primary">
           {run.workflow}
         </span>
@@ -103,6 +114,15 @@ export function RecentRunRow({
             {run.userMessage}
           </span>
         ) : null}
+        {/* The reason's first line; the whole reason is in the title and on the run's page. */}
+        {ending !== null ? (
+          <span
+            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            title={ending.reason}
+          >
+            {ending.reason.split('\n', 1)[0]}
+          </span>
+        ) : null}
       </span>
 
       {showProject ? (
@@ -116,9 +136,10 @@ export function RecentRunRow({
       </span>
       <span className="whitespace-nowrap text-right font-mono text-console-12 tabular-nums text-text-secondary">
         {elapsed}
-        <RelativeRunStart
+        <RelativeRunTime
           className="ml-2 whitespace-nowrap text-text-tertiary"
-          startedAt={run.startedAt}
+          at={run.finishedAt ?? run.startedAt}
+          verb={run.finishedAt === null ? 'Started' : 'Ended'}
         />
       </span>
       <span
@@ -162,7 +183,7 @@ export function RecentRunRow({
       {/* trailing: origin + hover actions + CLI */}
       <span className="ml-auto flex items-center justify-end gap-1.5">
         {/* Origin + quick actions reveal on hover; the resting row matches the
-            design (status · body · id · duration + start · cost · CLI). */}
+            design (status · body · id · duration + end · cost · CLI). */}
         <span className="flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
           <OriginBadge origin={run.origin} />
           {canRerun ? (

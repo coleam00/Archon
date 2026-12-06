@@ -282,6 +282,50 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       });
       expect(harness.terminalReports()).toEqual([pending.id, pending.id, paused.id, completed.id]);
     });
+    const haltNode = { step_name: 'review.stop', reason: 'rejected on purpose' } as const;
+    const cancelledByNode = async (id: string) =>
+      (await store.getWorkflowRun(id))?.metadata.cancelled_by_node;
+    test('a winning cancel node records which node ended the run and why, and keeps the rest of its metadata', async () => {
+      const run = await running(store, { metadata: { seeded: 'kept' } });
+      await store.cancelWorkflowRun(run.id, { ...haltNode, cancel_reason: 'halt_node' });
+      expect(await cancelledByNode(run.id)).toEqual({
+        node_id: 'review.stop',
+        reason: 'rejected on purpose',
+      });
+      expect((await store.getWorkflowRun(run.id))?.metadata.seeded).toBe('kept');
+    });
+    test('an operator cancel records no cancelling node', async () => {
+      const run = await running(store);
+      await store.cancelWorkflowRun(run.id, {
+        reason: 'stopped by hand',
+        cancel_reason: 'operator',
+      });
+      expect(await cancelledByNode(run.id)).toBeUndefined();
+    });
+    test('an exhausted approval gate, which names its node, records no cancelling node', async () => {
+      const run = await running(store);
+      await store.cancelWorkflowRun(run.id, {
+        step_name: 'review',
+        reason: 'max_attempts (3) exhausted',
+        cancel_reason: 'approval_rejected',
+      });
+      expect(await cancelledByNode(run.id)).toBeUndefined();
+    });
+    test('a cancel node on a run another writer failed records no cancelling node', async () => {
+      const run = await running(store);
+      await store.failWorkflowRun(run.id, 'outcome unknown', { exitReason: 'outcome_unknown' });
+      await store.cancelWorkflowRun(run.id, { ...haltNode, cancel_reason: 'halt_node' });
+      expect((await store.getWorkflowRun(run.id))?.status).toBe('cancelled');
+      expect(await cancelledByNode(run.id)).toBeUndefined();
+    });
+    test('a cancel node on a run already cancelled records nothing', async () => {
+      const run = await running(store);
+      await store.cancelWorkflowRun(run.id);
+      expect(
+        await store.cancelWorkflowRun(run.id, { ...haltNode, cancel_reason: 'halt_node' })
+      ).toEqual({ cancelled: false });
+      expect(await cancelledByNode(run.id)).toBeUndefined();
+    });
     test.each(['operator', 'fan_out'] as const)(
       '%s cancellation preserves settled runs and cancels eligible runs',
       async mode => {

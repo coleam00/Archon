@@ -2,6 +2,7 @@
  * Helpers shared by the `archon workflow` command modules: the logger, run options,
  * run destination, run-id resolution and the CLI's refusal spelling.
  */
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import {
   findProjectRunsByReference,
   isFullRunId,
@@ -27,7 +28,6 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { generateConversationId } from '../utils/conversation-id';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { writeJsonLine } from '../utils/stdout';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */

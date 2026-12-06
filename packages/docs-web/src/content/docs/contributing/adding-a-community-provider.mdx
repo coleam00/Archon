@@ -6,7 +6,8 @@ description: Publish an agent provider as an independently installed process plu
 Community providers ship from their authors' repositories as optional plugins. They
 attach through the provider contract without an import in Archon's registry. Claude,
 Codex, and Pi remain maintained in this repository. The bundled OpenCode and Copilot
-providers are deprecated: no Archon maintainer owns them.
+providers were removed; a community plugin may register the `opencode` or `copilot`
+id again.
 
 ## Implement the provider contract
 
@@ -43,7 +44,7 @@ case as an error. With the `settingSources` capability, the `project` and `user`
 sources gate those roots. A provider without `skillDiscovery` is validated against
 Archon's shared skill roots, and a missing skill is only a warning.
 
-A request's `systemPrompt` uses the provider's native system-instruction behavior (Copilot appends to its foundation prompt). Its
+A request's `systemPrompt` uses the provider's native system-instruction behavior. Its
 `appendSystemPrompt` adds instructions to that prompt; a provider that cannot extend
 its prompt uses them as its system prompt, and a `systemPrompt` takes precedence.
 

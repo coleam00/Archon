@@ -43,7 +43,6 @@ import {
   type RunEndedBinding,
   runEndedTriggerCheck,
 } from '@archon/core/workflows/run-ended';
-import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { providerRegistry } from '@archon/providers';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
@@ -74,6 +73,7 @@ import type {
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine } from './pack-copies';
+import { assertEventAtLimit, assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
@@ -234,7 +234,7 @@ function generate(
   if (kinded.kind === 'asks_settled' || kinded.kind === 'run_ended')
     return onFiles(id, kinded, pack, target, intent, fromRun);
   const path = bindingPath(target, id);
-  // A timer and a fire-only binding are the same `trigger fire --config` file; only the
+  // A timer and a fire-only binding are the same `trigger fire --binding` file; only the
   // timer carries a schedule.
   const fireConfig = {
     version: 1,
@@ -283,6 +283,7 @@ function generate(
             inputMapping: fields,
             ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
             ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
+            ...(kinded.binding.checkout ? { checkout: kinded.binding.checkout } : {}),
           },
         },
       ];
@@ -313,6 +314,9 @@ function limitFields(
             ...(limit.reset_on === undefined
               ? {}
               : { resetOn: workflowNameFor(pack, id, limit.reset_on) }),
+            ...(limit.at_limit === undefined
+              ? {}
+              : { atLimit: workflowNameFor(pack, id, limit.at_limit) }),
           },
         }),
     ...(grants === undefined ? {} : { grants: bindingName(target, grants) }),
@@ -504,7 +508,7 @@ function nextSteps(generated: readonly Generated[], target: Target): string[] {
     );
     for (const timer of timers) {
       lines.push(
-        `  archon trigger fire --config ${shellQuote(timer.path)}`,
+        `  archon trigger fire --binding ${shellQuote(timer.path)}`,
         `  archon trigger schedule install --config ${shellQuote(timer.path)}`
       );
     }
@@ -515,7 +519,7 @@ function nextSteps(generated: readonly Generated[], target: Target): string[] {
       '',
       'Fire-only bindings. Nothing schedules these; a run or an operator starts each with:'
     );
-    for (const fire of fires) lines.push(`  archon trigger fire --config ${shellQuote(fire.path)}`);
+    lines.push(...fires.map(fire => `  archon trigger fire --binding ${shellQuote(fire.path)}`));
   }
   if (events.length > 0) {
     lines.push(
@@ -618,22 +622,6 @@ async function assertSiblingFiles(
   }
 }
 
-/**
- * A wake binding's `{ input }` reads a run of its `wake.workflow`, so a name that workflow
- * does not declare would map nothing on every start: refused here, before an event arrives.
- */
-function assertWakeInputs(id: string, binding: PackBinding, pack: DeclaredPack): void {
-  const problems = packWakeInputProblems(binding, pack.workflows)?.problems ?? [];
-  if (problems.length > 0)
-    throw new Error(
-      [
-        'Wake bindings have problems:',
-        ...problems.map(problem => `  Binding '${id}': ${problem}`),
-        'Nothing was written.',
-      ].join('\n')
-    );
-}
-
 /** Every selected binding, generated and checked before the first file is written. */
 async function generateChecked(
   pack: DeclaredPack,
@@ -649,9 +637,10 @@ async function generateChecked(
     await assertSiblingFiles(id, binding, ids, target);
     // An unprovided workflow is refused before its inputs are read, as validate refuses it.
     for (const name of bindingWorkflowNames(binding)) workflowNameFor(pack, id, name);
-    assertWakeInputs(id, binding, pack);
+    assertWakeInputs(id, binding, pack.workflows);
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);
+      assertEventAtLimit(item, pack.workflows);
       if (check !== undefined && 'runEnded' in check) ended.push({ id, check });
       if (check !== undefined && 'asksSettled' in check) asks.push({ id, check });
       generated.push(item);

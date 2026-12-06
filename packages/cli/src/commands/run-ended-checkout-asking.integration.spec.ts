@@ -34,7 +34,7 @@ describe('a stage on the checkout the asking run left', () => {
     const fired = await fixture.cli(route.trigger, [
       'trigger',
       'fire',
-      '--config',
+      '--binding',
       join(fixture.home, 'triggers', 'carry-on-after-answers.json'),
     ]);
     expect(fired.exitCode).not.toBe(0);

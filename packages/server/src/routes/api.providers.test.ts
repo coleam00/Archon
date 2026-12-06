@@ -1,7 +1,7 @@
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers';
-import { registerBuiltinProviders, registerOpencodeProvider } from '@archon/providers/in-process';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
@@ -134,6 +134,8 @@ mock.module('@archon/core/db/workflows', () => ({
   getRunningWorkflows: mock(async () => []),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  listLatestEventTimes: mock(async () => new Map()),
+  listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),
 }));
 mock.module('@archon/core/db/messages', () => ({
@@ -333,17 +335,18 @@ describe('PATCH /api/config/tiers', () => {
   });
 
   test('effort for a provider without reasoning control → 400, no write', async () => {
-    registerOpencodeProvider();
+    const claude = getRegistration('claude');
+    registerProvider({
+      ...claude,
+      id: 'no-effort',
+      capabilities: { ...claude.capabilities, effortControl: false },
+    });
     try {
       const res = await patch({
-        large: {
-          provider: 'opencode',
-          model: 'anthropic/claude-sonnet-4-6',
-          effort: 'high',
-        },
+        large: { provider: 'no-effort', model: 'some-model', effort: 'high' },
       });
       expect(res.status).toBe(400);
-      expect(await res.text()).toContain("Provider 'opencode' does not support effort");
+      expect(await res.text()).toContain("Provider 'no-effort' does not support effort");
       expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
     } finally {
       clearRegistry();

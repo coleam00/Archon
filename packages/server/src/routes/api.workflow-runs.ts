@@ -1,10 +1,17 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import { dirname } from 'path';
+import { getRunArtifactsDirForRoot, resolveRunStorageRoot } from '@archon/paths';
+import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
+import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
+import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   buildLoopRounds,
   buildRunNodeStates,
@@ -14,6 +21,7 @@ import { resolveAuthContext } from './api-request-auth';
 import { registerRunRecordsRoute } from './api.run-records';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
+import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
   dashboardRunsResponseSchema,
@@ -107,6 +115,34 @@ const getProviderEventsRoute = createRoute({
   },
 });
 
+type KnownPath = z.infer<typeof workflowRunDetailSchema>['run']['known_paths'][number];
+
+/**
+ * The directories a run's record names, each from the helper that owns its layout. The
+ * artifact kinds come from the same root the artifacts route reads, so a run with no
+ * resolvable storage root gets none of them rather than a guessed path.
+ */
+async function runKnownPaths(
+  run: Pick<WorkflowRun, 'id' | 'working_path' | 'output_root' | 'codebase_id' | 'metadata'>
+): Promise<KnownPath[]> {
+  const paths: KnownPath[] = [];
+  if (run.working_path) paths.push({ kind: 'worktree', path: run.working_path });
+  const codebase = run.codebase_id ? await codebaseDb.getCodebase(run.codebase_id) : null;
+  const root = resolveRunStorageRoot(run, codebase);
+  if (root !== null) {
+    const artifacts = getRunArtifactsDirForRoot(root, run.id);
+    paths.push(
+      { kind: 'run_artifacts', path: artifacts },
+      { kind: 'artifact_runs', path: dirname(artifacts) }
+    );
+  }
+  const source = readWorkflowSourceState(run.metadata);
+  if (source.kind === 'recorded') {
+    paths.push({ kind: 'workflow_source', path: source.record.root });
+  }
+  return paths;
+}
+
 export function registerDashboardRunsRoute(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -140,11 +176,16 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
         offset,
       });
       const store = createWorkflowStore();
+      const progress = await readDashboardRunProgress(result.runs);
       return c.json({
         ...result,
         runs: await Promise.all(
           result.runs.map(async run =>
-            toApiDashboardWorkflowRun(run, await observeRunOwner(store, run))
+            toApiDashboardWorkflowRun(
+              run,
+              await observeRunOwner(store, run),
+              progress.get(run.id) ?? null
+            )
           )
         ),
       });
@@ -177,11 +218,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const mine = c.req.query('mine') === 'true';
       const userId = mine ? (await resolveAuthContext(c))?.userId : undefined;
 
-      // Open-work inbox (#2747): a status-derived query, not a stored flag —
-      // terminal failed runs with no adopter/successor. Mutually exclusive with
-      // the other filters by contract; the inbox wins when combined.
+      // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
+      // Mutually exclusive with the other filters by contract; the inbox wins when combined.
       if (c.req.query('open') === 'true') {
-        const openRuns = await workflowDb.findOpenWorkRuns({ codebaseId, limit });
+        const openRuns = await readOpenWorkRuns(createWorkflowStore(), { codebaseId, limit });
         return c.json({ runs: openRuns.map(toApiWorkflowRun) });
       }
 
@@ -228,9 +268,20 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       }
       // Provider events are served by their own route, per node; a long run has
       // thousands and they would dominate this payload.
-      const events = await workflowEventDb.listWorkflowEvents(runId, {
-        excludeEventTypes: workflowEventDb.PROVIDER_EVENT_ROW_TYPES,
-      });
+      // A row whose data is not JSON is what the usage report exists to explain: the read
+      // goes on without events and the report answers with unknown coverage. A storage
+      // failure is not that, and stays a failed read. The class is module-private, so its
+      // fixed name is what identifies it here.
+      let events: Awaited<ReturnType<typeof workflowEventDb.listWorkflowEvents>>;
+      try {
+        events = await workflowEventDb.listWorkflowEvents(runId, {
+          excludeEventTypes: workflowEventDb.PROVIDER_EVENT_ROW_TYPES,
+        });
+      } catch (error) {
+        if ((error as Error).name !== 'UnreadableEventDataError') throw error;
+        getLog().warn({ err: error, runId }, 'workflow_run_events_unreadable');
+        events = [];
+      }
 
       // Look up the run's conversation platform ID.
       // For web runs (parent_conversation_id set): conversation_id is the worker conversation → set worker_platform_id
@@ -259,6 +310,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
 
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
+      const store = createWorkflowStore();
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
@@ -266,11 +318,13 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           worker_platform_id: workerPlatformId,
           parent_platform_id: parentPlatformId,
           conversation_platform_id: conversationPlatformId ?? null,
-          owner_observation: await observeRunOwner(createWorkflowStore(), run),
+          owner_observation: await observeRunOwner(store, run),
           terminal_record: terminalRecord,
+          usage: await readRunUsageReport(store, run),
           // The console reads node state from here and keeps no fold of its own.
           nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
+          known_paths: await runKnownPaths(run),
         },
         // The console renders each cost's scope from here and keeps no copy of the rule.
         events: events.map(event =>

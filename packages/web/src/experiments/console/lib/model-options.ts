@@ -1,20 +1,14 @@
 /**
  * Pure helpers for the agent-aware model pickers (#1957) in the Model Tiers /
  * Aliases / Defaults panels. The valid model space is agent-shaped — Pi has a
- * baked catalog, OpenCode a runtime-introspected one, Copilot a small fixed
- * list, Claude/Codex small curated sets that evolve — so each agent gets a
+ * baked catalog, Claude/Codex small curated sets that evolve — so each agent gets a
  * differently sourced suggestion list. Pickers GUIDE, they never GATE: every
  * shape keeps a free-text path and the server stays permissive.
  *
  * All functions are side-effect free so they stay unit-testable without DOM
  * rendering — the console's testing pattern for panel logic (lib/agent-status.ts).
  */
-import type {
-  AgentCredentials,
-  OpencodeCredentialProvider,
-  PiModelInfo,
-  ProviderInfo,
-} from '../skills';
+import type { AgentCredentials, PiModelInfo, ProviderInfo } from '../skills';
 
 /** One suggestion in a model picker dropdown. */
 export interface ModelOption {
@@ -22,28 +16,18 @@ export interface ModelOption {
   value: string;
   /** Muted metadata rendered next to the value (cost/context, model counts, …). */
   hint?: string;
-  /**
-   * Prefix completion (OpenCode `backend/`): picking it fills the backend
-   * prefix and keeps the input open for the free-typed model id, because the
-   * credentials endpoint exposes per-backend model COUNTS but not model ids.
-   */
-  prefix?: boolean;
 }
 
 /**
  * How the model field renders for an agent. Unknown agent ids (future
  * community providers) fall back to plain free text — never an empty picker.
  */
-export type ModelPickerShape = 'pi' | 'opencode' | 'select' | 'curated' | 'free';
+export type ModelPickerShape = 'pi' | 'curated' | 'free';
 
 export function modelPickerShape(agentId: string): ModelPickerShape {
   switch (agentId) {
     case 'pi':
       return 'pi';
-    case 'opencode':
-      return 'opencode';
-    case 'copilot':
-      return 'select';
     case 'claude':
     case 'codex':
       return 'curated';
@@ -80,25 +64,10 @@ export const CODEX_MODEL_OPTIONS: readonly ModelOption[] = [
   { value: 'gpt-6-luna' },
 ];
 
-/**
- * Copilot model list. PROVENANCE: no Archon API exposes Copilot's model
- * catalog (the Copilot CLI negotiates it per subscription at runtime), so this
- * is hand-curated from docs/getting-started/ai-assistants.md ("'gpt-5',
- * 'gpt-5-mini', 'claude-sonnet-4.5', 'auto', etc."). NOT authoritative — the
- * select keeps a "Custom…" free-text escape for anything Copilot ships next.
- */
-export const COPILOT_MODEL_OPTIONS: readonly ModelOption[] = [
-  { value: 'auto', hint: 'Copilot picks' },
-  { value: 'gpt-5' },
-  { value: 'gpt-5-mini' },
-  { value: 'claude-sonnet-4.5' },
-];
-
 /** Curated suggestions for an agent's combobox; empty when none exist. */
 export function curatedOptionsForAgent(agentId: string): readonly ModelOption[] {
   if (agentId === 'claude') return CLAUDE_MODEL_OPTIONS;
   if (agentId === 'codex') return CODEX_MODEL_OPTIONS;
-  if (agentId === 'copilot') return COPILOT_MODEL_OPTIONS;
   return [];
 }
 
@@ -111,8 +80,7 @@ export type EffortOption = NonNullable<ProviderInfo['effortLevels']>[number];
 
 /**
  * The effort vocabulary an agent's tier/alias `effort` accepts, or null when the
- * agent has no reasoning control (OpenCode configures it in `opencode.json`) —
- * null hides the field entirely instead of offering a no-op input.
+ * agent has no reasoning control — null hides the field entirely instead of offering a no-op input.
  */
 export function effortOptionsForAgent(
   agentId: string,
@@ -239,32 +207,12 @@ export function piDisconnectedBackendHint(
 }
 
 // ---------------------------------------------------------------------------
-// Generic + OpenCode.
+// Generic.
 // ---------------------------------------------------------------------------
 
-/** Case-insensitive substring filter over option values (curated/OpenCode lists). */
+/** Case-insensitive substring filter over option values (curated lists). */
 export function filterModelOptions(options: readonly ModelOption[], query: string): ModelOption[] {
   const q = query.trim().toLowerCase();
   if (q === '') return [...options];
   return options.filter(o => o.value.toLowerCase().includes(q));
-}
-
-/**
- * Backend-prefix options for the OpenCode picker, from the on-demand
- * introspection endpoint: connected backends first, then by model count, then
- * id. Values are `backend/` prefixes (see `ModelOption.prefix`).
- */
-export function opencodeBackendOptions(providers: OpencodeCredentialProvider[]): ModelOption[] {
-  return [...providers]
-    .sort(
-      (a, b) =>
-        Number(b.connected) - Number(a.connected) ||
-        b.modelCount - a.modelCount ||
-        a.id.localeCompare(b.id)
-    )
-    .map(p => ({
-      value: `${p.id}/`,
-      prefix: true,
-      hint: `${p.name} · ${p.modelCount} model${p.modelCount === 1 ? '' : 's'}${p.connected ? ' · connected' : ''}`,
-    }));
 }

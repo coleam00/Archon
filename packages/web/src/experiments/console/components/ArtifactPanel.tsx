@@ -8,6 +8,7 @@ import { K } from '../store/keys';
 import * as skill from '../skills';
 import { HttpError } from '../lib/http';
 import type { ArtifactFile } from '../skills/runs';
+import { withBasePath } from '@/lib/base-path';
 
 interface ArtifactPanelProps {
   runId: string;
@@ -195,10 +196,12 @@ function ArtifactViewer({ runId, path }: ViewerProps): ReactElement {
       <header className="flex shrink-0 items-center justify-between border-b border-border bg-surface px-6 py-2">
         <span className="truncate font-mono text-console-12 text-text-primary">{path}</span>
         <a
-          href={`/api/artifacts/${encodeURIComponent(runId)}/${path
-            .split('/')
-            .map(encodeURIComponent)
-            .join('/')}`}
+          href={withBasePath(
+            `/api/artifacts/${encodeURIComponent(runId)}/${path
+              .split('/')
+              .map(encodeURIComponent)
+              .join('/')}`
+          )}
           target="_blank"
           rel="noreferrer"
           className="shrink-0 font-mono text-console-10 text-text-tertiary transition-colors hover:text-text-primary"

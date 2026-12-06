@@ -11,6 +11,7 @@ import {
   type StructuredOutputPass,
   NodeFailure,
   providerReportedFailure,
+  admissionWait,
   assertResultBeforeSettlement,
   isProviderEvent,
 } from '../../ai-turn';
@@ -98,6 +99,7 @@ export interface StreamedAttempt {
   providerEvents: ProviderEventHandler;
   /** This stream's channel for the engine's messages to a stalled session. */
   stallMessages: StallMessagePass;
+  admission: ReturnType<typeof admissionWait>;
   /** Mid-stream cancel-check throttle (see the check inside the stream loop). */
   lastStatusCheckAt: number;
 }
@@ -124,7 +126,7 @@ type ResultChunk = Extract<MessageChunk, { type: 'result' }>;
  * When the node declares `output_format`, an iteration is one or more STREAM
  * ATTEMPTS: the payload is validated against the schema, and on a provider that
  * declares `structuredOutputCorrection` a miss is re-asked with the schema errors,
- * up to STRUCTURED_OUTPUT_MAX_REASKS ('fresh-session': Pi/Copilot re-run the
+ * up to STRUCTURED_OUTPUT_MAX_REASKS ('fresh-session': Pi re-runs the
  * iteration's prompt in a throwaway session; 'same-session': Codex continues the
  * iteration's thread with only the errors). A correction stays inside the
  * iteration and never counts as one. This mirrors executeAgentNode's contract
@@ -282,6 +284,7 @@ function newAttempt(run: LoopRun, stallMessages: StallMessagePass): StreamedAtte
     abort: new AbortController(),
     lastStatusCheckAt: Date.now(),
     stallMessages,
+    admission: admissionWait(),
   } satisfies Omit<StreamedAttempt, 'providerEvents'>;
   const providerEvents = createProviderEventHandler({
     toolAttention: ctx.toolAttention.createStream({
@@ -313,7 +316,9 @@ function newAttempt(run: LoopRun, stallMessages: StallMessagePass): StreamedAtte
       if (ctx.platform.getStreamingMode() !== 'stream') return;
       const cleaned = stripCompletionTags(text, node.loop.until);
       if (cleaned) {
-        await safeSendMessage(ctx.platform, ctx.conversationId, cleaned, run.msgContext);
+        await safeSendMessage(ctx.platform, ctx.conversationId, cleaned, run.msgContext, {
+          nodeText: { stepName },
+        });
       }
     },
   });
@@ -481,9 +486,9 @@ function attemptPrompt(
   return `${basePrompt}\n\n---\n\nYour previous response did not match the required output schema:\n${reask.errors.map(e => `- ${e}`).join('\n')}\n\nRespond again with output that satisfies the schema exactly.`;
 }
 
-/** One attempt's pass and the chunks it streams. */
 function iterationChunks(
   run: LoopRun,
+  state: LoopState,
   i: number,
   attempt: StreamedAttempt,
   finalPrompt: string,
@@ -498,16 +503,19 @@ function iterationChunks(
       ? position.thread.sessionId
       : undefined
   );
-  const send = (resumeSessionId: string | undefined): AsyncGenerator<MessageChunk> =>
-    run.aiClient.sendQuery(finalPrompt, ctx.cwd, resumeSessionId, {
+  const send = (resumeSessionId: string | undefined): AsyncGenerator<MessageChunk> => {
+    state.providerCalled = true;
+    return run.aiClient.sendQuery(finalPrompt, ctx.cwd, resumeSessionId, {
       ...run.resolvedOptions,
       env: run.iterationEnv,
       abortSignal: attempt.abort.signal,
+      onAdmission: attempt.admission.onAdmission,
       ...(attempt.stallMessages.turnMessages
         ? { turnMessages: attempt.stallMessages.turnMessages }
         : {}),
       ...(pass.continuesThread ? { forkSession: false } : {}),
     });
+  };
   // A same-session correction continues the thread this iteration wrote seconds ago; a
   // stale-resume fallback would start a fresh session holding only the correction text.
   const generator = pass.continuesThread
@@ -537,7 +545,7 @@ async function consumeIterationStream(
   const { attempt, watchdogResets } = scope;
   const { providerEvents } = attempt;
   const finalPrompt = attemptPrompt(run, state, i, listings, scope.position.reask);
-  const { pass, generator } = iterationChunks(run, i, attempt, finalPrompt, scope.position);
+  const { pass, generator } = iterationChunks(run, state, i, attempt, finalPrompt, scope.position);
   const effectiveIdleTimeout = node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS;
   const shouldStopStream = (): Promise<boolean> => stopStreamIfRunStopped(run, i, attempt);
   try {
@@ -545,22 +553,15 @@ async function consumeIterationStream(
       generator,
       effectiveIdleTimeout,
       () => {
-        attempt.cutOff = {
-          kind: 'idle_timeout',
-          timeoutMs: effectiveIdleTimeout,
-          lastReset: attempt.lastWatchdogReset,
-        };
+        const lastReset = attempt.lastWatchdogReset;
+        attempt.cutOff = { kind: 'idle_timeout', timeoutMs: effectiveIdleTimeout, lastReset };
         getLog().warn(
           {
             nodeId: node.id,
             iteration: i,
             timeoutMs: effectiveIdleTimeout,
-            ...(attempt.lastWatchdogReset
-              ? {
-                  lastResetType: attempt.lastWatchdogReset.type,
-                  lastResetAt: new Date(attempt.lastWatchdogReset.at).toISOString(),
-                }
-              : {}),
+            lastResetType: lastReset?.type,
+            lastResetAt: lastReset && new Date(lastReset.at).toISOString(),
           },
           'loop_node.idle_timeout_reached'
         );
@@ -575,7 +576,9 @@ async function consumeIterationStream(
         !attempt.awaitingSettlement &&
         (providerEvents.hasOpenTools() ||
           (capabilities.backgroundWork === 'reported' &&
-            providerEvents.liveSubtaskIds().length > 0)),
+            providerEvents.liveSubtaskIds().length > 0))
+          ? Infinity
+          : attempt.admission.heldUntil(),
       shouldStopStream
     )) {
       attempt.awaitingSettlement = awaitingTurnSettlement(attempt.awaitingSettlement, msg);

@@ -35,6 +35,7 @@ import {
   type ResolvedAiProfile,
   type ResolvedRunModelOverrides,
   type RunModelBindingsMetadata,
+  type RunModelOverrides,
   type TierName,
 } from './schemas/model-binding';
 
@@ -52,10 +53,7 @@ export type {
 };
 
 /** Sparse transport shape accepted by one workflow invocation. */
-export interface RunModelOverrides {
-  tiers?: Partial<Record<TierName, string>>;
-  aliases?: Record<string, string>;
-}
+export type { RunModelOverrides };
 
 export const RUN_MODEL_BINDINGS_METADATA_KEY = 'model_bindings';
 
@@ -625,6 +623,38 @@ export class TierResolutionError extends Error {
   }
 }
 
+/** The console page whose Model Tiers section sets tiers. */
+export const TIER_SETTINGS_PATH = '/console/settings';
+export const TIER_DOCS_URL =
+  'https://archon.diy/getting-started/ai-assistants/#per-user-credentials-and-ai-settings';
+
+/**
+ * Where an operator sets a tier: the console Settings page, the CLI, or
+ * config.yaml. One wording, shared by the tier error and `archon setup`.
+ */
+export function tierSetupInstructions(tier: TierName | '<tier>', provider: string): string {
+  return (
+    `Set ${tier === '<tier>' ? 'tiers' : `the '${tier}' tier`} in the console Settings page (${TIER_SETTINGS_PATH} -> Model Tiers), ` +
+    `with 'archon ai tier set ${tier} ${provider} <model>', ` +
+    `or as 'tiers.${tier === '<tier>' ? 'small/medium/large' : tier}' in .archon/config.yaml. Docs: ${TIER_DOCS_URL}`
+  );
+}
+
+/**
+ * The tier error's message. `purpose` names what needed the tier ("chat",
+ * "conversation titles"), so the operator learns which tier to set and why.
+ */
+export function tierResolutionMessage(tier: TierName, provider: string, purpose?: string): string {
+  const need =
+    purpose === undefined
+      ? `Tier '${tier}' has no configured preset and no built-in default for provider '${provider}'.`
+      : `The '${tier}' model tier (used for ${purpose}) is not set for provider '${provider}'.`;
+  return (
+    `${need} Built-in tier defaults exist only for claude and codex; every other provider must configure its own. ` +
+    tierSetupInstructions(tier, provider)
+  );
+}
+
 export function resolveTierWithFallback(
   profile: ResolvedAiProfile,
   tier: TierName
@@ -634,12 +664,7 @@ export function resolveTierWithFallback(
     if (preset) return { preset, matchedTier: candidate };
   }
   if (profile.defaultProvider === undefined) throw new NoDefaultProviderError();
-  throw new TierResolutionError(
-    `Tier '${tier}' has no configured preset and no built-in default for provider '${profile.defaultProvider}'. ` +
-      'Built-in tier defaults exist only for claude and codex; every other provider must configure its own. ' +
-      "Set tiers with 'archon ai tier set <tier> <provider> <model>', the console AI Settings -> Model Tiers panel, " +
-      "or 'tiers.small/medium/large' in .archon/config.yaml. Docs: https://archon.diy/getting-started/ai-assistants/#per-user-credentials-and-ai-settings"
-  );
+  throw new TierResolutionError(tierResolutionMessage(tier, profile.defaultProvider));
 }
 
 /**
@@ -712,8 +737,7 @@ export function isLiteralSpec(spec: ResolvedModelSpec): spec is { literal: strin
 
 /**
  * The reasoning-depth vocabulary a provider accepts, or `null` when it has no
- * reasoning control at all (OpenCode configures reasoning in `opencode.json`,
- * not per request).
+ * reasoning control at all.
  *
  * There is one vocabulary now, not one per provider (#2556): every provider
  * with `effortControl` takes the whole ladder and clamps any rung its SDK lacks
@@ -764,8 +788,7 @@ export function resolvePresetEffort(
   effort: string
 ): { ok: true } | PresetEffortRejection {
   const valid = validEffortsForProvider(providers, provider);
-  // The provider has no reasoning control at all (OpenCode configures it in
-  // opencode.json, not per request).
+  // The provider has no reasoning control at all.
   if (valid === null) return { ok: false, reason: 'unsupported', valid: null };
   if (!valid.some(validEffort => validEffort === effort)) {
     return { ok: false, reason: 'unknown', valid };

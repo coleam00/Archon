@@ -1,3 +1,4 @@
+import { removedAdapterReason } from '@archon/adapters/retired-adapters';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import * as conversationDb from '@archon/core/db/conversations';
@@ -11,9 +12,10 @@ import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
+import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { ResumeRequestCursor } from '@archon/workflows/store';
+import { ResumeCheckoutReleasedError, type ResumeRequestCursor } from '@archon/workflows/store';
 
 const log = createLogger('workflow-resume-service');
 let continuationScheduler: ReturnType<typeof setInterval> | undefined;
@@ -36,6 +38,14 @@ export function workflowResumeConversationId(run: WorkflowRun): string | null {
   return run.conversation_id ?? run.parent_conversation_id;
 }
 
+/** A run's origin platform has no adapter; a removed bundled adapter says so. */
+function unavailableAdapter(platformType: string): { kind: 'unavailable'; reason: string } {
+  return {
+    kind: 'unavailable',
+    reason: removedAdapterReason(platformType) ?? `origin adapter '${platformType}' is unavailable`,
+  };
+}
+
 export function workflowResumeTargetForConversation(
   conversation: { platform_type: string; platform_conversation_id: string | null },
   platforms: ReadonlyMap<string, IWorkflowPlatform>,
@@ -49,12 +59,7 @@ export function workflowResumeTargetForConversation(
     return { kind: 'unavailable', reason: 'origin conversation has no platform id' };
   }
   const platform = platforms.get(conversation.platform_type);
-  if (platform === undefined) {
-    return {
-      kind: 'unavailable',
-      reason: `origin adapter '${conversation.platform_type}' is unavailable`,
-    };
-  }
+  if (platform === undefined) return unavailableAdapter(conversation.platform_type);
   return {
     kind: 'platform',
     destination: {
@@ -102,11 +107,15 @@ export async function workflowResumeTargetForRun(
  * The run's resource is busy: `waiting_for_capacity` keeps the paused run's place as a
  * capacity waiter, `resource_busy` leaves it failed or not-ready paused with no place.
  * `run_limit_full`: the install's run limit is full and the run keeps its state.
- * `message` says what blocks it and who continues it.
+ * `checkout_released`: the failed run's worktree was removed or is being removed; it stays failed.
+ * `message` says what blocks it and what to do.
  */
 export type ServerResumeOutcome =
   | { kind: 'resumed' }
-  | { kind: 'waiting_for_capacity' | 'resource_busy' | 'run_limit_full'; message: string }
+  | {
+      kind: 'waiting_for_capacity' | 'resource_busy' | 'run_limit_full' | 'checkout_released';
+      message: string;
+    }
   | { kind: 'not_resumed' };
 
 export async function resumeWorkflowRunFromServer(
@@ -133,6 +142,8 @@ export async function resumeWorkflowRunFromServer(
       return { kind: admission.kind, message: admission.message };
     return { kind: 'not_resumed' };
   } catch (error) {
+    if (error instanceof ResumeCheckoutReleasedError)
+      return { kind: 'checkout_released', message: error.message };
     log.warn({ err: error, runId: run.id }, 'workflow_resume_headless_unexpected_error');
     return { kind: 'not_resumed' };
   }
@@ -159,10 +170,7 @@ async function admitFromServer(
         if (!conversation)
           return { kind: 'unavailable', reason: 'origin conversation no longer exists' };
         if (conversation.platform_type !== 'cli' && conversation.platform_type !== 'api') {
-          return {
-            kind: 'unavailable',
-            reason: `origin adapter '${conversation.platform_type}' is unavailable`,
-          };
+          return unavailableAdapter(conversation.platform_type);
         }
       }
       destination = target.kind === 'platform' ? target.destination : undefined;
@@ -209,7 +217,10 @@ async function admitFromServer(
             return;
           let message: string;
           let resultRunId: string;
-          if (result.success) {
+          if ('cancelledByNode' in result) {
+            message = cancelledByNodeLabel(result.cancelledByNode);
+            resultRunId = result.workflowRunId;
+          } else if (result.success) {
             if (result.summary === undefined) return;
             message = result.summary;
             resultRunId = result.workflowRunId;

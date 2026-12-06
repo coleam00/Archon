@@ -3,15 +3,26 @@ import { basename, join } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowLoadError } from '../schemas';
 import {
-  BUNDLED_SCRIPT_PACKS,
   BUNDLED_WORKFLOWS,
   BUNDLED_WORKFLOW_OWNERS,
   BUNDLED_WORKFLOW_PATHS,
   isBinaryBuild,
   type BundledWorkflowOwner,
 } from '../defaults/bundled-defaults';
-import { collectInstalledBundleSources, readBundleContent } from '../defaults/bundle-inventory';
+import {
+  collectInstalledBundleSources,
+  readBundleContent,
+  type BundleSourceFile,
+} from '../defaults/bundle-inventory';
 import { parseWorkflow, type ParseResult } from '../loader';
+import {
+  embeddedPackSchemas,
+  loadPackSchemas,
+  warnUnusableSchemas,
+  type PackSchemaCatalog,
+} from '../pack-schemas';
+import { embeddedPackFiles } from '../pack-file-source';
+import { directoryPackFiles } from '../pack-files';
 import { PACK_DECLARATION_PATH, qualifyWorkflowResources } from '../packaged-workflow';
 import { PackSettingsError, parsePackDeclaration, type PackDeclaration } from '../pack-settings';
 import type { DiscoveryContext } from './context';
@@ -107,15 +118,20 @@ export async function loadBundledScope(
  * `declaration` (the pack's `.pack/pack.yaml` text, undefined when it ships none) declares.
  * An invalid declaration fails every workflow of the pack, as it does for a pack folder.
  */
-function parseBundledWorkflow(
-  context: WorkflowParseContext,
+export function parseBundledWorkflow(
+  context: {
+    providers: WorkflowParseContext['providers'];
+    configuredEnvNames?: ReadonlySet<string>;
+  },
   content: string,
   filename: string,
   owner: BundledWorkflowOwner | undefined,
-  declaration: string | undefined
+  /** The pack's declaration text and schemas, when read from its folder; else the embedded pack's. */
+  resources?: BundledPackResources
 ): ParseResult {
   const { providers, configuredEnvNames } = context;
   if (owner === undefined) return parseWorkflow(content, filename, providers, configuredEnvNames);
+  const { declaration, schemas } = resources ?? embeddedPackResources(owner.pack);
   let declared: PackDeclaration;
   try {
     declared =
@@ -131,9 +147,8 @@ function parseBundledWorkflow(
   }
   const { warnings = [], ...settings } = declared;
   const parsed = parseWorkflow(content, filename, providers, configuredEnvNames, {
-    key: owner.pack,
-    source: 'bundled',
-    ...settings,
+    pack: { key: owner.pack, source: 'bundled', ...settings },
+    schemas,
   });
   return parsed.workflow ? { ...parsed, warnings: [...parsed.warnings, ...warnings] } : parsed;
 }
@@ -148,16 +163,19 @@ function loadEmbeddedWorkflows(context: WorkflowParseContext): DirLoadResult {
   const workflows = new Map<string, ParsedWorkflowFile>();
   const errors: WorkflowLoadError[] = [];
 
+  const packs = new Map<string, BundledPackResources>();
   for (const [name, content] of Object.entries(BUNDLED_WORKFLOWS)) {
     const path = BUNDLED_WORKFLOW_PATHS[name];
     if (path === undefined) throw new Error(`Bundled workflow "${name}" has no source path.`);
     const filename = basename(path);
     const owner = BUNDLED_WORKFLOW_OWNERS[name];
-    const declaration =
-      owner === undefined
-        ? undefined
-        : BUNDLED_SCRIPT_PACKS[owner.pack]?.files[PACK_DECLARATION_PATH];
-    const result = parseBundledWorkflow(context, content, filename, owner, declaration);
+    let pack = owner === undefined ? undefined : packs.get(owner.pack);
+    if (pack === undefined && owner !== undefined) {
+      pack = embeddedPackResources(owner.pack);
+      warnUnusableSchemas(owner.pack, pack.schemas);
+      packs.set(owner.pack, pack);
+    }
+    const result = parseBundledWorkflow(context, content, filename, owner, pack);
     if (!result.workflow) {
       // Bundled workflows should ALWAYS be valid - this indicates a build-time error
       getLog().error({ filename }, 'bundled_workflow_parse_failed');
@@ -170,7 +188,6 @@ function loadEmbeddedWorkflows(context: WorkflowParseContext): DirLoadResult {
     workflows.set(filename, { workflow: result.workflow, parseWarnings: result.warnings });
     getLog().debug({ workflowName: result.workflow.name }, 'bundled_workflow_loaded');
   }
-
   return { workflows, errors };
 }
 
@@ -181,21 +198,21 @@ async function loadLiveBundle(
 ): Promise<DirLoadResult> {
   const result: DirLoadResult = { workflows: new Map(), errors: [] };
   const sources = (await collectInstalledBundleSources(appWorkflowsPath)) ?? [];
-  const declarations = new Map<string, string>();
-  for (const file of sources) {
-    if (file.kind === 'pack-file' && file.packPath === PACK_DECLARATION_PATH) {
-      declarations.set(file.pack, await readBundleContent(file));
-    }
-  }
+  const packs = new Map<string, BundledPackResources>();
   for (const file of sources) {
     if (file.kind !== 'workflow') continue;
     const filename = basename(file.sourcePath);
+    let pack = packs.get(file.owner.pack);
+    if (pack === undefined) {
+      pack = await livePackResources(appWorkflowsPath, sources, file.owner.pack);
+      packs.set(file.owner.pack, pack);
+    }
     const parsed = parseBundledWorkflow(
       context,
       await readBundleContent(file),
       filename,
       file.owner,
-      declarations.get(file.owner.pack)
+      pack
     );
     if (!parsed.workflow) {
       result.errors.push(parsed.error);
@@ -205,6 +222,34 @@ async function loadLiveBundle(
     result.workflows.set(filename, { workflow: parsed.workflow, parseWarnings: parsed.warnings });
   }
   return result;
+}
+
+/** A bundled pack's settings declaration text, and its schemas read through the pack lookup. */
+interface BundledPackResources {
+  readonly declaration: string | undefined;
+  readonly schemas: PackSchemaCatalog;
+}
+
+function embeddedPackResources(pack: string): BundledPackResources {
+  const files = embeddedPackFiles(pack);
+  return { declaration: files.files[PACK_DECLARATION_PATH], schemas: embeddedPackSchemas(files) };
+}
+
+async function livePackResources(
+  root: string,
+  sources: readonly BundleSourceFile[],
+  pack: string
+): Promise<BundledPackResources> {
+  const declarationFile = sources.find(
+    file =>
+      file.kind === 'pack-file' && file.pack === pack && file.packPath === PACK_DECLARATION_PATH
+  );
+  const schemas = await loadPackSchemas(directoryPackFiles(join(root, pack)));
+  warnUnusableSchemas(pack, schemas);
+  return {
+    declaration: declarationFile ? await readBundleContent(declarationFile) : undefined,
+    schemas,
+  };
 }
 
 /** A capture's inventory belongs to that run, including packs no longer shipped. */

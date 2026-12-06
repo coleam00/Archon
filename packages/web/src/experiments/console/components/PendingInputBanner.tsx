@@ -6,11 +6,17 @@ import { ApprovalContext } from './ApprovalContext';
 import { RunActionBar } from './RunActionBar';
 import { AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { ApprovalPanel } from './ApprovalPanel';
+import { AttentionEntryList } from './AttentionEntryList';
 import { ItemAsksSection, type ItemAsks } from './ItemAsksSection';
 import * as skill from '../skills';
 import { HttpError } from '../lib/http';
 import { invalidate } from '../store/cache';
-import { runDetailPath, type OwnerLostHolder, type Run } from '../primitives/run';
+import {
+  runDetailPath,
+  type AttentionEntry,
+  type OwnerLostHolder,
+  type Run,
+} from '../primitives/run';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { runStatusLabel } from '../lib/run-status';
 
@@ -24,6 +30,11 @@ interface PendingInputBannerProps {
   onDismiss: (runId: string) => void;
   /** Asks completed runs left on items; they have no run card of their own. */
   itemAsks: ItemAsks;
+}
+
+interface PendingInputListProps extends PendingInputBannerProps {
+  /** Entries no run holds that are not asks, such as stopped items; read-only. */
+  entries?: readonly AttentionEntry[];
 }
 
 /**
@@ -79,12 +90,14 @@ export function PendingInputBanner({
 export function PendingInputList({
   runs,
   ownerLost = [],
+  entries = [],
   showProject,
   onDismiss,
   itemAsks,
-}: PendingInputBannerProps): ReactElement {
+}: PendingInputListProps): ReactElement {
   return (
     <>
+      <AttentionEntryList entries={entries} showProject={showProject} />
       {ownerLost.map(holder => (
         <OwnerLostCard key={holder.runId} holder={holder} showProject={showProject} />
       ))}
@@ -118,7 +131,7 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
             className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-warning"
           />
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
-            {runStatusLabel(run)}
+            {runStatusLabel(run, Date.now())}
           </span>
           <span className="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden />
           <span className="text-sm font-medium text-text-primary">{run.workflow}</span>

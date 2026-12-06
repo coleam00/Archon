@@ -1,4 +1,6 @@
 import { throughputEvents } from '../test-support/throughput-fixtures';
+import { usageEvents } from '../test-support/usage-fixtures';
+import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import {
   mockCanonicalizeProjectPath,
   mockListDashboardRuns,
@@ -9,6 +11,12 @@ import {
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
 import { PROVIDER_EVENT_ROW_TYPES } from '@archon/workflows/store';
+import {
+  finishNodeExecution,
+  newNodeInvocation,
+  startNodeExecution,
+} from '@archon/workflows/node-execution';
+import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -502,6 +510,29 @@ describe('workflowStatusCommand', () => {
     expect(printed).not.toContain('/workflow ');
   });
 
+  it('names the item an active run is on, right after its name', async () => {
+    mockListDashboardRuns.mockResolvedValueOnce(
+      statusRuns([
+        {
+          id: 'run-item',
+          workflow_name: 'implement',
+          working_path: '/path/to/worktree',
+          status: 'running',
+          started_at: new Date(),
+          active_nodes: [],
+          item_key: 'acme/web#7',
+        },
+      ])
+    );
+
+    await workflowStatusCommand(createTestWorkflowHost(), '/test/path', { all: true });
+
+    const lines = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
+    const name = lines.findIndex((line: string) => /^\s*Name:\s+implement$/.test(line));
+    expect(name).toBeGreaterThanOrEqual(0);
+    expect(lines[name + 1]).toMatch(/^\s*Item:\s+acme\/web#7$/);
+  });
+
   it('prints the complete active run layout with fixed age and active nodes', async () => {
     const now = spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-23T12:00:00Z'));
     try {
@@ -973,6 +1004,229 @@ describe('workflowGetCommand', () => {
     stdoutSpy.mockRestore();
   });
 
+  it.each([
+    ['default', false, false],
+    ['verbose', true, false],
+    ['raw events', true, true],
+  ])('adds recorded coverage to JSON in the %s mode', async (_mode, verbose, rawEvents) => {
+    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
+      '../test-support/workflow-store'
+    );
+    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const run = await store.createWorkflowRun({
+      workflow_name: 'usage',
+      user_message: '',
+      metadata: { total_cost_usd: 0.5, total_tokens_in: 8, total_tokens_out: 4 },
+    });
+    await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+    for (const event of usageEvents(run.id)) await store.persistWorkflowEvent(event);
+    // The root's events are already read for the report, so usage must not batch-read it
+    // again, and any read it does make keeps the strict typing.
+    const usageReads: { ids: string[]; strict: boolean | undefined }[] = [];
+    const listEventsForRuns = store.listEventsForRuns.bind(store);
+    store.listEventsForRuns = async (ids, types, options) => {
+      usageReads.push({ ids: [...ids], strict: options?.strict });
+      return listEventsForRuns(ids, types, options);
+    };
+    await store.completeWorkflowRun(run.id, { duration_ms: 1 });
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+    stdoutSpy.mockClear();
+    expect(await workflowGetCommand(host, run.id, true, verbose, undefined, rawEvents)).toBe(0);
+    const body = JSON.parse(firstJsonPayload(stdoutSpy));
+    if (rawEvents) expect(Array.isArray(body.events)).toBe(true);
+    const usage = runUsageReportSchema.parse(body.usage);
+    expect(usage.totals).toEqual({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+    expect(usage.coverage.inputTokens).toEqual({
+      state: 'complete',
+      recordedNodes: 2,
+      expectedNodes: 2,
+      gaps: [],
+    });
+    expect(usage.coverage.usd).toEqual({
+      state: 'complete',
+      recordedNodes: 2,
+      expectedNodes: 2,
+      gaps: [],
+    });
+    expect(body.metadata.total_cost_usd).toBe(0.5);
+    expect(body.terminal_record).toBeDefined();
+    expect(usageReads.some(read => read.ids.includes(run.id))).toBe(false);
+    for (const read of usageReads) expect(read.strict).toBe(true);
+    for (const marker of ['PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
+      expect(JSON.stringify(body.usage)).not.toContain(marker);
+  });
+
+  it('reports a paid interactive loop suspension without inventing stored totals', async () => {
+    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
+      '../test-support/workflow-store'
+    );
+    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const run = await store.createWorkflowRun({ workflow_name: 'usage', user_message: '' });
+    await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+    const started = startNodeExecution({
+      runId: run.id,
+      path: 'refine',
+      node: {
+        id: 'refine',
+        kind: 'loop',
+        loop: { prompt: 'work', until: 'APPROVED', max_iterations: 2, fresh_context: false },
+      },
+      invocation: newNodeInvocation(),
+      provider: 'claude',
+    });
+    await store.persistWorkflowEvent(serializeNodeStateRecord(started));
+    const suspended = finishNodeExecution(
+      started,
+      { status: 'suspended', point: 'interactive_loop' },
+      { costUsd: 0.25, tokens: { input: 4, output: 2 } }
+    );
+    await store.pauseWorkflowRun(
+      run.id,
+      { nodeId: 'refine', message: 'Review', type: 'interactive_loop', iteration: 1 },
+      undefined,
+      serializeNodeStateRecord(suspended)
+    );
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+
+    expect(await workflowGetCommand(host, run.id, true)).toBe(0);
+    const body = JSON.parse(firstJsonPayload(stdoutSpy));
+    expect(body.status).toBe('paused');
+    const usage = runUsageReportSchema.parse(body.usage);
+    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
+      expect(usage.coverage[metric]).toEqual({
+        state: 'unknown',
+        recordedNodes: 1,
+        expectedNodes: 1,
+        gaps: [{ reason: 'total_unavailable' }],
+      });
+    }
+  });
+
+  it('adds usage to JSON for a running run with recorded AI history', async () => {
+    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
+      '../test-support/workflow-store'
+    );
+    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const run = await store.createWorkflowRun({
+      workflow_name: 'usage',
+      user_message: '',
+      metadata: { total_cost_usd: 0.5, total_tokens_in: 8, total_tokens_out: 4 },
+    });
+    await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+    for (const event of usageEvents(run.id)) await store.persistWorkflowEvent(event);
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+    stdoutSpy.mockClear();
+    expect(await workflowGetCommand(host, run.id, true)).toBe(0);
+    const usage = runUsageReportSchema.parse(JSON.parse(firstJsonPayload(stdoutSpy)).usage);
+    expect(usage.coverage.usd).toEqual({
+      state: 'complete',
+      recordedNodes: 2,
+      expectedNodes: 2,
+      gaps: [],
+    });
+  });
+
+  it('prints one usage line for a fully recorded run and a line per gap otherwise', async () => {
+    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
+      '../test-support/workflow-store'
+    );
+    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    for (const mixed of [false, true]) {
+      const run = await store.createWorkflowRun({
+        workflow_name: 'usage',
+        user_message: '',
+        metadata: { total_cost_usd: mixed ? 0.25 : 0.5, total_tokens_in: 8, total_tokens_out: 4 },
+      });
+      await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+      for (const event of usageEvents(run.id, mixed)) await store.persistWorkflowEvent(event);
+      await store.completeWorkflowRun(run.id, { duration_ms: 1 });
+      const host = createTestWorkflowHost();
+      host.deps.store = store;
+      consoleSpy.mockClear();
+      expect(await workflowGetCommand(host, run.id)).toBe(0);
+      const usageLines = consoleSpy.mock.calls
+        .map(([chunk]: readonly unknown[]) => String(chunk))
+        .filter((line: string) => line.includes('Usage:') || /^    review:/.test(line));
+      expect(usageLines).toEqual(
+        mixed
+          ? [
+              '  Usage: cost $0.25 (partial; 1/2 AI nodes recorded), input tokens 8 (complete; 2/2 AI nodes recorded), output tokens 4 (complete; 2/2 AI nodes recorded).',
+              '    review: cost not recorded (unsupported)',
+            ]
+          : ['  Usage: cost $0.5, input tokens 8, output tokens 4, recorded by all 2/2 AI nodes.']
+      );
+    }
+  });
+
+  it('treats a planned node that has not started as pending, not a usage gap', async () => {
+    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
+      '../test-support/workflow-store'
+    );
+    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const run = await store.createWorkflowRun({
+      workflow_name: 'bash-layers',
+      user_message: '',
+      metadata: { terminal_graph: { node_ids: ['layer-one', 'publish'] } },
+    });
+    await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+    const started = startNodeExecution({
+      runId: run.id,
+      path: 'layer-one',
+      node: { id: 'layer-one', kind: 'exec', runtime: 'sh', script: 'true' },
+      invocation: newNodeInvocation(),
+    });
+    await store.persistWorkflowEvent(
+      serializeNodeStateRecord(finishNodeExecution(started, { status: 'completed' }, {}))
+    );
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+    stdoutSpy.mockClear();
+    expect(await workflowGetCommand(host, run.id, true)).toBe(0);
+    const usage = runUsageReportSchema.parse(JSON.parse(firstJsonPayload(stdoutSpy)).usage);
+    for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
+      expect(usage.coverage[metric]).toEqual({
+        state: 'not_applicable',
+        recordedNodes: 0,
+        expectedNodes: 0,
+        gaps: [],
+      });
+    }
+  });
+
+  it('prints no usage block for a persisted deterministic-only run', async () => {
+    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
+      '../test-support/workflow-store'
+    );
+    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const run = await store.createWorkflowRun({
+      workflow_name: 'bash-only',
+      user_message: '',
+    });
+    await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
+    const started = startNodeExecution({
+      runId: run.id,
+      path: 'script',
+      node: { id: 'script', kind: 'exec', runtime: 'sh', script: 'true' },
+      invocation: newNodeInvocation(),
+    });
+    await store.persistWorkflowEvent(
+      serializeNodeStateRecord(finishNodeExecution(started, { status: 'completed' }, {}))
+    );
+    await store.completeWorkflowRun(run.id, { duration_ms: 1 });
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+    consoleSpy.mockClear();
+    expect(await workflowGetCommand(host, run.id)).toBe(0);
+    const text = consoleSpy.mock.calls
+      .map(([chunk]: readonly unknown[]) => String(chunk))
+      .join('\n');
+    expect(text).not.toContain('Usage:');
+  });
+
   it('reports creation age and JSON creation time after an actual store resume', async () => {
     const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
       '../test-support/workflow-store'
@@ -1325,10 +1579,11 @@ describe('workflowGetCommand', () => {
         metadata,
       });
       expect(await workflowGetCommand(createTestWorkflowHost(), 'run-usage')).toBe(0);
-      expect(consoleSpy).toHaveBeenCalledWith('  Usage (recorded totals; completeness unknown):');
-      expect(consoleSpy).toHaveBeenCalledWith(`    Cost: ${cost}`);
-      expect(consoleSpy).toHaveBeenCalledWith(`    Input tokens: ${input}`);
-      expect(consoleSpy).toHaveBeenCalledWith(`    Output tokens: ${output}`);
+      const text = consoleSpy.mock.calls.flat().join('\n');
+      expect(text).toContain(`cost ${cost} (`);
+      expect(text).toContain(`input tokens ${input} (`);
+      expect(text).toContain(`output tokens ${output} (`);
+      expect(text).toContain('no run history was recorded');
     }
   );
 

@@ -1,10 +1,17 @@
+import { CONTINUATION_MODES } from '@archon/workflows/schemas/workflow-run';
 import * as codebaseDb from '../db/codebases';
 import { startWorkflow } from '../handlers/command-handler';
 import { judgeSignatureGates } from '../orchestrator/dispatch/gates';
-import { dispatchAnswersContinuation, readContinuation } from '../orchestrator/dispatch/request';
+import {
+  declaredContinuationConflict,
+  dispatchAnswersContinuation,
+  readContinuation,
+} from '../orchestrator/dispatch/request';
+import type { DispatchScope } from '../orchestrator/dispatch/scope';
 import type { Conversation } from '../types';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import type { RunActor } from './run-authorization';
+import type { ResolvedRunContinuation } from './workflow-continuation';
 
 /** One start by workflow name, as the run route receives it. */
 export interface WorkflowStart {
@@ -14,8 +21,8 @@ export interface WorkflowStart {
   conversation: Conversation | null;
   workflowName: string;
   inputs: Readonly<Record<string, string>> | undefined;
-  /** Set when the start adopts another run's estate. */
-  adoptRunId: string | undefined;
+  /** Set when the start adopts or supersedes another run. */
+  declaredContinuation: ResolvedRunContinuation | undefined;
   actor: RunActor;
 }
 
@@ -24,32 +31,26 @@ export interface WorkflowStart {
  * asks before it writes or dispatches anything, so a refusal is the request's response and
  * never a later chat message.
  *
- * It answers only for a start the dispatch judges on the workflow this conversation
- * resolves: a fresh run that adopts nothing, from a checkout that is its own workflow
- * source. That start gets the dispatch's own signature gates. Three starts are judged on a
- * definition only the dispatch can reach, so it answers them on the conversation as before:
- * one that adopts a run, whose branch can carry its own workflow; one whose conversation
- * sits in a worktree, which runs the workflow of the canonical repository; and one that
- * continues a paused run, which runs the definition frozen on that run. A start with more than
- * one run it could continue is left to the dispatch too, which lists them.
+ * A start that adopts or supersedes another run is refused here when the dispatch would
+ * refuse it for the conversation's own open runs (`declaredContinuationConflict`).
+ *
+ * Signature gates are judged only for a start the dispatch judges on the workflow this
+ * conversation resolves: a fresh run that adopts nothing, from a checkout that is its own
+ * workflow source. Three starts are judged on a definition only the dispatch can reach, so
+ * it answers them on the conversation as before: one that adopts a run, whose branch can
+ * carry its own workflow; one whose conversation sits in a worktree, which runs the workflow
+ * of the canonical repository; and one that continues a paused run, which runs the
+ * definition frozen on that run. A start with more than one run it could continue is left
+ * to the dispatch too, which lists them.
  *
  * A conversation with no project resolves workflows as the dispatch does for it, and has no
  * run to continue.
  */
 export async function workflowStartRefusal(start: WorkflowStart): Promise<string | undefined> {
-  const { conversation, workflowName, actor } = start;
-  if (start.adoptRunId !== undefined) return undefined;
-  const codebase = conversation?.codebase_id
-    ? await codebaseDb.getCodebase(conversation.codebase_id)
-    : null;
-  if (conversation && codebase) {
-    // When git cannot say where this checkout's workflows come from, the dispatch owns that
-    // failure too: it re-resolves the conversation's checkout before it reads the source.
-    const sourceRoot = await resolveWorkflowSourceRoot(
-      conversation.cwd ?? codebase.default_cwd
-    ).catch(() => 'unknown');
-    if (sourceRoot !== undefined) return undefined;
-  }
+  const { conversation, workflowName, actor, declaredContinuation } = start;
+  const scope = await projectScope(conversation);
+  const judgesGates = await judgesGatesHere(declaredContinuation, scope);
+  if (!judgesGates && !(declaredContinuation && scope)) return undefined;
 
   const command = await startWorkflow(
     conversation ?? { codebase_id: null, cwd: null },
@@ -59,12 +60,17 @@ export async function workflowStartRefusal(start: WorkflowStart): Promise<string
     {}
   );
   const request = command.workflow;
-  if (request?.kind !== 'start') return command.message;
+  if (request?.kind !== 'start') return judgesGates ? command.message : undefined;
 
-  if (conversation && codebase) {
-    const read = await readContinuation({ conversation, codebase }, request, request.definition);
-    if (dispatchAnswersContinuation(read)) return undefined;
+  if (scope) {
+    // The dispatch answers a start beside open runs itself, except a declared continuation,
+    // which it refuses there; refuse that one here, before anything is written.
+    const read = await readContinuation(scope, request, request.definition);
+    if (dispatchAnswersContinuation(read)) {
+      return declaredContinuationConflict(read, declaredContinuation);
+    }
   }
+  if (!judgesGates) return undefined;
   const verdict = await judgeSignatureGates(
     {
       conversationId: start.conversationId,
@@ -75,4 +81,36 @@ export async function workflowStartRefusal(start: WorkflowStart): Promise<string
     false
   );
   return verdict.ok ? undefined : verdict.reason;
+}
+
+/** The conversation with its project, or `undefined` when it has none to read runs in. */
+async function projectScope(
+  conversation: Conversation | null
+): Promise<Pick<DispatchScope, 'conversation' | 'codebase'> | undefined> {
+  const codebase = conversation?.codebase_id
+    ? await codebaseDb.getCodebase(conversation.codebase_id)
+    : null;
+  return conversation && codebase ? { conversation, codebase } : undefined;
+}
+
+/** Whether admission judges the signature gates, or leaves them to the dispatch. */
+async function judgesGatesHere(
+  declared: ResolvedRunContinuation | undefined,
+  scope: Pick<DispatchScope, 'conversation' | 'codebase'> | undefined
+): Promise<boolean> {
+  if (declared?.stamp.mode === CONTINUATION_MODES.adopt) return false;
+  return !(scope && (await readsAnotherSource(scope)));
+}
+
+/** Whether the dispatch reads this conversation's workflows from another checkout. */
+async function readsAnotherSource({
+  conversation,
+  codebase,
+}: Pick<DispatchScope, 'conversation' | 'codebase'>): Promise<boolean> {
+  // When git cannot say where this checkout's workflows come from, the dispatch owns that
+  // failure too: it re-resolves the conversation's checkout before it reads the source.
+  const sourceRoot = await resolveWorkflowSourceRoot(
+    conversation.cwd ?? codebase.default_cwd
+  ).catch(() => 'unknown');
+  return sourceRoot !== undefined;
 }

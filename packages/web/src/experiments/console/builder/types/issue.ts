@@ -1,16 +1,14 @@
-/**
- * Validation issue types. Issues surface via return values from the validation
- * pure functions — never thrown, never logged.
- */
+/** Issue types for the builder's validation panel. */
 
 /** Issue severity. */
 export type Severity = 'error' | 'warning' | 'info';
 
 /**
- * Which validation tier produced the issue. `'server'` is type-only in PR-1
- * (the server tier wires in PR-3); the client tiers run synchronously here.
+ * Who produced the issue: the builder itself (import round-trip, rename and
+ * new-name checks) or the server (`POST /api/workflows/validate`, save errors).
+ * Workflow validation is the server's alone.
  */
-export type IssueSource = 'client-instant' | 'client-debounced' | 'server';
+export type IssueSource = 'client' | 'server';
 
 /** Locates an issue within the workflow (all optional — graph-level issues omit them). */
 export interface IssuePath {

@@ -5,6 +5,7 @@ export type {
   EnvironmentStatus,
   IssueIsolationRequest,
   PRIsolationRequest,
+  PrHeadFetch,
   ReviewIsolationRequest,
   ThreadIsolationRequest,
   TaskBranchSelection,

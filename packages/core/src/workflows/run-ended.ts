@@ -60,7 +60,7 @@ import {
   type RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
-import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
+import { selectStartedWorkflows, startedWorkflowInputProblems } from './binding-workflow';
 import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
 import { itemAnswers, type ItemAnswers } from './item-answers';
 
@@ -516,7 +516,8 @@ export type RebuiltStart =
 /**
  * A waiting start as `file` builds it now (`bindingReceipt`), keeping the item it was
  * matched for and its recorded checkout hand-off: the intent, or the refusal the receipt
- * would record (an input that does not map).
+ * would record — an input that does not map, or a checkout `file` newly takes that the
+ * stored intent recorded no hand-off for.
  */
 export function rebuiltStart(
   file: OnBinding,
@@ -529,6 +530,16 @@ export function rebuiltStart(
   if (!actor || receipt.itemKey === null)
     return {
       refused: { reason: 'launch_preparation_failed', detail: 'the receipt names no cause' },
+    };
+  if (
+    ('runEnded' in file ? file.runEnded.checkout : file.asksSettled.checkout) !== undefined &&
+    stored.checkoutFrom === undefined
+  )
+    return {
+      refused: {
+        reason: 'checkout_refused',
+        detail: `${file.file} takes a checkout the waiting start recorded no hand-off for`,
+      },
     };
   const built = bindingReceipt(
     file,
@@ -898,20 +909,23 @@ export async function runEndedBindingCheck(
     problems.push(
       `workflow '${ended.name}' runs in place (worktree.enabled: false), so it leaves no checkout for checkout: ended-run`
     );
-  const started = selectStartedWorkflow(binding.launch, discovered);
-  if (
-    runEnded.checkout !== undefined &&
-    'workflow' in started &&
-    started.workflow.worktree?.enabled === false
-  )
+  const all = selectStartedWorkflows(binding, discovered);
+  const [started] = all;
+  for (const each of all) {
+    if (
+      runEnded.checkout !== undefined &&
+      'workflow' in each &&
+      each.workflow.worktree?.enabled === false
+    )
+      problems.push(
+        `workflow '${each.workflow.name}' runs in place (worktree.enabled: false), so it cannot take the ended run's checkout`
+      );
     problems.push(
-      `workflow '${started.workflow.name}' runs in place (worktree.enabled: false), so it cannot take the ended run's checkout`
+      ...startedWorkflowInputProblems(each, binding.launch.inputs, {
+        mapped: Object.keys(runEnded.inputs ?? {}),
+      })
     );
-  problems.push(
-    ...startedWorkflowInputProblems(started, binding.launch.inputs, {
-      mapped: Object.keys(runEnded.inputs ?? {}),
-    })
-  );
+  }
   return { problems, startsStep: !('workflow' in started && observesItem(started.workflow)) };
 }
 

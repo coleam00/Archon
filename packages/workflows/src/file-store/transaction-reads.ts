@@ -23,6 +23,7 @@ type TransactionReads = Pick<
   | 'listDueWorkflowContinuations'
   | 'getWorkflowRun'
   | 'getWorkflowRunsByIds'
+  | 'getWorkflowRunItemIds'
   | 'getWorkflowRunForAttention'
   | 'getWorkflowRunStatus'
   | 'listWorkflowEvents'
@@ -131,6 +132,8 @@ export function createTransactionReads(
     getWorkflowRun: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunsByIds: async ids =>
       structuredClone([...new Set(ids)].flatMap(id => runs.get(id) ?? [])),
+    // This store holds no items, so no run belongs to one.
+    getWorkflowRunItemIds: async () => [],
     getWorkflowRunForAttention: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunStatus: async id => runs.get(id)?.status ?? null,
     listWorkflowEvents: async (id, options) =>
@@ -271,24 +274,31 @@ export function createTransactionReads(
         ).reverse()
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is
-    // unknown, which are listed with no item until resumed or abandoned.
-    listStoppedItemRuns: async () =>
+    // unknown, which are listed with no item until resumed or abandoned; a scope names them
+    // by id, and has no item, and no dependency, whose last step it could add.
+    listStoppedItemRuns: async scope =>
       structuredClone(
         [...runs.values()]
-          .filter(isOutcomeUnknownRun)
-          .sort((a, b) => a.started_at.getTime() - b.started_at.getTime())
-      ),
-    findOpenWorkRuns: async options =>
-      structuredClone(
-        newestFirst(
-          [...runs.values()].filter(
-            run =>
-              (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
-              run.status === 'failed' &&
-              ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
+          .filter(run => isOutcomeUnknownRun(run) && (scope?.runs.includes(run.id) ?? true))
+          // The id breaks a tie, so a scoped read, which loads runs in the scope's order,
+          // orders them as the whole read does.
+          .sort(
+            (a, b) => a.started_at.getTime() - b.started_at.getTime() || a.id.localeCompare(b.id)
           )
-        ).slice(0, options?.limit ?? 50)
       ),
+    findOpenWorkRuns: async options => {
+      const candidates = newestFirst(
+        [...runs.values()].filter(
+          run =>
+            (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
+            run.status === 'failed' &&
+            ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
+        )
+      );
+      return structuredClone(
+        options?.limit === null ? candidates : candidates.slice(0, options?.limit ?? 50)
+      );
+    },
     listWorkflowRuns: async (options): ReturnType<IWorkflowStore['listWorkflowRuns']> => {
       const parents =
         options?.parentRunIds === undefined ? undefined : new Set(options.parentRunIds);
@@ -333,6 +343,9 @@ export function createTransactionReads(
         listed.push({
           ...structuredClone(run),
           codebase_name: codebase?.name ?? null,
+          // This store holds no items, so no run in it is on one.
+          item_key: null,
+          item_title: null,
           platform_type: null,
           worker_platform_id: null,
           parent_platform_id: null,

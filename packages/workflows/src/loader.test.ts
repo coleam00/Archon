@@ -402,6 +402,20 @@ nodes:
     ]);
   });
 
+  it('names the node each schema problem belongs to', () => {
+    const { error } = parseWorkflowWithProviders(
+      withNodes(
+        '  - id: a\n    prompt: work\n    timeout: 5\n  - id: ok\n    bash: "true"\n  - id: b\n    bash: ""\n'
+      ),
+      'test.yaml',
+      providerRegistry
+    );
+    expect(error?.problems?.map(p => p.nodeId)).toEqual(['a', 'b']);
+    expect(error?.error).toBe(
+      `DAG node validation failed: ${(error?.problems ?? []).map(p => p.message).join('; ')}`
+    );
+  });
+
   it('rejects on_timeout on a non-exec node', () => {
     expect(
       parseError(withNodes('  - id: prompt\n    prompt: "work"\n    on_timeout: skip\n'))

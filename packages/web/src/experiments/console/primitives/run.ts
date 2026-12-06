@@ -9,6 +9,7 @@ type WorkflowRunMetadata = components['schemas']['WorkflowRunMetadata'];
 type WorkflowApproval = NonNullable<WorkflowRunMetadata['approval']>;
 type WorkflowWait = NonNullable<WorkflowRunMetadata['wait']>;
 type WorkflowRunStopReason = NonNullable<WorkflowRunMetadata['stop_reason']>;
+type CancelledByNodeMetadata = components['schemas']['CancelledByNodeMetadata'];
 type WorkflowWaitOwnerField =
   | 'owner'
   | 'nodeId'
@@ -24,6 +25,21 @@ export interface Run {
   id: WorkflowRun['id'];
   projectId: WorkflowRun['codebase_id'];
   projectName: components['schemas']['DashboardWorkflowRun']['codebase_name'];
+  /**
+   * The item this run is on, as its key reads in that item's project
+   * (`owner/repo#123`). Null or absent for a run on none, including a `workflow:`
+   * sub-run, which belongs to its item through its parent, and for a run this
+   * client assembled rather than read from a dashboard payload.
+   */
+  itemKey?: components['schemas']['DashboardWorkflowRun']['item_key'];
+  /** What that item is called, as recorded. Null or absent when nobody titled it. */
+  itemTitle?: components['schemas']['DashboardWorkflowRun']['item_title'];
+  /**
+   * What an active run is doing, as the dashboard list serves it. Null or absent for a run
+   * that is not running or paused, one whose node records the server could not read, and
+   * one this client did not read from a dashboard list.
+   */
+  progress?: components['schemas']['DashboardWorkflowRun']['progress'];
   /** Total USD cost from the agent SDK. Populated for completed Claude runs;
    *  Pi/Codex runs may not report cost. Null when the run hasn't recorded any. */
   costUsd: number | null;
@@ -56,6 +72,8 @@ export interface Run {
   outcome: RunOutcome;
   terminalRecord: components['schemas']['WorkflowRunDetail']['run']['terminal_record'];
   startedAt: WorkflowRun['started_at'];
+  /** When the run last recorded any event, used to put a silent tool call in context. */
+  lastActivityAt?: WorkflowRun['last_activity_at'];
   /**
    * When the run's current execution phase began: set each time a resume or an answer
    * continues the run, null for a run that has only its first phase.
@@ -68,7 +86,6 @@ export interface Run {
   /** The inputs the run was invoked with, by name; a re-run restores these. */
   suppliedInputs?: Readonly<WorkflowRun['supplied_inputs']>;
   activeNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['active_nodes']>;
-  lastTool?: string | null;
   toolCallAttention?: NonNullable<WorkflowRunMetadata['tool_call_attention']>;
   /**
    * Pending human gate. Null once the gate is resolved (see gateResolved).
@@ -104,12 +121,19 @@ export interface Run {
    * run interrupted by a signal is still `failed`, and still resumable.
    */
   stopReason?: WorkflowRunStopReason | null;
+  /** The run's own `cancel:` node that ended it, and why (#6669); null for any other ending. */
+  cancelledByNode?: {
+    nodeId: CancelledByNodeMetadata['node_id'];
+    reason: CancelledByNodeMetadata['reason'];
+  } | null;
   /**
    * Run-tree parent (#2121 Phase 2). Set when this run is a `workflow:` sub-run
    * spawned by a parent run's node; null for top-level runs. Drives the "child of"
    * affordance in the console so a sub-run isn't mistaken for an orphan top-level run.
    */
   parentRunId?: WorkflowRun['parent_run_id'];
+  /** The run this one continues or supersedes; null for a run that began fresh. */
+  adoptedFromRunId?: WorkflowRun['adopted_from_run_id'];
 }
 
 /**
@@ -150,16 +174,21 @@ type RawWorkflowRun = Pick<
       | 'attention'
       | 'operator_pause'
       | 'parent_run_id'
+      | 'last_activity_at'
+      | 'adopted_from_run_id'
     >
   > &
   Partial<
     Pick<
       DashboardWorkflowRun,
       | 'codebase_name'
+      | 'item_key'
+      | 'item_title'
       | 'platform_type'
       | 'active_nodes'
       | 'worker_platform_id'
       | 'owner_observation'
+      | 'progress'
     >
   > &
   Partial<Pick<DetailRun, 'conversation_platform_id' | 'terminal_record'>>;
@@ -244,6 +273,7 @@ function readRunProvenance(raw: RawWorkflowRun) {
     workerPlatformId: raw.worker_platform_id ?? null,
     origin: normalizeOrigin(raw.platform_type),
     parentRunId: raw.parent_run_id ?? null,
+    adoptedFromRunId: raw.adopted_from_run_id ?? null,
   };
 }
 
@@ -283,6 +313,9 @@ export function toRun(raw: RawWorkflowRun): Run {
     id: raw.id,
     costUsd: readCost(raw.metadata),
     workflow: raw.workflow_name,
+    itemKey: raw.item_key ?? null,
+    itemTitle: raw.item_title ?? null,
+    progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
@@ -290,17 +323,23 @@ export function toRun(raw: RawWorkflowRun): Run {
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
     startedAt: raw.started_at,
+    lastActivityAt: raw.last_activity_at,
     activePhaseStartedAt: raw.active_phase_started_at ?? null,
     finishedAt: raw.completed_at ?? null,
     workingPath: raw.working_path ?? null,
     userMessage: raw.user_message ?? '',
     suppliedInputs: raw.supplied_inputs ?? {},
     activeNodes,
-    lastTool: null,
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
     ...readCurrentPause(raw),
     stopReason: raw.metadata?.stop_reason ?? null,
+    cancelledByNode: readCancelledByNode(raw.metadata),
   };
+}
+
+function readCancelledByNode(meta: WorkflowRunMetadata | undefined): Run['cancelledByNode'] {
+  const ending = meta?.cancelled_by_node;
+  return ending == null ? null : { nodeId: ending.node_id, reason: ending.reason };
 }
 
 export interface ListRunsOptions {
@@ -338,10 +377,36 @@ export interface OwnerLostHolder {
   observedStatus: Extract<AttentionQueueItem, { kind: 'owner_lost' }>['observedStatus'];
 }
 
+/**
+ * An item no run holds that is not an ask: a stopped item, a refused or lost start, an overdue
+ * wait, an unreadable queued start, or due continuations no waker resumes. No answer form fits
+ * it; what moves it on is a command, which its `lines` name.
+ */
+type EntryItem = Exclude<AttentionQueueItem, { run: unknown } | { kind: 'attention' }>;
+
+function isEntryItem(item: AttentionQueueItem): item is EntryItem {
+  return item.kind !== 'attention' && !('run' in item);
+}
+
+export interface AttentionEntry {
+  ref: string;
+  kind: EntryItem['kind'];
+  project: EntryItem['project'];
+  item: EntryItem['item'];
+  pausedAt: string | null;
+  /**
+   * What `archon workflow attention` prints under the entry's heading, next step included, as
+   * the server wrote it. The console draws these lines and never words an entry itself.
+   */
+  lines: string[];
+}
+
 export interface RunsAttention {
   runs: Run[];
   ownerLost: OwnerLostHolder[];
   asks: ItemAsk[];
+  /** Everything else no run holds, with its text. */
+  entries: AttentionEntry[];
   /** Each listed ref the caller may not answer, with the server's reason. */
   answerRefusals: AttentionResponse['answerRefusals'];
   /** The id of every item the list holds open, whether a run or an ask holds it. */
@@ -367,4 +432,27 @@ export function toOwnerLostHolders(items: AttentionQueueItem[]): OwnerLostHolder
         ]
       : []
   );
+}
+
+/**
+ * The listed entries (`AttentionEntry`) with the server's text for each. An entry the server
+ * sent no text for breaks the response's contract, so it throws rather than vanish from the page.
+ */
+export function toAttentionEntries(
+  items: AttentionQueueItem[],
+  lines: AttentionResponse['lines']
+): AttentionEntry[] {
+  return items.filter(isEntryItem).map(item => {
+    const text = lines[item.ref];
+    if (text === undefined)
+      throw new Error(`Attention endpoint listed ${item.ref} without its text`);
+    return {
+      ref: item.ref,
+      kind: item.kind,
+      project: item.project,
+      item: item.item,
+      pausedAt: item.pausedAt,
+      lines: text,
+    };
+  });
 }

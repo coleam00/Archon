@@ -37,6 +37,7 @@ import type {
   WorkflowRunDelivery,
 } from './engine-port';
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
+import { stoppedReadSchedule, type AttentionScope } from './attention-scope';
 import {
   answerKey,
   indexAnswers,
@@ -459,6 +460,7 @@ export async function watchAttentionQueue(
   }
   // Runs with an unreadable row, already reported: a reconcile warns again only for a new one.
   let unreadableAskRuns = new Set(degraded.map(report => report.runId));
+  const stoppedReads = stoppedReadSchedule();
   await emit({ type: 'ready', cursor: start });
 
   // 2. Arm liveness for every run running in scope, at start and on every caught-up read:
@@ -671,16 +673,22 @@ export async function watchAttentionQueue(
    * Items no run holds commit no event of their own to the feed, so they are read again
    * each time the tail reaches the head and compared with the open set. An ask's answer
    * or withdrawal writes an event on the run that left it, which brings the tail here.
+   * Stopped items are read as `stoppedReadSchedule` scopes them; the scope names every open
+   * stop, so either read can close any open item it no longer lists. Resolves to the number
+   * of stopped items the read listed.
    */
-  const reconcileItemsWithoutRun = async (): Promise<void> => {
-    if (source.itemsWithoutRun === undefined) return;
+  const reconcileItemsWithoutRun = async (scope?: AttentionScope): Promise<number> => {
+    if (source.itemsWithoutRun === undefined) return 0;
     const cursor = position();
-    const read = splitAttentionRead(await source.itemsWithoutRun());
+    const read = splitAttentionRead(await source.itemsWithoutRun(scope));
     const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
     const unreadable = new Set(read.degraded.map(report => report.runId));
     if ([...unreadable].some(runId => !unreadableAskRuns.has(runId)))
       await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
-    unreadableAskRuns = unreadable;
+    // A scoped read cannot see an unreadable stopped run, which no shown item names, so it
+    // forgets none: otherwise the next whole read would report it again.
+    unreadableAskRuns =
+      scope === undefined ? unreadable : new Set([...unreadableAskRuns, ...unreadable]);
     for (const prev of [...open.values()])
       if (!isHeldByRun(prev) && !now.has(prev.ref)) {
         // A degraded row names only its run, so any open ask of that run may be the one
@@ -698,12 +706,13 @@ export async function watchAttentionQueue(
       }
     for (const item of now.values())
       if (!isDeepStrictEqual(open.get(item.ref), item)) await emitOpen(item, cursor, false);
+    return read.values.filter(item => item.kind === 'stopped').length;
   };
 
   /**
    * Setting or clearing an item's priority commits no event, so each paused run's open item
    * on an item is read for its priority each time the tail reaches the head, and sent again
-   * when it changed. Items no run holds are read whole by `reconcileItemsWithoutRun`.
+   * when it changed. Items no run holds are read by `reconcileItemsWithoutRun`.
    */
   const refreshPriorities = async (): Promise<void> => {
     const cursor = position();
@@ -816,6 +825,8 @@ export async function watchAttentionQueue(
       pollIntervalMs,
       ...(host.doorbell ? { doorbell: host.doorbell } : {}),
       beginPage: page => {
+        // Here, not in `handle`, which returns early for some runs whose events still count.
+        stoppedReads.noteEvents(page.events.map(({ event }) => event.workflow_run_id));
         views = new Map();
         codebases = new Map();
         reconciled.clear();
@@ -826,7 +837,12 @@ export async function watchAttentionQueue(
         // Owner-loss discovery must not wait on an unrelated read: the reconcile's failure
         // still reaches the follower, after the scan ran.
         try {
-          await reconcileItemsWithoutRun();
+          await stoppedReads.read(
+            [...open.values()].flatMap(item =>
+              item.kind === 'stopped' ? [item.stoppedIn.runId] : []
+            ),
+            reconcileItemsWithoutRun
+          );
           await refreshPriorities();
         } finally {
           await armRunning(true);

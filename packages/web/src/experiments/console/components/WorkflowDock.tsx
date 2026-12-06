@@ -165,7 +165,7 @@ function DockCard({ run }: { run: Run }): ReactElement {
           <span className="font-mono text-console-10 text-text-tertiary">{shortRunId(run.id)}</span>
         </span>
         <span className="mt-0.5 flex items-center gap-2 font-mono text-console-11 text-text-tertiary">
-          <span className="text-text-secondary">{runStatusLabel(run)}</span>
+          <span className="text-text-secondary">{runStatusLabel(run, Date.now())}</span>
           <RunOutcomeBadge outcome={run.outcome} />
           {activeNodes.length > 0 ? (
             <>

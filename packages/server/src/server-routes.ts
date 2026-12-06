@@ -3,6 +3,7 @@ import { OpenAPIHono, z } from '@hono/zod-openapi';
 import { pool, type ConversationLockManager } from '@archon/core';
 import type { GitHubAdapter } from '@archon/adapters';
 import { getSourceWebDistDir } from '@archon/paths';
+import { parseBasePath } from './base-path';
 import { serveWebUi } from './static-cache';
 import type { WebAdapter } from './adapters/web';
 import { type ApiRoutes, registerApiRoutes } from './routes/api';
@@ -10,12 +11,7 @@ import type { AppCommit } from './routes/schemas/system.schemas';
 import type { AttentionRouter } from './services/attention-router';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from './services/web-push';
-import {
-  registerGiteaWebhookRoute,
-  registerGitlabWebhookRoute,
-  registerGithubWebhookRoute,
-  registerWebhookSourceRoutes,
-} from './routes/webhooks';
+import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
 import { parseGitCredentialPath } from './github-auth-bootstrap';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
@@ -75,18 +71,6 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     registerGitCredentialRoute(app, adapters.github);
   }
 
-  // Gitea webhook endpoint
-  if (adapters.gitea) {
-    registerGiteaWebhookRoute(app, adapters.gitea);
-    getLog().info('gitea_webhook_registered');
-  }
-
-  // GitLab webhook endpoint
-  if (adapters.gitlab) {
-    registerGitlabWebhookRoute(app, adapters.gitlab);
-    getLog().info('gitlab_webhook_registered');
-  }
-
   registerHealthRoutes(app, deps.lockManager);
 
   // Serve web UI static files in production
@@ -100,7 +84,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
       getLog().warn({ webDistPath }, 'web_dist_not_found');
     }
 
-    serveWebUi(app, webDistPath);
+    serveWebUi(app, webDistPath, parseBasePath(process.env.ARCHON_BASE_PATH));
   }
   return api;
 }

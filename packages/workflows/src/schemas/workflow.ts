@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { WORKFLOW_SOURCES } from '@archon/paths/workflow-source';
 import type { deadlineWaitCursor } from '../store';
 import type { WorkflowRunStatus } from './workflow-run';
+import type { CancelledByNode } from './run-terminal-reason';
 import {
   dagNodeSchema,
   effortLevelSchema,
@@ -170,6 +171,19 @@ export const workflowInputSpecSchema = z.object({
    * `null`. Never the latest run in its place (#5769).
    */
   at: z.literal('checkout').optional(),
+  /**
+   * Fill this input, when the run is not supplied it, with every completed run of the named
+   * workflow on the run's item, oldest first: each run's id, when it completed, its result
+   * (as `result_of` reads it) and the asks it left with their answers. Resolved once when
+   * the run starts; a run on no item is refused.
+   */
+  history_of: z.string().min(1).optional(),
+  /**
+   * With `history_of`: count only the runs that completed after the last completed run of
+   * this workflow on the item. Without it, or before that workflow has completed on the
+   * item, every run counts.
+   */
+  reset_on: z.string().min(1).optional(),
 });
 
 export type WorkflowInputSpec = z.infer<typeof workflowInputSpecSchema>;
@@ -476,6 +490,12 @@ export type LoadCommandResult =
 export type WorkflowExecutionResult =
   | { success: true; workflowRunId: string; summary?: string }
   | {
+      success: true;
+      workflowRunId: string;
+      /** The run's own `cancel:` node ended it: the ending the workflow chose, not a failure. */
+      cancelledByNode: CancelledByNode;
+    }
+  | {
       success: false;
       workflowRunId?: string;
       error: string;
@@ -567,8 +587,19 @@ export const workflowLoadErrorSchema = z.object({
   errorType: z.enum(['read_error', 'parse_error', 'validation_error']),
 });
 
+/** One node's share of a load error. `message` is the text `error` joins, unchanged. */
+export interface NodeLoadProblem {
+  readonly nodeId: string;
+  readonly message: string;
+}
+
 export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>> & {
   readonly cause?: unknown;
+  /**
+   * The per-node problems `error` reports, when the failing check knows its node. Only
+   * node schema validation sets it today; other load errors name no node.
+   */
+  readonly problems?: readonly NodeLoadProblem[];
 };
 
 /** Errors without a known workflow name keep their full path to avoid aliasing a bare target. */

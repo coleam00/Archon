@@ -18,10 +18,10 @@ import {
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
 import { answerAttentionItem } from '../operations/attention-items';
-import { itemDeps, operator, type Harness } from './item-asks.conformance';
+import { ask, itemDeps, openRefs, operator, type Harness } from './item-asks.conformance';
 
 /** Create a run of `workflow` on item `key`, as a step of it unless it `observes` it. */
-async function createOnItem(
+export async function createOnItem(
   harness: Harness,
   workflow: string,
   key = 'pr-7',
@@ -38,7 +38,11 @@ async function createOnItem(
 }
 
 /** Fail a new run of `workflow` on item `key`. */
-async function failOnItem(harness: Harness, workflow: string, key = 'pr-7'): Promise<string> {
+export async function failOnItem(
+  harness: Harness,
+  workflow: string,
+  key = 'pr-7'
+): Promise<string> {
   const id = await createOnItem(harness, workflow, key);
   await harness.store.claimPendingWorkflowRun(id);
   await harness.store.failWorkflowRun(id, 'the queue run failed');
@@ -46,7 +50,7 @@ async function failOnItem(harness: Harness, workflow: string, key = 'pr-7'): Pro
 }
 
 /** Run `workflow` on item `key` to completion with `outcome`, recording a stop when `stop`. */
-async function completeOnItem(
+export async function completeOnItem(
   harness: Harness,
   workflow: string,
   outcome: string,
@@ -215,6 +219,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // A step its end started on the item holds the stop back while it waits in the queue.
       await queue('build', { deliveryId: 'y', sourceActor: endedBy, itemKey: 'pr-7' });
       expect(await stopped()).toEqual([]);
+      // A read scoped to the run holds it back too.
+      expect(await store.listStoppedItemRuns({ runs: [planned], items: [] })).toEqual([]);
 
       // So does a step one of its nodes fired onto the item.
       const again = await completeOnItem(harness, 'review', 'not_ready', 'Not ready.');
@@ -285,6 +291,11 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           summary: null,
         },
       ]);
+      // A quiet watch read that shows it lists it as the whole read does.
+      const shown = (
+        (await deps.queue.itemsWithoutRun?.({ shown: [failed], changed: [] })) ?? []
+      ).filter(item => 'kind' in item && item.kind === 'stopped');
+      expect(shown).toEqual(await stopped());
 
       // Any later run on the item closes it, as its restart does.
       await createOnItem(harness, 'check');
@@ -343,6 +354,44 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     }
   });
 
+  test('a stop waits while its run still has an open ask, and lists once the ask closes', async () => {
+    const harness = await makeHarness();
+    try {
+      const deps = itemDeps(harness);
+      const stopped = async () =>
+        (await listAttentionQueue(deps.queue)).filter(
+          item => 'kind' in item && item.kind === 'stopped'
+        );
+      const run = await createOnItem(harness, 'deliver');
+      await harness.store.claimPendingWorkflowRun(run);
+      await harness.store.completeWorkflowRun(
+        run,
+        { duration_ms: 1 },
+        itemStoppedMetadata('The plan missed the schema change.'),
+        {
+          outcome: { kind: 'enum', value: 'replan' },
+          asks: [ask('Keep the flag?')],
+        }
+      );
+
+      // The ask is what needs someone; the stop it also leaves is not listed beside it.
+      expect(await stopped()).toEqual([]);
+      // Nor by a read scoped to the run, as a quiet attention watch reads.
+      expect(await harness.store.listStoppedItemRuns({ runs: [run], items: [] })).toEqual([]);
+      const [askRef] = await openRefs(harness);
+      expect(askRef).toBeDefined();
+
+      await answerAttentionItem(deps, askRef ?? '', { choose: ['keep'] }, operator, 'cli');
+      // The stop case above already pins the ref, workflow and outcome; this one pins that
+      // the answered-ask path puts the run's own stop back in the list.
+      expect(await stopped()).toMatchObject([{ stoppedIn: { runId: run } }]);
+      const scoped = await harness.store.listStoppedItemRuns({ runs: [run], items: [] });
+      expect(scoped.map(listed => 'id' in listed && listed.id)).toEqual([run]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   test('a refused start is listed beside an open wait; a stop with nothing refused waits for it', async () => {
     const harness = await makeHarness();
     try {
@@ -387,12 +436,19 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       const deps = itemDeps(harness);
       // Repeated so a tie broken by random ids would show; insertion order breaks it truly.
       for (let round = 0; round < 5; round++) {
-        await completeOnItem(harness, 'deliver', 'replan', 'first');
+        const first = await completeOnItem(harness, 'deliver', 'replan', 'first');
         const later = await completeOnItem(harness, 'review', 'blocked', 'second');
         const listed = (await listAttentionQueue(deps.queue)).filter(
           item => 'kind' in item && item.kind === 'stopped'
         );
         expect(listed).toMatchObject([{ stoppedIn: { runId: later }, summary: 'second' }]);
+        // A read scoped to the item lists its last step, which a tie within the second
+        // orders as the whole read does; one scoped to the earlier run lists nothing.
+        const itemId = (await harness.store.getWorkflowRun(first))?.item_id ?? '';
+        const scoped = async (scope: { runs: string[]; items: string[] }) =>
+          (await harness.store.listStoppedItemRuns(scope)).map(run => 'id' in run && run.id);
+        expect(await scoped({ runs: [], items: [itemId] })).toEqual([later]);
+        expect(await scoped({ runs: [first], items: [] })).toEqual([]);
       }
     } finally {
       await harness.close();

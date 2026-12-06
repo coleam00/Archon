@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+
+- The bundled `sdlc` pack is deprecated and will be removed in a future release. Every top-level run of one of its workflows says so once, in its startup message and as a notice, and `archon workflow list` marks its workflows. The Archon software factory replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep the SDLC pack as it is, install its frozen copy with `archon plugin add Wirasm/archon-sdlc-pack`.
+
+### Added
+
+- A pack can declare `deprecated: <message>` in its `.pack/pack.yaml`. Each top-level run of one of its workflows gives the message once (a `workflow:` sub-run does not), in its startup message and as a `workflow_notice`, and `archon workflow list` (and `--json`, as `deprecated`) marks the pack's workflows. Archon 0.18.0 and earlier refuse the key, so a pack that sets it does not load on them.
+- A binding's start limit can name what starts when it refuses a start on an item: `limit.at_limit: <workflow>` in a pack (`limit.atLimit` in a trigger file). The transaction that refuses the start also starts that workflow on the item with the refused start's inputs, uncounted under the limit; the run's `cause` is `{ kind: "start_limit", limit, receiptId }`. A pack can end a build-and-check loop after N rounds with no script reading the count. (#6201)
+- A workflow input can declare `history_of: <workflow>` to receive every completed run of that workflow on the same item, oldest first, each with its id, when it completed, its result and the asks it left with their answers. `reset_on: <workflow>` counts only the runs since that workflow last completed on the item. A stage reads its earlier rounds from its inputs instead of walking the item's runs through the CLI. (#6627)
+
+### Fixed
+
+- `archon validate workflows` warns for every node field the node's provider will ignore, with the warning a run sends: `effort` (declared or from a tier), `maxBudgetUsd`, `fallbackModel`, `sandbox`, `settingSources`, configured env vars and `webSearchMode`, besides hooks, inline agents and tool restrictions. It warned only for the last three before, so a Codex node with `maxBudgetUsd` validated clean and ran without its budget cap. The validator now asks the run's own provider resolution and capability decisions instead of keeping copies. (#6789)
+- A GitHub token refresh that finishes after the user disconnected or reconnected no longer writes the old grant back. Disconnect stays disconnected, and a reconnect as another account keeps that account's row. (#6796)
+- In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
+### Removed
+
+- The bundled Copilot and OpenCode providers are removed, with their SDKs, the embedded OpenCode runtime and its `GET /api/providers/opencode/credentials` route, their console model pickers, and the provider deprecation notices (`archon doctor`'s Provider support check and the `archon ai default` notice). A config, workflow or tier that names `copilot` or `opencode` now fails with a message that the provider was removed and that a community provider plugin can register it again. The `github-copilot` credential vendor and its subscription login stay, for Pi. (#6786)
+
+### Changed
+
+- When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
+
+### Removed
+
+- The bundled Telegram, Discord, Gitea and GitLab adapters are gone; Archon now supports Slack (the `chat-slack` plugin) for chat and GitHub for forges. The `/webhooks/gitea` and `/webhooks/gitlab` routes, the Telegram step of `archon setup` and the Telegram check in `archon doctor` are removed. An install that still sets `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `GITLAB_TOKEN` with `GITLAB_WEBHOOK_SECRET`, or `GITEA_URL` with `GITEA_TOKEN` and `GITEA_WEBHOOK_SECRET` boots and logs `platform.bundled_adapter_removed`, which points to the plugin guide and the `plugins/chat-slack` and `plugins/forge-github` examples. `GITLAB_TOKEN`, `GITLAB_URL`, `GITEA_TOKEN`, `GITEA_URL` and `FORGEJO_URL` still authenticate clones. Stored conversations from those platforms still read; resuming a run that started on one reports that its adapter was removed. A community chat plugin can now claim the `telegram`, `discord`, `gitlab` or `gitea` id. This also ends the open-by-default Discord and Telegram allowlist (#6777). (#6782)
+
 ## [0.18.0] - 2026-12-02
 
 Ended runs' files are removed after 14 days by default, the home reports what it holds, item merges are recorded however a change was merged, and an install can limit who starts work with a label.

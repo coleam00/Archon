@@ -19,7 +19,10 @@ import { pool, getDialect } from './connection';
 import type { QueryResult } from './adapters/types';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import { createLogger } from '@archon/paths';
-import { foldDagResumeSnapshot } from '@archon/workflows/dag-resume-snapshot';
+import {
+  DAG_RESUME_EVENT_TYPES,
+  foldDagResumeSnapshot,
+} from '@archon/workflows/dag-resume-snapshot';
 import {
   type ProviderEventQuery,
   type ProviderEventRecord,
@@ -30,8 +33,6 @@ import {
   PROVIDER_EVENT_ROW_TYPES,
   NODE_LIFECYCLE_EVENT_TYPES,
   foldActiveNodeIds,
-  DURABLE_WORKFLOW_EVENT_TYPES,
-  type DurableWorkflowEventType,
   type NodeLifecycleEventType,
   type DagResumeSnapshot,
   type WorkflowEventInput,
@@ -53,14 +54,16 @@ export type { WorkflowEventRow } from '../schemas/workflow-event';
  * Parse a row's `data` JSON defensively. A single malformed row must not abort a
  * whole batch — for the dashboard poller that would freeze the cursor and stop
  * all live updates (the same query keeps re-throwing). Bad data degrades to `{}`.
+ * The warning carries only the run and row ids: the parser's message quotes the text it
+ * choked on, and event data can hold what a person or an agent wrote.
  */
 function parseEventRow(row: WorkflowEventRow): WorkflowEventRow {
   if (typeof row.data !== 'string') return row;
   try {
     return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
-  } catch (err) {
+  } catch {
     getLog().warn(
-      { err: err as Error, eventId: row.id, runId: row.workflow_run_id },
+      { eventId: row.id, runId: row.workflow_run_id },
       'db.workflow_event_data_parse_failed'
     );
     return { ...row, data: {} };
@@ -213,11 +216,11 @@ export async function listWorkflowEvents(
        ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
       [workflowRunId, ...excluded]
     );
-    return [...result.rows].map(row => ({
-      ...row,
-      data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data,
-    }));
+    return [...result.rows].map(row => parseEventDataStrict(row));
   } catch (error) {
+    // Already logged by id, and its message names no event text: pass it up as it is, so a
+    // caller can tell an unreadable row from a storage failure.
+    if (error instanceof UnreadableEventDataError) throw error;
     getLog().error({ err: error as Error, runId: workflowRunId }, 'db.workflow_events_list_failed');
     throw new Error(`Failed to list workflow events: ${(error as Error).message}`);
   }
@@ -301,6 +304,31 @@ export async function listActiveWorkflowNodeIds(
 }
 
 /**
+ * A strict read met a row whose data is not JSON. Its message is fixed: the parser's own
+ * message quotes the text it choked on, and event data can hold what a person or an agent
+ * wrote, so neither the log line nor this error carries it. The run and row ids locate it.
+ */
+class UnreadableEventDataError extends Error {
+  override name = 'UnreadableEventDataError';
+  constructor(runId: string, eventId: string) {
+    super(`Event ${eventId} of run ${runId} holds data that is not JSON`);
+  }
+}
+
+function parseEventDataStrict(row: WorkflowEventRow): WorkflowEventRow {
+  if (typeof row.data !== 'string') return row;
+  try {
+    return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
+  } catch {
+    getLog().error(
+      { runId: row.workflow_run_id, eventId: row.id },
+      'db.workflow_event_data_unreadable'
+    );
+    throw new UnreadableEventDataError(row.workflow_run_id, row.id);
+  }
+}
+
+/**
  * Rows of the given event types, data included, for several runs in one query: each
  * run's rows in durable event order, and an entry (possibly empty) for every requested run.
  * Legacy rows without a sequence precede sequenced rows, ordered by timestamp then id. A
@@ -322,31 +350,102 @@ export async function listEventsForRuns(
       [...workflowRunIds, ...eventTypes]
     );
     for (const row of result.rows) {
-      const parsed = options.strict
-        ? { ...row, data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data }
-        : parseEventRow(row);
+      const parsed = options.strict ? parseEventDataStrict(row) : parseEventRow(row);
       byRun.get(row.workflow_run_id)?.push(parsed);
     }
     return byRun;
   } catch (error) {
+    // Already logged by id, and its message names no event text: pass it up as it is.
+    if (error instanceof UnreadableEventDataError) throw error;
     getLog().error({ err: error as Error }, 'db.events_for_runs_list_failed');
     throw new Error(`Failed to list events for runs: ${(error as Error).message}`);
   }
 }
 
+/**
+ * When each run's newest event of any type was stored; null for a run with none. One
+ * aggregate, so a run list learns how recently a run recorded anything without reading
+ * its events.
+ */
+export async function listLatestEventTimes(
+  workflowRunIds: readonly string[]
+): Promise<Map<string, Date | null>> {
+  const latest = new Map<string, Date | null>(workflowRunIds.map(id => [id, null]));
+  if (workflowRunIds.length === 0) return latest;
+  const result = await pool.query<{ workflow_run_id: string; latest: Date | string }>(
+    `SELECT workflow_run_id, MAX(created_at) AS latest FROM remote_agent_workflow_events
+     WHERE workflow_run_id IN (${workflowRunIds.map((_, i) => `$${String(i + 1)}`).join(', ')})
+     GROUP BY workflow_run_id`,
+    [...workflowRunIds]
+  );
+  for (const row of result.rows) latest.set(row.workflow_run_id, toHydratedTimestamp(row.latest));
+  return latest;
+}
+
+export interface LatestAgentMessage {
+  stepName: string;
+  observedAt: string;
+  text: string;
+}
+
+/**
+ * The agent message chunk each run stored last; null for a run that has stored none. The
+ * database picks the row by store order, one query per run, so a list never loads a run's
+ * provider events to show its last message. It is one chunk as stored: a provider that
+ * flushes a reply block early continues it in later chunks, and this returns only the
+ * last of them.
+ *
+ * A run whose provider events cannot be read (SQLite's `json_extract` rejects a malformed
+ * row, or the chunk fails the provider-event reader) is logged with its id and reads as
+ * null, so one damaged run costs only its own message, not every listed run's.
+ */
+export async function listLatestAgentMessages(
+  workflowRunIds: readonly string[]
+): Promise<Map<string, LatestAgentMessage | null>> {
+  const entries = await Promise.all(
+    workflowRunIds.map(async (runId): Promise<[string, LatestAgentMessage | null]> => {
+      try {
+        return [runId, await readLatestAgentMessage(runId)];
+      } catch (error) {
+        getLog().error({ err: error as Error, runId }, 'db.latest_agent_message_read_failed');
+        return [runId, null];
+      }
+    })
+  );
+  return new Map(entries);
+}
+
+async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage | null> {
+  const eventType = getDialect().jsonText('data', 'event.type');
+  const result = await pool.query<WorkflowEventRow>(
+    `SELECT * FROM remote_agent_workflow_events
+     WHERE workflow_run_id = $1 AND event_type = 'provider_event'
+       AND ${eventType} = 'agent_message_chunk'
+     ORDER BY COALESCE(event_order, 0) DESC, created_at DESC, id DESC
+     LIMIT 1`,
+    [runId]
+  );
+  const [record] = readProviderEventRows(
+    runId,
+    result.rows.map(row => ({
+      ...parseEventRow(row),
+      created_at: toHydratedTimestamp(row.created_at).toISOString(),
+    }))
+  );
+  return record?.event.type === 'agent_message_chunk'
+    ? { stepName: record.stepName, observedAt: record.observedAt, text: record.event.text }
+    : null;
+}
+
 export async function getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot> {
   const result = await pool.query<{
     step_name: string | null;
-    event_type: DurableWorkflowEventType | 'fan_out_instances';
+    event_type: (typeof DAG_RESUME_EVENT_TYPES)[number];
     data: string | Record<string, unknown>;
-  }>(
-    `SELECT step_name, event_type, data FROM remote_agent_workflow_events
-     WHERE workflow_run_id = $1 AND event_type IN (${DURABLE_WORKFLOW_EVENT_TYPES.map(
-       (_, index) => `$${String(index + 2)}`
-     ).join(', ')}, $${String(DURABLE_WORKFLOW_EVENT_TYPES.length + 2)})
-     ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-    [workflowRunId, ...DURABLE_WORKFLOW_EVENT_TYPES, 'fan_out_instances']
-  );
+  }>(runEventsSql('step_name, event_type, data', 1, DAG_RESUME_EVENT_TYPES.length), [
+    workflowRunId,
+    ...DAG_RESUME_EVENT_TYPES,
+  ]);
   return foldDagResumeSnapshot(result.rows, workflowRunId);
 }
 

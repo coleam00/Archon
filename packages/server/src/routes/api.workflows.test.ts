@@ -139,7 +139,10 @@ mock.module('@archon/core/db/workflows', () => ({
   getWorkflowRunsByIds: mock(async () => []),
   getWorkflowRunForAttention: mock(async () => null),
 }));
-mock.module('@archon/core/db/workflow-events', () => ({}));
+mock.module('@archon/core/db/workflow-events', () => ({
+  listLatestEventTimes: mock(async () => new Map()),
+  listLatestAgentMessages: mock(async () => new Map()),
+}));
 mock.module('@archon/core/db/messages', () => ({}));
 
 const mockListCodebases = mock(async () => [{ default_cwd: '/tmp/project' }]);
@@ -347,6 +350,81 @@ describe('POST /api/workflows/validate', () => {
     expect(body.valid).toBe(false);
     expect(Array.isArray(body.errors)).toBe(true);
     expect(body.errors.length).toBeGreaterThan(0);
+  });
+
+  test('reports each failing node as its own issue', async () => {
+    const app = createTestApp();
+    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+
+    mockParseWorkflow.mockReturnValueOnce({
+      workflow: null,
+      error: {
+        filename: 'test.yaml',
+        error: "DAG node validation failed: Node 'a': bad; Node 'b': worse",
+        errorType: 'validation_error',
+        problems: [
+          { nodeId: 'a', message: "Node 'a': bad" },
+          { nodeId: 'b', message: "Node 'b': worse" },
+        ],
+      },
+    });
+
+    const response = await app.request('/api/workflows/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ definition: { name: 'w', description: 'd', nodes: [] } }),
+    });
+    const body = (await response.json()) as {
+      valid: boolean;
+      errors: string[];
+      issues: { level: string; nodeId?: string; message: string }[];
+    };
+    expect(body.valid).toBe(false);
+    // The pre-existing field keeps its shape for older callers.
+    expect(body.errors).toEqual(["DAG node validation failed: Node 'a': bad; Node 'b': worse"]);
+    expect(body.issues.map(i => [i.level, i.nodeId, i.message])).toEqual([
+      ['error', 'a', "Node 'a': bad"],
+      ['error', 'b', "Node 'b': worse"],
+    ]);
+  });
+
+  test("with a project, reports a node's missing command as an error on that node", async () => {
+    const testDir = join(tmpdir(), `wf-validate-cwd-test-${Date.now()}`);
+    await mkdir(testDir, { recursive: true });
+    try {
+      const app = createTestApp();
+      registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+      mockListCodebases.mockImplementationOnce(async () => [{ default_cwd: testDir }]);
+      mockParseWorkflow.mockReturnValueOnce({
+        workflow: makeTestWorkflow({
+          name: 'w',
+          description: 'd',
+          nodes: [{ id: 'run', command: 'no-such-command-xyz' }],
+        }),
+        error: null,
+        warnings: ["Node 'run': unknown key 'x' will be ignored."],
+      });
+
+      const response = await app.request(`/api/workflows/validate?cwd=${testDir}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ definition: { name: 'w', description: 'd', nodes: [] } }),
+      });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        valid: boolean;
+        issues: { level: string; nodeId?: string; field: string }[];
+      };
+      expect(body.valid).toBe(false);
+      expect(body.issues).toContainEqual(
+        expect.objectContaining({ level: 'error', nodeId: 'run', field: 'command' })
+      );
+      expect(body.issues.at(-1)).toEqual(
+        expect.objectContaining({ level: 'warning', field: 'parse_warning' })
+      );
+    } finally {
+      await removeTempTree(testDir);
+    }
   });
 
   test('returns 400 for missing definition', async () => {
@@ -926,6 +1004,35 @@ describe('GET /api/workflows/:name', () => {
       expect(await response.text()).toContain('Workflow file is invalid');
     } finally {
       await rm(testDir, { recursive: true, force: true });
+    }
+  });
+
+  test('finds a refused packaged workflow by its declared name when folder and file differ', async () => {
+    const testDir = join(tmpdir(), `wf-get-named-schema-${Date.now()}`);
+    const packageDir = join(testDir, '.archon', 'workflows', 'author-pack', 'some-folder');
+    await mkdir(packageDir, { recursive: true });
+    await writeFile(join(packageDir, 'some-file.yaml'), 'name: declared\nnodes: []\n');
+
+    try {
+      const app = createTestApp();
+      registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+      mockListCodebases.mockImplementationOnce(async () => [{ default_cwd: testDir }]);
+      // The loader names a refusal it raised after reading the workflow's name.
+      mockParseWorkflow.mockReturnValueOnce({
+        workflow: null,
+        error: {
+          filename: 'some-file.yaml',
+          workflowName: 'declared',
+          error: "Node 'check': named schemas need a packaged workflow",
+          errorType: 'validation_error',
+        },
+      });
+
+      const response = await app.request(`/api/workflows/declared?cwd=${testDir}`);
+      expect(response.status).toBe(500);
+      expect(await response.text()).toContain('named schemas need a packaged workflow');
+    } finally {
+      await removeTempTree(testDir);
     }
   });
 
@@ -1541,6 +1648,41 @@ describe('PUT /api/workflows/:name', () => {
       expect(status).toBe(200);
       expect(saved).toBe(source.replace('    old\n', '    new\n'));
     });
+  });
+});
+
+describe('a namespaced workflow name', () => {
+  test('saves and deletes under the same rule GET opens it with', async () => {
+    const testDir = join(tmpdir(), `wf-ns-put-del-test-${Date.now()}`);
+    try {
+      const app = createTestApp();
+      registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+      mockListCodebases.mockImplementation(async () => [{ default_cwd: testDir }]);
+
+      const saved = await app.request(`/api/workflows/triage%2Freview?cwd=${testDir}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          definition: {
+            name: 'triage/review',
+            description: 'd',
+            nodes: [{ id: 'n', bash: 'true' }],
+          },
+        }),
+      });
+      expect(saved.status).toBe(200);
+      const file = join(testDir, '.archon', 'workflows', 'triage', 'review.yaml');
+      await access(file);
+
+      const deleted = await app.request(`/api/workflows/triage%2Freview?cwd=${testDir}`, {
+        method: 'DELETE',
+      });
+      expect(deleted.status).toBe(200);
+      await expect(access(file)).rejects.toThrow();
+    } finally {
+      mockListCodebases.mockImplementation(async () => [{ default_cwd: '/tmp/project' }]);
+      await removeTempTree(testDir);
+    }
   });
 });
 

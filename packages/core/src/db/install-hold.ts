@@ -1,9 +1,11 @@
 /**
  * The install hold (`archon hold set|lift`): one row, present while no new run may be
- * admitted. Every admission point reads it under `lockAdmission` in its own transaction,
- * and setting or lifting it takes the same lock, so an admission and a hold are ordered:
- * none commits after the hold is set, and a start the hold turned back is pending again
- * before the lift commits.
+ * admitted. Setting or lifting it takes `lockAdmission`. Every admission point reads it in
+ * its own transaction under the same lock: exclusive, except for a hand start's claim that
+ * only the hold decides (no item and no run limit, `claimAdmissionRefusal`), which takes it
+ * shared so those claims do not queue behind each other. Either way an admission and a hold
+ * are ordered: none commits after the hold is set, and a start the hold turned back is pending
+ * again before the lift commits.
  */
 import { z } from 'zod';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
@@ -15,7 +17,8 @@ import type { RunLimitState } from '@archon/workflows/schemas/run-limit';
 import { getDatabase } from './connection';
 import { INSTALL_HOLD_ID, lockAdmission, readInstallHold } from './resource-slots';
 import { readRunLimitWaiting } from './run-room';
-import { parseStoredJson, storedWorkflowName } from './resource-starts';
+import { parseStoredJson } from './stored-intent';
+import { storedWorkflowName } from './resource-starts';
 import { toHydratedTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
 import { storedStartCause } from './item-step';
@@ -29,12 +32,20 @@ export async function getInstallHold(): Promise<InstallHold | null> {
 
 /**
  * The run limit, how many run trees count against it and the queued starts only it holds now
- * (`readRunLimitWaiting`); null when no limit is set. Read under `lockAdmission` from the
- * decision the drain admits from, so a start reported waiting is one the next drain holds.
+ * (`readRunLimitWaiting`); null when no limit is set. Read from the decision the drain admits
+ * from, so a start reported waiting is one the next drain holds. On PostgreSQL it is read
+ * under `lockAdmission`. On SQLite it is a read-only snapshot that does not wait on another
+ * connection's writer lock: it skips the slot locks and dead-holder releases admission takes.
+ * It still queues behind this process's earlier database calls (`SqliteAdapter.serialize`).
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
   if ((await loadRunLimit()) === undefined) return null;
-  return getDatabase().withTransaction(async query => {
+  const db = getDatabase();
+  if (db.dialect === 'sqlite')
+    return db.withTransaction(query => readRunLimitWaiting(query, { readOnly: true }), {
+      readOnly: true,
+    });
+  return db.withTransaction(async query => {
     await lockAdmission(query);
     return readRunLimitWaiting(query);
   });
@@ -99,9 +110,18 @@ export interface PreparingBinding {
 
 /**
  * Every binding a process is preparing now (`preparation_status = 'preparing'`), with the
- * process that claimed it. A claim by an older binary records none, and a record that does
- * not read is treated the same: such a preparer can never be proven gone.
+ * process that claimed it, oldest update first. A claim by an older binary records none, and a
+ * record that does not read is treated the same: such a preparer can never be proven gone.
+ * Exported, with `heldStartsSql`, so the index test in `sqlite-migrations.test.ts` explains the
+ * statements that ship, not copies of them.
  */
+export const preparingBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
+            b.preparation_owner, b.preparation_process, b.updated_at, r.item_key AS receipt_item_key
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.preparation_status = 'preparing' AND b.preparation_owner IS NOT NULL
+      ORDER BY b.updated_at, b.binding_id`;
+
 export async function listPreparingBindings(): Promise<PreparingBinding[]> {
   const rows = await getDatabase().query<{
     receipt_id: string;
@@ -113,14 +133,7 @@ export async function listPreparingBindings(): Promise<PreparingBinding[]> {
     preparation_owner: string | null;
     preparation_process: unknown;
     updated_at: string | Date;
-  }>(
-    `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key, b.preparation_owner,
-            b.preparation_process, b.updated_at, r.item_key AS receipt_item_key
-       FROM remote_agent_start_receipt_bindings b
-       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.preparation_status = 'preparing' AND b.preparation_owner IS NOT NULL
-      ORDER BY b.updated_at, b.binding_id`
-  );
+  }>(preparingBindingsSql);
   return rows.rows.map(row => {
     const intent = heldIntent(row.intent);
     return {
@@ -190,6 +203,14 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
   }));
 }
 
+/** Every start waiting to be prepared, oldest first; exported for the index test. */
+export const heldStartsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
+            r.item_key AS receipt_item_key, r.received_at
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.preparation_status IN ('pending','failed')
+      ORDER BY b.created_at, b.binding_id`;
+
 export async function listHeldStarts(): Promise<HeldStart[]> {
   const db = getDatabase();
   const bindings = await db.query<{
@@ -200,14 +221,7 @@ export async function listHeldStarts(): Promise<HeldStart[]> {
     item_key: string | null;
     receipt_item_key: string | null;
     received_at: string | Date;
-  }>(
-    `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.item_key,
-            r.item_key AS receipt_item_key, r.received_at
-       FROM remote_agent_start_receipt_bindings b
-       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.preparation_status IN ('pending','failed')
-      ORDER BY b.created_at, b.binding_id`
-  );
+  }>(heldStartsSql);
   const queued = await db.query<{
     id: string;
     host_id: string;

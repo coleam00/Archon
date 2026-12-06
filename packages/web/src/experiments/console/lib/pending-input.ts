@@ -1,18 +1,41 @@
 /**
  * What waits on the operator in a scope: paused runs that need input, runs holding an item
  * while their owner is gone, and the asks completed runs left on items. The runs page pins
- * it above its feed and the Needs you page shows it for the whole install.
+ * it above its feed and the Needs you page shows it for the whole install. A project's own
+ * Needs you tab reads the project's list as the server selects it (`useProjectAttention`).
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useItemAsks, type ItemAsks } from '../components/ItemAsksSection';
-import type { OwnerLostHolder, Run } from '../primitives/run';
+import type { OwnerLostHolder, Run, RunsAttention } from '../primitives/run';
 import * as skill from '../skills';
-import { useEntity } from '../store/cache';
+import { useEntity, type EntityView } from '../store/cache';
 import { K, type Scope } from '../store/keys';
 
 function attentionKey(run: Run): string {
   const attention = run.attention;
   return `${run.id}:${attention?.kind === 'awaiting_response' || attention?.kind === 'attention' ? attention.occurrence : ''}`;
+}
+
+/**
+ * How many things wait on the operator: the Needs you page's count and the rail's badge, so
+ * both count the same kinds.
+ */
+export function waitingCount(
+  waiting: Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries' | 'asks'>
+): number {
+  return (
+    waiting.runs.length + waiting.ownerLost.length + waiting.entries.length + waiting.asks.length
+  );
+}
+
+/**
+ * A project's attention list, selected by the server with the rule `archon workflow attention
+ * --project` uses, so the console never decides a second time which items are the project's.
+ */
+export function useProjectAttention(projectId: string): EntityView<RunsAttention> {
+  return useEntity<RunsAttention>(K.projectAttention(projectId), () =>
+    skill.listRunsNeedingAttention(projectId)
+  );
 }
 
 export interface PendingInput {
@@ -28,7 +51,7 @@ export interface PendingInput {
 }
 
 /** Runs waiting on the user, for the pending-input banner, minus the ones dismissed this session. */
-export function usePendingInput(demoRuns: Run[], scope: Scope): PendingInput {
+export function usePendingInput(scope: Scope): PendingInput {
   // Pending-input runs the user has dismissed from the banner this session.
   // Not persisted — the run is still paused, so it re-surfaces on reload.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
@@ -37,14 +60,8 @@ export function usePendingInput(demoRuns: Run[], scope: Scope): PendingInput {
     skill.listRunsNeedingAttention
   );
   const pendingRuns = useMemo(
-    () =>
-      [
-        ...demoRuns.filter(
-          run => run.attention?.kind === 'awaiting_response' || run.attention?.kind === 'attention'
-        ),
-        ...(attentionRuns?.runs ?? []),
-      ].filter(run => scope === 'all' || run.projectId === scope),
-    [demoRuns, attentionRuns, scope]
+    () => (attentionRuns?.runs ?? []).filter(run => scope === 'all' || run.projectId === scope),
+    [attentionRuns, scope]
   );
 
   // Drop dismissed ids that are no longer pending so a run that pauses again

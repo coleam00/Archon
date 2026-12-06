@@ -185,6 +185,56 @@ export function registerAnswerTests() {
       }
     });
 
+    test("approve answers a message wait with the request's comment", async () => {
+      mockGetWorkflowRun.mockResolvedValue({
+        ...askRun(),
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'ask',
+            kind: 'attention',
+            waitingSince: '2026-10-14T10:00:00.000Z',
+            message: 'What should we do?',
+            pauseId: 'pause-1',
+            form: 'message',
+            options: [],
+          },
+        },
+      });
+      const response = await post('/api/workflows/runs/run-ask/approve', { comment: 'do X' });
+      expect(response.status).toBe(200);
+      expect(mockAnswerAttentionWait.mock.calls[0]?.[1]).toMatchObject({
+        answer: { text: 'do X' },
+      });
+    });
+
+    test("respond chooses 'other' with the request's text on a wait that allows it", async () => {
+      mockGetWorkflowRun.mockResolvedValue({
+        ...askRun(),
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'ask',
+            kind: 'attention',
+            waitingSince: '2026-10-14T10:00:00.000Z',
+            message: 'Which base?',
+            pauseId: 'pause-1',
+            form: 'select',
+            other: true,
+            options: [{ id: 'use-main' }, { id: 'use-dev' }, { id: 'other' }],
+          },
+        },
+      });
+      const response = await post('/api/workflows/runs/run-ask/respond', {
+        decision: 'other',
+        text: 'use a release branch',
+      });
+      expect(response.status).toBe(200);
+      expect(mockAnswerAttentionWait.mock.calls[0]?.[1]).toMatchObject({
+        answer: { decision: 'other', text: 'use a release branch' },
+      });
+    });
+
     test('answers only the named fan-out child and validates its own choices', async () => {
       const children = [0, 1].map(index => ({
         ...askRun(),

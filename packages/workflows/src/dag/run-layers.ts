@@ -13,6 +13,7 @@ import { NodeEventWriteError, recordNodeState } from '../node-event-write';
 import type { DagNode, SessionCursor, SkipCause } from '../schemas';
 import {
   canSuspend,
+  isLoopGroupNode,
   nodeUsesPersistedScope,
   readSubrunMetadata,
   isNodeContextResume,
@@ -32,12 +33,12 @@ import type { OperatorPauseBoundary } from './operator-pause-boundary';
 import { reachedUnknownOutcome } from './unknown-outcome';
 import {
   beginExecution,
-  ownsBodySessionCursor,
   type LayerNodeResult,
   type RunLayersContext,
   walkInvocation,
 } from './run-context';
 import { resolveRunInputs } from './references';
+import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
@@ -184,6 +185,14 @@ async function runLayerPhase(
           settled = await recordPreExecutionFailure(nodeCtx, node, error);
         } finally {
           peers?.[index].finished();
+        }
+        // A nested loop_group that skips or fails in this round must not leave an earlier
+        // round's exported session visible to later resumers in the same outer iteration.
+        if (
+          isLoopGroupNode(node) &&
+          (settled.output.state === 'skipped' || settled.output.state === 'failed')
+        ) {
+          clearGroupExports(node, nodeCtx.nodeSessionHandles, nodeCtx.bodySessionCursors);
         }
         // Outside the handler: never over the node's record. Only true assigns: no peer clears it.
         if (await reachedUnknownOutcome(ctx, node, settled)) stopped = true;
@@ -361,6 +370,7 @@ async function replayPriorSuccess(
   );
   if (staleDeps.length > 0) {
     await recordPriorCacheInvalidated(ctx, node, priorCompletedNodes, staleDeps);
+    deleteSessionsOf(ctx.nodeSessionHandles, node, ctx.bodySessionCursors);
     return undefined;
   }
   return replayCachedSuccess(ctx, node, priorCompletedNodes);
@@ -656,6 +666,7 @@ function completedSession({
   output,
   sessionProvider,
   sessionModel,
+  sessionRecord,
 }: LayerNodeResult): SessionCursor | undefined {
   if (output.state !== 'completed' || output.sessionId === undefined) return undefined;
   if (sessionProvider === undefined) return undefined;
@@ -663,6 +674,7 @@ function completedSession({
     sessionId: output.sessionId,
     provider: sessionProvider,
     ...(sessionModel !== undefined ? { model: sessionModel } : {}),
+    ...sessionRecord,
   };
 }
 
@@ -674,7 +686,7 @@ function recordSessionCursors(
 ): void {
   const session = completedSession(result);
   if (session === undefined) return;
-  if (ctx.nodeSessionHandles !== undefined && ctx.namedResumeSourceIds?.has(result.nodeId)) {
+  if (ctx.nodeSessionHandles !== undefined && ctx.forkableSessionNodeIds?.has(result.nodeId)) {
     ctx.nodeSessionHandles.set(result.nodeId, session);
   }
   if (node && ownsBodySessionCursor(node, bodyNodeIds)) {

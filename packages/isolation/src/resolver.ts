@@ -123,7 +123,7 @@ function newIsolationRequest(
       ...baseRequest,
       workflowType: 'pr' as const,
       prBranch: hints?.prBranch ?? toBranchName(`pr-${workflowId}`),
-      prSha: hints?.prSha,
+      head: hints?.prHead,
       isForkPR: hints?.isForkPR ?? false,
     };
   }

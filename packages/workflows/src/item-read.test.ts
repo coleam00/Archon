@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readItem, readItemOfRun, type ItemReadSource } from './item-read';
+import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
 import type { ResourceStartRequestInspection } from './resource-start-store';
 import type { ItemMerge } from './schemas/item-merge';
@@ -89,9 +90,18 @@ const first = run('first', {
 });
 // The second run was started by the end of the first; its receipt holds that cause.
 const SECOND_RECEIPT = '5a4f7f9e-2b0e-4a4c-9d36-1c1f1f6f3a10';
+// It started on a pull request's head, which it records as it read it.
+const PR_HEAD = {
+  pr: { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 },
+  commit: 'c'.repeat(40),
+  ref: 'refs/pull/7/head',
+};
 const second = run('second', {
   started_at: new Date('2026-11-01T11:00:00.000Z'),
-  metadata: { resource_start: { receiptId: SECOND_RECEIPT, bindingId: 'review' } },
+  metadata: {
+    resource_start: { receiptId: SECOND_RECEIPT, bindingId: 'review' },
+    pr_head: PR_HEAD,
+  },
 });
 const child = asking('child', '2026-11-01T11:10:00.000Z', {
   parent_run_id: 'second',
@@ -335,10 +345,12 @@ describe('reading an item', () => {
         id: 'first',
         workflow: 'deliver',
         pack: null,
+        observes: false,
         status: 'completed',
         outcome: 'built',
         startedAt: '2026-11-01T09:00:00.000Z',
         completedAt: '2026-11-01T09:30:00.000Z',
+        cancelledByNode: null,
         cause: null,
         awaitingExecution: null,
         startLimit: null,
@@ -348,15 +360,18 @@ describe('reading an item', () => {
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: null,
       },
       {
         id: 'second',
         workflow: 'deliver',
         pack: null,
+        observes: false,
         status: 'running',
         outcome: null,
         startedAt: '2026-11-01T11:00:00.000Z',
         completedAt: null,
+        cancelledByNode: null,
         cause: { kind: 'run_ended', runId: 'first', sourceInstanceId: 'review-after-deliver' },
         awaitingExecution: null,
         startLimit: null,
@@ -366,6 +381,7 @@ describe('reading an item', () => {
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: PR_HEAD,
       },
     ]);
     // The children's questions are the item's, under their own run ids, oldest first; the
@@ -428,6 +444,7 @@ describe('reading an item', () => {
     const queued = (requestId: string) => ({
       requestId,
       workflow: 'review',
+      role: 'step' as const,
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T09:35:00.000Z',
@@ -682,6 +699,48 @@ describe('reading an item', () => {
     ]);
   });
 
+  test('a run reads whether it observes its item from its recorded metadata', async () => {
+    const observer = run('observer', {
+      status: 'completed',
+      metadata: { observes_item: true },
+    });
+    const read = await readItem(
+      {
+        ...source,
+        store: {
+          ...source.store,
+          getItemRuns: async () => ({ item, runs: [first, observer], descendantIds: [] }),
+        },
+      },
+      item.projectKey,
+      item.key
+    );
+    expect(read?.runs.map(row => [row.id, row.observes])).toEqual([
+      ['first', false],
+      ['observer', true],
+    ]);
+  });
+
+  test('a run ended by its own cancel node names the node and its reason; a cancel by the operator names none', async () => {
+    const ended = run('ended', {
+      status: 'cancelled',
+      metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
+    });
+    const cancelled = run('cancelled', { status: 'cancelled' });
+    const halted: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        getItemRuns: async () => ({ item, runs: [ended, cancelled], descendantIds: [] }),
+      },
+    };
+    const read = await readItem(halted, item.projectKey, item.key);
+    expect(read?.runs.map(({ id, cancelledByNode }) => ({ id, cancelledByNode }))).toEqual([
+      { id: 'ended', cancelledByNode: { nodeId: 'stop', reason: 'nothing to ship' } },
+      { id: 'cancelled', cancelledByNode: null },
+    ]);
+  });
+
   test('a start admitted while the item is read is listed once, as a run', async () => {
     const admitted: WorkflowRun = { ...first, id: 'admitted', status: 'pending', metadata: {} };
     // One start, either queued or admitted, never both. Admission lands right after the
@@ -708,6 +767,7 @@ describe('reading an item', () => {
                   {
                     requestId: 'admitted',
                     workflow: 'deliver',
+                    role: 'step',
                     resource: 'build',
                     hostId: 'host',
                     queuedAt: '2026-11-01T11:05:00.000Z',
@@ -818,6 +878,62 @@ describe('reading an item', () => {
     expect((await readItemOfRun(deeper, 'grandchild'))?.item).toEqual(item);
     expect(await readItemOfRun(source, 'unrelated')).toBeNull();
     expect(await readItemOfRun(source, 'missing')).toBeNull();
+    expect(
+      await readItemOfRun(
+        { ...source, store: { ...source.store, getItem: async () => null } },
+        'child'
+      )
+    ).toBeNull();
+    expect(
+      await readItemOfRun(
+        {
+          ...source,
+          store: {
+            ...source.store,
+            getWorkflowRun: async id => (id === 'child' ? child : null),
+          },
+        },
+        'child'
+      )
+    ).toBeNull();
+  });
+
+  test("a run reads its root's item, not the item a descendant recorded", async () => {
+    const rootWithItem = run('root-with-item', { item_id: 'root-item' });
+    const parentWithItem = run('parent-with-item', {
+      parent_run_id: rootWithItem.id,
+      item_id: 'parent-item',
+    });
+    const childWithItem = run('child-with-item', {
+      parent_run_id: parentWithItem.id,
+      item_id: 'own-item',
+    });
+    const itemless = run('itemless', { parent_run_id: parentWithItem.id, item_id: null });
+    const ancestry = new Map(
+      [rootWithItem, parentWithItem, childWithItem, itemless].map(row => [row.id, row])
+    );
+    const store = { getWorkflowRun: async (id: string) => ancestry.get(id) ?? null };
+    expect(await readRunItemId(store, childWithItem)).toBe('root-item');
+    expect(await readRunItemId(store, itemless)).toBe('root-item');
+  });
+
+  test('an explicit item read rejects an unreadable ancestor', async () => {
+    const unreadable = new Error('Unreadable ancestor');
+    await expect(
+      readItemOfRun(
+        {
+          ...source,
+          store: {
+            ...source.store,
+            getWorkflowRun: async id => {
+              if (id === 'child') return child;
+              throw unreadable;
+            },
+          },
+        },
+        'child'
+      )
+    ).rejects.toBe(unreadable);
   });
 
   test('a run the store could not read is reported, and the rest of the item still reads', async () => {
@@ -881,6 +997,7 @@ describe('reading an item', () => {
     const queued = (requestId: string, workflow: string) => ({
       requestId,
       workflow,
+      role: 'step' as const,
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T12:02:00.000Z',

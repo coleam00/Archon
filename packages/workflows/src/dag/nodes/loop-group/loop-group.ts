@@ -12,6 +12,7 @@ import { type ModelAliasPreset, type TierName } from '../../../model-validation'
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
+import { settleGroupExports } from './sessions';
 import type {
   InterruptedIteration,
   LoopGroupBodyResult,
@@ -159,6 +160,9 @@ async function recordGroupResult(
       diagnostics: {
         loopIterations: result.loopIterations,
         ...(result.maxIterations !== undefined ? { maxIterations: result.maxIterations } : {}),
+        ...(result.sessionDroppedBranches !== undefined
+          ? { sessionDroppedBranches: result.sessionDroppedBranches }
+          : {}),
       },
     })
   );
@@ -197,9 +201,8 @@ async function executeLoopGroupBody(
   workflowTier: TierName | undefined,
   workflowPreset: ModelAliasPreset | undefined
 ): Promise<LoopGroupBodyResult> {
-  const { platform, conversationId, workflowRun } = ctx;
-  const group = node.loop_group;
-  const bodyNodes = resolvedBodyNodes(group);
+  const { workflowRun } = ctx;
+  const bodyNodes = resolvedBodyNodes(node.loop_group);
   const msgContext = { workflowId: workflowRun.id, nodeName: node.id };
   const stepName = ctx.stepNamePrefix + node.id;
   const run: LoopGroupRun = {
@@ -225,7 +228,22 @@ async function executeLoopGroupBody(
       await readInterruptedIteration(ctx, node, bodyNodes, stepName)
     ),
   };
-  const { resume } = run;
+  const result = await runGroupBody(run);
+  const dropped = await settleGroupExports(
+    run.ctx,
+    run.node,
+    result.state,
+    run.resume.bodySessionCursors,
+    run.execution.invocation.id
+  );
+  if (result.state !== 'completed') return result;
+  return dropped.length > 0 ? { ...result, sessionDroppedBranches: dropped } : result;
+}
+
+async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
+  const { ctx, node, resume, msgContext, progress } = run;
+  const { platform, conversationId } = ctx;
+  const group = node.loop_group;
 
   const finalized = await finalizeGroupOnBareApprove(run);
   if (finalized !== undefined) {

@@ -1,3 +1,4 @@
+import { prRefSchema } from '@archon/forge';
 import { z } from 'zod';
 import { isJsonPointer } from '../json-pointer';
 import { jsonValueSchema } from '../output-ref';
@@ -9,7 +10,9 @@ import {
   wakeInputSourceSchema,
 } from './binding-input-source';
 import { itemLinkKindSchema } from './item-link';
+import { queuedItemRoleSchema } from './item-role';
 import { itemWaitSubjectSchema } from './item-wait';
+import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema, workflowRunOriginSchema } from './workflow-run';
@@ -166,8 +169,16 @@ export const RUN_ENDED_SOURCE_ACTOR = 'archon-run-ended';
 export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 
 /**
+ * `sourceActor.source` of a receipt a start limit caused: admission refused a start at
+ * the limit, and the limit's `atLimit` stage starts in its place. `id` is the refused
+ * start's receipt and `display` the limit's name.
+ */
+export const START_LIMIT_SOURCE_ACTOR = 'archon-start-limit';
+
+/**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, or another source (a schedule, a webhook, an
+ * run left settling, a node that fired, a start limit that refused a start (`receiptId` is
+ * the refused start's receipt), or another source (a schedule, a webhook, an
  * operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
@@ -175,6 +186,7 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run_ended'), runId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('asks_settled'), runId: z.string() }),
   z.object({ kind: z.literal('run_fired'), runId: z.string(), node: z.string().nullable() }),
+  z.object({ kind: z.literal('start_limit'), limit: z.string(), receiptId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
 export type StartCause = z.infer<typeof startCauseSchema>;
@@ -190,6 +202,8 @@ export function startCause(receipt: {
   if (actor?.source === ASKS_SETTLED_SOURCE_ACTOR) return { kind: 'asks_settled', runId: actor.id };
   if (actor?.source === RUN_SOURCE_ACTOR)
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
+  if (actor?.source === START_LIMIT_SOURCE_ACTOR)
+    return { kind: 'start_limit', limit: actor.display ?? '', receiptId: actor.id };
   return { kind: 'receipt', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
 }
 
@@ -242,7 +256,6 @@ const resourceBlockerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run'), id: z.string().uuid() }),
   z.object({ kind: z.literal('request'), id: z.string().uuid() }),
 ]);
-
 export const resourceStartDispositionSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('admitted'),
@@ -272,6 +285,7 @@ export const resourceStartDispositionSchema = z.discriminatedUnion('status', [
 export const queuedItemStartSchema = z.object({
   requestId: z.string(),
   workflow: z.string().nullable(),
+  role: queuedItemRoleSchema,
   resource: z.string(),
   hostId: z.string(),
   queuedAt: z.string().datetime(),
@@ -283,7 +297,6 @@ export const queuedItemStartSchema = z.object({
   blockedBy: z.string().nullable(),
 });
 export type QueuedItemStart = z.infer<typeof queuedItemStartSchema>;
-
 /**
  * The install hold: while it is set, admission admits no new run from any source, and
  * every start it holds back waits for the lift. `setBy` is the CLI identity that set it.
@@ -407,6 +420,40 @@ export function readCheckoutHandoff(run: {
   return parsed.data;
 }
 
+/** The pull request a `checkout: pr-head` binding starts on; see the intent's `checkoutPr`. */
+export const checkoutPrSchema = prRefSchema;
+
+/**
+ * Run metadata key of a run started on a pull request's head by a `checkout: pr-head`
+ * binding: the pull request, the head commit the forge reported when the start was
+ * prepared, and the ref the run's checkout fetched it through. The run works in a checkout
+ * of its own with a detached HEAD at `commit`: no branch of the checkout tracks the
+ * contributor's, so an ordinary `git push` has nothing to send there. The record is never rewritten: a head that moves later leaves it
+ * naming the commit the run read.
+ */
+export const PR_HEAD_METADATA_KEY = 'pr_head';
+export const prHeadRunMetadataSchema = z.object({
+  pr: checkoutPrSchema,
+  commit: z.string().regex(/^[0-9a-f]{40,64}$/, 'Expected a full commit id'),
+  ref: z.string().regex(/^refs\/\S+$/, 'Expected a full ref name'),
+});
+export type PrHeadRunMetadata = z.infer<typeof prHeadRunMetadataSchema>;
+
+/**
+ * The pull-request head a run was started on, or undefined when it was not. A value that
+ * does not parse throws: reading it as none would start the run from the base branch.
+ */
+export function readPrHead(run: {
+  id: string;
+  metadata: Readonly<Record<string, unknown>> | null | undefined;
+}): PrHeadRunMetadata | undefined {
+  const value = run.metadata?.[PR_HEAD_METADATA_KEY];
+  if (value === undefined) return undefined;
+  const parsed = prHeadRunMetadataSchema.safeParse(value);
+  if (!parsed.success) throw new Error(`Run '${run.id}' has an invalid ${PR_HEAD_METADATA_KEY}`);
+  return parsed.data;
+}
+
 /**
  * Run metadata key of the checkout a run left for the start that follows it later: a run
  * that completed leaving asks while an asks-settled binding with `checkout: "asking-run"`
@@ -480,16 +527,32 @@ export type BindingWake = z.infer<typeof bindingWakeSchema>;
  * withdrawn start does not. Every file of one pack binding shares the name, so they share
  * one count. When a run of `resetOn` completes on the item the count starts again; without
  * it the count never resets by itself. An asks-settled binding that `grants` the name
- * allows one more start on that item each time it starts.
+ * allows one more start on that item each time it starts. When the limit refuses a start
+ * on an item and names `atLimit`, the same admission starts that workflow on the item in
+ * its place, with the refused start's inputs, uncounted under any limit (`atLimitStart`).
  */
 export const startLimitSchema = z
   .object({
     name: z.string().min(1),
     starts: z.number().int().positive(),
     resetOn: z.string().min(1).optional(),
+    atLimit: z.string().min(1).optional(),
   })
   .strict();
 export type StartLimit = z.infer<typeof startLimitSchema>;
+
+/**
+ * Why a binding may not name its own workflow as its limit's `atLimit`. Every binding file
+ * a start limit can be written in (a trigger file, a source plugin's binding) refuses it.
+ */
+export const AT_LIMIT_SELF_TARGET =
+  'At its limit this binding would start its own workflow again, uncounted, so the loop would never end: name another workflow in limit.atLimit';
+
+export function startsItselfAtLimit(
+  binding: Pick<ResourceStartBindingIntent, 'launch' | 'limit'>
+): boolean {
+  return binding.limit?.atLimit === binding.launch.workflowName;
+}
 
 export const resourceStartBindingIntentSchema = z
   .object({
@@ -548,6 +611,13 @@ export const resourceStartBindingIntentSchema = z
      */
     checkoutFrom: checkoutHandoffSchema.optional(),
     /**
+     * The pull request a source plugin's `checkout: pr-head` binding starts on, from its
+     * event. Preparation reads the head through the forge's `pr.head` and records it as the
+     * run's `pr_head`; a forge that cannot answer refuses the start. Operator configs omit
+     * this field, and the SQL store keeps it out of the `intent` column (`checkout_pr`).
+     */
+    checkoutPr: checkoutPrSchema.optional(),
+    /**
      * A source plugin's binding that wakes waiting work: the open wait `wait` a run of
      * `workflowName` left, on an item of the project this binding launches in, whose `about`
      * is exactly this `about`, and whose `subject` is the event's `subject`: an event about
@@ -577,6 +647,7 @@ export const resourceStartBindingIntentSchema = z
      * how an operator allows one more round. Kept out of the `intent` column like `limit`.
      */
     grants: z.string().min(1).optional(),
+    ...startOverridesField,
   })
   .strict();
 export type ResourceStartBindingIntent = z.infer<typeof resourceStartBindingIntentSchema>;
@@ -839,8 +910,11 @@ export const triggerConfigSchema = z
     binding: resourceStartBindingIntentSchema.omit({
       eventInputs: true,
       checkoutFrom: true,
+      checkoutPr: true,
       itemKey: true,
       wake: true,
+      // A binding file cannot choose the config and models of its starts.
+      startOverrides: true,
     }),
     item: itemMappingSchema.optional(),
     schedule: z
@@ -874,6 +948,10 @@ export const triggerConfigSchema = z
   .refine(config => config.binding.grants === undefined || config.on?.asksSettled !== undefined, {
     message: 'Only an asks-settled binding grants: an answer is how an operator allows one more',
     path: ['binding', 'grants'],
+  })
+  .refine(config => !startsItselfAtLimit(config.binding), {
+    message: AT_LIMIT_SELF_TARGET,
+    path: ['binding', 'limit', 'atLimit'],
   })
   // The engine picks the lane of a start on another run's checkout; a fixed one here
   // would contradict it.

@@ -17,7 +17,9 @@
  *       implement: "task-123"
  *     wait-labels:               # exact resolved labels of an attention wait
  *       review: { area: delivery }
- *   exec-code: false             # execute script/bash nodes instead of stubbing
+ *     session-continues:         # the session a named resume's first reached turn
+ *       report: fix              # continues: its source, or a newer upstream resumer
+ *   exec-code: false             # opt into unstubbed executable bodies and loop probes
  *
  * Every remaining key is a node-id → stub-output entry, exactly what
  * `workflow run --dry-run --stubs` accepts. The only execution path is
@@ -39,7 +41,10 @@ import { execFileAsync } from '@archon/git';
 import {
   RESERVED_FIXTURE_KEYS,
   dryRunStubsSchema,
+  dryRunIterationStubsSchema,
+  type DryRunIterationStubs,
   dryRunWorkflow,
+  DryRunProbeTreeSurvivedError,
   formatDryRunTraceLine,
   summarizeTraceEntry,
   type DryRunResult,
@@ -61,7 +66,14 @@ import {
 import { FIXTURE_SUFFIX, FIXTURES_DIR } from './fixture-layout';
 import { parseYaml } from './loader';
 import { attentionLabelsSchema } from './schemas/wait-node';
-import { fixtureResolvedTextFailure, fixtureWaitLabelsFailure } from './fixture-expectations';
+import {
+  fixtureReachedFailure,
+  fixtureResolvedTextFailure,
+  fixtureSessionContinuesFailure,
+  fixtureWaitLabelsFailure,
+} from './fixture-expectations';
+import { assertDisjointStubs } from './dry-run/stubs';
+import { firstOperationalFailure } from './dry-run/context';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -84,6 +96,8 @@ export const fixtureDeclarationSchema = z
     inputs: z.record(z.string(), z.string()).optional(),
     'resolved-text-contains': z.record(z.string(), z.string()).optional(),
     'wait-labels': z.record(z.string(), attentionLabelsSchema).optional(),
+    'session-continues': z.record(z.string(), z.string()).optional(),
+    'iteration-stubs': dryRunIterationStubsSchema.optional(),
   })
   .strict()
   .refine(decl => decl.expect !== 'failed' || decl['fail-node'] !== undefined, {
@@ -95,6 +109,7 @@ export interface ParsedFixtureFile {
   declaration: FixtureDeclaration;
   execCode: boolean;
   stubs: DryRunStubs;
+  iterationStubs: DryRunIterationStubs;
 }
 
 /** Split reserved metadata keys from node stubs; invalid metadata is a hard error, never silently stripped — a real node id could collide with a reserved key. */
@@ -127,7 +142,9 @@ export function parseFixtureFile(text: string, path: string): ParsedFixtureFile 
     }
     const result = fixtureDeclarationSchema.safeParse(value ?? {});
     if (!result.success) {
-      const issues = result.error.issues.map(issue => issue.message).join('; ');
+      const issues = result.error.issues
+        .map(issue => `${issue.path.join('.')}: ${issue.message}`)
+        .join('; ');
       throw new Error(`Invalid fixture '${path}': 'fixture' block — ${issues}`);
     }
     declaration = result.data;
@@ -140,7 +157,26 @@ export function parseFixtureFile(text: string, path: string): ParsedFixtureFile 
       .join('; ');
     throw new Error(`Invalid fixture '${path}': ${issues}`);
   }
-  return { declaration, execCode, stubs: stubsResult.data };
+  const iterationStubs = validateFixtureStubOwnership(
+    path,
+    stubsResult.data,
+    declaration['iteration-stubs']
+  );
+  return { declaration, execCode, stubs: stubsResult.data, iterationStubs };
+}
+
+function validateFixtureStubOwnership(
+  path: string,
+  stubs: DryRunStubs,
+  authored: DryRunIterationStubs | undefined
+): DryRunIterationStubs {
+  const iterationStubs = authored ?? {};
+  try {
+    assertDisjointStubs(stubs, iterationStubs);
+  } catch (error) {
+    throw new Error(`Invalid fixture '${path}': ${(error as Error).message}`);
+  }
+  return iterationStubs;
 }
 
 // Discovery walks user directories. This is a hang-guard margin for a pathological
@@ -435,10 +471,14 @@ async function withExecWorkspace<T>(
       `Exec-code fixture could not create an isolated execution workspace from HEAD: ${(error as Error).message}`
     );
   }
+  let treeSurvived = false;
   try {
     return await fn(workspace);
+  } catch (error) {
+    treeSurvived = error instanceof DryRunProbeTreeSurvivedError;
+    throw error;
   } finally {
-    await disposeExecWorkspace(cwd, workspace);
+    if (!treeSurvived) await disposeExecWorkspace(cwd, workspace);
   }
 }
 
@@ -620,6 +660,11 @@ function fixtureOutcomeFailure(
   result: DryRunResult,
   declaration: FixtureDeclaration
 ): string | undefined {
+  // A deadline, a probe that cannot start or a missing verdict means the fixture never
+  // exercised what it declares, so no expectation, `failed` included, can match it.
+  const operational = firstOperationalFailure(result.trace);
+  if (operational !== undefined)
+    return `operational failure at ${operational.nodeId} cannot satisfy the fixture`;
   if (result.outcome !== declaration.expect) {
     return `expected ${declaration.expect}, dry-run reported ${result.outcome}`;
   }
@@ -637,24 +682,6 @@ function fixtureOutcomeFailure(
   }
   if (declaration.authored !== undefined && result.completedOutcome !== declaration.authored) {
     return `expected authored outcome ${declaration.authored}, dry-run reported ${result.completedOutcome ?? (result.declaresOutcome ? 'none' : 'undeclared')}`;
-  }
-  return undefined;
-}
-
-function fixtureReachedFailure(
-  result: DryRunResult,
-  declaration: FixtureDeclaration
-): string | undefined {
-  if (declaration.reached === undefined) return undefined;
-  const missingReached = declaration.reached.filter(
-    nodeId =>
-      !result.trace.some(
-        entry =>
-          entry.nodeId === nodeId && (entry.state === 'completed' || entry.state === 'stubbed')
-      )
-  );
-  if (missingReached.length > 0) {
-    return `required nodes did not complete: ${missingReached.join(', ')}`;
   }
   return undefined;
 }
@@ -682,6 +709,7 @@ async function checkFixture(
         userMessage: '',
         cwd: options.cwd,
         stubs: parsed.stubs,
+        iterationStubs: parsed.iterationStubs,
         ...(inputs ? { inputs } : {}),
         execCode,
         execWorkspace: workspace,
@@ -695,10 +723,8 @@ async function checkFixture(
       fixtureOutcomeFailure(result, parsed.declaration) ??
       fixtureReachedFailure(result, parsed.declaration) ??
       fixtureResolvedTextFailure(result, parsed.declaration) ??
-      fixtureWaitLabelsFailure(result, parsed.declaration);
-    // A `trigger_rule: all_done` join tolerates its own missing stub (#2869) — it never
-    // blocked this simulated outcome, so it must not block the fixture either. Only the
-    // untolerated remainder still means "this fixture never verified a reached node."
+      fixtureWaitLabelsFailure(result, parsed.declaration) ??
+      fixtureSessionContinuesFailure(result, parsed.declaration);
     const blockingMissingStubs = result.missingStubs.filter(
       nodeId => !result.toleratedMissingStubs.includes(nodeId)
     );

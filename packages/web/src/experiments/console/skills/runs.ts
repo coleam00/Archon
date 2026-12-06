@@ -2,12 +2,21 @@ import type { paths } from '@/lib/api.generated';
 import type { ListRunsOptions, RunsAttention } from '../primitives/run';
 export type { ListRunsOptions, RunsAttention } from '../primitives/run';
 import { requestJson, buildApiUrl } from '../lib/http';
-import { isItemAsk, toOwnerLostHolders, toRun, type Run } from '../primitives/run';
+import {
+  isItemAsk,
+  toAttentionEntries,
+  toOwnerLostHolders,
+  toRun,
+  type Run,
+} from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
+import type { KnownPath } from '../lib/run-paths';
 import type { components } from '@/lib/api.generated';
 
 type DashboardRunsResponse = components['schemas']['DashboardRunsResponse'];
 export type RunCounts = DashboardRunsResponse['counts'];
+export type EndTurnStalls =
+  paths['/api/workflows/runs/{runId}/end-turn']['post']['requestBody']['content']['application/json']['stalls'];
 
 function normalizeCounts(c: Partial<RunCounts>): RunCounts {
   return {
@@ -39,13 +48,18 @@ export async function listRuns(
   };
 }
 
-export async function listRunsNeedingAttention(): Promise<RunsAttention> {
-  const res = await requestJson('/api/runs/attention', 'get');
+/**
+ * The attention list: the whole install's, or, given a project (its registered id), what
+ * `archon workflow attention --project` lists for it, selected by the server's queue rule.
+ */
+export async function listRunsNeedingAttention(project?: string): Promise<RunsAttention> {
+  const res = await requestJson('/api/runs/attention', 'get', { query: { project } });
   if (!('runs' in res)) throw new Error('Attention endpoint returned counts instead of runs');
   return {
     runs: res.runs.map(toRun),
     ownerLost: toOwnerLostHolders(res.items),
     asks: res.items.filter(isItemAsk),
+    entries: toAttentionEntries(res.items, res.lines),
     answerRefusals: res.answerRefusals,
     itemIds: new Set(res.items.flatMap(item => (item.item === undefined ? [] : [item.item.id]))),
     refs: new Set(res.items.map(item => item.ref)),
@@ -61,17 +75,27 @@ export async function listGlobalCounts(): Promise<RunCounts> {
 
 export async function getRun(
   id: string
-): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[] }> {
+): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[]; knownPaths: KnownPath[] }> {
   const res = await requestJson('/api/workflows/runs/{runId}', 'get', { params: { runId: id } });
   return {
     run: toRun(res.run),
     events: res.events.map(toRunEvent),
     nodes: res.run.nodes,
+    knownPaths: res.run.known_paths,
   };
 }
 
 export async function cancelRun(id: string): Promise<void> {
   await requestJson('/api/workflows/runs/{runId}/cancel', 'post', { params: { runId: id } });
+}
+
+/** Records a request to end stalled tool turns; resolves to the server's account of it. */
+export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise<string> {
+  const res = await requestJson('/api/workflows/runs/{runId}/end-turn', 'post', {
+    params: { runId: id },
+    body: { stalls },
+  });
+  return res.message;
 }
 
 type RespondWorkflowRunBody = components['schemas']['RespondWorkflowRunBody'];

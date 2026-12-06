@@ -1229,7 +1229,10 @@ describe('GitHubAdapter', () => {
         'testuser/testrepo#42',
         expect.anything(),
         expect.objectContaining({
-          isolationHints: expect.objectContaining({ isForkPR: expected }),
+          isolationHints: expect.objectContaining({
+            isForkPR: expected,
+            prHead: { commit: 'abc123def456', ref: 'refs/pull/42/head' },
+          }),
         })
       );
     }

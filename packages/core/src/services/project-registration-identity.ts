@@ -58,7 +58,8 @@ export async function removeCheckoutUnlessRegistered(
   let detached: string | undefined;
   try {
     await locked(async readRegistered => {
-      // SQLite may replay a transaction after COMMIT; the checkout must move only once.
+      // PostgreSQL reruns this callback after a deadlock or serialization failure
+      // (`retryConflicts`); the checkout must move only once.
       if (detached) return;
       if (!(await isCheckoutRegistered(path, await readRegistered()))) {
         detached = await detachCheckout(path);

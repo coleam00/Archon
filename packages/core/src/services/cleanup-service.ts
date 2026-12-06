@@ -23,7 +23,12 @@ import { ConversationNotFoundError } from '../types';
 import { getLog } from './cleanup/log';
 import { resolveRepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
-import { checkRemoval, getUseBlocker, useBlockerLogFields } from './cleanup/run-lock';
+import {
+  checkRemoval,
+  getUseBlocker,
+  sweepRemoteTips,
+  useBlockerLogFields,
+} from './cleanup/run-lock';
 import { removeEnvironment } from './cleanup/remove-environment';
 import { reapContainerEnvironments, type ContainerCleanupReport } from './cleanup/containers';
 import { recordCleanupRemoval, type CleanupOperationResult } from './cleanup/merged-sweep';
@@ -164,6 +169,7 @@ export async function runScheduledCleanup(): Promise<CleanupReport> {
     const sweep = {
       staleDays: STALE_THRESHOLD_DAYS,
       prStateCache: new Map<string, PrLookup>(),
+      remoteTips: sweepRemoteTips(),
       report,
     };
     for (const env of environments) {
@@ -342,6 +348,7 @@ export async function cleanupStaleWorktrees(
     releasedFailedRuns: [],
   };
   const repoPath = toRepoPath(mainRepoPath);
+  const remoteTips = sweepRemoteTips();
   getRegisteredPlatformPolicies();
   const environments = (await isolationEnvDb.listByCodebaseWithAge(codebaseId)).filter(
     env => env.provider === 'worktree'
@@ -362,6 +369,7 @@ export async function cleanupStaleWorktrees(
       const check = await checkRemoval(env, repoPath, {
         kind: 'stale',
         staleDays: STALE_THRESHOLD_DAYS,
+        remoteTips,
       });
       if (check.blocker) {
         result.skipped.push({ branchName: env.branch_name, reason: check.blocker.display });

@@ -50,6 +50,34 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     await admin?.end();
   });
 
+  // The upgrade checker compares catalogs built from the same migration, so a `CREATE INDEX`
+  // deleted from it stays green there. This one reads the catalogue this boot wrote.
+  test('the start ledger index carries the key columns its reads ask for', async () => {
+    const keys = await scratch.query<{ attname: string }>(
+      `SELECT a.attname
+         FROM pg_index i
+         JOIN pg_class c ON c.oid = i.indexrelid
+         CROSS JOIN LATERAL unnest(string_to_array(i.indkey::text, ' ')::smallint[])
+           WITH ORDINALITY AS k(attnum, ord)
+         JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+        WHERE c.relname = 'idx_start_binding_status_updated'
+        ORDER BY k.ord`
+    );
+    // One index, not two: the held starts merge two statuses and sort either way, so an
+    // index on created_at would be write cost on a hot table for no read.
+    const created = await scratch.query(
+      "SELECT 1 FROM pg_class WHERE relname = 'idx_start_binding_status_created'"
+    );
+    expect(created.rowCount).toBe(0);
+    // Status leads, then the ordering column, then the tie-breaker: the two single-status
+    // reads come back in order without a sort.
+    expect(keys.rows.map(row => row.attname)).toEqual([
+      'preparation_status',
+      'updated_at',
+      'binding_id',
+    ]);
+  });
+
   test('a second boot of the same build runs no DDL', async () => {
     const before = await notifyTriggerOid();
     await boot();
@@ -187,6 +215,40 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
          (SELECT count(*)::int FROM remote_agent_workflow_event_sequence WHERE value < 0) AS behind`
     );
     expect(state.rows[0]).toEqual({ app_version: APP_VERSION, legacy: 0, behind: 0 });
+  });
+
+  test('an existing database without the dashboard run indexes gains both', async () => {
+    const dashboardIndexes = async (): Promise<{ index: string; columns: string[] }[]> =>
+      (
+        await scratch.query<{ index: string; columns: string[] }>(
+          `SELECT i.relname AS index,
+                  array_agg(a.attname::text ORDER BY k.ord) AS columns
+           FROM pg_index x
+           JOIN pg_class i ON i.oid = x.indexrelid
+           JOIN pg_class t ON t.oid = x.indrelid
+           CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
+           JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+           -- Key columns only: an INCLUDE column is in indkey too, but it cannot order the
+           -- listing, so (codebase_id) INCLUDE (started_at) must not pass for the sort index.
+           WHERE k.ord <= x.indnkeyatts
+             AND t.relname = 'remote_agent_workflow_runs'
+             AND i.relname IN ('idx_workflow_runs_codebase_started', 'idx_workflow_runs_codebase_status')
+           GROUP BY i.relname
+           ORDER BY i.relname`
+        )
+      ).rows;
+    await scratch.query('DROP INDEX IF EXISTS idx_workflow_runs_codebase_started');
+    await scratch.query('DROP INDEX IF EXISTS idx_workflow_runs_codebase_status');
+    // An older build's fingerprint: the next boot re-applies the bundled schema.
+    await scratch.query('UPDATE remote_agent_schema_version SET schema_fingerprint = NULL');
+    expect(await dashboardIndexes()).toEqual([]);
+
+    await boot();
+
+    expect(await dashboardIndexes()).toEqual([
+      { index: 'idx_workflow_runs_codebase_started', columns: ['codebase_id', 'started_at'] },
+      { index: 'idx_workflow_runs_codebase_status', columns: ['codebase_id', 'status'] },
+    ]);
   });
 
   test('the victim of a real deadlock reruns its transaction and both commit', async () => {

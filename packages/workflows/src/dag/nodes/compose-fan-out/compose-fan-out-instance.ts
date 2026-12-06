@@ -1,6 +1,6 @@
 import { formatSkipCause } from '../../../skip-cause';
 import { boundaryIdComponent } from '../../../include/inline';
-import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
+import { DAG_RESUME_EVENT_TYPES, foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { attemptSpend } from '../../../run-budget';
 import { nodeInvocationKey } from '../../../node-record-reader';
 import {
@@ -239,7 +239,11 @@ async function readOpenInstanceUsage(
   instance: Pick<InstanceRun, 'scope' | 'scopeName' | 'stepNamePrefix'>
 ): Promise<InstanceRun['priorUsage']> {
   const { ctx } = instance.scope;
-  const rows = await ctx.deps.store.listWorkflowEvents(ctx.workflowRun.id);
+  const runId = ctx.workflowRun.id;
+  const rows =
+    (await ctx.deps.store.listEventsForRuns([runId], DAG_RESUME_EVENT_TYPES, { strict: true })).get(
+      runId
+    ) ?? [];
   let lastTerminal = rows.length - 1;
   while (lastTerminal >= 0) {
     const row = rows[lastTerminal];
@@ -254,7 +258,7 @@ async function readOpenInstanceUsage(
   // segment can span multiple starts, so a recovery start must not reset its spend.
   const snapshot = await foldDagResumeSnapshot(
     rows.slice(lastTerminal + 1).filter(row => row.step_name?.startsWith(instance.stepNamePrefix)),
-    ctx.workflowRun.id
+    runId
   );
   return {
     ...snapshot,

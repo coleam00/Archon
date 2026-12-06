@@ -14,7 +14,12 @@ import {
   type PreparedRunAiConfiguration,
   WorkflowCredentialPreflightError,
 } from '@archon/workflows/run-preflight';
-import { assertRunForgeAccess, ForgeRequirementError } from '@archon/workflows/run-forge-access';
+import {
+  assertRunForgeAccess,
+  ForgeRequirementError,
+  runForgeCliContext,
+} from '@archon/workflows/run-forge-access';
+import { PrHeadUnavailableError, resolvePrHead } from '@archon/workflows/pr-head-start';
 import { assertReadFileSettings, FileSettingError } from '@archon/workflows/pack-settings';
 import {
   requireTerminalStatusWrite,
@@ -52,7 +57,9 @@ import {
   readResourceStartReceiptId,
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
   CHECKOUT_HANDOFF_METADATA_KEY,
+  PR_HEAD_METADATA_KEY,
   type CheckoutHandoffRunMetadata,
+  type PrHeadRunMetadata,
   type PreparedWorkflowLaunch,
   type ResourceStartBindingIntent,
   type ResourceStartDisposition,
@@ -65,13 +72,11 @@ import {
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
+import type { RunModelOverrides } from '@archon/workflows/schemas/model-binding';
+import { startConfiguration } from './start-configuration';
 import type { WorkflowSourceRoots } from '@archon/workflows/workflow-source';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
-import {
-  itemRunConfig,
-  loadWorkflowRunConfigFile,
-  unsealWorkflowRunConfig,
-} from '../config/run-config';
+import { unsealWorkflowRunConfig } from '../config/run-config';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
@@ -93,7 +98,13 @@ import {
 } from './run-ended';
 import { rebuildStart, startFile, type WaitingStart } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
-import { assertLaneStartable, executionLane, handoffIsolation } from './resource-start-lanes';
+import {
+  assertLaneStartable,
+  assertWorktreeStart,
+  executionLane,
+  executionLaneOptions,
+  handoffIsolation,
+} from './resource-start-lanes';
 import { resolveBindingInputs, selectStartedWorkflow } from './binding-workflow';
 import { refuseInPlaceLanding, resolveRunLanding } from './item-landing';
 import {
@@ -215,14 +226,16 @@ function bindingRunMetadata(
   origin: ResourceStartRunMetadata,
   inputs: Record<string, JsonValue>,
   preparedAi: PreparedRunAiConfiguration,
-  handoff: CheckoutHandoffRunMetadata | undefined
+  lane: Pick<BindingLane, 'handoff' | 'prHead'>
 ): Record<string, JsonValue> {
+  const { handoff, prHead } = lane;
   return {
     [RUN_AI_CONFIGURATION_METADATA_KEY]: preparedAi.aiConfigurationSnapshot,
     [WORKFLOW_SOURCE_METADATA_KEY]: sourceRecord,
     [RESOURCE_START_METADATA_KEY]: { ...origin },
     [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: workflow.mutates_checkout !== false,
     ...(handoff ? { [CHECKOUT_HANDOFF_METADATA_KEY]: { ...handoff } } : {}),
+    ...(prHead ? { [PR_HEAD_METADATA_KEY]: prHead } : {}),
     ...observesItemMetadata(workflow),
     ...authoredInputsMetadata(inputs),
     ...(preparedAi.runConfigMetadata
@@ -232,6 +245,13 @@ function bindingRunMetadata(
 }
 
 type PreparationResult = ResourceStartDisposition | HeldPreparation | RefusedPreparation;
+
+/** Where a binding's start works, and the checkout it was given when it was given one. */
+interface BindingLane {
+  isolation: PreparedWorkflowLaunch['execution']['isolation'];
+  handoff?: CheckoutHandoffRunMetadata;
+  prHead?: PrHeadRunMetadata;
+}
 
 /**
  * Freeze one binding's workflow source, inputs and run configuration, then commit it to
@@ -243,7 +263,8 @@ async function prepareBinding(
   intent: ResourceStartBindingIntent,
   identity: BindingIdentity,
   item: WorkflowItem | null,
-  runConfig: WorkflowRunConfigInput | undefined
+  runConfig: WorkflowRunConfigInput | undefined,
+  models: RunModelOverrides | undefined
 ): Promise<PreparationResult> {
   const cwd = await canonicalizeProjectPath(intent.launch.cwd);
 
@@ -265,15 +286,26 @@ async function prepareBinding(
     // run's checkout opens its files there, not here, so its run's own start checks them.
     if (!intent.checkoutFrom) await assertReadFileSettings(cwd, workflow, bindingInputs);
 
-    let isolation: PreparedWorkflowLaunch['execution']['isolation'];
-    let handoff: CheckoutHandoffRunMetadata | undefined;
+    // A pull request's head is read below, once the run's forge credential is known; its
+    // lane is refused here, before the read, when it would have no worktree to cut.
+    let lane: BindingLane | { prHeadOf: PrHeadRunMetadata['pr'] };
     if (intent.checkoutFrom) {
       const chosen = handoffIsolation(intent.checkoutFrom, workflow, codebase);
-      isolation = chosen.isolation;
-      handoff = { ...intent.checkoutFrom, lane: chosen.lane };
+      lane = {
+        isolation: chosen.isolation,
+        handoff: { ...intent.checkoutFrom, lane: chosen.lane },
+      };
+    } else if (intent.checkoutPr) {
+      assertWorktreeStart(
+        workflow,
+        codebase,
+        `pull request #${String(intent.checkoutPr.number)}'s head`
+      );
+      lane = { prHeadOf: intent.checkoutPr };
     } else {
-      isolation = resolveBindingIsolation(intent.launch.isolation, workflow, codebase);
+      const isolation = resolveBindingIsolation(intent.launch.isolation, workflow, codebase);
       await assertLaneStartable(isolation, codebase);
+      lane = { isolation };
     }
 
     source = await finalizeWorkflowSource(host.deps, source, { cwd, codebaseId: codebase.id });
@@ -287,10 +319,16 @@ async function prepareBinding(
       codebaseId: codebase.id,
       userId: intent.runAsUserId,
       runConfig,
+      ...(models === undefined
+        ? {}
+        : { modelOverrideLayer: { kind: 'raw' as const, overrides: models } }),
     });
     // Before admission, so a binding its forge cannot serve never takes a slot.
     const site = { cwd, settingsCwd: cwd, codebaseId: codebase.id, supplied: bindingInputs };
     const inputs = await assertRunForgeAccess(host.deps, workflow, preparedAi, site);
+    const chosen =
+      'prHeadOf' in lane ? await prHeadLane(host, preparedAi, site, lane.prHeadOf) : lane;
+    const { isolation } = chosen;
     const launch: PreparedWorkflowLaunch = {
       version: 2,
       run: {
@@ -306,7 +344,7 @@ async function prepareBinding(
           origin,
           inputs,
           preparedAi,
-          handoff
+          chosen
         ),
         ...(isolation.kind === 'in-place' ? { working_path: cwd } : {}),
       },
@@ -327,6 +365,22 @@ async function prepareBinding(
   });
 }
 
+/**
+ * The lane of a start on a pull request's head: a worktree of its own cut at the head the
+ * forge reports now, the same lane a read-only stage gets on another run's checkout. A
+ * binary that predates `pr_head` cuts the commit too, or fails to find it; it never cuts
+ * the base branch instead.
+ */
+async function prHeadLane(
+  host: WorkflowHost,
+  preparedAi: PreparedRunAiConfiguration,
+  site: { cwd: string; codebaseId: string },
+  pr: PrHeadRunMetadata['pr']
+): Promise<BindingLane> {
+  const prHead = await resolvePrHead(await runForgeCliContext(host.deps, preparedAi, site), pr);
+  return { isolation: { kind: 'worktree', fromBranch: prHead.commit }, prHead };
+}
+
 async function prepareClaimedBinding(
   host: ResourceStartHost,
   intent: ResourceStartBindingIntent,
@@ -338,17 +392,10 @@ async function prepareClaimedBinding(
       throw new Error('The configured run-as user no longer exists.');
     }
     stage = 'run_configuration';
-    // The item's own config wins over `configSource`: a binding file's config is written
-    // once for the install (`pack bindings --config`), a default for an item's first run,
-    // not a change to this item's config.
     const found = await bindingItem(host, intent, identity.receiptId);
-    const runConfig =
-      (found ? itemRunConfig(found.item.key, found.runs) : undefined) ??
-      (intent.launch.configSource
-        ? await loadWorkflowRunConfigFile(intent.launch.configSource)
-        : undefined);
+    const { runConfig, models } = await startConfiguration(intent, found);
     stage = 'launch_preparation';
-    return await prepareBinding(host, intent, identity, found?.item ?? null, runConfig);
+    return await prepareBinding(host, intent, identity, found?.item ?? null, runConfig, models);
   } catch (error) {
     if (host.engineChanged?.())
       return await leaveForInstalledEngine(
@@ -368,9 +415,7 @@ async function prepareClaimedBinding(
         retryable: false,
         error: preparationStageFailure(stage),
         ...preparationRefusal(error, stage),
-        ...(error instanceof ForgeRequirementError
-          ? { forgeRefusal: { pack: error.packKey, failures: error.failures } }
-          : {}),
+        ...forgeRefusalOf(error, intent),
       });
     } catch (statusError) {
       throw new AggregateError(
@@ -382,8 +427,21 @@ async function prepareClaimedBinding(
   }
 }
 
+/**
+ * The forge refusal a rejected preparation stores: the pack's forge needs, or the head of
+ * the pull request a `checkout: pr-head` start was for, named by its workflow.
+ */
+function forgeRefusalOf(error: unknown, intent: ResourceStartBindingIntent) {
+  if (error instanceof ForgeRequirementError)
+    return { forgeRefusal: { pack: error.packKey, failures: error.failures } };
+  if (error instanceof PrHeadUnavailableError)
+    return { forgeRefusal: { pack: intent.launch.workflowName, failures: [error.failure] } };
+  return {};
+}
+
 /** Why a rejected preparation refused its start, and the setting when a file names none. */
 function preparationRefusal(error: unknown, stage: PreparationStage) {
+  if (error instanceof PrHeadUnavailableError) return { refusal: 'checkout_refused' } as const;
   if (error instanceof FileSettingError)
     return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
   if (error instanceof NoDefaultProviderError) return { refusal: 'no_default_provider' } as const;
@@ -494,6 +552,9 @@ async function preparePendingBinding(
   }
   if (disposition.status === 'admitted')
     await startAdmittedRequest(host, failures, disposition.requestId, receiptId);
+  // Now, not at the next drain, which a crash before this leaves it to.
+  if (disposition.status === 'refused' && disposition.atLimitReceiptId !== undefined)
+    await preparePendingBindings(host, failures, pass, [disposition.atLimitReceiptId]);
 }
 
 /** One drain pass's trigger directory, read at most once, and how a rebuild reads a cause. */
@@ -878,9 +939,7 @@ async function prepareAdmittedResourceSubmission(
       preparedAiConfiguration,
       codebaseId: codebase.id,
       baseBranch,
-      ownedWorktree: execution.ownedWorktree,
-      ...(execution.cutFromCommit !== undefined ? { cutFromCommit: execution.cutFromCommit } : {}),
-      resolvedBaseBranch: execution.resolvedBaseBranch,
+      ...executionLaneOptions(execution),
       // A hand-off lane too: it keeps the handed-on checkout and proposes against the base.
       ...(baseOverride ? { baseOverride } : {}),
       resolveChildIsolation: createCodebaseChildResolver(

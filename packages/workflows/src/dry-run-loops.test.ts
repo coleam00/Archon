@@ -5,6 +5,208 @@ import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 const { commandFiles } = useDryRunFiles();
 
 describe('dry-run loops', () => {
+  test('attention and fan-out consumers select their local sequence entry', async () => {
+    const workflow = makeTestWorkflow({
+      name: 'sequence-consumers',
+      nodes: [
+        {
+          id: 'rounds',
+          loop_group: {
+            until: 'DONE',
+            max_iterations: 2,
+            nodes: [
+              { id: 'children', workflow: 'other', fan_out: { items: '["a", "b"]' } },
+              { id: 'answer', wait: { attention: 'Answer' }, depends_on: ['children'] },
+              { id: 'finish', prompt: 'Answer: $answer.output.text', depends_on: ['answer'] },
+            ],
+          },
+        },
+      ],
+    });
+    const result = await dryRunWorkflow({
+      workflow,
+      iterationStubs: {
+        children: [
+          ['first-a', 'first-b'],
+          ['last-a', 'last-b'],
+        ],
+        answer: [{ text: 'revise' }, { text: 'accept' }],
+        finish: ['continue', 'DONE'],
+      },
+    });
+    expect(result.outcome).toBe('completed');
+    expect(
+      result.trace.filter(entry => entry.nodeId === 'children').map(entry => entry.output)
+    ).toEqual(['["first-a","first-b"]', '["last-a","last-b"]']);
+    expect(
+      result.trace.filter(entry => entry.nodeId === 'finish').map(entry => entry.resolvedText)
+    ).toEqual(['Answer: revise', 'Answer: accept']);
+    const invalid = await dryRunWorkflow({
+      workflow,
+      iterationStubs: { children: [['only-one']] },
+    });
+    expect(invalid.outcome).toBe('failed');
+  });
+  test('selects single-node sequence entries by its own iteration and certifies reached entries', async () => {
+    const workflow = makeTestWorkflow({
+      name: 'sequence-loop',
+      nodes: [
+        {
+          id: 'review',
+          loop: { prompt: 'review $LOOP_PREV_OUTPUT', max_iterations: 4, until_field: 'done' },
+          output_format: {
+            type: 'object',
+            properties: { done: { type: 'boolean' }, note: { type: 'string' } },
+            required: ['done', 'note'],
+          },
+        },
+      ],
+    });
+    const result = await dryRunWorkflow({
+      workflow,
+      iterationStubs: {
+        review: [
+          { done: false, note: 'first' },
+          { done: false, note: 'second' },
+          { done: true, note: 'accepted' },
+          'unreachable-invalid',
+        ],
+      },
+    });
+    expect(result.outcome).toBe('completed');
+    expect(result.trace[0]?.resolvedText).toBe('review {"done":false,"note":"second"}');
+    expect(result.trace[0]?.output).toBe('{"done":true,"note":"accepted"}');
+    expect(result.unusedStubs).toEqual([]);
+    const failed = await dryRunWorkflow({
+      workflow,
+      iterationStubs: {
+        review: [
+          { done: false, note: 'first' },
+          { done: true, note: 7 },
+        ],
+      },
+    });
+    expect(failed.outcome).toBe('failed');
+  });
+
+  test('a skipped body node selects by iteration, not its number of visits', async () => {
+    const workflow = makeTestWorkflow({
+      name: 'sequence-skips',
+      nodes: [
+        {
+          id: 'rounds',
+          loop_group: {
+            until: 'DONE',
+            max_iterations: 3,
+            nodes: [
+              { id: 'switch', prompt: 'switch' },
+              {
+                id: 'optional',
+                prompt: 'work',
+                when: '$switch.output.take == true',
+                depends_on: ['switch'],
+              },
+              {
+                id: 'finish',
+                prompt: 'finish',
+                trigger_rule: 'all_done',
+                depends_on: ['optional'],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const result = await dryRunWorkflow({
+      workflow,
+      iterationStubs: {
+        switch: [{ take: true }, { take: false }, { take: true }],
+        optional: ['first', 'skipped', 'third'],
+        finish: ['continue', 'continue', 'DONE'],
+        unused: ['never'],
+      },
+    });
+    expect(result.outcome).toBe('completed');
+    expect(
+      result.trace.filter(entry => entry.nodeId === 'optional').map(entry => entry.output)
+    ).toEqual(['first', undefined, 'third']);
+    expect(result.unusedStubs).toEqual(['unused']);
+  });
+
+  test('nested groups restart inner sequences on every outer iteration', async () => {
+    const workflow = makeTestWorkflow({
+      name: 'nested-sequence',
+      nodes: [
+        {
+          id: 'outer',
+          loop_group: {
+            until: 'OUTER_DONE',
+            max_iterations: 2,
+            nodes: [
+              {
+                id: 'inner',
+                loop_group: {
+                  until: 'INNER_DONE',
+                  max_iterations: 3,
+                  nodes: [{ id: 'work', prompt: 'work' }],
+                },
+              },
+              { id: 'finish', prompt: 'finish', depends_on: ['inner'] },
+            ],
+          },
+        },
+      ],
+    });
+    const result = await dryRunWorkflow({
+      workflow,
+      iterationStubs: { work: ['first', 'INNER_DONE'], finish: ['continue', 'OUTER_DONE'] },
+    });
+    expect(result.outcome).toBe('completed');
+    expect(
+      result.trace.filter(entry => entry.nodeId === 'work').map(entry => entry.output)
+    ).toEqual(['first', 'INNER_DONE', 'first', 'INNER_DONE']);
+  });
+
+  test('a single-node loop restarts its own sequence within every outer round', async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'nested-single-loop',
+        nodes: [
+          {
+            id: 'outer',
+            loop_group: {
+              until: 'OUTER_DONE',
+              max_iterations: 2,
+              nodes: [
+                { id: 'inner', loop: { prompt: 'review', until: 'INNER_DONE', max_iterations: 2 } },
+                { id: 'finish', prompt: 'finish', depends_on: ['inner'] },
+              ],
+            },
+          },
+        ],
+      }),
+      iterationStubs: { inner: ['first', 'INNER_DONE'], finish: ['continue', 'OUTER_DONE'] },
+    });
+    expect(result.outcome).toBe('completed');
+    expect(
+      result.trace.filter(entry => entry.nodeId === 'inner').map(entry => entry.output)
+    ).toEqual(['INNER_DONE', 'INNER_DONE']);
+  });
+
+  test('programmatic declarations reject overlap and empty sequences', async () => {
+    const workflow = makeTestWorkflow({
+      name: 'ambiguous-stubs',
+      nodes: [{ id: 'work', prompt: 'work' }],
+    });
+    await expect(
+      dryRunWorkflow({
+        workflow,
+        stubs: { work: 'static' },
+        iterationStubs: { work: ['sequence'] },
+      })
+    ).rejects.toThrow('both');
+    await expect(dryRunWorkflow({ workflow, iterationStubs: { work: [] } })).rejects.toThrow();
+  });
   test('simulates loop completion and max-iteration failure', async () => {
     const completing = makeTestWorkflow({
       name: 'loop-ok',
@@ -400,5 +602,126 @@ describe('dry-run loops', () => {
     expect(
       result.trace.filter(entry => entry.nodeId === 'polish').map(entry => entry.resolvedText)
     ).toEqual(['outer: [] inner: []', 'outer: [A-OUT] inner: []']);
+  });
+
+  test('clears a nested loop_group export when skipped or failed in a later outer round (#6808)', async () => {
+    const cwd = commandFiles({});
+
+    // Case 1: nested group exports in outer round 1, then skips in outer round 2.
+    const skipWorkflow = makeTestWorkflow({
+      name: 'nested-skip-export',
+      nodes: [
+        { id: 's', prompt: 'source' },
+        {
+          id: 'outer',
+          depends_on: ['s'],
+          loop_group: {
+            max_iterations: 2,
+            until: 'NEVER',
+            on_exhausted: 'complete',
+            nodes: [
+              {
+                id: 'inner',
+                when: "$LOOP_PREV.marker.output != 'MARK'",
+                loop_group: {
+                  max_iterations: 1,
+                  until: 'INNER_DONE',
+                  nodes: [{ id: 'owner', prompt: 'owner', context: { resume: 's' } }],
+                },
+              },
+              { id: 'marker', prompt: 'marker', depends_on: ['inner'], trigger_rule: 'all_done' },
+              {
+                id: 'report',
+                prompt: 'report',
+                depends_on: ['inner'],
+                trigger_rule: 'all_done',
+                when: "$LOOP_PREV.marker.output == 'MARK'",
+                context: { resume: 's' },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const skipResult = await dryRunWorkflow({
+      workflow: skipWorkflow,
+      cwd,
+      stubs: { s: 'S', owner: 'INNER_DONE', marker: 'MARK', report: 'R' },
+    });
+    const skipReport = skipResult.trace.find(
+      entry => entry.nodeId === 'report' && entry.iteration === 2
+    );
+    expect(skipReport?.state).toBe('stubbed');
+    expect(skipReport?.session).toEqual({ source: 's', continues: 's' });
+
+    // Case 2: nested group exports in outer round 1, then fails (unmet until) in outer round 2.
+    const failWorkflow = makeTestWorkflow({
+      name: 'nested-fail-export',
+      nodes: [
+        { id: 's', prompt: 'source' },
+        {
+          id: 'outer',
+          depends_on: ['s'],
+          loop_group: {
+            max_iterations: 2,
+            until: 'NEVER',
+            on_exhausted: 'complete',
+            nodes: [
+              { id: 'phase', prompt: 'phase' },
+              {
+                id: 'inner',
+                depends_on: ['phase'],
+                loop_group: {
+                  max_iterations: 1,
+                  until: 'INNER_DONE',
+                  nodes: [
+                    { id: 'owner', prompt: 'owner', context: { resume: 's' } },
+                    {
+                      id: 'ok',
+                      prompt: 'ok',
+                      depends_on: ['owner'],
+                      when: "$phase.output == 'PASS'",
+                    },
+                    {
+                      id: 'bad',
+                      prompt: 'bad',
+                      depends_on: ['owner'],
+                      when: "$phase.output == 'FAIL'",
+                    },
+                  ],
+                },
+              },
+              {
+                id: 'report',
+                prompt: 'report',
+                depends_on: ['inner'],
+                trigger_rule: 'all_done',
+                when: "$phase.output == 'FAIL'",
+                context: { resume: 's' },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const failResult = await dryRunWorkflow({
+      workflow: failWorkflow,
+      cwd,
+      stubs: { s: 'S', owner: 'WORK', ok: 'INNER_DONE', bad: 'STILL_BROKEN', report: 'R' },
+      iterationStubs: { phase: ['PASS', 'FAIL'] },
+    });
+    const failInnerRound1 = failResult.trace.find(
+      entry => entry.nodeId === 'inner' && entry.iteration === 1
+    );
+    expect(failInnerRound1?.state).toBe('completed');
+    const failInnerRound2 = failResult.trace.find(
+      entry => entry.nodeId === 'inner' && entry.iteration === 2
+    );
+    expect(failInnerRound2?.state).toBe('failed');
+    const failReport = failResult.trace.find(
+      entry => entry.nodeId === 'report' && entry.iteration === 2
+    );
+    expect(failReport?.state).toBe('stubbed');
+    expect(failReport?.session).toEqual({ source: 's', continues: 's' });
   });
 });

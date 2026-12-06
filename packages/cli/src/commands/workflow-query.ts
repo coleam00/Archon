@@ -8,6 +8,7 @@ import {
   attentionQueueSource,
   projectRefForCodebase,
 } from '@archon/core/operations/attention-queue';
+import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { readItem, readItemOfRun } from '@archon/workflows/item-read';
 import { itemReadLines } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
@@ -27,6 +28,7 @@ import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/w
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { withRunDetail } from './workflow-node-summaries';
+import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { formatAge, getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
 import {
@@ -254,7 +256,7 @@ export async function workflowRunsCommand(
   }
   const codebase = await findRunsCodebase(host, cwd, opts);
   if (codebase instanceof Error) return refuseRuns(opts, codebase);
-  // The open-work inbox contains terminal failed runs with no adopter or successor.
+  // The open-work inbox contains failed runs with no adopter or holding item end.
   try {
     if (opts.item !== undefined) return await readItemCommand(host, opts.item, opts, codebase);
     if (opts.open) return await listOpenWorkRuns(host, opts, codebase);
@@ -383,15 +385,16 @@ async function listOpenWorkRuns(
   opts: RunsOptions,
   codebase: RunsCodebase
 ): Promise<number> {
-  const runs = await host.deps.store.findOpenWorkRuns({
+  const runs = await readOpenWorkRuns(host.deps.store, {
     codebaseId: codebase?.id,
     limit: opts.limit ?? 20,
   });
   const report = await listedRunThroughput(host, runs, opts);
+  const items = await runItemsOf(host, runs);
   if (opts.json) {
     await writeJsonLine({
       ...(report ? { throughput: report.throughput } : {}),
-      runs: report?.runs ?? (opts.verbose ? await withRunDetail(host, runs) : runs),
+      runs: items.named(report?.runs ?? (opts.verbose ? await withRunDetail(host, runs) : runs)),
       total: runs.length,
       scopeFallback: !opts.all && !codebase,
     });
@@ -406,7 +409,7 @@ async function listOpenWorkRuns(
   for (const run of runs) {
     printListedRunThroughput(run.id, report?.runs);
     console.log(
-      `  ${run.id.slice(0, 8)}  ${run.workflow_name}${authoredOutcome(run)}  (${formatAge(run.started_at)})  adopt: workflow run <name> --adopt ${run.id}`
+      `  ${run.id.slice(0, 8)}  ${items.cell(run.id)}${run.workflow_name}${authoredOutcome(run)}  (${formatAge(run.started_at)})  adopt: workflow run <name> --adopt ${run.id}`
     );
   }
   printModelThroughput(report?.throughput);
@@ -444,6 +447,7 @@ async function listRecentRuns(
 
   const report = await listedRunThroughput(host, result.runs, opts);
 
+  const items = await runItemsOf(host, result.runs);
   if (opts.json) {
     // An events-query failure propagates to the CLI's `{ok:false}` handler, as it does
     // on the `--open` path: runs with silently empty `nodes` would read as unstarted.
@@ -451,7 +455,7 @@ async function listRecentRuns(
       report?.runs ?? (opts.verbose ? await withRunDetail(host, result.runs) : result.runs);
     await writeJsonLine({
       ...result,
-      runs,
+      runs: items.named(runs),
       scopeFallback,
       ...(report ? { throughput: report.throughput } : {}),
     });
@@ -471,7 +475,7 @@ async function listRecentRuns(
     const activeNodes =
       run.active_nodes.length > 0 ? ` · active node(s): ${run.active_nodes.join(', ')}` : '';
     console.log(
-      `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow_name}${activeNodes}${operatorPauseMark(run)}${authoredOutcome(run)}  (${formatAge(run.started_at)})`
+      `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${items.cell(run.id)}${run.workflow_name}${activeNodes}${operatorPauseMark(run)}${authoredOutcome(run)}  (${formatAge(run.started_at)})`
     );
   }
   printModelThroughput(report?.throughput);

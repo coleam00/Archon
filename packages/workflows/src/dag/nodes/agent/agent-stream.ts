@@ -3,6 +3,7 @@ import { DEFAULT_TOOL_CALL_ATTENTION_MS } from '../../../schemas/run-config';
 import type {
   IAgentProvider,
   MessageChunk,
+  ProviderAdmissionEvent,
   ProviderCapabilities,
   ResolvedModel,
   ResultChunk,
@@ -38,6 +39,7 @@ import {
   type WatchdogReset,
   type StructuredOutputPass,
   providerReportedFailure,
+  admissionWait,
   assertResultBeforeSettlement,
   isProviderEvent,
 } from '../../ai-turn';
@@ -133,11 +135,14 @@ function passChunks(
   pc: AgentPassContext,
   prompt: string,
   pass: StructuredOutputPass,
-  stallMessages: StallMessagePass
+  stallMessages: StallMessagePass,
+  onAdmission: (event: ProviderAdmissionEvent) => void
 ): AsyncGenerator<MessageChunk> {
-  const queryOptions: SendQueryOptions = stallMessages.turnMessages
-    ? { ...pc.queryOptions, turnMessages: stallMessages.turnMessages }
-    : pc.queryOptions;
+  const queryOptions: SendQueryOptions = {
+    ...pc.queryOptions,
+    onAdmission,
+    ...(stallMessages.turnMessages ? { turnMessages: stallMessages.turnMessages } : {}),
+  };
   // A same-session correction continues the thread this attempt wrote seconds ago, never a
   // fork of it. A stale-resume fallback would start a fresh session holding only the
   // correction text, so a failed resume here surfaces as the error it is.
@@ -170,9 +175,10 @@ export async function runStreamPass(
   const stallMessages = pc.stallMessenger.openPass();
   const providerEvents = createPassEventHandler(pc, state, stallMessages);
   const shouldStopStream = stopCheck(pc, state, providerEvents, stallMessages);
+  const admission = admissionWait();
   try {
     for await (const msg of withIdleTimeout(
-      passChunks(pc, prompt, pass, stallMessages),
+      passChunks(pc, prompt, pass, stallMessages, admission.onAdmission),
       pc.idleTimeoutMs,
       () => onIdleTimeout(pc, state),
       (msg, resetAt) => {
@@ -184,7 +190,9 @@ export async function runStreamPass(
         !state.awaitingSettlement &&
         (providerEvents.hasOpenTools() ||
           (pc.capabilities.backgroundWork === 'reported' &&
-            providerEvents.liveSubtaskIds().length > 0)),
+            providerEvents.liveSubtaskIds().length > 0))
+          ? Infinity
+          : admission.heldUntil(),
       shouldStopStream
     )) {
       state.awaitingSettlement = awaitingTurnSettlement(state.awaitingSettlement, msg);
@@ -265,6 +273,8 @@ function createPassEventHandler(
 ): ProviderEventHandler {
   const { ctx, nodeContext } = pc;
   const { platform, conversationId } = ctx;
+  // Marks the sends that relay this node's text; see `WorkflowMessageMetadata.nodeText`.
+  const nodeText = { nodeText: { stepName: pc.stepName } };
   return createProviderEventHandler({
     toolAttention: ctx.toolAttention.createStream({
       nodeId: pc.stepName,
@@ -292,7 +302,7 @@ function createPassEventHandler(
     onMessageText: async text => {
       state.outputText += text; // ALWAYS capture for $node_id.output
       if (pc.streamingMode === 'stream') {
-        await safeSendMessage(platform, conversationId, text, nodeContext);
+        await safeSendMessage(platform, conversationId, text, nodeContext, nodeText);
       } else {
         state.batchMessages.push(text);
       }
@@ -306,7 +316,8 @@ function createPassEventHandler(
         platform,
         conversationId,
         state.batchMessages.join('\n\n'),
-        nodeContext
+        nodeContext,
+        nodeText
       );
       state.batchMessages.length = 0;
     },
@@ -424,7 +435,7 @@ function recordResult(
   if (msg.stopReason !== undefined) state.stopReason = msg.stopReason;
   if (msg.numTurns !== undefined) state.numTurns = msg.numTurns;
   // Assigned UNCONDITIONALLY. A guarded assignment cannot CLEAR a stale value:
-  // Pi/Copilot reask loops yield several result chunks, and Pi omits resolvedModel
+  // Pi's reask loop yields several result chunks, and Pi omits resolvedModel
   // when its later assistant message has no responseModel — so an earlier attempt's
   // model would be persisted as the final attempt's answer. Fabricated attribution
   // is the exact defect #2314 exists to prevent; absence must stay absence.

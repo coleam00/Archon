@@ -162,8 +162,7 @@ async function loadAssistantLoginDeps(env: NodeJS.ProcessEnv): Promise<Assistant
     vendor,
     connectedVendors,
     unconsumedConnectionReason,
-    // The factory, not getAgentProvider: a credential check is not a run, so it must not
-    // log the deprecation notice the Provider support check already shows.
+    // The factory, not getAgentProvider: a credential check is not a run.
     provider: registration.factory(),
   };
 }

@@ -43,6 +43,7 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from './schemas/workflow-run';
+import { readRunItemId } from './item-of-run';
 import { workflowRunStatusSchema } from './schemas/run-status';
 import { stoppedLimitSchema, stoppedRefusalSchema } from './schemas/run-metadata';
 import { bindingRefusalSchema } from './schemas/binding-refusal';
@@ -52,6 +53,7 @@ import { givenUpAttention } from './given-up-attention';
 import { stateProjectKeySchema } from './state-document-store';
 import type { AttentionQueueCounts } from './attention-counts';
 import type { IWorkflowStore } from './store';
+import type { AttentionScope } from './attention-scope';
 import { isItemWithoutRunRef } from './attention-item-refs';
 import { limitFailureProvider } from './node-record-reader';
 
@@ -529,9 +531,12 @@ export interface AttentionQueueSource {
    * The open items no run holds: the asks completed runs left, their overdue waits and the
    * items they stopped (`openAskItems`, `overdueWaitItems`, `stoppedItems` in
    * `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
-   * that does not read is reported in its place.
+   * that does not read is reported in its place. With `scope`, stopped items only for the
+   * stops it covers (`AttentionScope`); a stopped item outside it is absent, open or not.
    */
-  itemsWithoutRun?(): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
+  itemsWithoutRun?(
+    scope?: AttentionScope
+  ): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
   /** Without it the queue lists no `owner_lost` items and an item read observes no owners. */
   ownerLost?: OwnerObserver;
 }
@@ -576,24 +581,22 @@ export async function runProject(
 }
 
 /**
- * The item a run works on: its own, else its top-level run's, since a `workflow:` child
- * records none. Null when no run on the way records one, or a parent row does not read
- * (its own queue entry reports that).
+ * The item a run works on: its root's, by the shared `readRunItemId` walk. An unreadable
+ * parent ends the walk without inventing an item (its own queue entry reports that).
  */
 async function runItemId(
   store: Pick<IWorkflowStore, 'getWorkflowRunForAttention'>,
   run: WorkflowRun
 ): Promise<string | null> {
-  let current = run;
-  const visited = new Set([run.id]);
-  while (current.item_id === null && current.parent_run_id !== null) {
-    if (visited.has(current.parent_run_id)) return null;
-    visited.add(current.parent_run_id);
-    const parent = await store.getWorkflowRunForAttention(current.parent_run_id);
-    if (parent === null || isAttentionDegraded(parent)) return null;
-    current = parent;
-  }
-  return current.item_id;
+  return readRunItemId(
+    {
+      getWorkflowRun: async id => {
+        const parent = await store.getWorkflowRunForAttention(id);
+        return parent === null || isAttentionDegraded(parent) ? null : parent;
+      },
+    },
+    run
+  );
 }
 
 async function itemFor(

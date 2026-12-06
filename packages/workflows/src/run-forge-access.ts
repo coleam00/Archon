@@ -167,28 +167,8 @@ export async function assertRunForgeAccess<
   }
   const target = await forgeTarget(workflow, needs.repository, site);
   if ('reason' in target) refuse([target]);
-  const cliCommand = readArchonCliCommand();
-  if (cliCommand === undefined) {
-    refuse([
-      {
-        reason: 'no_forge_path',
-        message: 'this host publishes no ARCHON_CLI_COMMAND for the forge',
-        remedy: 'Start the run through the archon CLI or server, which publish it.',
-      },
-    ]);
-  }
-  // The env the run's script nodes call the forge with: the host's, the run's configured
-  // env, and the run's GitHub credential (an App installation token, a per-user token or
-  // the per-user scrub). The handoff keeps the CLI's env files from replacing that
-  // credential, as WORKFLOW_ID does for the run's own forge calls.
-  const layered = await resolveWorkflowGithubEnvironment(
-    deps,
-    site.codebaseId,
-    prepared.executionUserId,
-    prepared.config
-  );
-  const env = { ...process.env, ...layered.envVars, [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' };
-  const context = { cliCommand, env, cwd: site.cwd };
+  const context = await runForgeCliContext(deps, prepared, site);
+  if ('reason' in context) refuse([context]);
   if ('repo' in target) {
     // The run acts on this repository, so no other remote of the checkout can stand in.
     const failure = await check({ repo: target.repo, operations: needs.operations }, context);
@@ -204,6 +184,37 @@ export async function assertRunForgeAccess<
     failures.push({ remote: name, ...failure });
   }
   refuse(failures);
+}
+
+/**
+ * How a start reaches `archon forge` as its run will: the same executable, the host's env
+ * with the run's configured env and its GitHub credential (an App installation token, a
+ * per-user token or the per-user scrub) layered on, in the project checkout. The handoff
+ * keeps the CLI's env files from replacing that credential, as WORKFLOW_ID does for the
+ * run's own forge calls. A host that publishes no CLI command has no forge path.
+ */
+export async function runForgeCliContext(
+  deps: WorkflowGithubDeps,
+  /** The run's prepared configuration, before its GitHub credential is layered. */
+  prepared: { readonly config: WorkflowEnvironment; readonly executionUserId?: string },
+  site: Pick<RunForgeAccessSite, 'cwd' | 'codebaseId'>
+): Promise<ForgeCliContext | ForgeRequirementFailure> {
+  const cliCommand = readArchonCliCommand();
+  if (cliCommand === undefined) {
+    return {
+      reason: 'no_forge_path',
+      message: 'this host publishes no ARCHON_CLI_COMMAND for the forge',
+      remedy: 'Start the run through the archon CLI or server, which publish it.',
+    };
+  }
+  const layered = await resolveWorkflowGithubEnvironment(
+    deps,
+    site.codebaseId,
+    prepared.executionUserId,
+    prepared.config
+  );
+  const env = { ...process.env, ...layered.envVars, [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' };
+  return { cliCommand, env, cwd: site.cwd };
 }
 
 /**
@@ -370,6 +381,7 @@ export async function forgeThroughCli(
         stdout: 'pipe',
         stderr: 'ignore',
         timeout: CHECK_TIMEOUT_MS,
+        windowsHide: true,
       });
     } catch (error) {
       return {

@@ -363,6 +363,18 @@ function matchesLogs(request: OpRequest<'checks.logs'>, value: OpValue<'checks.l
   );
 }
 
+/**
+ * A create that names labels is answered `applied` only with every one of them on the item,
+ * fresh or recovered. A recovery never adds them, so a recovered item without them is a
+ * failure the plugin reports, not an applied answer.
+ */
+function createAnswersLabels(
+  request: OpRequest<'workitem.create'>,
+  value: OpValue<'workitem.create'>
+): boolean {
+  return (request.labels ?? []).every(name => value.labels?.includes(name));
+}
+
 /** One matcher per operation: each checks a successful result against the request that asked for it. */
 const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   resolve: (request, value, { metadata, host }) =>
@@ -387,6 +399,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'workitem.search': matchesSearch,
   'repo.overview': matchesOverview,
   'pr.merge-state': byRef,
+  'pr.head': (request, value) => sameRef(value.pr, request.ref),
   'pr.files': byRef,
   'repo.file': (request, value) =>
     sameRepo(value.repo, request.repo) &&
@@ -418,7 +431,8 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     (!value.changed ||
       (value.workitem.state === 'open' &&
         value.titleDigest === contentDigest(request.title) &&
-        value.bodyDigest === contentDigest(request.body))),
+        value.bodyDigest === contentDigest(request.body))) &&
+    createAnswersLabels(request, value),
   'workitem.labels.set': (request, value) =>
     sameTarget(value.target, request.ref) &&
     sameRef(value.workitem.ref, request.ref) &&
@@ -524,6 +538,25 @@ function matchesResult(request: ForgeRequest, result: ForgeResult, context: Matc
  * plugin that omits it has not said whether anything was written, and the caller
  * gets `outcome_unknown` instead of a refusal it did not earn.
  */
+/**
+ * The result field a mismatched response failed on, when that one field explains it, so the
+ * invalid-response error can name it. Only the field, never its value: plugin output may
+ * carry anything. A labelled create from a plugin that predates `labels` fails here.
+ */
+export function mismatchedResultField(
+  request: ForgeRequest,
+  response: ForgeResponse
+): string | undefined {
+  if (
+    response.ok &&
+    request.op === 'workitem.create' &&
+    response.result.op === 'workitem.create' &&
+    !createAnswersLabels(request, response.result.value)
+  )
+    return 'labels';
+  return undefined;
+}
+
 export function matchesForgeOperationResponse(
   request: ForgeRequest,
   response: ForgeResponse,

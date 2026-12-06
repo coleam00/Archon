@@ -44,7 +44,9 @@ const mockWatchRunLiveOwner = mock(
     return Promise.resolve({ kind: 'attached', handle: { unsubscribe } });
   }
 );
+let ownedInProcess = new Set<string>();
 mock.module('./run-live-owner', () => ({
+  isRunOwnedByThisProcess: (runId: string): boolean => ownedInProcess.has(runId),
   watchRunLiveOwner: mockWatchRunLiveOwner,
 }));
 
@@ -118,6 +120,7 @@ beforeEach(() => {
   mockGetWorkflowRun.mockClear();
   doorbell = undefined;
   reachableOwners = null;
+  ownedInProcess = new Set();
   ownerEvents.clear();
   ownerUnsubscribes.length = 0;
   mockWatchRunLiveOwner.mockClear();
@@ -1029,8 +1032,30 @@ describe('observeRunOwner', () => {
     const run = putRun('live');
 
     expect(await observeRunOwner(store, run)).toBe('reachable');
+    expect(mockWatchRunLiveOwner).toHaveBeenCalledTimes(1);
     expect(ownerUnsubscribes).toHaveLength(1);
     expect(ownerUnsubscribes[0]).toHaveBeenCalledTimes(1);
+  });
+
+  test('a run this process owns is reachable without a probe', async () => {
+    ownedInProcess = new Set(['hosted']);
+    reachableOwners = new Set();
+
+    expect(await observeRunOwner(store, putRun('hosted'))).toBe('reachable');
+    expect(mockWatchRunLiveOwner).not.toHaveBeenCalled();
+  });
+
+  test('a paused parent whose sub-run this process owns is reachable without a probe', async () => {
+    const parent = putRun('parent', {
+      status: 'paused',
+      metadata: gate({ type: 'child_workflow', nodeId: 'sub', childRunId: 'child' }),
+    });
+    putRun('child', { status: 'running', parent_run_id: 'parent' });
+    ownedInProcess = new Set(['child']);
+    reachableOwners = new Set();
+
+    expect(await observeRunOwner(store, parent)).toBe('reachable');
+    expect(mockWatchRunLiveOwner).not.toHaveBeenCalled();
   });
 
   test('a local owner absent on two reads is unreachable, and the row is untouched', async () => {

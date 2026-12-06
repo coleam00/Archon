@@ -28,6 +28,8 @@ export type LoopGroupBodyResult = NodeExecutionResult &
     suspensionPoint?: 'approval' | 'wait';
     /** The iteration limit the group ran out at; set only when it exhausted. */
     maxIterations?: number;
+    /** Owner branches a completed group's export gave up (`resolveGroupExport`). */
+    sessionDroppedBranches?: string[];
   };
 
 export interface LoopGroupProgress {

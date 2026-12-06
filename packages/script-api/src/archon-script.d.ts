@@ -651,6 +651,30 @@ declare module 'archon:script' {
         readonly merge_commit: string | null;
       };
     };
+    'pr.head': {
+      readonly request: {
+        readonly ref: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+          };
+          readonly number: number;
+        };
+      };
+      readonly result: {
+        readonly pr: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+          };
+          readonly number: number;
+        };
+        readonly revision: string;
+        readonly ref: string;
+      };
+    };
     'pr.files': {
       readonly request: {
         readonly ref: {
@@ -1342,6 +1366,7 @@ declare module 'archon:script' {
         readonly title: string;
         readonly body: string;
         readonly marker: string;
+        readonly labels?: ReadonlyArray<string>;
       };
       readonly result: {
         readonly target: {
@@ -1374,6 +1399,7 @@ declare module 'archon:script' {
         readonly markerDigest: string;
         readonly titleDigest: string;
         readonly bodyDigest: string;
+        readonly labels?: ReadonlyArray<string>;
       };
     };
     'workitem.close': {
@@ -2487,6 +2513,11 @@ declare module 'archon:script' {
       readonly outcome: string | null;
       readonly startedAt: string;
       readonly completedAt: string | null;
+      readonly cancelledByNode: {
+        readonly nodeId: string;
+        readonly reason: string;
+      } | null;
+      readonly observes: boolean;
       readonly cause: {
         readonly kind: 'run_ended';
         readonly runId: string;
@@ -2498,6 +2529,10 @@ declare module 'archon:script' {
         readonly kind: 'run_fired';
         readonly runId: string;
         readonly node: string | null;
+      } | {
+        readonly kind: 'start_limit';
+        readonly limit: string;
+        readonly receiptId: string;
       } | {
         readonly kind: 'receipt';
         readonly receiptId: string;
@@ -2551,10 +2586,23 @@ declare module 'archon:script' {
         readonly added: number;
         readonly removed: number;
       } | null;
+      readonly prHead: {
+        readonly pr: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+          };
+          readonly number: number;
+        };
+        readonly commit: string;
+        readonly ref: string;
+      } | null;
     }>;
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
       readonly workflow: string | null;
+      readonly role: 'step' | 'observer';
       readonly resource: string;
       readonly hostId: string;
       readonly queuedAt: string;
@@ -2944,6 +2992,10 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly workflow: string;
         };
+        readonly atLimit?: {
+          readonly receiptId: string;
+          readonly workflow: string;
+        };
         readonly fileSetting?: {
           readonly setting: string;
           readonly path: string;
@@ -3324,6 +3376,11 @@ declare module 'archon:script' {
         readonly outcome: string | null;
         readonly startedAt: string;
         readonly completedAt: string | null;
+        readonly cancelledByNode: {
+          readonly nodeId: string;
+          readonly reason: string;
+        } | null;
+        readonly observes: boolean;
         readonly cause: {
           readonly kind: 'run_ended';
           readonly runId: string;
@@ -3335,6 +3392,10 @@ declare module 'archon:script' {
           readonly kind: 'run_fired';
           readonly runId: string;
           readonly node: string | null;
+        } | {
+          readonly kind: 'start_limit';
+          readonly limit: string;
+          readonly receiptId: string;
         } | {
           readonly kind: 'receipt';
           readonly receiptId: string;
@@ -3388,10 +3449,23 @@ declare module 'archon:script' {
           readonly added: number;
           readonly removed: number;
         } | null;
+        readonly prHead: {
+          readonly pr: {
+            readonly repo: {
+              readonly host: string;
+              readonly path: string;
+              readonly hostClaim?: true;
+            };
+            readonly number: number;
+          };
+          readonly commit: string;
+          readonly ref: string;
+        } | null;
       }>;
       readonly queued: ReadonlyArray<{
         readonly requestId: string;
         readonly workflow: string | null;
+        readonly role: 'step' | 'observer';
         readonly resource: string;
         readonly hostId: string;
         readonly queuedAt: string;
@@ -3781,6 +3855,10 @@ declare module 'archon:script' {
             readonly bindingId: string;
             readonly workflow: string;
           };
+          readonly atLimit?: {
+            readonly receiptId: string;
+            readonly workflow: string;
+          };
           readonly fileSetting?: {
             readonly setting: string;
             readonly path: string;
@@ -4155,6 +4233,10 @@ declare module 'archon:script' {
     readonly outcome: string | null;
     readonly startedAt: string;
     readonly completedAt: string | null;
+    readonly cancelledByNode: {
+      readonly nodeId: string;
+      readonly reason: string;
+    } | null;
     readonly result: {
       readonly kind: 'result';
       readonly value: unknown;
@@ -4530,6 +4612,16 @@ declare module 'archon:script' {
        * Left out, a fire from a run on an item inherits it.
        */
       readonly item?: string | null;
+      /**
+       * The run config layer these starts run on (`--config`), outranking the config the item
+       * carries. Relative paths resolve against the script's working directory.
+       */
+      readonly config?: string;
+      /**
+       * Tier and `@alias` rebindings for these starts (`--model <name>=<spec>`), as the flag
+       * takes them.
+       */
+      readonly model?: readonly string[];
   }
   /** A fire's receipt and the admission its binding's request got; null when it got none. */
   export interface TriggerFired {

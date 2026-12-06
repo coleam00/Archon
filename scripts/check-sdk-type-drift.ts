@@ -9,8 +9,6 @@ const SDK_PACKAGES = [
   '@anthropic-ai/claude-agent-sdk',
   '@earendil-works/pi-ai',
   '@earendil-works/pi-coding-agent',
-  '@github/copilot-sdk',
-  '@opencode-ai/sdk',
 ];
 
 export type SdkTypeNames = ReadonlyMap<string, readonly string[]>;
