@@ -4,11 +4,11 @@ import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import * as db from '../../db/conversations';
 import { withBranchLaunchSource } from '../../workflows/branch-launch-source';
-import { prepareLaunchBase, remoteReadEnv } from '../../workflows/launch-base';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
 import { dispatchBackgroundWorkflow } from './background';
 import { dispatchForeground } from './foreground';
+import { prepareDispatchLanding } from './landing';
 import { runSignatureGates, sendRunStartNotices } from './gates';
 import {
   continuesImplicitly,
@@ -68,22 +68,6 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   await sendRunStartNotices(scope, workflow);
   if (await offerResumeChoice(scope, workflow, continuation)) return;
 
-  // A fresh run on an item (a supersede or adopt of a run on one) proposes against the
-  // item's landing branch, and a fresh worktree is cut from it, as for a CLI start. The run
-  // works in the project checkout when the workflow it executes (a branch lane's own copy
-  // included) disables worktrees and no adopted worktree carries it; on such an item that
-  // is refused before anything is cut or published. The remote is read as the user the run
-  // works for.
-  const deps = createWorkflowDeps();
-  const base = willContinueExistingRun
-    ? undefined
-    : await prepareLaunchBase(deps.store, codebase, {
-        continuedRunId: declaredContinuation?.run.id,
-        inPlace:
-          workflow.worktree?.enabled === false && executable.adoptedEnvironment === undefined,
-        remoteEnv: () => remoteReadEnv(deps, codebase, scope.userId),
-      });
-
   // A fresh run reads repo config from the project's registered checkout, never from a
   // worktree an earlier run left on this conversation, so uncommitted and gitignored
   // config apply. An adopted worktree stays the estate. The run records the result, and
@@ -131,7 +115,6 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
         runConfig: options?.runConfig,
         declaredContinuation,
         adoptionLane,
-        baseOverride: base?.branch,
       },
       workflow
     );
@@ -148,6 +131,18 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
         })
       : resolvedInputs;
 
+  // The background path decides its landing on the definition it captures itself.
+  const landing = willContinueExistingRun
+    ? undefined
+    : await prepareDispatchLanding({
+        deps: createWorkflowDeps(),
+        codebase,
+        continuedRun: declaredContinuation?.run,
+        workflow,
+        inAdoptedWorktree: executable.adoptedEnvironment !== undefined,
+        userId: scope.userId,
+      });
+
   await dispatchForeground(scope, {
     workflow,
     continuation,
@@ -157,7 +152,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
     preparedAiConfiguration,
     resolvedInputs: launchInputs,
     deferredInputError,
-    baseOverride: base?.branch,
+    landing,
   });
 }
 

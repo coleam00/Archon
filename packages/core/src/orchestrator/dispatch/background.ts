@@ -54,6 +54,7 @@ import {
 import { startRunLiveOwner } from '../../services/run-live-owner';
 import { validateAndResolveIsolation } from './isolation-resolver';
 import { runInBackground, type BackgroundRun, type WorkerCheckout } from './background-run';
+import { prepareDispatchLanding, type DispatchLanding } from './landing';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -127,8 +128,6 @@ export interface WorkflowRoutingContext {
    * exact branch (checkout-branch) instead of a fresh worktree from base.
    */
   readonly adoptionLane?: AdoptionLane;
-  /** A fresh run's base over repo config and the codebase default: its item's landing branch. */
-  readonly baseOverride?: string;
 }
 
 type IsolationContext = BackgroundRun['isolationContext'];
@@ -189,6 +188,18 @@ async function dispatchBackgroundWorkflowOwned(
       : await prepare(estate.adoptedEnvironment?.working_path ?? ctx.cwd);
   if (!prepared) return;
   const { workflow, preparedAiConfiguration } = prepared;
+  // Decided on the definition this path captured and the checkout it runs in, before the
+  // run is published, so the run executes what the landing check judged.
+  const landing = estate.codebase
+    ? await prepareDispatchLanding({
+        deps: workflowDeps,
+        codebase: estate.codebase,
+        continuedRun: ctx.declaredContinuation?.run,
+        workflow,
+        inAdoptedWorktree: estate.adoptedEnvironment !== undefined,
+        userId: ctx.userId,
+      })
+    : undefined;
   let { preparedSource } = prepared;
 
   const { workerPlatformId, workerConv } = await createWorkerConversation(ctx);
@@ -226,6 +237,7 @@ async function dispatchBackgroundWorkflowOwned(
       ctx,
       workflow,
       estate,
+      landing,
       workflowDeps,
       preCreatedRun,
       preparedAiConfiguration,
@@ -473,6 +485,7 @@ interface WorkerCheckoutInput {
   ctx: WorkflowRoutingContext;
   workflow: ResolvedWorkflow;
   estate: LaunchEstate;
+  landing: DispatchLanding | undefined;
   workflowDeps: WorkflowDeps;
   preCreatedRun: PreCreatedRun;
   preparedAiConfiguration: PreparedRunAiConfiguration;
@@ -501,7 +514,11 @@ async function resolveWorkerCheckout(input: WorkerCheckoutInput): Promise<Worker
     },
     workflowDeps
   );
-  const shared = { baseBranch, resolveChildIsolation };
+  const shared = {
+    baseBranch,
+    resolveChildIsolation,
+    ...(input.landing ? { baseOverride: input.landing.branch } : {}),
+  };
   if (workflow.worktree?.enabled === false && !adoptedEnvironment) {
     // Respect an explicit worktree opt-out: skip isolation and run in the parent's cwd.
     getLog().info(
@@ -579,7 +596,9 @@ async function createWorkerWorktree(
     ...(ctx.adoptionLane?.kind === 'checkout-branch'
       ? { taskBranch: ctx.adoptionLane.taskBranch }
       : {}),
-    ...(ctx.baseOverride ? { baseOverride: toBranchName(ctx.baseOverride) } : {}),
+    ...(input.landing
+      ? { baseOverride: toBranchName(input.landing.branch), remoteEnv: input.landing.remoteEnv }
+      : {}),
   };
   const result = await validateAndResolveIsolation(
     workerConv,

@@ -759,8 +759,13 @@ base. A detached HEAD with none of those set is refused. A landing branch (level
 a remote, so a run on an item that records one is refused there. A later run that reuses
 a worktree Archon cut (the same `--branch`, `--adopt`, a trigger lane's `branch` or
 hand-off, or a chat conversation's worktree) reports the base that worktree was cut from,
-unless `--base` or a landing branch names another. A fresh start that takes a landing
-branch never reuses a conversation's worktree: it gets a new one cut from that branch.
+unless `--base` or a landing branch names another. A start that creates a new branch on an
+item with a landing branch (`--item`, `--supersedes`, `supersedes_run_id`) never reuses a
+conversation's worktree: it gets a new one cut from the landing branch. An adoption
+(`--adopt`, `adopt_run_id`) is not cut again: it keeps the surviving worktree or checks out
+the adopted run's exact branch, and proposes against the landing branch. In an
+Archon-managed clone the landing branch is only fetched; the clone's own checkout stays
+on its branch.
 Existing stored branches remain explicit, including values older versions detected from a
 local checkout. See [Troubleshooting](/reference/troubleshooting/) to clear a stale choice.
 

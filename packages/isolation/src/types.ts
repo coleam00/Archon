@@ -79,6 +79,12 @@ interface IsolationRequestBase {
    */
   baseOverride?: BranchName;
 
+  /**
+   * What git authenticates with when it reads the remote to cut a new worktree: the
+   * launching user's credential, or its scrub. This process's env when unset.
+   */
+  remoteEnv?: NodeJS.ProcessEnv;
+
   description?: string;
 }
 
@@ -358,6 +364,9 @@ export interface IsolationHints {
    * that sets it asks for a checkout of its own.
    */
   baseOverride?: BranchName;
+
+  /** Carried to a new worktree's `IsolationRequest.remoteEnv`. */
+  remoteEnv?: NodeJS.ProcessEnv;
 
   // Cross-reference hints
   linkedIssues?: number[];

@@ -4,7 +4,7 @@
  * before admission and outside any lock, because it reads the remote.
  */
 import { landingSourceText } from '@archon/workflows/item-landing';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { Codebase } from '../schemas/codebase';
 import { projectKeyForCodebase } from '@archon/paths';
@@ -24,11 +24,11 @@ export interface LaunchBase {
 export interface LaunchBaseRequest {
   /**
    * The item the start is on: its key in the codebase's project, or the item already read.
-   * Absent, the item is that of `continuedRunId`.
+   * Absent, the item is that of `continuedRun`.
    */
   item?: string | WorkflowItem;
   /** The run an adopt or supersede continues. */
-  continuedRunId?: string;
+  continuedRun?: Pick<WorkflowRun, 'item_id'>;
   /**
    * The run works in the project checkout, which is cut from nothing, so an item with a
    * landing branch refuses it. An adopted lane keeps the adopted run's checkout and its
@@ -45,7 +45,7 @@ export interface LaunchBaseRequest {
 
 type LaunchBaseStore = Pick<
   IWorkflowStore,
-  'getItemRuns' | 'getWorkflowRun' | 'getItem' | 'getItemLanding' | 'listItemLinks'
+  'getItemRuns' | 'getItem' | 'getItemLanding' | 'listItemLinks'
 >;
 
 /**
@@ -76,7 +76,7 @@ export async function prepareLaunchBase(
 async function launchItem(
   store: LaunchBaseStore,
   codebase: Codebase,
-  { item, continuedRunId }: LaunchBaseRequest
+  { item, continuedRun }: LaunchBaseRequest
 ): Promise<WorkflowItem | null> {
   if (typeof item === 'object') return item;
   if (item !== undefined)
@@ -84,9 +84,7 @@ async function launchItem(
       (await store.getItemRuns(projectKeyForCodebase(codebase, codebase.default_cwd), item))
         ?.item ?? null
     );
-  if (continuedRunId === undefined) return null;
-  const continued = await store.getWorkflowRun(continuedRunId);
-  return continued?.item_id ? store.getItem(continued.item_id) : null;
+  return continuedRun?.item_id ? store.getItem(continuedRun.item_id) : null;
 }
 
 /**

@@ -18,6 +18,7 @@ import { createCodebase } from '../../db/codebases';
 import { closeDatabase, getDatabase, resetDatabase } from '../../db/connection';
 import { getOrCreateConversation } from '../../db/conversations';
 import { setPlatformPolicies } from '../../platforms/registry';
+import type { RunActor } from '../../operations/run-authorization';
 import type { Codebase, IPlatformAdapter } from '../../types';
 import { LandingBranchRefusedError } from '../../workflows/item-landing';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
@@ -30,6 +31,7 @@ const saved = {
 let root: string;
 let project: string;
 let out: string;
+let remote: string;
 
 beforeEach(async () => {
   registerBuiltinProviders();
@@ -54,7 +56,7 @@ beforeEach(async () => {
     `name: in-place-proof\ndescription: in place.\nworktree:\n  enabled: false\n${body}`
   );
   // A remote with `main` and `feat/order`, which holds a file `main` does not.
-  const remote = join(root, 'remote.git');
+  remote = join(root, 'remote.git');
   git(root, ['init', '-q', '--bare', '--initial-branch=main', remote]);
   git(project, ['init', '-q', '--initial-branch=main']);
   git(project, ['add', '-A']);
@@ -135,7 +137,8 @@ async function dispatch(
   codebase: Codebase,
   workflowName: string,
   options: { supersedesRunId?: string; adoptRunId?: string } = {},
-  mode: 'background' | 'foreground' = 'background'
+  mode: 'background' | 'foreground' = 'background',
+  actor: RunActor = { kind: 'operator' }
 ): Promise<void> {
   const conversation = await getOrCreateConversation('web', crypto.randomUUID(), codebase.id);
   const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
@@ -147,7 +150,7 @@ async function dispatch(
     conversation,
     codebase,
     { kind: 'start', definition, args: 'go' },
-    { kind: 'operator' },
+    actor,
     undefined,
     undefined,
     options
@@ -244,4 +247,61 @@ test('an in-place start on no item runs in the project checkout on the normal ba
 
   expect((await settled('workflow_name', 'in-place-proof')).status).toBe('completed');
   expect(await reported()).toEqual({ base: 'main', checkout: 'from-base' });
+}, 60_000);
+
+test("a supersede on an Archon-managed clone leaves the clone's own checkout on its branch", async () => {
+  // A clone under the Archon workspaces directory is one Archon may move; the landing
+  // branch is another branch, so it must only be fetched.
+  project = join(process.env.ARCHON_HOME ?? '', 'workspaces', 'managed');
+  git(root, ['clone', '-q', remote, project]);
+  const head = (): string =>
+    Bun.spawnSync(['git', '-C', project, 'rev-parse', '--abbrev-ref', 'HEAD', 'HEAD'])
+      .stdout.toString()
+      .trim();
+  const before = head();
+  const codebase = await projectWithItem();
+  const runId = await failedRunOnItem(codebase);
+
+  await dispatch(codebase, 'base-proof', { supersedesRunId: runId });
+
+  expect((await settled('adopted_from_run_id', runId)).status).toBe('completed');
+  expect(await reported()).toEqual({ base: 'feat/order', checkout: 'from-feat' });
+  expect(head()).toBe(before);
+  expect(await Bun.file(join(project, 'on-feat')).exists()).toBe(false);
+}, 60_000);
+
+test('the landing branch is read as the launching user: one with no token is refused', async () => {
+  // Per-user GitHub mode, a host token, and a remote that answers only with a token: the
+  // host login could read it, the launching user's scrub cannot.
+  const env = { GITHUB_APP_ID: '1', TOKEN_ENCRYPTION_KEY: 'k', GH_TOKEN: 'synthetic-host-token' };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  try {
+    git(project, ['config', 'protocol.ext.allow', 'always']);
+    git(project, [
+      'remote',
+      'set-url',
+      'origin',
+      `ext::sh -c test% -n% "$GH_TOKEN"% &&% exec% %S% '${remote}'`,
+    ]);
+    const codebase = await projectWithItem();
+    const runId = await failedRunOnItem(codebase);
+
+    await expect(
+      dispatch(codebase, 'base-proof', { supersedesRunId: runId }, 'background', {
+        kind: 'user',
+        userId: crypto.randomUUID(),
+      })
+    ).rejects.toBeInstanceOf(LandingBranchRefusedError);
+
+    expect(await successors(runId)).toEqual([]);
+    // The host login does read it: the refusal is the launching user's, not the remote's.
+    const read = Bun.spawnSync(['git', '-C', project, 'ls-remote', 'origin'], { env: process.env });
+    expect(read.exitCode, read.stderr.toString()).toBe(0);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, key);
+      else process.env[key] = value;
+    }
+  }
 }, 60_000);

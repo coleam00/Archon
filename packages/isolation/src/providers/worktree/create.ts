@@ -270,7 +270,7 @@ async function checkOutBranch(
         `Cannot check out PR #${request.identifier}: ${repoPath} has no git remote to fetch it from.`
       );
     }
-    await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name);
+    await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name, request);
     // For PRs: fetch and checkout the PR branch (actual or synthetic)
     const pr = await createFromPR(request, worktreePath, setupLockReason, remote.name);
     return { kind: 'checked_out', branchCreated: pr.branchCreated };
@@ -285,9 +285,9 @@ async function checkOutBranch(
   // here could cut the code from a newer commit than the definitions.
   const startCommit = request.workflowType === 'task' ? request.startCommit : undefined;
   const baseBranch = startCommit
-    ? await ensureStartCommit(repoPath, startCommit, remote)
+    ? await ensureStartCommit(repoPath, startCommit, remote, request)
     : remote.kind === 'remote'
-      ? await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name)
+      ? await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name, request)
       : remote.baseBranch;
   // For issues, tasks, threads: create new branch
   const created = await createNewBranch(
@@ -559,13 +559,14 @@ async function resolveLocalBase(repoPath: RepoPath, preferredBaseBranch?: string
 async function ensureStartCommit(
   repoPath: RepoPath,
   startCommit: { commit: string; branch: BranchName },
-  remote: WorktreeStart
+  remote: WorktreeStart,
+  request: SyncRequest
 ): Promise<string> {
   const present = async (): Promise<boolean> =>
     (await commitOf(repoPath, startCommit.commit)) !== undefined;
   if (await present()) return startCommit.branch;
   if (remote.kind === 'remote') {
-    await syncWorkspaceBeforeCreate(repoPath, startCommit.branch, remote.name);
+    await syncWorkspaceBeforeCreate(repoPath, startCommit.branch, remote.name, request);
     if (await present()) return startCommit.branch;
   }
   const fetched =
@@ -589,10 +590,13 @@ async function ensureStartCommit(
  * All sync failures are fatal — creating a worktree from an unknown
  * start-point risks branching from the wrong commit.
  */
+type SyncRequest = Pick<IsolationRequest, 'baseOverride' | 'remoteEnv'>;
+
 async function syncWorkspaceBeforeCreate(
   repoPath: RepoPath,
   configuredBaseBranch: string | undefined,
-  remote: string
+  remote: string,
+  { baseOverride, remoteEnv }: SyncRequest
 ): Promise<string> {
   try {
     getLog().debug(
@@ -601,12 +605,14 @@ async function syncWorkspaceBeforeCreate(
     );
     // Only hard-reset for Archon-managed clones when creating isolated worktrees. A
     // locally registered repository is the operator's checkout: it is only fetched,
-    // never moved, since the cut reads the remote-tracking ref anyway.
-    const isManagedClone = isInsideArchonWorkspaces(repoPath);
+    // never moved, since the cut reads the remote-tracking ref anyway. A per-dispatch base
+    // (`--base`, an item's landing branch) is not the branch the clone has checked out, so
+    // resetting to it would move that branch onto other code: it is only fetched too.
+    const reset = isInsideArchonWorkspaces(repoPath) && baseOverride === undefined;
     const { branch } = await syncWorkspace(
       repoPath,
       configuredBaseBranch ? toBranchName(configuredBaseBranch) : undefined,
-      { mode: isManagedClone ? 'reset' : 'fetch-only', remote }
+      { mode: reset ? 'reset' : 'fetch-only', remote, env: remoteEnv }
     );
     getLog().debug({ repoPath, branch, remote }, 'workspace_synced');
     return branch;

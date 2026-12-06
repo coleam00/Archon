@@ -169,13 +169,18 @@ export async function getDefaultRemote(repoPath: RepoPath): Promise<string | nul
 export async function syncWorkspace(
   workspacePath: RepoPath,
   baseBranch?: BranchName,
-  options?: { mode?: WorkspaceSyncMode; remote?: string }
+  options?: {
+    mode?: WorkspaceSyncMode;
+    remote?: string;
+    /** What the fetch authenticates with; this process's env when unset. */
+    env?: NodeJS.ProcessEnv;
+  }
 ): Promise<WorkspaceSyncResult> {
   const mode = options?.mode ?? 'fast-forward';
   const remote = options?.remote ?? 'origin';
   const branchToSync = baseBranch ?? (await getDefaultBranch(workspacePath, remote));
 
-  await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch);
+  await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch, options?.env);
 
   const previousHead = await readShortSha(workspacePath, 'HEAD');
 
@@ -244,7 +249,8 @@ async function fetchWorkspaceBranch(
   workspacePath: RepoPath,
   branchToSync: BranchName,
   remote: string,
-  baseBranch: BranchName | undefined
+  baseBranch: BranchName | undefined,
+  env: NodeJS.ProcessEnv | undefined
 ): Promise<void> {
   try {
     // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
@@ -252,7 +258,7 @@ async function fetchWorkspaceBranch(
     await fetchWithRetry(
       workspacePath,
       [remote, `+refs/heads/${branchToSync}:refs/remotes/${remote}/${branchToSync}`],
-      { timeout: 60000 }
+      { timeout: 60000, env }
     );
   } catch (error) {
     const err = error as Error;
@@ -261,6 +267,7 @@ async function fetchWorkspaceBranch(
         kind: 'local',
         repoPath: workspacePath,
         remote,
+        env,
       }).catch((inspectionError: unknown) => {
         getLog().warn(
           { err: inspectionError, workspacePath, remote },

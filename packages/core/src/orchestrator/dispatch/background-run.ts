@@ -32,6 +32,8 @@ export interface WorkerCheckout {
   /** The registered environment whose worktree is `cwd`; absent when it runs in place. */
   worktreeEnvId?: string;
   baseBranch?: string;
+  /** The item's landing branch the run proposes against, over `baseBranch`. */
+  baseOverride?: string;
   resolveChildIsolation?: ReturnType<typeof createCodebaseChildResolver>;
 }
 
@@ -103,7 +105,7 @@ function submitRun(run: BackgroundRun): Promise<SubmitResult> {
       preparedAiConfiguration: run.preparedAiConfiguration,
       ...(checkout.cutFromCommit !== undefined ? { cutFromCommit: checkout.cutFromCommit } : {}),
       resolvedBaseBranch: checkout.resolvedBaseBranch,
-      ...(ctx.baseOverride ? { baseOverride: ctx.baseOverride } : {}),
+      ...(checkout.baseOverride ? { baseOverride: checkout.baseOverride } : {}),
       ownedWorktree: checkout.ownedWorktree,
       worktreeEnvId: checkout.worktreeEnvId,
       inputs: ctx.inputs,

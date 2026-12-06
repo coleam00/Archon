@@ -117,6 +117,7 @@ function newIsolationRequest(
     canonicalRepoPath: canonicalPath,
     baseBranch: codebase.defaultBranch ?? undefined,
     ...(hints?.baseOverride ? { baseOverride: hints.baseOverride } : {}),
+    ...(hints?.remoteEnv ? { remoteEnv: hints.remoteEnv } : {}),
     identifier: workflowId,
   };
   if (workflowType === 'pr') {

@@ -15,6 +15,7 @@ import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { createRunWorktreeSetupExecutor } from '../../workflows/worktree-setup';
 import { getLog } from '../agent-log';
 import { validateAndResolveIsolation } from './isolation-resolver';
+import type { DispatchLanding } from './landing';
 import type {
   AdoptedEnvironment,
   AdoptionLane,
@@ -40,8 +41,8 @@ export interface ForegroundIsolationInput {
   setupDeps: ReturnType<typeof createWorkflowDeps>;
   setupRun: WorkflowRun | undefined;
   preparedAiConfiguration: PreparedAiConfiguration | undefined;
-  /** The base a new worktree is cut from, over repo config and the codebase default. */
-  baseOverride: string | undefined;
+  /** A new worktree's cut-from and the identity that fetches it. */
+  landing: DispatchLanding | undefined;
 }
 
 /**
@@ -112,11 +113,11 @@ async function resolveNewIsolation(
     setupDeps,
     setupRun,
     preparedAiConfiguration,
-    baseOverride,
+    landing,
   }: ForegroundIsolationInput
 ): Promise<ForegroundIsolation | undefined> {
   const { platform, conversationId, conversation, codebase, userId } = scope;
-  const ownCheckout = adoptionLane?.kind === 'checkout-branch' || baseOverride !== undefined;
+  const ownCheckout = adoptionLane?.kind === 'checkout-branch' || landing !== undefined;
   try {
     const result = await validateAndResolveIsolation(
       // The resolver short-circuits on `existingEnvId` before hints are read (R7), so the
@@ -130,7 +131,9 @@ async function resolveNewIsolation(
       codebase,
       platform,
       conversationId,
-      newIsolationHints(scope.isolationHints, adoptionLane, baseOverride),
+      ownCheckout
+        ? ownCheckoutHints(scope.isolationHints, adoptionLane, landing)
+        : scope.isolationHints,
       false,
       userId,
       setupRun && preparedAiConfiguration
@@ -177,22 +180,23 @@ async function resolveNewIsolation(
 /**
  * A checkout-branch adoption and a start cut from its item's landing branch need a
  * checkout of their own: a worktree an earlier run in this conversation holds was cut from
- * another base. A landing base also drops the platform's reuse hints (linked issues, a PR
- * branch), each of which could hand back such a worktree.
+ * another base. A landing also drops the platform's reuse hints (linked issues, a PR
+ * branch), each of which could hand back such a worktree, and fetches as the launching user.
  */
-function newIsolationHints(
+function ownCheckoutHints(
   isolationHints: DispatchScope['isolationHints'],
   adoptionLane: AdoptionLane | undefined,
-  baseOverride: string | undefined
+  landing: DispatchLanding | undefined
 ): DispatchScope['isolationHints'] {
-  if (adoptionLane?.kind !== 'checkout-branch' && baseOverride === undefined) return isolationHints;
   return {
-    ...(baseOverride === undefined ? isolationHints : {}),
+    ...(landing === undefined ? isolationHints : {}),
     // Unique per dispatch: a shared id would key the reuse lookup to an earlier run's
     // worktree, dropping an adopted exact branch or the landing base.
     workflowId: randomUUID(),
     workflowType: 'task',
     ...(adoptionLane?.kind === 'checkout-branch' ? { taskBranch: adoptionLane.taskBranch } : {}),
-    ...(baseOverride ? { baseOverride: toBranchName(baseOverride) } : {}),
+    ...(landing
+      ? { baseOverride: toBranchName(landing.branch), remoteEnv: landing.remoteEnv }
+      : {}),
   };
 }

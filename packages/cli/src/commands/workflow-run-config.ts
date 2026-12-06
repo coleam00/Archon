@@ -108,7 +108,8 @@ export async function resolveLaunchBase(
   if (admission.isContinuation || codebase === null) return undefined;
   return prepareLaunchBase(host.deps.store, codebase, {
     item,
-    continuedRunId: declaration?.runId,
+    continuedRun:
+      declaration && ('lane' in declaration ? declaration.adoptedRun : declaration.superseded),
     inPlace: !admission.wantsIsolation && !(declaration && 'lane' in declaration),
   });
 }
