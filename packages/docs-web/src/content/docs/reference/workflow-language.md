@@ -77,7 +77,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Exis
 | `budget` | Ceiling on the run's total work and spend. See [Run budgets](#run-budgets). |
 | `persist_sessions` | Default for every AI node's `persist_session`. See [Persistent sessions](#persistent-sessions-across-re-runs). |
 | `requires` | `[github]` refuses the run before any work unless the triggering user has connected a GitHub identity. Enforced only when per-user GitHub is enabled (GitHub App mode with `TOKEN_ENCRYPTION_KEY`). `github` is the only value. |
-| `inputs`, `returns` | The workflow's signature, including the outcome a run completes with (`returns: { node, outcome }`), the outcomes that finish the run's item (`returns.ends`) and inputs filled from an earlier run's result (`result_of`). See [Workflow signature](#workflow-signature-inputs-returns-and-inputs). |
+| `inputs`, `returns` | The workflow's signature, including the outcome a run completes with (`returns: { node, outcome }`), the outcomes that finish the run's item (`returns.ends`) inputs filled from an earlier run's result (`result_of`) and from the item's earlier runs (`history_of`). See [Workflow signature](#workflow-signature-inputs-returns-and-inputs). |
 | `observes` | `true` declares that the workflow's runs act on an item without being steps of it: an advice stage, a shadow judgment, a drain, a check after a merge. An observing run never stops, ends or moves its item. The stop and end rules read past it to the item's last step, so a stopped item stays listed while it runs and after it completes or fails, an ended item stays ended, and an observing run that fails is not listed itself. It can still leave asks and waits on the item. It cannot be combined with `returns.ends`. Default `false`. See [`returns.ends`](#workflow-signature-inputs-returns-and-inputs). |
 | `tags` | Free-form labels carried on the parsed workflow. The engine gives them no meaning. |
 | `deprecated` | `{ message }` announces removal at every run start. See [Deprecating a workflow](#deprecating-a-workflow). |
@@ -1882,8 +1882,8 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
 - A failed, cancelled, paused or running run has no result, even when its `returns:` node
   completed. When there is no completed run of the workflow on the item, or the latest one has
   no readable result (it declares no `returns:`, its `returns:` node was skipped), the value is
-  `null`. The engine never falls back to an older run; a node that needs an older one reads
-  the item's runs itself. The start says on the run's conversation which run each input read,
+  `null`. The engine never falls back to an older run; a node that needs the older ones
+  declares a [`history_of` input](#reading-an-items-earlier-runs). The start says on the run's conversation which run each input read,
   or why it is `null`, so a misspelled workflow name shows as "no completed run".
 - In a pack's workflow, a bare name in `result_of` names that pack's own workflow by its
   `name:`, as `include:` does. In an installed pack the engine reads the runs of the pack's
@@ -1892,8 +1892,11 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
   of the same name. A name the pack does not hold reads the project's workflow of that name;
   to read another installed pack's workflow, write its qualified name.
 - A run on the item that the engine cannot read fails the starting run, naming that run: it
-  may be the latest one, so no value is read in its place. An unreadable terminal record fails
-  the starting run too.
+  may be the latest one, so no value is read in its place. An unreadable terminal record of
+  the run read fails the starting run too. For a plain `result_of` input, one of an older
+  run does not. An [`at: checkout`](#the-result-that-holds-at-this-runs-commit) input reads
+  the terminal record of every completed run of the workflow to find the one that holds at
+  the commit, so an unreadable record of any of them fails the start.
 - The value is read from the database, not the run's artifacts directory, so it reads the same
   on every host that shares the database. A typed result is stored whole whatever its size.
   An untyped `returns:` node's text past the 32 KiB node output cap is kept whole only in a
@@ -2013,6 +2016,62 @@ nodes:
 `item().runs[].resultCommit` and `archon workflow runs --item <key> --json` show the commit
 each run's result holds at, so a node that got `null` can say why. `changeSize` beside it lets
 a stage see whether the change grew since an earlier run on the item.
+
+### Reading an item's earlier runs
+
+A stage that needs every earlier round on its item, not only the latest result, declares a
+`history_of` input naming the workflow, and optionally `reset_on`, the workflow whose
+completion starts a new count:
+
+```yaml
+name: verdict
+inputs:
+  rounds:
+    history_of: stage-check   # every completed `stage-check` run on this run's item
+    reset_on: plan            # ...since `plan` last completed on it
+nodes:
+  - id: judge
+    prompt: |
+      The earlier rounds since the plan, oldest first: $INPUTS.rounds
+      ...
+```
+
+When a run starts, at the same moment and from the same read as a `result_of` input, the
+engine fills each `history_of` input the run was not supplied with a JSON list, oldest first.
+Each entry is one completed run:
+
+| Field | Value |
+|-------|-------|
+| `run_id` | The run's id. |
+| `completed_at` | When it completed, as an ISO timestamp. |
+| `result` | What a `result_of` input reading that run gets: its `returns:` value, or `null`. |
+| `asks` | The [asks](#asks-decisions-a-run-leaves-on-its-item) it left, in the order it wrote them. Each has `question`; `recommendation`, `{ option, why }` or `null`; `answer`, `{ option, text }` once an operator answered it, else `null`, where `option` is the chosen option's id (`other` for an answer in the operator's own words) or `null` for an answer that chose none of its options; and `closed`, how it closed (`answered`, `withdrawn`, `replaced`), or `null` while it is open. |
+
+- Only **completed** runs count, as with `result_of`: a failed, cancelled, paused or running
+  run is not in the list. An item with no such run gives `[]`.
+- With `reset_on`, the list holds the runs that completed after the last completed run of
+  that workflow on the item. Runs are ordered by when they completed, in the order the
+  engine recorded their completions, so two runs that completed in the same second are on
+  the side of the reset they completed on, and a run that started before the reset and
+  completed after it is in the list. Without `reset_on`, or before that workflow has
+  completed on the item, every run counts. It is the same rule a [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item)'s
+  `resetOn` follows, read from the item's runs rather than the limit's own record: deleting
+  the reset run brings the runs before it back into the list, while the start limit still
+  counts from that reset.
+- The list has no size bound: each entry holds its run's whole result.
+- The start says on the run's conversation how many runs each input read and since which run.
+- An unreadable run on the item, or an unreadable terminal record or ask row of a run in the
+  list, fails the starting run; no part of the list is read in its place. An unreadable
+  terminal record of a run outside the list, such as the reset run, does not.
+- In a pack's workflow, bare names in `history_of` and `reset_on` name the pack's own
+  workflows, as they do in `result_of`.
+- As with `result_of`: a supplied value wins, the value is kept on resume, a run with no item
+  is refused unless the input is supplied, and a `workflow:` child gets it from its parent's
+  `with:`.
+- `history_of` with `default:`, `required: true` or `result_of`, `reset_on` without
+  `history_of`, and `reset_on` naming the same workflow as `history_of` are contradictory,
+  and the workflow is refused at load. A dry run has no item and previews an unsupplied
+  `history_of` input as `[]`.
 
 ## Reading a project's items over a window
 
@@ -2498,7 +2557,7 @@ nodes:
     depends_on: [synthesize]
 ```
 
-- **`inputs:`**: a map of input name → `{ required?, default?, description?, result_of?, at? }`. `required: true`
+- **`inputs:`**: a map of input name → `{ required?, default?, description?, result_of?, at?, history_of?, reset_on? }`. `required: true`
   and `default:` are mutually exclusive (a required input has no default; declaring both drops
   the key at load with a warning). `result_of: <workflow>` fills an unsupplied input with what
   the latest completed run of that workflow on the run's item returned (in a pack, a bare name
@@ -2506,7 +2565,10 @@ nodes:
   (see [Reading an earlier run's result](#reading-an-earlier-runs-result)). `at: checkout`
   narrows `result_of` to the latest run whose result holds at this run's commit, read as
   `{ commit, result }` (see [The result
-  that holds at this run's commit](#the-result-that-holds-at-this-runs-commit)). Values come from `with:` on the `include:`/`workflow:` node
+  that holds at this run's commit](#the-result-that-holds-at-this-runs-commit)). `history_of:
+  <workflow>` fills an unsupplied input with every completed run of that workflow on the item,
+  oldest first, since `reset_on: <workflow>` last completed (see [Reading an item's earlier
+  runs](#reading-an-items-earlier-runs)). Values come from `with:` on the `include:`/`workflow:` node
   that references this workflow, or, for a direct run, from `--input name=value` on the CLI or
   the run form in the web console (see [Running a workflow that declares
   inputs](#running-a-workflow-that-declares-inputs)). Whichever channel supplies them, the same

@@ -865,6 +865,20 @@ describe('result_of inputs without an item', () => {
   });
 });
 
+describe('history_of inputs without an item', () => {
+  it('refuses a pre-created row with no item and no supplied value, naming the key', async () => {
+    const store = makeStore();
+    const result = await startWorkflow({
+      store,
+      workflow: makeWorkflow({ name: 'rounds', inputs: { prior: { history_of: 'check' } } }),
+      options: { preCreatedRun: makeRun({ status: 'pending', item_id: null }) },
+    });
+    if (result.success) throw new Error('Expected the run to be refused');
+    expect(result.error).toContain("reads input 'prior' from history_of 'check'");
+    expect(store.claimPendingWorkflowRun).not.toHaveBeenCalled();
+  });
+});
+
 describe('run limit config', () => {
   it('an invalid concurrency number refuses the start with the config problem, not an ownership one', async () => {
     const invalid = new ConcurrencyConfigError(
