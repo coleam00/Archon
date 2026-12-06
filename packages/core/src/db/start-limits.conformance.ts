@@ -17,6 +17,10 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { getDatabaseType, pool } from './connection';
+import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { attentionQueueSource } from '../operations/attention-queue';
+import { ask } from './item-asks.conformance';
+import { checks, HEAD } from './item-waits.conformance';
 import { listStoredRefusedStarts } from './refused-starts';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -233,6 +237,59 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       await harness.close();
     }
   });
+
+  for (const left of ['ask', 'wait'] as const)
+    test(`a start refused at its limit while its causing run has an open ${left} shows once the ${left} closes`, async () => {
+      const harness = await makeHarness();
+      try {
+        const { store } = harness;
+        const { start } = starts(harness);
+        const limit = { name: 'check', starts: 1 };
+        const first = await start('s', { limit });
+        if (first.result?.status !== 'admitted') throw new Error('Expected admitted');
+        const ended = first.result.runId;
+        await store.claimPendingWorkflowRun(ended);
+        await store.completeWorkflowRun(
+          ended,
+          { duration_ms: 1 },
+          undefined,
+          left === 'ask' ? { asks: [ask('Keep the flag?')] } : { waits: [checks(HEAD)] }
+        );
+        const refused = await start('s', { limit }, { source: RUN_ENDED_SOURCE_ACTOR, id: ended });
+        expect(refused.result?.status).toBe('refused');
+        const stopped = { ...limit, granted: 0, used: 1, bindingId: 'binding', workflow: 'w' };
+        // Recorded at once, whatever the run left open.
+        const run = await store.getWorkflowRun(ended);
+        expect(readItemStopped(run?.metadata ?? {})?.limit).toEqual(stopped);
+        const source = attentionQueueSource(store, {
+          findLatestByCodebaseAndWorkingPath: async () => null,
+        });
+        const stops = async () =>
+          (await listAttentionQueue(source)).filter(
+            item => 'kind' in item && item.kind === 'stopped'
+          );
+        // The open ask or wait is what the item waits on; a limit alone names no refused
+        // start, so the stop waits for it.
+        expect(await stops()).toEqual([]);
+
+        if (left === 'ask') {
+          const [open] = await store.listOpenItemAsks();
+          if (open === undefined || !('id' in open)) throw new Error('Expected an open ask');
+          await store.withdrawItemAsk({ askId: open.id, via: 'cli', by: null, fromRun: null });
+        } else {
+          expect(await store.withdrawItemWaits(ended)).toMatchObject({ kind: 'withdrawn' });
+        }
+        // Nothing started on the item since, so attention lists the stop with its limit.
+        expect(await stops()).toEqual([
+          expect.objectContaining({
+            stoppedIn: expect.objectContaining({ runId: ended }),
+            limit: stopped,
+          }),
+        ]);
+      } finally {
+        await harness.close();
+      }
+    });
 
   test('a start refused at a limit that names an at-limit workflow requests it on the item once, uncounted', async () => {
     const harness = await makeHarness();

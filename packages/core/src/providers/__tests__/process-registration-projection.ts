@@ -201,9 +201,15 @@ export function registerProjectionTests() {
         const expected = scope === 'snapshot' ? snapshot : canonical;
         expect(registration.parseConfig(raw, scope)).toEqual(expected);
         expect(registration.parseConfig(raw, scope)).toEqual(inProcess(raw, scope));
-        expect(() => registration.parseConfig({ ...raw, unknown: true }, scope)).toThrow(
-          InvalidProviderRunConfigError
-        );
+        try {
+          registration.parseConfig({ ...raw, unknown: true }, scope);
+          throw new Error('accepted an unknown setting');
+        } catch (error) {
+          expect(error).toBeInstanceOf(InvalidProviderRunConfigError);
+          if (error instanceof InvalidProviderRunConfigError) {
+            expect(error.fieldPath).toBe('unknown');
+          }
+        }
       }
       if (maintained.id === piDescriptor.id) {
         const emptyRecords = { extensionFlags: {}, nodes: { plan: {} } };
@@ -225,6 +231,16 @@ export function registerProjectionTests() {
       }
     });
   }
+
+  test.each([
+    ['env', { PLANNOTATOR_REMOTE: '1' }],
+    ['maxConcurrent', 2],
+  ] as const)('process Pi refuses run-level %s with a global-config remedy', (key, value) => {
+    const registration = processProviderRegistration(piDescriptor, argv);
+    expect(() => registration.parseConfig({ [key]: value }, 'run')).toThrow(
+      '~/.archon/config.yaml'
+    );
+  });
 
   test('process Pi credential selection normalizes every declared vendor model', () => {
     const registration = processProviderRegistration(piDescriptor, argv);

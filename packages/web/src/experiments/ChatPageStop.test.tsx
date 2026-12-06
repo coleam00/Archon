@@ -167,3 +167,40 @@ test('a stream that closes for good no longer holds the composer busy', async ()
   await act(async () => jest.advanceTimersByTime(310_000));
   expect(stopButton()).toBeUndefined();
 });
+
+test('a refused send with an attachment shows the server message and its whole detail', async () => {
+  const detail = `brief.txt is ${'x'.repeat(300)} DETAIL-TAIL`;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      // Refuse only the multipart send, so the banner proves the attachment went out.
+      if (url.endsWith(`/api/conversations/${CONV}/message`) && init?.body instanceof FormData)
+        return Response.json({ error: 'Attachment refused', detail }, { status: 400 });
+      return Response.json([]);
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  await openChat();
+
+  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+  const textarea = container.querySelector('textarea');
+  if (fileInput === null || textarea === null) throw new Error('Missing composer');
+  Object.defineProperty(fileInput, 'files', {
+    value: [new File(['brief'], 'brief.txt', { type: 'text/plain' })],
+  });
+  // happy-dom's Event is the runtime class here; the DOM lib types name the browser's.
+  const event = (type: string): Event => new dom.Event(type, { bubbles: true }) as unknown as Event;
+  await act(async () => fileInput.dispatchEvent(event('change')));
+  const setValue = Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, 'value')?.set;
+  await act(async () => {
+    setValue?.call(textarea, 'Read the brief');
+    textarea.dispatchEvent(event('input'));
+  });
+  const send = [...container.querySelectorAll('button')].find(b => b.title === 'Send · Enter');
+  await act(async () => send?.click());
+
+  const shown = container.textContent ?? '';
+  expect(shown).toContain('Attachment refused');
+  expect(shown).toContain('DETAIL-TAIL');
+  expect(shown).not.toContain('{"error"');
+});
