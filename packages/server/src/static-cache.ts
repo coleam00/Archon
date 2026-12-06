@@ -1,5 +1,8 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Env, Hono, Schema } from 'hono';
 import { serveStatic } from 'hono/bun';
+import { renderIndexHtml } from './base-path';
 
 /**
  * Serve the built web UI with the Cache-Control policy of a hashed-asset SPA
@@ -33,7 +36,8 @@ export const HTML_CACHE_CONTROL = 'no-cache';
  */
 export function serveWebUi<E extends Env, S extends Schema, B extends string>(
   app: Hono<E, S, B>,
-  webDistPath: string
+  webDistPath: string,
+  basePath = ''
 ): void {
   app.use(
     '/assets/*',
@@ -55,14 +59,15 @@ export function serveWebUi<E extends Env, S extends Schema, B extends string>(
     })
   );
   app.use('/favicon.png', serveStatic({ root: webDistPath, path: 'favicon.png' }));
-  app.get(
-    '*',
-    serveStatic({
-      root: webDistPath,
-      path: 'index.html',
-      onFound: (_path, c) => {
-        c.header('Cache-Control', HTML_CACHE_CONTROL);
-      },
-    })
-  );
+  app.get('*', async c => {
+    let html: string;
+    try {
+      html = await readFile(join(webDistPath, 'index.html'), 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return c.notFound();
+      throw err;
+    }
+    c.header('Cache-Control', HTML_CACHE_CONTROL);
+    return c.html(renderIndexHtml(html, basePath));
+  });
 }
