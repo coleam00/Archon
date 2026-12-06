@@ -333,11 +333,25 @@ async function reportUnansweredToolFailure(input: ChatTurnInput): Promise<void> 
 
 // ─── Streaming Mode ─────────────────────────────────────────────────────────
 
+/**
+ * Whether a tool update leaves the turn unanswered. A refusal for a call this turn never
+ * started is an observation, not a failure: the provider declined a background command
+ * after the answer, and the answer still stands.
+ */
+function updateFailsTheTurn(
+  update: Extract<MessageChunk, { type: 'tool_call_update' }>,
+  startedToolCalls: ReadonlySet<string>
+): boolean {
+  if (update.refused === true && !startedToolCalls.has(update.toolCallId)) return false;
+  return update.status === 'failed' || update.status === 'cancelled';
+}
+
 async function streamReply(input: ChatTurnInput) {
   const { turn, platform, conversationId } = input;
   const allMessages: string[] = [];
   let newSessionId: string | undefined;
   let toolFailed = false;
+  const startedToolCalls = new Set<string>();
   const stream = stoppableChunks(input);
 
   for await (const msg of stream.chunks) {
@@ -348,6 +362,7 @@ async function streamReply(input: ChatTurnInput) {
         await platform.sendMessage(conversationId, msg.text);
         break;
       case 'tool_call': {
+        startedToolCalls.add(msg.toolCallId);
         const toolMessage = formatToolCall(msg.name, msg.rawInput, msg.title);
         await platform.sendMessage(conversationId, toolMessage, {
           category: 'tool_call_formatted',
@@ -356,7 +371,7 @@ async function streamReply(input: ChatTurnInput) {
         break;
       }
       case 'tool_call_update': {
-        toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
+        toolFailed ||= updateFailsTheTurn(msg, startedToolCalls);
         await platform.sendStructuredEvent?.(conversationId, msg);
         break;
       }
@@ -429,6 +444,7 @@ async function collectBatchChunks(input: ChatTurnInput) {
   let totalChunksTruncated = false;
   let newSessionId: string | undefined;
   let toolFailed = false;
+  const startedToolCalls = new Set<string>();
   const stream = stoppableChunks(input);
 
   for await (const msg of stream.chunks) {
@@ -441,13 +457,14 @@ async function collectBatchChunks(input: ChatTurnInput) {
         break;
       case 'tool_call':
         {
+          startedToolCalls.add(msg.toolCallId);
           const toolMessage = formatToolCall(msg.name, msg.rawInput, msg.title);
           allChunks.push({ type: 'tool', content: toolMessage });
           getLog().debug({ toolName: msg.name }, 'tool_call');
         }
         break;
       case 'tool_call_update':
-        toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
+        toolFailed ||= updateFailsTheTurn(msg, startedToolCalls);
         break;
       case 'warning':
         // A warning surfaces as it arrives, not batched into the reply.

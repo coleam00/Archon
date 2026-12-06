@@ -164,8 +164,9 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
     expect(workflows.has('parent')).toBe(false);
     const message = errors.find(error => error.filename === 'parent')?.error;
-    expect(message).toContain("command 'my-cmd' is empty");
-    expect(message).toContain('non-whitespace prompt body');
+    expect(message).toBe(
+      "Node 'inc': included workflow 'cmdblk' node 'runner' command 'my-cmd': Command file is empty: my-cmd.md"
+    );
   });
 
   // #2964 — a command node's own `with:` map is a RUNTIME channel: the executor resolves
@@ -341,6 +342,8 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
   });
 
+  // Discovery refuses the workflow at admission (`emptyCommandProblems`); expansion keeps
+  // the compiled error so a run admitted earlier still fails at the loop's first turn.
   test('keeps a whitespace-only loop command as an actionable compiled error', () => {
     const block = wf('empty-loop-block', [
       { id: 'repeat', loop: { command: 'empty-loop-cmd', until: 'DONE', max_iterations: 1 } },
@@ -356,7 +359,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       repeat && 'loop' in repeat
         ? (repeat.loop as typeof repeat.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]
         : undefined;
-    expect(compiled?.error).toContain("command 'empty-loop-cmd' is empty");
+    expect(compiled?.error).toContain('Command file is empty: empty-loop-cmd.md');
   });
 
   test('materializes a nested loop command and namespaces an enclosing top-level ref', () => {

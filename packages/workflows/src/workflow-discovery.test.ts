@@ -338,6 +338,31 @@ nodes:
       expect(inlinePrompt(included) ?? '').toBe('Package-owned review prompt.');
     });
 
+    it('refuses a workflow whose command file is empty when it loads', async () => {
+      await mkdir(join(testDir, '.archon', 'commands'), { recursive: true });
+      await writeFile(join(testDir, '.archon', 'commands', 'plan.md'), ' \n');
+      await writeWorkflowFile(
+        testDir,
+        'planner.yaml',
+        'name: planner\ndescription: plans\nnodes:\n  - id: first\n    bash: echo first\n  - id: plan\n    command: plan\n    depends_on: [first]\n'
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('planner');
+      expect(result.errors).toEqual([
+        expect.objectContaining({
+          errorType: 'validation_error',
+          error: "Node 'plan' field 'command': Command file is empty: plan.md",
+          problems: [
+            { nodeId: 'plan', field: 'command', message: 'Command file is empty: plan.md' },
+          ],
+        }),
+      ]);
+      // A run admitted before the file was emptied keeps its graph and fails at the node.
+      const admitted = await discoverWorkflows(testDir, { loadDefaults: false, admittedRun: true });
+      expect(admitted.errors).toEqual([]);
+      expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('planner');
+    });
+
     it('rejects a shared module used as a named script while loading the workflow', async () => {
       const pack = join(testDir, '.archon', 'workflows', 'module-pack');
       await mkdir(join(pack, '.shared'), { recursive: true });

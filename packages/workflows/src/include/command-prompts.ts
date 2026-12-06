@@ -147,14 +147,7 @@ function compileBlockCommand(
       error: `Node '${includeNode.id}': included workflow '${child.name}' node '${nodePath}' command '${commandName}': ${content.message}`,
     };
   }
-  const body = content.content;
-  if (body.trim().length === 0) {
-    return {
-      error: `Node '${includeNode.id}': included workflow '${child.name}' node '${nodePath}' command '${commandName}' is empty. Included commands must contain a non-whitespace prompt body.`,
-    };
-  }
-
-  const prompt = resolveIncludeOutputAliases(node, body);
+  const prompt = resolveIncludeOutputAliases(node, content.content);
   const offendingRef = firstRefOutsideScope(prompt, scope);
   if (offendingRef !== undefined) {
     return {

@@ -303,8 +303,8 @@ function templateReferenceSources(
  * The body of the command file `node` reads when it runs, with the same include-alias
  * rename the runtime applies. Undefined when the node reads no command file, an include
  * already compiled its loop command into `loop.compiled_prompt`, or discovery found no
- * readable, non-empty body: a missing, unreadable or empty command is reported by the
- * command validator and the runtime, not as a reference error.
+ * readable, non-empty body: an empty command is refused by discovery
+ * (`emptyCommandProblems`), a missing or unreadable one by the validator and the run.
  */
 function commandBodySource(node: DagNode, scope: DagScope): TemplateReferenceSource | undefined {
   let field: string;
@@ -323,7 +323,7 @@ function commandBodySource(node: DagNode, scope: DagScope): TemplateReferenceSou
     return undefined;
   }
   const command = scope.commandContents?.get(name);
-  if (command?.kind !== 'found' || command.content.trim().length === 0) return undefined;
+  if (command?.kind !== 'found') return undefined;
   return {
     field: `${field} ${command.path}`,
     text: resolveIncludeOutputAliases(node, command.content),
