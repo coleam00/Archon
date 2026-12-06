@@ -16,7 +16,7 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import { loadConfig } from '../../config/config-loader';
 import { createCodebase } from '../../db/codebases';
 import { closeDatabase, getDatabase, resetDatabase } from '../../db/connection';
-import { getOrCreateConversation } from '../../db/conversations';
+import { getConversationByPlatformId, getOrCreateConversation } from '../../db/conversations';
 import { setPlatformPolicies } from '../../platforms/registry';
 import type { RunActor } from '../../operations/run-authorization';
 import type { Codebase, IPlatformAdapter } from '../../types';
@@ -138,9 +138,10 @@ async function dispatch(
   workflowName: string,
   options: { supersedesRunId?: string; adoptRunId?: string } = {},
   mode: 'background' | 'foreground' = 'background',
-  actor: RunActor = { kind: 'operator' }
+  actor: RunActor = { kind: 'operator' },
+  chat: string = crypto.randomUUID()
 ): Promise<void> {
-  const conversation = await getOrCreateConversation('web', crypto.randomUUID(), codebase.id);
+  const conversation = await getOrCreateConversation('web', chat, codebase.id);
   const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
   const definition = workflows.find(entry => entry.workflow.name === workflowName)?.workflow;
   if (!definition) throw new Error(`fixture workflow ${workflowName} did not load`);
@@ -197,6 +198,23 @@ for (const mode of ['background', 'foreground'] as const) {
     expect(await reported()).toEqual({ base: 'feat/order', checkout: 'from-feat' });
   }, 60_000);
 }
+
+test('a foreground supersede in a conversation that holds a worktree is cut from the landing branch in its own', async () => {
+  const codebase = await projectWithItem();
+  const runId = await failedRunOnItem(codebase);
+  const chat = crypto.randomUUID();
+  // A start on no item leaves the conversation holding a worktree cut from main.
+  await dispatch(codebase, 'base-proof', {}, 'foreground', undefined, chat);
+  expect(await reported()).toEqual({ base: 'main', checkout: 'from-base' });
+  const held = (await getConversationByPlatformId('web', chat))?.isolation_env_id;
+  expect(held).toBeTruthy();
+
+  await dispatch(codebase, 'base-proof', { supersedesRunId: runId }, 'foreground', undefined, chat);
+
+  expect((await settled('adopted_from_run_id', runId)).status).toBe('completed');
+  expect(await reported()).toEqual({ base: 'feat/order', checkout: 'from-feat' });
+  expect((await getConversationByPlatformId('web', chat))?.isolation_env_id).not.toBe(held);
+}, 60_000);
 
 test('an adoption keeps the adopted worktree and proposes against the landing branch', async () => {
   const codebase = await projectWithItem();

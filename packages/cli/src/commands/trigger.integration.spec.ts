@@ -354,6 +354,59 @@ describe('trigger durable execution', () => {
     expect(readFileSync(out, 'utf8')).toBe('untouched');
   }, 60_000);
 
+  test('a queued stage whose item changed its landing branch while it waited is refused', async () => {
+    const fixture = await heldTriggerRun('landing-changed');
+    const root = fixture.root;
+    const git = async (args: string[], cwd = fixture.projectRoot) =>
+      expect(await Bun.spawn(['git', ...args], { cwd, stdout: 'ignore' }).exited).toBe(0);
+    await git(['init', '-q', '--bare', '--initial-branch=main', join(root, 'remote.git')], root);
+    await commitProject(fixture.projectRoot);
+    await git(['branch', '-M', 'main']);
+    await git(['remote', 'add', 'origin', join(root, 'remote.git')]);
+    for (const branch of ['main', 'feat/order', 'feat/other'])
+      await git(['push', '-q', 'origin', `main:refs/heads/${branch}`]);
+    fixture.writeWorkflow('echo done');
+    fixture.editConfig(config => {
+      config.binding.launch.isolation = { kind: 'default' };
+    });
+    const land = (branch: string) =>
+      inProcess(fixture.archonHome, async host => {
+        expect(
+          await workflowLandingCommand(host, fixture.projectRoot, { item: 'WO-1', branch }, false)
+        ).toBe(0);
+      });
+    // A first fire registers the project the landing command resolves the item in.
+    await inProcess(fixture.archonHome, async host => {
+      const [setup] = await fixture.fire(host, { item: 'setup' });
+      expect((await execute(host, fixture.hostId, String(setup))).success).toBe(true);
+    });
+    await land('feat/order');
+    // The second start of the workflow on the item waits behind the first.
+    const { value: first } = await inProcess(fixture.archonHome, async host => {
+      const [first] = await fixture.fire(host, { item: 'WO-1' });
+      expect(await fixture.fire(host, { item: 'WO-1' })).toEqual([]);
+      return String(first);
+    });
+    const queued = fixture.requests().find(request => request.status === 'queued');
+    if (!queued) throw new Error('Expected the second start to queue');
+    // Preparation records the branch it read, so a start whose item keeps it reads no remote.
+    expect(JSON.parse(queued.launch).execution.isolation.landing).toBe('feat/order');
+
+    await inProcess(fixture.archonHome, async host => {
+      expect((await execute(host, fixture.hostId, first)).success).toBe(true);
+    });
+    // The item moves to another branch while the start waits; the drain then runs it.
+    await land('feat/other');
+    await inProcess(fixture.archonHome, async host => {
+      await expect(drain(host, fixture.hostId)).rejects.toThrow();
+    });
+    const refused = fixture.runs().find(run => run.id === queued.id);
+    expect(refused?.status).toBe('failed');
+    expect(JSON.parse(refused?.metadata ?? '{}').error).toContain(
+      "now starts on base 'feat/other'"
+    );
+  }, 60_000);
+
   // Which item wins is decided in-process (trigger.test.ts); these fires prove a mapped key
   // reaches the started run, and that --input sets the same event inputs a file does.
   test('an --inputs file and --input flags start the same run on the item they name', async () => {
