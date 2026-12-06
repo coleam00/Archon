@@ -42,8 +42,10 @@ export type UsageGapReason = z.infer<typeof usageGapReasonSchema>;
 
 /**
  * One gap. A node gap names its node and one reason it has no usable figure; a node with
- * two reasons has two gaps. A run-level gap has no path. `runId` is present only for a gap
- * in a child run: the report's own run is known to the reader.
+ * two reasons has two gaps. A run-level gap has no path. `runId` names the run a gap belongs
+ * to whenever the report covers more runs than the reader already knows: a run's own report
+ * leaves its own gaps unqualified and qualifies a child run's, while an item's report
+ * qualifies every gap, the ones on the item's own runs included.
  */
 export const usageGapSchema = z.object({
   path: z.string().optional(),
@@ -73,14 +75,12 @@ export const usageTotalsSchema = z.object({
 export type UsageTotals = z.infer<typeof usageTotalsSchema>;
 export type UsageMetric = keyof UsageTotals;
 export const USAGE_METRICS = usageTotalsSchema.keyof().options;
-// Keyed by the totals schema, so coverage cannot gain or lose a metric the totals lack.
-// Enumerated rather than a record: a script's declaration names these keys, and a record
+// Keyed by the totals schema's own keys, so coverage cannot gain or lose a metric the totals
+// lack. Derived rather than a record: a script's declaration names these keys, and a record
 // states them only as `propertyNames`, which is not an object type.
-const coverageShape: Record<UsageMetric, typeof metricCoverageSchema> = {
-  usd: metricCoverageSchema,
-  inputTokens: metricCoverageSchema,
-  outputTokens: metricCoverageSchema,
-};
+const coverageShape = Object.fromEntries(
+  USAGE_METRICS.map(metric => [metric, metricCoverageSchema])
+) as Record<UsageMetric, typeof metricCoverageSchema>;
 export const usageCoverageSchema = z.object(coverageShape);
 export type UsageCoverage = z.infer<typeof usageCoverageSchema>;
 export const runUsageReportSchema = z.object({

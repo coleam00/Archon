@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '@archon/workflows/item-read';
-import type { UsageCoverage } from '@archon/workflows/schemas/run-usage-report';
+import type { MetricCoverage, UsageCoverage } from '@archon/workflows/schemas/run-usage-report';
 import { itemReadLines } from './workflow-item-text';
 
 // The hosts this install drains; the fixture's starts wait on 'host'.
@@ -327,6 +327,98 @@ test('an item and each of its runs print their spend beside its coverage', () =>
   expect(at[0]!).toBeLessThan(lines.indexOf('Runs:'));
   const runLine = lines.findIndex(line => line.includes('deliver'));
   expect(at[1]!).toBeGreaterThan(runLine);
+});
+
+test('the item and each run print the totals and counts the engine gave them, each in place', () => {
+  // Every report carries its own totals and counts, so printing one report under another,
+  // reusing a run's report as the item's, or moving a run's spend off its line fails here.
+  const complete = (nodes: number): MetricCoverage => ({
+    state: 'complete',
+    recordedNodes: nodes,
+    expectedNodes: nodes,
+    gaps: [],
+  });
+  const first = { ...read.runs[0]!, id: 'firstrun-0001', workflow: 'deliver' };
+  const second = { ...read.runs[0]!, id: 'secondrn-0002', workflow: 'review' };
+  const gap = { runId: second.id, path: 'draft', reason: 'not_reported' as const };
+  const lines = itemReadLines(
+    {
+      ...read,
+      spend: {
+        usd: 1.25,
+        inputTokens: 300,
+        outputTokens: 60,
+        coverage: {
+          usd: { state: 'partial', recordedNodes: 1, expectedNodes: 2, gaps: [gap] },
+          inputTokens: { state: 'partial', recordedNodes: 2, expectedNodes: 3, gaps: [] },
+          outputTokens: complete(3),
+        },
+      },
+      runs: [
+        {
+          ...first,
+          spend: {
+            usd: 0.75,
+            inputTokens: 200,
+            outputTokens: 40,
+            coverage: { usd: complete(2), inputTokens: complete(2), outputTokens: complete(2) },
+          },
+        },
+        {
+          ...second,
+          spend: {
+            usd: 0.5,
+            inputTokens: 100,
+            outputTokens: 20,
+            coverage: {
+              usd: { state: 'partial', recordedNodes: 1, expectedNodes: 2, gaps: [gap] },
+              inputTokens: complete(2),
+              outputTokens: complete(2),
+            },
+          },
+        },
+      ],
+    },
+    SERVED
+  );
+  const at = lines.flatMap((line, index) => (line.startsWith('  Usage:') ? [index] : []));
+  expect(at).toHaveLength(3);
+  // The item's own line sits above its runs; each run's spend sits directly under its line.
+  expect(at[0]!).toBeLessThan(lines.indexOf('Runs:'));
+  expect(at[1]!).toBe(lines.findIndex(line => line.includes('firstrun')) + 1);
+  expect(at[2]!).toBe(lines.findIndex(line => line.includes('secondrn')) + 1);
+  // Totals and counts render exactly as the engine reported them.
+  expect(lines[at[0]!]).toContain('cost $1.25 (partial; 1/2 AI nodes recorded)');
+  expect(lines[at[0]!]).toContain('input tokens 300 (partial; 2/3 AI nodes recorded)');
+  expect(lines[at[0]!]).toContain('output tokens 60 (complete; 3/3 AI nodes recorded)');
+  expect(lines[at[1]!]).toBe(
+    '  Usage: cost $0.75, input tokens 200, output tokens 40, recorded by all 2/2 AI nodes.'
+  );
+  expect(lines[at[2]!]).toContain('cost $0.5 (partial; 1/2 AI nodes recorded)');
+  expect(lines[at[2]!]).toContain('input tokens 100 (complete; 2/2 AI nodes recorded)');
+  // The node gap names a run of this item, so it is not a child run's.
+  expect(lines.filter(line => line === '    draft: cost not reported')).toHaveLength(2);
+});
+
+test('no spend block prints when no metric applies to the item or its runs', () => {
+  const nothing: MetricCoverage = {
+    state: 'not_applicable',
+    recordedNodes: 0,
+    expectedNodes: 0,
+    gaps: [],
+  };
+  const spend = {
+    usd: null,
+    inputTokens: null,
+    outputTokens: null,
+    coverage: { usd: nothing, inputTokens: nothing, outputTokens: nothing },
+  };
+  const text = itemReadLines(
+    { ...read, spend, runs: read.runs.map(run => ({ ...run, spend })) },
+    SERVED
+  ).join('\n');
+  expect(text).not.toContain('Usage:');
+  expect(text).not.toContain('AI nodes');
 });
 
 test("an item's own run that could not be read does not print as a child run", () => {
