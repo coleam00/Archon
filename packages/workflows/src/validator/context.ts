@@ -37,6 +37,8 @@ export interface NodeInvocation {
   /** The reasoning depth the node asks for: declared, or from its tier. */
   effort: EffortLevel | undefined;
   effortOrigin: ResolutionOrigin;
+  /** The `persist_sessions` default the node runs with, as the provider walk reports it. */
+  persistSessionsDefault: boolean;
 }
 
 /**

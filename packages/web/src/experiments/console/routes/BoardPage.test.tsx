@@ -65,6 +65,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
     skipped: [],
     hold: null,
     held: [],
+    preparing: [],
     runLimit: null,
     startLimits: [],
     waits: [],

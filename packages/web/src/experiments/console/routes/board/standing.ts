@@ -101,8 +101,9 @@ export function runToOpen(read: ItemRead): ItemRead['runs'][number] | undefined 
 }
 
 /**
- * A failed or stopped item stays so until a newer run starts on it or its change merges, so an
- * operator has to decide.
+ * A failed or stopped item stays so until its stop closes, so an operator has to decide: for an
+ * ordinary stop, a newer run on it or its change merging; for a lost owner, only resuming,
+ * abandoning, executing or recovering that work.
  */
 export const needsDecision = (read: ItemRead): boolean =>
   read.standing.state === 'failed' || read.standing.state === 'stopped';
@@ -130,18 +131,9 @@ export function decisionReason(
 ): string {
   const run = standingRun(read);
   const stage = run === undefined ? 'A run' : stageOf(run);
-  if (read.standing.state === 'failed') {
-    // The run that failed is the one its stop names: a run that failed with an unknown
-    // outcome stays listed after a later run on the item, which `standing.runId` names.
-    const failedId = read.questions.find(
-      question => question.kind === 'stopped' && question.failed !== undefined
-    );
-    const failed =
-      failedId?.kind === 'stopped'
-        ? read.runs.find(entry => entry.id === failedId.stoppedIn.runId)
-        : undefined;
-    return `${failed === undefined ? stage : stageOf(failed)} failed`;
-  }
+  if (read.standing.state === 'failed') return `${failedStage(read, stageOf) ?? stage} failed`;
+  const gone = ownerGoneReason(read, stage);
+  if (gone !== undefined) return gone;
   const [stop] = read.questions.flatMap(question =>
     question.kind === 'stopped' ? [question] : []
   );
@@ -150,7 +142,15 @@ export function decisionReason(
     outcome: string | null | undefined
   ): string =>
     of === undefined || outcome == null ? 'with no outcome' : `(${outcomeOf(of, outcome)})`;
-  if (stop === undefined) return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
+  if (stop === undefined) {
+    // A start refused on the item stops it with no run of its own to name.
+    const [refused] = read.questions.flatMap(question =>
+      question.kind === 'refused_start' ? [question] : []
+    );
+    if (refused !== undefined)
+      return `The start of ${refused.start.workflow ?? 'its next stage'} was refused (${refused.start.reason})`;
+    return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
+  }
   // The words are keyed on the run that stopped, which the question names.
   const stopped = read.runs.find(entry => entry.id === stop.stoppedIn.runId) ?? {
     workflow: stop.stoppedIn.workflow,
@@ -158,6 +158,41 @@ export function decisionReason(
   };
   const ended = `${stage} ended ${how(stopped, stop.stoppedIn.outcome)} and nothing followed`;
   return stop.summary === null ? ended : `${ended}: ${stop.summary}`;
+}
+
+/**
+ * The stage of the run a failed item's stop names: a run that failed with an unknown outcome
+ * stays listed after a later run on the item. Undefined when the item's runs do not hold it.
+ */
+function failedStage(
+  read: ItemRead,
+  stageOf: (run: ItemRead['runs'][number]) => string
+): string | undefined {
+  for (const question of read.questions) {
+    if (question.kind !== 'stopped' || question.failed === undefined) continue;
+    const failed = read.runs.find(entry => entry.id === question.stoppedIn.runId);
+    return failed === undefined ? undefined : stageOf(failed);
+  }
+  return undefined;
+}
+
+/**
+ * Why the item needs someone when attention found the process that owned its work gone:
+ * nothing moves it until an operator acts. Undefined when no such question is open.
+ */
+function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
+  // The loss the engine stood the item at: the lost run it names, else the first loss.
+  const losses = read.questions.filter(
+    question => question.kind === 'owner_lost' || question.kind === 'preparation_lost'
+  );
+  const lost =
+    losses.find(question => 'run' in question && question.run?.id === read.standing.runId) ??
+    losses[0];
+  if (lost === undefined) return undefined;
+  if (lost.kind === 'preparation_lost') return 'A start lost the process preparing it';
+  return 'start' in lost && lost.start !== undefined
+    ? `${stage} was admitted and no process runs it`
+    : `${stage} lost the process running it`;
 }
 
 export const runPath = (projectId: string, runId: string): string =>

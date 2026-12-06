@@ -584,8 +584,8 @@ describe('workflow continuation scanner', () => {
       message: 'recorded workflow source is unavailable',
     });
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'not_resumed',
+    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toMatchObject({
+      kind: 'unavailable',
     });
 
     expect(mockResolveRunWorkflow).toHaveBeenCalledWith(
@@ -676,7 +676,9 @@ describe('workflow continuation scanner', () => {
     });
     const logs = captureLogLines();
     try {
-      expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
+      expect(await resumeWorkflowRunFromServer(host, paused)).toMatchObject({
+        kind: 'unavailable',
+      });
       expect(logs.lines).toHaveLength(1);
       expect(logs.lines[0]).toMatchObject({ level: 40, runId: paused.id, path: sourceError.path });
       expect(logs.lines[0]?.msg).toContain(`archon workflow resume ${paused.id}`);
@@ -699,7 +701,9 @@ describe('workflow continuation scanner', () => {
     });
     const logs = captureLogLines();
     try {
-      expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
+      expect(await resumeWorkflowRunFromServer(host, paused)).toMatchObject({
+        kind: 'unavailable',
+      });
       expect(logs.lines).toHaveLength(1);
       expect(logs.lines[0]).toMatchObject({ level: 40, runId: paused.id });
       expect(logs.lines[0]?.msg).toContain('path unavailable');
@@ -758,17 +762,16 @@ describe('workflow continuation scanner', () => {
     expect(runLiveOwnerCalls).toEqual(['start:wait-owned', 'hydrate', 'execute', 'close']);
   });
 
-  test('closes the owner when hydration declines the execution claim', async () => {
+  test('closes the owner and rethrows when hydration fails unexpectedly', async () => {
     const paused = run('wait-empty', 'paused', {});
     mockResumeWorkflow.mockResolvedValueOnce(paused);
     mockResolveRunWorkflow.mockResolvedValueOnce({
       ok: true,
       workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
     });
+    mockHydrateResumableRun.mockRejectedValueOnce(new Error('database unavailable'));
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'not_resumed',
-    });
+    await expect(resumeWorkflowRunFromServer(host, paused)).rejects.toThrow('database unavailable');
 
     expect(mockStartRunLiveOwner).toHaveBeenCalledWith('wait-empty');
     expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
@@ -786,8 +789,9 @@ describe('workflow continuation scanner', () => {
       new WorkflowNotResumableError(paused.id, 'running')
     );
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'not_resumed',
+    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'already_continuing' },
     });
 
     expect(mockStartRunLiveOwner).toHaveBeenCalledWith(paused.id);
@@ -795,27 +799,31 @@ describe('workflow continuation scanner', () => {
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
-  test.each([
-    ['waiting', 'waiting_for_capacity'],
-    ['paused', 'resource_busy'],
-    ['failed', 'resource_busy'],
-  ] as const)('a %s capacity refusal reports %s', async (refusal, kind) => {
-    const paused = run('wait-busy', 'paused', {});
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
-    const busy = new WorkflowResourceBusyError(paused.id, { kind: 'run', id: 'holder' }, refusal);
-    mockHydrateResumableRun.mockRejectedValueOnce(busy);
+  test.each(['waiting', 'paused', 'failed'] as const)(
+    'a %s capacity refusal reports the refusal with its state',
+    async refusal => {
+      const paused = run('wait-busy', 'paused', {});
+      mockResumeWorkflow.mockResolvedValueOnce(paused);
+      mockResolveRunWorkflow.mockResolvedValueOnce({
+        ok: true,
+        workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+      });
+      const busy = new WorkflowResourceBusyError(paused.id, { kind: 'run', id: 'holder' }, refusal);
+      mockHydrateResumableRun.mockRejectedValueOnce(busy);
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind,
-      message: busy.message,
-    });
-    expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-  });
+      await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
+        kind: 'refused',
+        refusal: {
+          kind: 'resource_busy',
+          state: refusal,
+          blocker: busy.blocker,
+          message: busy.message,
+        },
+      });
+      expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    }
+  );
 
   test('a full run limit reports run_limit_full with its message', async () => {
     const paused = run('limit-full', 'paused', {});
@@ -828,8 +836,8 @@ describe('workflow continuation scanner', () => {
     mockHydrateResumableRun.mockRejectedValueOnce(full);
 
     await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'run_limit_full',
-      message: full.message,
+      kind: 'refused',
+      refusal: { kind: 'run_limit_full', message: full.message },
     });
   });
 
@@ -844,8 +852,8 @@ describe('workflow continuation scanner', () => {
     mockHydrateResumableRun.mockRejectedValueOnce(released);
 
     await expect(resumeWorkflowRunFromServer(host, failed)).resolves.toEqual({
-      kind: 'checkout_released',
-      message: released.message,
+      kind: 'refused',
+      refusal: { kind: 'checkout_released', message: released.message },
     });
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
@@ -1010,7 +1018,7 @@ describe('workflow continuation scanner', () => {
         kind: 'unavailable',
         reason: "origin adapter 'matrix' is unavailable",
       })
-    ).resolves.toEqual({ kind: 'not_resumed' });
+    ).resolves.toMatchObject({ kind: 'unavailable' });
 
     expect(mockResolveRunWorkflow).not.toHaveBeenCalled();
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
@@ -1020,8 +1028,8 @@ describe('workflow continuation scanner', () => {
     const paused = run('wait-container', 'paused', { isolation: 'container' });
     mockResumeWorkflow.mockResolvedValueOnce(paused);
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'not_resumed',
+    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toMatchObject({
+      kind: 'unavailable',
     });
 
     expect(mockResolveRunWorkflow).not.toHaveBeenCalled();
@@ -1030,7 +1038,10 @@ describe('workflow continuation scanner', () => {
   test('does not prepare or claim a row another host already moved', async () => {
     const paused = run('moved', 'paused', {});
     mockResumeWorkflow.mockResolvedValueOnce({ ...paused, status: 'running' });
-    expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
+    expect(await resumeWorkflowRunFromServer(host, paused)).toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'already_continuing' },
+    });
     expect(mockResolveRunWorkflow).not.toHaveBeenCalled();
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
@@ -1105,9 +1116,9 @@ test('headless admission refuses a chat destination and a missing origin before 
     platform_type: 'slack',
     platform_conversation_id: 'thread',
   });
-  expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
+  expect(await resumeWorkflowRunFromServer(host, paused)).toMatchObject({ kind: 'unavailable' });
   mockGetConversationById.mockResolvedValueOnce(null);
-  expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
+  expect(await resumeWorkflowRunFromServer(host, paused)).toMatchObject({ kind: 'unavailable' });
   expect(mockResolveRunWorkflow).not.toHaveBeenCalled();
   expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
   expect(mockHydrateResumableRun).not.toHaveBeenCalled();

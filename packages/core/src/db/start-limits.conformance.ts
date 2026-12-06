@@ -339,10 +339,13 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         limit: stop,
         atLimit: { receiptId: followUpId, workflow: 'escalate' },
       });
-      // The receipt read links the refused start to the start it requested.
-      expect((await store.getStartReceipt(refused.receiptId))?.bindings[0]?.atLimit).toEqual({
-        receiptId: followUpId,
-        workflow: 'escalate',
+      // The receipt read links the refused start to the start it requested, and carries the
+      // typed refusal that `trigger list` and `trigger inspect` print.
+      const inspected = (await store.getStartReceipt(refused.receiptId))?.bindings[0];
+      expect(inspected?.refusal).toEqual({
+        reason: 'start_limit',
+        limit: stop,
+        atLimit: { receiptId: followUpId, workflow: 'escalate' },
       });
 
       // Written in the refusing transaction: one pending start of the at-limit workflow on
@@ -475,6 +478,8 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         ],
         [identity.receiptId, { reason: 'launch_preparation_failed' }],
       ]);
+      // A limit counts on the item it was for, so no run on another item caused these there.
+      expect(listed.map(entry => entry.causedBy)).toEqual([null, null]);
     } finally {
       await harness.close();
     }

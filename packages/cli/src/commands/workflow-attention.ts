@@ -24,14 +24,16 @@ import {
 } from '@archon/workflows/attention-counts';
 import {
   listAttentionQueue,
-  parseAttentionLabelPairs,
-  parseAttentionQueueRequest,
   readAttentionQueueItem,
-  selectAttentionQueue,
   type AttentionQueueItem,
-  type AttentionQueueScope,
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
+import {
+  parseAttentionLabelPairs,
+  parseAttentionQueueRequest,
+  selectAttentionQueue,
+  type AttentionQueueScope,
+} from '@archon/workflows/attention-query';
 import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
 import { countWorkflowNotices, listWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';

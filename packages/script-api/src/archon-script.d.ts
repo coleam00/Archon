@@ -2638,6 +2638,14 @@ declare module 'archon:script' {
       readonly workflow: string | null;
       readonly receivedAt: string;
     }>;
+    readonly preparing: ReadonlyArray<{
+      readonly receiptId: string;
+      readonly bindingId: string;
+      readonly hostId: string | null;
+      readonly workflow: string | null;
+      readonly ownerId: string;
+      readonly claimedAt: string;
+    }>;
     readonly runLimit: {
       readonly limit: number;
       readonly live: number;
@@ -3000,6 +3008,10 @@ declare module 'archon:script' {
           readonly setting: string;
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        };
+        readonly causedBy?: {
+          readonly runId: string;
+          readonly workflow: string;
         };
       };
     } | {
@@ -3501,6 +3513,14 @@ declare module 'archon:script' {
         readonly workflow: string | null;
         readonly receivedAt: string;
       }>;
+      readonly preparing: ReadonlyArray<{
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly hostId: string | null;
+        readonly workflow: string | null;
+        readonly ownerId: string;
+        readonly claimedAt: string;
+      }>;
       readonly runLimit: {
         readonly limit: number;
         readonly live: number;
@@ -3863,6 +3883,10 @@ declare module 'archon:script' {
             readonly setting: string;
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          };
+          readonly causedBy?: {
+            readonly runId: string;
+            readonly workflow: string;
           };
         };
       } | {

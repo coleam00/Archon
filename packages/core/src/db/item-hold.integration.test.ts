@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { readItem } from '@archon/workflows/item-read';
 import { listAttentionQueue, readAttentionQueueItem } from '@archon/workflows/attention-queue';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { executeWorkflow } from '@archon/workflows/executor';
 import type { IWorkflowPlatform, WorkflowDeps } from '@archon/workflows/deps';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
@@ -505,6 +506,19 @@ describe('one run of a workflow per item', () => {
       }),
     ]);
     expect(single).toMatchObject({ kind: 'owner_lost', ref: holder });
+  });
+
+  test('a run whose owner is gone stands stopped on its item, with the owner_lost question attention lists', async () => {
+    const holder = await pending('build', 'issue-1');
+    await claimPendingWorkflowRun(holder);
+    const [lost] = await listAttentionQueue(source());
+    if (lost === undefined || isAttentionDegraded(lost))
+      throw new Error('Expected a readable item');
+    expect(lost).toMatchObject({ kind: 'owner_lost', ref: holder, observedStatus: 'running' });
+    const item = await store.getItem(String((await getWorkflowRun(holder))?.item_id));
+    const read = await readItem(source(), String(item?.projectKey), 'issue-1');
+    expect(read?.standing).toEqual({ runId: holder, state: 'stopped', pack: null });
+    expect(read?.questions).toEqual([lost]);
   });
 
   test('a run on no item whose owner is gone is listed too, since it still holds its resource slot', async () => {
