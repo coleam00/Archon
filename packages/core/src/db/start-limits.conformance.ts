@@ -138,6 +138,10 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       await store.cancelWorkflowRun(unstarted);
       const itemId = (await store.getWorkflowRun(unstarted))?.item_id ?? '';
       expect(await standing(itemId)).toMatchObject({ used: 0, left: 1 });
+      // Failed at launch, before any claim: nothing ran either.
+      const launchFailed = await admit();
+      await store.failWorkflowRun(launchFailed, 'the launch failed');
+      expect(await standing(itemId)).toMatchObject({ used: 0, left: 1 });
       // Claimed, then cancelled: it ran, so it counts.
       const ran = await admit();
       await store.claimPendingWorkflowRun(ran);

@@ -4,6 +4,7 @@ import {
   isAttentionQueueRow,
   isContainerRun,
   isScheduledWorkflowResume,
+  LIVE_WORKFLOW_STATUSES,
   pendingWorkflowWaitDeadline,
   readSourceRelease,
   workflowRunStatusSchema,
@@ -267,9 +268,7 @@ export function createTransactionReads(
       structuredClone(
         newestFirst(
           [...runs.values()].filter(
-            run =>
-              run.parent_run_id === null &&
-              (run.status === 'pending' || run.status === 'running' || run.status === 'paused')
+            run => run.parent_run_id === null && LIVE_WORKFLOW_STATUSES.includes(run.status)
           )
         ).reverse()
       ),
