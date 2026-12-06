@@ -280,19 +280,19 @@ export async function readCheckoutHolders(
 }
 
 /**
- * The newest run of codebase `codebaseId` that can still act in its main checkout
- * (`checkoutPath`, where a run without a worktree works): the holder of a project's clone,
- * which has no isolation environment for the lease to claim.
+ * The newest run, of any project, that can still act at `path` or anywhere under it: the
+ * holder of a directory tree a deletion would remove whole (a project's clone, with any
+ * project registered inside it), which has no isolation environment for the lease to claim.
  */
-export async function readMainCheckoutHolder(
-  codebaseId: string,
-  checkoutPath: string
-): Promise<CheckoutHolder | null> {
-  const params: unknown[] = [codebaseId, checkoutPath];
+export async function readCheckoutTreeHolder(path: string): Promise<CheckoutHolder | null> {
+  const params: unknown[] = [path, `${path}/`];
   const unclaimable = placeholders(params, UNCLAIMABLE_WORKFLOW_STATUSES);
+  // A prefix compare, not LIKE: a path may hold `%` or `_`.
   const result = await pool.query<{ id: string; status: string }>(
     `SELECT id, status FROM remote_agent_workflow_runs
-     WHERE codebase_id = $1 AND working_path = $2 AND status NOT IN (${unclaimable})
+     WHERE (working_path = $1
+         OR SUBSTR(working_path, 1, LENGTH(CAST($2 AS TEXT))) = CAST($2 AS TEXT))
+       AND status NOT IN (${unclaimable})
      ORDER BY started_at DESC
      LIMIT 1`,
     params
