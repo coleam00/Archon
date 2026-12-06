@@ -200,7 +200,7 @@ Invalid assistants config in '/Users/you/.archon/config.yaml':
 Each config file is read through one schema, whichever part of Archon reads it first: the loader, store selection, admission or `archon doctor`. A wrong value for a known key stops the load with a message naming the file, the key path and what was expected. The message never repeats the value, because config can hold secrets:
 
 ```
-Invalid env config in '/path/to/repo/.archon/config.yaml': env.PORT: Invalid input: expected string, received number
+Invalid env config in '/path/to/repo/.archon/config.yaml': env.PORT: an env value must be a string; quote it in the YAML, for example "3000"
 ```
 
 So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, `archon doctor`, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. A block written with nothing under it (`streaming:` or `concurrency:` alone) sets nothing, like an absent key; a setting written with no value (`maxConversations:` alone) is a wrong value.

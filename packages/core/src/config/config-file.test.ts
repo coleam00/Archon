@@ -44,12 +44,20 @@ describe('config file schema', () => {
     expect(warnedKeys()).toEqual([]);
   });
 
-  test('an error names the key path and what was expected, never the value', async () => {
-    files('', 'env:\n  TOKEN: 12345678\n');
-    const error = (await loadRepoConfig('/repo').catch(err => err)) as Error;
-    expect(error.message).toMatch(/env\.TOKEN/);
-    expect(error.message).not.toContain('12345678');
-  });
+  test.each([
+    ['TOKEN: 12345678', 'TOKEN', '12345678'],
+    ['VERSION: 1.10', 'VERSION', '1.1'],
+    ['DEBUG: true', 'DEBUG', 'true'],
+  ])(
+    'an env value that is not a string (%s) is refused, naming the key, never the value',
+    async (line, key, value) => {
+      files('', `env:\n  ${line}\n`);
+      const error = (await loadRepoConfig('/repo').catch(err => err)) as Error;
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toContain(`env.${key}`);
+      expect(error.message).not.toContain(value);
+    }
+  );
 
   test.each([
     ['container:\n  network: host\n', 'container.network'],
