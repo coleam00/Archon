@@ -185,7 +185,8 @@ async function reportRefusedResume(
     );
     return;
   }
-  // The run keeps its state; only its resource is busy. Never fall through to a fresh run.
+  // Only its resource is busy: the run keeps its state, or waits queued for a slot
+  // (`waiting`). Never fall through to a fresh run.
   if (err instanceof workflowDb.WorkflowResourceBusyError) {
     getLog().info(
       {
@@ -196,9 +197,10 @@ async function reportRefusedResume(
       },
       'orchestrator.resume_resource_busy'
     );
+    const state = err.refusal === 'waiting' ? 'is queued for its resource' : 'cannot resume yet';
     await platform.sendMessage(
       conversationId,
-      `⏳ **${workflow.name}** cannot resume yet. ${err.message}` + deferredNote
+      `⏳ **${workflow.name}** ${state}. ${err.message}` + deferredNote
     );
     return;
   }

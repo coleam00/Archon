@@ -9,11 +9,7 @@ import {
   printCleanupWarnings,
 } from './workflow-run-stop';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  checkedResumeCursor,
-  WorkflowNotResumableError,
-  WorkflowResourceBusyError,
-} from '@archon/workflows/store';
+import { checkedResumeCursor, WorkflowNotResumableError } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   cancelledByNodeLabel,
@@ -32,6 +28,7 @@ import { writeJsonLine } from '../utils/stdout';
 import {
   getLog,
   printJsonWriteError,
+  queuedForCapacity,
   resolveDiscoveryCwdForCodebase,
   resolveRunIdArg,
   spelledForCli,
@@ -134,6 +131,11 @@ export async function workflowResumeCommand(
       discoveryCwd,
     });
   } catch (error) {
+    const queued = queuedForCapacity(error);
+    if (queued) {
+      console.log(`Workflow '${run.workflow_name}' is queued for its resource.\n${queued.message}`);
+      return 0;
+    }
     const err = error as Error;
     getLog().error(
       { err, runId: resolvedId, workflowName: run.workflow_name },
@@ -383,14 +385,10 @@ async function continueAnsweredRun(
       console.log(continued);
       return;
     }
-    if (
-      error instanceof Error &&
-      error.cause instanceof WorkflowResourceBusyError &&
-      error.cause.refusal === 'waiting'
-    ) {
+    const queued = queuedForCapacity(error);
+    if (queued) {
       console.log(
-        `The answer was recorded. Workflow '${result.workflowName}' is waiting for capacity and continues when a slot frees.\n` +
-          error.cause.message
+        `The answer was recorded. Workflow '${result.workflowName}' is waiting for capacity and continues when a slot frees.\n${queued.message}`
       );
       return;
     }

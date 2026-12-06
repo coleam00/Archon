@@ -129,6 +129,10 @@ export const WORKFLOW_EVENT_TYPES = [
   // to paused in the same transaction. `data` carries `requested` (who asked, through
   // which surface, when) and `paused_at`.
   'operator_paused',
+  // An operator's resume of a failed run was refused because its resource was full: the run
+  // moved from failed to paused as a queued resume in the same transaction, and waits for a
+  // slot (`capacityWaitWrite`). `data` carries the `resource`.
+  'resume_queued',
   'workflow_artifact',
   'integration_operation',
   // A run on an item ended while the item's change had no merge on record, and the engine

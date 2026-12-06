@@ -26,6 +26,7 @@ import {
   WorkflowItemHeldError,
   WorkflowResourceBusyError,
   RunLimitError,
+  capacityWaitWrite,
   pauseCursorMatches,
   requireOwnerlessLease,
   resumeCursorMatches,
@@ -166,13 +167,27 @@ async function claimResourceSlot(
     blocker,
     resumeRefusal({ status, metadata }, cursor)
   );
-  // Committed with the refusal, so the paused run keeps its place as a waiter.
-  if (busy.refusal === 'waiting' && readCapacityWait(metadata) === undefined)
-    await query(
-      `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)}
-        WHERE id = $1`,
-      [id, JSON.stringify({ [CAPACITY_WAIT_METADATA_KEY]: { since: new Date().toISOString() } })]
-    );
+  if (busy.refusal !== 'waiting' || readCapacityWait(metadata) !== undefined) return busy;
+  // Committed with the refusal, so the run keeps its place as a waiter.
+  const position = await query<{ position: number | string | null }>(
+    `SELECT MAX(queue_position) AS position FROM remote_agent_resource_start_requests
+      WHERE resource_key = $1`,
+    [resourceKey]
+  );
+  const write = capacityWaitWrite(
+    { id, status },
+    resourceKey,
+    Number(position.rows[0]?.position ?? 0),
+    new Date().toISOString()
+  );
+  await query(
+    `UPDATE remote_agent_workflow_runs
+        SET status = 'paused', completed_at = NULL,
+            metadata = ${getDialect().jsonMerge('metadata', 2)}
+      WHERE id = $1`,
+    [id, JSON.stringify(write.metadata)]
+  );
+  if (write.event) await insertWorkflowEvent(query, write.event);
   return busy;
 }
 

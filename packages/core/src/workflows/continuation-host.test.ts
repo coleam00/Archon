@@ -317,6 +317,32 @@ test('a row waiting for capacity is deferred and keeps its outcome', async () =>
   });
 });
 
+test('a queued resume is claimed by its capacity wait, past the contexts its failure left', async () => {
+  const since = '2026-08-24T10:30:00.000Z';
+  mockListDueWorkflowContinuations.mockResolvedValue([
+    run('queued', 'paused', {
+      pause_cause: 'queued_resume',
+      capacity_wait: { since, resource: 'deploy', after: 7 },
+      // A wait the run failed in is history once it is a queued resume.
+      wait: {
+        owner: 'node',
+        kind: 'time',
+        nodeId: 'delay',
+        waitingSince: '2026-08-24T10:00:00.000Z',
+        resumeAt: '2026-08-24T10:10:00.000Z',
+      },
+    }),
+  ]);
+  const cursors: WorkflowResumeCursor[] = [];
+  expect(
+    await scanDueWorkflowContinuations(new Date('2026-08-24T11:00:00.000Z'), async (_, cursor) => {
+      cursors.push(cursor);
+      return true;
+    })
+  ).toBe(1);
+  expect(cursors).toEqual([{ kind: 'queued_resume', since }]);
+});
+
 test('bounds structural source failures locally and warns once', async () => {
   const candidate = run('structural-source', 'paused', {
     wait: {

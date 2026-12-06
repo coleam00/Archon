@@ -318,7 +318,8 @@ export function createInMemoryWorkflowStore(
         if (!blocker) return view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
         if (busy.refusal !== 'waiting') throw busy;
-        view.recordCapacityWait(id);
+        const place = admission.capacityWaitPlace(id);
+        view.recordCapacityWait(id, place.resource, place.after);
         return busy;
       });
       if (outcome instanceof WorkflowResourceBusyError) throw outcome;

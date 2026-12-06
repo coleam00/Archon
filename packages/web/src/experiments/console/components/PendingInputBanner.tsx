@@ -186,6 +186,11 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
             </p>
             <RunActionBar run={run} />
           </>
+        ) : run.attention?.kind === 'capacity_wait' ? (
+          <>
+            <CapacityWaitNotice attention={run.attention} />
+            <RunActionBar run={run} />
+          </>
         ) : run.attention?.kind === 'unreadable' ? (
           <div className="mt-3 text-sm text-error">
             <p>Repair needed: {run.attention.detail}</p>
@@ -201,6 +206,21 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
         )}
       </div>
     </article>
+  );
+}
+
+/** A run waiting for a slot on its resource, which a continuation host starts. */
+function CapacityWaitNotice({
+  attention,
+}: {
+  attention: Extract<NonNullable<Run['attention']>, { kind: 'capacity_wait' }>;
+}): ReactElement {
+  const resource = attention.resource ?? 'its resource';
+  return (
+    <p className="mt-3 text-sm text-text-primary">
+      Queued for <span className="font-mono">{resource}</span> since{' '}
+      {new Date(attention.since).toLocaleString()}. The run starts by itself when a slot frees.
+    </p>
   );
 }
 

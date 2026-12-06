@@ -1694,7 +1694,10 @@ for (const corruptLaunch of ['{', '{}', 'missing']) {
       "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
       [local.run.id]
     );
-    await expect(resumeWorkflowRun(local.run.id)).rejects.toBeInstanceOf(WorkflowResourceBusyError);
+    // Resumed by itself, a failed run stays failed, so the paused case below starts clean.
+    await expect(resumeWorkflowRun(local.run.id, { kind: 'redrive' })).rejects.toBeInstanceOf(
+      WorkflowResourceBusyError
+    );
     await getDatabase().query(
       "UPDATE remote_agent_workflow_runs SET status = 'paused' WHERE id = $1",
       [local.run.id]

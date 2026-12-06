@@ -10,7 +10,7 @@ import {
 } from './approval-context';
 import { pauseContextsAreHistory, readPauseCause } from './pause-cause';
 import { attentionOccurrence, gateOccurrence } from './pause-occurrence';
-import { isContainerRun, readSourceRelease } from './run-metadata';
+import { isContainerRun, readCapacityWait, readSourceRelease } from './run-metadata';
 import { readContinuationGiveUp } from './continuation-give-up';
 import {
   isTerminalRunStatus,
@@ -142,6 +142,13 @@ const nonTerminalRunAttentionSchemas = [
     resumeAt: z.string().datetime(),
   }),
   z.object({
+    kind: z.literal('capacity_wait'),
+    runId: z.string(),
+    /** The resource it waits for; null when an older binary recorded the wait. */
+    resource: z.string().nullable(),
+    since: z.string(),
+  }),
+  z.object({
     kind: z.literal('blocked_on_child'),
     runId: z.string(),
     childRunId: z.string(),
@@ -185,6 +192,9 @@ export const runAttentionSchema = createRunAttentionSchema(z.date());
  * and a run an operator paused.
  * `usage_limit` is a run paused on a provider usage limit, or on a rate limit that
  * outlasted its retries: it needs no answer and tries again by itself at `resumeAt`, but an operator may still resume it sooner, cancel it or abandon it.
+ * `capacity_wait` is a paused run waiting for a slot on its resource (`readCapacityWait`),
+ * since `since`: a continuation host continues it once a slot frees, and an operator may
+ * abandon it meanwhile.
  *
  * `blocked_on_child` is deliberately NOT an answer to "does someone need to respond".
  * A parent pauses blocked on a child whether that child is sitting on its own gate
@@ -290,7 +300,10 @@ function runningAttention(run: RunAttentionInput, now: number): RunAttention | n
       };
 }
 
-/** A paused run is released, paused by an operator, waiting, or at a gate, checked in that order. */
+/**
+ * A paused run is released, waiting for its resource slot, paused by an operator, waiting, or
+ * at a gate, checked in that order.
+ */
 function pausedAttention(run: RunAttentionInput): RunAttention | null {
   // A release is written only by the running -> paused transition and cleared on resume,
   // so while it is present it is why the run is paused; any gate or wait beside it is
@@ -304,6 +317,17 @@ function pausedAttention(run: RunAttentionInput): RunAttention | null {
           `paused because a host could not read its frozen source for node '${release.nodeId}'; a container run is only resumed by hand`
         )
       : null;
+  }
+  // A run waiting for its resource slot asks nothing: a continuation host continues it.
+  // Any gate or wait beside it was answered or is due, or, for a queued resume, is history.
+  const capacity = readCapacityWait(run.metadata);
+  if (capacity) {
+    return {
+      kind: 'capacity_wait',
+      runId: run.id,
+      resource: capacity.resource ?? null,
+      since: capacity.since,
+    };
   }
   // An operator pause asks nothing; it ends on an explicit resume.
   if (readPauseCause(run.metadata) === 'operator') return null;
@@ -413,13 +437,13 @@ function childrenBlockAttention(runId: string, gate: ApprovalContext): RunAttent
 /** The run-attention of a run the attention queue lists. */
 export type QueuedRunAttention = Extract<
   RunAttention,
-  { kind: 'attention' | 'awaiting_response' | 'usage_limit' | 'unreadable' }
+  { kind: 'attention' | 'awaiting_response' | 'usage_limit' | 'capacity_wait' | 'unreadable' }
 >;
 
 /**
  * The run-attention that puts `run` in the attention queue, if any: a paused run with a
- * pause someone must answer, a paused run waiting for a provider usage or rate limit,
- * which an operator may want to see or cancel, or a paused run nothing can read or will
+ * pause someone must answer, a paused run waiting for a provider usage or rate limit or for
+ * its resource slot, which an operator may want to see or end, or a paused run nothing can read or will
  * continue, which
  * needs someone to look. The queue's list and single read both build items by this one rule.
  */
@@ -432,6 +456,7 @@ export function queuedRunAttention(
     case 'attention':
     case 'awaiting_response':
     case 'usage_limit':
+    case 'capacity_wait':
     case 'unreadable':
       return attention;
     default:

@@ -493,15 +493,18 @@ export function readRunStopReason(
 }
 
 /**
- * Key under which a paused run that gave back its resource slot records that its
- * continuation was refused for capacity (#4045): `{ since }`, the first refusal. The run
- * is then a capacity waiter: it keeps its place ahead of queued new starts, ordered by
- * `since`, so a later refusal keeps the first value. Cleared by `resumeWorkflowRun` and by
- * `releasePausedRunSlot`, so a later pause never inherits it.
+ * A paused run waiting for a slot (#4045): `{ since, resource, after? }`, `since` its first
+ * refusal. Without `after` it goes ahead of queued starts, by `since`; a queued resume carries
+ * `after`, the highest request queue position at its refusal, as its place (`waiterAhead`).
+ * Cleared by `resumeWorkflowRun` and `releasePausedRunSlot`; older writers omit `resource`.
  */
 export const CAPACITY_WAIT_METADATA_KEY = 'capacity_wait';
 
-const capacityWaitSchema = z.object({ since: z.string() });
+const capacityWaitSchema = z.object({
+  since: z.string(),
+  resource: z.string().optional(),
+  after: z.number().int().optional(),
+});
 
 /** Typed view of the capacity wait; undefined when the run carries none this build can read. */
 export function readCapacityWait(

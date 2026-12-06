@@ -68,6 +68,7 @@ export type AttentionItemAnswerResult =
         {
           kind:
             | 'usage_limit'
+            | 'capacity_wait'
             | 'unreadable'
             | 'owner_lost'
             | 'overdue_wait'
@@ -214,7 +215,12 @@ export async function answerAttentionItem(
     return { kind: 'takes_no_answer', item };
   if (!isHeldByRun(item)) return { kind: 'unknown' };
   if (read.kind === 'moved') return read;
-  if (item.kind === 'usage_limit' || item.kind === 'unreadable' || item.kind === 'owner_lost')
+  if (
+    item.kind === 'usage_limit' ||
+    item.kind === 'capacity_wait' ||
+    item.kind === 'unreadable' ||
+    item.kind === 'owner_lost'
+  )
     return { kind: 'takes_no_answer', item };
   const { id, occurrence } = item.run;
   const origin = { via, expectedGate: expectedGateForOccurrence(holder, occurrence) };

@@ -20,7 +20,7 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
-import type { ResumeRequestCursor } from '@archon/workflows/store';
+import { WorkflowResourceBusyError, type ResumeRequestCursor } from '@archon/workflows/store';
 import type { CheckoutHandoffRunMetadata } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import {
@@ -495,4 +495,15 @@ export async function resolveDiscoveryCwdForCodebase(
  */
 export function generatedWorktreeIdentifier(workflowName: string, runId: string): string {
   return `${workflowName}-${runId}`;
+}
+
+/**
+ * The refusal of a resume that left the run waiting for its resource slot, in its place: the
+ * store committed that place with the refusal, and a continuation host continues the run.
+ */
+export function queuedForCapacity(error: unknown): WorkflowResourceBusyError | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause instanceof WorkflowResourceBusyError && cause.refusal === 'waiting'
+    ? cause
+    : undefined;
 }

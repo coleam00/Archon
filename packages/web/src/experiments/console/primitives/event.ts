@@ -408,6 +408,15 @@ const EVENT_MAPPERS = new Map<string, EventMapper>([
     ),
   ],
   ['operator_paused', workflowLifecycle(() => 'Paused by an operator')],
+  [
+    'resume_queued',
+    workflowLifecycle(data => {
+      const resource = readString(data, 'resource');
+      return resource
+        ? `Resume queued for resource '${resource}'`
+        : 'Resume queued for its resource';
+    }),
+  ],
   ['container_created', containerEvent('Container created')],
   ['container_stopped', containerEvent('Container stopped (paused)')],
   ['container_resumed', containerEvent('Container resumed')],

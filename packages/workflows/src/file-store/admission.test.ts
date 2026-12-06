@@ -61,7 +61,10 @@ test('failed resume cannot bypass queued promises or a new holder; paused contin
   await store.resumeWorkflowRun(first.launch.run.id);
   await store.failWorkflowRun(first.launch.run.id, 'failed');
   const head = await readFile(join(root, 'head.json'), 'utf8');
-  await expect(store.resumeWorkflowRun(first.launch.run.id)).rejects.toBeInstanceOf(
+  // A failed run resumed by itself stays failed and writes nothing; an operator's resume
+  // would queue it (store conformance).
+  const redrive = { kind: 'redrive' } as const;
+  await expect(store.resumeWorkflowRun(first.launch.run.id, redrive)).rejects.toBeInstanceOf(
     WorkflowResourceBusyError
   );
   expect(await readFile(join(root, 'head.json'), 'utf8')).toBe(head);
@@ -74,7 +77,7 @@ test('failed resume cannot bypass queued promises or a new holder; paused contin
   ).rejects.toBeInstanceOf(WorkflowNotResumableError);
   expect(await readFile(join(root, 'head.json'), 'utf8')).toBe(head);
   await store.drainResourceStarts({ resource: 'resource', hostId: 'host' });
-  await expect(store.resumeWorkflowRun(first.launch.run.id)).rejects.toMatchObject({
+  await expect(store.resumeWorkflowRun(first.launch.run.id, redrive)).rejects.toMatchObject({
     blocker: { kind: 'run', id: next.launch.run.id },
   });
   // A delayed starter cannot reclaim a run after admission has pruned its holder.
@@ -741,10 +744,11 @@ test.each(['launch', 'json', 'null', 'queued', 'skipped', 'withdrawn', 'missing'
         run.status = status;
         return { result: undefined, changes: { runs: [{ run }] } };
       });
+      // A failed run resumed by itself stays failed, so the paused case below starts clean.
       if (status === 'failed')
-        await expect(store.resumeWorkflowRun(local.launch.run.id)).rejects.toBeInstanceOf(
-          WorkflowResourceBusyError
-        );
+        await expect(
+          store.resumeWorkflowRun(local.launch.run.id, { kind: 'redrive' })
+        ).rejects.toBeInstanceOf(WorkflowResourceBusyError);
       else expect((await store.resumeWorkflowRun(local.launch.run.id)).status).toBe('running');
     }
     await finishRun(root, local.launch.run.id);

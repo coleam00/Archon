@@ -155,13 +155,14 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
   const attention = runAttention(gate.run);
   const cmd = (command: string): string => spellWorkflowCommand(gate.surface ?? {}, command);
 
-  // Nothing needs a person: a resolved gate awaiting resume, a durable `wait:`, or a
-  // run that already finished. Offering any of those to the agent invites a second
-  // decision the operations reject.
+  // Nothing needs a person: a resolved gate awaiting resume, a durable `wait:`, a run
+  // waiting for its resource slot, or a run that already finished. Offering any of those
+  // to the agent invites a second decision the operations reject.
   if (
     attention === null ||
     attention.kind === 'terminal' ||
-    attention.kind === 'stalled_tool_calls'
+    attention.kind === 'stalled_tool_calls' ||
+    attention.kind === 'capacity_wait'
   )
     return '';
 

@@ -377,6 +377,39 @@ describe('workflowResumeCommand', () => {
     }
   });
 
+  it('reports a run queued for its full resource and succeeds', async () => {
+    const workflowDb = await import('@archon/core/db/workflows');
+    const runOwned = await import('./workflow-run-owned');
+    const { WorkflowResourceBusyError } = await import('@archon/workflows/store');
+    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: 'run-queued',
+      workflow_name: 'implement',
+      status: 'failed',
+      user_message: 'add auth',
+      working_path: '/tmp/test-worktree',
+      codebase_id: null,
+    });
+    // The store committed the run's place with this refusal; the command only reports it.
+    const busy = new WorkflowResourceBusyError(
+      'run-queued',
+      { kind: 'run', id: 'holder' },
+      'waiting'
+    );
+    const runSpy = spyOn(runOwned, 'workflowRunCommand').mockRejectedValueOnce(
+      new Error(`Cannot resume workflow 'implement' now: ${busy.message}`, { cause: busy })
+    );
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await workflowResumeCommand(createTestWorkflowHost(), 'run-queued')).toBe(0);
+      const printed = logSpy.mock.calls.map(call => String(call[0])).join('\n');
+      expect(printed).toContain("Workflow 'implement' is queued for its resource.");
+      expect(printed).toContain("is queued for its resource behind resource owner 'holder'");
+    } finally {
+      runSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+  });
+
   it('fails loudly when getCodebase throws during resume', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     const codebaseDb = await import('@archon/core/db/codebases');

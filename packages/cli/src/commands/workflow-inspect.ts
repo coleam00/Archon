@@ -166,6 +166,14 @@ async function printRunAttention(host: WorkflowHost, run: DashboardWorkflowRun):
   }
   if (attention?.kind === 'usage_limit')
     console.log(usageLimitWaitLine(attention.nodeId, attention.resumeAt));
+  if (attention?.kind === 'capacity_wait') console.log(`  Wait:   ${capacityWaitText(attention)}`);
+}
+
+/** What a run waiting for its resource slot is doing, for `status` and `wait`. */
+function capacityWaitText(attention: Extract<RunAttention, { kind: 'capacity_wait' }>): string {
+  const resource =
+    attention.resource === null ? 'its resource' : `resource '${attention.resource}'`;
+  return `queued for ${resource} since ${attention.since}; starts by itself when a slot frees`;
 }
 
 /** The engine's latest message to each step that has stalled calls now; other steps' history is left out. */
@@ -267,6 +275,8 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
         `Run ${watchedRunId} hit a provider usage or rate limit and tries again by itself at ` +
         `${attention.resumeAt}.`
       );
+    case 'capacity_wait':
+      return `Run ${watchedRunId} is ${capacityWaitText(attention)}.`;
     case 'unreadable':
       return `Run ${watchedRunId} needs a look: ${attention.detail}.`;
   }

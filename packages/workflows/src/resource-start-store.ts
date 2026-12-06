@@ -41,9 +41,26 @@ import type { ProcessOwner } from '@archon/paths/process-owner';
 import type { WorkflowResource } from './schemas/resource-name';
 import type { ResumeClaimCursor, ResumeRefusal } from './store';
 import { itemHolder } from './item-hold';
+import {
+  compareCodeUnits,
+  hasPriority,
+  isQueuedAhead,
+  queuedResumePlace,
+  startPlace,
+  waiterAhead,
+  waiterBefore,
+  type CapacityWaiter,
+} from './resource-queue-order';
 import type { StartLimitStanding } from './start-limit';
 
 export type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
+export {
+  capacityWaiters,
+  compareCodeUnits,
+  hasPriority,
+  isQueuedAhead,
+  type QueuePlace,
+} from './resource-queue-order';
 
 export function skippedFireNotice(
   receipt: Pick<SourceReceiptInput, 'deliveryId' | 'sourceActor'>,
@@ -345,46 +362,7 @@ export function compareStartReceipts(
   );
 }
 
-/**
- * Ascending code-unit order, as SQLite's default BINARY collation sorts text. In-process
- * stores use it instead of localeCompare, whose result depends on the runtime's locale.
- * Postgres sorts by the database collation, so mixed-case values may order differently there.
- */
-export function compareCodeUnits(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 export type ResourceBlocker = Extract<ResourceStartDisposition, { status: 'queued' }>['blocker'];
-
-/**
- * A paused admitted run that gave back its slot and whose continuation was then refused
- * for capacity (`readCapacityWait`). It has not lost its admission, so it counts against
- * capacity like a holder and goes ahead of queued new starts; waiters keep the order of
- * their first refusal.
- */
-export interface CapacityWaiter {
-  id: string;
-  since: string;
-}
-
-/**
- * The waiters among `candidates`, in the order they keep. A store passes its paused runs
- * that have an admitted request on the resource and no run holder there.
- */
-export function capacityWaiters(
-  candidates: Iterable<Pick<WorkflowRun, 'id' | 'status' | 'metadata'>>
-): CapacityWaiter[] {
-  const waiters: CapacityWaiter[] = [];
-  for (const run of candidates) {
-    const wait = run.status === 'paused' ? readCapacityWait(run.metadata) : undefined;
-    if (wait) waiters.push({ id: run.id, since: wait.since });
-  }
-  return waiters.sort(compareCapacityWaiters);
-}
-
-function compareCapacityWaiters(a: CapacityWaiter, b: CapacityWaiter): number {
-  return compareCodeUnits(a.since, b.since) || compareCodeUnits(a.id, b.id);
-}
 
 const checkoutPath = (path: string): string => JSON.stringify(['path', path]);
 const checkoutBranch = (codebaseId: string, branch: string): string =>
@@ -450,6 +428,8 @@ export interface QueuedStart {
   launch: PreparedWorkflowLaunch;
   /** The item the start names; null for a start on no item. */
   itemId: string | null;
+  /** Its queue position, which grows with every request the store records. */
+  position: number;
 }
 
 /**
@@ -481,14 +461,6 @@ export interface ResourceSlotOccupancy {
   heldItems: ReadonlyMap<string, string>;
   /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
   priorityItems: ReadonlySet<string>;
-}
-
-/** Whether a start on `itemId` queues ahead of ordinary starts: its item has priority. */
-export function hasPriority(
-  slot: Pick<ResourceSlotOccupancy, 'priorityItems'>,
-  itemId: string | null
-): boolean {
-  return itemId !== null && slot.priorityItems.has(itemId);
 }
 
 /** The run that holds the start's item for its workflow, other than the start's own run. */
@@ -590,8 +562,10 @@ export function resourceStartBlocker(
   if (older) return { kind: 'request', id: older.id };
   const holder = checkoutHolder(slot, launch);
   if (holder !== undefined) return { kind: 'run', id: holder };
-  const first = slot.holders[0] ?? slot.waiters[0];
-  return first && slot.holders.length + slot.waiters.length >= slot.capacity
+  const place = startPlace(slot, { itemId });
+  const ahead = slot.waiters.filter(waiter => waiterAhead(slot, waiter, place));
+  const first = slot.holders[0] ?? ahead[0];
+  return first && slot.holders.length + ahead.length >= slot.capacity
     ? { kind: 'run', id: first.id }
     : null;
 }
@@ -601,9 +575,10 @@ export function resourceStartBlocker(
  *
  * A paused run that still holds its slot keeps it. A paused run that gave its slot back
  * never lost its admission, so it waits only for holders and for waiters refused before
- * it, never for queued new starts. A failed run's claim ended, so its resume is a new
- * decision and must not pass any promised work: a waiter the slot cannot also fit, or a
- * queued request that could run.
+ * it, never for queued new starts. A queued resume waits at its place in the start queue:
+ * for holders, for the waiters ahead of it, and for any queued request ahead of it that
+ * could run. A failed run's claim ended, so its resume is a new decision and must not pass
+ * any promised work: a waiter the slot cannot also fit, or a queued request that could run.
  */
 export function resourceResumeBlocker(
   slot: ResourceSlotOccupancy,
@@ -613,34 +588,53 @@ export function resourceResumeBlocker(
   const others = slot.holders.filter(holder => holder.id !== run.id);
   if (others[0] && others.length >= slot.capacity) return { kind: 'run', id: others[0].id };
   if (others.length < slot.holders.length) return null;
-  if (run.status === 'paused') {
-    const own = readCapacityWait(run.metadata);
-    const ahead = slot.waiters.filter(
-      waiter =>
-        waiter.id !== run.id &&
-        (own === undefined || compareCapacityWaiters(waiter, { id: run.id, ...own }) < 0)
-    );
-    return ahead[0] && others.length + ahead.length >= slot.capacity
-      ? { kind: 'run', id: ahead[0].id }
-      : null;
-  }
-  const waiter = slot.waiters[0];
-  if (waiter && others.length + slot.waiters.length >= slot.capacity)
-    return { kind: 'run', id: waiter.id };
-  const queued = runnableQueue(slot)[0];
+  const ahead = waitersBefore(slot, run);
+  if (ahead[0] && others.length + ahead.length >= slot.capacity)
+    return { kind: 'run', id: ahead[0].id };
+  const queued = requestBefore(slot, run);
   return queued ? { kind: 'request', id: queued.id } : null;
+}
+
+type ResumingRun = Parameters<typeof resourceResumeBlocker>[1];
+
+/**
+ * The waiters a resume of `run` waits for, in order: every one for a failed run; for a
+ * paused run, those before it (`waiterBefore`), or, refused for the first time, the paused
+ * waiters, since it becomes one with no queue place.
+ */
+function waitersBefore(slot: ResourceSlotOccupancy, run: ResumingRun): CapacityWaiter[] {
+  const own = slot.waiters.find(waiter => waiter.id === run.id);
+  return slot.waiters.filter(
+    waiter =>
+      waiter.id !== run.id &&
+      (run.status === 'failed' ||
+        (own === undefined ? waiter.queuedAfter === undefined : waiterBefore(slot, waiter, own)))
+  );
+}
+
+/** The runnable queued request a resume of `run` waits for: any, or one ahead of a queued resume. */
+function requestBefore(slot: ResourceSlotOccupancy, run: ResumingRun): QueuedStart | undefined {
+  if (run.status === 'failed') return runnableQueue(slot)[0];
+  const own = slot.waiters.find(waiter => waiter.id === run.id);
+  const place = own && queuedResumePlace(slot, own);
+  return place === undefined
+    ? undefined
+    : runnableQueue(slot).find(start => isQueuedAhead(startPlace(slot, start), place));
 }
 
 /**
  * What a refused resume leaves behind. A paused run that is ready to continue (its pause
  * answered, its wait due or signaled, or a continuation host's claim) becomes a capacity
  * waiter, from whichever surface resumed it: answering a gate resumes without a cursor. An
- * early resume of a pause that is not ready must not hold capacity for it.
+ * early resume of a pause that is not ready must not hold capacity for it. A failed run an
+ * operator resumes (no cursor) becomes a queued resume: it waits paused at its place in the
+ * resource's queue. A failed run resumed by itself (a cursor) stays failed.
  */
 export function resumeRefusal(
   run: Pick<WorkflowRun, 'status' | 'metadata'>,
   cursor: ResumeClaimCursor | undefined
 ): ResumeRefusal {
+  if (run.status === 'failed') return cursor === undefined ? 'waiting' : 'failed';
   if (run.status !== 'paused') return 'failed';
   const wait = pendingWorkflowWaitDeadline(run);
   const ready =

@@ -19,6 +19,7 @@ import type { WorkflowRun } from '../schemas/workflow-run';
 import type { WorkflowRunStatus } from '../schemas/run-status';
 import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
 import {
+  CAPACITY_WAIT_METADATA_KEY,
   SOURCE_RELEASE_METADATA_KEY,
   workflowWaitStepName,
   type AttentionAnswer,
@@ -261,6 +262,31 @@ export function operatorPauseWrite(
       event_type: 'operator_paused',
       data: { requested: record.requested, paused_at: pausedAt },
     },
+  };
+}
+
+/**
+ * What a resume refused for capacity with refusal `waiting` (`resumeRefusal`) commits with
+ * the refusal, so the run keeps its place as a capacity waiter (`readCapacityWait`). A paused
+ * run records only its marker. A failed run becomes a queued resume: paused, with pause cause
+ * `queued_resume`, its place in the start queue (`after`, the highest start-request queue
+ * position on `resource` now) and a `resume_queued` event. It keeps its error and stop
+ * reason, which its eventual resume records on `workflow_resumed` and clears.
+ */
+export function capacityWaitWrite(
+  run: Pick<WorkflowRun, 'id'> & { status: 'failed' | 'paused' },
+  resource: string,
+  after: number,
+  since: string
+): { metadata: Record<string, unknown>; event?: ObservabilityEventInput } {
+  if (run.status === 'paused')
+    return { metadata: { [CAPACITY_WAIT_METADATA_KEY]: { since, resource } } };
+  return {
+    metadata: {
+      [PAUSE_CAUSE_METADATA_KEY]: 'queued_resume' satisfies PauseCause,
+      [CAPACITY_WAIT_METADATA_KEY]: { since, resource, after },
+    },
+    event: { workflow_run_id: run.id, event_type: 'resume_queued', data: { resource } },
   };
 }
 

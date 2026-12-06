@@ -50,7 +50,9 @@ function PromotedWaitPointer({ run }: { run: Run }): ReactElement {
     <div className="mt-2 rounded border border-warning/25 bg-warning/[0.05] px-3 py-2 text-console-12 text-warning">
       {run.attention?.kind === 'usage_limit'
         ? 'Waiting on a provider limit — see the banner at the top.'
-        : 'Waiting for your input — see the banner at the top.'}
+        : run.attention?.kind === 'capacity_wait'
+          ? 'Queued for its resource — see the banner at the top.'
+          : 'Waiting for your input — see the banner at the top.'}
     </div>
   );
 }

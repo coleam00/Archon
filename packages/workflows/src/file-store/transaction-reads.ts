@@ -1,3 +1,4 @@
+import { queuedResume } from '../schemas/pause-cause';
 import { holdsWorkflowPath, workflowPathPriorityTime } from '../workflow-path-lock';
 import {
   answeredPauseContinuation,
@@ -114,6 +115,7 @@ export function createTransactionReads(
             if (answeredPauseContinuation(run)) return true;
             if (run.status === 'paused' && readSourceRelease(run.metadata) && !isContainerRun(run))
               return true;
+            if (queuedResume(run)) return true;
             const scheduled = run.metadata.scheduled_resume;
             return (
               run.status === 'failed' &&

@@ -39,6 +39,8 @@ export function createInMemoryResourceStartStore(
 ): IResourceStartStore & {
   /** Take a slot for an admitted failed or paused run's resume, or say what blocks it. A running run keeps its own. */
   resume(run: WorkflowRun): Promise<ResourceBlocker | null>;
+  /** Where a refused resume waits: its resource, behind every request recorded so far. */
+  capacityWaitPlace(id: string): { resource: string; after: number };
   /** Give back the slot of an admitted run; whether it held one. */
   release(id: string): Promise<boolean>;
   /** Stand in for the install config's `concurrency.resources.<resource>`. */
@@ -92,9 +94,10 @@ export function createInMemoryResourceStartStore(
       holders,
       waiters: capacityWaiters(candidates),
       // This store carries no items, so no start names one and none is held.
+      // A request's position is its place in recording order.
       queue: [...requests.values()]
-        .filter(request => request.resource === resource && request.status === 'queued')
-        .map(request => ({ ...request, itemId: null })),
+        .map((request, index) => ({ ...request, itemId: null, position: index + 1 }))
+        .filter(request => request.resource === resource && request.status === 'queued'),
       heldItems: new Map(),
       priorityItems: new Set(),
       heldCheckouts: heldCheckouts(live, reusable),
@@ -189,12 +192,19 @@ export function createInMemoryResourceStartStore(
       if (run.status === 'running' && !released.has(run.id)) return null;
       if (run.status !== 'failed' && run.status !== 'paused')
         throw new WorkflowNotResumableError(run.id, run.status);
+      // A failed run holds no slot, so one its refusal queues waits paused without one.
+      if (run.status === 'failed') released.add(run.id);
       const blocker = resourceResumeBlocker(await occupancy(request.resource), {
         ...run,
         status: run.status,
       });
       if (!blocker) released.delete(run.id);
       return blocker;
+    },
+    capacityWaitPlace: id => {
+      const request = requests.get(id);
+      if (request?.status !== 'admitted') throw new Error(`Run '${id}' has no admitted request`);
+      return { resource: request.resource, after: requests.size };
     },
     release: async id => {
       if (requests.get(id)?.status !== 'admitted' || released.has(id)) return false;

@@ -590,12 +590,13 @@ export async function resourceStartOccupancy(
     status: WorkflowRunStatus;
     metadata: unknown;
     working_path: string | null;
+    item_id: string | null;
     launch: unknown;
     resource_key: string | null;
     foreign_membership: boolean | number;
     holds_path: boolean | number;
   }>(
-    `SELECT w.id, w.status, w.metadata, w.working_path, q.launch, q.resource_key, w.holds_path,
+    `SELECT w.id, w.status, w.metadata, w.working_path, w.item_id, q.launch, q.resource_key, w.holds_path,
        EXISTS (
          SELECT 1 FROM remote_agent_resource_slot_holders h
           WHERE h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)
@@ -615,7 +616,7 @@ export async function resourceStartOccupancy(
   );
   const queued = await query<Record<string, unknown>>(
     `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
-     SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
+     SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id, r.queue_position
        FROM remote_agent_resource_start_requests r
       WHERE r.resource_key = $1 AND r.status = 'queued'
       ORDER BY ${queueOrderSql('r')}${getDialect().rowLock()}`,
@@ -631,6 +632,7 @@ export async function resourceStartOccupancy(
       status: row.status,
       metadata: parseJsonObject(row.metadata) ?? {},
       working_path: row.working_path,
+      item_id: row.item_id === null ? null : String(row.item_id),
       launch: parseLaunch(row.launch),
     };
   });
@@ -705,6 +707,8 @@ const queuedResourceStartSchema = z
     resource_key: z.string().min(1),
     status: z.literal('queued'),
     item_id: z.preprocess(value => (value == null ? null : String(value)), z.string().nullable()),
+    // Postgres returns a BIGSERIAL as text.
+    queue_position: z.coerce.number().int(),
     launch: z.preprocess(
       value => (typeof value === 'string' ? JSON.parse(value) : value),
       preparedWorkflowLaunchSchema
@@ -718,7 +722,13 @@ export function parseQueuedResourceStart(value: unknown, resource?: string) {
   const row = queuedResourceStartSchema.parse(value);
   if (resource !== undefined && row.resource_key !== resource)
     throw new Error(`Queued request '${row.id}' does not belong to resource '${resource}'`);
-  return { id: row.id, hostId: row.host_id, launch: row.launch, itemId: row.item_id };
+  return {
+    id: row.id,
+    hostId: row.host_id,
+    launch: row.launch,
+    itemId: row.item_id,
+    position: row.queue_position,
+  };
 }
 
 /**

@@ -953,7 +953,7 @@ is always `null` because lifecycle events do not own a truthful declared DAG tot
 - `attention`: what the run needs from outside, if anything: `null`, or an object whose `kind`
   is `terminal`, `awaiting_response` (an approval or response gate), `attention` (a
   `wait: attention` waiting for its answer), `usage_limit` (node `nodeId` hit a provider
-  usage limit, or a rate limit that outlasted its retries; the run continues by itself at `resumeAt`), `blocked_on_child` (the child run is the one to inspect), `blocked_on_children` (a fan-out
+  usage limit, or a rate limit that outlasted its retries; the run continues by itself at `resumeAt`), `capacity_wait` (the run waits `since` for a slot on its `resource`, null when an older Archon recorded the wait; a continuation host starts it when one frees), `blocked_on_child` (the child run is the one to inspect), `blocked_on_children` (a fan-out
   waiting on the listed child runs), `stalled_tool_calls` (still-running
   work with overdue provider tools or reported subtasks), or `unreadable`.
   It is read from the run row alone.
@@ -1435,6 +1435,9 @@ the host the run recorded and says when it is not this one. The console applies 
 - `usage_limit`: node `nodeId` hit a provider usage limit, or a rate limit that outlasted
   its retries. Nothing needs an answer: the run continues by itself at `resumeAt`. Resume
   it to try sooner, or cancel or abandon it to stop it.
+- `capacity_wait`: the run waits `since` for a slot on its `resource`: its continuation, or
+  your resume of a failed run, found the resource full. Nothing needs an answer: a
+  continuation host starts it when a slot frees. Abandon it to stop it.
 - `unreadable`: the run is parked but cannot describe itself (corrupt gate metadata, a
   gate type this build does not know, a sub-run pointer with no row). `detail` says which.
   It also reports `reason: source_release_not_continued` for a container paused by a
@@ -1443,7 +1446,9 @@ the host the run recorded and says when it is not this one. The console applies 
 
 Two pauses deliberately do **not** wake a waiter, because neither is owed a response: a
 gate or attention wait that has already been answered and is awaiting continuation, and a
-[`wait:` node](/reference/workflow-language/) whose timer or event has not fired.
+[`wait:` node](/reference/workflow-language/) whose timer or event has not fired. Once such a
+continuation finds its resource full, the run waits for a slot, and the wait wakes with
+`capacity_wait`.
 
 Once the wait is watching, it says so once on stderr: one plain sentence, or under `--json` the
 same envelope with `"result": "waiting"` and the status it attached on:
@@ -1471,7 +1476,8 @@ List, count, stream or read the [attention queue](/getting-started/operate/): re
 runs that need an answer or inspection, plus observable provider usage- and rate-limit waits.
 Batch reads report unreadable stored rows and affected paused parents through `degraded` warnings, described below.
 Branch on `kind`: `attention` and `awaiting_response` accept answers, `usage_limit`
-continues automatically after reset, and `unreadable` needs inspection. `stopped` is an
+continues automatically after reset, `capacity_wait` continues when its resource has a free
+slot, and `unreadable` needs inspection. `stopped` is an
 item whose last step ended in an outcome no step followed and left no ask; it takes no
 answer, and a new step on the item (not a run of a workflow that observes it),
 [ending the item](#workflow-end) or
@@ -2288,6 +2294,8 @@ archon workflow resume <run-id> --json     # validate and acknowledge only
 
 A run that failed before its checkout was prepared, such as a trigger start whose worktree could not be created, has nothing to resume, and resume refuses it. The refusal prints the command that starts it again: `archon workflow run --supersedes <run-id>`. With no workflow name, [`--supersedes`](#workflow-run-name-message) takes the workflow, message, inputs, definitions source, item and checkout hand-off from the run's record, so the line holds nothing a shell would need quoted.
 
+**A run admitted through a resource whose slots are full.** Resume does not refuse it. A failed run is queued for the resource: it waits `paused`, keeps its item, its checkout and its error, and takes the next turn after the starts queued before you resumed it, and before those queued after (a start on an item with [priority](#workflow-priority) still goes ahead of it). The command prints that the run is queued and what holds the slot, and exits 0. A continuation host, `archon serve` or [`archon workflow wake --watch`](#workflow-wake), starts it when its turn comes, with no second command; `workflow status <run-id>` and [`workflow attention`](#workflow-attention) show it as `capacity_wait` meanwhile, and `workflow abandon` ends it. Without a continuation host, attention lists it under `no_waker`. A paused run that is ready to continue keeps its place the same way. With a free slot, resume starts the run at once.
+
 A `cancelled` run, such as one [`workflow abandon`](#workflow-abandon) ended, is refused too: abandon removes its worktree, so there is no checkout left to continue. That refusal prints the same command, which starts the run fresh from its record, without its completed nodes. With `--json`, either refusal's `{ "ok": false }` line carries the command as `restartCommand`. A `workflow:` sub-run gets no command: restarting it alone would run it outside its parent, so resume or abandon the parent instead.
 
 With `--json` the command validates that the run is resumable, reports its state and returns without executing, because execution output would corrupt the JSON. To drive the run to completion, use the blocking form or `--detach`.
@@ -2601,7 +2609,7 @@ When `ARCHON_WEBHOOK_SOURCES` names a source with `observe`, `wake` also observe
 
 A watch keeps running the Archon it loaded at start, so every run it resumes, including the run's hand-off at its end, would run that code until the process restarts. It therefore records the installed engine when it starts: the checkout's commit for a source install, or the executable file for a compiled binary. Before each pass it reads it again. When it differs, the watch writes `{"ok":true,"action":"wake","restart":"engine changed","loaded":…,"current":…}` (one line without `--json`), runs no further pass, continuation or observation, and exits with status 75, so its supervisor starts it again on the updated code. So no pass starts on code older than the install. A run the watch is already executing when Archon updates finishes on the code it loaded; if its hand-off then refuses a trigger file that only the updated install understands, the run fails naming the file, and `archon workflow resume <run-id>` hands it off on current code. A compiled binary reached through a symlink to a versioned file, as Homebrew installs it, is read as that versioned file, which an upgrade leaves in place, so the watch does not see the upgrade: restart it after upgrading. When the engine cannot be read at start, the watch writes `{"ok":true,"action":"wake","engine":"unknown"}` and must be restarted by hand after an update. `archon serve` resumes continuations in its own process and has no such check; restart it after updating Archon, or runs it resumes keep its old code.
 
-Exit status is 0 for an empty batch, a concurrent claim loser, a completed segment, a run ended by its own `cancel:` node, a legitimate pause, or a run whose resource is full, reported with the run or request that holds it. A paused run stays paused and keeps its place (`waiting_for_capacity`); a later pass continues it once capacity frees. A failed run with a scheduled quota resume stays failed and keeps no place (`resource_busy`, `refusal: "failed"`): it is retried after the 60-second deferral and admitted only after waiting runs and queued requests. A run refused because the install's [run limit](/reference/configuration/#run-limit) is full (`run_limit_full`) keeps its state, also exits 0, and is retried after the deferral. Other refusals, execution failures, and deferral failures return 1. Watch continues after failures and returns 1 on shutdown if any pass failed, or 75 when Archon was updated under it. Retryable prerequisite failures defer the exact occurrence for 60 seconds.
+Exit status is 0 for an empty batch, a concurrent claim loser, a completed segment, a run ended by its own `cancel:` node, a legitimate pause, or a run whose resource is full, reported with the run or request that holds it. A paused run stays paused and keeps its place (`waiting_for_capacity`); a later pass continues it once capacity frees. A failed run you resumed while its resource was full waits paused in its place in the resource's queue, and is reported `waiting_for_capacity` the same way until its turn comes. A failed run with a scheduled quota resume stays failed and keeps no place (`resource_busy`, `refusal: "failed"`): it is retried after the 60-second deferral and admitted only after waiting runs and queued requests. A run refused because the install's [run limit](/reference/configuration/#run-limit) is full (`run_limit_full`) keeps its state, also exits 0, and is retried after the deferral. Other refusals, execution failures, and deferral failures return 1. Watch continues after failures and returns 1 on shutdown if any pass failed, or 75 when Archon was updated under it. Retryable prerequisite failures defer the exact occurrence for 60 seconds.
 
 The CLI preserves the run's recorded source, inputs, configuration, user, conversation, and working path. It accepts local CLI/API conversations. Container execution, missing paths or captured source, and external platform origins are refused with the run ID and reason. Use manual `workflow resume` for a container, or the server hosting the external conversation. A run stays parked if no waker runs; age never marks it failed. [`workflow attention`](#workflow-attention) lists it as `no_waker` while no waker passes on this install.
 

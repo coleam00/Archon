@@ -96,6 +96,12 @@ export interface AdmissionTransaction {
   canClaim(id: string): Promise<boolean>;
   /** Take a slot for an admitted failed or paused run's resume, or say what blocks it. A running run keeps its own. */
   resume(run: WorkflowRun): Promise<ResourceBlocker | null>;
+  /**
+   * Where a run whose resume `resume` refused waits: its admitted request's resource, and
+   * the highest queue position any request holds now. Every request this store records
+   * takes the next commit sequence as its position, so no later request is at or below it.
+   */
+  capacityWaitPlace(id: string): Promise<{ resource: string; after: number }>;
   /** Remove the run holder of an admitted run; whether one was removed. */
   release(id: string): Promise<boolean>;
 }
@@ -525,6 +531,12 @@ export function createAdmissionTransaction(
       resource.holders.push({ kind: 'run', id: run.id });
     return null;
   }
+  async function capacityWaitPlace(id: string): Promise<{ resource: string; after: number }> {
+    const row = await request(id);
+    if (row?.status !== 'admitted') throw new Error(`Run '${id}' has no admitted request`);
+    const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
+    return { resource: row.resource, after: head.seq };
+  }
   async function release(id: string): Promise<boolean> {
     const row = await request(id);
     if (row?.status !== 'admitted') return false;
@@ -559,6 +571,7 @@ export function createAdmissionTransaction(
     owned,
     canClaim,
     resume,
+    capacityWaitPlace,
     release,
   };
 }

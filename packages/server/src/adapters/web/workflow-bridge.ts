@@ -248,6 +248,7 @@ const ROW_WORKFLOW_STATUS: Partial<Record<string, RowWorkflowStatus>> = {
   wait_completed: 'running',
   source_released: 'paused',
   operator_paused: 'paused',
+  resume_queued: 'paused',
 } satisfies Partial<Record<WorkflowEventType, RowWorkflowStatus>>;
 
 /** DB event_type → node-level status, emitted as a `dag_node` SSE event. */

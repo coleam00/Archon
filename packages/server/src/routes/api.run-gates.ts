@@ -227,6 +227,12 @@ function pausedGateBlocker(
           `Run hit a provider usage or rate limit and tries again by itself at ` +
           `${attention.resumeAt}; it has no gate to resolve.`,
       };
+    case 'capacity_wait':
+      return {
+        error:
+          `Run waits for a slot on its resource since ${attention.since} and continues by ` +
+          'itself once one frees; it has no gate to resolve.',
+      };
     case 'stalled_tool_calls':
     case 'terminal':
       // Unreachable: every route checks `status !== 'paused'` before calling this.

@@ -15,8 +15,15 @@ import {
   type WorkflowRun,
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
-import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
-import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/schemas/pause-cause';
+import {
+  CAPACITY_WAIT_METADATA_KEY,
+  CONTAINER_ISOLATION_MARKER,
+} from '@archon/workflows/schemas/run-metadata';
+import {
+  PAUSE_CAUSE_METADATA_KEY,
+  pauseCauseOfWait,
+  queuedResume,
+} from '@archon/workflows/schemas/pause-cause';
 import {
   answeredAttentionWait,
   attentionLabeledEvent,
@@ -163,6 +170,8 @@ export function dueWorkflowContinuationsSql(): string {
                AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'
                AND ${metadataText('wait.pauseId')} IS NOT NULL
                AND ${metadataText('wait.answer')} IS NOT NULL`;
+  const queuedResume = `status = 'paused' AND ${metadataText(PAUSE_CAUSE_METADATA_KEY)} = 'queued_resume'
+               AND ${metadataText(`${CAPACITY_WAIT_METADATA_KEY}.since`)} IS NOT NULL`;
   // Each row sorts by its own kind's time. A run resumed from a quota schedule keeps the
   // triggered schedule, which must not place a later answered pause among timed rows.
   const dueAt = `COALESCE(${retryAt}, CASE WHEN status = 'paused' THEN ${resumeAt} END,
@@ -183,6 +192,7 @@ export function dueWorkflowContinuationsSql(): string {
           OR (status = 'failed' AND ${scheduledResumeAt} <= $1 AND ${scheduledTriggeredAt} IS NULL)
           OR (${answeredGate})
           OR (${answeredAttention})
+          OR (${queuedResume})
           OR (status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NOT NULL
               AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'))
        ORDER BY CASE WHEN ${dueAt} IS NULL THEN 1 ELSE 0 END, ${dueAt} ASC, id ASC
@@ -192,7 +202,7 @@ export function dueWorkflowContinuationsSql(): string {
 /**
  * Return a bounded set of runs eligible for a resume claim: due time, event and usage-limit
  * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
- * and runs released for an unreadable source. The answered clauses mirror
+ * runs released for an unreadable source, and queued resumes. The answered clauses mirror
  * `continuablePause`, which the host re-checks when it builds the claim's cursor.
  */
 export async function listDueWorkflowContinuations(
@@ -222,7 +232,8 @@ export async function listDueWorkflowContinuations(
           run.status !== 'paused' ||
           readSourceRelease(run.metadata) ||
           pendingWorkflowWaitDeadline(run) ||
-          answeredPauseContinuation(run)
+          answeredPauseContinuation(run) ||
+          queuedResume(run)
         )
           due.push(run);
       }
@@ -337,6 +348,8 @@ export async function deferWorkflowContinuation(
   const releaseNodeId = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`);
   const releasedAt = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releasedAt`);
   const releaseId = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releaseId`);
+  const pauseCause = metadataText(PAUSE_CAUSE_METADATA_KEY);
+  const waitingSince = metadataText(`${CAPACITY_WAIT_METADATA_KEY}.since`);
   try {
     await pool.query(
       `UPDATE remote_agent_workflow_runs
@@ -348,17 +361,19 @@ export async function deferWorkflowContinuation(
          OR (status = 'paused' AND ${releaseNodeId} IS NULL AND ${gatePauseId} = $6 AND ${gateNodeId} = $4)
          OR (status = 'paused' AND ${releaseNodeId} IS NULL AND ${waitPauseId} = $6 AND ${waitNodeId} = $4)
          OR (status = 'paused' AND ${releaseNodeId} = $4 AND ${releasedAt} = $8
-           AND (${releaseId} = $9 OR (${releaseId} IS NULL AND $9 IS NULL))))`,
+           AND (${releaseId} = $9 OR (${releaseId} IS NULL AND $9 IS NULL)))
+         OR (status = 'paused' AND ${pauseCause} = 'queued_resume' AND ${waitingSince} = $10))`,
       [
         id,
         JSON.stringify({ continuation_retry_at: retryAt }),
         cursor.kind === 'wait' || cursor.kind === 'quota' ? cursor.resumeAt : null,
-        cursor.kind === 'quota' ? null : cursor.nodeId,
+        cursor.kind === 'quota' || cursor.kind === 'queued_resume' ? null : cursor.nodeId,
         cursor.kind === 'quota' ? cursor.attempt : null,
         cursor.kind === 'answered' ? cursor.pauseId : null,
         cursor.kind === 'wait' ? (cursor.pauseId ?? null) : null,
         cursor.kind === 'source' ? cursor.releasedAt : null,
         cursor.kind === 'source' ? (cursor.releaseId ?? null) : null,
+        cursor.kind === 'queued_resume' ? cursor.since : null,
       ]
     );
   } catch (error) {

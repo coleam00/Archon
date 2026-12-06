@@ -607,9 +607,9 @@ export interface IWorkflowStore
    *
    * A resume of a failed or paused run admitted through a resource start takes a slot or throws
    * `WorkflowResourceBusyError` (`resourceResumeBlocker`). A paused run refused while ready
-   * to continue (answered, due or signaled, or claimed with a `cursor`) records its first
-   * refusal (`CAPACITY_WAIT_METADATA_KEY`) before the error is thrown, so it keeps its place
-   * while the host retries (`resumeRefusal`).
+   * to continue (answered, due or signaled, or claimed with a `cursor`), or a failed run
+   * resumed without one, records its place (`capacityWaitWrite`) before the error is thrown,
+   * and waits paused while the host retries (`resumeRefusal`).
    *
    * A failed run on an item resumes only while no other run of its workflow holds that
    * item; otherwise it stays failed and `WorkflowItemHeldError` is thrown.

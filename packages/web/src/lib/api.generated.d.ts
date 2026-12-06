@@ -6152,6 +6152,13 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'capacity_wait';
+          runId: string;
+          resource: string | null;
+          since: string;
+        }
+      | {
+          /** @enum {string} */
           kind: 'blocked_on_child';
           runId: string;
           childRunId: string;
@@ -8334,6 +8341,46 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'capacity_wait';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string;
+          run: {
+            id: string;
+            workflow: string;
+            parentRunId: string | null;
+            fanOut: {
+              parentRunId: string;
+              nodeId: string;
+              index: number;
+            } | null;
+            context: {
+              artifactsDir: string | null;
+              transcript: string | null;
+              workingPath: string | null;
+              branch: string | null;
+            };
+          };
+          resource: string | null;
+        }
+      | {
+          /** @enum {string} */
           kind: 'unreadable';
           ref: string;
           project: {
@@ -8884,6 +8931,46 @@ export interface components {
             /** Format: date-time */
             resetAt: string;
             provider?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'capacity_wait';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string;
+            run: {
+              id: string;
+              workflow: string;
+              parentRunId: string | null;
+              fanOut: {
+                parentRunId: string;
+                nodeId: string;
+                index: number;
+              } | null;
+              context: {
+                artifactsDir: string | null;
+                transcript: string | null;
+                workingPath: string | null;
+                branch: string | null;
+              };
+            };
+            resource: string | null;
           }
         | {
             /** @enum {string} */
@@ -9593,6 +9680,46 @@ export interface components {
             /** Format: date-time */
             resetAt: string;
             provider?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'capacity_wait';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string;
+            run: {
+              id: string;
+              workflow: string;
+              parentRunId: string | null;
+              fanOut: {
+                parentRunId: string;
+                nodeId: string;
+                index: number;
+              } | null;
+              context: {
+                artifactsDir: string | null;
+                transcript: string | null;
+                workingPath: string | null;
+                branch: string | null;
+              };
+            };
+            resource: string | null;
           }
         | {
             /** @enum {string} */
@@ -10651,6 +10778,46 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'capacity_wait';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string;
+              run: {
+                id: string;
+                workflow: string;
+                parentRunId: string | null;
+                fanOut: {
+                  parentRunId: string;
+                  nodeId: string;
+                  index: number;
+                } | null;
+                context: {
+                  artifactsDir: string | null;
+                  transcript: string | null;
+                  workingPath: string | null;
+                  branch: string | null;
+                };
+              };
+              resource: string | null;
+            }
+          | {
+              /** @enum {string} */
               kind: 'unreadable';
               ref: string;
               project: {
@@ -11623,6 +11790,46 @@ export interface components {
                 /** Format: date-time */
                 resetAt: string;
                 provider?: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'capacity_wait';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string;
+                run: {
+                  id: string;
+                  workflow: string;
+                  parentRunId: string | null;
+                  fanOut: {
+                    parentRunId: string;
+                    nodeId: string;
+                    index: number;
+                  } | null;
+                  context: {
+                    artifactsDir: string | null;
+                    transcript: string | null;
+                    workingPath: string | null;
+                    branch: string | null;
+                  };
+                };
+                resource: string | null;
               }
             | {
                 /** @enum {string} */

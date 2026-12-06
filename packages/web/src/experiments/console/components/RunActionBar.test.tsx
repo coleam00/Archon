@@ -107,6 +107,34 @@ test('a provider-limit wait in the banner shows its reset, Resume and Abandon, a
   expect(html).not.toContain('Continue');
 });
 
+test('a run queued for its resource in the banner says so and offers Abandon, not Resume or gate controls', () => {
+  const since = '2026-10-12T04:00:00.000Z';
+  const run = toRun({
+    id: 'queued',
+    workflow_name: 'rotate',
+    codebase_id: null,
+    status: 'paused',
+    started_at: '2026-10-12T00:00:00.000Z',
+    attention: { kind: 'capacity_wait', runId: 'queued', resource: 'deploy', since },
+  });
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <PendingInputBanner
+        runs={[run]}
+        showProject={false}
+        onDismiss={() => undefined}
+        itemAsks={NO_ITEM_ASKS}
+      />
+    </MemoryRouter>
+  );
+  expect(html).toContain('Queued for');
+  expect(html).toContain('deploy');
+  expect(html).toContain(new Date(since).toLocaleString());
+  expect(html).toContain('Abandon');
+  expect(html).not.toContain('>Resume<');
+  expect(html).not.toContain('Approve');
+});
+
 test.each([
   ['unreachable', true],
   ['unknown', false],

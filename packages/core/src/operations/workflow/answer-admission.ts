@@ -221,6 +221,18 @@ export function unreadableGateMessage(
   }
 }
 
+export function capacityWaitNotAGateMessage(
+  run: WorkflowRun,
+  attention: Extract<RunAttention, { kind: 'capacity_wait' }>
+): string {
+  const resource =
+    attention.resource === null ? 'its resource' : `resource '${attention.resource}'`;
+  return (
+    `Run ${run.id} is not at a gate: it waits for a slot on ${resource} since ${attention.since}, ` +
+    'and a continuation host continues it once one frees. Abandon it to stop it.'
+  );
+}
+
 export function usageLimitNotAGateMessage(
   run: WorkflowRun,
   attention: Extract<RunAttention, { kind: 'usage_limit' }>

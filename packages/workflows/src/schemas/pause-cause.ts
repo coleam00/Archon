@@ -7,9 +7,13 @@
  *
  * `operator` is an operator's pause (`archon workflow pause`), taken at a node boundary.
  * It asks nothing and continues only on an explicit resume.
+ *
+ * `queued_resume` is a failed run an operator resumed while its resource was full: it waits
+ * paused, with its place in the resource's queue (`readCapacityWait`), until a continuation
+ * host resumes it (`queuedResume`). It retries what failed, as the operator's resume would have.
  */
 import { z } from 'zod';
-import { readSourceRelease } from './run-metadata';
+import { readCapacityWait, readSourceRelease } from './run-metadata';
 import type { ApprovalContext, WorkflowRun, WorkflowWaitContext } from './workflow-run';
 
 export const PAUSE_CAUSE_METADATA_KEY = 'pause_cause';
@@ -21,6 +25,7 @@ export const pauseCauseSchema = z.enum([
   'quota',
   'source_release',
   'operator',
+  'queued_resume',
 ]);
 export type PauseCause = z.infer<typeof pauseCauseSchema>;
 
@@ -51,10 +56,27 @@ export function isOperatorPaused(run: Pick<WorkflowRun, 'status' | 'metadata'>):
 }
 
 /**
+ * The capacity wait of a queued resume (`queued_resume`) still waiting for its slot, the
+ * occurrence a continuation host claims it by; undefined for any other run.
+ */
+export function queuedResume(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>
+): { since: string } | undefined {
+  if (run.status !== 'paused' || readPauseCause(run.metadata) !== 'queued_resume') return undefined;
+  const wait = readCapacityWait(run.metadata);
+  return wait === undefined ? undefined : { since: wait.since };
+}
+
+/**
  * True when a paused run's `approval` and `wait` contexts do not describe its current
- * pause. A source release and an operator pause leave the earlier contexts on the row, so
- * any gate or wait beside them is history, and no reader may answer or continue it.
+ * pause. A source release, an operator pause and a queued resume leave the earlier contexts
+ * on the row, so any gate or wait beside them is history, and no reader may answer or
+ * continue it.
  */
 export function pauseContextsAreHistory(run: Pick<WorkflowRun, 'status' | 'metadata'>): boolean {
-  return readSourceRelease(run.metadata) !== undefined || isOperatorPaused(run);
+  return (
+    readSourceRelease(run.metadata) !== undefined ||
+    isOperatorPaused(run) ||
+    (run.status === 'paused' && readPauseCause(run.metadata) === 'queued_resume')
+  );
 }

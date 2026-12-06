@@ -33,20 +33,9 @@ export function queueOrderSql(alias: string): string {
   return `${queueRankSql(alias)}, ${alias}.queue_position`;
 }
 
-/** Request `a` is ahead of request `b` in queue order. */
+/** Request `a` is ahead of request `b` in queue order: the SQL of `isQueuedAhead`. */
 export function queuedAheadSql(a: string, b: string): string {
   return `(${queueRankSql(a)} < ${queueRankSql(b)} OR (${queueRankSql(a)} = ${queueRankSql(b)} AND ${a}.queue_position < ${b}.queue_position))`;
-}
-
-/** A queued request's place, as `queueRankSql` and `queue_position` read it. */
-export interface QueuePlace {
-  rank: number;
-  position: number;
-}
-
-/** `queuedAheadSql` for two places already read. */
-export function isQueuedAhead(a: QueuePlace, b: QueuePlace): boolean {
-  return a.rank < b.rank || (a.rank === b.rank && a.position < b.position);
 }
 
 /** The items with priority, own or inherited. */

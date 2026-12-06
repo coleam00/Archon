@@ -175,7 +175,7 @@ const HOW_TO_ANSWER = [
   'Answer an item with action=answer, item=<its ref>:',
   '- kind attention: choose=<JSON array of option ids> (one id, several only for form multi_select), or recommended=true; form message takes text only.',
   '- kind awaiting_response: choose=<JSON array with one decision id>, e.g. ["approve"] or ["reject"].',
-  '- kind usage_limit continues by itself at resetAt; kind unreadable needs someone to look at the run. Neither takes an answer.',
+  '- kind usage_limit continues by itself at resetAt; kind capacity_wait continues by itself once its resource has a free slot; kind unreadable needs someone to look at the run. None of them takes an answer.',
   '- kind no_waker lists due continuations (paused runs ready to continue) that nothing on this install resumes. It takes no answer: tell the user to start a waker with one of wakeWith; it closes once one passes.',
   '- kind stopped is an item whose last step (stoppedIn) left nothing to move it: an outcome no step followed, with no ask (summary says why), or a start its end or settled asks caused that was refused (limit, refused). It takes no answer: a new step on the item moves it on; a run of a workflow that observes the item (observes: true) does not. One whose failed.outcomeUnknown is set (any failed run, on an item or not, whose named nodes may or may not have done their write) is different: check what they did, then resume or abandon that run; a new run or ending the item does not clear it.',
 ].join('\n');
@@ -266,6 +266,8 @@ function notAnswered(
       switch (result.item.kind) {
         case 'usage_limit':
           return `attention: item '${ref}' waits for a usage limit and continues by itself at ${result.item.resetAt}. It takes no answer.`;
+        case 'capacity_wait':
+          return `attention: item '${ref}' is queued for ${result.item.resource === null ? 'its resource' : `resource '${result.item.resource}'`} since ${result.item.pausedAt} and continues by itself once a slot frees. It takes no answer.`;
         case 'unreadable':
           return `attention: item '${ref}' cannot be read (${result.item.reason}: ${result.item.detail}). Someone has to look at its run; it takes no answer.`;
         case 'owner_lost':

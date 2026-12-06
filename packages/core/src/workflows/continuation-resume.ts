@@ -1,4 +1,5 @@
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
+import { queuedResume } from '@archon/workflows/schemas/pause-cause';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -217,6 +218,8 @@ function continuationCursor(run: WorkflowRun): WorkflowResumeCursor | undefined 
   if (wait) return deadlineWaitCursor(wait);
   const answered = answeredPauseContinuation(run);
   if (answered) return { kind: 'answered', ...answered };
+  const queued = queuedResume(run);
+  if (queued) return { kind: 'queued_resume', since: queued.since };
   if (run.status === 'failed' && isScheduledWorkflowResume(run.metadata.scheduled_resume)) {
     return {
       kind: 'quota',

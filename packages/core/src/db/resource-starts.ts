@@ -6,6 +6,7 @@ import {
   DIRECT_START_HOST_ID,
   preparedBindingStart,
   skippedFireNotice,
+  isQueuedAhead,
   resourceStartBlocker,
   validateStartReceiptLimit,
 } from '@archon/workflows/resource-start-store';
@@ -58,13 +59,7 @@ import {
   type TransactionQuery as Query,
 } from './resource-slots';
 import { drainAdmits, runLimitBlocker } from './run-room';
-import {
-  isQueuedAhead,
-  PRIORITY_ITEMS_CTE,
-  queuedAheadSql,
-  queueOrderSql,
-  queueRankSql,
-} from './item-priorities';
+import { PRIORITY_ITEMS_CTE, queuedAheadSql, queueOrderSql, queueRankSql } from './item-priorities';
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { launchRunsStep } from './item-step';

@@ -86,11 +86,13 @@ test('foreign observations retain the first holder and match registration workfl
 test('drains reserve local checkouts even for read-only admissions and pass over other hosts', () => {
   const readonly = launch(false),
     guarded = launch();
+  let position = 0;
   const start = (id: string, launch: PreparedWorkflowLaunch, hostId = 'host') => ({
     id,
     launch,
     hostId,
     itemId: null,
+    position: ++position,
   });
   const occupied = {
     ...slot(),
@@ -108,7 +110,9 @@ test('drains reserve local checkouts even for read-only admissions and pass over
 });
 
 test('a free slot goes to a new start before an older start of another host, never of its own', () => {
-  const queue = [{ id: 'older', hostId: 'other', launch: launch(false), itemId: null }];
+  const queue = [
+    { id: 'older', hostId: 'other', launch: launch(false), itemId: null, position: 1 },
+  ];
   const free = { ...slot(), capacity: 1, queue };
   // A hand start shares a host with no queued request, so it takes the free slot.
   expect(resourceStartBlocker(free, launch(false), 'direct-start', null)).toBeNull();
@@ -125,8 +129,14 @@ test('a free slot goes to a new start before an older start of another host, nev
 });
 
 test('a new start on an item with priority passes older ordinary starts of its host, not older priority ones', () => {
-  const ordinary = { id: 'ordinary', hostId: 'host', launch: launch(false), itemId: 'plain' };
-  const urgent = { id: 'urgent', hostId: 'host', launch: launch(false), itemId: 'wo' };
+  const ordinary = {
+    id: 'ordinary',
+    hostId: 'host',
+    launch: launch(false),
+    itemId: 'plain',
+    position: 1,
+  };
+  const urgent = { id: 'urgent', hostId: 'host', launch: launch(false), itemId: 'wo', position: 2 };
   const free = { ...slot(), capacity: 1, priorityItems: new Set(['wo', 'member']) };
   expect(
     resourceStartBlocker({ ...free, queue: [ordinary] }, launch(false), 'host', 'member')
@@ -151,7 +161,7 @@ test('a new start on an item with priority passes older ordinary starts of its h
 
 test('failed resume ignores foreign-blocked promises but yields to runnable read-only ones', () => {
   const foreign = heldCheckouts([{ id: 'foreign', working_path: '/shared' }], []);
-  const queue = [{ id: 'queued', hostId: 'host', launch: launch(), itemId: null }];
+  const queue = [{ id: 'queued', hostId: 'host', launch: launch(), itemId: null, position: 1 }];
   const failed = { id: 'failed', metadata: {}, status: 'failed' as const };
   expect(
     resourceResumeBlocker({ ...slot(), foreignHeldCheckouts: foreign, queue }, failed)
@@ -167,11 +177,12 @@ for (const guard of ['false', null]) {
     const malformed = launch();
     malformed.run.metadata.admission_checkout_guard = guard;
     const valid = launch();
-    const queue = [malformed, valid].map(launch => ({
+    const queue = [malformed, valid].map((launch, index) => ({
       id: launch.run.id,
       hostId: 'host',
       launch,
       itemId: null,
+      position: index + 1,
     }));
     const logs: string[] = [];
     setLogSink(line => logs.push(line));
@@ -239,11 +250,12 @@ test('drains reserve registered aliases in both orders, including read-only and 
       const independent = launch(guard);
       independent.execution.isolation = { kind: 'worktree' };
       const different = launch(guard, 'different');
-      const queue = [...ordered, independent, different].map(launch => ({
+      const queue = [...ordered, independent, different].map((launch, index) => ({
         id: launch.run.id,
         hostId: 'host',
         itemId: null,
         launch,
+        position: index + 1,
       }));
       expect(
         drainableStarts(
@@ -285,11 +297,12 @@ test('unknown foreign checkout identity only blocks guarded shared checkouts', (
   for (const incoming of [readOnly, branchless])
     expect(resourceStartBlocker(occupied, incoming, 'host', null)).toBeNull();
   const guarded = launch();
-  const queue = [guarded, readOnly, branchless].map(launch => ({
+  const queue = [guarded, readOnly, branchless].map((launch, index) => ({
     id: launch.run.id,
     hostId: 'host',
     itemId: null,
     launch,
+    position: index + 1,
   }));
   expect(drainableStarts({ ...occupied, queue }, 'host')).toEqual(queue.slice(1));
   const failed = { id: 'failed', metadata: {}, status: 'failed' as const };
@@ -305,12 +318,14 @@ test('unknown foreign checkout identity only blocks guarded shared checkouts', (
 });
 
 test('an item held for a workflow blocks its starts whatever the capacity, and a drain admits one per item', () => {
+  let position = 0;
   const onItem = (id: string, itemId: string | null, workflow = 'test') => {
     const start = launch(false);
     start.run.workflow_name = workflow;
     // A worktree lane without a branch has a checkout of its own, so only the item rule applies.
     start.execution.isolation = { kind: 'worktree' };
-    return { id, hostId: 'host', launch: { ...start, run: { ...start.run, id } }, itemId };
+    const run = { ...start.run, id };
+    return { id, hostId: 'host', launch: { ...start, run }, itemId, position: ++position };
   };
   const held = new Map([[itemHoldKey('test', 'k1'), 'holder']]);
   // A new start on a held item is blocked by the holding run even with free slots.
@@ -346,4 +361,76 @@ test('two read-only copies of one handed-off commit hold no checkout of each oth
   };
   const held = heldCheckouts([{ id: 'first-check', launch: copy() }]);
   expect(resourceStartBlocker({ ...slot(), heldCheckouts: held }, copy(), 'host', null)).toBeNull();
+});
+
+test('a queued resume holds its place in queue order: behind earlier requests and priority ones, ahead of later ones', () => {
+  const queued = (id: string, position: number, itemId: string | null = null) => ({
+    id,
+    hostId: 'host',
+    launch: launch(false),
+    itemId,
+    position,
+  });
+  const failedResume = { id: 'resumed', since: '2026-01-01T00:00:00.000Z', queuedAfter: 5 };
+  const base = {
+    ...slot(),
+    capacity: 1,
+    priorityItems: new Set(['urgent']),
+    waiters: [{ ...failedResume, itemId: null }],
+  };
+  const paused = { id: 'resumed', metadata: {}, status: 'paused' as const };
+  // A runnable request queued before the refusal goes first.
+  expect(resourceResumeBlocker({ ...base, queue: [queued('earlier', 4)] }, paused)).toEqual({
+    kind: 'request',
+    id: 'earlier',
+  });
+  // One queued after it does not block it, and waits for the slot it takes.
+  expect(resourceResumeBlocker({ ...base, queue: [queued('later', 6)] }, paused)).toBeNull();
+  expect(
+    drainableStarts({ ...base, queue: [queued('later', 6)] }, 'host').map(start => start.id)
+  ).toEqual([]);
+  expect(resourceStartBlocker(base, launch(false), 'direct-start', null)).toEqual({
+    kind: 'run',
+    id: 'resumed',
+  });
+  // A request on an item with priority passes it, queued before or after it.
+  const urgent = queued('urgent-later', 6, 'urgent');
+  expect(resourceResumeBlocker({ ...base, queue: [urgent] }, paused)).toEqual({
+    kind: 'request',
+    id: 'urgent-later',
+  });
+  expect(drainableStarts({ ...base, queue: [urgent] }, 'host').map(start => start.id)).toEqual([
+    'urgent-later',
+  ]);
+  expect(resourceStartBlocker(base, launch(false), 'direct-start', 'urgent')).toBeNull();
+  // A queued resume on an item with priority is ahead of every ordinary request.
+  const urgentResume = { ...base, waiters: [{ ...failedResume, itemId: 'urgent' }] };
+  expect(
+    resourceResumeBlocker({ ...urgentResume, queue: [queued('earlier', 4)] }, paused)
+  ).toBeNull();
+});
+
+test('a paused waiter goes ahead of a queued resume, and capacity is never exceeded', () => {
+  const waiters = [
+    { id: 'queued-resume', since: '2026-01-01T00:00:00.000Z', queuedAfter: 0, itemId: null },
+    { id: 'paused-waiter', since: '2026-02-01T00:00:00.000Z', itemId: null },
+  ];
+  const full = { ...slot(), capacity: 1, waiters };
+  const run = (id: string) => ({ id, metadata: {}, status: 'paused' as const });
+  // The paused waiter, refused later, still goes first.
+  expect(resourceResumeBlocker(full, run('queued-resume'))).toEqual({
+    kind: 'run',
+    id: 'paused-waiter',
+  });
+  expect(resourceResumeBlocker(full, run('paused-waiter'))).toBeNull();
+  // Room for both: each resumes beside the other, and nothing else fits.
+  const roomy = { ...full, capacity: 2 };
+  expect(resourceResumeBlocker(roomy, run('queued-resume'))).toBeNull();
+  expect(resourceStartBlocker(roomy, launch(false), 'direct-start', null)).toEqual({
+    kind: 'run',
+    id: 'queued-resume',
+  });
+  expect(
+    resourceResumeBlocker({ ...roomy, holders: [{ id: 'holder' }] }, run('queued-resume'))
+  ).toEqual({ kind: 'run', id: 'paused-waiter' });
 });

@@ -12,6 +12,7 @@ import {
   type QueuedStart,
   type ResourceSlotOccupancy,
 } from './resource-start-store';
+import { startPlace, waiterAhead } from './resource-queue-order';
 
 /**
  * One queued start of the host and what its drain does with it: admit it, or hold it, for
@@ -26,7 +27,8 @@ export type HostStartVerdict = { start: QueuedStart; resource: string } & (
 /** One resource as the walk leaves it: its admitted starts count and hold their checkouts. */
 interface SlotState {
   slot: ResourceSlotOccupancy;
-  free: number;
+  /** The starts this walk admitted on it. */
+  admitted: number;
   held: Map<string, string>;
   foreign: Map<string, string>;
 }
@@ -56,7 +58,7 @@ export function decideHostStarts(input: {
   for (const [resource, slot] of input.slots) {
     const state = {
       slot,
-      free: slot.capacity - slot.holders.length - slot.waiters.length,
+      admitted: 0,
       held: new Map(slot.heldCheckouts),
       foreign: new Map(slot.foreignHeldCheckouts),
     };
@@ -87,13 +89,19 @@ export function decideHostStarts(input: {
   return verdicts;
 }
 
-/** Whether the start's resource keeps it: no capacity left, or its checkout or item is held. */
+/**
+ * Whether the start's resource keeps it: no capacity left beside its holders, the waiters
+ * ahead of it (`waiterAhead`) and the starts this walk admitted, or its checkout or item is
+ * held.
+ */
 function resourceHolds(
   state: SlotState,
   heldItems: ReadonlyMap<string, string>,
   start: QueuedStart
 ): boolean {
-  if (state.free <= 0) return true;
+  const place = startPlace(state.slot, start);
+  const ahead = state.slot.waiters.filter(waiter => waiterAhead(state.slot, waiter, place));
+  if (state.slot.holders.length + ahead.length + state.admitted >= state.slot.capacity) return true;
   const slot = { ...state.slot, heldCheckouts: state.held, foreignHeldCheckouts: state.foreign };
   return (
     checkoutHolder(slot, start.launch) !== undefined ||
@@ -119,7 +127,7 @@ function admit(
     );
     const held = name === resource ? state.held : state.foreign;
     for (const key of keys) if (!held.has(key)) held.set(key, start.id);
-    if (name === resource) state.free -= 1;
+    if (name === resource) state.admitted += 1;
   }
   if (start.itemId !== null)
     heldItems.set(itemHoldKey(start.launch.run.workflow_name, start.itemId), start.id);

@@ -127,7 +127,9 @@ const itemBase = {
  * `answer`; `awaiting_response` is a gate, answered with `approve`, `reject` or `respond`;
  * `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
  * its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
- * computed backoff for a rate limit) and needs no answer; `unreadable` is a paused run
+ * computed backoff for a rate limit) and needs no answer; `capacity_wait` is a paused run
+ * waiting since `pausedAt` for a slot on its `resource`, which a continuation host continues
+ * once one frees and which needs no answer; `unreadable` is a paused run
  * nothing can describe, which someone has to look at and resume or abandon; `owner_lost`
  * is a top-level run that needs an owner to move and whose owner this process can prove
  * gone, on any item or none: a running or paused run whose owner endpoint is gone
@@ -145,8 +147,8 @@ const itemBase = {
  * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
  * continuations while no waker can pass (`noWakerItems`), which takes no answer.
  *
- * `run` is the paused run that holds the item. A gate, a usage-limit wait and an
- * unreadable pause are always a run. A question may have none: then nothing is paused on
+ * `run` is the paused run that holds the item. A gate, a usage-limit wait, a capacity wait
+ * and an unreadable pause are always a run. A question may have none: then nothing is paused on
  * it, and its `ref` is all that names it.
  */
 export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
@@ -182,6 +184,14 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     run: z.object({ ...heldRunFields, node: z.string() }),
     resetAt: z.string().datetime(),
     provider: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal('capacity_wait'),
+    ...itemBase,
+    pausedAt: z.string().datetime(),
+    run: z.object(heldRunFields),
+    /** The resource it waits for; null when an older binary recorded the wait. */
+    resource: z.string().nullable(),
   }),
   z.object({
     kind: z.literal('unreadable'),
@@ -499,6 +509,15 @@ export function toAttentionQueueItem(
         run: { ...held, node: attention.nodeId },
         resetAt: attention.resumeAt,
         provider: sources.limitProvider,
+      };
+    case 'capacity_wait':
+      return {
+        kind: 'capacity_wait',
+        ref: runItemRef(run.id),
+        ...base,
+        pausedAt: attention.since,
+        run: held,
+        resource: attention.resource,
       };
     case 'unreadable':
       return {

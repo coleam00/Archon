@@ -54,6 +54,7 @@ import {
   sourceReleasedEvent,
   operatorPauseRequestWrite,
   operatorPauseWrite,
+  capacityWaitWrite,
 } from '../store';
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
 import {
@@ -124,7 +125,11 @@ export type TransactionView = Omit<
    * otherwise. Lets a store decide slot admission before the resume changes anything.
    */
   resumableRun(id: string, cursor?: ResumeClaimCursor): WorkflowRun;
-  recordCapacityWait(id: string): void;
+  /**
+   * Commit a resume's `waiting` refusal on a failed or paused run (`capacityWaitWrite`): it
+   * waits for `resource`, behind the requests at queue positions up to `after`.
+   */
+  recordCapacityWait(id: string, resource: string, after: number): void;
   clearCapacityWait(id: string): void;
 };
 
@@ -508,10 +513,20 @@ export function createTransactionView(
       return { resolved: true };
     },
     resumableRun: (id, cursor) => structuredClone(resumableRun(id, cursor)),
-    recordCapacityWait: id => {
+    recordCapacityWait: (id, resource, after) => {
       const run = row(id);
-      if (run.status !== 'paused' || readCapacityWait(run.metadata) !== undefined) return;
-      run.metadata[CAPACITY_WAIT_METADATA_KEY] = { since: new Date().toISOString() };
+      if (run.status !== 'paused' && run.status !== 'failed') return;
+      if (readCapacityWait(run.metadata) !== undefined) return;
+      const write = capacityWaitWrite(
+        { id, status: run.status },
+        resource,
+        after,
+        new Date().toISOString()
+      );
+      run.status = 'paused';
+      run.completed_at = null;
+      run.metadata = mergeRunMetadata(run.metadata, write.metadata);
+      if (write.event) record(write.event);
     },
     clearCapacityWait: id => {
       Reflect.deleteProperty(row(id).metadata, CAPACITY_WAIT_METADATA_KEY);

@@ -196,6 +196,81 @@ describe('a usage-limit wait', () => {
   });
 });
 
+describe('a run waiting for its resource slot', () => {
+  const paused = (metadata: WorkflowRun['metadata']): WorkflowRun => ({
+    origin: null,
+    id: 'queued',
+    workflow_name: 'deliver',
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: null,
+    status: 'paused',
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    metadata,
+    active_phase_started_at: null,
+    started_at: new Date('2026-10-15T08:00:00.000Z'),
+    completed_at: null,
+    last_activity_at: null,
+    working_path: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    files_retired_at: null,
+    item_id: null,
+  });
+  const source: AttentionQueueSource = {
+    store: {
+      listAttentionQueueRows: async () => [],
+      getWorkflowRun: async () => null,
+      getWorkflowRunForAttention: async () => null,
+      getCodebase: async () => null,
+      getItem: async () => null,
+      getItemPriority: async () => null,
+      listEventsForRuns: async () => new Map(),
+    },
+    branchOf: async () => null,
+  };
+  const since = '2026-10-15T09:00:00.000Z';
+
+  test('is an item naming its resource and since when, with nothing to answer', async () => {
+    // A queued resume: the failed run carries no gate or wait that describes its pause.
+    const run = paused({
+      error: 'boom',
+      pause_cause: 'queued_resume',
+      capacity_wait: { since, resource: 'deploy', after: 3 },
+    });
+    expect(await attentionQueueItemForRun(source, run)).toMatchObject({
+      kind: 'capacity_wait',
+      ref: 'queued',
+      run: { id: 'queued' },
+      resource: 'deploy',
+      pausedAt: since,
+    });
+  });
+
+  test('covers a paused run whose answered gate waits for a slot, and one an older binary queued', async () => {
+    const run = paused({
+      approval: {
+        type: 'approval',
+        nodeId: 'review',
+        message: 'ok?',
+        pauseId: 'p1',
+        resolved: 'approved',
+      },
+      capacity_wait: { since },
+    });
+    expect(await attentionQueueItemForRun(source, run)).toMatchObject({
+      kind: 'capacity_wait',
+      resource: null,
+      pausedAt: since,
+    });
+  });
+});
+
 describe('owner observations', () => {
   const running = (id: string): WorkflowRun => ({
     origin: null,

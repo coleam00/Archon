@@ -263,7 +263,8 @@ export async function createFileWorkflowStore(
         if (!blocker) return await view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
         if (busy.refusal !== 'waiting') throw busy;
-        view.recordCapacityWait(id);
+        const place = await admission.capacityWaitPlace(id);
+        view.recordCapacityWait(id, place.resource, place.after);
         return busy;
       });
       if (outcome instanceof WorkflowResourceBusyError) throw outcome;

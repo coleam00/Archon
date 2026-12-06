@@ -3,18 +3,12 @@
  * (`queueOrderSql`), so each holds every request behind it on its resource and host until
  * it is withdrawn.
  */
-import type { UnreadableQueuedStart } from '@archon/workflows/resource-start-store';
+import type { QueuePlace, UnreadableQueuedStart } from '@archon/workflows/resource-start-store';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { preparedWorkflowLaunchSchema } from '@archon/workflows/schemas/resource-start';
 import { getDatabase } from './connection';
 import { toHydratedTimestamp } from './timestamps';
-import {
-  PRIORITY_ITEMS_CTE,
-  queuedAheadSql,
-  queueOrderSql,
-  queueRankSql,
-  type QueuePlace,
-} from './item-priorities';
+import { PRIORITY_ITEMS_CTE, queuedAheadSql, queueOrderSql, queueRankSql } from './item-priorities';
 
 /** A stored launch, or null when it does not read: a request can be withdrawn either way. */
 export function readableLaunch(stored: unknown): PreparedWorkflowLaunch | null {
