@@ -9,7 +9,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import {
-  selectStartedWorkflow,
+  selectStartedWorkflows,
   startedWorkflowInputProblems,
   type SuppliedAtStart,
 } from '@archon/core/workflows/binding-workflow';
@@ -173,10 +173,9 @@ async function fireBindingProblems(
   // The definitions a start would read, as the run-ended and asks-settled checks judge them.
   const read = await discoverBindingWorkflows(launch, deps);
   if ('refused' in read) return [read.refused];
-  return startedWorkflowInputProblems(
-    selectStartedWorkflow(launch, read.discovered),
-    launch.inputs,
-    supplied
+  // The at-limit workflow starts with the same inputs, so it is checked the same way.
+  return selectStartedWorkflows(config.binding, read.discovered).flatMap(started =>
+    startedWorkflowInputProblems(started, launch.inputs, supplied)
   );
 }
 
