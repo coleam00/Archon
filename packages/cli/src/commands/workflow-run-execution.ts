@@ -129,7 +129,11 @@ export async function executeOwnedRun(
     if (!options.quiet) execution.progress = await subscribeProgress(launch, ownedRunId);
     // Leased before resume admission: an attempt racing a live owner stops here,
     // before the engine claims the run or the container restarts.
-    await lease.start(ownedRunId);
+    await lease.start(ownedRunId).catch((error: unknown) => {
+      // Another process owning a run being resumed is a refusal, reported as one.
+      const refusal = launch.resumable ? resumeRefusalOf(error) : undefined;
+      throw refusal ? cliResumeRefusalError(refusal, error, launch.request.workflowName) : error;
+    });
     preparationTermination?.signal.throwIfAborted();
     const prepareExecution = preparationTermination
       ? async (run: WorkflowRun) => {
@@ -425,6 +429,8 @@ function submitRun(
     cutFromCommit: workspace.cut.cutFromCommit,
     resolvedBaseBranch: workspace.cut.resolvedBaseBranch,
     ownedWorktree: workspace.ownedWorktree,
+    // A container's env id names a container, not a worktree at `workingCwd`.
+    ...(workspace.container ? {} : { worktreeEnvId: workspace.isolationEnvId }),
   };
   lease.executionSubmitted = true;
   return request.host.engine.submit({

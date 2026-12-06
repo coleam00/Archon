@@ -80,7 +80,9 @@ export function setupRoutingTests() {
   async function dispatchLosingResumeRace(
     platform: ReturnType<typeof makePlatform>,
     workflowInputs?: Record<string, string>,
-    refusal?: Error
+    refusal?: Error,
+    /** Where the run is lost: at the store's claim, or when taking its live-owner endpoint. */
+    at: 'claim' | 'owner' = 'claim'
   ): Promise<void> {
     // `mock.module` MERGES, so `WorkflowNotResumableError` is the real class here.
     const { WorkflowNotResumableError } = await import('../../db/workflows');
@@ -98,9 +100,9 @@ export function setupRoutingTests() {
         }),
       ])
     );
-    mockHydrateResumableRun.mockReturnValueOnce(
-      Promise.reject(refusal ?? new WorkflowNotResumableError('raced-run-1', 'running'))
-    );
+    const lost = refusal ?? new WorkflowNotResumableError('raced-run-1', 'running');
+    if (at === 'owner') mockStartRunLiveOwner.mockRejectedValueOnce(lost);
+    else mockHydrateResumableRun.mockReturnValueOnce(Promise.reject(lost));
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       ...(workflowInputs ? { workflowInputs } : {}),

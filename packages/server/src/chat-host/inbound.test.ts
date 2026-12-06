@@ -364,6 +364,22 @@ test('a resume refused for its released checkout is refused with the service mes
   ).toEqual({ status: 'refused', message: 'worktree removed; restart it' });
 });
 
+test.each([
+  { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
+  { kind: 'run_limit_full', message: 'The run limit is full.' },
+  { kind: 'already_continuing', message: 'Run is already continuing in another process.' },
+] as const)('a resume refused as $kind is done and not resumed', async refusal => {
+  const failed = await run();
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
+    [failed.id]
+  );
+  resume.mockImplementationOnce(async () => ({ kind: 'refused', refusal }));
+  expect(
+    await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
+  ).toEqual({ status: 'done', result: { kind: 'resumed', resumed: false } });
+});
+
 test('a resume refused for capacity reports a wait only for a run that keeps its place', async () => {
   const resumeAs = (runId: string) =>
     action({ runId, action: 'resume', sender: { platformUserId: 'starter' } });

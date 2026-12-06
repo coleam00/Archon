@@ -414,12 +414,22 @@ describe('workflow continuation scanner', () => {
     });
 
     const unavailable = workflowResumeTargetForConversation(
-      { platform_type: 'telegram', platform_conversation_id: 'chat-1' },
+      { platform_type: 'matrix', platform_conversation_id: 'chat-1' },
       new Map()
     );
     expect(unavailable).toEqual({
       kind: 'unavailable',
-      reason: "origin adapter 'telegram' is unavailable",
+      reason: "origin adapter 'matrix' is unavailable",
+    });
+    // A run from a removed bundled adapter says the adapter was removed.
+    expect(
+      workflowResumeTargetForConversation(
+        { platform_type: 'gitlab', platform_conversation_id: 'owner/repo#1' },
+        new Map()
+      )
+    ).toEqual({
+      kind: 'unavailable',
+      reason: expect.stringContaining('The bundled GitLab adapter was removed from Archon'),
     });
     expect(
       workflowResumeTargetForConversation(
@@ -789,32 +799,31 @@ describe('workflow continuation scanner', () => {
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
-  test.each([
-    ['waiting', 'waiting_for_capacity'],
-    ['paused', 'resource_busy'],
-    ['failed', 'resource_busy'],
-  ] as const)('a %s capacity refusal reports %s', async refusal => {
-    const paused = run('wait-busy', 'paused', {});
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
-    const busy = new WorkflowResourceBusyError(paused.id, { kind: 'run', id: 'holder' }, refusal);
-    mockHydrateResumableRun.mockRejectedValueOnce(busy);
+  test.each(['waiting', 'paused', 'failed'] as const)(
+    'a %s capacity refusal reports the refusal with its state',
+    async refusal => {
+      const paused = run('wait-busy', 'paused', {});
+      mockResumeWorkflow.mockResolvedValueOnce(paused);
+      mockResolveRunWorkflow.mockResolvedValueOnce({
+        ok: true,
+        workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+      });
+      const busy = new WorkflowResourceBusyError(paused.id, { kind: 'run', id: 'holder' }, refusal);
+      mockHydrateResumableRun.mockRejectedValueOnce(busy);
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'refused',
-      refusal: {
-        kind: 'resource_busy',
-        state: refusal,
-        blocker: busy.blocker,
-        message: busy.message,
-      },
-    });
-    expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-  });
+      await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
+        kind: 'refused',
+        refusal: {
+          kind: 'resource_busy',
+          state: refusal,
+          blocker: busy.blocker,
+          message: busy.message,
+        },
+      });
+      expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    }
+  );
 
   test('a full run limit reports run_limit_full with its message', async () => {
     const paused = run('limit-full', 'paused', {});
@@ -1007,7 +1016,7 @@ describe('workflow continuation scanner', () => {
     await expect(
       resumeWorkflowRunFromServer(host, paused, undefined, {
         kind: 'unavailable',
-        reason: "origin adapter 'telegram' is unavailable",
+        reason: "origin adapter 'matrix' is unavailable",
       })
     ).resolves.toMatchObject({ kind: 'unavailable' });
 

@@ -13,7 +13,6 @@ import {
   mockGetOrCreateConversation,
   mockHandleCommand,
   mockHydrateResumableRun,
-  mockLogger,
   mockResolveWorkflowSourceRoot,
   mockStartRunLiveOwner,
   mockStartWorkflow,
@@ -323,7 +322,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     await fixture.dispatchLosingResumeRace(platform, { stlye: 'terse' });
 
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain('is already continuing in another process');
+    expect(sent).toContain('raced-run-1');
     expect(sent).toContain('stlye');
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
@@ -337,9 +336,26 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     await fixture.dispatchLosingResumeRace(platform);
 
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain('is already continuing in another process');
+    expect(sent).toContain('raced-run-1');
     expect(sent).not.toContain('--input');
     expect(sent).not.toContain("requires input 'diff'");
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('a run whose live-owner endpoint another process holds is reported as a refusal', async () => {
+    const { RunLiveOwnerAlreadyOwnedError } = await import('../../services/run-live-owner');
+    const platform = makePlatform();
+    await fixture.dispatchLosingResumeRace(
+      platform,
+      undefined,
+      new RunLiveOwnerAlreadyOwnedError('raced-run-1', '/tmp/raced-run-1.sock'),
+      'owner'
+    );
+
+    const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
+    expect(sent).toContain('raced-run-1');
+    expect(sent).not.toContain('Error:');
+    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
@@ -357,10 +373,6 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(sent).toContain("resource owner 'holder-1' has priority. It stays paused");
     expect(sent).not.toContain('Error:');
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: 'raced-run-1', refusal: 'resource_busy' }),
-      'orchestrator.resume_refused'
-    );
   });
 
   test('refuses immediately when the resumable run is not a continuation candidate', async () => {

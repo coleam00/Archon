@@ -43,7 +43,7 @@ export function generateBranchName(request: IsolationRequest): string {
     case 'review':
       return `archon/review-${request.identifier}`;
     case 'thread':
-      // Use short hash for arbitrary thread IDs (Slack, Discord)
+      // Use short hash for arbitrary thread IDs (Slack threads)
       return `archon/thread-${shortHash(request.identifier)}`;
     case 'task':
       if (request.taskBranch?.kind === 'existing') {

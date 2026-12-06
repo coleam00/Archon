@@ -88,29 +88,41 @@ function toolOutputCutIndex(text: string): number | undefined {
 export const toolCallStatusSchema = z.enum(['completed', 'failed', 'cancelled']);
 
 /** ACP `tool_call_update`, restricted to the one update that closes a call. */
-export const toolCallUpdateSchema = z.object({
-  type: z.literal('tool_call_update'),
-  /** ACP `toolCallId`; matches an earlier `tool_call`. */
-  toolCallId: z.string().min(1),
-  /** ACP `status`, terminal values only. */
-  status: toolCallStatusSchema,
-  /**
-   * Archon addition: the tool's output as text, capped at `TOOL_OUTPUT_MAX_CHARS`. ACP
-   * carries output as `content` blocks or `rawOutput`. The provider truncates with
-   * `truncateToolOutput`, so the stored output is the one it emitted.
-   */
-  output: z
-    .string()
-    .refine(text => toolOutputCutIndex(text) === undefined, {
-      message: `Tool output exceeds ${String(TOOL_OUTPUT_MAX_CHARS)} code points`,
-    })
-    .meta({ maxLength: TOOL_OUTPUT_MAX_CHARS })
-    .optional(),
-  /** Archon addition: set only when `truncateToolOutput` cut the output. */
-  outputTruncated: z.literal(true).optional(),
-  /** Archon addition: the exit code of a tool that runs a process, when the SDK reports one. */
-  exitCode: z.number().int().optional(),
-});
+export const toolCallUpdateSchema = z
+  .object({
+    type: z.literal('tool_call_update'),
+    /** ACP `toolCallId`; matches an earlier `tool_call`. */
+    toolCallId: z.string().min(1),
+    /** ACP `status`, terminal values only. */
+    status: toolCallStatusSchema,
+    /** Archon addition: provider-reported permission refusal; the terminal status remains `failed`. */
+    refused: z.literal(true).optional(),
+    /**
+     * Archon addition: the tool's output as text, capped at `TOOL_OUTPUT_MAX_CHARS`. ACP
+     * carries output as `content` blocks or `rawOutput`. The provider truncates with
+     * `truncateToolOutput`, so the stored output is the one it emitted.
+     */
+    output: z
+      .string()
+      .refine(text => toolOutputCutIndex(text) === undefined, {
+        message: `Tool output exceeds ${String(TOOL_OUTPUT_MAX_CHARS)} code points`,
+      })
+      .meta({ maxLength: TOOL_OUTPUT_MAX_CHARS })
+      .optional(),
+    /** Archon addition: set only when `truncateToolOutput` cut the output. */
+    outputTruncated: z.literal(true).optional(),
+    /** Archon addition: the exit code of a tool that runs a process, when the SDK reports one. */
+    exitCode: z.number().int().optional(),
+  })
+  .superRefine((update, ctx) => {
+    if (update.refused !== undefined && update.status !== 'failed')
+      ctx.issues.push({
+        code: 'custom',
+        message: 'A refusal is a failed update',
+        input: update,
+        path: ['refused'],
+      });
+  });
 
 /** Archon addition (ACP has no warning update): something the operator should see that did not fail the turn. */
 export const providerWarningSchema = z.object({

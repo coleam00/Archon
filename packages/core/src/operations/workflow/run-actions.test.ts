@@ -145,7 +145,7 @@ describe('resumeWorkflow', () => {
 
     expect(error).toBeInstanceOf(ResumeRefusedError);
     const refusal = error as InstanceType<typeof ResumeRefusedError>;
-    expect(refusal.reason).toBe('not_resumable');
+    expect(refusal.refusal.kind).toBe('not_resumable');
     // Only the run id: nothing in the line needs quoting in any shell.
     expect(refusal.message).toEndWith(
       'Start it again with: archon workflow run --supersedes run-1'
@@ -158,7 +158,11 @@ describe('resumeWorkflow', () => {
     const top = (await resumeWorkflow('run-1', operator).catch((e: unknown) => e)) as InstanceType<
       typeof ResumeRefusedError
     >;
-    expect(top.restartCommand).toBe('archon workflow run --supersedes run-1');
+    expect(top.refusal).toEqual({
+      kind: 'not_resumable',
+      message: expect.any(String),
+      restartCommand: 'archon workflow run --supersedes run-1',
+    });
     expect(top.message).toEndWith('with: archon workflow run --supersedes run-1');
 
     // Deleting the parent clears parent_run_id; the spawning node's id stays.
@@ -173,7 +177,7 @@ describe('resumeWorkflow', () => {
       (e: unknown) => e
     )) as InstanceType<typeof ResumeRefusedError>;
     expect(orphan).toBeInstanceOf(ResumeRefusedError);
-    expect(orphan.restartCommand).toBeUndefined();
+    expect('restartCommand' in orphan.refusal).toBe(false);
     expect(orphan.message).not.toContain('--supersedes');
   });
 
@@ -188,10 +192,13 @@ describe('resumeWorkflow', () => {
     )) as InstanceType<typeof ResumeRefusedError>;
 
     expect(error).toBeInstanceOf(ResumeRefusedError);
-    expect(error.reason).toBe('not_resumable');
+    expect(error.refusal.kind).toBe('not_resumable');
     expect(error.message).toContain('retention');
-    expect(error.restartCommand).toBe('archon workflow run --supersedes run-1');
-    expect(error.message).toContain(error.restartCommand ?? '');
+    expect(error.refusal).toEqual({
+      kind: 'not_resumable',
+      message: expect.stringContaining('archon workflow run --supersedes run-1'),
+      restartCommand: 'archon workflow run --supersedes run-1',
+    });
   });
 
   test('throws wrapped message when DB throws', async () => {
@@ -240,7 +247,7 @@ describe('resumeWorkflow on a running run', () => {
     try {
       mockGetWorkflowRun.mockResolvedValueOnce(run);
       const error = await refusal(run.id);
-      expect(error.reason).toBe('live_owner');
+      expect(error.refusal.kind).toBe('live_owner');
       expect(error.message).toContain(`host ${thisOwner.host}, pid 4242`);
     } finally {
       await owner.close();
@@ -263,7 +270,7 @@ describe('resumeWorkflow on a running run', () => {
         ]);
         mockGetWorkflowRun.mockResolvedValueOnce(run);
         const error = await refusal(run.id);
-        expect(error.reason).toBe('live_owner');
+        expect(error.refusal.kind).toBe('live_owner');
         expect(error.message).toContain(liveRunId);
       } finally {
         await liveOwner.close();
@@ -275,7 +282,7 @@ describe('resumeWorkflow on a running run', () => {
     const run = runningRun({ metadata: { execution_owner: { host: 'build-box', pid: 7 } } });
     mockGetWorkflowRun.mockResolvedValueOnce(run);
     const error = await refusal(run.id);
-    expect(error.reason).toBe('owner_unreachable');
+    expect(error.refusal.kind).toBe('owner_unreachable');
     expect(error.message).toContain('build-box');
   });
 
@@ -285,7 +292,7 @@ describe('resumeWorkflow on a running run', () => {
       const uid = (process.getuid?.() ?? 0) + 1;
       const run = runningRun({ metadata: { execution_owner: { ...thisOwner, uid } } });
       mockGetWorkflowRun.mockResolvedValueOnce(run);
-      expect((await refusal(run.id)).reason).toBe('owner_unreachable');
+      expect((await refusal(run.id)).refusal.kind).toBe('owner_unreachable');
     }
   );
 });

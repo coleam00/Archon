@@ -9,8 +9,6 @@ import * as paths from '@archon/paths';
 import { MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { clearRegistry, getRegisteredProviders, maintainedDescriptors } from '@archon/providers';
-import { CopilotProvider } from '@archon/providers/community/copilot';
-import { OpencodeProvider } from '@archon/providers/community/opencode';
 import { registerHostProviders } from './register-host-providers';
 
 const sourceEntry = spyOn(paths, 'getSourceProviderEntry');
@@ -25,7 +23,7 @@ afterEach(() => {
 });
 
 // Docker runs from source, so this is also what the image registers.
-test('source hosts refuse changed built-in descriptors with run resume advice beside the bundled community providers', async () => {
+test('source hosts refuse changed built-in descriptors with run resume advice', async () => {
   const home = roots(await mkdtemp(join(tmpdir(), 'host-providers-')));
   process.env.ARCHON_HOME = home;
   const session = join(home, 'session');
@@ -74,25 +72,5 @@ await serveProvider({
     }
   } finally {
     process.chdir(previousCwd);
-  }
-  for (const [id, Provider] of [
-    ['opencode', OpencodeProvider],
-    ['copilot', CopilotProvider],
-  ] as const) {
-    const query = spyOn(Provider.prototype, 'sendQuery').mockImplementation(async function* (
-      this: OpencodeProvider | CopilotProvider
-    ) {
-      expect(this).toBeInstanceOf(Provider);
-      yield { type: 'result', sessionId: id };
-    });
-    try {
-      const runtime = providers.find(provider => provider.id === id)?.factory();
-      if (!runtime) throw new Error(`Missing registered provider: ${id}`);
-      expect(await Array.fromAsync(runtime.sendQuery('prompt', '/tmp'))).toEqual([
-        { type: 'result', sessionId: id },
-      ]);
-    } finally {
-      query.mockRestore();
-    }
   }
 });

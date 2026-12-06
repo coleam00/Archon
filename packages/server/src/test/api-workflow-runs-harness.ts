@@ -11,7 +11,7 @@ import type { User } from '@archon/core';
 import { providerRegistry } from '@archon/providers';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import type { DashboardWorkflowRun } from '@archon/core/db/workflows';
-import type { resolveRunWorkflow } from '@archon/core/workflows/resolve-run-workflow';
+import { resolveRunWorkflow } from '@archon/core/workflows/resolve-run-workflow';
 import { PROVIDER_EVENT_ROW_TYPES, type IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type {
@@ -588,6 +588,7 @@ export const mockResolveRunWorkflow = mock<typeof resolveRunWorkflow>(async () =
   workflow: makeTestResolvedWorkflow({ name: 'deploy' }),
 }));
 // Capture the real class before mock.module replaces the module.
+export const realResolveRunWorkflow = resolveRunWorkflow;
 import { DetachedRunOwnerUnavailableError as RealDetachedRunOwnerUnavailableError } from '@archon/core/services/run-owner-stop';
 export { RealDetachedRunOwnerUnavailableError };
 export const mockReclaimContainerEnv = mock(async () => {});

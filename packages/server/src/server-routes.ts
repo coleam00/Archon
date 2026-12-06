@@ -11,12 +11,7 @@ import type { AppCommit } from './routes/schemas/system.schemas';
 import type { AttentionRouter } from './services/attention-router';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from './services/web-push';
-import {
-  registerGiteaWebhookRoute,
-  registerGitlabWebhookRoute,
-  registerGithubWebhookRoute,
-  registerWebhookSourceRoutes,
-} from './routes/webhooks';
+import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
 import { parseGitCredentialPath } from './github-auth-bootstrap';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
@@ -74,18 +69,6 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
   }
   if (adapters.github?.getAuthMode() === 'app') {
     registerGitCredentialRoute(app, adapters.github);
-  }
-
-  // Gitea webhook endpoint
-  if (adapters.gitea) {
-    registerGiteaWebhookRoute(app, adapters.gitea);
-    getLog().info('gitea_webhook_registered');
-  }
-
-  // GitLab webhook endpoint
-  if (adapters.gitlab) {
-    registerGitlabWebhookRoute(app, adapters.gitlab);
-    getLog().info('gitlab_webhook_registered');
   }
 
   registerHealthRoutes(app, deps.lockManager);

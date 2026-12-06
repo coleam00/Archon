@@ -73,6 +73,7 @@ test('a continuation refused for capacity waits for capacity instead of failing'
       blocker,
       message: expect.stringContaining('keeps its place'),
     },
+    error: expect.any(Error),
   });
   expect(close).toHaveBeenCalledTimes(1);
 });

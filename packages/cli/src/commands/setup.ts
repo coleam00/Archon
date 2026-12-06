@@ -3,7 +3,7 @@
  *
  * Guides users through configuring:
  * - Selected maintained AI providers and their native authentication
- * - Platform connections (GitHub, Telegram, Slack — all skippable)
+ * - Platform connections (GitHub, Slack — all skippable)
  *
  * SQLite is the implicit default; no database prompt. PostgreSQL users set
  * DATABASE_URL by hand (documented separately).
@@ -59,12 +59,7 @@ import {
   collectGitHubConfig,
   reconcileGitHubAuth,
 } from './setup-github';
-import {
-  collectBotDisplayName,
-  collectPlatforms,
-  collectSlackConfig,
-  collectTelegramConfig,
-} from './setup-platforms';
+import { collectBotDisplayName, collectPlatforms, collectSlackConfig } from './setup-platforms';
 import { setupLaunchCommand, spawnTerminalWithSetup } from './setup-spawn';
 import {
   createPlatformSelection,
@@ -314,9 +309,6 @@ async function collectPlatformCredentials(
   const collectors = {
     github: async () => {
       config.github = await collectGitHubConfig();
-    },
-    telegram: async () => {
-      config.telegram = await collectTelegramConfig();
     },
     slack: async () => {
       config.slack = await collectSlackConfig();

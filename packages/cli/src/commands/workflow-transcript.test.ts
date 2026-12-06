@@ -349,6 +349,46 @@ describe('workflowLogsCommand', () => {
     expect(stderrText()).toBe('');
   });
 
+  it('renders a refused tool with its provider reason', async () => {
+    const workflowDb = await import('@archon/core/db/workflows');
+    const envelope = {
+      type: 'provider_event',
+      workflow_id: 'run-1',
+      ts: '2026-10-03T00:00:00.000Z',
+      step: 'build',
+      attemptId: 'a1',
+      observedAt: '2026-10-03T00:00:00.000Z',
+    };
+    const rows = [
+      { ...envelope, seq: 0, event: { type: 'tool_call', toolCallId: 'denied-id', name: 'Bash' } },
+      {
+        ...envelope,
+        seq: 1,
+        event: {
+          type: 'tool_call_update',
+          toolCallId: 'denied-id',
+          status: 'failed',
+          refused: true,
+          output: 'Provider policy denied this call',
+        },
+      },
+    ];
+    writeFileSync(transcriptPath, `${rows.map(row => JSON.stringify(row)).join('\n')}\n`);
+    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(run('completed'));
+    expect(
+      await workflowLogsCommand(
+        createTestWorkflowHost(),
+        run('completed').id,
+        false,
+        undefined,
+        'text'
+      )
+    ).toBe(0);
+    expect(stdoutText()).toContain('refused: Bash');
+    expect(stdoutText()).toContain('Provider policy denied this call');
+    expect(stdoutText()).not.toContain('failed: Bash');
+  });
+
   it('renders provider events under their node, naming each tool call in its outcome', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     let seq = 0;

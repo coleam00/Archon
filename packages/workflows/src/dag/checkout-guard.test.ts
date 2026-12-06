@@ -2,12 +2,20 @@
 import { describe, mock, beforeEach, afterEach, it, expect, spyOn } from 'bun:test';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { mkdir, writeFile, readFile, rm, symlink } from 'fs/promises';
+import { mkdir, writeFile, readFile, rm, symlink, readdir } from 'fs/promises';
+import { existsSync } from 'fs';
 import * as fsPromises from 'node:fs/promises';
-import { snapshotCheckout, checkoutSnapshotExcludes } from './checkout-guard';
+import {
+  assertCheckoutUntouched,
+  checkoutSnapshotExcludes,
+  snapshotCheckout,
+  snapshotGuardedNode,
+} from './checkout-guard';
+import { finishNodeExecution, newNodeInvocation, startNodeExecution } from '../node-execution';
+import { serializeNodeOutput } from '../node-record-serialization';
 import * as git from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
-import type { ExecNode, DagNode } from '../schemas';
+import { dagNodeSchema, type ExecNode, type DagNode } from '../schemas';
 import { executeDagWorkflow } from '../dag-executor';
 import type { PersistedNodeOutput } from '../store';
 import {
@@ -627,5 +635,305 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       true
     );
     expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
+  });
+
+  describe('scratch cleanup when the run holds its worktree alone (#6750)', () => {
+    const commitNew = 'git add c.txt && git -c user.email=t@t -c user.name=t commit -qm c';
+
+    const run = async (
+      nodes: Parameters<typeof dagOptions>[0]['workflow']['nodes']
+    ): Promise<ReturnType<typeof createMockDeps>> => {
+      const deps = createMockDeps();
+      await executeDagWorkflow({
+        ...dagOptions({
+          deps,
+          platform: createMockPlatform(),
+          conversationId: 'conv-mc',
+          cwd: testDir,
+          workflow: { name: 'mc-test', nodes },
+          workflowRun: makeWorkflowRun('mc-run-id'),
+        }),
+        guardedScratchCleanup: true,
+      });
+      return deps;
+    };
+    const guarded = (script: string, id = 'guarded'): ExecNode => ({
+      id,
+      kind: 'exec',
+      runtime: 'sh',
+      script,
+      mutates_checkout: false,
+    });
+    const warnings = (
+      deps: ReturnType<typeof createMockDeps>
+    ): Array<{ workflow_run_id: string; step_name?: string; data?: { warnings?: string[] } }> =>
+      (
+        (deps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
+          [
+            {
+              workflow_run_id: string;
+              event_type: string;
+              step_name?: string;
+              data?: { warnings?: string[] };
+            },
+          ]
+        >
+      )
+        .map(([event]) => event)
+        .filter(event => event.event_type === 'workflow_cleanup_warning');
+    const scratchCopy = async (step: string, path: string): Promise<string> => {
+      const root = join(testDir, 'artifacts', 'checkout-scratch', step);
+      const [invocation, ...others] = await readdir(root);
+      expect(others).toEqual([]);
+      return join(root, invocation, path);
+    };
+    const failed = (deps: ReturnType<typeof createMockDeps>, suffix: string): string | undefined =>
+      (
+        (deps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
+          [{ event_type: string; step_name?: string; data?: { error?: string } }]
+        >
+      ).find(([e]) => e.event_type === 'node_failed' && e.step_name?.endsWith(suffix))?.[0].data
+        ?.error;
+
+    it('moves a new untracked file out of the checkout and warns, and the node completes', async () => {
+      await initRepo(testDir);
+      const deps = await run([guarded('echo scratch > stray.txt && echo prev > prev.json')]);
+      expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
+      expect(deps.store.completeWorkflowRun).toHaveBeenCalled();
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(false);
+      expect(existsSync(join(testDir, 'prev.json'))).toBe(false);
+      const copy = await scratchCopy('guarded', 'stray.txt');
+      expect(await readFile(copy, 'utf8')).toBe('scratch\n');
+      const [warning, ...others] = warnings(deps);
+      expect(others).toEqual([]);
+      expect(warning?.workflow_run_id).toBe('mc-run-id');
+      expect(warning?.step_name).toBe('guarded');
+      const text = warning?.data?.warnings?.join('\n') ?? '';
+      expect(text).toContain('`stray.txt`');
+      expect(text).toContain('`prev.json`');
+      expect(text).toContain(copy);
+    });
+
+    it('never touches scratch for a node that does not declare mutates_checkout: false', async () => {
+      await initRepo(testDir);
+      const deps = await run([
+        { id: 'plain', kind: 'exec', runtime: 'sh', script: 'touch stray.txt' },
+      ]);
+      expect(nodeFailedError(deps, 'plain')).toBeUndefined();
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it('a file under an ignored directory that a cleared exclude rule surfaces fails and stays', async () => {
+      await initRepo(testDir);
+      await writeFile(join(testDir, '.git', 'info', 'exclude'), 'cache/\n');
+      await mkdir(join(testDir, 'cache'));
+      await writeFile(join(testDir, 'cache', 'old.json'), 'before');
+      const deps = await run([guarded('printf "" > .git/info/exclude')]);
+      expect(nodeFailedError(deps, 'guarded')).toContain('cache/old.json');
+      expect(await readFile(join(testDir, 'cache', 'old.json'), 'utf8')).toBe('before');
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it('an ignored file that a cleared exclude rule makes visible fails and stays', async () => {
+      await initRepo(testDir);
+      await writeFile(join(testDir, '.git', 'info', 'exclude'), 'old.json\n');
+      await writeFile(join(testDir, 'old.json'), 'before');
+      const deps = await run([guarded('printf "" > .git/info/exclude')]);
+      expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree: old.json');
+      expect(await readFile(join(testDir, 'old.json'), 'utf8')).toBe('before');
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it.each([
+      ['tracked.txt', 'TRACKED.txt'],
+      ['\u00c9.txt', '\u00e9.txt'],
+    ])(
+      'a case-only rename of tracked %s beside new scratch fails and moves nothing',
+      async (from, to) => {
+        await writeFile(join(testDir, from), 'clean');
+        await initRepo(testDir);
+        // A case-insensitive checkout then shows only `?? <new spelling>` and `?? stray.txt`.
+        await git.execFileAsync('git', ['config', 'core.ignorecase', 'false'], { cwd: testDir });
+        const deps = await run([guarded(`mv '${from}' '${to}' && touch stray.txt`)]);
+        expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree:');
+        expect(await readFile(join(testDir, to), 'utf8')).toBe('clean');
+        expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+        expect(warnings(deps)).toEqual([]);
+      }
+    );
+
+    it('a new name for a tracked file beside new scratch fails and moves nothing', async () => {
+      // A hard link makes two names one file on every filesystem: the same shape a
+      // folding filesystem gives two spellings of one name.
+      await writeFile(join(testDir, 'tracked.txt'), 'clean');
+      await initRepo(testDir);
+      const deps = await run([guarded('ln tracked.txt alias.txt && touch stray.txt')]);
+      expect(nodeFailedError(deps, 'guarded')).toBe(
+        'Node `guarded` declared `mutates_checkout: false` but modified the working tree: alias.txt, stray.txt'
+      );
+      expect(existsSync(join(testDir, 'alias.txt'))).toBe(true);
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it("moves a guarded agent node's scratch too", async () => {
+      await initRepo(testDir);
+      mockSendQueryDag.mockImplementation(async function* () {
+        await writeFile(join(testDir, 'prev.json'), '{}');
+        yield { type: 'agent_message_chunk', text: 'Verdict: pass.' };
+        yield { type: 'result', sessionId: 'dag-session-id' };
+      });
+      const deps = await run([
+        {
+          id: 'verdict',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'Give a verdict.' },
+          mutates_checkout: false,
+        },
+      ]);
+      expect(nodeFailedError(deps, 'verdict')).toBeUndefined();
+      expect(existsSync(join(testDir, 'prev.json'))).toBe(false);
+      expect(await readFile(await scratchCopy('verdict', 'prev.json'), 'utf8')).toBe('{}');
+    });
+
+    it('a loop_group body node still fails on a new file: the group may run beside writers', async () => {
+      await initRepo(testDir);
+      const deps = await run([
+        dagNodeSchema.parse({
+          id: 'cycle',
+          loop_group: {
+            max_iterations: 1,
+            until_bash: 'exit 0',
+            nodes: [{ id: 'body', bash: 'touch stray.txt', mutates_checkout: false }],
+          },
+        }),
+      ]);
+      expect(failed(deps, 'body')).toContain('modified the working tree: stray.txt');
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it.each([
+      ['an edit to a tracked file', 'echo edited > tracked.txt', 'tracked.txt', []],
+      [
+        'a tracked edit beside a new file',
+        'echo edited > tracked.txt && touch stray.txt',
+        'stray.txt, tracked.txt',
+        ['stray.txt'],
+      ],
+      ['a deletion of a tracked file', 'rm tracked.txt', 'tracked.txt', []],
+      ['an untracking of a clean file', 'git rm -q --cached tracked.txt', 'tracked.txt', []],
+      ['a staged new file', 'touch staged.txt && git add staged.txt', 'staged.txt', ['staged.txt']],
+      [
+        'an edit to an untracked file that existed before',
+        'echo after > existing.txt',
+        'existing.txt',
+        ['existing.txt'],
+      ],
+      [
+        'a commit made by the node beside a new file',
+        `echo c > c.txt && ${commitNew} && touch stray.txt`,
+        'stray.txt',
+        ['stray.txt'],
+      ],
+    ])('%s fails exactly as before and moves nothing', async (_, script, named, kept) => {
+      await writeFile(join(testDir, 'tracked.txt'), 'clean');
+      await initRepo(testDir);
+      await writeFile(join(testDir, 'existing.txt'), 'before');
+      const deps = await run([guarded(script)]);
+      expect(nodeFailedError(deps, 'guarded')).toBe(
+        `Node \`guarded\` declared \`mutates_checkout: false\` but modified the working tree: ${named}`
+      );
+      for (const path of kept) expect(existsSync(join(testDir, path))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it('a repository with no commit yet keeps the file and fails', async () => {
+      await git.execFileAsync('git', ['init', '-q'], { cwd: testDir });
+      const deps = await run([guarded('touch stray.txt')]);
+      expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree: stray.txt');
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+    });
+
+    it('a new ignored file is left alone', async () => {
+      await writeFile(join(testDir, '.gitignore'), '*.log\n');
+      await initRepo(testDir);
+      const deps = await run([guarded('echo x > debug.log')]);
+      expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
+      expect(existsSync(join(testDir, 'debug.log'))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it('a file that cannot be copied stays and the node fails', async () => {
+      await initRepo(testDir);
+      const copy = spyOn(fsPromises, 'cp').mockRejectedValue(new Error('denied'));
+      try {
+        const deps = await run([guarded('touch stray.txt')]);
+        expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree: stray.txt');
+        expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+        expect(warnings(deps)).toEqual([]);
+      } finally {
+        copy.mockRestore();
+      }
+    });
+
+    it('a node whose parallel layer holds another guarded snapshot still fails on a new file', async () => {
+      await initRepo(testDir);
+      const node = guarded('touch stray.txt', 'writer');
+      const deps = createMockDeps();
+      // What the scheduler records once a sibling in the same parallel layer has taken its
+      // snapshot: the new file may be the sibling's, so it is never moved.
+      const ctx = {
+        cwd: testDir,
+        deps,
+        logDir: join(testDir, 'logs'),
+        artifactsDir: join(testDir, 'artifacts'),
+        guardedLayerSnapshots: new Set(['reader']),
+        guardedScratchCleanup: true,
+      };
+      const before = await snapshotGuardedNode(ctx, node, []);
+      await writeFile(join(testDir, 'stray.txt'), '');
+      const execution = finishNodeExecution(
+        startNodeExecution({
+          runId: 'mc-run-id',
+          path: node.id,
+          node,
+          invocation: newNodeInvocation(),
+        }),
+        { status: 'completed' },
+        { output: { text: 'done' } }
+      );
+      const result = await assertCheckoutUntouched(
+        ctx,
+        node,
+        [],
+        before,
+        serializeNodeOutput(execution)
+      );
+      expect(result.state).toBe('failed');
+      expect(result.state === 'failed' ? result.error : '').toContain('guarded siblings `reader`');
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it('a composed fan-out instance still fails on a new file', async () => {
+      await mkdir(join(testDir, '.archon', 'workflows'), { recursive: true });
+      await writeFile(
+        join(testDir, '.archon', 'workflows', 'scratch-blk.yaml'),
+        'name: scratch-blk\ndescription: block\nnodes:\n  - id: guarded\n    bash: touch stray.txt\n    mutates_checkout: false\n'
+      );
+      await initRepo(testDir);
+      const deps = await run([
+        {
+          id: 'fan',
+          kind: 'compose_fan_out',
+          include: 'scratch-blk',
+          fan_out: { items: '[1]', as: 'item', max_parallel: 1, join: 'all_done' },
+        },
+      ]);
+      expect(failed(deps, 'guarded')).toContain('modified the working tree: stray.txt');
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+    });
   });
 });

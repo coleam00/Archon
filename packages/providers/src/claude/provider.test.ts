@@ -7,7 +7,11 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { Options, query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  Options,
+  SDKPermissionDeniedMessage,
+  query as sdkQuery,
+} from '@anthropic-ai/claude-agent-sdk';
 import { createMockLogger } from '../test/mocks/logger';
 import type { IAgentProvider, MessageChunk } from '../types';
 
@@ -1181,6 +1185,240 @@ describe('tool call closing', () => {
     );
   });
 
+  test.each([
+    [
+      'The provider rule refused this action',
+      'Rejected tool request',
+      'The provider rule refused this action',
+    ],
+    [undefined, 'Rejected tool request', 'Rejected tool request'],
+    ['', 'Rejected tool request', 'Rejected tool request'],
+    ['   ', 'Rejected tool request', 'Rejected tool request'],
+  ])(
+    'a structured permission advisory closes its tool with the provider reason %#',
+    async (decisionReason, message, output) => {
+      const advisory = {
+        type: 'system',
+        subtype: 'permission_denied',
+        tool_name: 'Bash',
+        tool_use_id: 'denied-id',
+        decision_reason: decisionReason,
+        message,
+        uuid: '00000000-0000-4000-8000-000000000001',
+        session_id: 's',
+      } satisfies SDKPermissionDeniedMessage;
+      const chunks = await streamOf(toolUses(['denied-id', 'Bash']), advisory);
+      expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+        {
+          type: 'tool_call_update',
+          toolCallId: 'denied-id',
+          status: 'failed',
+          refused: true,
+          output,
+        },
+      ]);
+    }
+  );
+
+  test('a structured refusal closes once across advisories, hooks, tool results and result denials', async () => {
+    mockQuery.mockImplementation(async function* (args) {
+      const advisory = {
+        type: 'system',
+        subtype: 'permission_denied',
+        tool_name: 'Bash',
+        tool_use_id: 'denied-id',
+        message: 'The provider refused this action',
+        uuid: '00000000-0000-4000-8000-000000000001',
+        session_id: 's',
+      } satisfies SDKPermissionDeniedMessage;
+      yield toolUses(['denied-id', 'Bash']);
+      yield advisory;
+      await postToolUse(args)?.(
+        { tool_name: 'Bash', tool_use_id: 'denied-id', tool_response: 'late hook' } as never,
+        'denied-id',
+        hookOptions
+      );
+      yield advisory;
+      yield {
+        type: 'user',
+        message: {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'denied-id',
+              is_error: true,
+              content: 'late result',
+            },
+          ],
+        },
+      };
+      yield {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        session_id: 's',
+        permission_denials: [
+          {
+            tool_name: 'Bash',
+            tool_use_id: 'denied-id',
+            tool_input: { command: 'not copied into the update' },
+          },
+        ],
+      };
+    });
+    const chunks = await chunksOf('test', '/workspace');
+    expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+      {
+        type: 'tool_call_update',
+        toolCallId: 'denied-id',
+        status: 'failed',
+        refused: true,
+        output: 'The provider refused this action',
+      },
+    ]);
+    expect(chunks.findIndex(chunk => chunk.type === 'tool_call_update')).toBeLessThan(
+      chunks.findIndex(chunk => chunk.type === 'result')
+    );
+  });
+
+  test('result permission denials close only open ids without inventing a reason or copying input', async () => {
+    const denial = {
+      tool_name: 'Bash',
+      tool_use_id: 'denied-id',
+      tool_input: { command: 'not copied into the update' },
+    };
+    sdkYields(
+      toolUses(['denied-id', 'Bash'], ['closed-id', 'Read']),
+      {
+        type: 'user',
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 'closed-id', content: 'file body' }],
+        },
+      },
+      {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        session_id: 's',
+        permission_denials: [
+          denial,
+          denial,
+          { ...denial, tool_use_id: 'closed-id' },
+          { ...denial, tool_use_id: 'orphan-id' },
+        ],
+      }
+    );
+    const chunks = await chunksOf('test', '/workspace');
+    expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+      {
+        type: 'tool_call_update',
+        toolCallId: 'closed-id',
+        status: 'completed',
+        output: 'file body',
+      },
+      { type: 'tool_call_update', toolCallId: 'denied-id', status: 'failed', refused: true },
+    ]);
+    expect(
+      chunks.findIndex(
+        chunk => chunk.type === 'tool_call_update' && chunk.toolCallId === 'denied-id'
+      )
+    ).toBeLessThan(chunks.findIndex(chunk => chunk.type === 'result'));
+  });
+
+  test('an orphan permission advisory produces no tool update', async () => {
+    const chunks = await streamOf({
+      type: 'system',
+      subtype: 'permission_denied',
+      tool_name: 'Bash',
+      tool_use_id: 'orphan-id',
+      message: 'Denied',
+    });
+    expect(
+      chunks.filter(chunk => chunk.type === 'tool_call' || chunk.type === 'tool_call_update')
+    ).toEqual([]);
+  });
+
+  test('the provider plugin stream retains a structured refusal', async () => {
+    sdkYields(
+      toolUses(['denied-id', 'Bash']),
+      {
+        type: 'system',
+        subtype: 'permission_denied',
+        tool_name: 'Bash',
+        tool_use_id: 'denied-id',
+        message: 'Provider policy denied this call',
+      },
+      { type: 'result', subtype: 'success', is_error: false, session_id: 's' }
+    );
+    const remote = overStreams(() => client, descriptor);
+    const chunks = await Array.fromAsync(remote.sendQuery('test', '/workspace'));
+    expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+      {
+        type: 'tool_call_update',
+        toolCallId: 'denied-id',
+        status: 'failed',
+        refused: true,
+        output: 'Provider policy denied this call',
+      },
+    ]);
+  });
+
+  test('permission advisory reasons use the Unicode tool-output cap', async () => {
+    const chunks = await streamOf(toolUses(['denied-id', 'Bash']), {
+      type: 'system',
+      subtype: 'permission_denied',
+      tool_name: 'Bash',
+      tool_use_id: 'denied-id',
+      decision_reason: '😀'.repeat(TOOL_OUTPUT_MAX_CHARS + 1),
+      message: 'Denied',
+    });
+    expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+      {
+        type: 'tool_call_update',
+        toolCallId: 'denied-id',
+        status: 'failed',
+        refused: true,
+        output: '😀'.repeat(TOOL_OUTPUT_MAX_CHARS),
+        outputTruncated: true,
+      },
+    ]);
+  });
+
+  test('permission hook names and tool-result prose do not classify a refusal', async () => {
+    const chunks = await streamOf(
+      toolUses(['call-id', 'Bash']),
+      {
+        type: 'system',
+        subtype: 'hook_response',
+        hook_id: 'hook-id',
+        hook_name: 'PermissionRequest:Bash',
+        hook_event: 'PermissionRequest',
+        outcome: 'success',
+      },
+      {
+        type: 'user',
+        message: {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'call-id',
+              is_error: true,
+              content: 'Permission denied',
+            },
+          ],
+        },
+      }
+    );
+    expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+      {
+        type: 'tool_call_update',
+        toolCallId: 'call-id',
+        status: 'failed',
+        output: 'Permission denied',
+      },
+    ]);
+  });
+
   test('a hook result closes its call once, and the later tool_result block is ignored', async () => {
     mockQuery.mockImplementation(async function* (args) {
       yield toolUses(['read-id', 'Read']);
@@ -1196,12 +1434,24 @@ describe('tool call closing', () => {
         hookOptions
       );
       yield {
+        type: 'system',
+        subtype: 'permission_denied',
+        tool_use_id: 'read-id',
+        message: 'late denial',
+      };
+      yield {
         type: 'user',
         message: {
           content: [{ type: 'tool_result', tool_use_id: 'read-id', content: 'file body' }],
         },
       };
-      yield { type: 'result', subtype: 'success', is_error: false, session_id: 's' };
+      yield {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        session_id: 's',
+        permission_denials: [{ tool_name: 'Read', tool_use_id: 'read-id', tool_input: {} }],
+      };
     });
 
     const chunks = await chunksOf('test', '/workspace');
