@@ -27,6 +27,7 @@ import {
 import { handleMessage } from './orchestrator-agent';
 import { discoverAllWorkflows } from './chat-context';
 import { buildOrchestratorSystemAppend, formatWorkflowContextSection } from './prompt-builder';
+import { loggedText } from '../test/mocks/logger';
 
 // ─── discoverAllWorkflows — remote sync ───────────────────────────────────────
 
@@ -439,15 +440,28 @@ describe('handleMessage — workflow context injection', () => {
       conversation_id: 'conv-1',
       role: 'assistant' as const,
       content: 'Summary.',
-      metadata: 'not-valid-json',
+      // Bun's parse error quotes the unexpected token, so a logged SyntaxError would carry it.
+      metadata: '{"workflowResult": leakmarker}',
       user_id: null,
       created_at: '2026-01-01T00:00:00Z',
     };
     mockGetRecentWorkflowResultMessages.mockResolvedValueOnce([badRow]);
+    mockLogger.warn.mockClear();
     const platform = makePlatform();
 
     await handleMessage(platform, 'conv-1', 'What did the workflow do?', { actor: operator });
 
+    expect(mockLogger.warn).toHaveBeenCalledWith({ messageId: 'msg-1' }, 'db.metadata_not_object');
+    expect(
+      loggedText(
+        mockLogger.fatal,
+        mockLogger.error,
+        mockLogger.warn,
+        mockLogger.info,
+        mockLogger.debug,
+        mockLogger.trace
+      )
+    ).not.toContain('leakmarker');
     // The row still reaches the agent.
     expect(formatWorkflowContextSection).toHaveBeenCalledWith([
       expect.objectContaining({ summary: 'Summary.' }),

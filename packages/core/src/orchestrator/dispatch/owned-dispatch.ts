@@ -8,6 +8,7 @@ import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
 import { dispatchBackgroundWorkflow } from './background';
 import { dispatchForeground } from './foreground';
+import { prepareDispatchLanding } from './landing';
 import { runSignatureGates, sendRunStartNotices } from './gates';
 import {
   continuesImplicitly,
@@ -130,6 +131,18 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
         })
       : resolvedInputs;
 
+  // The background path decides its landing on the definition it captures itself.
+  const landing = willContinueExistingRun
+    ? undefined
+    : await prepareDispatchLanding({
+        deps: createWorkflowDeps(),
+        codebase,
+        continuedRun: declaredContinuation?.run,
+        workflow,
+        inAdoptedWorktree: executable.adoptedEnvironment !== undefined,
+        userId: scope.userId,
+      });
+
   await dispatchForeground(scope, {
     workflow,
     continuation,
@@ -139,6 +152,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
     preparedAiConfiguration,
     resolvedInputs: launchInputs,
     deferredInputError,
+    landing,
   });
 }
 

@@ -73,6 +73,8 @@ mock.module('@archon/paths/strip-cwd-env-boot', () => ({
   cwdEnvStrip: { cwd: '', files: [], keys: [] },
 }));
 mock.module('./boot/claude-auth-posture', () => ({
+  CLAUDE_BOOT_CHECKED: [],
+  CLAUDE_CREDENTIAL_ENV: [],
   shouldDefaultClaudeGlobalAuth: (): boolean => false,
   hasClaudeBootAuthPosture: (): boolean => true,
 }));

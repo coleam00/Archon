@@ -121,11 +121,11 @@ export const isolationStore: IIsolationStore = {
   updateStatus: () => {
     throw new Error('Unexpected isolation update');
   },
-  withWorktreeRegistration: async () => {
-    throw new Error('Unexpected worktree removal');
+  readCheckoutHolder: () => {
+    throw new Error('Unexpected holder read');
   },
-  markWorktreeDestroyed: () => {
-    throw new Error('Unexpected isolation update');
+  withCheckoutRemoval: async () => {
+    throw new Error('Unexpected worktree removal');
   },
   updateMetadata: () => {
     throw new Error('unused');

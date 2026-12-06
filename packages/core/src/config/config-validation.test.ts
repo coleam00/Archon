@@ -45,7 +45,7 @@ assistants:
 `);
 
       await expect(loadGlobalConfig()).rejects.toThrow(
-        /assistants\.codex\.modelReasoningEffort.*minimal, low, medium, high, xhigh, max/
+        /assistants\.codex\.modelReasoningEffort.*"minimal"\|"low"\|"medium"\|"high"/
       );
       await expect(loadGlobalConfig()).rejects.toThrow(join(archonHome, 'config.yaml'));
     });
@@ -58,7 +58,7 @@ assistants:
 `);
 
       await expect(loadRepoConfig('/test/repo')).rejects.toThrow(
-        /assistants\.claude\.modle.*unknown provider setting/
+        /assistants\.claude\.modle.*Unrecognized key/
       );
     });
 
@@ -71,7 +71,7 @@ assistants:
 `);
 
       await expect(loadRepoConfig('/test/repo')).rejects.toThrow(
-        /assistants\.claude\.settingSources\.0.*'project' or 'user'/
+        /assistants\.claude\.settingSources\.0.*"project"\|"user"/
       );
     });
 
@@ -167,7 +167,7 @@ assistants:
 
       const misspelled: Record<string, unknown> = { modelReasoningEfort: 'high' };
       await expect(updateGlobalConfig({ assistants: { codex: misspelled } })).rejects.toThrow(
-        /assistants\.codex\.modelReasoningEfort.*unknown provider setting/
+        /assistants\.codex\.modelReasoningEfort.*Unrecognized key/
       );
       expect(mockFsWriteFile).not.toHaveBeenCalled();
     });

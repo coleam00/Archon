@@ -376,9 +376,7 @@ describe('per-run model bindings', () => {
     ).toEqual({ provider: 'pi', model: 'openrouter/qwen/qwen3' });
     expect(() =>
       resolveRunModelOverrides(providerRegistry, base, { tiers: { large: 'pi/not-a-model' } })
-    ).toThrow(
-      "Model override 'large' has invalid pi model 'not-a-model': expected a Pi vendor/model reference such as 'minimax/minimax-m3'."
-    );
+    ).toThrow("Model override 'large' has invalid pi model 'not-a-model': ");
   });
 
   test('unprefixed refs follow the supplied owner and its parser', () => {

@@ -117,8 +117,7 @@ export const dagNodeBaseSchema = z.object({
   pi: piNodeConfigSchema.optional(),
   effort: effortLevelSchema.optional(),
   maxBudgetUsd: z.number().positive().optional(),
-  // YAML workflows: string-only. The wider SystemPromptInput (preset object) is used
-  // programmatically by the orchestrator for prompt caching; Zod intentionally stays narrow.
+  // YAML workflows: string-only, though the provider contract also accepts an array.
   systemPrompt: z.string().min(1).optional(),
   fallbackModel: z.string().min(1).optional(),
   // Per-node override for which filesystem setting sources Claude loads

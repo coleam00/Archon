@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { getRegisteredProviders, type CredentialKind } from '@archon/providers';
 import {
   consumesStoredCredential,
+  hasInstallCredentialEnv,
   type CredentialSpec,
   type StoredCredentialKind,
 } from '@archon/provider-contract';
@@ -134,11 +135,6 @@ export interface AgentCredentialMatrixEntry {
   credentials: AgentCredentialStatus[];
 }
 
-/** Whether the server env carries a name the agent itself declares for this vendor. */
-function hasInstallEnv(spec: CredentialSpec): boolean {
-  return (spec.envVars ?? []).some(v => !!process.env[v]);
-}
-
 /**
  * Ambient cloud-credential detection (status-only, mirrors pi-ai's
  * env-api-keys logic). Never reads or returns secret values.
@@ -193,7 +189,7 @@ export function buildAgentCredentialMatrix(
       const connected = connectedByVendor.get(spec.vendor) ?? null;
       const connectionConsumed =
         connected !== null && consumesStoredCredential(catalog, spec.vendor, connected);
-      const installEnv = hasInstallEnv(spec);
+      const installEnv = hasInstallCredentialEnv(spec, process.env);
       const ambientConfigured = spec.kinds.includes('ambient')
         ? isAmbientConfigured(spec.vendor)
         : undefined;

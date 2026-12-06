@@ -367,7 +367,7 @@ async function resumeRun(
       throw new Error(`Cannot resume workflow '${workflowName}' now: ${error.message}`, {
         cause: error,
       });
-    // The run stays failed; its worktree was released, so this is no load failure.
+    // The run keeps its status; its worktree was released, so this is no load failure.
     if (error instanceof ResumeCheckoutReleasedError)
       throw new Error(`Cannot resume workflow '${workflowName}': ${error.message}`, {
         cause: error,

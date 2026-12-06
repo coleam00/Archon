@@ -19,6 +19,7 @@ import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import { getDefaultBranch } from './branch';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import type {
   RepoPath,
   BranchName,
@@ -169,13 +170,18 @@ export async function getDefaultRemote(repoPath: RepoPath): Promise<string | nul
 export async function syncWorkspace(
   workspacePath: RepoPath,
   baseBranch?: BranchName,
-  options?: { mode?: WorkspaceSyncMode; remote?: string }
+  options?: {
+    mode?: WorkspaceSyncMode;
+    remote?: string;
+    /** What the fetch authenticates with; this process's env when unset. */
+    env?: NodeJS.ProcessEnv;
+  }
 ): Promise<WorkspaceSyncResult> {
   const mode = options?.mode ?? 'fast-forward';
   const remote = options?.remote ?? 'origin';
   const branchToSync = baseBranch ?? (await getDefaultBranch(workspacePath, remote));
 
-  await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch);
+  await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch, options?.env);
 
   const previousHead = await readShortSha(workspacePath, 'HEAD');
 
@@ -244,7 +250,8 @@ async function fetchWorkspaceBranch(
   workspacePath: RepoPath,
   branchToSync: BranchName,
   remote: string,
-  baseBranch: BranchName | undefined
+  baseBranch: BranchName | undefined,
+  env: NodeJS.ProcessEnv | undefined
 ): Promise<void> {
   try {
     // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
@@ -252,7 +259,7 @@ async function fetchWorkspaceBranch(
     await fetchWithRetry(
       workspacePath,
       [remote, `+refs/heads/${branchToSync}:refs/remotes/${remote}/${branchToSync}`],
-      { timeout: 60000 }
+      { timeout: 60000, env }
     );
   } catch (error) {
     const err = error as Error;
@@ -261,6 +268,7 @@ async function fetchWorkspaceBranch(
         kind: 'local',
         repoPath: workspacePath,
         remote,
+        env,
       }).catch((inspectionError: unknown) => {
         getLog().warn(
           { err: inspectionError, workspacePath, remote },
@@ -414,8 +422,13 @@ export interface CloneRepositoryOptions {
 function normalizeCloneSource(url: string): string {
   if (url.startsWith('/') || url.startsWith('~') || url.startsWith('.')) return url;
 
-  const scpStyle = /^git@([^:]+):(.+)$/.exec(url);
-  if (scpStyle) return `https://${scpStyle[1]}/${scpStyle[2]}`;
+  // A `git@` remote is cloned over HTTPS, where forge credentials apply. Any other
+  // SSH user is a deliberate login, so that remote stays SSH.
+  const parsed = parseGitRemote(url);
+  if (parsed.ok && parsed.remote.form === 'scp' && parsed.remote.sshUser !== undefined) {
+    const { sshUser, host, path } = parsed.remote;
+    return sshUser === 'git' ? `https://${host}/${path}` : url;
+  }
 
   const firstSlash = url.indexOf('/');
   if (firstSlash <= 0 || url.includes('://')) return url;

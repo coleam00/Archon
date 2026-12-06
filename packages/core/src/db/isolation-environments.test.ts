@@ -8,13 +8,15 @@ import { InvalidCodebaseDefaultCwdError } from './codebases';
 import { toBranchName } from '@archon/git';
 
 const mockQuery = createMockQuery();
+// The SQLite-shaped cases below hand back metadata as text, which only SQLite does.
+let databaseType: 'postgresql' | 'sqlite' = 'postgresql';
 
 mock.module('./connection', () => ({
   pool: {
     query: mockQuery,
   },
   getDialect: () => mockPostgresDialect,
-  getDatabaseType: (): 'postgresql' => 'postgresql',
+  getDatabaseType: () => databaseType,
 }));
 
 import {
@@ -26,7 +28,6 @@ import {
   updateStatus,
   updateMetadata,
   countActiveByCodebase,
-  getLiveRunOwningEnv,
   findStaleEnvironments,
   listAllActiveWithCodebase,
   findActiveByBranchName,
@@ -36,6 +37,7 @@ describe('isolation-environments', () => {
   beforeEach(() => {
     setPlatformPolicies([]);
     mockQuery.mockClear();
+    databaseType = 'postgresql';
   });
 
   const sampleEnv: IsolationEnvironmentRow = {
@@ -79,6 +81,7 @@ describe('isolation-environments', () => {
   });
 
   test('branch lookup preserves null and normalizes valid rows', async () => {
+    databaseType = 'sqlite';
     mockQuery.mockResolvedValueOnce(createQueryResult([]));
     expect(await findActiveByBranchName('missing')).toBeNull();
     mockQuery.mockResolvedValueOnce(
@@ -124,6 +127,7 @@ describe('isolation-environments', () => {
   // a stringified `metadata` from the mocked query.
   describe('metadata normalization (dialect boundary)', () => {
     test('getById parses a SQLite JSON-string metadata into an object', async () => {
+      databaseType = 'sqlite';
       const meta = { containerName: 'archon-x', volume: 'archon-x-upper' };
       const sqliteRow = {
         ...sampleEnv,
@@ -138,6 +142,7 @@ describe('isolation-environments', () => {
     });
 
     test('getById normalizes a corrupt metadata string to {} (no throw)', async () => {
+      databaseType = 'sqlite';
       const badRow = { ...sampleEnv, metadata: '{not json' } as unknown as IsolationEnvironmentRow;
       mockQuery.mockResolvedValueOnce(createQueryResult([badRow]));
 
@@ -147,6 +152,7 @@ describe('isolation-environments', () => {
     });
 
     test('listByCodebase normalizes metadata for every row', async () => {
+      databaseType = 'sqlite';
       const rows = [
         { ...sampleEnv, id: 'e1', metadata: JSON.stringify({ a: 1 }) },
         { ...sampleEnv, id: 'e2', metadata: JSON.stringify({ b: 2 }) },
@@ -156,6 +162,16 @@ describe('isolation-environments', () => {
       const result = await listByCodebase('codebase-456');
 
       expect(result.map(r => r.metadata)).toEqual([{ a: 1 }, { b: 2 }]);
+    });
+
+    test.each([
+      ['JSONB null', null],
+      ['an array', [1]],
+      ['a JSONB string holding object text', '{"probe":true}'],
+    ])('decoded Postgres metadata that is %s reads as {}', async (_label, metadata) => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ ...sampleEnv, metadata }]));
+
+      expect((await getById('env-123'))?.metadata).toEqual({});
     });
 
     test('an already-parsed (Postgres) object metadata passes through unchanged', async () => {
@@ -353,7 +369,7 @@ describe('isolation-environments', () => {
       await updateStatus('env-123', 'destroyed');
 
       expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_isolation_environments SET status = $1 WHERE id = $2',
+        "UPDATE remote_agent_isolation_environments SET status = $1 WHERE id = $2 AND provider = 'container'",
         ['destroyed', 'env-123']
       );
     });
@@ -380,45 +396,6 @@ describe('isolation-environments', () => {
 
       expect(result).toBe(5);
       expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('COUNT(*)'), ['codebase-456']);
-    });
-  });
-
-  describe('getLiveRunOwningEnv', () => {
-    // Only the parameters are asserted here. This file hardcodes the Postgres
-    // dialect, so asserting SQL text would pin one branch of a dialect-parallel
-    // query; the real-SQLite and real-Postgres integration tests prove behavior
-    // on both. Without a release 'failed' must NOT appear: it is terminal but
-    // resumable, so a failed run keeps its environment until a sweep settles it.
-    test('excludes only the statuses no run can claim back', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ id: 'run-1', status: 'running' }]));
-
-      const result = await getLiveRunOwningEnv('env-123');
-
-      expect(result).toEqual({ id: 'run-1', status: 'running' });
-      const [, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(params).toEqual(['env-123', 'completed', 'cancelled']);
-    });
-
-    test('a release adds the settleable statuses, and the stale window after them', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await getLiveRunOwningEnv('env-123', { kind: 'settled' });
-      await getLiveRunOwningEnv('env-123', { kind: 'stale', staleDays: 7 });
-
-      const params = mockQuery.mock.calls.map(call => (call as [string, unknown[]])[1]);
-      expect(params).toEqual([
-        ['env-123', 'completed', 'cancelled', 'failed'],
-        ['env-123', 'completed', 'cancelled', 'failed', 7],
-      ]);
-    });
-
-    test('returns null when the env has no live run', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      const result = await getLiveRunOwningEnv('unused-env');
-
-      expect(result).toBeNull();
     });
   });
 
