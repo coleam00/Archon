@@ -62,6 +62,24 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
+ * A stored metadata column (runs, isolation environments, messages) as the object its
+ * readers index. Every value that is not a JSON object reads as {}: a reader that finds
+ * no key behaves as for a row that never stored one, and no caller indexes into null or
+ * an array. SQL NULL stored nothing and reads as {} quietly (PostgreSQL also hands back
+ * JSON null this way). Anything else (malformed text, JSON null text, an array, a
+ * scalar) is logged with `context` only, never the value: a parse error can quote it.
+ */
+export function normalizeMetadata(
+  raw: unknown,
+  context: Record<string, string> = {}
+): Record<string, unknown> {
+  const metadata = parseJsonObject(raw);
+  if (metadata !== null) return metadata;
+  if (raw !== null && raw !== undefined) getLog().warn(context, 'db.metadata_not_object');
+  return {};
+}
+
+/**
  * Normalize a workflow-run row from the database into a public `WorkflowRun`, keeping
  * any extra projected columns, without rewriting stored values. Metadata that is not a
  * JSON object (malformed text, JSON null or SQL NULL) reads as {}. Timestamp hydration
@@ -76,7 +94,7 @@ export function normalizeWorkflowRun<T extends WorkflowRunRow>(
   return {
     ...row,
     status,
-    metadata: readMetadata(row),
+    metadata: normalizeMetadata(row.metadata, { workflowRunId: row.id }),
     checkout_baseline: readCheckoutBaseline(row),
     started_at: toHydratedTimestamp(row.started_at),
     active_phase_started_at:
@@ -91,33 +109,6 @@ export function normalizeWorkflowRun<T extends WorkflowRunRow>(
     parent_conversation_id: origin?.parentConversationId ?? null,
     user_id: origin?.userId ?? null,
   };
-}
-
-function readMetadata(row: WorkflowRunRow): Record<string, unknown> {
-  let value: unknown = row.metadata;
-  if (typeof value === 'string') {
-    try {
-      value = JSON.parse(value);
-    } catch (error) {
-      // SyntaxError messages can quote metadata contents; record only the class.
-      getLog().warn(
-        { workflowRunId: row.id, errorType: error instanceof Error ? error.name : typeof error },
-        'db.workflow_run_metadata_parse_failed'
-      );
-      return {};
-    }
-  }
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  // SQL NULL means nothing was stored; stored JSON that is not an object is unexpected.
-  if (row.metadata !== null) {
-    getLog().warn(
-      { workflowRunId: row.id, valueType: Array.isArray(value) ? 'array' : typeof value },
-      'db.workflow_run_metadata_not_object'
-    );
-  }
-  return {};
 }
 
 export function readWorkflowRunOrigin(

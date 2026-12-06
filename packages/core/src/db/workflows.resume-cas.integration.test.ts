@@ -619,8 +619,8 @@ describe('terminal workflow transitions — real SQLite', () => {
       );
       expect(stored.rows[0]?.metadata).toBe(rawMetadata);
       expect(workflowWarnings).toHaveBeenCalledWith(
-        { workflowRunId: runId, errorType: 'SyntaxError' },
-        'db.workflow_run_metadata_parse_failed'
+        { workflowRunId: runId },
+        'db.metadata_not_object'
       );
       expect(JSON.stringify(workflowWarnings.mock.calls)).not.toContain('must-not-be-logged');
     }
@@ -653,10 +653,7 @@ describe('terminal workflow transitions — real SQLite', () => {
         [runId]
       );
       expect(stored.rows[0]?.metadata).toBe(raw);
-      const notObjectWarning = [
-        { workflowRunId: runId, valueType: 'object' },
-        'db.workflow_run_metadata_not_object',
-      ];
+      const notObjectWarning = [{ workflowRunId: runId }, 'db.metadata_not_object'];
       if (warned) expect(workflowWarnings).toHaveBeenCalledWith(...notObjectWarning);
       else expect(workflowWarnings.mock.calls).not.toContainEqual(notObjectWarning);
     }

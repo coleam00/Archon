@@ -24,7 +24,11 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import { getDatabaseType, getDialect, pool } from './connection';
 import { stepRun } from './item-step';
 import type { TransactionQuery as Query } from './resource-slots';
-import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
+import {
+  normalizeMetadata,
+  normalizeWorkflowRun,
+  type WorkflowRunRow,
+} from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 
 /**
@@ -274,17 +278,21 @@ export async function recordRunRefusedStart(
   if (run === undefined) return;
   await query(
     `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
-    [source.id, JSON.stringify(withRefusal(run.metadata, refusal))]
+    [
+      source.id,
+      JSON.stringify(
+        withRefusal(normalizeMetadata(run.metadata, { workflowRunId: source.id }), refusal)
+      ),
+    ]
   );
 }
 
 /** The run's stop with `refusal` added: a limit replaces the limit, a refusal is appended. */
 function withRefusal(
-  metadata: unknown,
+  metadata: Record<string, unknown>,
   refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
 ): Record<string, unknown> {
-  const stored = typeof metadata === 'string' ? JSON.parse(metadata) : metadata;
-  const { summary, ...prior } = readItemStopped((stored ?? {}) as Record<string, unknown>) ?? {
+  const { summary, ...prior } = readItemStopped(metadata) ?? {
     summary: null,
   };
   return itemStoppedMetadata(

@@ -17,6 +17,7 @@ import type {
   CreateEnvironmentParams,
 } from '@archon/isolation';
 import { createLogger } from '@archon/paths';
+import { normalizeMetadata } from './workflow-run-normalization';
 import {
   currentProcessOwner,
   isOwnerProvablyGone,
@@ -49,8 +50,9 @@ function getLog(): ReturnType<typeof createLogger> {
  * SQLite. That lie once leaked a container during Phase B smoke testing:
  * `destroy()` read `metadata.containerName` off the string as `undefined` and
  * silently skipped `docker rm`. Parsing here at the store boundary makes the type
- * TRUE, so no downstream reader has to re-guard the shape. A corrupt string is
- * logged and normalized to `{}` — the read stays resilient (one bad row must not
+ * TRUE, so no downstream reader has to re-guard the shape. A stored value that is not
+ * an object (corrupt text, JSON null, an array) is logged and normalized to `{}` — the
+ * read stays resilient (one bad row must not
  * break `isolation list`/cleanup for all rows), while the destructive path
  * (container `destroy()`) still throws loudly when the resulting object lacks the
  * fields it needs. The same boundary hydrates `created_at`: SQLite stores it as
@@ -60,14 +62,7 @@ function getLog(): ReturnType<typeof createLogger> {
  * re-anchoring. Mirrors `normalizeWorkflowRun` in workflows.ts.
  */
 function normalizeEnvironmentRow<T extends IsolationEnvironmentRow>(row: T): T {
-  if (typeof row.metadata === 'string') {
-    try {
-      row.metadata = JSON.parse(row.metadata) as Record<string, unknown>;
-    } catch (err) {
-      getLog().warn({ envId: row.id, err: err as Error }, 'db.isolation_env_metadata_parse_failed');
-      row.metadata = {};
-    }
-  }
+  row.metadata = normalizeMetadata(row.metadata, { envId: row.id });
   if (typeof row.created_at === 'string') row.created_at = toHydratedTimestamp(row.created_at);
   return row;
 }

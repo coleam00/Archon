@@ -117,6 +117,27 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
     expect(fetched?.metadata).toEqual({});
   });
 
+  test.each(['null', '[1]', '7'])(
+    'stored JSON %s that is not an object reads as {}',
+    async stored => {
+      const created = await create({
+        codebase_id: 'cb-1',
+        workflow_type: 'task',
+        workflow_id: `wf-not-object-${stored}`,
+        provider: 'worktree',
+        working_path: '/tmp/ops-client',
+        branch_name: '' as never,
+        metadata: {},
+      });
+      await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+        stored,
+        created.id,
+      ]);
+
+      expect((await getById(created.id))?.metadata).toEqual({});
+    }
+  );
+
   test('updateMetadata merge round-trips through the string column and reads back as an object', async () => {
     const created = await create({
       codebase_id: 'cb-1',

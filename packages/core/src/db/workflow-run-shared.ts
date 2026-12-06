@@ -7,7 +7,7 @@ import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
-import { parseJsonObject } from './workflow-run-normalization';
+export { normalizeMetadata } from './workflow-run-normalization';
 import { readWorkflowRunStatus } from './workflow-run-status';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -15,10 +15,6 @@ let cachedLog: ReturnType<typeof createLogger> | undefined;
 export function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('db.workflows');
   return cachedLog;
-}
-
-export function normalizeMetadata(raw: unknown): Record<string, unknown> {
-  return parseJsonObject(raw) ?? {};
 }
 
 /**
