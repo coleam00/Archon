@@ -132,8 +132,8 @@ export async function sweepScheduledEnvironment(
     await sweepMerged(env, mainRepoPath, sweep);
     return;
   }
-  // Only `unmerged`: every tip was found and no open PR was seen. `unknown-commit` can
-  // hide an open PR on another tip, and a commit the repository lacks is on none of its refs.
+  // Only `unmerged`: every tip was found and no open PR was seen. Under `unknown-commit` a
+  // commit the repository lacks is on none of its refs, so nothing here could remove it.
   if (verdict === 'unmerged' && (await sweepOnRemote(env, mainRepoPath, sweep))) {
     return;
   }

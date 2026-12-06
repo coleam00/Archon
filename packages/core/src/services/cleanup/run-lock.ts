@@ -252,7 +252,8 @@ export function sweepRemoteTips(): RemoteTipsReader {
 async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
   const remote = await readTipsRemote(repo);
   if (!remote) return [];
-  await execFileAsync('git', ['-C', repo, 'fetch', '--quiet', '--', remote], {
+  // `--no-prune` overrides a configured fetch.prune or remote.<name>.prune: cleanup never deletes refs.
+  await execFileAsync('git', ['-C', repo, 'fetch', '--quiet', '--no-prune', '--', remote], {
     timeout: 5 * 60 * 1000,
   });
   return listAdvertisedTips(repo, remote);

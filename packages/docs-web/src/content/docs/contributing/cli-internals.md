@@ -296,14 +296,16 @@ archon isolation cleanup [days] (default: 7)
    sweep chat `/worktree cleanup merged` calls. When the codebase's checkout directory does not
    exist, it returns `repository-gone` with the codebase's worktree environments and does not
    sweep them; otherwise it judges each environment as below.
-2. `judgeBranchForRemoval` first checks base ancestry and patch equivalence, requiring
-   coverage of both the branch ref and worktree HEAD. Otherwise it checks the branch-name PR. A merged PR authorizes
+2. `judgeBranchForRemoval` first gathers its evidence: base ancestry and patch
+   equivalence, requiring coverage of both the branch ref and worktree HEAD, then the
+   branch-name PR and the PRs associated with each tip (step 3). An open PR among them
+   produces `open-pr`, and a failed lookup `pr-unavailable`, before Git integration or
+   any PR can authorize removal. Then Git integration produces `merged`. A merged PR authorizes
    removal only if its head covers every existing local tip: worktree HEAD and
    recorded branch ref (`isRevCoveredBy`). With neither tip left, its state suffices.
-3. If branch lookup cannot prove coverage, `getPrsForCommit` discovers candidates
-   from HEAD and then the branch tip, querying equal tips only once. A merged
-   candidate must cover both tips by itself. An open branch PR does not suppress
-   a covering merged candidate, and coverage is never combined across PR heads.
+3. `getPrsForCommit` discovers candidates from HEAD and then the branch tip, querying
+   equal tips only once; the branch PR is judged first. A merged candidate must cover
+   both tips by itself, and coverage is never combined across PR heads.
 4. Missing candidate heads are fetched from the configured remote. A comparison
    failure immediately stops judgment for that environment, reports the error, and
    retains the worktree without trying later candidates. Lookup failure produces
@@ -319,13 +321,13 @@ archon isolation cleanup [days] (default: 7)
    inspection of other tips or covering candidates. Without eligible proof, an unknown
    commit produces `unknown-commit`, reporting that no PR covers all local work because
    a local commit was not found in the configured repository, and preventing scheduled
-   stale deletion. An open PR then produces `open-pr`; the
+   stale deletion. The
    remaining verdicts are `unmerged`, or `unjudgeable` when the branch ref is gone
    and no PR answers.
    Manual merged cleanup reports all of these. Ordinary `unmerged` can still
    proceed through the scheduled age policy and its unpushed-commit checks.
-   On `unmerged` (never `unknown-commit`, which can hide an open PR on another
-   tip), both sweeps first call `checkOnRemoteRemoval`
+   On `unmerged` (never `unknown-commit`: a commit the repository lacks is on none
+   of its refs), both sweeps first call `checkOnRemoteRemoval`
    for a run's own worktree (generated task branch, platform that does not retain
    workspaces): `checkRemoval` with the `on-remote` settlement, which every owner
    locks, lets the sweep remove it without touching the remote branch when it is

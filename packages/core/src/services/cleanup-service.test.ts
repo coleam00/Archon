@@ -447,7 +447,7 @@ describe('runScheduledCleanup', () => {
     expect(mockGetPrsForCommit).toHaveBeenCalledWith('a'.repeat(40), '/workspace/repo', 'origin');
   });
 
-  test('scheduled cleanup finds merged proof on the second tip despite an open branch PR', async () => {
+  test('scheduled cleanup keeps a worktree whose branch PR is open despite merged proof on the second tip', async () => {
     scheduledSweepFinds(sweptWorktreeEnv('two-tips'));
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('OPEN'));
@@ -461,7 +461,8 @@ describe('runScheduledCleanup', () => {
       prs: [{ state: 'MERGED', headSha: PR_HEAD_SHA }],
     });
     const report = await runScheduledCleanup();
-    expect(report.removed).toEqual(['env-two-tips (merged)']);
+    expect(report.removed).toEqual([]);
+    expect(report.skipped).toEqual([{ id: 'env-two-tips', reason: 'PR is open (active review)' }]);
     expect(report.errors).toEqual([]);
   });
 

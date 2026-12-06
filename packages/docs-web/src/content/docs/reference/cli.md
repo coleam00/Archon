@@ -2895,6 +2895,11 @@ archon isolation cleanup 14
 archon isolation cleanup --merged
 ```
 
+Before any evidence counts, merged cleanup asks the forge about the branch and each
+local tip. An open PR on any of them keeps the environment as active review (`PR is
+open (active review)`), whatever Git integration or a merged PR shows, and a lookup
+that fails keeps it too (`PR state lookup failed`): it cannot rule an open PR out.
+
 Merged cleanup accepts ancestry into the configured base branch or patch equivalence
 through `git cherry`. Patch equivalence cannot cover a tip with merge commits outside
 that base's history, because `git cherry` omits their conflict resolutions. Both the
@@ -2906,9 +2911,6 @@ also accept a closed but unmerged PR with the same coverage check.
 The PR path first checks the PR found by the local branch name. If it cannot prove
 coverage, cleanup discovers PRs associated with the worktree's HEAD, then the local
 branch tip when it is different. This also finds work published under another name.
-An open branch PR does not suppress an independently covering merged PR. When no
-merged candidate proves coverage and every inspected local commit was found in the
-configured repository, an open PR keeps the environment as active review.
 Coverage from different PR heads is never combined. With no local tips remaining,
 a merged branch PR can settle the registration on its own.
 
@@ -2916,7 +2918,9 @@ Missing PR heads are fetched by SHA from the configured remote. A failed compari
 stops the judgment, reports the error, and keeps the environment. A failed PR lookup
 (auth, rate limit, or unreadable response) keeps the environment and reports
 `PR state lookup failed`. The optional `gh` CLI currently supplies GitHub PR evidence;
-without it, or on unsupported remotes, merged cleanup retains unproven environments.
+without it, merged cleanup keeps every environment on a GitHub remote, Git-integrated
+ones included. On unsupported remotes there is no PR evidence: Git integration alone
+can settle a merge, and other environments stay unproven and kept.
 For commit association lookups, an error-free GitHub object query distinguishes a
 local commit not found in the configured repository from a lookup failure. This does
 not establish whether the commit exists in another repository. Without covering
@@ -3030,7 +3034,8 @@ runs `git fetch <remote>` once per repository, the same fetch a run start does, 
 judges a merge or counts unpushed commits there. Git integration is then judged against the
 remote's current base rather than a tracking ref from an older fetch, and a commit that
 reached the remote through a newer branch tip counts as on the remote. The fetch updates
-the project checkout's remote-tracking refs and prunes nothing. When it fails, the pass
+the project checkout's remote-tracking refs and prunes nothing (`--no-prune`), whatever
+`fetch.prune` or `remote.<name>.prune` is set to. When it fails, the pass
 keeps the repository's environments and reports the error.
 
 A completed run removes the worktree it created on its own generated branch when it

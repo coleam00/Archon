@@ -2221,6 +2221,17 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(await status()).toBe('active');
   });
 
+  test("the sweep's fetch deletes no tracking ref, even with prune configured", async () => {
+    await git(repo, 'push', '-q', 'origin', 'main:refs/heads/maintenance');
+    await git(join(root, 'remote.git'), 'update-ref', '-d', 'refs/heads/maintenance');
+    await git(repo, 'config', 'fetch.prune', 'true');
+    await git(repo, 'config', 'remote.origin.prune', 'true');
+
+    await sweepMerged(codebaseId, repo);
+
+    expect(await git(repo, 'branch', '--remotes')).toContain('origin/maintenance');
+  });
+
   test('a commit the remote rewound off its base is kept, though the local tracking base still has it', async () => {
     await git(env.working_path, 'checkout', '-q', '--detach');
     await writeFile(join(env.working_path, 'landed'), 'landed');
@@ -2264,11 +2275,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     const manual = await sweepMerged(codebaseId, repo);
     expect(manual.removed).toEqual([]);
     expect(manual.skipped).toEqual([
-      {
-        branchName: env.branch_name,
-        reason:
-          'no pull request covers all local work — a local commit was not found in the configured repository',
-      },
+      { branchName: env.branch_name, reason: 'PR is open (active review)' },
     ]);
     const scheduled = await runScheduledCleanup();
     expect(scheduled.removed.filter(entry => entry.startsWith(env.id))).toEqual([]);
