@@ -277,8 +277,10 @@ archon isolation cleanup [days] (default: 7)
   │              ├─ Skip environments owned by resumable runs
   │              ├─ Skip any with a commit no ref the remote advertises reaches
   │              │    (getCleanupRunLock; one fetch and ls-remote per repository, never tracking refs)
-  │              └─ provider.destroy(path, options)
-  │                   └─ Mark destroyed only after complete removal
+  │              └─ withWorktreeRegistration (removal claim)
+  │                   ├─ Skip if a run started since (getActiveUseBlocker re-read)
+  │                   └─ provider.destroy(path, options)
+  │                        └─ Mark destroyed only after complete removal
   │
   └─ cleanupContainerEnvironments(days), even when no worktrees are stale
        ├─ Skip containers owned by resumable runs

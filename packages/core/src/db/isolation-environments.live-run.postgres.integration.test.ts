@@ -18,9 +18,10 @@ import type { Pool as PgPool } from 'pg';
 import { isolationStatusReadTests } from './isolation-status-read-harness';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WORKTREE_REMOVAL_OWNER, WorktreeRemovalInProgressError } from '@archon/isolation';
+import { WorktreeRemovalInProgressError } from '@archon/isolation';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
@@ -53,8 +54,8 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   let getLiveRunOwningEnv: typeof import('./isolation-environments').getLiveRunOwningEnv;
   let markWorktreeDestroyed: typeof import('./isolation-environments').markWorktreeDestroyed;
   let resumeWorkflowRun: typeof import('./workflow-run-resume').resumeWorkflowRun;
-  let checkoutReleasedForResume: typeof import('./workflow-run-resume').checkoutReleasedForResume;
   let getEnvUse: typeof import('./isolation-env-users').getEnvUse;
+  let lockAdmission: typeof import('./resource-slots').lockAdmission;
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -82,8 +83,9 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       markWorktreeDestroyed,
       withWorktreeRegistration,
     } = await import('./isolation-environments'));
-    ({ resumeWorkflowRun, checkoutReleasedForResume } = await import('./workflow-run-resume'));
+    ({ resumeWorkflowRun } = await import('./workflow-run-resume'));
     ({ getEnvUse } = await import('./isolation-env-users'));
+    ({ lockAdmission } = await import('./resource-slots'));
   }, 120000);
 
   afterAll(async () => {
@@ -366,23 +368,58 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     expect(await runStatus(runId)).toBe('failed');
   });
 
-  test('the removal claim waits for an open resume, whose run removal then re-reads as running', async () => {
+  /** Wait until a backend of this database waits on a lock while running `statement`. */
+  async function lockWaitOn(statement: string): Promise<void> {
+    for (let attempt = 0; attempt < 250; attempt++) {
+      const { rows } = await db.query(
+        `SELECT 1 FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND position($1 in query) > 0`,
+        [statement]
+      );
+      if (rows.length > 0) return;
+      await Bun.sleep(20);
+    }
+    throw new Error(`no backend waited on a lock in: ${statement}`);
+  }
+
+  test('a removal claim waits for a resume holding the checkout, whose run removal then re-reads as running', async () => {
     const env = await createEnv('pg-resume-lock');
     const runId = await seedFailedRunOn(env);
-    let removal: Promise<Awaited<ReturnType<typeof getEnvUse>>> | undefined;
-    await db.withTransaction(async query => {
-      expect(await checkoutReleasedForResume(query, runId)).toBe(false);
-      removal = withWorktreeRegistration(env, () => getEnvUse(env.id, { kind: 'settled' }));
-      await Bun.sleep(200);
-      // Read on another connection: the claim has not landed while the resume is open.
-      expect((await getById(env.id))?.metadata[WORKTREE_REMOVAL_OWNER]).toBeUndefined();
-      // The resume's compare-and-swap, as resumeWorkflowRun commits it.
-      await query("UPDATE remote_agent_workflow_runs SET status = 'running' WHERE id = $1", [
-        runId,
-      ]);
+    // With a run limit the resume takes the admission lock after its checkout lock. Holding
+    // that lock here pauses the real resume inside its transaction, past the checkout lock.
+    const config = join(scratchHome, 'config.yaml');
+    await writeFile(config, 'concurrency:\n  runs: 100\n');
+    let release!: () => void;
+    let held!: () => void;
+    const released = new Promise<void>(resolve => (release = resolve));
+    const isHeld = new Promise<void>(resolve => (held = resolve));
+    const holder = db.withTransaction(async query => {
+      await lockAdmission(query);
+      held();
+      await released;
     });
-    const { releasedOwner } = await removal!;
-    expect(releasedOwner).toEqual({ id: runId, status: 'running' });
-    expect((await getById(env.id))?.status).toBe('active');
+    try {
+      await isHeld;
+      const resume = resumeWorkflowRun(runId);
+      await lockWaitOn('pg_advisory_xact_lock');
+      // As removeEnvironment does: retire only when the re-read finds no running owner.
+      const removal = withWorktreeRegistration(env, async markDestroyed => {
+        const { releasedOwner } = await getEnvUse(env.id, { kind: 'settled' });
+        if (!releasedOwner) await markDestroyed();
+        return releasedOwner;
+      });
+      // The claim cannot land while the resume's transaction holds the checkout's records.
+      await lockWaitOn('UPDATE remote_agent_isolation_environments');
+      release();
+      await holder;
+      expect((await resume).status).toBe('running');
+      expect(await removal).toEqual({ id: runId, status: 'running' });
+      expect((await getById(env.id))?.status).toBe('active');
+    } finally {
+      release();
+      await holder.catch(() => undefined);
+      await rm(config, { force: true });
+    }
   });
 });

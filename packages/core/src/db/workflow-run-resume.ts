@@ -130,10 +130,7 @@ function priorMatchesCursor(prior: PriorRunRow, cursor: ResumeClaimCursor | unde
  * other. SQLite's write transaction gives the same order, and `rowLock` is empty there.
  * Locks run row (`lockPriorRun`) before records; removal locks only records.
  */
-export async function checkoutReleasedForResume(
-  query: TransactionQuery,
-  id: string
-): Promise<boolean> {
+async function checkoutReleasedForResume(query: TransactionQuery, id: string): Promise<boolean> {
   await query(
     `SELECT e.id FROM remote_agent_isolation_environments e
        JOIN remote_agent_workflow_runs r ON r.id = $1
