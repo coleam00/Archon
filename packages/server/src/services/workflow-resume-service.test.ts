@@ -82,6 +82,7 @@ const mockGetWorkflowRunStatus = mock<IWorkflowStore['getWorkflowRunStatus']>(
 const mockWorkflowDeps = {
   store: {
     getWorkflowRun: mockResumeWorkflow,
+    readCheckoutRefusal: async () => undefined,
     failWorkflowRun: mockStoreFailWorkflowRun,
     getWorkflowRunStatus: mockGetWorkflowRunStatus,
   },

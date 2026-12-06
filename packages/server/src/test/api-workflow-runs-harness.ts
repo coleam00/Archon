@@ -201,6 +201,7 @@ mock.module('@archon/core', () => ({
   createWorkflowDeps: mock(() => ({
     store: {
       getWorkflowRun: mockGetWorkflowRun,
+      readCheckoutRefusal: async () => undefined,
       findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
       getWorkflowRunForAttention: mockGetWorkflowRun,
       signalWorkflowWait: mockSignalWorkflowWait,
