@@ -14,3 +14,18 @@ test('config refuses a plugin or host command with the rule the spawn path appli
     }
   }
 });
+
+test('config refuses a plugin name outside the plugin name rule in every entry', () => {
+  for (const plugin of ['bad_name', 'Test']) {
+    for (const config of [
+      { plugins: [{ plugin, command: '/opt/archon-forge-x' }] },
+      { hosts: { 'forge.example': plugin } },
+      { hosts: { 'forge.example': { plugin } } },
+    ]) {
+      expect(forgePluginConfigSchema.safeParse(config).success).toBe(false);
+    }
+  }
+  expect(forgePluginConfigSchema.safeParse({ hosts: { 'forge.example': 'x-1' } }).success).toBe(
+    true
+  );
+});
