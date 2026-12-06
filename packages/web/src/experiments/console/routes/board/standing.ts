@@ -130,7 +130,18 @@ export function decisionReason(
 ): string {
   const run = standingRun(read);
   const stage = run === undefined ? 'A run' : stageOf(run);
-  if (read.standing.state === 'failed') return `${stage} failed`;
+  if (read.standing.state === 'failed') {
+    // The run that failed is the one its stop names: a run that failed with an unknown
+    // outcome stays listed after a later run on the item, which `standing.runId` names.
+    const failedId = read.questions.find(
+      question => question.kind === 'stopped' && question.failed !== undefined
+    );
+    const failed =
+      failedId?.kind === 'stopped'
+        ? read.runs.find(entry => entry.id === failedId.stoppedIn.runId)
+        : undefined;
+    return `${failed === undefined ? stage : stageOf(failed)} failed`;
+  }
   const [stop] = read.questions.flatMap(question =>
     question.kind === 'stopped' ? [question] : []
   );

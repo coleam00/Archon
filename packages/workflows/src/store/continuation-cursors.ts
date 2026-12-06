@@ -2,7 +2,7 @@ import {
   answeredPauseContinuation,
   continuablePause,
   isContainerRun,
-  isScheduledWorkflowResume,
+  pendingScheduledResume,
   pendingWorkflowWaitDeadline,
   readSourceRelease,
   type SourceRelease,
@@ -127,14 +127,8 @@ export function resumeCursorMatches(
       );
     }
     case 'quota': {
-      const scheduled = run.metadata.scheduled_resume;
-      return (
-        run.status === 'failed' &&
-        isScheduledWorkflowResume(scheduled) &&
-        scheduled.triggeredAt === undefined &&
-        scheduled.attempt === cursor.attempt &&
-        scheduled.resumeAt === cursor.resumeAt
-      );
+      const scheduled = pendingScheduledResume(run);
+      return scheduled?.attempt === cursor.attempt && scheduled.resumeAt === cursor.resumeAt;
     }
     case 'answered': {
       const answered = answeredPauseContinuation(run);
