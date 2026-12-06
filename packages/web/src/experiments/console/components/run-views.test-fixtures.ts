@@ -52,9 +52,7 @@ export function progressOf(overrides: Partial<Progress> = {}): Progress {
 /**
  * The runs, built when called: a test file calls this once at load, so the "minutes ago"
  * each run recorded is measured from that file's start, not from whichever file in the
- * run first loaded this module. The start time is relative too: the views draw an elapsed
- * timer from it, and a fixed date would make that timer grow with the calendar until it
- * matches whatever text a test expects to be absent.
+ * run first loaded this module.
  */
 export function activeRuns() {
   /** A running run on no item, with no progress served: the minimum a view can draw. */
@@ -72,7 +70,7 @@ export function activeRuns() {
     attention: null,
     outcome: null,
     terminalRecord: null,
-    startedAt: minutesAgo(30),
+    startedAt: '2026-09-01T10:00:00.000Z',
     finishedAt: null,
     workingPath: null,
     userMessage: 'Implement the change',
