@@ -17,6 +17,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { getDatabaseType, pool } from './connection';
+import { listStoredRefusedStarts } from './refused-starts';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
@@ -348,6 +349,51 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       expect(stop?.limit).toMatchObject({ name: 'check', used: 1 });
       expect(stop?.refused).toEqual([
         expect.objectContaining({ receiptId: identity.receiptId, workflow: 'escalate' }),
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a linked start refused at its limit, and its failed at-limit start, show on the item it was for', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { start, admitted } = starts(harness);
+      const limit = { name: 'check', starts: 1, atLimit: 'escalate' };
+      // A run that ended on `source` causes starts on `target`, as a linked binding does.
+      const ended = await admitted('source', {});
+      const cause = { source: RUN_ENDED_SOURCE_ACTOR, id: ended };
+      await admitted('target', { limit });
+      const refused = await start('target', { limit }, cause);
+      if (refused.result?.status !== 'refused' || refused.result.atLimitReceiptId === undefined)
+        throw new Error('Expected a refusal that requested the at-limit workflow');
+      const identity = {
+        receiptId: refused.result.atLimitReceiptId,
+        bindingId: 'binding',
+        ownerId: 'owner',
+      };
+      await store.claimStartBindingPreparation(identity);
+      await store.failStartBindingPreparation({
+        ...identity,
+        retryable: false,
+        error: 'launch_preparation_failed',
+        refusal: 'launch_preparation_failed',
+      });
+
+      // The source run's own item reached no limit: nothing of this is on its stop.
+      expect(readItemStopped((await store.getWorkflowRun(ended))?.metadata ?? {})).toBeUndefined();
+      const listed = (await listStoredRefusedStarts()).filter(entry => entry.itemKey === 'target');
+      expect(listed.map(entry => [entry.receiptId, entry.refusal])).toEqual([
+        [
+          refused.receiptId,
+          expect.objectContaining({
+            reason: 'start_limit',
+            limit: expect.objectContaining({ name: 'check' }),
+            atLimit: { receiptId: identity.receiptId, workflow: 'escalate' },
+          }),
+        ],
+        [identity.receiptId, { reason: 'launch_preparation_failed' }],
       ]);
     } finally {
       await harness.close();

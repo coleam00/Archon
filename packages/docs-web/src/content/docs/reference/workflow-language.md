@@ -3313,7 +3313,8 @@ slot of the binding's `resource` unless the workflow declares a `resource:` of i
 wins, as it does for any binding start. That start is not counted under the limit and raises
 none, and the run's `cause` names the limit and the refused start's receipt. The refused start
 stops its item as any start refused at its limit does, and the at-limit start moves the item on;
-if that start is refused in turn, its refusal joins the same stop, which still names the limit.
+if that start is refused in turn, its refusal is shown with the limit on the same item: on the
+stop, or, for a linked start, beside the limited start's own refusal on the item it was for.
 `at_limit` may not name the binding's own workflow, and `archon pack bindings` refuses one that
 does not take the binding's inputs, as it refuses the started workflow. The pack graph shows it
 on the binding's arrow. Without `at_limit` the refused start starts nothing. `grants: <binding id>`, on an asks-settled binding only, allows that

@@ -121,45 +121,76 @@ function storedActor(stored: unknown) {
 }
 
 /**
- * `causingRun` of a receipt's stored source actor, following an at-limit start to the start
- * its limit refused (the actor's `id`), so a refusal of the at-limit stage lands on the same
- * run as the limit's stop.
+ * The run whose stop shows a refused binding start, or undefined when none does: the run,
+ * still recorded, whose end or settled asks caused it (`causingRun`). A start limit counts on
+ * one item, so a refusal at a limit (`atLimit: true`) and a refusal of the start its limit
+ * requested in its place (an at-limit start, whose actor's `id` is the refused start) belong
+ * to that item: they follow to the run that caused the refused start, and only while that
+ * run is on the item. A linked start refused at its limit has no such run, and is listed on
+ * its own item instead. Any other refusal is shown on the run that caused it, whichever item
+ * the start was for. The one reader of where a refusal belongs, for the stop written here
+ * and the refused starts listed without one.
  */
-export async function causingRunOf(query: Query, stored: unknown): Promise<string | undefined> {
-  const actor = storedActor(stored);
-  if (actor?.source !== START_LIMIT_SOURCE_ACTOR) return causingRun(stored);
-  const refused = (
-    await query<{ source_actor: unknown }>(
-      'SELECT source_actor FROM remote_agent_start_receipts WHERE id = $1',
-      [actor.id]
+export async function causingRunOf(
+  query: Query,
+  start: { receiptId: string; bindingId: string; atLimit: boolean }
+): Promise<string | undefined> {
+  const row = (
+    await query<{ source_actor: unknown; item_key: string | null }>(
+      `SELECT r.source_actor, COALESCE(b.item_key, r.item_key) AS item_key
+         FROM remote_agent_start_receipts r
+         LEFT JOIN remote_agent_start_receipt_bindings b
+           ON b.receipt_id = r.id AND b.binding_id = $2
+        WHERE r.id = $1`,
+      [start.receiptId, start.bindingId]
     )
   ).rows[0];
-  return causingRun(refused?.source_actor);
+  let stored = row?.source_actor;
+  let atLimit = start.atLimit;
+  const actor = storedActor(stored);
+  if (actor?.source === START_LIMIT_SOURCE_ACTOR) {
+    atLimit = true;
+    stored = (
+      await query<{ source_actor: unknown }>(
+        'SELECT source_actor FROM remote_agent_start_receipts WHERE id = $1',
+        [actor.id]
+      )
+    ).rows[0]?.source_actor;
+  }
+  const runId = causingRun(stored);
+  if (runId === undefined) return undefined;
+  // A deleted run has no stop to show the refusal on.
+  const found = await query(
+    atLimit
+      ? `SELECT 1 FROM remote_agent_workflow_runs w
+           JOIN remote_agent_items i ON i.id = w.item_id
+          WHERE w.id = $1 AND i.key = $2`
+      : 'SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1',
+    atLimit ? [runId, row?.item_key ?? null] : [runId]
+  );
+  return found.rows.length > 0 ? runId : undefined;
 }
 
 /**
- * Record that a refused start stopped its item, inside the refusing transaction: on the
- * completed run whose end (a run-ended binding) or settled asks (an asks-settled binding)
- * caused the start, or caused the start whose refusal at its limit started this one
- * (`causingRunOf`). A start caused by anything else (a fire, a schedule, a node) has no
- * such run. Admission refuses at a start limit (`limit`), which stops the item only when the
- * start was on the run's own item (`itemKey`, not a linked start) and the run left no open
- * ask or wait: then it is the item's last step. A start refused before launch (`refused`)
- * is always recorded, so the causing run says what it failed to start; whether the item
- * needs someone is `listStoppedItemRuns`'s to decide.
+ * Record that a refused start stopped its item, inside the refusing transaction, on the run
+ * `causingRunOf` names; a start with none (a fire, a schedule, a node, or a linked start
+ * refused at its limit) is listed by `listStoredRefusedStarts`. Admission refuses at a start
+ * limit (`limit`), which stops the item only when the run left no open ask or wait: then it
+ * is the item's last step. A start refused before launch (`refused`) is always recorded, so
+ * the causing run says what it failed to start; whether the item needs someone is
+ * `listStoppedItemRuns`'s to decide.
  */
 export async function recordRefusedStartStop(
   query: Query,
   receiptId: string,
-  refusal: { limit: StoppedLimit; itemKey: string } | { refused: StoppedRefusal }
+  refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
 ): Promise<void> {
-  const receipt = (
-    await query<{ source_actor: unknown }>(
-      'SELECT source_actor FROM remote_agent_start_receipts WHERE id = $1',
-      [receiptId]
-    )
-  ).rows[0];
-  const causedBy = await causingRunOf(query, receipt?.source_actor);
+  const causedBy = await causingRunOf(
+    query,
+    'limit' in refusal
+      ? { receiptId, bindingId: refusal.limit.bindingId, atLimit: true }
+      : { receiptId, bindingId: refusal.refused.bindingId, atLimit: false }
+  );
   if (causedBy !== undefined) await recordRunRefusedStart(query, causedBy, refusal);
 }
 
@@ -171,19 +202,17 @@ export async function recordRefusedStartStop(
 export async function recordRunRefusedStart(
   query: Query,
   runId: string,
-  refusal: { limit: StoppedLimit; itemKey: string } | { refused: StoppedRefusal }
+  refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
 ): Promise<void> {
   const source = { id: runId };
   // Locked, so a sibling binding's refusal in another transaction adds to this stop rather
   // than replacing it: a limit and the preparation refusals of one run's end are kept together.
   const limited =
     'limit' in refusal
-      ? `AND EXISTS (SELECT 1 FROM remote_agent_items i
-                      WHERE i.id = remote_agent_workflow_runs.item_id AND i.key = $2)
-         AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
-                          WHERE run_id = $3 AND closed_as IS NULL)
+      ? `AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
+                          WHERE run_id = $2 AND closed_as IS NULL)
          AND NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
-                          WHERE run_id = $3 AND closed_as IS NULL)`
+                          WHERE run_id = $2 AND closed_as IS NULL)`
       : '';
   const run = (
     await query<{ metadata: unknown }>(
@@ -191,7 +220,7 @@ export async function recordRunRefusedStart(
         WHERE id = $1 AND status = 'completed' AND item_id IS NOT NULL
           ${limited}${getDialect().rowLock()}`,
       // The run id twice: the runs table keys it as a UUID on PostgreSQL, asks and waits as text.
-      'limit' in refusal ? [source.id, refusal.itemKey, source.id] : [source.id]
+      'limit' in refusal ? [source.id, source.id] : [source.id]
     )
   ).rows[0];
   if (run === undefined) return;
