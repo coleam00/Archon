@@ -17,6 +17,7 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
+import { readItemOfRun } from '@archon/workflows/item-read';
 import { answerAttentionItem } from '../operations/attention-items';
 import { ask, itemDeps, openRefs, operator, type Harness } from './item-asks.conformance';
 
@@ -132,6 +133,55 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       expect(await stopped()).toEqual([]);
       // Nothing about the stop was erased: its run still records it.
       expect((await harness.store.getWorkflowRun(stop))?.metadata).toHaveProperty('item_stopped');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the item read and attention agree on whether a failed item is stopped', async () => {
+    const harness = await makeHarness();
+    try {
+      const deps = itemDeps(harness);
+      const reads = async (runId: string) => {
+        const read = await readItemOfRun(deps.queue, runId);
+        const stops = (await listAttentionQueue(deps.queue)).filter(
+          item =>
+            'kind' in item &&
+            item.kind === 'stopped' &&
+            item.item !== undefined &&
+            item.item.key === read?.item.key
+        );
+        return { state: read?.standing.state, stops: stops.length };
+      };
+
+      // The rule both read: a failed last step is stopped, and the item stands failed.
+      expect(await reads(await failOnItem(harness, 'build', 'plain'))).toEqual({
+        state: 'failed',
+        stops: 1,
+      });
+
+      // A failed run with a scheduled resume resumes by itself: it waits.
+      const scheduled = await failOnItem(harness, 'build', 'scheduled');
+      const resumeAt = new Date(Date.now() + 60_000).toISOString();
+      await harness.store.updateWorkflowRun(scheduled, {
+        metadata: {
+          scheduled_resume: {
+            reason: 'quota',
+            attempt: 1,
+            maxAttempts: 3,
+            resumeAt,
+            deadlineAt: resumeAt,
+          },
+        },
+      });
+      expect(await reads(scheduled)).toEqual({ state: 'waiting', stops: 0 });
+
+      // A later run moved the item on, and deleting it does not undo that.
+      const failed = await failOnItem(harness, 'build', 'moved');
+      const later = await completeOnItem(harness, 'plan', 'landed', undefined, 'moved');
+      const { deleteWorkflowRun } = await import('./workflow-run-writes');
+      await deleteWorkflowRun(later);
+      expect(await reads(failed)).toEqual({ state: 'resting', stops: 0 });
     } finally {
       await harness.close();
     }

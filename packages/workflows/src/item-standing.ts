@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { runPackKey } from './run-pack';
+import { isScheduledWorkflowResume } from './schemas/run-wait';
 import { observesItemRecorded } from './schemas/item-role';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -26,10 +27,16 @@ import type { WorkflowRun } from './schemas/workflow-run';
  * of those is done when it merged or stands `done`: the engine's end counts, because it
  * stands the item `done`, and an operator's end does not.
  *
+ * Whether the item is stopped, and whether by a failure, is the attention queue's stop rule
+ * (`listStoppedItemRuns`), read here as the `stopped` and `refused_start` questions the queue
+ * holds for the item; standing never decides it from a run's status. A failed run that the
+ * rule does not list (a later run moved the item on, even one deleted since; it has a parent;
+ * or it waits for a scheduled resume) does not fail the item.
+ *
  * `state`, the first that holds:
  * - `running`: a run of the item is running.
- * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
- *   outside Archon.
+ * - `waiting`: a run is paused or failed with a scheduled resume still to come, a question is
+ *   open on the item, or it waits for an event outside Archon.
  * - `queued`: a start is admitted or waits for admission and has not begun.
  * - `done`: its change merged, whatever its last run did, or it has parts and every one of
  *   them is done.
@@ -39,14 +46,14 @@ import type { WorkflowRun } from './schemas/workflow-run';
  *   outcome its workflow declares finishes the item (`returns.ends`).
  * - `resting`, when an operator's end holds on it: the end is the decision a failed or
  *   stopped item waited for, and nothing more will happen on it.
- * - `failed`: that run failed.
+ * - `failed`: the queue holds a stop for a run of the item that failed.
  * - `waiting`, when an item it depends on is not done: it waits for that item.
- * - `stopped`: the engine's own stop rule says so, and nothing else does: the attention
- *   queue holds a `stopped` item for it (a run completed with an outcome and the engine
- *   recorded the stop), or a start no run caused was refused on it and nothing started since
- *   (`refused_start`).
+ * - `stopped`: the queue holds any other stop for it: a run completed with an outcome and the
+ *   engine recorded the stop, or a start no run caused was refused on it and nothing started
+ *   since (`refused_start`).
  * - `resting`: nothing runs, is queued or waits, and none of the above: its last run
- *   completed with no stop recorded, was cancelled or declared no outcome, or it has no run.
+ *   completed with no stop recorded, was cancelled, declared no outcome, or failed with no
+ *   stop listed, or it has no run.
  *
  * A `failed` or `stopped` item needs a decision: it stays so until a newer run starts on it,
  * its change merges or it is ended. An item reads `done` only when the engine knows it is.
@@ -73,7 +80,8 @@ export function itemStanding(facts: {
   queued: readonly unknown[];
   held: readonly unknown[];
   waits: readonly unknown[];
-  questions: readonly { kind: string }[];
+  /** The item's questions as the attention queue lists them; a failed run's stop carries `failed`. */
+  questions: readonly { kind: string; failed?: unknown }[];
   merged: boolean;
   /**
    * Who recorded the end that holds on the item (`readHoldingItemEnd`), or null: the engine,
@@ -94,17 +102,25 @@ export function itemStanding(facts: {
   // A stop and a refused start take no answer: they need a decision, so they do not make the
   // item wait. Every other question is one the item waits on.
   const needsDecision = (kind: string): boolean => kind === 'stopped' || kind === 'refused_start';
-  const stopped = facts.questions.some(question => needsDecision(question.kind));
+  const stops = facts.questions.filter(question => needsDecision(question.kind));
   const asked = facts.questions.some(question => !needsDecision(question.kind));
+  const scheduled = steps.some(run => {
+    const schedule = run.metadata.scheduled_resume;
+    return (
+      run.status === 'failed' &&
+      isScheduledWorkflowResume(schedule) &&
+      schedule.triggeredAt === undefined
+    );
+  });
   const state = ((): ItemStanding['state'] => {
     if (status('running')) return 'running';
-    if (status('paused') || asked || facts.waits.length > 0) return 'waiting';
+    if (status('paused') || scheduled || asked || facts.waits.length > 0) return 'waiting';
     if (status('pending') || facts.queued.length > 0 || facts.held.length > 0) return 'queued';
     const finished = finishedState(facts);
     if (finished !== undefined) return finished;
-    if (at?.status === 'failed') return 'failed';
+    if (stops.some(stop => stop.failed !== undefined)) return 'failed';
     if (facts.dependsOn.some(other => !other.done)) return 'waiting';
-    return stopped ? 'stopped' : 'resting';
+    return stops.length > 0 ? 'stopped' : 'resting';
   })();
   const keys = runs.map(runPackKey).filter(key => key !== null);
   const pack = (at === undefined ? null : runPackKey(at)) ?? keys.at(-1) ?? null;
