@@ -999,6 +999,24 @@ describe('validateWorkflowResources — script nodes', () => {
     expect(errors[0].hint).toContain('.py');
   });
 
+  test("error when the declared runtime is not the named script file's", async () => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), 'console.log("ok")');
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [{ id: 'run', script: 'check', runtime: 'uv' }],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error' && i.field === 'script')).toEqual([
+      expect.objectContaining({
+        nodeId: 'run',
+        // A runtime conflict, not a missing file: it names the file and both runtimes.
+        message: expect.stringMatching(/'uv'.*check\.ts.*'bun'/),
+      }),
+    ]);
+  });
+
   test('no error when named bun script file exists', async () => {
     const scriptsDir = join(tmpDir, '.archon', 'scripts');
     await mkdir(scriptsDir, { recursive: true });
