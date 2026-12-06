@@ -68,11 +68,11 @@ describe('executeDagWorkflow -- cancel node', () => {
 
     // cancelWorkflowRun should have been called
     expect(store.cancelWorkflowRun.mock.calls.length).toBe(1);
-    expect(store.cancelWorkflowRun).toHaveBeenCalledWith(workflowRun.id, {
-      step_name: 'stop',
-      reason: 'Precondition failed',
-      cancel_reason: 'halt_node',
-    });
+    expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
+      workflowRun.id,
+      { step_name: 'stop', reason: 'Precondition failed', cancel_reason: 'halt_node' },
+      { nodeEvent: expect.objectContaining({ event_type: 'node_completed', step_name: 'stop' }) }
+    );
 
     // A message with the cancel reason should have been sent
     const sendCalls = platform.sendMessage.mock.calls;

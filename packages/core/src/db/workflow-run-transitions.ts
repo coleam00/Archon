@@ -60,6 +60,7 @@ import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normal
 import { getWorkflowRunStatus } from './workflow-run-reads';
 import { getLog, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
 import {
+  insertCancellingNodeCompletion,
   insertTerminalWorkflowEvent,
   observeRunTerminalArtifacts,
 } from './workflow-terminal-event';
@@ -612,10 +613,10 @@ export async function failWorkflowRun(
 export async function cancelWorkflowRun(
   id: string,
   event?: WorkflowCancellationEventDetails,
-  options?: { pendingOnly?: true }
-): Promise<{ cancelled: boolean }> {
+  options?: Parameters<IWorkflowStore['cancelWorkflowRun']>[2]
+): ReturnType<IWorkflowStore['cancelWorkflowRun']> {
   const byNode = cancelledByNodeMetadata(event);
-  let result: Awaited<ReturnType<IDatabase['query']>>;
+  let result: Awaited<ReturnType<IWorkflowStore['cancelWorkflowRun']>>;
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
@@ -625,28 +626,27 @@ export async function cancelWorkflowRun(
          WHERE id = $1 AND status NOT IN (${CANCELLATION_NOOP_WORKFLOW_STATUSES.map((_, index) => `$${index + 2}`).join(', ')})${options?.pendingOnly ? " AND status = 'pending'" : ''}`,
         [id, ...CANCELLATION_NOOP_WORKFLOW_STATUSES, ...(byNode ? [JSON.stringify(byNode)] : [])]
       );
-      if ((update.rowCount ?? 0) > 0) {
-        const { step_name, ...data } = event ?? {};
-        await insertTerminalWorkflowEvent(
-          query,
-          {
-            workflow_run_id: id,
-            event_type: 'workflow_cancelled',
-            step_name,
-            data,
-          },
-          artifacts
-        );
-      }
-      return update;
+      if ((update.rowCount ?? 0) === 0) return { cancelled: false };
+      const nodeEvent = await insertCancellingNodeCompletion(query, id, options?.nodeEvent);
+      const { step_name, ...data } = event ?? {};
+      await insertTerminalWorkflowEvent(
+        query,
+        {
+          workflow_run_id: id,
+          event_type: 'workflow_cancelled',
+          step_name,
+          data,
+        },
+        artifacts
+      );
+      return { cancelled: true, ...(nodeEvent ? { nodeEvent } : {}) };
     });
   } catch (error) {
     const err = error as Error;
     getLog().error({ err }, 'db.workflow_run_cancel_failed');
     throw new Error(`Failed to cancel workflow run: ${err.message}`);
   }
-  const cancelled = (result.rowCount ?? 0) > 0;
-  if (!cancelled) {
+  if (!result.cancelled) {
     // Idempotent no-op: the run was already terminal. Returned so callers can
     // report "nothing to cancel" instead of a false "Cancelled" (see #1830 I1).
     // Same info level as the resume CAS-miss signal for consistency (S2).
@@ -654,7 +654,7 @@ export async function cancelWorkflowRun(
   } else {
     await reportRunTerminal(id);
   }
-  return { cancelled };
+  return result;
 }
 
 export async function cancelFanOutRun(

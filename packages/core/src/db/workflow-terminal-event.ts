@@ -12,6 +12,8 @@ import { getDatabase } from './connection';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import { insertWorkflowEvent, type WorkflowEventInput } from './workflow-events';
+import type { NodeStateEventInput } from '@archon/workflows/store';
+import { readCancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 
 /** Walk one run's artifacts outside any transaction; a missing run observes nothing. */
 export async function observeRunTerminalArtifacts(id: string): Promise<TerminalArtifacts> {
@@ -54,4 +56,27 @@ export async function insertTerminalWorkflowEvent(
   const record = buildTerminalRecord({ run, events: eventResult.rows, artifacts: manifest });
   await insertWorkflowEvent(query, { ...event, data: { ...event.data, terminal_record: record } });
   return record;
+}
+
+/**
+ * Inside a cancel's transaction and before its terminal event, commit the `cancel:` node's
+ * completion when the run's metadata now holds `cancelled_by_node`, so the terminal record shows
+ * the node finished. Returns the row it wrote; a cancel that wrote no `cancelled_by_node`, such as
+ * one on a run another writer failed first, writes nothing.
+ */
+export async function insertCancellingNodeCompletion(
+  query: IDatabase['query'],
+  id: string,
+  nodeEvent: NodeStateEventInput | undefined
+): Promise<NodeStateEventInput | undefined> {
+  if (nodeEvent === undefined) return undefined;
+  const { rows } = await query<WorkflowRunRow>(
+    'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
+    [id]
+  );
+  const row = rows[0];
+  if (row === undefined || readCancelledByNode(normalizeWorkflowRun(row).metadata) === undefined)
+    return undefined;
+  await insertWorkflowEvent(query, nodeEvent);
+  return nodeEvent;
 }

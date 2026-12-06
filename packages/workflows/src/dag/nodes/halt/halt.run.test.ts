@@ -1,8 +1,9 @@
 // @archon-test-isolated
 /**
  * A `cancel:` node through the real executor: the run's result names the node and its
- * reason, read from the run's record. A run an operator cancelled first, one another writer
- * failed first, and one whose node failed still report `success: false`.
+ * reason, read from the run's record, and the node is recorded as finished. A run an operator
+ * cancelled first, one another writer failed first, and one whose node failed still report
+ * `success: false`; in the first two the cancel node leaves no completion.
  */
 import { makeDeps, makePlatform } from '../../../child-runs/test-utils';
 import { InMemoryStore } from '../../../child-runs/test-store';
@@ -13,7 +14,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowPlatform } from '../../../deps';
+import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../../../event-emitter';
 import { executeWorkflow } from '../../../executor';
+import { buildRunNodeStates } from '../../../terminal-record';
 import { discoverWorkflows } from '../../../workflow-discovery';
 
 let cwd: string;
@@ -56,6 +59,11 @@ async function runEnds(nodes: string, store: InMemoryStore, platform = makePlatf
   return { result, record };
 }
 
+/** The events the cancel node `stop` committed, in order. */
+function stopEvents(store: InMemoryStore): string[] {
+  return store.events.filter(event => event.step_name === 'stop').map(event => event.event_type);
+}
+
 /** Event reads leave out `workflow_cancelled`, so only the run's record can name the node. */
 function storeWithoutCancelEvents(): InMemoryStore {
   const store = new InMemoryStore();
@@ -81,6 +89,38 @@ test('a cancel node ends the run with its node and reason, read from the record'
     workflowRunId: record?.id,
     cancelledByNode: { nodeId: 'stop', reason: 'rejected on purpose' },
   });
+});
+
+test('a cancel node and the node before it are both recorded as finished, and both completions are emitted', async () => {
+  const store = new InMemoryStore();
+  const emitted: WorkflowEmitterEvent[] = [];
+  const unsubscribe = getWorkflowEventEmitter().subscribe(event => emitted.push(event));
+  try {
+    const { record } = await runEnds(
+      [
+        '  - id: check',
+        '    bash: echo ok',
+        '  - id: stop',
+        '    depends_on: [check]',
+        '    cancel: rejected on purpose',
+        '',
+      ].join('\n'),
+      store
+    );
+    if (!record) throw new Error('The run was not recorded');
+
+    const states = buildRunNodeStates(record, await store.listWorkflowEvents(record.id));
+    expect(states.map(({ node_id, state }) => [node_id, state])).toEqual([
+      ['check', 'completed'],
+      ['stop', 'completed'],
+    ]);
+    expect(stopEvents(store)).toEqual(['node_started', 'node_completed', 'workflow_cancelled']);
+    expect(
+      emitted.flatMap(event => (event.type === 'node_completed' ? [event.nodeId] : []))
+    ).toEqual(['check', 'stop']);
+  } finally {
+    unsubscribe();
+  }
 });
 
 test('a cancel node inside a loop_group is named with the group prefix', async () => {
@@ -126,6 +166,7 @@ test('a run an operator cancelled first reports success: false and names no node
   expect(record?.metadata).not.toHaveProperty('cancelled_by_node');
   expect(result.success).toBe(false);
   expect(result).not.toHaveProperty('cancelledByNode');
+  expect(stopEvents(store)).toEqual(['node_started']);
 });
 
 test('a run another writer failed first reports success: false and names no node', async () => {
@@ -149,6 +190,7 @@ test('a run another writer failed first reports success: false and names no node
   expect(record?.metadata).not.toHaveProperty('cancelled_by_node');
   expect(result.success).toBe(false);
   expect(result).not.toHaveProperty('cancelledByNode');
+  expect(stopEvents(store)).toEqual(['node_started', 'workflow_cancelled']);
 });
 
 test('a failing node keeps the failed result, with no cancelling node', async () => {
