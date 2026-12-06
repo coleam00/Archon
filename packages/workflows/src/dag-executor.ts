@@ -19,7 +19,8 @@ import { releaseUnreadableRunSource } from './source-release';
 import { sourceReleaseNotice, spellWorkflowCommand } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { resolveRunExecutionMode, type ContainerRunContext } from './container-context';
-import type { ResolvedWorkflow, WorkflowRunNodeSession } from './schemas';
+import type { ResolvedWorkflow, WorkflowRun, WorkflowRunNodeSession } from './schemas';
+import { ISOLATION_ENV_ID_METADATA_KEY } from './schemas/run-metadata';
 import { isTerminalRunStatus } from './schemas';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
 import type {
@@ -628,8 +629,28 @@ async function createRunContext(
     returnsCheckout: await returnsCheckout(options, execContext),
     loopGroupPath: [],
     fanOutPath: [],
+    checkoutExclusive: holdsCheckoutAlone(workflow, workflowRun),
     loopBodyScopes: [],
   };
+}
+
+/**
+ * Whether no other run can write this run's checkout while it runs. A run without the
+ * path lock (`mutates_checkout: false`) may share it with any run; a sub-run shares its
+ * parent's checkout, and so its fan-out siblings' and the parent's parallel nodes',
+ * unless it was given a checkout of its own. A run holding the lock alone excludes other
+ * locked runs; its own sub-runs run only inside a `workflow:` node, which never shares a
+ * layer with a guarded node.
+ */
+function holdsCheckoutAlone(
+  workflow: Pick<ResolvedWorkflow, 'mutates_checkout'>,
+  workflowRun: Pick<WorkflowRun, 'parent_run_id' | 'metadata'>
+): boolean {
+  if (workflow.mutates_checkout === false) return false;
+  return (
+    workflowRun.parent_run_id === null ||
+    Object.hasOwn(workflowRun.metadata ?? {}, ISOLATION_ENV_ID_METADATA_KEY)
+  );
 }
 
 /**

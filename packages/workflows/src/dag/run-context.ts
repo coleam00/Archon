@@ -266,6 +266,12 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   /** The composed fan-out instances this walk runs in, outermost first; empty outside one. */
   fanOutPath: readonly FanOutFrame[];
   /**
+   * No scope outside this walk can write the checkout while its nodes run: the run holds
+   * its checkout alone, and every enclosing layer and fan-out runs this walk by itself.
+   * Only then may a guarded node's new untracked files be moved as its scratch (#6750).
+   */
+  checkoutExclusive: boolean;
+  /**
    * One {@link LoopBodyScope} per enclosing loop_group iteration, outermost first; empty
    * outside a loop_group body. Every body node template resolves its `$LOOP_PREV.*` and
    * `$LOOP_USER_INPUT` references against these, in the same pass as its other references.

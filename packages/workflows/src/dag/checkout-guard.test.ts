@@ -8,7 +8,7 @@ import * as fsPromises from 'node:fs/promises';
 import { snapshotCheckout, checkoutSnapshotExcludes } from './checkout-guard';
 import * as git from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
-import type { ExecNode, DagNode } from '../schemas';
+import { dagNodeSchema, type ExecNode, type DagNode, type WorkflowRun } from '../schemas';
 import { executeDagWorkflow } from '../dag-executor';
 import type { PersistedNodeOutput } from '../store';
 import {
@@ -803,7 +803,70 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     expect(readerError).toContain('guarded siblings `writer`');
   });
 
-  it('a composed fan-out instance never moves a new file: sibling instances share the checkout', async () => {
+  const runWorkflow = async (
+    nodes: Parameters<typeof dagOptions>[0]['workflow']['nodes'],
+    run: Partial<WorkflowRun> = {},
+    workflow: { mutates_checkout?: false } = {}
+  ): Promise<ReturnType<typeof createMockDeps>> => {
+    const deps = createMockDeps();
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        platform: createMockPlatform(),
+        conversationId: 'conv-mc',
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('mc-run-id', run),
+        workflow: { name: 'mc-test', nodes, ...workflow },
+      })
+    );
+    return deps;
+  };
+
+  const failedStep = (
+    deps: ReturnType<typeof createMockDeps>,
+    suffix: string
+  ): string | undefined => {
+    const calls = (deps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
+      [{ event_type: string; step_name?: string; data?: { error?: string } }]
+    >;
+    return calls.find(([e]) => e.event_type === 'node_failed' && e.step_name?.endsWith(suffix))?.[0]
+      .data?.error;
+  };
+
+  const strayNode: ExecNode = {
+    id: 'guarded',
+    kind: 'exec',
+    runtime: 'sh',
+    script: 'touch stray.txt',
+    mutates_checkout: false,
+  };
+
+  it.each([
+    ['a sub-run sharing its parent checkout', { parent_run_id: 'parent' }, {}, false],
+    [
+      'a sub-run in a checkout of its own',
+      { parent_run_id: 'parent', metadata: { isolation_env_id: 'env' } },
+      {},
+      true,
+    ],
+    ['a run without the path lock', {}, { mutates_checkout: false as const }, false],
+  ])(
+    '%s: moves scratch only when no other run can write the checkout',
+    async (_, run, workflow, moves) => {
+      await initRepo(testDir);
+      const deps = await runWorkflow([strayNode], run, workflow);
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(!moves);
+      expect(cleanupWarnings(deps)).toHaveLength(moves ? 1 : 0);
+      if (!moves) {
+        expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree: stray.txt');
+      }
+    }
+  );
+
+  it.each([
+    [1, true],
+    [2, false],
+  ])('a composed fan-out with max_parallel %d moves scratch: %p', async (maxParallel, moves) => {
     await mkdir(join(testDir, '.archon', 'workflows'), { recursive: true });
     await writeFile(
       join(testDir, '.archon', 'workflows', 'scratch-blk.yaml'),
@@ -816,7 +879,92 @@ nodes:
 `
     );
     await initRepo(testDir);
+    const deps = await runWorkflow([
+      {
+        id: 'fan',
+        kind: 'compose_fan_out',
+        include: 'scratch-blk',
+        fan_out: { items: '[1,2]', as: 'item', max_parallel: maxParallel, join: 'all_done' },
+      },
+    ]);
+    expect(existsSync(join(testDir, 'stray.txt'))).toBe(!moves);
+    if (moves) {
+      expect(failedStep(deps, 'guarded')).toBeUndefined();
+      expect(cleanupWarnings(deps)).toHaveLength(2);
+    } else {
+      // Concurrent instances share the checkout: whichever instance saw the file fails.
+      expect(failedStep(deps, 'guarded')).toContain('modified the working tree: stray.txt');
+      expect(cleanupWarnings(deps)).toEqual([]);
+    }
+  });
+
+  it('a guarded node in a nested walk beside a writing sibling never moves its file', async () => {
+    await initRepo(testDir);
+    const deps = await runWorkflow([
+      dagNodeSchema.parse({
+        id: 'cycle',
+        loop_group: {
+          max_iterations: 1,
+          until_bash: 'exit 0',
+          nodes: [
+            {
+              id: 'reader',
+              bash: 'i=0; while [ ! -f out.txt ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done',
+              mutates_checkout: false,
+            },
+          ],
+        },
+      }),
+      { id: 'writer', kind: 'exec', runtime: 'sh', script: 'sleep 0.3; echo out > out.txt' },
+    ]);
+    expect(failedStep(deps, 'reader')).toContain('modified the working tree: out.txt');
+    expect(await readFile(join(testDir, 'out.txt'), 'utf8')).toBe('out\n');
+    expect(cleanupWarnings(deps)).toEqual([]);
+  });
+
+  it.each([
+    ['and commits it', ' && git -c user.email=t@t -c user.name=t commit -qm untrack'],
+    ['without committing', ''],
+  ])(
+    'a node that untracks a clean tracked file %s fails and leaves it in place',
+    async (_, tail) => {
+      await initRepoWithTracked();
+      const deps = await runBashNode(`git rm -q --cached tracked.txt${tail}`, 'read-only');
+      expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree: tracked.txt');
+      expect(await readFile(join(testDir, 'tracked.txt'), 'utf8')).toBe('clean');
+      expect(cleanupWarnings(deps)).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['stages', 'git add stray.txt'],
+    ['ignores', 'echo stray.txt >> .git/info/exclude'],
+  ])(
+    'a sibling that %s a nominated file after it was reported keeps it in place',
+    async (_, act) => {
+      await initRepo(testDir);
+      const deps = await runGuardedLayer({
+        writer: 'touch stray.txt',
+        // Fails, so its own check never runs: only the layer's settlement can see the change.
+        reader:
+          'i=0; while [ ! -f stray.txt ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done; ' +
+          `sleep 0.5; ${act}; exit 1`,
+      });
+      expect(nodeFailedError(deps, 'writer')).toContain('stray.txt');
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+      expect(cleanupWarnings(deps)).toEqual([]);
+    }
+  );
+
+  it('a layer settlement failure keeps a later all_done approval from pausing', async () => {
+    await initRepo(testDir);
     const deps = createMockDeps();
+    const persist = deps.store.persistWorkflowEvent as ReturnType<typeof mock>;
+    const original = persist.getMockImplementation();
+    persist.mockImplementation(async (event: { event_type: string }) => {
+      if (event.event_type === 'workflow_cleanup_warning') throw new Error('store down');
+      return original?.(event);
+    });
     await executeDagWorkflow(
       dagOptions({
         deps,
@@ -827,25 +975,29 @@ nodes:
         workflow: {
           name: 'mc-test',
           nodes: [
-            {
-              id: 'fan',
-              kind: 'compose_fan_out',
-              include: 'scratch-blk',
-              fan_out: { items: '[1]', as: 'item', max_parallel: 2, join: 'all_done' },
-            },
+            dagNodeSchema.parse({
+              id: 'cycle',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'exit 1',
+                nodes: [
+                  { id: 'writer', bash: 'touch stray.txt', mutates_checkout: false },
+                  { id: 'reader', bash: 'echo read', mutates_checkout: false },
+                  {
+                    id: 'pause',
+                    approval: { message: 'Decide' },
+                    depends_on: ['writer', 'reader'],
+                    trigger_rule: 'all_done',
+                  },
+                ],
+              },
+            }),
           ],
         },
       })
     );
-    const calls = (deps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
-      [{ event_type: string; step_name?: string; data?: { error?: string } }]
-    >;
-    const failed = calls.find(
-      ([e]) => e.event_type === 'node_failed' && e.step_name?.endsWith('guarded')
-    );
-    expect(failed?.[0].data?.error).toContain('modified the working tree: stray.txt');
-    expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
-    expect(cleanupWarnings(deps)).toEqual([]);
+    expect(failedStep(deps, 'writer')).toContain('stray.txt');
+    expect(deps.store.pauseWorkflowRun).not.toHaveBeenCalled();
   });
 
   it('a loop declaring mutates_checkout: false still serializes its layer', async () => {

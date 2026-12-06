@@ -225,6 +225,8 @@ function instanceRunContext(
     totalTokensUnknown: false,
     stepNamePrefix: instance.stepNamePrefix,
     loopGroupPath: ctx.loopGroupPath,
+    // Instances share the checkout: one runs alone only when the fan-out runs them serially.
+    checkoutExclusive: ctx.checkoutExclusive && instance.scope.node.fan_out.max_parallel === 1,
     fanOutPath: [
       ...ctx.fanOutPath,
       { scope: instance.scope.fanOutScopeName, identity: instance.snapshot.identity },

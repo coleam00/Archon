@@ -126,7 +126,7 @@ describe('retry usage completeness', () => {
               },
             ],
           ]),
-          ignored: [],
+          absence: { ignored: [], head: '0000000' },
         },
         { ...serializeNodeOutput(execution), costPartial: true },
         deps,

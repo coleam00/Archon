@@ -108,22 +108,41 @@ export async function snapshotCheckout(
   }
 }
 
+/** Every Git status record per path, ignored paths included (`!!`, a wholly ignored dir as `dir/`). */
+async function readStatusWithIgnored(cwd: string): Promise<Map<string, string[]>> {
+  const { stdout } = await execFileAsync(
+    'git',
+    ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all'],
+    { cwd, timeout: 10_000 }
+  );
+  const records = new Map<string, string[]>();
+  for (const { status, path } of porcelainRecords(stdout)) {
+    records.set(path, [...(records.get(path) ?? []), status]);
+  }
+  return records;
+}
+
 /**
- * The ignored paths Git reports before a node runs, a wholly ignored directory as one
- * `dir/` entry. The dirty snapshot omits them, so without this list a path that was
- * ignored before and is untracked after would look new. `undefined` when Git cannot
- * say: then no path is provably new, and nothing is moved.
+ * What proves a path absent before a node ran, beyond the dirty snapshot: the paths Git
+ * ignored then (the dirty snapshot omits them) and the commit HEAD was on (a clean
+ * tracked file is in neither the snapshot nor the ignored list). `undefined` when Git
+ * cannot say, an unborn HEAD included: then no path is provably new, and nothing moves.
  */
-async function listIgnored(cwd: string): Promise<readonly string[] | undefined> {
+interface AbsenceEvidence {
+  ignored: readonly string[];
+  head: string;
+}
+
+async function readAbsenceEvidence(cwd: string): Promise<AbsenceEvidence | undefined> {
   try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all'],
-      { cwd, timeout: 10_000 }
-    );
-    return [...porcelainRecords(stdout)].filter(r => r.status === '!!').map(r => r.path);
+    const [records, { stdout: head }] = await Promise.all([
+      readStatusWithIgnored(cwd),
+      execFileAsync('git', ['rev-parse', '--verify', 'HEAD'], { cwd, timeout: 10_000 }),
+    ]);
+    const ignored = [...records].filter(([, s]) => s.includes('!!')).map(([path]) => path);
+    return { ignored, head: head.trim() };
   } catch (error) {
-    getLog().warn({ cwd, err: error }, 'dag_checkout_ignored_unavailable');
+    getLog().warn({ cwd, err: error }, 'dag_checkout_absence_evidence_unavailable');
     return undefined;
   }
 }
@@ -131,7 +150,11 @@ async function listIgnored(cwd: string): Promise<readonly string[] | undefined> 
 /** What a guarded node's checkout held before it ran. */
 interface GuardBaseline {
   entries: CheckoutSnapshot;
-  ignored: readonly string[] | undefined;
+  absence: AbsenceEvidence | undefined;
+}
+
+function isUnder(path: string, ignored: readonly string[]): boolean {
+  return ignored.some(i => (i.endsWith('/') ? path.startsWith(i) : path === i));
 }
 
 /**
@@ -147,10 +170,10 @@ export interface GuardedLayer {
    */
   readonly snapshotted: Set<string>;
   /**
-   * The new untracked files each node saw, by node id, moved by `settleGuardedLayer`.
-   * `undefined` inside a composed fan-out instance: sibling instances share the
-   * checkout and may run unguarded writers, so a new file there is never provably
-   * scratch and fails the node as any other change does.
+   * The new untracked files each node nominated, by node id, moved by
+   * `settleGuardedLayer`. `undefined` when the walk is not `checkoutExclusive`: another
+   * scope may write the checkout, so a new file is never provably scratch and fails
+   * the node as any other change does.
    */
   readonly scratch: Map<string, ScratchReport> | undefined;
   /** Paths a node of this layer failed on: never moved, so the failure names what is there. */
@@ -166,13 +189,15 @@ type GuardedResult = NodeExecutionResult & {
 interface ScratchReport {
   node: DagNode;
   result: GuardedResult;
+  /** The commit HEAD was on when the node started. */
+  head: string;
   paths: ReadonlyArray<[path: string, entry: CheckoutEntry]>;
 }
 
-export function newGuardedLayer(ctx: Pick<RunLayersContext, 'fanOutPath'>): GuardedLayer {
+export function newGuardedLayer(ctx: Pick<RunLayersContext, 'checkoutExclusive'>): GuardedLayer {
   return {
     snapshotted: new Set(),
-    scratch: ctx.fanOutPath.length === 0 ? new Map() : undefined,
+    scratch: ctx.checkoutExclusive ? new Map() : undefined,
     violations: new Set(),
   };
 }
@@ -189,11 +214,11 @@ export async function snapshotGuardedNode(
 ): Promise<GuardBaseline | undefined> {
   if (node.mutates_checkout !== false) return undefined;
   ctx.guardedLayer?.snapshotted.add(node.id);
-  const [entries, ignored] = await Promise.all([
+  const [entries, absence] = await Promise.all([
     snapshotCheckout(ctx.cwd, excludeDirs),
-    listIgnored(ctx.cwd),
+    readAbsenceEvidence(ctx.cwd),
   ]);
-  return entries === undefined ? undefined : { entries, ignored };
+  return entries === undefined ? undefined : { entries, absence };
 }
 
 /**
@@ -205,16 +230,20 @@ export function isCheckoutGuarded(node: DagNode): boolean {
 }
 
 /**
- * A path the node may have left behind as scratch: provably absent before it ran
- * (neither dirty nor ignored then), untracked after, and a file or symlink. A directory
- * (`other`, e.g. a nested repository) never qualifies, so the guard never moves a
- * directory. Paths ignored after the node never reach here: the status read omits them.
+ * A path a node may nominate as scratch: neither dirty nor ignored before it ran,
+ * untracked after, and a file or symlink. A directory (`other`, e.g. a nested
+ * repository) never qualifies, so the guard never moves a directory. Nomination is not
+ * removal: `settleGuardedLayer` checks the rest of the evidence before moving anything.
  */
-function isNewScratch(before: GuardBaseline, path: string, entry: CheckoutEntry): boolean {
+function isScratchCandidate(
+  before: GuardBaseline,
+  absence: AbsenceEvidence,
+  path: string,
+  entry: CheckoutEntry
+): boolean {
   return (
-    before.ignored !== undefined &&
     !before.entries.has(path) &&
-    !before.ignored.some(i => (i.endsWith('/') ? path.startsWith(i) : path === i)) &&
+    !isUnder(path, absence.ignored) &&
     entry.status === '??' &&
     (entry.content.kind === 'file' || entry.content.kind === 'symlink')
   );
@@ -290,9 +319,9 @@ async function moveScratch(
 
 /**
  * Enforce a node's `mutates_checkout: false` declaration (#2771). When the node ran
- * successfully and its only change is new untracked files, it records them in its
- * layer and stays completed; the layer walker moves them once every node of the layer
- * has settled (`settleGuardedLayer`, #6750). Any other change — a tracked edit, a
+ * successfully and its only change is new untracked files, it nominates them in its
+ * layer and stays completed; the layer walker decides and moves them once every node of
+ * the layer has settled (`settleGuardedLayer`, #6750). Any other change — a tracked edit, a
  * deletion, a change to a path that was already dirty or ignored, or a new file where
  * the layer cannot move it — rewrites the result to a failure that names the node and
  * lists what changed, and persists the standard `node_failed` event. Applied OUTSIDE
@@ -333,14 +362,17 @@ export async function assertCheckoutUntouched(
     throw new Error(`Node '${node.id}' completed without its execution record`);
   }
   const guarded: GuardedResult = { ...result, state: 'completed', execution };
+  const { absence } = before;
   const scratch = changed.flatMap(path => {
     const entry = after.get(path);
-    return entry !== undefined && isNewScratch(before, path, entry)
+    return entry !== undefined &&
+      absence !== undefined &&
+      isScratchCandidate(before, absence, path, entry)
       ? [[path, entry] as [string, CheckoutEntry]]
       : [];
   });
-  if (layer?.scratch !== undefined && scratch.length === changed.length) {
-    layer.scratch.set(node.id, { node, result: guarded, paths: scratch });
+  if (absence !== undefined && layer?.scratch !== undefined && scratch.length === changed.length) {
+    layer.scratch.set(node.id, { node, result: guarded, head: absence.head, paths: scratch });
     return result;
   }
   for (const path of changed) layer?.violations.add(path);
@@ -348,14 +380,59 @@ export async function assertCheckoutUntouched(
 }
 
 /**
- * Move the scratch a layer's guarded nodes saw, once all of them have settled. A path
- * a node of the layer failed on stays; a path several nodes saw moves once, into the
- * first reporter's directory, and its warning names every node that saw it. A node
- * whose scratch could not be moved, or whose warning could not be recorded, fails
- * naming what stayed. Returns those amended results by node id.
+ * The nominated paths the settled checkout still shows as new scratch: the only status
+ * record is untracked (`??`, so not staged and not ignored now), and the path was not in
+ * the tree of the commit any nominating node started on, so it was not a clean tracked
+ * file then (a `git rm --cached` and commit leaves exactly that). Empty when Git cannot
+ * say: then nothing moves.
+ */
+async function removableScratch(
+  cwd: string,
+  reports: readonly ScratchReport[]
+): Promise<ReadonlySet<string>> {
+  const paths = [...new Set(reports.flatMap(r => r.paths.map(([path]) => path)))];
+  try {
+    const current = await readStatusWithIgnored(cwd);
+    const trackedBefore = new Set<string>();
+    for (const head of new Set(reports.map(r => r.head))) {
+      const { stdout } = await execFileAsync(
+        'git',
+        [
+          '--literal-pathspecs',
+          'ls-tree',
+          '-z',
+          '--full-tree',
+          '--name-only',
+          head,
+          '--',
+          ...paths,
+        ],
+        { cwd, timeout: 10_000 }
+      );
+      for (const path of stdout.split('\0')) if (path !== '') trackedBefore.add(path);
+    }
+    return new Set(
+      paths.filter(path => current.get(path)?.join() === '??' && !trackedBefore.has(path))
+    );
+  } catch (error) {
+    getLog().warn({ cwd, err: error }, 'dag_checkout_scratch_evidence_unavailable');
+    return new Set();
+  }
+}
+
+/**
+ * Decide and move the scratch a layer's guarded nodes nominated, once all of them have
+ * settled: the one place that removes a file from the checkout. A path a node of the
+ * layer failed on stays and is not this node's to name; a path the settled checkout no
+ * longer shows as new scratch (`removableScratch`) stays and fails its nominators. A
+ * path several nodes nominated moves once, into the first nominator's directory, and its
+ * warning names every node that saw it. A node whose scratch could not be moved, or
+ * whose warning could not be recorded, fails naming what stayed. Returns those amended
+ * results by node id.
  */
 export async function settleGuardedLayer(
   layer: GuardedLayer,
+  cwd: string,
   deps: WorkflowDeps,
   logDir: string,
   artifactsDir: string
@@ -364,6 +441,8 @@ export async function settleGuardedLayer(
   const reports = [...(layer.scratch?.values() ?? [])].sort((a, b) =>
     a.node.id.localeCompare(b.node.id)
   );
+  if (reports.length === 0) return amended;
+  const removable = await removableScratch(cwd, reports);
   const seenBy = new Map<string, string[]>();
   for (const report of reports) {
     for (const [path] of report.paths)
@@ -374,8 +453,10 @@ export async function settleGuardedLayer(
   for (const report of reports) {
     const paths = report.paths.filter(([path]) => !handled.has(path));
     for (const [path] of paths) handled.add(path);
-    if (paths.length > 0) {
-      for (const path of await moveScratch(report, paths, seenBy, artifactsDir, deps)) {
+    for (const [path] of paths) if (!removable.has(path)) kept.add(path);
+    const movable = paths.filter(([path]) => removable.has(path));
+    if (movable.length > 0) {
+      for (const path of await moveScratch(report, movable, seenBy, artifactsDir, deps)) {
         kept.add(path);
       }
     }

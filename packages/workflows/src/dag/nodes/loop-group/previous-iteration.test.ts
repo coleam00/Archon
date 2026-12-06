@@ -309,6 +309,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
         stepNamePrefix: 'outer.',
         loopGroupPath: outer,
         fanOutPath: [],
+        checkoutExclusive: true,
         loopBodyScopes: [
           {
             knownBodyIds: new Set(['outerWork', 'grp', 'work', 'check']),
