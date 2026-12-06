@@ -443,7 +443,9 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
-    listStoppedItemRuns: runIds => query('all', view => view.listStoppedItemRuns(runIds)),
+    // A scoped read opens only the named runs' files, so it costs what the scope does.
+    listStoppedItemRuns: async runIds =>
+      runIds?.length === 0 ? [] : query(runIds ?? 'all', view => view.listStoppedItemRuns(runIds)),
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
       result.runs = await Promise.all(

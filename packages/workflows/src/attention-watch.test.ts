@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, expect, mock, spyOn, test } from 'bun:test';
+import { describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { mkdtemp } from 'node:fs/promises';
@@ -107,10 +107,7 @@ const answer = (pauseId: string) => ({
 /** Starts a watch whose every line is checked against the published schema. */
 async function watch(
   store: IWorkflowStore,
-  options: Partial<AttentionWatchOptions> & {
-    bookmarkIntervalMs?: number;
-    sweepIntervalMs?: number;
-  } = {},
+  options: Partial<AttentionWatchOptions> & { bookmarkIntervalMs?: number } = {},
   watchHost: AttentionWatchHost = host
 ): Promise<{
   lines: AttentionStreamLine[];
@@ -2000,13 +1997,36 @@ describe('items runs stopped', () => {
     }
   });
 
-  test('the sweep finds a stop no event announces', async () => {
+  test('a sweep 30 seconds after the last whole read finds a stop no event announces', async () => {
+    const start = Date.parse('2026-12-06T00:00:00.000Z');
+    setSystemTime(new Date(start));
     const store = await makeStore();
     const source = stoppedSource();
-    const stream = await watch(store, { sweepIntervalMs: 50 }, source.host);
+    const stream = await watch(store, {}, source.host);
     try {
       source.stops = [stop('r1')];
+      setSystemTime(new Date(start + 29_999));
+      await ticks(source.scopes, 3);
+      expect(stream.lines.some(about('stopped:r1', 'attention'))).toBe(false);
+      setSystemTime(new Date(start + 30_000));
       await stream.next(about('stopped:r1', 'attention'));
+    } finally {
+      await stream.close();
+      setSystemTime();
+    }
+  });
+
+  test("a shown stop's priority shows on a quiet tick", async () => {
+    const store = await makeStore();
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      source.stops = [{ ...stop('r1'), priority: true }];
+      await stream.next(
+        line => line.type === 'attention' && line.item.ref === 'stopped:r1' && line.item.priority
+      );
+      expect(source.scopes.slice(1).every(scope => scope !== undefined)).toBe(true);
     } finally {
       await stream.close();
     }

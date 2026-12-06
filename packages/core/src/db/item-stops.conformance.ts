@@ -7,9 +7,10 @@
  * SQLite they share one second.
  */
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { listAttentionQueue, readAttentionQueueItemByRef } from '@archon/workflows/attention-queue';
+import { watchAttentionQueue, type AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RUN_ENDED_SOURCE_ACTOR, RUN_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import {
@@ -18,6 +19,7 @@ import {
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
 import { answerAttentionItem } from '../operations/attention-items';
+import { watchSource } from '../operations/attention-queue';
 import { ask, itemDeps, openRefs, operator, type Harness } from './item-asks.conformance';
 
 /** Create a run of `workflow` on item `key`, as a step of it unless it `observes` it. */
@@ -367,6 +369,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
 
       // The ask is what needs someone; the stop it also leaves is not listed beside it.
       expect(await stopped()).toEqual([]);
+      // Nor by a read scoped to the run, as a quiet attention watch reads.
+      expect(await harness.store.listStoppedItemRuns([run])).toEqual([]);
       const [askRef] = await openRefs(harness);
       expect(askRef).toBeDefined();
 
@@ -374,6 +378,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // The stop case above already pins the ref, workflow and outcome; this one pins that
       // the answered-ask path puts the run's own stop back in the list.
       expect(await stopped()).toMatchObject([{ stoppedIn: { runId: run } }]);
+      const scoped = await harness.store.listStoppedItemRuns([run]);
+      expect(scoped.map(listed => 'id' in listed && listed.id)).toEqual([run]);
     } finally {
       await harness.close();
     }
@@ -413,6 +419,33 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         }),
       ]);
     } finally {
+      await harness.close();
+    }
+  });
+
+  test('a quiet attention watch reads the run history once, then only the stops it shows', async () => {
+    const harness = await makeHarness();
+    const shown = await completeOnItem(harness, 'review', 'blocked', 'Blocked.');
+    const reads = spyOn(harness.store, 'listStoppedItemRuns');
+    const lines: AttentionStreamLine[] = [];
+    const watch = await watchAttentionQueue(
+      harness.store,
+      watchSource(itemDeps(harness).queue),
+      line => {
+        lines.push(line);
+      },
+      { scope: { kind: 'all' }, pollIntervalMs: 5 }
+    );
+    try {
+      expect(lines.map(line => line.type)).toEqual(['attention', 'ready']);
+      while (reads.mock.calls.length < 4) await Bun.sleep(5);
+      // The snapshot reads every stop; each quiet tick after it names the one it shows.
+      const [snapshot, ...ticks] = reads.mock.calls.map(([runIds]) => runIds);
+      expect(snapshot).toBeUndefined();
+      expect(ticks).toEqual(ticks.map(() => [shown]));
+    } finally {
+      await watch.close();
+      reads.mockRestore();
       await harness.close();
     }
   });

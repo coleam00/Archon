@@ -82,7 +82,7 @@ const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
  * ended, a dependency ending that releases a held stop, a queued start leaving the item.
  * Between sweeps a tick that delivered no event reads only the stops it already shows.
  */
-const DEFAULT_SWEEP_INTERVAL_MS = 30_000;
+const SWEEP_INTERVAL_MS = 30_000;
 const RUNNING_PAGE_LIMIT = 100;
 
 const cursorSchema = z.string().min(1).transform(workflowEventCursor);
@@ -321,7 +321,7 @@ export async function watchAttentionQueue(
   store: AttentionWatchStore,
   host: AttentionWatchHost,
   listener: (line: AttentionStreamLine) => void | Promise<void>,
-  options: AttentionWatchOptions & { bookmarkIntervalMs?: number; sweepIntervalMs?: number }
+  options: AttentionWatchOptions & { bookmarkIntervalMs?: number }
 ): Promise<AttentionWatch> {
   const { scope } = options;
   const labels = options.labels ?? {};
@@ -332,7 +332,6 @@ export async function watchAttentionQueue(
     ...(host.itemsWithoutRun === undefined ? {} : { itemsWithoutRun: host.itemsWithoutRun }),
   };
   const bookmarkIntervalMs = options.bookmarkIntervalMs ?? DEFAULT_BOOKMARK_INTERVAL_MS;
-  const sweepIntervalMs = options.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
 
   const start = options.after ?? (await store.getWorkflowEventHead());
@@ -854,7 +853,7 @@ export async function watchAttentionQueue(
         // Owner-loss discovery must not wait on an unrelated read: the reconcile's failure
         // still reaches the follower, after the scan ran.
         try {
-          if (fullReadOwed || Date.now() - lastFullReadAt >= sweepIntervalMs) {
+          if (fullReadOwed || Date.now() - lastFullReadAt >= SWEEP_INTERVAL_MS) {
             const startedAt = Date.now();
             await reconcileItemsWithoutRun(true);
             fullReadOwed = false;

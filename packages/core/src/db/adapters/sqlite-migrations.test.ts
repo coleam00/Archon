@@ -844,13 +844,18 @@ describe('item run index', () => {
     expect(plan).not.toMatch(/^SCAN r\b/m);
     expect(plan).not.toMatch(/^SCAN n\b/m);
 
-    // Scoped to the runs a watch shows, the read seeks them by key, whatever the history.
-    const scoped = (
-      raw_query(path, `EXPLAIN QUERY PLAN ${stoppedItemRunsSql(2)}`) as { detail: string }[]
-    )
-      .map(row => row.detail)
-      .join('\n');
-    expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
+    // Scoped to the runs a watch shows, the read seeks them by key, whatever the history and
+    // however many are shown: an `IN` list beside the statuses lost to the status index at 20.
+    for (const shown of [1, 20, 2000]) {
+      const scoped = (
+        raw_query(path, `EXPLAIN QUERY PLAN ${stoppedItemRunsSql(shown)}`) as { detail: string }[]
+      )
+        .map(row => row.detail)
+        .join('\n');
+      expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
+      expect(scoped).not.toContain('idx_workflow_runs_status');
+      expect(scoped).not.toMatch(/^SCAN r\b/m);
+    }
   });
 });
 

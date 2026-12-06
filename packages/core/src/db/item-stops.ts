@@ -76,18 +76,22 @@ export async function listStoppedItemRuns(
  * item and parsed each one's metadata, so the stopped-item read cost the attention sweep ~100 ms
  * per pass on an install with 6 000 runs.
  *
- * `scopedTo` runs, bound as `$1`..`$n`, narrow the same rule to those runs by primary key, so
- * a read of the stops already shown costs what they cost, not what the run history does.
+ * `scopedTo` runs, bound as `$1`..`$n`, narrow the same rule to those runs, so a read of the
+ * stops already shown costs what they cost, not what the run history does. The named runs come
+ * first in a CROSS JOIN, which SQLite never reorders: given `r.id IN (...)` beside the rule's
+ * OR of statuses, its planner chose the status index past a handful of ids and read the history.
  */
 export function stoppedItemRunsSql(scopedTo = 0): string {
   const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
-  const scope =
+  const ids = Array.from({ length: scopedTo }, (_, i) => `$${String(i + 1)}`).join(', ');
+  const from =
     scopedTo === 0
-      ? ''
-      : `r.id IN (${Array.from({ length: scopedTo }, (_, i) => `$${String(i + 1)}`).join(', ')})
-       AND `;
+      ? 'remote_agent_workflow_runs r'
+      : `(SELECT id AS scoped_id FROM remote_agent_workflow_runs WHERE id IN (${ids})) s
+     CROSS JOIN remote_agent_workflow_runs r`;
+  const scope = scopedTo === 0 ? '' : 'r.id = s.scoped_id AND ';
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
-     FROM remote_agent_workflow_runs r
+     FROM ${from}
      WHERE ${scope}((r.status = 'failed'
             AND ${getDialect().jsonText('r.metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'outcome_unknown')
        OR (r.item_id IS NOT NULL AND ${stepRun('r')}
