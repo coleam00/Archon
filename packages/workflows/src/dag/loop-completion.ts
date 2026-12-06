@@ -1,14 +1,8 @@
-import type { TokenUsage } from '@archon/provider-contract';
-import type { IWorkflowPlatform, WorkflowDeps } from '../deps';
 import { safeSendMessage } from '../platform-messages';
-import { persistNodeEvent, recordDerivedNodeState, recordNodeState } from '../node-event-write';
-import { finishNodeExecution } from '../node-execution';
-import { persistedOutputContract, type NodeExecutionResult } from '../node-record-serialization';
-import { declaredOutputPathsFromSchema } from '../output-ref';
-import type { LoopGroupNode, LoopNode, WorkflowRun } from '../schemas';
+import type { ApprovalContext, LoopGroupNode, LoopNode } from '../schemas';
 import type { LoopCompletionChannel } from '../schemas/loop';
-import { type NodeExecutionRecord } from '../schemas/node-execution';
 import { getLog } from './log';
+import type { RunLayersContext } from './run-context';
 
 /** Cap for the iteration-output excerpt embedded in gate messages — keeps the
  *  persisted `metadata.approval.message` and SSE payloads bounded (mirrors the
@@ -66,92 +60,37 @@ export function buildHonestGateMessage(
   return `${statusLine}${excerptBlock}\n\n${gateMessage}`;
 }
 
-/** Complete a signaled loop without another provider call, retaining its paused observations. */
-export async function finalizeLoopFromSignal(
-  deps: WorkflowDeps,
-  platform: IWorkflowPlatform,
-  conversationId: string,
-  workflowRun: WorkflowRun,
+/**
+ * Finalize-on-approve (#2074) for a `loop` or `loop_group`: a gate that paused on a
+ * completion-bearing iteration, resumed WITHOUT feedback, completes the node from the
+ * output it paused with instead of running another iteration. Sends the operator notice
+ * and returns that output; undefined when the resume must run an iteration. The caller
+ * records the completion, because each node kind owns its execution record.
+ */
+export async function signaledCompletion(
+  ctx: Pick<RunLayersContext, 'platform' | 'conversationId' | 'workflowRun'>,
   node: LoopNode | LoopGroupNode,
-  stepName: string,
-  nodeLabel: string,
-  finalizeOutput: string,
-  finalizeUsage: { costUsd?: number; costPartial?: boolean; tokens?: TokenUsage } | undefined,
-  finalizeStructuredOutput: unknown,
-  logDir: string,
-  execution?: NodeExecutionRecord,
-  sessionId?: string
-): Promise<NodeExecutionResult> {
-  const nodeId = node.id;
+  gate: ApprovalContext | undefined,
+  feedbackGiven: boolean
+): Promise<{ output: string; structuredOutput: unknown } | undefined> {
+  if (gate?.completionSignaled !== true || feedbackGiven) return undefined;
+  const output = gate.signaledOutput ?? '';
   // Impossible by construction today (the gate writes signaledOutput whenever
   // completionSignaled is true) — this warn guards a future decoupling so a
   // finalize that silently loses the iteration output is diagnosable.
-  if (finalizeOutput === '') {
+  if (output === '') {
     getLog().warn(
-      { workflowRunId: workflowRun.id, nodeId },
+      { workflowRunId: ctx.workflowRun.id, nodeId: node.id },
       'loop_node.finalize_missing_signaled_output'
     );
   }
   await safeSendMessage(
-    platform,
-    conversationId,
-    `${nodeLabel} '${nodeId}' accepted after a completion condition was met (no re-run)`,
-    { workflowId: workflowRun.id, nodeName: nodeId }
+    ctx.platform,
+    ctx.conversationId,
+    `${node.kind === 'loop' ? 'Loop node' : 'Loop-group node'} '${node.id}' accepted after a completion condition was met (no re-run)`,
+    { workflowId: ctx.workflowRun.id, nodeName: node.id }
   );
-  const output = {
-    text: finalizeOutput,
-    structured: finalizeStructuredOutput,
-    declaredOutputPaths: declaredOutputPathsFromSchema(node.output_format),
-  };
-  if (execution !== undefined) {
-    return recordNodeState(
-      { store: deps.store, logDir },
-      finishNodeExecution(
-        execution,
-        { status: 'completed' },
-        {
-          output,
-          ...finalizeUsage,
-          sessionId,
-          // Approval does no execution work. Keep the duration observed before pause.
-          durationMs: execution.timing.durationMs,
-        }
-      )
-    );
-  }
-  // Older paused loop gates may lack execution identity and observed start time.
-  // Preserve their completion without inventing historical execution metadata.
-  const event: import('../store').NodeStateEventInput = {
-    workflow_run_id: workflowRun.id,
-    event_type: 'node_completed',
-    step_name: stepName,
-    data: {
-      node_output: finalizeOutput,
-      ...(finalizeStructuredOutput !== undefined
-        ? { structured_output: finalizeStructuredOutput }
-        : {}),
-      ...(output.declaredOutputPaths !== undefined
-        ? persistedOutputContract(output.declaredOutputPaths)
-        : {}),
-      ...(finalizeUsage?.costUsd !== undefined ? { cost_usd: finalizeUsage.costUsd } : {}),
-      ...(finalizeUsage?.costPartial ? { cost_partial: true } : {}),
-      ...(finalizeUsage?.tokens !== undefined ? { tokens: finalizeUsage.tokens } : {}),
-    },
-  };
-  await persistNodeEvent(deps.store, event);
-  await recordDerivedNodeState({ logDir }, node, event);
-  return {
-    state: 'completed',
-    output: finalizeOutput,
-    ...(finalizeStructuredOutput !== undefined
-      ? { structuredOutput: finalizeStructuredOutput }
-      : {}),
-    ...(output.declaredOutputPaths !== undefined
-      ? { declaredOutputPaths: output.declaredOutputPaths }
-      : {}),
-    ...(finalizeUsage?.costUsd !== undefined ? { costUsd: finalizeUsage.costUsd } : {}),
-    ...(finalizeUsage?.costPartial ? { costPartial: true } : {}),
-    ...(finalizeUsage?.tokens !== undefined ? { tokens: finalizeUsage.tokens } : {}),
-    ...(sessionId !== undefined ? { sessionId } : {}),
-  };
+  // The signaled iteration's structured payload (#2637) keeps this route's NodeOutput
+  // identical to natural completion. Gates from before #2637 carry none: text only.
+  return { output, structuredOutput: gate.signaledStructuredOutput ?? undefined };
 }
