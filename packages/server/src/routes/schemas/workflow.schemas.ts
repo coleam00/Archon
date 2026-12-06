@@ -56,6 +56,7 @@ import {
 } from '@archon/workflows/schemas/run-terminal-reason';
 import { nodeCostScopeSchema } from '@archon/workflows/schemas/node-execution';
 import { workflowEventRowSchema } from '@archon/core/schemas/workflow-event';
+import { WORKFLOW_EVENT_TYPES } from '@archon/workflows/store';
 import {
   dashboardWorkflowRunSchema as coreDashboardWorkflowRunSchema,
   runOwnerObservationSchema,
@@ -264,6 +265,13 @@ export const workflowRunSchema = engineWorkflowRunSchema
 export const workflowRunListResponseSchema = z
   .object({ runs: z.array(workflowRunSchema) })
   .openapi('WorkflowRunListResponse');
+
+/**
+ * Every event type this Archon writes: the engine's closed list. Registered beside the routes
+ * rather than referenced from `WorkflowEvent`, whose `event_type` stays a plain string because
+ * a row an older Archon wrote keeps a type that may have left this list.
+ */
+export const workflowEventTypeSchema = z.enum(WORKFLOW_EVENT_TYPES);
 
 /** A workflow event record (wire shape). */
 export const workflowEventSchema = workflowEventRowSchema
