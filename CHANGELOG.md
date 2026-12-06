@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
 ### Removed
 
+- `@archon/core/schemas` no longer exports `userGithubTokenRowSchema`, `userAiPrefsRowSchema` or `codebaseEnvVarSchema`, nor the `UserGithubTokenRow`, `UserAiPrefsRow` and `CodebaseEnvVar` types; nothing parsed rows through them. The stores that read those tables own plain row types instead.
 - The bundled Copilot and OpenCode providers are removed, with their SDKs, the embedded OpenCode runtime and its `GET /api/providers/opencode/credentials` route, their console model pickers, and the provider deprecation notices (`archon doctor`'s Provider support check and the `archon ai default` notice). A config, workflow or tier that names `copilot` or `opencode` now fails with a message that the provider was removed and that a community provider plugin can register it again. The `github-copilot` credential vendor and its subscription login stay, for Pi. (#6786)
 
 ### Changed
