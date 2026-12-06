@@ -29,9 +29,13 @@ import {
   type RemoveEnvironmentResult,
 } from '@archon/core/services/cleanup/remove-environment';
 import {
+  getActiveUseBlocker,
   getCleanupRunLock,
   getUseBlocker,
+  sweepRemoteTips,
   useBlockerLogFields,
+  type RemoteTipsReader,
+  type UseBlocker,
 } from '@archon/core/services/cleanup/run-lock';
 import {
   listEnvironments,
@@ -136,10 +140,17 @@ async function reportCleanupReconciliation(): Promise<void> {
 
 type StaleEnvironment = Awaited<ReturnType<typeof isolationDb.findStaleEnvironments>>[number];
 
+function skipInUse(env: StaleEnvironment, blocker: UseBlocker): 'skipped' {
+  getLog().info({ envId: env.id, ...useBlockerLogFields(blocker) }, `skip_stale_${blocker.reason}`);
+  console.log(`  Status: Skipped — ${blocker.display}`);
+  return 'skipped';
+}
+
 async function cleanupStaleWorktree(
   env: StaleEnvironment,
   daysStale: number,
-  provider: ReturnType<typeof getIsolationProvider>
+  provider: ReturnType<typeof getIsolationProvider>,
+  remoteTips: RemoteTipsReader
 ): Promise<'cleaned' | 'skipped' | 'failed'> {
   console.log(`\nCleaning: ${env.branch_name ?? env.workflow_id}`);
   console.log(`  Path: ${env.working_path}`);
@@ -151,16 +162,9 @@ async function cleanupStaleWorktree(
     const lock = await getCleanupRunLock(env, toRepoPath(env.codebase_default_cwd), {
       kind: 'stale',
       staleDays: daysStale,
+      remoteTips,
     });
-    if (lock.kind === 'locked') {
-      const { blocker } = lock;
-      getLog().info(
-        { envId: env.id, ...useBlockerLogFields(blocker) },
-        `skip_stale_${blocker.reason}`
-      );
-      console.log(`  Status: Skipped — ${blocker.display}`);
-      return 'skipped';
-    }
+    if (lock.kind === 'locked') return skipInUse(env, lock.blocker);
     if (lock.kind === 'unpushed') {
       getLog().warn(
         { envId: env.id, ...(lock.runId ? { runId: lock.runId } : {}) },
@@ -170,7 +174,14 @@ async function cleanupStaleWorktree(
       return 'skipped';
     }
 
-    const result = await isolationDb.withWorktreeRegistration(env, async markDestroyed => {
+    const removal = await isolationDb.withWorktreeRegistration<
+      { kept: UseBlocker } | { removed: Awaited<ReturnType<typeof provider.destroy>> }
+    >(env, async markDestroyed => {
+      // The lock above was read before this claim, and it released a failed run. A run that
+      // started since then is not refused by the claim, so use is read again, as
+      // removeEnvironment does: returning releases the claim and keeps the checkout.
+      const inUse = await getActiveUseBlocker(env.id);
+      if (inUse) return { kept: inUse };
       const result = await provider.destroy(env.working_path, {
         // A stale environment's branch is deleted only when the environment created it;
         // an existing branch it checked out may hold commits that exist nowhere else.
@@ -188,9 +199,10 @@ async function cleanupStaleWorktree(
         );
       }
       await markDestroyed();
-      return result;
+      return { removed: result };
     });
-    for (const warning of result.warnings) console.log(`  Warning: ${warning}`);
+    if ('kept' in removal) return skipInUse(env, removal.kept);
+    for (const warning of removal.removed.warnings) console.log(`  Warning: ${warning}`);
     console.log(
       lock.kind === 'released'
         ? `  Status: Cleaned (failed run ${lock.runId.slice(0, 8)} released: ${lock.reason})`
@@ -254,9 +266,10 @@ export async function isolationCleanupCommand(daysStale = 7): Promise<0 | 1> {
   }
 
   const provider = getIsolationProvider();
+  const remoteTips = sweepRemoteTips();
   const counts = { cleaned: 0, skipped: 0, failed: 0 };
   for (const env of staleEnvs) {
-    counts[await cleanupStaleWorktree(env, daysStale, provider)]++;
+    counts[await cleanupStaleWorktree(env, daysStale, provider, remoteTips)]++;
   }
 
   console.log(
@@ -384,7 +397,9 @@ export async function isolationCleanupMergedCommand(
 ): Promise<0 | 1> {
   const { json = false, ...sweepOptions } = options;
   if (!json)
-    console.log('Finding worktrees covered by Git integration or eligible pull requests...');
+    console.log(
+      "Finding worktrees covered by Git integration or eligible pull requests, and ended runs' worktrees whose commits are all on the remote..."
+    );
 
   const { codebases } = await listEnvironments();
 

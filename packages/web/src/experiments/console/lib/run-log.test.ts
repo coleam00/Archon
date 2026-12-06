@@ -3,6 +3,7 @@ import {
   buildRunLog,
   nodeTurns,
   pairProviderToolCalls,
+  runToolCalls,
   type LogEntry,
   type RunLogInput,
   type Turn,
@@ -124,7 +125,9 @@ function build(
 function turnShape(turn: Turn): (string | null)[] {
   return [
     turn.text,
-    ...turn.items.map(item => (item.kind === 'tool' ? item.call.name : item.event.hookName)),
+    ...turn.items.map(item =>
+      item.kind === 'tool' ? (item.call.name ?? null) : item.event.hookName
+    ),
   ];
 }
 
@@ -139,6 +142,82 @@ function shape(entries: readonly LogEntry[]): unknown[] {
 }
 
 describe('pairProviderToolCalls', () => {
+  test('pairs a refusal with its tool and retains the provider reason', () => {
+    const paired = pairProviderToolCalls(
+      new Map([
+        [
+          'build',
+          step('build', [
+            {
+              type: 'tool_call',
+              toolCallId: 'denied-call',
+              name: 'Bash',
+              rawInput: { command: 'write report' },
+            },
+            {
+              type: 'tool_call_update',
+              toolCallId: 'denied-call',
+              status: 'failed',
+              refused: true,
+              output: 'Provider policy denied this call',
+            },
+          ]),
+        ],
+      ])
+    );
+    expect(paired[0]?.call).toEqual({
+      name: 'Bash',
+      input: { command: 'write report' },
+      status: 'failed',
+      refused: true,
+      output: 'Provider policy denied this call',
+      durationMs: 0,
+    });
+  });
+
+  test('shows a refusal the turn never started as its own row, without inventing a start', () => {
+    const events: RunProviderEvents = new Map([
+      [
+        'build',
+        step('build', [
+          {
+            type: 'tool_call_update',
+            toolCallId: 'declined-background',
+            status: 'failed',
+            refused: true,
+            output: 'declined by the operator',
+          },
+        ]),
+      ],
+    ]);
+
+    const paired = pairProviderToolCalls(events);
+    expect(paired).toHaveLength(1);
+    expect(paired[0]?.nodeId).toBe('build');
+    expect(paired[0]?.timestamp).toBe(at(1));
+    expect(paired[0]?.call).toEqual({
+      input: undefined,
+      status: 'failed',
+      refused: true,
+      output: 'declined by the operator',
+    });
+    expect(paired[0]?.call.name).toBeUndefined();
+    expect(paired[0]?.call.durationMs).toBeUndefined();
+    expect(runToolCalls([], events).count).toBe(1);
+  });
+
+  test('an ordinary update with no start is still not shown', () => {
+    const paired = pairProviderToolCalls(
+      new Map([
+        [
+          'build',
+          step('build', [{ type: 'tool_call_update', toolCallId: 'lost', status: 'completed' }]),
+        ],
+      ])
+    );
+    expect(paired).toEqual([]);
+  });
+
   test('pairs two concurrent calls of one tool by id, not by name or order', () => {
     const events: RunProviderEvents = new Map([
       [
@@ -263,6 +342,35 @@ describe('nodeTurns', () => {
       ['Now the triage report.', 'Bash'],
       ['Continued in one block.'],
     ]);
+  });
+
+  test('a refusal the turn never started is an item of its turn', () => {
+    const turns = nodeTurns(
+      'build',
+      step('build', [
+        say('The command was declined.'),
+        {
+          type: 'tool_call_update',
+          toolCallId: 'declined-background',
+          status: 'failed',
+          refused: true,
+          output: 'declined by the operator',
+        },
+      ]),
+      true
+    );
+
+    expect(turns.map(turnShape)).toEqual([['The command was declined.', null]]);
+    const item = turns[0]?.items[0];
+    expect(item?.kind).toBe('tool');
+    if (item?.kind === 'tool') {
+      expect(item.call).toEqual({
+        input: undefined,
+        status: 'failed',
+        refused: true,
+        output: 'declined by the operator',
+      });
+    }
   });
 
   test('a new attempt opens a new turn, and a call before any text opens one with no text', () => {

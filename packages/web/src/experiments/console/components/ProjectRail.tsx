@@ -6,9 +6,11 @@ import { ProjectRow } from './ProjectRow';
 import { EnvVarsDialog } from './EnvVarsDialog';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
+import { waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
+import { withBasePath } from '@/lib/base-path';
 
 interface ProjectRailProps {
   onAddProject: () => void;
@@ -145,17 +147,16 @@ export function RailForgeCounts({ projectId }: { projectId: string }): ReactElem
 }
 
 /**
- * The Needs you link with how many things wait: the paused runs, lost owners and asks the
- * Needs you page lists, counted from the same read. It is its own cache entry, outside the
+ * The Needs you link with how many things wait: what the Needs you page lists, counted from
+ * the same read by the same `waitingCount`. It is its own cache entry, outside the
  * `runs` keys every run event refetches, and only the attention stream refreshes it. So the
  * count costs one attention list request when the Console opens and one each time something
  * starts or stops waiting, whatever page is open.
  */
 function NeedsYouLink(): ReactElement {
-  const { data: count = 0 } = useEntity<number>(K.needsYouCount, async () => {
-    const waiting = await skill.listRunsNeedingAttention();
-    return waiting.runs.length + waiting.ownerLost.length + waiting.asks.length;
-  });
+  const { data: count = 0 } = useEntity<number>(K.needsYouCount, async () =>
+    waitingCount(await skill.listRunsNeedingAttention())
+  );
   return (
     <RailNavLink
       to="/console/needs-you"
@@ -270,7 +271,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
       <div className="px-3.5 pb-2.5 pt-4">
         <div className="flex items-center gap-2.5 px-1 pb-4">
           <img
-            src="/favicon.png"
+            src={withBasePath('/favicon.png')}
             alt=""
             aria-hidden="true"
             width={22}

@@ -11,8 +11,7 @@ import {
   mutableRunMetadata,
   SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/run-metadata';
-import type { IWorkflowStore } from '@archon/workflows/store';
-import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
+import { type IWorkflowStore, cancelledByNodeMetadata } from '@archon/workflows/store';
 import {
   claimedFailureStatuses,
   sourceReleaseMetadata,
@@ -47,18 +46,18 @@ import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
-import {
-  heldItemRefusal,
-  installHoldRefusal,
-  runLimitRefusal,
-  type TransactionQuery,
-} from './resource-slots';
+import { claimAdmissionRefusal, runLimitRefusal, type TransactionQuery } from './resource-slots';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getWorkflowRunStatus } from './workflow-run-reads';
-import { getLog, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
+import {
+  claimCheckoutReleased,
+  getLog,
+  lockedRunRow,
+  normalizeMetadata,
+} from './workflow-run-shared';
 import {
   insertTerminalWorkflowEvent,
   observeRunTerminalArtifacts,
@@ -225,31 +224,6 @@ export async function createWorkflowRun(data: WorkflowRunInsert): Promise<Workfl
   }
 }
 
-async function isPending(query: TransactionQuery, id: string): Promise<boolean> {
-  const run = await query<{ status: string }>(
-    'SELECT status FROM remote_agent_workflow_runs WHERE id = $1',
-    [id]
-  );
-  return run.rows[0]?.status === 'pending';
-}
-
-/**
- * True when the checkout the run in `remote_agent_workflow_runs` starts from (its path, or
- * `$2`) has worktree records and none is active, or one is being removed: no claim may start
- * it. The claim and its refusal read the same fragment.
- */
-function claimCheckoutReleased(): string {
-  return `EXISTS (
-            SELECT 1 FROM remote_agent_isolation_environments e
-             WHERE e.provider = 'worktree'
-               AND e.codebase_id = remote_agent_workflow_runs.codebase_id
-               AND e.working_path = COALESCE(remote_agent_workflow_runs.working_path, CAST($2 AS TEXT))
-             GROUP BY e.working_path
-            HAVING SUM(CASE WHEN e.status = 'active' THEN 1 ELSE 0 END) = 0
-                OR SUM(CASE WHEN e.status = 'active' AND ${getDialect().jsonText('e.metadata', WORKTREE_REMOVAL_OWNER)} IS NOT NULL THEN 1 ELSE 0 END) > 0
-          )`;
-}
-
 /**
  * True when run `$1` has no start request (a hand start), or its request is admitted and
  * still holds its resource slot. The claim and its refusal read the same fragment.
@@ -284,12 +258,7 @@ export async function claimPendingWorkflowRun(
   workingPath?: string
 ): Promise<WorkflowRun | null> {
   return getDatabase().withTransaction(async query => {
-    // The run limit goes last, so a start it refuses waits for nothing else. Only a pending run
-    // is about to execute: a start cancelled while it waits learns that from this claim.
-    const held =
-      (await installHoldRefusal(query, id)) ??
-      (await heldItemRefusal(query, id, ['pending'])) ??
-      ((await isPending(query, id)) ? await runLimitRefusal(query, id) : undefined);
+    const held = await claimAdmissionRefusal(query, id);
     if (held) throw held;
     const checkoutReleased = claimCheckoutReleased();
     const admissionHeld = claimAdmissionHeld();
@@ -614,16 +583,16 @@ export async function cancelWorkflowRun(
   event?: WorkflowCancellationEventDetails,
   options?: { pendingOnly?: true }
 ): Promise<{ cancelled: boolean }> {
-  const dialect = getDialect();
+  const byNode = cancelledByNodeMetadata(event);
   let result: Awaited<ReturnType<IDatabase['query']>>;
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
       const update = await query(
         `UPDATE remote_agent_workflow_runs
-         SET status = 'cancelled', completed_at = ${dialect.now()}
+         SET status = 'cancelled', completed_at = ${getDialect().now()}${byNode ? `, metadata = CASE WHEN status = 'failed' THEN metadata ELSE ${getDialect().jsonMerge('metadata', CANCELLATION_NOOP_WORKFLOW_STATUSES.length + 2)} END` : ''}
          WHERE id = $1 AND status NOT IN (${CANCELLATION_NOOP_WORKFLOW_STATUSES.map((_, index) => `$${index + 2}`).join(', ')})${options?.pendingOnly ? " AND status = 'pending'" : ''}`,
-        [id, ...CANCELLATION_NOOP_WORKFLOW_STATUSES]
+        [id, ...CANCELLATION_NOOP_WORKFLOW_STATUSES, ...(byNode ? [JSON.stringify(byNode)] : [])]
       );
       if ((update.rowCount ?? 0) > 0) {
         const { step_name, ...data } = event ?? {};

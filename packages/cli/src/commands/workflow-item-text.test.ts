@@ -18,6 +18,7 @@ const read: ItemRead = {
       observes: false,
       startedAt: '2026-11-01T09:00:00.000Z',
       completedAt: '2026-11-01T09:30:00.000Z',
+      cancelledByNode: null,
       cause: null,
       awaitingExecution: null,
       startLimit: null,
@@ -27,6 +28,7 @@ const read: ItemRead = {
       hasResult: true,
       resultCommit: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
       changeSize: null,
+      prHead: null,
     },
   ],
   queued: [
@@ -335,6 +337,7 @@ test('an admitted start shows the execute command only when nobody runs it', () 
             hasResult: false,
             resultCommit: null,
             changeSize: null,
+            prHead: null,
             awaitingExecution: { requestId, hostId: 'host', state, executor },
           },
         ],

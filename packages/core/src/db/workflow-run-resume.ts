@@ -26,13 +26,14 @@ import {
   WorkflowItemHeldError,
   WorkflowResourceBusyError,
   RunLimitError,
+  ResumeCheckoutReleasedError,
   pauseCursorMatches,
   requireOwnerlessLease,
   resumeCursorMatches,
   type PauseCursor,
   type ResumeClaimCursor,
 } from '@archon/workflows/store';
-import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
+import { getDatabase, getDialect, pool } from './connection';
 import {
   addResourceSlotHolder,
   heldItemRefusal,
@@ -51,13 +52,13 @@ import {
   UNKNOWN_OUTCOME_EVENT_TYPES,
 } from '@archon/workflows/unknown-outcome';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
-import { getLog, normalizeMetadata } from './workflow-run-shared';
+import { claimCheckoutReleased, getLog, normalizeMetadata } from './workflow-run-shared';
 
 /**
  * List every resumable (failed/paused) run of a workflow scoped to (parent conversation,
  * codebase). The orchestrator (all platforms) continues one only when it is the single run a
  * chat message could continue; with more than one it continues none and lists them. Codebase
- * scope prevents cross-project resume on persistent chat conversation IDs (Telegram chat_id,
+ * scope prevents cross-project resume on persistent chat conversation IDs (chat_id,
  * Slack thread, etc.).
  *
  * The order (paused first, then newest within a status) only orders that listing.
@@ -95,12 +96,6 @@ type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_a
 
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
-  // Acquire the SQLite writer lock before taking a snapshot. Without this,
-  // another process can commit between the SELECT and our first UPDATE and
-  // make the deferred transaction fail its read-to-write upgrade.
-  if (getDatabaseType() === 'sqlite') {
-    await query('UPDATE remote_agent_workflow_runs SET id = id WHERE id = $1', [id]);
-  }
   const priorRows = await query<PriorRunRow>(
     `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
        FROM remote_agent_workflow_runs w
@@ -123,6 +118,33 @@ function priorMatchesCursor(prior: PriorRunRow, cursor: ResumeClaimCursor | unde
       cursor
     )
   );
+}
+
+/**
+ * Whether the checkout run `id` runs in is released (`claimCheckoutReleased`): every worktree
+ * record of it is destroyed, or cleanup's removal claim is set on one. The checkout's records
+ * are locked first, in their own statement, so a removal claim waits for this transaction:
+ * either the claim committed before and is read here, or it lands after the resume commits
+ * and removal's re-read (`getActiveUseBlocker`) sees the run running. Without the lock, a
+ * PostgreSQL READ COMMITTED snapshot could let an uncommitted resume and the claim pass each
+ * other. SQLite's write transaction gives the same order, and `rowLock` is empty there.
+ * Locks run row (`lockPriorRun`) before records; removal locks only records.
+ */
+async function checkoutReleasedForResume(query: TransactionQuery, id: string): Promise<boolean> {
+  await query(
+    `SELECT e.id FROM remote_agent_isolation_environments e
+       JOIN remote_agent_workflow_runs r ON r.id = $1
+      WHERE e.provider = 'worktree'
+        AND e.codebase_id = r.codebase_id
+        AND e.working_path = r.working_path
+      ORDER BY e.id${getDialect().rowLock('e')}`,
+    [id]
+  );
+  const { rows } = await query<{ released: boolean | number }>(
+    `SELECT ${claimCheckoutReleased()} AS released FROM remote_agent_workflow_runs WHERE id = $1`,
+    [id, null]
+  );
+  return Boolean(rows[0]?.released);
 }
 
 /** Whether the run's stored records, read in the claim's transaction, hold a live unknown outcome. */
@@ -279,6 +301,7 @@ export async function resumeWorkflowRun(
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
     | { retired: string }
+    | { checkoutReleased: true }
     | { admitted: WorkflowRun };
   try {
     updateResult = await getDatabase().withTransaction(async query => {
@@ -296,6 +319,11 @@ export async function resumeWorkflowRun(
       // An automatic claim never continues a run holding a live unknown outcome.
       if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
         return { rowCount: 0 };
+      // Removal's re-read counts paused and running runs but not failed ones, so a failed
+      // run's resume is the start that must read the removal claim itself. Refused before
+      // any write, so the run stays failed.
+      if (prior.status === 'failed' && (await checkoutReleasedForResume(query, id)))
+        return { checkoutReleased: true };
       // A paused or running run still holds its item; a failed one gave it up.
       const held =
         prior.status === 'failed' && prior.item_id != null
@@ -318,6 +346,7 @@ export async function resumeWorkflowRun(
   }
   if ('busy' in updateResult) throw updateResult.busy;
   if ('retired' in updateResult) throw new RunFilesRetiredError(updateResult.retired);
+  if ('checkoutReleased' in updateResult) throw new ResumeCheckoutReleasedError(id);
 
   if ('rowCount' in updateResult) {
     // CAS miss: the row is no longer resumable — deleted, terminal, or already
@@ -429,9 +458,6 @@ export async function releasePausedRunSlot(
   cursor: PauseCursor
 ): Promise<{ released: boolean }> {
   return getDatabase().withTransaction(async query => {
-    if (getDatabaseType() === 'sqlite') {
-      await query('UPDATE remote_agent_workflow_runs SET id = id WHERE id = $1', [id]);
-    }
     const rows = await query<{ status: string; metadata: unknown; resource_key: string | null }>(
       `SELECT w.status, w.metadata, q.resource_key
          FROM remote_agent_workflow_runs w

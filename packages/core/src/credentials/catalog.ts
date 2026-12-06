@@ -36,8 +36,8 @@ export interface VendorCatalogEntry {
 
 /**
  * Build the vendor catalog from the registry's static credential declarations.
- * Agents with a `dynamic` catalog (OpenCode) contribute nothing here — their
- * surface is resolved at runtime via their own introspection endpoint.
+ * Agents with a `dynamic` catalog contribute nothing here — they resolve their
+ * credentials at runtime.
  *
  * Throws when a registration declares an `api_key` vendor the delivery map
  * cannot deliver — that is a registration bug and must fail loud, not surface

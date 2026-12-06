@@ -41,6 +41,7 @@ const forgeOperationDescriptions = {
   'pr.threads': 'Read every review thread with its comments, creation times and resolution',
   'pr.merge-state':
     'Read how far a pull request is behind its base branch and whether it merges into it',
+  'pr.head': "Read a pull request's head commit and the ref that fetches it",
   'pr.files': 'Read every file a pull request changes, with its patch',
   'repo.file': "Read one file's text at a commit",
   'pr.thread.reply': 'Reply on one review thread and verify the reply',

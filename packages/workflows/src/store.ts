@@ -146,6 +146,17 @@ export interface MetricRecordRow {
 }
 
 /**
+ * What a stopped-item read covers (`IWorkflowStore.listStoppedItemRuns`): the stops among
+ * `runs`, and the stop of each item in `items` whose last step (not an `observes: true` run)
+ * stopped it. A reader names the items whose stops a change may show or hide
+ * (`itemsAffectedBy`).
+ */
+export interface StoppedItemRunsScope {
+  runs: readonly string[];
+  items: readonly string[];
+}
+
+/**
  * Every metric completion on the install, in the order it was recorded, across runs. Rows
  * are raw: which completions count, for which codebase, and what a record means, is
  * decided once in `queryMetrics`.
@@ -345,10 +356,14 @@ export interface IWorkflowStore
     input: import('./schemas/item-priority').ItemPriorityTarget
   ): Promise<{ priority: import('./schemas/item-priority').ItemPriority | null } | null>;
   /**
-   * Every link from or to an item, ended ones included, in recording order. A row that does
-   * not read is reported as unreadable in its place, not thrown.
+   * Every link from or to an item, ended ones included, in recording order; with `active`,
+   * only those not ended. A row that does not read is reported as unreadable in its place,
+   * not thrown.
    */
-  listItemLinks(itemId: string): Promise<import('./schemas/item-link').ItemLinkRead[]>;
+  listItemLinks(
+    itemId: string,
+    filter?: { active: true }
+  ): Promise<import('./schemas/item-link').ItemLinkRead[]>;
   /**
    * Record a link between the items two keys name in a project, writing each on first use.
    * An active link of the same kind and direction is returned with `created: false`.
@@ -411,9 +426,11 @@ export interface IWorkflowStore
   withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult>;
   /**
    * Steps (not `observes: true` runs) that stopped their item while its last step, and every
-   * run that failed with stop reason `outcome_unknown` until resumed or abandoned.
+   * run that failed with stop reason `outcome_unknown` until resumed or abandoned. With
+   * `scope`, only those the whole read would return that it covers, in the whole read's
+   * order; a scope that covers nothing returns none without reading.
    */
-  listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[]>;
+  listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /** Top-level `pending`, `running` or `paused` runs, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
@@ -513,6 +530,11 @@ export interface IWorkflowStore
   getWorkflowRun(id: string): Promise<WorkflowRun | null>;
   /** The runs with these ids, in no particular order; an id with no run is absent. */
   getWorkflowRunsByIds(ids: readonly string[]): Promise<WorkflowRun[]>;
+  /**
+   * The items the runs with these ids belong to (each one's root's `item_id`), each once. Only
+   * the association is read, so a run whose row does not otherwise read still names its item.
+   */
+  getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
   /**
    * Find the workflow run currently holding the lock on `workingPath`.
    *
@@ -813,10 +835,10 @@ export interface IWorkflowStore
    */
   releaseWritebackClaim(id: string): Promise<void>;
   /**
-   * Atomically cancel the run and persist its matching lifecycle event.
-   * `pendingOnly` cancels only a run still pending, so a caller that has not claimed the
-   * run never cancels one another process claimed meanwhile; a mismatch writes nothing.
-   * Reports terminal telemetry after a won commit (see completeWorkflowRun).
+   * Atomically cancel the run and persist its matching lifecycle event; a won `halt_node` cancel also
+   * writes `cancelled_by_node` unless the run failed. `pendingOnly` cancels only a run still pending,
+   * so a caller that has not claimed the run never cancels one another process claimed meanwhile; a
+   * mismatch writes nothing. Reports terminal telemetry after a won commit (see completeWorkflowRun).
    */
   cancelWorkflowRun(
     id: string,

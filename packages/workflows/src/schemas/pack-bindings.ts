@@ -71,11 +71,14 @@ const bindingShape = {
    * How many times this binding may start its stage on one item. `reset_on`, a workflow of
    * this pack, starts the count again when a run of it completes on the item; without it
    * the count never resets by itself. Every file the binding is written as shares one count.
+   * `at_limit`, a workflow of this pack, starts on the item in place of a start the limit
+   * refuses, with that start's inputs and uncounted under the limit.
    */
   limit: z
     .object({
       starts: startLimitSchema.shape.starts,
       reset_on: z.string().min(1).optional(),
+      at_limit: z.string().min(1).optional(),
     })
     .strict()
     .optional(),
@@ -92,12 +95,15 @@ export const packTimerBindingSchema = z
 const checkoutTakesDefaultIsolation = {
   check: (binding: {
     isolation: { kind: string };
+    checkout?: string;
     run_ended?: { checkout?: string };
     asks_settled?: { checkout?: string };
     wake?: { checkout?: string };
   }): boolean =>
-    (binding.run_ended?.checkout ?? binding.asks_settled?.checkout ?? binding.wake?.checkout) ===
-      undefined || binding.isolation.kind === 'default',
+    (binding.checkout ??
+      binding.run_ended?.checkout ??
+      binding.asks_settled?.checkout ??
+      binding.wake?.checkout) === undefined || binding.isolation.kind === 'default',
   message: {
     message: "with checkout, isolation must be left out: the engine picks the start's lane",
     path: ['isolation'],
@@ -135,6 +141,12 @@ export const packEventBindingSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * `pr-head` starts the stage in a read-only checkout of its own at the head of the pull
+     * request the event is about, as the forge's `pr.head` reports it. The source plugin
+     * checks that `event` matches only pull requests.
+     */
+    checkout: z.literal('pr-head').optional(),
   })
   .strict()
   .refine(checkoutTakesDefaultIsolation.check, checkoutTakesDefaultIsolation.message);

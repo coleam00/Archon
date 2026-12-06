@@ -43,6 +43,8 @@ import {
   workItemCommentSchema,
   prMergeStateRequestSchema,
   prMergeStateSchema,
+  prHeadRequestSchema,
+  prHeadSchema,
   prFileSchema,
   prFilesRequestSchema,
   prFilesSchema,
@@ -359,6 +361,7 @@ const auditResponseSchema = z.discriminatedUnion('ok', [
       z.object({ op: checksRequestSchema.shape.op, value: checksObservationSchema }),
       z.object({ op: checksCommitRequestSchema.shape.op, value: commitChecksObservationSchema }),
       z.object({ op: prMergeStateRequestSchema.shape.op, value: prMergeStateSchema }),
+      z.object({ op: prHeadRequestSchema.shape.op, value: prHeadSchema }),
       z.object({
         op: workItemCommentsRequestSchema.shape.op,
         value: workItemCommentsSchema.extend({

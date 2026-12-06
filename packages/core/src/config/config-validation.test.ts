@@ -90,20 +90,6 @@ assistants:
       });
     });
 
-    // Archon owns the embedded OpenCode runtime, so a server URL has no consumer.
-    test('rejects an OpenCode server URL as an unknown setting', async () => {
-      mockFsReadFile.mockResolvedValue(`
-assistants:
-  opencode:
-    model: anthropic/claude-3-5-sonnet
-    baseUrl: http://localhost:4096
-`);
-
-      await expect(loadGlobalConfig()).rejects.toThrow(
-        /assistants\.opencode\.baseUrl.*unknown provider setting/
-      );
-    });
-
     test.each([
       ['an empty assistants block', 'assistants:\n'],
       ['an empty provider block', 'assistants:\n  codex:\n'],

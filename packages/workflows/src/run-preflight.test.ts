@@ -469,15 +469,6 @@ test('continuation retains launch AI values while native settings and environmen
         additionalDirectories: ['/launch/context'],
         codexBinaryPath: '/launch/codex',
       },
-      copilot: {
-        model: 'gpt-launch',
-        modelReasoningEffort: 'high',
-        copilotCliPath: '/launch/copilot',
-        configDir: '/launch/home',
-        enableConfigDiscovery: false,
-        useLoggedInUser: false,
-        logLevel: 'error',
-      },
       pi: { model: 'openai/native', env: { TOKEN: 'launch-secret' } },
     }),
     tiers: { small: { provider: 'claude', model: 'haiku' } },
@@ -498,15 +489,6 @@ test('continuation retains launch AI values while native settings and environmen
         webSearchMode: 'live',
         additionalDirectories: ['/live/context'],
         codexBinaryPath: '/live/codex',
-      },
-      copilot: {
-        model: 'gpt-live',
-        modelReasoningEffort: 'low',
-        copilotCliPath: '/live/copilot',
-        configDir: '/live/home',
-        enableConfigDiscovery: true,
-        useLoggedInUser: true,
-        logLevel: 'debug',
       },
       pi: { env: { TOKEN: 'live-secret' } },
     }),
@@ -534,21 +516,8 @@ test('continuation retains launch AI values while native settings and environmen
     additionalDirectories: ['/live/context'],
     codexBinaryPath: '/live/codex',
   });
-  expect(resumed.config.assistants.copilot).toEqual({
-    model: 'gpt-launch',
-    modelReasoningEffort: 'high',
-    copilotCliPath: '/live/copilot',
-    configDir: '/live/home',
-    enableConfigDiscovery: true,
-    useLoggedInUser: true,
-    logLevel: 'debug',
-  });
   expect(launch.aiConfigurationSnapshot.assistants.claude).toEqual({ model: 'sonnet' });
   expect(launch.aiConfigurationSnapshot.assistants.codex).toEqual({
-    model: 'gpt-launch',
-    modelReasoningEffort: 'high',
-  });
-  expect(launch.aiConfigurationSnapshot.assistants.copilot).toEqual({
     model: 'gpt-launch',
     modelReasoningEffort: 'high',
   });
@@ -714,15 +683,6 @@ test('a run needing an unset default fails in preflight before provider executio
   await expect(
     prepareRunAiConfiguration(
       { ...deps, providers: { get: () => undefined, list: () => [] } },
-      workflow,
-      '/project'
-    )
-  ).rejects.toThrow('No providers installed. Run: archon provider add <claude|codex|pi>');
-  const deprecatedOnly = providerRegistry.list().filter(provider => provider.deprecationNotice);
-  expect(deprecatedOnly.map(provider => provider.id).sort()).toEqual(['copilot', 'opencode']);
-  await expect(
-    prepareRunAiConfiguration(
-      { ...deps, providers: { get: () => undefined, list: () => deprecatedOnly } },
       workflow,
       '/project'
     )

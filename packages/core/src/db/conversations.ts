@@ -6,7 +6,7 @@ import type { UpdateConversationInput } from '../schemas/conversation';
  */
 import { lockConversationOwnership } from './conversation-ownership';
 import { listConversationDetachBlockers } from './workflows';
-import { pool, getDialect, getDatabase, getDatabaseType } from './connection';
+import { pool, getDialect, getDatabase } from './connection';
 import { visibilityWhere, type ConversationVisibility } from './conversation-visibility';
 import type { Codebase, Conversation } from '../types';
 import { ConversationNotFoundError } from '../types';
@@ -89,7 +89,7 @@ export async function getOrCreateConversation(
     return existing.rows[0];
   }
 
-  // Check if we should inherit from a parent conversation (e.g., Discord thread inheriting from parent channel)
+  // Check if we should inherit from a parent conversation (e.g., a chat thread inheriting from its parent channel)
   let inheritedCodebaseId: string | null = null;
   let inheritedCwd: string | null = null;
   let assistantType: string | undefined;
@@ -297,10 +297,6 @@ export async function detachConversationProject(input: {
   parentPlatformId?: string;
 }): Promise<ConversationDetachResult> {
   return getDatabase().withTransaction(async query => {
-    // SQLite must acquire its writer lock before the parent lookup creates a read snapshot.
-    if (getDatabaseType() === 'sqlite') {
-      await lockConversationOwnership(query, [input.conversationId]);
-    }
     const findParent = async (): Promise<Conversation | undefined> => {
       if (!input.parentPlatformId) return undefined;
       const result = await query<Conversation>(

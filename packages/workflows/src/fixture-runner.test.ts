@@ -273,6 +273,7 @@ describe('parseFixtureFile', () => {
       inputs: { branch: 'task-123' },
       'resolved-text-contains': { 'node-a': 'task-123' },
       'wait-labels': { 'node-a': { stage: 'deliver' } },
+      'session-continues': { 'node-a': 'node-b' },
     };
     expect(parseFixtureFile(Bun.YAML.stringify({ fixture: declaration }), 'x').declaration).toEqual(
       declaration
@@ -1217,6 +1218,177 @@ describe('runFixtures', () => {
     });
 
     expect(report.passed).toBe(1);
+  });
+
+  it.each([
+    { expected: 'corrections__archon_resume__implement', passes: true },
+    { expected: 'implement', passes: false },
+  ])('asserts the session a named resume continues ($passes)', async ({ expected, passes }) => {
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: implement',
+        '    prompt: implement',
+        '  - id: fix',
+        '    prompt: fix',
+        '    context: { resume: implement }',
+        '    depends_on: [implement]',
+        '  - id: corrections',
+        '    depends_on: [fix]',
+        '    loop_group:',
+        '      until: DONE',
+        '      max_iterations: 2',
+        '      on_exhausted: complete',
+        '      nodes:',
+        '        - id: owner',
+        '          prompt: owner',
+        '          context: { resume: implement }',
+        '  - id: report',
+        '    prompt: report',
+        '    context: { resume: implement }',
+        '    depends_on: [corrections]',
+      ].join('\n'),
+      body: [
+        'fixture:',
+        '  session-continues:',
+        '    fix: implement',
+        '    owner: fix',
+        `    report: ${expected}`,
+        'implement: done',
+        'fix: done',
+        'owner: working',
+        'report: done',
+      ].join('\n'),
+    });
+
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+
+    expect(report.results[0]).toMatchObject({
+      pass: passes,
+      outcome: 'completed',
+      ...(passes
+        ? {}
+        : {
+            failureReason:
+              "expected node 'report' to continue 'implement', but it continues 'corrections__archon_resume__implement'",
+          }),
+    });
+  });
+
+  it('fails a named resume whose fork point left no session, as the executor does', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: implement',
+        '    prompt: implement',
+        '  - id: report',
+        '    prompt: report',
+        '    context: { resume: implement }',
+        '    depends_on: [implement]',
+        '    trigger_rule: all_done',
+      ].join('\n'),
+      body: [
+        'fixture:',
+        '  expect: failed',
+        '  fail-node: [implement, report]',
+        'report: done',
+      ].join('\n'),
+    });
+
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+
+    expect(report.results[0]).toMatchObject({ pass: true, outcome: 'failed' });
+    expect(report.results[0]?.nodeFailures).toContainEqual({
+      nodeId: 'report',
+      reason:
+        "Node 'report' cannot resume 'implement': the completed source has no available provider session.",
+    });
+  });
+
+  it('models a joining loop owner as the export, as the executor does', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: s',
+        '    prompt: s',
+        '  - id: g',
+        '    depends_on: [s]',
+        '    loop_group:',
+        '      until: DONE',
+        '      max_iterations: 2',
+        '      on_exhausted: complete',
+        '      nodes:',
+        '        - { id: a, prompt: a, context: { resume: s } }',
+        '        - { id: b, prompt: b, context: { resume: s } }',
+        '        - { id: join, prompt: j, context: { resume: s }, depends_on: [a, b] }',
+        '  - id: report',
+        '    prompt: report',
+        '    context: { resume: s }',
+        '    depends_on: [g]',
+      ].join('\n'),
+      body: [
+        'fixture:',
+        '  session-continues:',
+        '    report: g__archon_resume__s',
+        's: done',
+        'a: done',
+        'b: done',
+        'join: done',
+        'report: done',
+      ].join('\n'),
+    });
+
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+
+    expect(report.results[0]).toMatchObject({ pass: true, outcome: 'completed' });
+  });
+
+  it('models the session two loop owners both forked, as the executor exports it', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: s',
+        '    prompt: s',
+        '  - id: g',
+        '    depends_on: [s]',
+        '    loop_group:',
+        '      until: DONE',
+        '      max_iterations: 1',
+        '      on_exhausted: complete',
+        '      nodes:',
+        '        - { id: a, prompt: a, context: { resume: s } }',
+        '        - { id: b, prompt: b, context: { resume: s }, depends_on: [a] }',
+        '        - { id: c, prompt: c, context: { resume: s }, depends_on: [a] }',
+        '  - id: report',
+        '    prompt: report',
+        '    context: { resume: s }',
+        '    depends_on: [g]',
+      ].join('\n'),
+      body: [
+        'fixture:',
+        '  session-continues:',
+        '    b: a',
+        '    c: a',
+        '    report: g__archon_resume__s',
+        's: done',
+        'a: done',
+        'b: done',
+        'c: done',
+        'report: done',
+      ].join('\n'),
+    });
+
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+
+    expect(report.results[0]).toMatchObject({ pass: true, outcome: 'completed' });
   });
 
   it.each([

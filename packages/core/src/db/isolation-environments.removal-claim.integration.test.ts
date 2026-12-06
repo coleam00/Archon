@@ -19,6 +19,7 @@ import {
   WorktreeRemovalInProgressError,
   type IsolationEnvironmentRow,
 } from '@archon/isolation';
+import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
 const paths = { ...(await import('@archon/paths')) };
 mock.module('@archon/paths', () => ({
@@ -34,6 +35,8 @@ mock.module('@archon/paths', () => ({
 }));
 
 const root = mkdtempSync(join(tmpdir(), 'removal-claim-'));
+// Resume reads the install's run limit; a scratch home keeps it off the operator's config.
+process.env.ARCHON_HOME = root;
 const dbPath = join(root, 'archon.db');
 const { SqliteAdapter, sqliteDialect } = await import('./adapters/sqlite');
 const db = new SqliteAdapter(dbPath);
@@ -50,6 +53,8 @@ mock.module('./connection', () => ({
 const { create, getById, markWorktreeDestroyed, updateMetadata, withWorktreeRegistration } =
   await import('./isolation-environments');
 const { claimPendingWorkflowRun } = await import('./workflow-run-transitions');
+const { resumeWorkflowRun } = await import('./workflow-run-resume');
+const { getEnvUse } = await import('./isolation-env-users');
 
 afterAll(async () => {
   await db.close();
@@ -73,6 +78,10 @@ function createEnv(workflowId: string, workingPath = `/tmp/claims/${workflowId}`
 }
 
 async function seedPendingRun(workingPath: string): Promise<string> {
+  return seedRun(workingPath, 'pending');
+}
+
+async function seedRun(workingPath: string, status: 'pending' | 'failed' | 'paused') {
   const id = crypto.randomUUID();
   await db.query(
     `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
@@ -82,10 +91,23 @@ async function seedPendingRun(workingPath: string): Promise<string> {
   await db.query(
     `INSERT INTO remote_agent_workflow_runs
        (id, conversation_id, workflow_name, user_message, status, metadata, codebase_id, working_path)
-     VALUES ($1, $1, 'claims-wf', 'test', 'pending', '{}', 'cb-1', $2)`,
-    [id, workingPath]
+     VALUES ($1, $1, 'claims-wf', 'test', $3, '{}', 'cb-1', $2)`,
+    [id, workingPath, status]
   );
   return id;
+}
+
+async function runState(id: string) {
+  const run = await db.query<{ status: string }>(
+    'SELECT status FROM remote_agent_workflow_runs WHERE id = $1',
+    [id]
+  );
+  const resumed = await db.query<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM remote_agent_workflow_events
+      WHERE workflow_run_id = $1 AND event_type = 'workflow_resumed'`,
+    [id]
+  );
+  return { status: run.rows[0]?.status, resumedEvents: Number(resumed.rows[0]?.n) };
 }
 
 async function setClaim(env: IsolationEnvironmentRow, owner: Record<string, unknown>) {
@@ -197,5 +219,46 @@ describe('worktree removal claims on SQLite', () => {
     );
     expect(remove).not.toHaveBeenCalled();
     expect(await getById(held.id)).toEqual(claimed);
+  });
+
+  test('a failed run resumed while the removal claim is held is refused and stays failed', async () => {
+    const env = await createEnv('resume-refused');
+    const runId = await seedRun(env.working_path, 'failed');
+    await expect(
+      withWorktreeRegistration(env, async () => {
+        await expect(resumeWorkflowRun(runId)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
+        expect(await runState(runId)).toEqual({ status: 'failed', resumedEvents: 0 });
+        throw new Error('removal failed');
+      })
+    ).rejects.toThrow('removal failed');
+    // The claim was released with the checkout kept, so the resume now proceeds.
+    expect((await resumeWorkflowRun(runId)).status).toBe('running');
+  });
+
+  test('a failed run resumed before the claim is counted by the re-read, so removal keeps it', async () => {
+    const env = await createEnv('resume-first');
+    const runId = await seedRun(env.working_path, 'failed');
+    await resumeWorkflowRun(runId);
+    await withWorktreeRegistration(env, async () => {
+      const { releasedOwner } = await getEnvUse(env.id, { kind: 'settled' });
+      expect(releasedOwner).toEqual({ id: runId, status: 'running' });
+    });
+    expect((await getById(env.id))?.status).toBe('active');
+  });
+
+  test('a failed run whose checkout was removed is refused on resume', async () => {
+    const env = await createEnv('resume-after-removal');
+    const runId = await seedRun(env.working_path, 'failed');
+    await withWorktreeRegistration(env, markDestroyed => markDestroyed());
+    await expect(resumeWorkflowRun(runId)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
+    expect(await runState(runId)).toEqual({ status: 'failed', resumedEvents: 0 });
+  });
+
+  test('a paused run resumes under the claim: removal re-reads it instead', async () => {
+    const env = await createEnv('resume-paused');
+    const runId = await seedRun(env.working_path, 'paused');
+    await withWorktreeRegistration(env, async () => {
+      expect((await resumeWorkflowRun(runId)).status).toBe('running');
+    });
   });
 });

@@ -4,11 +4,18 @@ import { readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import type { SendQueryOptions, MessageChunk } from '@archon/providers';
 import type { StoredCredential } from '../db/user-provider-key-store';
-import { registerInProcessProviders } from '@archon/providers/in-process';
+import { registerInProcessProviders, registerProvider } from '@archon/providers/in-process';
+import { getRegistration } from '@archon/providers';
 import { resolveUserProviderCredentials } from '../credentials/user-provider-resolution';
 import { PI_AUTH_PATH_ENV } from '../credentials/delivery';
 
 registerInProcessProviders();
+// A provider plugin may resolve its own credentials: a dynamic catalog stores none.
+registerProvider({
+  ...getRegistration('claude'),
+  id: 'dynamic-agent',
+  credentials: { kind: 'dynamic', vendorFor: () => undefined },
+});
 const list = mock(
   async (
     _user: string
@@ -84,7 +91,7 @@ test('missing identity, absent connection and dynamic vendors never send or chan
   await generateTitleForUser(
     'conv',
     'Private',
-    { provider: 'opencode', options: {} },
+    { provider: 'dynamic-agent', options: {} },
     '/tmp',
     'user-a'
   );
@@ -255,10 +262,9 @@ test('concurrent Pi deliveries stay private through consumption and are removed 
   expect(process.env.ANTHROPIC_API_KEY).toBe('host-sentinel');
 });
 
-for (const provider of ['claude', 'codex', 'pi', 'copilot']) {
+for (const provider of ['claude', 'codex', 'pi']) {
   test(`${provider} delivers only the selected subscription and cleans up title auth`, async () => {
-    const vendor =
-      provider === 'claude' ? 'anthropic' : provider === 'copilot' ? 'github-copilot' : 'openai';
+    const vendor = provider === 'claude' ? 'anthropic' : 'openai';
     list.mockResolvedValue([
       { provider: vendor, kind: 'oauth', label: null },
       { provider: 'unrelated-vendor', kind: 'api_key', label: null },
@@ -286,11 +292,7 @@ for (const provider of ['claude', 'codex', 'pi', 'copilot']) {
         });
       } else {
         const key =
-          provider === 'claude'
-            ? 'CLAUDE_CODE_OAUTH_TOKEN'
-            : provider === 'codex'
-              ? 'ARCHON_CODEX_CHATGPT_ACCESS_TOKEN'
-              : 'COPILOT_GITHUB_TOKEN';
+          provider === 'claude' ? 'CLAUDE_CODE_OAUTH_TOKEN' : 'ARCHON_CODEX_CHATGPT_ACCESS_TOKEN';
         expect(options?.env?.[key]).toBe('user-token');
         expect(options?.protectedEnvKeys).toContain(key);
         expect(options?.userCredentialEnvKeys).toContain(key);

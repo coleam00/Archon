@@ -139,15 +139,9 @@ function validJson(column: string, expr: string): string {
 }
 
 /**
- * Return a bounded set of runs eligible for a resume claim: due time, event and usage-limit
- * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
- * and runs released for an unreadable source. The answered clauses mirror
- * `continuablePause`, which the host re-checks when it builds the claim's cursor.
+ * The wake pass's candidate query: `$1` is now, `$2` the page size, `$3` its offset.
  */
-export async function listDueWorkflowContinuations(
-  now: Date,
-  limit: number
-): Promise<WorkflowRun[]> {
+export function dueWorkflowContinuationsSql(): string {
   const dialect = getDialect();
   // A row whose metadata does not read is no candidate, so it cannot fail every waker's scan
   // and every attention read with it.
@@ -173,15 +167,16 @@ export async function listDueWorkflowContinuations(
   // triggered schedule, which must not place a later answered pause among timed rows.
   const dueAt = `COALESCE(${retryAt}, CASE WHEN status = 'paused' THEN ${resumeAt} END,
                CASE WHEN status = 'failed' THEN ${scheduledResumeAt} END)`;
-  try {
-    const due: WorkflowRun[] = [];
-    let offset = 0;
-    // SQL narrows the candidates; typed readers own the persisted cursor contract.
-    // Read past malformed candidates so they cannot consume the bounded due slots.
-    while (true) {
-      const result = await pool.query<WorkflowRunRow>(
-        `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
-       WHERE (${retryAt} IS NULL OR ${retryAt} <= $1)
+  // Every branch below implies this term, so it changes no result. It is the predicate of
+  // `idx_workflow_runs_wake`, which holds paused runs and untriggered quota schedules only, so
+  // the 5 s pass never reads terminal history. SQLite matches a partial index by its terms'
+  // text and, without statistics, prefers the status index, hence `INDEXED BY`: it fails the
+  // query outright if this term and the index ever disagree.
+  const candidate = `(status = 'paused' OR (status = 'failed' AND ${scheduledResumeAt} IS NOT NULL AND ${scheduledTriggeredAt} IS NULL))`;
+  return `SELECT *, CAST(origin AS TEXT) AS origin
+       FROM remote_agent_workflow_runs${dialect.indexedBy('idx_workflow_runs_wake')}
+       WHERE ${candidate}
+         AND (${retryAt} IS NULL OR ${retryAt} <= $1)
          AND ((status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NULL
                AND ${waitKind} IN ('time', 'event', 'quota')
                AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1))
@@ -191,9 +186,27 @@ export async function listDueWorkflowContinuations(
           OR (status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NOT NULL
               AND COALESCE(${metadataText(CONTAINER_ISOLATION_MARKER.key)}, '') <> '${CONTAINER_ISOLATION_MARKER.value}'))
        ORDER BY CASE WHEN ${dueAt} IS NULL THEN 1 ELSE 0 END, ${dueAt} ASC, id ASC
-       LIMIT $2 OFFSET $3`,
-        [now.toISOString(), limit, offset]
-      );
+       LIMIT $2 OFFSET $3`;
+}
+
+/**
+ * Return a bounded set of runs eligible for a resume claim: due time, event and usage-limit
+ * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
+ * and runs released for an unreadable source. The answered clauses mirror
+ * `continuablePause`, which the host re-checks when it builds the claim's cursor.
+ */
+export async function listDueWorkflowContinuations(
+  now: Date,
+  limit: number
+): Promise<WorkflowRun[]> {
+  const sql = dueWorkflowContinuationsSql();
+  try {
+    const due: WorkflowRun[] = [];
+    let offset = 0;
+    // SQL narrows the candidates; typed readers own the persisted cursor contract.
+    // Read past malformed candidates so they cannot consume the bounded due slots.
+    while (true) {
+      const result = await pool.query<WorkflowRunRow>(sql, [now.toISOString(), limit, offset]);
       for (const row of result.rows) {
         let run: WorkflowRun;
         try {

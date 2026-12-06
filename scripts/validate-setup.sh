@@ -88,20 +88,6 @@ echo "--------------------"
 
 PLATFORMS=0
 
-if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
-  check_pass "Telegram configured"
-  ((PLATFORMS++))
-else
-  check_warn "Telegram not configured"
-fi
-
-if [ -n "$DISCORD_BOT_TOKEN" ]; then
-  check_pass "Discord configured"
-  ((PLATFORMS++))
-else
-  check_warn "Discord not configured"
-fi
-
 if [ -n "$SLACK_BOT_TOKEN" ] && [ -n "$SLACK_APP_TOKEN" ]; then
   check_pass "Slack configured"
   ((PLATFORMS++))

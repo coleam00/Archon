@@ -63,6 +63,8 @@ import type { WorkflowEventRow } from './schemas/workflow-event';
 import { awaitingExecutionSchema } from './schemas/start-executor';
 import {
   installHoldSchema,
+  PR_HEAD_METADATA_KEY,
+  prHeadRunMetadataSchema,
   queuedItemStartSchema,
   type QueuedItemStart,
   readResourceStartReceiptId,
@@ -116,8 +118,8 @@ export const itemRunSchema = runFieldsSchema.extend({
   observes: z.boolean(),
   /**
    * What started the run, read from the start receipt its start recorded: a run that
-   * ended (on this item, or on an item linked to it), a node that fired it, or another
-   * trigger source. Null for a start by hand, which has no receipt.
+   * ended (on this item or one linked to it), a node that fired it, a limit that refused a
+   * start, or another trigger source. Null for a start by hand, which has no receipt.
    */
   cause: startCauseSchema.nullable(),
   /** Set while the run's start is admitted but no executor has claimed it. */
@@ -161,6 +163,12 @@ export const itemRunSchema = runFieldsSchema.extend({
   resultCommit: z.string().nullable(),
   /** The change the run ended with, as `archon workflow runs --item` documents it; null when unknown, never zero. */
   changeSize: changeSizeSchema.nullable(),
+  /**
+   * The pull request and head commit a `checkout: pr-head` start checked out, with the ref it
+   * was fetched through, as the forge reported them when the start was prepared. It is not
+   * updated when the pull request's head moves later. Null for any other start.
+   */
+  prHead: prHeadRunMetadataSchema.nullable(),
 });
 export type ItemRun = z.infer<typeof itemRunSchema>;
 
@@ -446,6 +454,9 @@ async function itemRun(
     operatorPause: operatorPause(run),
     ...readResult(run, terminalEvents.get(run.id) ?? []),
     changeSize: readChangeSize(run),
+    // One run's unreadable record must not fail the whole item read; that run's own start
+    // refuses on it (`readPrHead`).
+    prHead: prHeadRunMetadataSchema.safeParse(run.metadata?.[PR_HEAD_METADATA_KEY]).data ?? null,
   };
 }
 
@@ -589,9 +600,31 @@ export async function readInstallFacts(source: ItemReadSource) {
     queue: splitAttentionRead(await listAttentionQueue({ ...source, ownerLost: undefined })),
     // Shared by every placement of this read, so a linked item is placed once (`readLinked`).
     linkedDone: new Map<string, boolean>(),
+    // By item id, so an item placed as a row and again as a linked item is read once.
+    itemReads: new Map<string, ReturnType<typeof readPlacementFacts>>(),
   };
 }
 type InstallFacts = Awaited<ReturnType<typeof readInstallFacts>>;
+
+/**
+ * The reads that place an item and do not depend on how it was reached: its runs, queued
+ * starts, waits, merge, links and end. Where it stands also depends on its linked items, and
+ * a cycle of links makes that depend on the path (`readLinked`), so only these are shared.
+ */
+async function readPlacementFacts(source: ItemReadSource, item: WorkflowItem) {
+  // An admitted start shows in both queued and runs (its run id is its request id) and is
+  // listed once as a run.
+  const waiting = await source.store.listQueuedItemStarts(item.id);
+  const found = await readItemRuns(source.store, item.projectKey, item.key);
+  if (found === null) return null;
+  const waits = await source.store.listOpenItemWaits(found.item.id);
+  const merge = await source.store.getItemMerge(found.item.id);
+  const linkReads = await source.store.listItemLinks(found.item.id);
+  // The one rule for whether an end holds. It lists the item's starts only when an end is
+  // recorded, so the batch read stays free of per-item start listing for items never ended.
+  const end = await readHoldingItemEnd(source.store, found.item.id);
+  return { waiting, found, waits, merge, linkReads, end };
+}
 
 /** Where the item lands, through the resolver a run uses; a resolution error is reported, not thrown. */
 async function readLanding(source: ItemReadSource, item: WorkflowItem) {
@@ -691,11 +724,11 @@ export async function placeItem(
       receivedAt,
     }));
   const unplacedHeld = unplacedHeldStarts(install.held, item.key);
-  // An admitted start shows in both queued and runs (its run id is its request id) and is
-  // listed once as a run.
-  const waiting = await source.store.listQueuedItemStarts(item.id);
-  const found = await readItemRuns(source.store, item.projectKey, item.key);
-  if (found === null) return null;
+  const reading = install.itemReads.get(item.id) ?? readPlacementFacts(source, item);
+  install.itemReads.set(item.id, reading);
+  const placing = await reading;
+  if (placing === null) return null;
+  const { waiting, found, merge, linkReads, end } = placing;
   const own = { values: found.runs, degraded: found.degraded };
   const tree = new Set([
     ...own.values.map(run => run.id),
@@ -710,7 +743,7 @@ export async function placeItem(
     )
     .sort(compareAge);
   const queuedStarts = waiting.filter(start => !tree.has(start.requestId));
-  const waits = (await source.store.listOpenItemWaits(found.item.id)).map(wait => ({
+  const waits = placing.waits.map(wait => ({
     event: wait.event,
     about: wait.about,
     subject: wait.subject,
@@ -720,11 +753,6 @@ export async function placeItem(
     deadline: wait.deadlineAt,
     overdue: Date.parse(wait.deadlineAt) <= Date.now(),
   }));
-  const merge = await source.store.getItemMerge(found.item.id);
-  const linkReads = await source.store.listItemLinks(found.item.id);
-  // The one rule for whether an end holds. It lists the item's starts only when an end is
-  // recorded, so the batch read stays free of per-item start listing for items never ended.
-  const end = await readHoldingItemEnd(source.store, found.item.id);
   const { cut, ...linked } = await readLinked(
     source.store,
     found.item,

@@ -43,10 +43,12 @@ describe('cleanupMergedWorktrees', () => {
   test('continues merged cleanup when the settled owner query fails for one environment', async () => {
     mergedSweepFinds(...['before', 'broken', 'after'].map(name => worktreeEnv(name)));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockGetLiveRunOwningEnv
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'failed-run', status: 'failed' })
-      .mockRejectedValueOnce(new Error('settled owner query failed'));
+    // Only `broken` has an owner: a failed run whose settled read fails.
+    mockGetLiveRunOwningEnv.mockImplementation(async (envId, release) => {
+      if (envId !== 'env-broken') return null;
+      if (release) throw new Error('settled owner query failed');
+      return { id: 'failed-run', status: 'failed' };
+    });
 
     const result = await sweepMerged('codebase-1', '/workspace/repo');
 
@@ -136,8 +138,26 @@ describe('cleanupMergedWorktrees', () => {
       'upstream/dev'
     );
     expect(mockGetDefaultBranch).not.toHaveBeenCalled();
-    expect(mockGetPrState).not.toHaveBeenCalled();
   });
+
+  test.each([
+    { pr: prAt('OPEN'), reason: 'PR is open (active review)' },
+    {
+      pr: { state: 'UNAVAILABLE' } as const,
+      reason: 'PR state lookup failed — merge state unverifiable',
+    },
+  ])(
+    'Git integration does not remove a worktree whose PR lookup says $pr.state',
+    async ({ pr, reason }) => {
+      mergedSweepFinds(worktreeEnv('integrated'));
+      mockIsBranchMerged.mockResolvedValue(true);
+      mockGetPrState.mockResolvedValue(pr);
+      const result = await sweepMerged('codebase-1', '/workspace/repo');
+      expect(result.removed).toEqual([]);
+      expect(result.skipped).toEqual([{ branchName: 'integrated', reason }]);
+      expect(mockDestroy).not.toHaveBeenCalled();
+    }
+  );
 
   test('reports an unresolved base inspection failure without leaking diagnostics', async () => {
     mergedSweepFinds(worktreeEnv('unresolved'));
@@ -499,24 +519,31 @@ describe('commit-associated PR cleanup', () => {
     });
   });
 
-  test('an open branch PR does not suppress a covering merged commit PR', async () => {
+  test('an open branch PR keeps the worktree a covering merged commit PR would remove', async () => {
     mockGetPrState.mockResolvedValue(prAt('OPEN'));
-    expect((await sweepMerged('codebase-1', '/workspace/repo')).removed).toEqual(['local-feature']);
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+    expect(result.removed).toEqual([]);
+    expect(result.skipped).toEqual([
+      { branchName: 'local-feature', reason: 'PR is open (active review)' },
+    ]);
+    expect(mockDestroy).not.toHaveBeenCalled();
   });
 
-  test.each(['NONE', 'OPEN', 'uncovered'] as const)(
+  test.each(['NONE', 'uncovered'] as const)(
     'tries the other distinct tip after %s evidence',
     async first => {
-      mockExecFileAsync
-        .mockResolvedValueOnce({ stdout: 'a'.repeat(40), stderr: '' })
-        .mockResolvedValueOnce({ stdout: 'b'.repeat(40), stderr: '' });
+      // The worktree HEAD and the branch tip resolve to two distinct commits.
+      mockExecFileAsync.mockImplementation(async (_file, args) => ({
+        stdout: (args.includes('HEAD^{commit}') ? 'a' : 'b').repeat(40),
+        stderr: '',
+      }));
       mockGetPrsForCommit
         .mockResolvedValueOnce(
           first === 'NONE'
             ? { state: 'NONE' }
             : {
                 state: 'FOUND',
-                prs: [{ state: first === 'OPEN' ? 'OPEN' : 'MERGED', headSha: 'wrong-head' }],
+                prs: [{ state: 'MERGED', headSha: 'wrong-head' }],
               }
         )
         .mockResolvedValueOnce({
@@ -783,7 +810,9 @@ describe('commit-associated PR cleanup', () => {
             reason:
               other === 'UNAVAILABLE'
                 ? 'PR state lookup failed — merge state unverifiable'
-                : 'no pull request covers all local work — a local commit was not found in the configured repository',
+                : other === 'OPEN'
+                  ? 'PR is open (active review)'
+                  : 'no pull request covers all local work — a local commit was not found in the configured repository',
           },
         ]);
         expect(mockDestroy).not.toHaveBeenCalled();

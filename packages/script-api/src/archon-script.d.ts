@@ -651,6 +651,30 @@ declare module 'archon:script' {
         readonly merge_commit: string | null;
       };
     };
+    'pr.head': {
+      readonly request: {
+        readonly ref: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+          };
+          readonly number: number;
+        };
+      };
+      readonly result: {
+        readonly pr: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+          };
+          readonly number: number;
+        };
+        readonly revision: string;
+        readonly ref: string;
+      };
+    };
     'pr.files': {
       readonly request: {
         readonly ref: {
@@ -2542,6 +2566,10 @@ declare module 'archon:script' {
       readonly outcome: string | null;
       readonly startedAt: string;
       readonly completedAt: string | null;
+      readonly cancelledByNode: {
+        readonly nodeId: string;
+        readonly reason: string;
+      } | null;
       readonly observes: boolean;
       readonly cause: {
         readonly kind: 'run_ended';
@@ -2554,6 +2582,10 @@ declare module 'archon:script' {
         readonly kind: 'run_fired';
         readonly runId: string;
         readonly node: string | null;
+      } | {
+        readonly kind: 'start_limit';
+        readonly limit: string;
+        readonly receiptId: string;
       } | {
         readonly kind: 'receipt';
         readonly receiptId: string;
@@ -2606,6 +2638,18 @@ declare module 'archon:script' {
         readonly files: number;
         readonly added: number;
         readonly removed: number;
+      } | null;
+      readonly prHead: {
+        readonly pr: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+          };
+          readonly number: number;
+        };
+        readonly commit: string;
+        readonly ref: string;
       } | null;
     }>;
     readonly queued: ReadonlyArray<{
@@ -3001,6 +3045,10 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly workflow: string;
         };
+        readonly atLimit?: {
+          readonly receiptId: string;
+          readonly workflow: string;
+        };
         readonly fileSetting?: {
           readonly setting: string;
           readonly path: string;
@@ -3381,6 +3429,10 @@ declare module 'archon:script' {
         readonly outcome: string | null;
         readonly startedAt: string;
         readonly completedAt: string | null;
+        readonly cancelledByNode: {
+          readonly nodeId: string;
+          readonly reason: string;
+        } | null;
         readonly observes: boolean;
         readonly cause: {
           readonly kind: 'run_ended';
@@ -3393,6 +3445,10 @@ declare module 'archon:script' {
           readonly kind: 'run_fired';
           readonly runId: string;
           readonly node: string | null;
+        } | {
+          readonly kind: 'start_limit';
+          readonly limit: string;
+          readonly receiptId: string;
         } | {
           readonly kind: 'receipt';
           readonly receiptId: string;
@@ -3445,6 +3501,18 @@ declare module 'archon:script' {
           readonly files: number;
           readonly added: number;
           readonly removed: number;
+        } | null;
+        readonly prHead: {
+          readonly pr: {
+            readonly repo: {
+              readonly host: string;
+              readonly path: string;
+              readonly hostClaim?: true;
+            };
+            readonly number: number;
+          };
+          readonly commit: string;
+          readonly ref: string;
         } | null;
       }>;
       readonly queued: ReadonlyArray<{
@@ -3840,6 +3908,10 @@ declare module 'archon:script' {
             readonly bindingId: string;
             readonly workflow: string;
           };
+          readonly atLimit?: {
+            readonly receiptId: string;
+            readonly workflow: string;
+          };
           readonly fileSetting?: {
             readonly setting: string;
             readonly path: string;
@@ -4214,6 +4286,10 @@ declare module 'archon:script' {
     readonly outcome: string | null;
     readonly startedAt: string;
     readonly completedAt: string | null;
+    readonly cancelledByNode: {
+      readonly nodeId: string;
+      readonly reason: string;
+    } | null;
     readonly result: {
       readonly kind: 'result';
       readonly value: unknown;

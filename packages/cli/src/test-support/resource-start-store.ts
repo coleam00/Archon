@@ -234,6 +234,8 @@ export function createInMemoryResourceStartStore(
       });
       return null;
     },
+    // In memory there is no write lock for a waiter to spare, so a waiter always tries.
+    pendingRunSlotFull: async () => false,
     drainResourceStarts: async ({
       resource,
       hostId,
@@ -420,9 +422,17 @@ export function createInMemoryResourceStartStore(
     ): ReturnType<IResourceStartStore['replaceStartBindingIntent']> => {
       const item = owned(input);
       if (!item?.intent) return false;
-      const { checkoutFrom } = item.intent;
-      const { checkoutFrom: _replaced, ...intent } = structuredClone(input.intent);
-      item.intent = checkoutFrom ? { ...intent, checkoutFrom } : intent;
+      const { checkoutFrom, checkoutPr } = item.intent;
+      const {
+        checkoutFrom: _replaced,
+        checkoutPr: _replacedPr,
+        ...intent
+      } = structuredClone(input.intent);
+      item.intent = {
+        ...intent,
+        ...(checkoutFrom ? { checkoutFrom } : {}),
+        ...(checkoutPr ? { checkoutPr } : {}),
+      };
       item.bindingRevision = input.intent.bindingRevision;
       item.hostId = input.intent.hostId;
       return true;

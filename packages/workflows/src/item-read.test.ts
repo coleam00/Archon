@@ -90,9 +90,18 @@ const first = run('first', {
 });
 // The second run was started by the end of the first; its receipt holds that cause.
 const SECOND_RECEIPT = '5a4f7f9e-2b0e-4a4c-9d36-1c1f1f6f3a10';
+// It started on a pull request's head, which it records as it read it.
+const PR_HEAD = {
+  pr: { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 },
+  commit: 'c'.repeat(40),
+  ref: 'refs/pull/7/head',
+};
 const second = run('second', {
   started_at: new Date('2026-11-01T11:00:00.000Z'),
-  metadata: { resource_start: { receiptId: SECOND_RECEIPT, bindingId: 'review' } },
+  metadata: {
+    resource_start: { receiptId: SECOND_RECEIPT, bindingId: 'review' },
+    pr_head: PR_HEAD,
+  },
 });
 const child = asking('child', '2026-11-01T11:10:00.000Z', {
   parent_run_id: 'second',
@@ -341,6 +350,7 @@ describe('reading an item', () => {
         outcome: 'built',
         startedAt: '2026-11-01T09:00:00.000Z',
         completedAt: '2026-11-01T09:30:00.000Z',
+        cancelledByNode: null,
         cause: null,
         awaitingExecution: null,
         startLimit: null,
@@ -350,6 +360,7 @@ describe('reading an item', () => {
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: null,
       },
       {
         id: 'second',
@@ -360,6 +371,7 @@ describe('reading an item', () => {
         outcome: null,
         startedAt: '2026-11-01T11:00:00.000Z',
         completedAt: null,
+        cancelledByNode: null,
         cause: { kind: 'run_ended', runId: 'first', sourceInstanceId: 'review-after-deliver' },
         awaitingExecution: null,
         startLimit: null,
@@ -369,6 +381,7 @@ describe('reading an item', () => {
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: PR_HEAD,
       },
     ]);
     // The children's questions are the item's, under their own run ids, oldest first; the
@@ -705,6 +718,26 @@ describe('reading an item', () => {
     expect(read?.runs.map(row => [row.id, row.observes])).toEqual([
       ['first', false],
       ['observer', true],
+    ]);
+  });
+
+  test('a run ended by its own cancel node names the node and its reason; a cancel by the operator names none', async () => {
+    const ended = run('ended', {
+      status: 'cancelled',
+      metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
+    });
+    const cancelled = run('cancelled', { status: 'cancelled' });
+    const halted: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        getItemRuns: async () => ({ item, runs: [ended, cancelled], descendantIds: [] }),
+      },
+    };
+    const read = await readItem(halted, item.projectKey, item.key);
+    expect(read?.runs.map(({ id, cancelledByNode }) => ({ id, cancelledByNode }))).toEqual([
+      { id: 'ended', cancelledByNode: { nodeId: 'stop', reason: 'nothing to ship' } },
+      { id: 'cancelled', cancelledByNode: null },
     ]);
   });
 
