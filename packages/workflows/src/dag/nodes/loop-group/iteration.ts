@@ -14,13 +14,7 @@ import { serializeNodeStateRecord, serializeNodeOutput } from '../../../node-rec
 import { recordDerivedExecution } from '../../../node-event-write';
 import { spellWorkflowCommand } from '../../../deps';
 import { gateOccurrence } from '../../../schemas/workflow-run';
-import type {
-  ApprovalContext,
-  GateNode,
-  NodeOutput,
-  SessionCursor,
-  WaitNode,
-} from '../../../schemas';
+import type { ApprovalContext, GateNode, NodeOutput, WaitNode } from '../../../schemas';
 import { canSuspend, isGateNode } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
@@ -37,13 +31,8 @@ import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
 import { sumTokenUsage } from '../../usage';
-import { forkableHandle, type RunLayersContext } from '../../run-context';
-import {
-  isExportedSessionKey,
-  lineageAt,
-  sourcesResumedWithin,
-  type ResumeLineage,
-} from '../../resume-lineage';
+import type { RunLayersContext } from '../../run-context';
+import { bodySessionContext } from './sessions';
 import { nodeTemplateReferences } from '../../references';
 import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
 import { shouldContinueStreamingForStatus } from '../../run-control';
@@ -328,11 +317,7 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     // session forward so a body AI node resumes the prior iteration's conversation.
     // Gate on the literal i === 1 (not startIteration): on interactive resume the
     // first processed iteration must continue the restored pre-pause session.
-    nodeSessionHandles: bodySessionHandles(ctx),
-    forkableSessionNodeIds: ctx.forkableSessionNodeIds,
-    resumeEntryLineages: groupEntryLineages(ctx, node),
-    bodySessionCursors: resume.bodySessionCursors,
-    bodySessionCursorAncestry: resume.bodySessionCursorAncestry,
+    ...bodySessionContext(ctx, node, resume),
     lastSequentialSession: group.fresh_context || i === 1 ? undefined : state.lastSequentialSession,
     getReportedBoundaryErrors: ctx.getReportedBoundaryErrors,
     warnedProviderConflicts: ctx.warnedProviderConflicts,
@@ -353,42 +338,6 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     loopBodyScopes: [...ctx.loopBodyScopes, iterScope],
   };
   return { iterCtx, scopedNodeOutputs, prevSnapshot, terminalSuspendNode };
-}
-
-/**
- * For each source a node inside the group resumes, the lineage the group itself is reached
- * with in the enclosing scope: a body owner's first turn continues it (#6470).
- */
-function groupEntryLineages(
-  ctx: RunLayersContext,
-  group: LoopGroupRun['node']
-): Map<string, ResumeLineage> {
-  const lineages = new Map<string, ResumeLineage>();
-  for (const sourceId of sourcesResumedWithin(group)) {
-    lineages.set(
-      sourceId,
-      lineageAt(
-        ctx.layers.flat(),
-        group.id,
-        sourceId,
-        key => forkableHandle(ctx, key) !== undefined,
-        ctx.resumeEntryLineages?.get(sourceId)
-      )
-    );
-  }
-  return lineages;
-}
-
-/**
- * The sessions a body may fork: everything its enclosing scope may, the enclosing body's
- * group exports included, so a nested body can continue a sibling group's export.
- */
-function bodySessionHandles(ctx: RunLayersContext): Map<string, SessionCursor> {
-  const handles = new Map(ctx.nodeSessionHandles);
-  for (const [key, cursor] of ctx.bodySessionCursors ?? []) {
-    if (isExportedSessionKey(key)) handles.set(key, cursor);
-  }
-  return handles;
 }
 
 /** Accumulate usage across iterations (charged on the failure paths too). */

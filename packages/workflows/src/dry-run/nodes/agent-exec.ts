@@ -11,6 +11,7 @@ import {
   type AgentNode,
   type ExecNode,
   type NodeOutput,
+  type SessionCursor,
 } from '../../schemas';
 import {
   TOLERATED_STUB_REASON,
@@ -44,12 +45,20 @@ export async function simulateAgentOrExec(
   execution?: NodeExecutionMetadata
 ): Promise<void> {
   const resolvedText = await resolveNodeText(node, outputs, ctx);
+  const named = isAgentNode(node) ? startNamedResume(node, outputs, ctx) : undefined;
+  if (named !== undefined && 'error' in named) {
+    recordFailed(node, outputs, ctx, named.error, resolvedText, iteration);
+    return;
+  }
   const stub = stubFor(node, ctx, iteration);
   if (stub === undefined && isExecNode(node) && ctx.execCode) {
     await executeLocally(node, resolvedText, outputs, ctx, iteration, execution);
     return;
   }
-  hydrateStub(node, stub, resolvedText, outputs, ctx, iteration);
+  hydrateStub(node, stub, resolvedText, outputs, ctx, iteration, named?.trace ?? {});
+  if (named?.cursor !== undefined && outputs.get(node.id)?.state === 'completed') {
+    recordNamedSession(node, named.cursor, ctx);
+  }
 }
 
 async function resolveNodeText(
@@ -180,7 +189,8 @@ function hydrateStub(
   resolvedText: string,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
-  iteration?: number
+  iteration: number | undefined,
+  sessionTrace: Pick<DryRunTraceEntry, 'session'>
 ): void {
   // `trigger_rule: all_done` declares this node a barrier/join that runs regardless
   // of upstream outcome — a real run reaches it independent of dry-run fixture data,
@@ -200,7 +210,6 @@ function hydrateStub(
     const hydrated = completedOutput(node, stub === undefined ? generatedStubFor(node) : stub);
     if (!hasAuthoredStub(node, ctx)) ctx.generatedOutputs.add(hydrated);
     if (tolerated) ctx.toleratedMissingStubs.add(node.id);
-    const session = isAgentNode(node) ? continuedSession(node, outputs, ctx) : undefined;
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
@@ -211,7 +220,7 @@ function hydrateStub(
       output: hydrated.output,
       ...(iteration ? { iteration } : {}),
       ...withResolution(node, ctx),
-      ...(session !== undefined ? { session } : {}),
+      ...sessionTrace,
     });
     return;
   }
@@ -227,15 +236,18 @@ function hydrateStub(
 }
 
 /**
- * The session a named resume continues, chosen as the executor chooses it: a body owner's
- * own last turn once it holds one, else the fork point the graph resolves. Records the
- * simulated session it ends in, with its lineage, for later nodes and the group's export.
+ * Where a named resume starts, chosen as the executor chooses it (`namedStart`): the trace
+ * of the session it continues and the simulated cursor it will end in, or the executor's
+ * refusal when the point it must fork left no session.
  */
-function continuedSession(
+function startNamedResume(
   node: AgentNode,
   outputs: ReadonlyMap<string, NodeOutput>,
   ctx: DryRunContext
-): DryRunTraceEntry['session'] {
+):
+  | { trace: Pick<DryRunTraceEntry, 'session'>; cursor: SessionCursor }
+  | { error: string }
+  | undefined {
   if (!isNodeContextResume(node.context)) return undefined;
   const source = node.context.resume;
   const scope = ctx.sessionScope;
@@ -247,19 +259,37 @@ function continuedSession(
     scope.entry.get(source),
     scope.bodyCursors?.get(node.id)
   );
-  if (record !== undefined) {
-    const sessionId = [
-      ...ctx.loopGroupPath.map(frame => `${frame.groupId}#${String(frame.iteration)}`),
-      node.id,
-    ].join('/');
-    const cursor = { sessionId, provider: 'dry-run', ...record };
-    scope.handles.set(node.id, cursor);
-    const bodyIds = new Set(scope.nodes.map(n => n.id));
-    if (ownsBodySessionCursor(node, bodyIds)) scope.bodyCursors?.set(node.id, cursor);
+  if (record === undefined) {
+    const through = fork.forkKey === source ? '' : ` through '${fork.forkKey}'`;
+    return {
+      error: `Node '${node.id}' cannot resume '${source}'${through}: the completed source has no available provider session.`,
+    };
   }
+  const sessionId = [
+    ...ctx.loopGroupPath.map(frame => `${frame.groupId}#${String(frame.iteration)}`),
+    node.id,
+  ].join('/');
   return {
-    source,
-    continues: fork.forkKey,
-    ...(fork.dropped.length > 0 ? { dropped: [...fork.dropped] } : {}),
+    trace: {
+      session: {
+        source,
+        continues: fork.forkKey,
+        ...(fork.dropped.length > 0 ? { dropped: [...fork.dropped] } : {}),
+      },
+    },
+    cursor: { sessionId, provider: 'dry-run', ...record },
   };
+}
+
+/** A stubbed named resume left its simulated session, as a completed one does live. */
+function recordNamedSession(
+  node: AgentNode | ExecNode,
+  cursor: SessionCursor,
+  ctx: DryRunContext
+): void {
+  const scope = ctx.sessionScope;
+  scope.handles.set(node.id, cursor);
+  if (ownsBodySessionCursor(node, new Set(scope.nodes.map(n => n.id)))) {
+    scope.bodyCursors?.set(node.id, cursor);
+  }
 }

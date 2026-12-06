@@ -79,6 +79,21 @@ export function isExportedSessionKey(key: string): boolean {
   return key.includes(RESUME_EXPORT_MARKER);
 }
 
+/**
+ * Forget the sessions a node left under its keys: its own, and a group's exports. Used
+ * when its prior success is discarded, so it leaves one again only by completing again.
+ */
+export function deleteSessionsOf(
+  handles: Map<string, SessionCursor> | undefined,
+  node: DagNode
+): void {
+  handles?.delete(node.id);
+  if (!isLoopGroupNode(node)) return;
+  for (const sourceId of exportableSources(node)) {
+    handles?.delete(exportedSessionKey(node.id, sourceId));
+  }
+}
+
 /** Every source a node inside the group resumes, nested groups included. */
 export function sourcesResumedWithin(group: LoopGroupNode): ReadonlySet<string> {
   const sources = new Set<string>();

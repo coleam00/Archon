@@ -4,6 +4,25 @@ import type { FixtureDeclaration } from './fixture-runner';
 /** Compares text the checkout may have converted to CRLF against a fixture's LF expectation. */
 const withLfEndings = (text: string): string => text.replaceAll('\r\n', '\n');
 
+/** Every node the fixture declares `reached` completed or was stubbed. */
+export function fixtureReachedFailure(
+  result: DryRunResult,
+  declaration: FixtureDeclaration
+): string | undefined {
+  if (declaration.reached === undefined) return undefined;
+  const missingReached = declaration.reached.filter(
+    nodeId =>
+      !result.trace.some(
+        entry =>
+          entry.nodeId === nodeId && (entry.state === 'completed' || entry.state === 'stubbed')
+      )
+  );
+  if (missingReached.length > 0) {
+    return `required nodes did not complete: ${missingReached.join(', ')}`;
+  }
+  return undefined;
+}
+
 export function fixtureResolvedTextFailure(
   result: DryRunResult,
   declaration: FixtureDeclaration

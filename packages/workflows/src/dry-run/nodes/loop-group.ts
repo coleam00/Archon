@@ -15,6 +15,8 @@ import {
   type DryRunSessionScope,
 } from '../context';
 import {
+  exportableSources,
+  exportedSessionKey,
   groupExports,
   isExportedSessionKey,
   lineageAt,
@@ -153,10 +155,7 @@ export async function simulateLoopGroup(
       return;
     }
   }
-  if (node.loop_group.on_exhausted === 'complete') {
-    publishGroupExports(node, bodyCursors, outputs, ctx.sessionScope);
-  }
-  endExhaustedGroup(node, outputs, ctx, lastOutput, iteration);
+  endExhaustedGroup(node, outputs, ctx, lastOutput, iteration, bodyCursors);
 }
 
 /** Per source a node inside the group resumes, the lineage the group is reached with. */
@@ -207,6 +206,11 @@ function publishGroupExports(
     );
     return dryRunHandle(forkKey, outputs, scope);
   });
+  // An export replaces whatever an earlier invocation of the group exported.
+  for (const sourceId of exportableSources(node)) {
+    scope.handles.delete(exportedSessionKey(node.id, sourceId));
+    scope.bodyCursors?.delete(exportedSessionKey(node.id, sourceId));
+  }
   for (const { key, sourceId, cursor } of exports) {
     scope.handles.set(key, cursor);
     if (!scope.nodes.some(n => n.id === sourceId)) scope.bodyCursors?.set(key, cursor);
@@ -232,9 +236,11 @@ function endExhaustedGroup(
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
   lastOutput: NodeOutput,
-  iteration: number | undefined
+  iteration: number | undefined,
+  bodyCursors: ReadonlyMap<string, SessionCursor>
 ): void {
   if (node.loop_group.on_exhausted === 'complete') {
+    publishGroupExports(node, bodyCursors, outputs, ctx.sessionScope);
     outputs.set(node.id, lastOutput);
     ctx.trace.push({
       nodeId: node.id,

@@ -1277,6 +1277,38 @@ describe('runFixtures', () => {
     });
   });
 
+  it('fails a named resume whose fork point left no session, as the executor does', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: implement',
+        '    prompt: implement',
+        '  - id: report',
+        '    prompt: report',
+        '    context: { resume: implement }',
+        '    depends_on: [implement]',
+        '    trigger_rule: all_done',
+      ].join('\n'),
+      body: [
+        'fixture:',
+        '  expect: failed',
+        '  fail-node: [implement, report]',
+        'report: done',
+      ].join('\n'),
+    });
+
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+
+    expect(report.results[0]).toMatchObject({ pass: true, outcome: 'failed' });
+    expect(report.results[0]?.nodeFailures).toContainEqual({
+      nodeId: 'report',
+      reason:
+        "Node 'report' cannot resume 'implement': the completed source has no available provider session.",
+    });
+  });
+
   it('models a joining loop owner as the export, as the executor does', async () => {
     const { cwd } = writeTempProject({
       workflowYaml: [

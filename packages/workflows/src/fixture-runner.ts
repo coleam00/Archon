@@ -67,6 +67,7 @@ import { FIXTURE_SUFFIX, FIXTURES_DIR } from './fixture-layout';
 import { parseYaml } from './loader';
 import { attentionLabelsSchema } from './schemas/wait-node';
 import {
+  fixtureReachedFailure,
   fixtureResolvedTextFailure,
   fixtureSessionContinuesFailure,
   fixtureWaitLabelsFailure,
@@ -681,24 +682,6 @@ function fixtureOutcomeFailure(
   }
   if (declaration.authored !== undefined && result.completedOutcome !== declaration.authored) {
     return `expected authored outcome ${declaration.authored}, dry-run reported ${result.completedOutcome ?? (result.declaresOutcome ? 'none' : 'undeclared')}`;
-  }
-  return undefined;
-}
-
-function fixtureReachedFailure(
-  result: DryRunResult,
-  declaration: FixtureDeclaration
-): string | undefined {
-  if (declaration.reached === undefined) return undefined;
-  const missingReached = declaration.reached.filter(
-    nodeId =>
-      !result.trace.some(
-        entry =>
-          entry.nodeId === nodeId && (entry.state === 'completed' || entry.state === 'stubbed')
-      )
-  );
-  if (missingReached.length > 0) {
-    return `required nodes did not complete: ${missingReached.join(', ')}`;
   }
   return undefined;
 }

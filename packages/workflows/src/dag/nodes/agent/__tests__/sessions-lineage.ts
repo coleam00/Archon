@@ -589,6 +589,83 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['prior-fix', true]]);
   });
 
+  it("replaces a nested group's earlier export when a later invocation exports nothing", async () => {
+    // `flag` prints `one` in the outer group's first round and `two` in its second. The
+    // inner group exports `a` in round one; in round two `a` and `b` diverge, so it
+    // exports nothing, and round one's export must not outlive that.
+    const calls = new Map<string, number>();
+    mockSendQueryDag.mockImplementation(async function* (p, _cwd, resumeSessionId) {
+      const n = (calls.get(p) ?? 0) + 1;
+      calls.set(p, n);
+      yield { type: 'agent_message_chunk', text: p === 'flag' ? (n === 1 ? 'one' : 'two') : p };
+      yield {
+        type: 'result',
+        sessionId: `${p}-session-${String(n)}`,
+        ...(resumeSessionId !== undefined ? { resumed: true } : {}),
+      };
+    });
+    const loop = (maxIterations: number, nodes: unknown[]) => ({
+      max_iterations: maxIterations,
+      until_bash: 'exit 1',
+      on_exhausted: 'complete',
+      nodes,
+    });
+    await fixture.runAddressableWorkflow([
+      prompt('s'),
+      parsed({
+        id: 'outer',
+        depends_on: ['s'],
+        loop_group: loop(2, [
+          { id: 'flag', prompt: 'flag' },
+          {
+            id: 'inner',
+            depends_on: ['flag'],
+            loop_group: loop(1, [
+              { id: 'a', prompt: 'a', context: { resume: 's' } },
+              {
+                id: 'b',
+                prompt: 'b',
+                context: { resume: 's' },
+                when: "$flag.output == 'two'",
+              },
+            ]),
+          },
+        ]),
+      }),
+      prompt('report', ['outer'], 's'),
+    ]);
+
+    expect(resumedBy('a').map(call => call[0])).toEqual(['s-session-1', 's-session-1']);
+    expect(resumedBy('report')).toEqual([['s-session-1', true]]);
+  });
+
+  it('discards a restored session when its cached success is invalidated and the rerun fails', async () => {
+    mockSessionPerPrompt(['fix']);
+    await fixture.runAddressableWorkflow(
+      [
+        parsed({ id: 'implement', prompt: 'implement', always_run: true }),
+        prompt('fix', ['implement'], 'implement'),
+        parsed({
+          id: 'report',
+          prompt: 'report',
+          context: { resume: 'implement' },
+          depends_on: ['fix'],
+          trigger_rule: 'all_done',
+        }),
+      ],
+      createMockStore(),
+      new Map([
+        ['implement', { output: 'an older implement' }],
+        ['fix', { output: 'fix' }],
+      ]),
+      [sessionRow('implement', 'prior-implement'), sessionRow('fix', 'prior-fix')]
+    );
+
+    // `implement` ran again, so `fix`'s cached success went stale and its rerun failed.
+    expect(resumedBy('fix')).toEqual([['implement-session', true]]);
+    expect(resumedBy('report')).toEqual([['implement-session', true]]);
+  });
+
   it('restores the middle resumer the first pass recorded and continues it', async () => {
     // An interrupted attempt of `report` itself left a checkpoint; resume never forks it.
     await runThenResume(implementFixReport, 'report', [

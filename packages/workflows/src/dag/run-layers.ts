@@ -37,7 +37,7 @@ import {
   walkInvocation,
 } from './run-context';
 import { resolveRunInputs } from './references';
-import { ownsBodySessionCursor } from './resume-lineage';
+import { deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
@@ -361,6 +361,7 @@ async function replayPriorSuccess(
   );
   if (staleDeps.length > 0) {
     await recordPriorCacheInvalidated(ctx, node, priorCompletedNodes, staleDeps);
+    deleteSessionsOf(ctx.nodeSessionHandles, node);
     return undefined;
   }
   return replayCachedSuccess(ctx, node, priorCompletedNodes);

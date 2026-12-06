@@ -63,7 +63,7 @@ export async function bindAgentNode(
   request: AgentBindingRequest
 ): Promise<AgentBinding> {
   const { deps, cwd, workflowSourceRoots } = ctx;
-  const { stepName, provider, namedResumeSourceNodeId, fork } = request;
+  const { stepName, provider } = request;
   const homeMcpDirectory = readHomeMcpDirectory(node);
   const verifiedMcpFiles =
     homeMcpDirectory !== undefined
@@ -112,18 +112,7 @@ export async function bindAgentNode(
     }),
     diagnostics: {
       ...(request.iteration !== undefined ? { iteration: request.iteration } : {}),
-      ...(namedResumeSourceNodeId !== undefined
-        ? {
-            sessionSourceNodeId: namedResumeSourceNodeId,
-            sessionForkRequested: request.resumeIntent !== 'owner-continuation',
-            ...(fork !== undefined && fork.forkKey !== namedResumeSourceNodeId
-              ? { sessionForkedNodeId: fork.forkKey }
-              : {}),
-            ...(fork !== undefined && fork.dropped.length > 0
-              ? { sessionDroppedBranches: [...fork.dropped] }
-              : {}),
-          }
-        : {}),
+      ...namedSessionDiagnostics(request),
       ...(nodeMcp.kind === 'unavailable' ? { mcpUnavailable: nodeMcp.record } : {}),
       ...skillsDiagnostic(nodeSkills.unavailable),
     },
@@ -203,4 +192,21 @@ function optionalSkillsLine(
   }
   const parts = unavailable.map(entry => `${entry.name}: ${why(entry.reason)}`).join('; ');
   return `Node '${nodeId}' runs without its optional skills (${parts}).`;
+}
+
+/** What a named resume's start record says about the session it continues. */
+function namedSessionDiagnostics({
+  namedResumeSourceNodeId: source,
+  resumeIntent,
+  fork,
+}: AgentBindingRequest): Partial<NodeExecutionRecord['diagnostics']> {
+  if (source === undefined) return {};
+  return {
+    sessionSourceNodeId: source,
+    sessionForkRequested: resumeIntent !== 'owner-continuation',
+    ...(fork !== undefined && fork.forkKey !== source ? { sessionForkedNodeId: fork.forkKey } : {}),
+    ...(fork !== undefined && fork.dropped.length > 0
+      ? { sessionDroppedBranches: [...fork.dropped] }
+      : {}),
+  };
 }
