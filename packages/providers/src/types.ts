@@ -38,9 +38,7 @@ export {
 // @archon/core/config/config-types.ts imports them from here.
 export type { ClaudeProviderDefaults } from './claude/config';
 export type { CodexProviderDefaults } from './codex/config';
-export type { CopilotProviderDefaults } from './community/copilot/config';
 export type { PiProviderDefaults } from './community/pi/config';
-export type { OpencodeProviderDefaults } from './community/opencode/config';
 
 /**
  * API-safe projection of ProviderRegistration (excludes non-serializable fields).

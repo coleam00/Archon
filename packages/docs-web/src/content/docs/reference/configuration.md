@@ -58,7 +58,7 @@ New runs record their resolved Archon AI configuration at launch preparation: as
 
 Adoption inherits the recorded AI configuration while the selected workflow still owns its graph and scripts. New model bindings or AI-bearing run config are rejected for this adoption. Supersession prepares fresh AI configuration. Older runs without a recorded configuration keep resolving from current configuration and their existing sparse run overrides.
 
-Credentials are checked and delivered freshly. The AI record excludes credential material and provider-native settings and guidance: Claude setting sources, provider binary paths, Codex search and additional directories, and Copilot config directory, discovery, login selection, and logging remain live. Process-owned Pi environment and concurrency settings are also excluded. Non-AI runtime settings continue to load through the normal configuration path.
+Credentials are checked and delivered freshly. The AI record excludes credential material and provider-native settings and guidance: Claude setting sources, provider binary paths, and Codex search and additional directories remain live. Process-owned Pi environment and concurrency settings are also excluded. Non-AI runtime settings continue to load through the normal configuration path.
 
 The last three layers exist only where their setting has a run-time consumer. Archon-managed GitHub and provider credentials remain protected and are injected after user-authored run environment values.
 
@@ -748,15 +748,6 @@ Claude Code uses a token or key from its environment when one is set, and its ow
 | `ARCHON_CODEX_REFRESH_TOKEN` | Codex refresh token | -- |
 | `ARCHON_CODEX_ACCOUNT_ID` | Codex account ID | -- |
 | `CODEX_API_KEY` | Run Codex on this OpenAI API key instead of the login in your Codex home. Held in the Codex process's memory, never written to `CODEX_HOME`. Codex does not read `OPENAI_API_KEY`. | -- |
-
-### AI Providers -- Copilot (community)
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `COPILOT_GITHUB_TOKEN` | Explicit GitHub PAT for the Copilot provider. Always wins over `useLoggedInUser` when set. | -- |
-| `COPILOT_BIN_PATH` | Absolute path to the Copilot CLI binary. Required in compiled Archon binaries when `assistants.copilot.copilotCliPath` is not set; auto-detected in dev mode. | -- |
-
-The Copilot provider also reads `assistants.copilot.{model, modelReasoningEffort, copilotCliPath, configDir, enableConfigDiscovery, useLoggedInUser, logLevel}` from `~/.archon/config.yaml` or `.archon/config.yaml`. See the [AI Assistants guide](/getting-started/ai-assistants/) for the full setup.
 
 ### Platform Adapters -- Slack
 

@@ -5174,54 +5174,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/providers/opencode/credentials': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Introspect OpenCode's backend providers and auth state
-     * @description Proxies the embedded OpenCode server's provider introspection (catalog, env var names, install-wide connected state). Heavyweight: starts the embedded server when not already running — call on demand from the settings card, never on passive page load (#1955).
-     */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description OpenCode backend providers (metadata only, no secrets) */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['OpencodeCredentialListResponse'];
-          };
-        };
-        /** @description Embedded OpenCode runtime unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/codebases/{id}/environments': {
     parameters: {
       query?: never;
@@ -14257,21 +14209,6 @@ export interface components {
         output: number;
       };
       contextWindow: number;
-    };
-    OpencodeCredentialListResponse: {
-      providers: components['schemas']['OpencodeCredentialProvider'][];
-    };
-    OpencodeCredentialProvider: {
-      id: string;
-      name: string;
-      env: string[];
-      connected: boolean;
-      modelCount: number;
-      authMethods: {
-        /** @enum {string} */
-        type: 'oauth' | 'api';
-        label: string;
-      }[];
     };
     CodebaseEnvironmentsResponse: {
       environments: components['schemas']['IsolationEnvironment'][];

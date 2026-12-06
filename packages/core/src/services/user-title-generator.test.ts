@@ -255,10 +255,9 @@ test('concurrent Pi deliveries stay private through consumption and are removed 
   expect(process.env.ANTHROPIC_API_KEY).toBe('host-sentinel');
 });
 
-for (const provider of ['claude', 'codex', 'pi', 'copilot']) {
+for (const provider of ['claude', 'codex', 'pi']) {
   test(`${provider} delivers only the selected subscription and cleans up title auth`, async () => {
-    const vendor =
-      provider === 'claude' ? 'anthropic' : provider === 'copilot' ? 'github-copilot' : 'openai';
+    const vendor = provider === 'claude' ? 'anthropic' : 'openai';
     list.mockResolvedValue([
       { provider: vendor, kind: 'oauth', label: null },
       { provider: 'unrelated-vendor', kind: 'api_key', label: null },
@@ -286,11 +285,7 @@ for (const provider of ['claude', 'codex', 'pi', 'copilot']) {
         });
       } else {
         const key =
-          provider === 'claude'
-            ? 'CLAUDE_CODE_OAUTH_TOKEN'
-            : provider === 'codex'
-              ? 'ARCHON_CODEX_CHATGPT_ACCESS_TOKEN'
-              : 'COPILOT_GITHUB_TOKEN';
+          provider === 'claude' ? 'CLAUDE_CODE_OAUTH_TOKEN' : 'ARCHON_CODEX_CHATGPT_ACCESS_TOKEN';
         expect(options?.env?.[key]).toBe('user-token');
         expect(options?.protectedEnvKeys).toContain(key);
         expect(options?.userCredentialEnvKeys).toContain(key);

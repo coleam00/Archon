@@ -55,7 +55,7 @@ import {
   type EffortRung,
   type UserAiPrefs,
 } from '@archon/core';
-import { isRegisteredProvider, getProviderInfoList, getRegistration } from '@archon/providers';
+import { isRegisteredProvider, getProviderInfoList } from '@archon/providers';
 import {
   TIER_NAMES,
   buildAiProfile,
@@ -704,8 +704,6 @@ export async function aiDefaultCommand(
     } else {
       await setAndReportInstallDefault(provider, model);
     }
-    const notice = getRegistration(provider).deprecationNotice;
-    if (notice) console.log(`! ${notice}`);
     return 0;
   } catch (err) {
     getLog().error(

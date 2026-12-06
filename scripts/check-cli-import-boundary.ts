@@ -104,8 +104,7 @@ function forbiddenBundleInput(input: string): boolean {
   );
 }
 
-// Release binaries load Claude, Codex and Pi from installed provider plugins. OpenCode
-// and Copilot stay bundled in process until community plugins replace them (#3684).
+// Release binaries load Claude, Codex and Pi from installed provider plugins.
 // Codex has no bundled npm SDK (its provider drives the spawned codex binary), so its
 // in-process provider module is the evidence that Codex was bundled.
 const MAINTAINED_PROVIDER_IMPLEMENTATIONS = MAINTAINED_PROVIDER_IDS.map(id =>

@@ -52,9 +52,8 @@ export type AgentCredentialStatusSchemaConformance = Assert<
 >;
 
 /**
- * One agent's credential surface. `catalog: 'dynamic'` (OpenCode) means the
- * vendor set is resolved at runtime via the agent's own introspection
- * endpoint; `credentials` is empty and `ready` is always false for those.
+ * One agent's credential surface. `catalog: 'dynamic'` means the agent
+ * resolves its credentials at runtime; `credentials` is empty and `ready` is always false for those.
  */
 export const agentCredentialsSchema = z
   .object({

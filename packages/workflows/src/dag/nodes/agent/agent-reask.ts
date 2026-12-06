@@ -28,8 +28,8 @@ interface StructuredOutputMiss {
 /**
  * Runs the attempt's stream passes. A provider that declares `structuredOutputCorrection` gets a
  * bounded validate-and-reask loop: a structured output that is missing or fails its schema is
- * asked again with the errors, up to STRUCTURED_OUTPUT_MAX_REASKS times. 'fresh-session' (Pi,
- * Copilot) re-runs the original prompt plus the errors in a throwaway session; 'same-session'
+ * asked again with the errors, up to STRUCTURED_OUTPUT_MAX_REASKS times. 'fresh-session' (Pi)
+ * re-runs the original prompt plus the errors in a throwaway session; 'same-session'
  * (Codex) sends only the errors into the thread the failed answer ended in, so its work is kept.
  * A named `context: resume` never continues a rejected pass: every pass forks the node's fixed
  * starting point with the original prompt plus the errors, so the session a later resumer

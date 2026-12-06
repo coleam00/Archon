@@ -737,8 +737,7 @@ export function isLiteralSpec(spec: ResolvedModelSpec): spec is { literal: strin
 
 /**
  * The reasoning-depth vocabulary a provider accepts, or `null` when it has no
- * reasoning control at all (OpenCode configures reasoning in `opencode.json`,
- * not per request).
+ * reasoning control at all.
  *
  * There is one vocabulary now, not one per provider (#2556): every provider
  * with `effortControl` takes the whole ladder and clamps any rung its SDK lacks
@@ -789,8 +788,7 @@ export function resolvePresetEffort(
   effort: string
 ): { ok: true } | PresetEffortRejection {
   const valid = validEffortsForProvider(providers, provider);
-  // The provider has no reasoning control at all (OpenCode configures it in
-  // opencode.json, not per request).
+  // The provider has no reasoning control at all.
   if (valid === null) return { ok: false, reason: 'unsupported', valid: null };
   if (!valid.some(validEffort => validEffort === effort)) {
     return { ok: false, reason: 'unknown', valid };

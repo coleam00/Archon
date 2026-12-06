@@ -66,7 +66,7 @@ export function applyPresetOptions(
   if (!decision.ok) {
     // Warn rather than silently drop it — fail-loud per the project's fail-fast
     // guideline. `unsupported` means the resolved provider has no reasoning
-    // control at all (e.g. a `tiers:` entry sets `effort` on an OpenCode tier).
+    // control at all (e.g. a `tiers:` entry sets `effort` on such a provider's tier).
     getLog().warn(
       { provider, effort: preset.effort, nodeId: node.id, valid: decision.valid },
       decision.reason === 'unsupported'
@@ -584,8 +584,7 @@ async function warnUnsupportedCapabilities(
  * `assistants.<provider>.modelReasoningEffort` from config.yaml never enters nodeConfig,
  * so it stays the fallback.
  *
- * Providers clamp a rung their SDK lacks (`ultra` → `max` on Claude/Pi or `xhigh` on
- * Copilot), and this reports the declared rung rather than the clamped one — consistent
+ * Providers clamp a rung their SDK lacks (`ultra` → `max` on Claude/Pi), and this reports the declared rung rather than the clamped one — consistent
  * across providers, and no longer able to name a field the provider ignored, which was
  * the #2395 failure mode.
  */

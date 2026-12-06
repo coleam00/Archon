@@ -427,24 +427,6 @@
     "packages/providers/src/codex/binary-resolver-dev.test.ts": ["@archon/paths"],
     "packages/providers/src/codex/binary-resolver.test.ts": ["@archon/paths"],
     "packages/providers/src/codex/provider.test.ts": ["@archon/paths"],
-    "packages/providers/src/community/copilot/binary-resolver-dev.test.ts": ["@archon/paths"],
-    "packages/providers/src/community/copilot/binary-resolver.test.ts": ["@archon/paths"],
-    "packages/providers/src/community/copilot/event-bridge.test.ts": ["@archon/paths"],
-    "packages/providers/src/community/copilot/provider-hardening.test.ts": [
-      "@archon/paths",
-      "@github/copilot-sdk"
-    ],
-    "packages/providers/src/community/copilot/provider-lazy-load.test.ts": ["@github/copilot-sdk"],
-    "packages/providers/src/community/copilot/provider.test.ts": [
-      "@archon/paths",
-      "@github/copilot-sdk"
-    ],
-    "packages/providers/src/community/opencode/provider.test.ts": [
-      "@archon/paths",
-      "@opencode-ai/sdk"
-    ],
-    "packages/providers/src/community/opencode/runtime-cancellation.test.ts": ["cross-spawn"],
-    "packages/providers/src/community/opencode/runtime.test.ts": ["@opencode-ai/sdk"],
     "packages/providers/src/community/pi/provider-bedrock-register.test.ts": ["@archon/paths"],
     "packages/providers/src/community/pi/provider-lazy-load.test.ts": [
       "@earendil-works/pi-ai",
@@ -458,11 +440,7 @@
     "packages/providers/src/community/pi/session-resolver.test.ts": [
       "@earendil-works/pi-coding-agent"
     ],
-    "packages/providers/src/native-credential-check.test.ts": [
-      "@anthropic-ai/claude-agent-sdk",
-      "@github/copilot-sdk",
-      "@opencode-ai/sdk"
-    ],
+    "packages/providers/src/native-credential-check.test.ts": ["@anthropic-ai/claude-agent-sdk"],
     "packages/providers/src/shared/run-config.test.ts": ["@archon/paths"],
     "packages/server/src/adapters/web.test.ts": ["@archon/paths"],
     "packages/server/src/adapters/web/persistence.test.ts": [
@@ -941,39 +919,7 @@
       "wrapRegisteredTool",
       "wrapRegisteredTools"
     ],
-    "@github/copilot-sdk": [
-      "AhpHost",
-      "BuiltInTools",
-      "Canvas",
-      "CanvasError",
-      "CopilotClient",
-      "CopilotRequestHandler",
-      "CopilotSession",
-      "CopilotWebSocketCloseStatus",
-      "CopilotWebSocketForwarder",
-      "CopilotWebSocketHandler",
-      "DisableBypassPermissionsModes",
-      "RuntimeConnection",
-      "SYSTEM_MESSAGE_SECTIONS",
-      "SessionFsSqliteTransactionFailure",
-      "ToolSet",
-      "WorkflowResumeError",
-      "approveAll",
-      "convertMcpCallToolResult",
-      "createAttributedPermissionResult",
-      "createCanvas",
-      "createSessionFsAdapter",
-      "defineTool",
-      "defineWorkflow",
-      "isWorkflowRunTerminal"
-    ],
     "@octokit/auth-app": ["createOAuthUserAuth"],
-    "@opencode-ai/sdk": [
-      "OpencodeClient",
-      "createOpencodeClient",
-      "createOpencodeServer",
-      "createOpencodeTui"
-    ],
     "@slack/bolt": [
       "AppInitializationError",
       "Assistant",
@@ -2784,7 +2730,6 @@
     "packages/providers/src/index.ts": [
       "CODEX_CREDENTIAL_ENV",
       "CREDENTIAL_KINDS",
-      "DEPRECATED_PROVIDERS_DOCS_PATH",
       "InvalidProviderRunConfigError",
       "LEGACY_VENDOR_ALIASES",
       "claudeDescriptor",
@@ -2801,7 +2746,6 @@
       "piDescriptor",
       "providerRegistry",
       "registerProvider",
-      "setDeprecationReporter",
       "singleVendorCatalog"
     ],
     "packages/server/src/adapters/web/transport.ts": ["DASHBOARD_STREAM"],
@@ -2836,7 +2780,6 @@
     "packages/server/src/static-cache.ts": ["HTML_CACHE_CONTROL", "IMMUTABLE_ASSET_CACHE_CONTROL"],
     "packages/web/src/experiments/console/skills/index.ts": [
       "HttpError",
-      "OPENCODE_LOAD_TIMEOUT_MS",
       "TIER_ORDER",
       "abandonRun",
       "aliasNameError",
@@ -2865,7 +2808,6 @@
       "listEnvVarKeys",
       "listGlobalCounts",
       "listMessages",
-      "listOpencodeCredentials",
       "listPiModels",
       "listProjects",
       "listProviderKeys",

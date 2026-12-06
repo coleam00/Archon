@@ -18,7 +18,6 @@ export {
   registerProvider,
   markProviderUnavailable,
   getAgentProvider,
-  setDeprecationReporter,
   getRegistration,
   getProviderCapabilities,
   parseProviderRunModel,
@@ -42,8 +41,6 @@ export { piEnvVarNames, primaryPiEnvVar } from './community/pi/env-vars';
 // Env names core's credential delivery writes and the Codex provider reads.
 export { CODEX_CREDENTIAL_ENV } from './codex/credential-env';
 
-export { DEPRECATED_PROVIDERS_DOCS_PATH } from './community/deprecation';
-
 export {
   singleVendorCatalog,
   normalizeCredentialVendor,
@@ -58,12 +55,5 @@ export type {
   ClaudeProviderDefaults,
   CodexProviderDefaults,
   PiProviderDefaults,
-  OpencodeProviderDefaults,
-  CopilotProviderDefaults,
 } from './types';
 export type { PiModelInfo } from './community/pi/model-catalog';
-export type {
-  OpencodeCredentialIntrospection,
-  OpencodeCredentialProvider,
-  OpencodeAuthMethod,
-} from './community/opencode';

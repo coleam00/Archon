@@ -10,8 +10,8 @@ export interface ResolvedSkills {
 }
 
 /**
- * Cross-provider skill-discovery search order for a named skill. Pi and
- * Copilot use this compatibility resolver. A provider that declares its own
+ * Cross-provider skill-discovery search order for a named skill. Pi uses this
+ * compatibility resolver. A provider that declares its own
  * skill roots (Claude, whose CLI does not discover `.agents/skills`) resolves
  * against those instead.
  *
