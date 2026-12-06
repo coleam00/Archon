@@ -315,13 +315,33 @@ describe('guarded scratch cleanup (#6750)', () => {
   const child = (metadata: Record<string, unknown> = {}): WorkflowRun =>
     makeRun({ parent_run_id: 'parent-run', working_path: '/tmp', metadata });
 
-  it('is on for a run holding the path lock alone in a registered worktree', async () => {
-    await startWorkflow({ options: { worktreeEnvId: 'env-1' } });
+  const withSubrun = (isolation?: 'inherit' | 'worktree') =>
+    makeWorkflow({
+      nodes: [
+        {
+          id: 'child',
+          kind: 'workflow',
+          workflow: 'child-wf',
+          ...(isolation ? { isolation } : {}),
+        },
+      ],
+    });
+
+  it.each<[string, Parameters<typeof startWorkflow>[0]]>([
+    ['a run holding the path lock alone in a registered worktree', {}],
+    ['a run whose sub-run gets a worktree of its own', { workflow: withSubrun('worktree') }],
+  ])('is on for %s', async (_, input) => {
+    await startWorkflow({ ...input, options: { worktreeEnvId: 'env-1' } });
     expect(cleanupFlag()).toBe(true);
   });
 
   it.each<[string, Parameters<typeof startWorkflow>[0]]>([
     ['a run with no registered worktree', {}],
+    [
+      // A paused child resumes past the path lock, beside the parent's later nodes.
+      'a run that starts a sub-run in its own checkout',
+      { workflow: withSubrun(), options: { worktreeEnvId: 'env-1' } },
+    ],
     [
       'a run without the path lock',
       { workflow: makeWorkflow({ mutates_checkout: false }), options: { worktreeEnvId: 'env-1' } },

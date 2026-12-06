@@ -58,7 +58,8 @@ export interface AdmittedRun {
   checkoutBaselineSample: CheckoutSample | undefined;
   /**
    * No other run may hold this checkout path while this run does: it took the path
-   * lock, and no ancestor run or fan-out sibling shares the path.
+   * lock, no ancestor run or fan-out sibling shares the path, and its own graph starts
+   * no sub-run in it (`startsSubrunsInCheckout`).
    */
   checkoutExclusive: boolean;
 }
@@ -616,7 +617,10 @@ async function holdCheckoutPathLock(
     );
     return {
       checkoutExclusive:
-        !skipPathLock && !sharesAncestorCheckout && sharedCheckoutSiblings.length === 0,
+        !skipPathLock &&
+        !sharesAncestorCheckout &&
+        sharedCheckoutSiblings.length === 0 &&
+        !startsSubrunsInCheckout(workflow),
     };
   } catch (error) {
     if (isWorkflowExecutionInterruption(error)) throw error;
@@ -645,6 +649,19 @@ async function holdCheckoutPathLock(
     );
     return { blocked: { success: false, error: 'Database error checking for active workflow' } };
   }
+}
+
+/**
+ * Whether this run can start a sub-run that works in its checkout. Such a child is let
+ * past the path lock as a descendant, and one that pauses can be resumed while the
+ * parent's later nodes run, so the parent never holds its checkout alone. A composed
+ * fan-out's body is not in this graph, so it counts as able to start one.
+ */
+function startsSubrunsInCheckout(workflow: Pick<ResolvedWorkflow, 'nodes'>): boolean {
+  return workflow.nodes.some(
+    node =>
+      node.kind === 'compose_fan_out' || (node.kind === 'workflow' && node.isolation !== 'worktree')
+  );
 }
 
 async function findSharedCheckoutRuns(
