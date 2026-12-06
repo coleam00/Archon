@@ -19,6 +19,12 @@ export const bindingRefusalSchema = z.object({
   fileSetting: fileSettingRefusalSchema.optional(),
 });
 export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
+/**
+ * The run on another item whose end or settled asks caused a refused start, which a refusal
+ * listed on its own item names (`refused_start`'s `causedBy`).
+ */
+export const refusalCauseSchema = z.object({ runId: z.string(), workflow: z.string() });
+export type RefusalCause = z.infer<typeof refusalCauseSchema>;
 /** The codes this binary writes into `BindingRefusal.reason`. */
 export type BindingRefusalReason = StartRefusalReason | 'start_limit' | 'rejected_by_source';
 

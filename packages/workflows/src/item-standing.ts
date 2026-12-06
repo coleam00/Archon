@@ -45,6 +45,9 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `queued`: a start is admitted or waits for admission and has not begun.
  * - `done`: its change merged, whatever its last run did, or it has parts and every one of
  *   them is done.
+ * - `stopped`, when it has parts not all done and a start was refused on it before launch
+ *   (`refused_start` for any reason but `start_limit`): its work goes on in them, but
+ *   nothing starts its own next stage.
  * - `resting`, when it has parts: its work goes on in them, so it never needs a decision of
  *   its own, whatever its last run did, and an end its outcome recorded does not finish them.
  * - `done`, when the end that holds on it (`readHoldingItemEnd`) is the engine's: a run's
@@ -116,6 +119,13 @@ export function itemStanding(facts: {
   const asked = facts.questions.some(question => !needsDecision(question.kind));
   const at = live.at(-1) ?? steps.at(-1);
   const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
+  // A start refused before launch; one refused at its start limit is not: the limit is the
+  // item's own decision already made, so a split item stays at rest behind it.
+  const refusedBeforeLaunch = stops.some(
+    stop =>
+      stop.kind === 'refused_start' &&
+      !(stop.start !== undefined && 'reason' in stop.start && stop.start.reason === 'start_limit')
+  );
   // A loss that names a run anchors the item over one that names none (a lost preparation):
   // that run is what the operator recovers. The board's reason follows the same run.
   const losses = facts.questions.filter(question => ownerGone(question.kind));
@@ -125,7 +135,7 @@ export function itemStanding(facts: {
     if (status('running')) return 'running';
     if (status('paused') || asked || facts.waits.length > 0) return 'waiting';
     if (status('pending') || facts.queued.length > 0 || facts.held.length > 0) return 'queued';
-    const finished = finishedState(facts);
+    const finished = finishedState(facts, refusedBeforeLaunch);
     if (finished !== undefined) return finished;
     if (failedStop !== undefined) return 'failed';
     // The step the item is on failed and a wake pass resumes it by itself.
@@ -149,7 +159,11 @@ export function itemStanding(facts: {
  */
 type StandingQuestion = Pick<AttentionQueueItem, 'kind'> &
   Partial<Pick<StoppedQueueItem, 'failed' | 'stoppedIn'>> &
-  Partial<Pick<Extract<AttentionQueueItem, { kind: 'owner_lost' }>, 'run'>>;
+  Partial<Pick<Extract<AttentionQueueItem, { kind: 'owner_lost' }>, 'run'>> & {
+    /** The start a question is about; for a `refused_start`, with why it was refused. */
+    start?: QuestionStart<AttentionQueueItem>;
+  };
+type QuestionStart<T> = T extends { start?: infer Start } ? Start : never;
 
 /**
  * A question attention lists because the process that owned the work is provably gone: a run
@@ -162,17 +176,21 @@ function ownerGone(kind: string): boolean {
 }
 
 /**
- * `done` or `resting` when a merge, the item's parts or an end that holds decide where an item
- * nothing runs, waits or queues on stands, in `itemStandingSchema`'s order; else undefined.
+ * `done`, `resting` or (for parts and a start refused before launch) `stopped` when a merge,
+ * the item's parts or an end that holds decide where an item nothing runs, waits or queues on
+ * stands, in `itemStandingSchema`'s order; else undefined.
  */
 function finishedState(
-  facts: Pick<Parameters<typeof itemStanding>[0], 'merged' | 'parts' | 'ended'>
-): 'done' | 'resting' | undefined {
+  facts: Pick<Parameters<typeof itemStanding>[0], 'merged' | 'parts' | 'ended'>,
+  refusedBeforeLaunch: boolean
+): 'done' | 'resting' | 'stopped' | undefined {
   const { parts } = facts;
   // An item with no parts is not done by them: `every` holds on an empty list.
   const partsDone = parts.length > 0 && parts.every(part => part.done);
   if (facts.merged || partsDone) return 'done';
-  if (parts.length > 0) return 'resting';
+  // An item that goes on in its parts needs no decision of its own, except a start refused
+  // on it before launch: nothing else starts its next stage.
+  if (parts.length > 0) return refusedBeforeLaunch ? 'stopped' : 'resting';
   if (facts.ended === 'outcome') return 'done';
   if (facts.ended === 'operator') return 'resting';
   return undefined;

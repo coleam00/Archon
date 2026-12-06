@@ -1,10 +1,9 @@
 import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
 import type { NodeLoadProblem } from '../schemas/workflow';
-import { isIncludeDirective, isLoopGroupNode, isLoopNode } from '../schemas';
 import { isValidCommandName } from '../command-validation';
-import { collectFileBackedCommandNames, getFileBackedCommandName } from '../command-file';
+import { collectFileBackedCommandNames, commandFileUses } from '../command-file';
 import { parsePackagedResourceReference } from '../packaged-workflow';
-import { readComposedFanOutBody, type IncludeCommandContent } from '../compiled-command';
+import type { IncludeCommandContent } from '../compiled-command';
 import { commandProblem, resolveCommand, type CommandResolution } from '../command-resolution';
 import {
   assertCapturedFilesPresent,
@@ -63,28 +62,18 @@ export function includeCommandContent(
 }
 
 /**
- * Every node of a flattened workflow whose command file is empty, loop_group bodies and
- * composed fan-out bodies included. Discovery refuses such a workflow when it is admitted,
- * so a run never spends on earlier nodes and then fails at this one.
+ * Every command use of a flattened workflow whose file is empty. Discovery refuses such a
+ * workflow when it is admitted, so a run never spends on earlier nodes and then fails at
+ * this one.
  */
 export function emptyCommandProblems(
   nodes: readonly (DagNode | IncludeDirective)[],
   contents: ReadonlyMap<string, IncludeCommandContent>
 ): NodeLoadProblem[] {
-  const problems: NodeLoadProblem[] = [];
-  const visit = (node: DagNode | IncludeDirective): void => {
-    if (isIncludeDirective(node)) return;
-    const name = getFileBackedCommandName(node);
-    const content = name === undefined ? undefined : contents.get(name);
-    if (content?.kind === 'empty') {
-      const field = isLoopNode(node) ? 'loop.command' : 'command';
-      problems.push({ nodeId: node.id, field, message: content.message });
-    }
-    if (isLoopGroupNode(node)) node.loop_group.nodes.forEach(visit);
-    readComposedFanOutBody(node)?.forEach(visit);
-  };
-  nodes.forEach(visit);
-  return problems;
+  return commandFileUses(nodes).flatMap(({ nodeId, field, name }) => {
+    const content = contents.get(name);
+    return content?.kind === 'empty' ? [{ nodeId, field, message: content.message }] : [];
+  });
 }
 
 /**
