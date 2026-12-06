@@ -182,12 +182,24 @@ export const pluginIdentitySchema = z.object({
 });
 /** The most base64 characters a plugin's `display.icon` holds. */
 export const PLUGIN_ICON_MAX_CHARS = 16 * 1024;
+/**
+ * A declared remote alias key: the plain `host[:port]` authority dispatch looks up. A URL,
+ * a path or userinfo is never an extracted authority, so a plugin that declared one would
+ * handshake successfully and then resolve nothing, with nothing naming the bad declaration.
+ */
+const remoteAliasKeySchema = z
+  .string()
+  .min(1)
+  .regex(
+    /^(?:\[[0-9a-fA-F:.]+\]|[^\s:/?#@[\]]+)(?::\d{1,5})?$/,
+    'remote alias key must be a plain host[:port]'
+  );
 export const pluginMetadataSchema = pluginIdentitySchema.extend({
   mutationConditions: z.object({ 'pr.merge': z.array(mergeConditionSchema).optional() }).optional(),
   protocol: z.literal(1),
   forge: z.string().min(1),
   hosts: z.array(z.string().min(1)),
-  remoteAliases: z.record(z.string().min(1), z.string().min(1)).optional(),
+  remoteAliases: z.record(remoteAliasKeySchema, z.string().min(1)).optional(),
   capabilities: z.array(z.string().min(1)),
   token_env: z.array(z.string().min(1)).default([]),
   // The operator's next step when `forge check` refuses for this plugin; forge supplies

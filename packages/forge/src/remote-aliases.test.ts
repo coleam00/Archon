@@ -252,3 +252,34 @@ test('remote aliases do not add credential or qualified-operation host claims', 
   );
   expect(checked).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
 });
+
+test('an undeclared non-default port stays unresolved and selects no plugin', async () => {
+  const discovery = await discoverPlugins({
+    config: config([{ ...metadata, remoteAliases: { 'ssh.forge.example': 'forge.example' } }]),
+    env: {},
+  });
+  expect(discovery.byHost.has('ssh.forge.example:8443')).toBe(false);
+  const resolved = await dispatchForge(
+    {
+      operationId: 'undeclared-port',
+      op: 'resolve',
+      remote: 'ssh://git@ssh.forge.example:8443/team/repo.git',
+    },
+    { discovery, env: { CANONICAL_TOKEN: 'canonical-secret' } }
+  );
+  expect(resolved.response).toEqual({
+    operationId: 'undeclared-port',
+    ok: true,
+    result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
+  });
+  expect(resolved.plugin).toBeNull();
+  expect(
+    await checkForgeAccess(
+      {
+        remote: 'ssh://git@ssh.forge.example:8443/team/repo.git',
+        operations: ['repo.labels.list'],
+      },
+      { discovery, env: { CANONICAL_TOKEN: 'canonical-secret' } }
+    )
+  ).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
+});
