@@ -914,3 +914,53 @@ ${bodyNodes}`);
     });
   });
 });
+
+describe('when: a reference-shaped quoted literal is a literal', () => {
+  const root = useTempWorkflowRoot();
+  const gated = (when: string) => `name: literal-ref
+description: Compares a field to a literal that looks like a reference
+nodes:
+  - id: a
+    bash: echo '{"status":"x"}'
+    output_format:
+      type: object
+      properties: { status: { type: string } }
+      required: [status]
+  - id: b
+    bash: echo b
+    depends_on: [a]
+    when: "${when}"
+`;
+
+  it.each([
+    "$a.output.status == '$ghost.x'",
+    "$a.output.status == '$ghost.output'",
+    "$a.output.status == '$ghost.output.x' || $a.status == '$LOOP_PREV.ghost.output'",
+  ])('loads %s', when => {
+    parseWorkflowYaml(gated(when));
+  });
+
+  it('still refuses an unknown node on the left-hand side', () => {
+    expectRejected(gated("$ghost.output.status == '$a.x'"), ["field 'when'", '$ghost']);
+  });
+
+  it('keeps the literal when the block is included', async () => {
+    const result = await discoverFiles(root(), {
+      'block.yaml': gated("$a.output.status == '$a.status'").replace(
+        'name: literal-ref',
+        'name: block'
+      ),
+      'parent.yaml': `name: parent
+description: includes the block
+nodes:
+  - id: inc
+    include: block
+`,
+    });
+    expect(result.errors).toEqual([]);
+    const b = result.workflows
+      .find(w => w.workflow.name === 'parent')
+      ?.workflow.nodes.find(n => n.id === 'inc__b');
+    expect(b?.when).toBe("$inc__a.output.status == '$a.status'");
+  });
+});

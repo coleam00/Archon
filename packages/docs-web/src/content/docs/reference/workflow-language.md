@@ -534,6 +534,7 @@ there is no prior output, so it resolves to `''` and the non-empty equality abov
   (the loader rejects it), so `$INPUTS.x` always means an input.
 - A reference-resolution error in a condition fails the node. For an include gate, it fails the entry node with the include name and reference diagnostic; descendants are skipped with `when_condition_parse_error`, retaining the include and expression in the cause. Real runs report the descendant skips once per boundary; dry runs show the same failure and skip diagnostics.
 - Invalid or unsupported expression syntax is rejected when workflows load and by `archon validate workflows`.
+- A quoted right-hand side is a literal, even when it looks like a reference: `$a.output.status == '$ghost.x'` compares the field to the text `$ghost.x`, and `ghost` does not have to be a node. Only the left-hand side of a comparison references a node or input. Inlining a block with `include:` renames the node ids on left-hand sides and leaves quoted literals as written; `$INPUTS.<name>` inside a literal is still the include-time input macro (see [`$INPUTS` in `when:` conditions](#inputs-in-when-conditions)).
 - A numeric operator (`<`, `>`, `<=`, `>=`) needs a number on the right-hand side, quoted or bare; any other literal is rejected at load. If the left-hand value is not a number at run time, the node is skipped (fail-closed).
 - Grouping parentheses are not supported. Use AND/OR precedence or compute a decision in a `script:` node and gate on its scalar output.
 - Skipped nodes propagate their skipped state to dependants
