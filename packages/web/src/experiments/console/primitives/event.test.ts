@@ -352,24 +352,7 @@ describe('toRunEvent — inconclusive credential check (#5185)', () => {
   });
 });
 
-describe('toRunEvent — error & workflow lifecycle', () => {
-  test('error prefers the `error` key over `message`', () => {
-    const e = toRunEvent(
-      raw({ event_type: 'error', data: { error: 'boom', message: 'ignored', recoverable: true } })
-    );
-    expect(e.kind).toBe('error');
-    if (e.kind !== 'error') throw new Error('unreachable');
-    expect(e.message).toBe('boom');
-    expect(e.recoverable).toBe(true);
-  });
-
-  test('error falls back to `message` when `error` is absent', () => {
-    const e = toRunEvent(raw({ event_type: 'error', data: { message: 'fallback' } }));
-    if (e.kind !== 'error') throw new Error('unreachable');
-    expect(e.message).toBe('fallback');
-    expect(e.recoverable).toBe(false);
-  });
-
+describe('toRunEvent — workflow lifecycle', () => {
   test('workflow_completed → a system event with a label', () => {
     const e = toRunEvent(raw({ event_type: 'workflow_completed', data: { name: 'deploy' } }));
     expect(e.kind).toBe('system');

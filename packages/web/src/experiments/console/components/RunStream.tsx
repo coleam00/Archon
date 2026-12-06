@@ -86,25 +86,20 @@ function renderEntry(entry: LogEntry, view: LogView): ReactElement {
           <TurnItems items={entry.items} view={view} keepOpen={false} nested={false} />
         </div>
       );
-    case 'system': {
-      const ev = entry.event;
-      const isError = ev.kind === 'error';
+    case 'system':
       return (
         <CompactRow
           key={entry.key}
-          timestamp={ev.timestamp}
-          kind={isError ? 'error' : 'system'}
-          label={isError ? 'Error' : ev.label}
-          detail={isError ? ev.message : ev.detail}
+          timestamp={entry.event.timestamp}
+          label={entry.event.label}
+          detail={entry.event.detail}
         />
       );
-    }
     case 'system_row':
       return (
         <CompactRow
           key={entry.key}
           timestamp={entry.row.timestamp}
-          kind="system"
           label={entry.row.label}
           detail={entry.row.detail}
         />
@@ -120,12 +115,10 @@ function renderEntry(entry: LogEntry, view: LogView): ReactElement {
 
 function CompactRow({
   timestamp,
-  kind,
   label,
   detail,
 }: {
   timestamp: string;
-  kind: 'error' | 'system';
   label: string;
   detail: string;
 }): ReactElement {
@@ -133,7 +126,7 @@ function CompactRow({
     <div className="py-1">
       <StreamCard
         timestamp={timestamp}
-        kind={kind}
+        kind="system"
         compact
         label={label}
         headerRight={
