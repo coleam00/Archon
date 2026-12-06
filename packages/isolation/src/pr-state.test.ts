@@ -232,6 +232,8 @@ describe('getPrState', () => {
     ['https://github.com/repo', undefined],
     ['https://github.com/group/sub/repo', undefined],
     ['https://github.com/owner/re%2Fpo', undefined],
+    ['git@github.com:owner/repo#staging.git', undefined],
+    ['ssh://git@github.com/owner/repo?v2.git', undefined],
     ['https://github.com:8443/owner/repo', undefined],
     ['http://ghe.example.com/owner/repo', 'https://ghe.example.com'],
     ['git@ghe.example.com:owner/repo.git', 'https://ghe.example.com:8443'],

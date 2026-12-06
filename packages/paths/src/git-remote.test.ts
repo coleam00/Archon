@@ -49,6 +49,16 @@ describe('parseGitRemote', () => {
       { path: 'team/app?v2.git', segments: ['team', 'app?v2'] },
     ],
     ['git://git.example.com/team/app#x', { path: 'team/app#x', segments: ['team', 'app#x'] }],
+    [
+      'ftp://git.example.com/team/app#x.git',
+      { path: 'team/app#x.git', segments: ['team', 'app#x'] },
+    ],
+    ['ftps://git.example.com/team/app?v2', { path: 'team/app?v2', segments: ['team', 'app?v2'] }],
+    ['file:///srv/git/app#x.git', { path: 'srv/git/app#x.git', segments: ['srv', 'git', 'app#x'] }],
+    [
+      'http://git.example.com/team/app.git?x#y',
+      { path: 'team/app.git', segments: ['team', 'app'] },
+    ],
     ['git@git.example.com:team/app#staging.git', { segments: ['team', 'app#staging'] }],
     [
       'https://github.com/acme/%61pp.git#x',

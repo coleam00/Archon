@@ -43,7 +43,7 @@ export type ParsedGitRemote = { ok: true; remote: GitRemote } | { ok: false };
 const UNRECOGNIZED: ParsedGitRemote = { ok: false };
 
 const URL_REMOTE =
-  /^([a-z][a-z\d+.-]*):\/\/(?:([^@/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s]*)(?::(\d*))?([/?#].*)?$/i;
+  /^([a-z][a-z\d+.-]*):\/\/(?:([^@/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s]*)(?::(\d*))?(?:\/([^?#]*(?:[?#].*)?)|[?#].*)?$/i;
 
 // Git reads `host:path` as scp-like only when no slash comes before the colon.
 // The path may hold spaces; the trimmed value cannot end in one.
@@ -70,14 +70,13 @@ function urlRemote([, scheme, userinfo, host, port, rest = '']: RegExpExecArray)
   // Only http(s) has a query and a fragment; in every other form `?` and `#`
   // are literal path characters, as Git reads them.
   const path = form === 'http' || form === 'https' ? rest.replace(/[?#].*$/, '') : rest;
-  if (path !== '' && !path.startsWith('/')) return UNRECOGNIZED;
   return recognized({
     form,
     sshUser: form === 'ssh' ? userinfo?.split(':')[0] || undefined : undefined,
     host,
     port: port ? Number(port) : undefined,
     authority: port ? `${host}:${port}` : host,
-    path: path.slice(1),
+    path,
   });
 }
 
