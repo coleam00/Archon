@@ -1,57 +1,468 @@
+import { Database } from 'bun:sqlite';
 import { getSchemaSQL } from '../bundled-schema';
 
-const TABLE_CONSTRAINTS = new Set(['check', 'constraint', 'foreign', 'primary', 'unique']);
+/**
+ * One dialect's schema as the parity check compares it. Both sides are reduced to
+ * the same vocabulary by the rules listed on SPELLING_EQUIVALENTS, so a remaining
+ * difference is a real one.
+ */
+export interface SchemaShape {
+  /** `table.column` → `not null default now`, `null`, ... */
+  columns: Map<string, string>;
+  /** `unique table(a, b desc)`, `table(a) partial`, ... Index names are not compared. */
+  indexes: Set<string>;
+}
 
-function addDeclaredColumns(body: string, columns: Set<string>): void {
-  for (const declaration of splitTopLevelCommas(body)) {
-    const identifier = declaration.trim().match(/^(?:"([^"]+)"|([a-z_][a-z0-9_]*))/i);
-    if (!identifier) continue;
+export interface ParityDifference {
+  object: string;
+  sqlite: string;
+  postgres: string;
+}
 
-    const column = identifier[1] ?? identifier[2].toLowerCase();
-    if (!TABLE_CONSTRAINTS.has(column.toLowerCase())) columns.add(column);
+/**
+ * Default spellings that mean the same value in both dialects. This list and the
+ * structural rules below are every equivalence the parity check applies:
+ * - a Postgres `::type` cast and outer parentheses are dropped from a default;
+ * - SERIAL/BIGSERIAL, a `nextval(...)` default and SQLite's INTEGER PRIMARY KEY
+ *   AUTOINCREMENT are all `not null default sequence`; SQLite's plain INTEGER PRIMARY
+ *   KEY, used for single-row tables, compares as Postgres INTEGER PRIMARY KEY does;
+ * - a primary-key column is not null (SQLite admits NULL in a non-INTEGER key only
+ *   as a kept historical bug; Archon never writes one);
+ * - a PRIMARY KEY or UNIQUE constraint is a unique index on its columns;
+ * - index names are not compared, and a partial index's predicate is compared by
+ *   presence only, because each dialect spells JSON and array tests differently.
+ */
+const SPELLING_EQUIVALENTS: readonly { canonical: string; spellings: readonly string[] }[] = [
+  { canonical: 'now', spellings: ['now()', 'current_timestamp', "datetime('now')"] },
+  { canonical: 'uuid', spellings: ['gen_random_uuid()', 'lower(hex(randomblob(16)))'] },
+  { canonical: '1', spellings: ['true'] },
+  { canonical: '0', spellings: ['false'] },
+];
+
+function normalizeDefault(expression: string | null): string | null {
+  if (expression === null) return null;
+  let value = expression.replace(/::[a-z_][a-z0-9_ ]*(?:\[\])?/gi, '').trim();
+  while (value.startsWith('(') && readBalancedParens(value, 0).length === value.length - 2) {
+    value = value.slice(1, -1).trim();
+  }
+  if (/^nextval\(/i.test(value)) return 'sequence';
+  const lower = value.toLowerCase();
+  return SPELLING_EQUIVALENTS.find(entry => entry.spellings.includes(lower))?.canonical ?? value;
+}
+
+function columnShape(notNull: boolean, defaultValue: string | null): string {
+  return `${notNull ? 'not null' : 'null'}${defaultValue === null ? '' : ` default ${defaultValue}`}`;
+}
+
+function indexShape(table: string, columns: string[], unique: boolean, partial: boolean): string {
+  return `${unique ? 'unique ' : ''}${table}(${columns.join(', ')})${partial ? ' partial' : ''}`;
+}
+
+/** Every column and index on one side and not the other, or declared differently. */
+export function schemaDifferences(sqlite: SchemaShape, postgres: SchemaShape): ParityDifference[] {
+  const differences: ParityDifference[] = [];
+  for (const column of new Set([...sqlite.columns.keys(), ...postgres.columns.keys()])) {
+    const sqliteShape = sqlite.columns.get(column) ?? 'absent';
+    const postgresShape = postgres.columns.get(column) ?? 'absent';
+    if (sqliteShape !== postgresShape) {
+      differences.push({
+        object: `column ${column}`,
+        sqlite: sqliteShape,
+        postgres: postgresShape,
+      });
+    }
+  }
+  for (const index of new Set([...sqlite.indexes, ...postgres.indexes])) {
+    const inSqlite = sqlite.indexes.has(index);
+    if (inSqlite !== postgres.indexes.has(index)) {
+      differences.push({
+        object: `index ${index}`,
+        sqlite: inSqlite ? 'present' : 'absent',
+        postgres: inSqlite ? 'absent' : 'present',
+      });
+    }
+  }
+  return differences.sort((a, b) => a.object.localeCompare(b.object));
+}
+
+/** The schema a SQLite file holds, read from its catalog. */
+export function sqliteSchemaShape(dbPath: string): SchemaShape {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    const shape: SchemaShape = { columns: new Map(), indexes: new Set() };
+    const tables = db
+      .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .all() as { name: string }[];
+    for (const { name: table } of tables) {
+      const columns = db.query(`PRAGMA table_info('${table}')`).all() as {
+        name: string;
+        type: string;
+        notnull: number;
+        dflt_value: string | null;
+        pk: number;
+      }[];
+      const keyColumns = columns.filter(column => column.pk > 0).length;
+      const { sql } = db
+        .query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(table) as { sql: string };
+      for (const column of columns) {
+        // The rowid alias has no index row; its key is unique all the same.
+        const rowidAlias = keyColumns === 1 && column.pk === 1 && /^integer$/i.test(column.type);
+        if (rowidAlias) shape.indexes.add(indexShape(table, [column.name], true, false));
+        shape.columns.set(
+          `${table}.${column.name}`,
+          rowidAlias && /\bAUTOINCREMENT\b/i.test(sql)
+            ? columnShape(true, 'sequence')
+            : columnShape(
+                column.notnull === 1 || column.pk > 0,
+                normalizeDefault(column.dflt_value)
+              )
+        );
+      }
+      const indexes = db.query(`PRAGMA index_list('${table}')`).all() as {
+        name: string;
+        unique: number;
+        partial: number;
+      }[];
+      for (const index of indexes) {
+        const keys = (
+          db.query(`PRAGMA index_xinfo('${index.name}')`).all() as {
+            name: string | null;
+            desc: number;
+            key: number;
+          }[]
+        )
+          .filter(key => key.key === 1)
+          .map(key => `${key.name ?? '<expression>'}${key.desc ? ' desc' : ''}`);
+        shape.indexes.add(indexShape(table, keys, index.unique === 1, index.partial === 1));
+      }
+    }
+    return shape;
+  } finally {
+    db.close();
   }
 }
 
-/** Extract Archon table columns declared or added by the Postgres migration. */
-export function postgresArchonColumns(): Map<string, Set<string>> {
-  // Comments are stripped first: `migrations/000_combined.sql` writes `);`
-  // inside prose comments as a matter of house style, and any paren- or
-  // semicolon-sensitive scan would otherwise end a table body early.
-  const sql = stripSqlComments(getSchemaSQL());
-  const columnsByTable = new Map<string, Set<string>>();
-  const createTableRe = /CREATE TABLE(?:\s+IF NOT EXISTS)?\s+"?([a-z0-9_]+)"?\s*\(/gi;
+const TABLE_CONSTRAINTS = new Set([
+  'check',
+  'constraint',
+  'exclude',
+  'foreign',
+  'primary',
+  'unique',
+]);
+// Keywords that end a DEFAULT expression inside a column declaration.
+const COLUMN_CONSTRAINT_KEYWORDS = new Set([
+  'CHECK',
+  'COLLATE',
+  'CONSTRAINT',
+  'GENERATED',
+  'NOT',
+  'NULL',
+  'PRIMARY',
+  'REFERENCES',
+  'UNIQUE',
+]);
 
-  for (const match of sql.matchAll(createTableRe)) {
-    const table = match[1].toLowerCase();
+interface ParsedColumn {
+  name: string;
+  notNull: boolean;
+  defaultValue: string | null;
+  primary: boolean;
+  unique: boolean;
+}
+
+function unquote(identifier: string): string {
+  return identifier.startsWith('"') ? identifier.slice(1, -1) : identifier.toLowerCase();
+}
+
+/** Words, quoted strings and whole parenthesised groups at the top level of `text`. */
+function topLevelTokens(text: string): string[] {
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i];
+    if (/\s/.test(char)) {
+      i++;
+    } else if (char === "'" || char === '"') {
+      const end = skipQuoted(text, i);
+      tokens.push(text.slice(i, end + 1));
+      i = end + 1;
+    } else if (char === '(') {
+      const inner = readBalancedParens(text, i);
+      tokens.push(`(${inner})`);
+      i += inner.length + 2;
+    } else {
+      let end = i;
+      while (end < text.length && !/[\s('"]/.test(text[end])) end++;
+      tokens.push(text.slice(i, end));
+      i = end;
+    }
+  }
+  return tokens;
+}
+
+function parseColumn(declaration: string): ParsedColumn {
+  const tokens = topLevelTokens(declaration);
+  const column: ParsedColumn = {
+    name: unquote(tokens[0]),
+    notNull: false,
+    defaultValue: null,
+    primary: false,
+    unique: false,
+  };
+  if (/^(small|big)?serial$/i.test(tokens[1] ?? '')) {
+    column.notNull = true;
+    column.defaultValue = 'sequence';
+  }
+  for (let i = 1; i < tokens.length; i++) {
+    const word = tokens[i].toUpperCase();
+    if (word === 'NOT' && tokens[i + 1]?.toUpperCase() === 'NULL') {
+      column.notNull = true;
+      i++;
+    } else if (word === 'PRIMARY') {
+      column.primary = true;
+      column.notNull = true;
+    } else if (word === 'UNIQUE') {
+      column.unique = true;
+    } else if (word === 'DEFAULT' && tokens[i - 1].toUpperCase() !== 'SET') {
+      let end = i + 1;
+      while (end < tokens.length && !COLUMN_CONSTRAINT_KEYWORDS.has(tokens[end].toUpperCase())) {
+        end++;
+      }
+      column.defaultValue = normalizeDefault(tokens.slice(i + 1, end).join(''));
+      i = end - 1;
+    }
+  }
+  return column;
+}
+
+function indexColumns(list: string): string[] {
+  return splitTopLevelCommas(list).map(part => {
+    const tokens = topLevelTokens(part);
+    const descending = tokens.some(token => token.toUpperCase() === 'DESC');
+    const identifier = /^(?:"[^"]+"|[a-z_][a-z0-9_]*)$/i.test(tokens[0] ?? '');
+    return `${identifier ? unquote(tokens[0]) : '<expression>'}${descending ? ' desc' : ''}`;
+  });
+}
+
+/**
+ * The schema a fresh database gets from `migrations/000_combined.sql`, read by
+ * replaying its DDL in order. A statement this replay does not understand throws
+ * rather than being skipped, because a silently wrong shape makes the comparison
+ * pass. Statements that cannot change a column or index (comments, functions,
+ * triggers, sequences, data) are ignored.
+ */
+export function postgresSchemaShape(): SchemaShape {
+  // Comments are stripped first: the migration writes `);` inside prose comments
+  // as a matter of house style, and the statement split is paren- and semicolon-sensitive.
+  const statements = splitStatements(stripSqlComments(getSchemaSQL()));
+  const columns = new Map<string, Map<string, string>>();
+  const indexes = new Map<string, { table: string; shape: string; columns: string[] }>();
+  const derived: { table: string; owner: string }[] = [];
+  let constraintIndexes = 0;
+
+  const addIndex = (
+    name: string,
+    table: string,
+    keys: string[],
+    unique: boolean,
+    partial: boolean
+  ): void => {
+    if (indexes.has(name)) return;
+    indexes.set(name, { table, shape: indexShape(table, keys, unique, partial), columns: keys });
+  };
+  const addColumn = (table: string, declaration: string): void => {
+    const tableColumns = columns.get(table);
+    if (!tableColumns) throw new Error(`Schema parity: column added to unknown table ${table}`);
+    const column = parseColumn(declaration);
+    // ADD COLUMN IF NOT EXISTS is a no-op on a column CREATE TABLE already declared.
+    if (tableColumns.has(column.name)) return;
+    tableColumns.set(column.name, columnShape(column.notNull, column.defaultValue));
+    if (column.primary || column.unique) {
+      addIndex(`<constraint ${String(constraintIndexes++)}>`, table, [column.name], true, false);
+    }
+  };
+
+  for (const statement of statements) {
+    const createTable = /^CREATE TABLE (?:IF NOT EXISTS )?("?[a-z0-9_]+"?) ?\(/i.exec(statement);
+    if (createTable) {
+      const table = unquote(createTable[1]);
+      if (columns.has(table)) continue;
+      columns.set(table, new Map());
+      const body = readBalancedParens(statement, createTable[0].length - 1);
+      for (const declaration of splitTopLevelCommas(body)) {
+        const tokens = topLevelTokens(declaration);
+        if (!TABLE_CONSTRAINTS.has(tokens[0].toLowerCase())) {
+          addColumn(table, declaration);
+          continue;
+        }
+        const kind = (
+          tokens[0].toUpperCase() === 'CONSTRAINT' ? tokens[2] : tokens[0]
+        ).toUpperCase();
+        if (kind !== 'PRIMARY' && kind !== 'UNIQUE') continue;
+        const list = tokens.find(token => token.startsWith('('));
+        if (!list) throw new Error(`Schema parity: no column list in ${declaration.trim()}`);
+        const keys = indexColumns(list.slice(1, -1));
+        addIndex(`<constraint ${String(constraintIndexes++)}>`, table, keys, true, false);
+        if (kind === 'PRIMARY') {
+          const tableColumns = columns.get(table);
+          for (const key of keys) {
+            const shape = tableColumns?.get(key);
+            if (shape) tableColumns?.set(key, shape.replace(/^null/, 'not null'));
+          }
+        }
+      }
+      continue;
+    }
+
+    const createDerived =
+      /^CREATE TABLE (?:IF NOT EXISTS )?("?[a-z0-9_]+"?) AS SELECT \* FROM ("?[a-z0-9_]+"?) WHERE false$/i.exec(
+        statement
+      );
+    if (createDerived) {
+      derived.push({ table: unquote(createDerived[1]), owner: unquote(createDerived[2]) });
+      continue;
+    }
+
+    const createIndex =
+      /^CREATE (UNIQUE )?INDEX (?:IF NOT EXISTS )?("?[a-z0-9_]+"?) ON ("?[a-z0-9_]+"?)(?: USING \w+)? ?\(/i.exec(
+        statement
+      );
+    if (createIndex) {
+      const list = readBalancedParens(statement, createIndex[0].length - 1);
+      const rest = statement.slice(createIndex[0].length + list.length + 1);
+      addIndex(
+        unquote(createIndex[2]),
+        unquote(createIndex[3]),
+        indexColumns(list),
+        createIndex[1] !== undefined,
+        /^\s*WHERE\b/i.test(rest)
+      );
+      continue;
+    }
+
+    const dropIndex = /^DROP INDEX (?:IF EXISTS )?("?[a-z0-9_]+"?)$/i.exec(statement);
+    if (dropIndex) {
+      indexes.delete(unquote(dropIndex[1]));
+      continue;
+    }
+
+    const dropTable = /^DROP TABLE (?:IF EXISTS )?("?[a-z0-9_]+"?)$/i.exec(statement);
+    if (dropTable) {
+      const table = unquote(dropTable[1]);
+      columns.delete(table);
+      for (const [name, index] of indexes) if (index.table === table) indexes.delete(name);
+      continue;
+    }
+
+    const alterTable = /^ALTER TABLE (?:IF EXISTS )?("?[a-z0-9_]+"?) /i.exec(statement);
+    if (alterTable) {
+      const table = unquote(alterTable[1]);
+      for (const action of splitTopLevelCommas(statement.slice(alterTable[0].length))) {
+        applyAlterAction(table, action.trim());
+      }
+      continue;
+    }
+  }
+
+  function applyAlterAction(table: string, action: string): void {
+    const addColumnAction = /^ADD COLUMN (?:IF NOT EXISTS )?(.*)$/is.exec(action);
+    if (addColumnAction) {
+      addColumn(table, addColumnAction[1]);
+      return;
+    }
+    const dropColumn = /^DROP COLUMN (?:IF EXISTS )?("?[a-z0-9_]+"?)$/i.exec(action);
+    if (dropColumn) {
+      const column = unquote(dropColumn[1]);
+      columns.get(table)?.delete(column);
+      for (const [name, index] of indexes) {
+        if (index.table === table && index.columns.some(key => key.split(' ')[0] === column)) {
+          indexes.delete(name);
+        }
+      }
+      return;
+    }
+    const alterColumn =
+      /^ALTER COLUMN ("?[a-z0-9_]+"?) (SET DEFAULT (.+)|DROP DEFAULT|SET NOT NULL|DROP NOT NULL)$/is.exec(
+        action
+      );
+    if (alterColumn) {
+      const column = unquote(alterColumn[1]);
+      const tableColumns = columns.get(table);
+      const current = tableColumns?.get(column);
+      if (!tableColumns || !current) {
+        throw new Error(`Schema parity: ALTER COLUMN on unknown column ${table}.${column}`);
+      }
+      const notNull = current.startsWith('not null');
+      const defaultValue = /default (.*)$/.exec(current)?.[1] ?? null;
+      const change = alterColumn[2].toUpperCase();
+      tableColumns.set(
+        column,
+        change.startsWith('SET DEFAULT')
+          ? columnShape(notNull, normalizeDefault(alterColumn[3]))
+          : change === 'DROP DEFAULT'
+            ? columnShape(notNull, null)
+            : columnShape(change === 'SET NOT NULL', defaultValue)
+      );
+      return;
+    }
+    // Only CHECK constraints are named and added after CREATE TABLE in this migration;
+    // a dropped name that matches no tracked index changes nothing compared here.
+    if (/^DROP CONSTRAINT /i.test(action) || /^ADD CONSTRAINT "?\w+"? CHECK\b/i.test(action)) {
+      return;
+    }
+    throw new Error(
+      `Schema parity: the migration replay does not understand "ALTER TABLE ${table} ${action}". ` +
+        'Teach postgresSchemaShape() this form so the comparison stays truthful.'
+    );
+  }
+
+  // Applied last: CREATE TABLE AS ran once, and the migration's DO block then adds
+  // every later events column to the archive by type alone, so the archive ends with
+  // all of its owner's columns, nullable and without defaults or indexes.
+  for (const { table, owner } of derived) {
+    const ownerColumns = columns.get(owner);
+    if (!ownerColumns) throw new Error(`Missing schema owner: ${owner}`);
+    columns.set(
+      table,
+      new Map([...ownerColumns.keys()].map(name => [name, columnShape(false, null)]))
+    );
+  }
+
+  const shape: SchemaShape = { columns: new Map(), indexes: new Set() };
+  for (const [table, tableColumns] of columns) {
     if (!table.startsWith('remote_agent_')) continue;
-
-    const columns = columnsByTable.get(table) ?? new Set<string>();
-    // Depth-tracked so nested parens in REFERENCES / CHECK / DEFAULT
-    // clauses cannot terminate the body or split a declaration.
-    const body = readBalancedParens(sql, match.index + match[0].length - 1);
-    addDeclaredColumns(body, columns);
-    columnsByTable.set(table, columns);
+    for (const [column, columnShapeText] of tableColumns) {
+      shape.columns.set(`${table}.${column}`, columnShapeText);
+    }
   }
-
-  const addColumnRe =
-    /ALTER TABLE\s+"?([a-z0-9_]+)"?\s+ADD COLUMN IF NOT EXISTS\s+"?([a-z_][a-z0-9_]*)"?/gi;
-  for (const match of sql.matchAll(addColumnRe)) {
-    const table = match[1].toLowerCase();
-    if (!table.startsWith('remote_agent_')) continue;
-    const columns = columnsByTable.get(table) ?? new Set<string>();
-    columns.add(match[2].toLowerCase());
-    columnsByTable.set(table, columns);
+  for (const index of indexes.values()) {
+    if (index.table.startsWith('remote_agent_')) shape.indexes.add(index.shape);
   }
+  return shape;
+}
 
-  const derivedTableRe =
-    /CREATE TABLE(?:\s+IF NOT EXISTS)?\s+"?([a-z0-9_]+)"?\s+AS\s+SELECT\s+\*\s+FROM\s+"?([a-z0-9_]+)"?\s+WHERE\s+false/gi;
-  for (const match of sql.matchAll(derivedTableRe)) {
-    const owner = columnsByTable.get(match[2].toLowerCase());
-    if (!owner) throw new Error(`Missing schema owner: ${match[2]}`);
-    columnsByTable.set(match[1].toLowerCase(), new Set(owner));
+/** Split SQL on top-level semicolons, keeping quoted text and `$tag$` bodies whole. */
+function splitStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let start = 0;
+  for (let i = 0; i < sql.length; i++) {
+    if (sql[i] === "'" || sql[i] === '"') {
+      i = skipQuoted(sql, i);
+    } else if (sql[i] === '$') {
+      const tag = /^\$[a-z_]*\$/i.exec(sql.slice(i))?.[0];
+      if (tag) {
+        const end = sql.indexOf(tag, i + tag.length);
+        i = end === -1 ? sql.length : end + tag.length - 1;
+      }
+    } else if (sql[i] === ';') {
+      statements.push(sql.slice(start, i));
+      start = i + 1;
+    }
   }
-
-  return columnsByTable;
+  statements.push(sql.slice(start));
+  return statements.map(statement => statement.replace(/\s+/g, ' ').trim()).filter(Boolean);
 }
 
 /**
