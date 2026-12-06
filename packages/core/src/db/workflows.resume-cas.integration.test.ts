@@ -88,6 +88,9 @@ const { signalWorkflowWait, deferWorkflowContinuation, listDueWorkflowContinuati
   createWorkflowStore();
 const workflowDb = await import('./workflows');
 const { createWorkflowOperations } = await import('../operations/workflow-operations');
+const { assertAnswerAdmissible, StaleGateAnswerError } = await import(
+  '../operations/workflow/answer-admission'
+);
 const { createIsolationStore } = await import('./isolation-environments');
 const { requestDetachedRunStop } = await import('../services/run-owner-stop');
 const { isRunOwnedByThisProcess, isRunOwnerAnswering } = await import('../services/run-live-owner');
@@ -1131,6 +1134,68 @@ describe('durable wait continuation races — real SQLite', () => {
 });
 
 describe('stale gate actions — real SQLite', () => {
+  /**
+   * The gate is judged twice: `assertAnswerAdmissible` refuses a stale answer before any
+   * write (the CLI runs it as a read-only pre-flight), and the gate compare-and-swap decides
+   * the race. Both must call the same gates open, or an answer passes the pre-flight and is
+   * lost at the write, or is refused for a gate the write would have taken.
+   */
+  test('the answer pre-flight admits exactly the gates the compare-and-swap resolves', async () => {
+    const gate = { nodeId: 'review', message: 'Choose', type: 'approval' };
+    const rows = [
+      { name: 'open', status: 'paused', approval: { ...gate, pauseId: 'p1' } },
+      {
+        name: 'open, resolved stored as null',
+        status: 'paused',
+        approval: { ...gate, pauseId: 'p1', resolved: null },
+      },
+      { name: 'open, legacy', status: 'paused', approval: gate },
+      {
+        name: 'resolved',
+        status: 'paused',
+        approval: { ...gate, pauseId: 'p1', resolved: 'approved' },
+      },
+      { name: 'not paused', status: 'running', approval: { ...gate, pauseId: 'p1' } },
+    ];
+    const expectedGates = [
+      'review',
+      'other',
+      { nodeId: 'review', pauseId: 'p1' },
+      { nodeId: 'review', pauseId: 'p2' },
+      { nodeId: 'other', pauseId: 'p1' },
+    ];
+    for (const [r, row] of rows.entries())
+      for (const [e, expectedGate] of expectedGates.entries()) {
+        const runId = `pin-${String(r)}-${String(e)}`;
+        await seedPausedRun(runId, 'wf-pin', row.approval);
+        if (row.status !== 'paused')
+          await db.query('UPDATE remote_agent_workflow_runs SET status = $2 WHERE id = $1', [
+            runId,
+            row.status,
+          ]);
+        const run = await getWorkflowRun(runId);
+        if (!run) throw new Error(`run ${runId} was not seeded`);
+        let admitted = true;
+        try {
+          assertAnswerAdmissible(run, { via: 'cli', expectedGate });
+        } catch (error) {
+          if (!(error instanceof StaleGateAnswerError)) throw error;
+          admitted = false;
+        }
+        const { resolved } = await resolveApprovalGate(
+          runId,
+          { approval: { ...row.approval, resolved: 'approved' } },
+          [],
+          expectedGate
+        );
+        expect({ row: row.name, expectedGate, admitted }).toEqual({
+          row: row.name,
+          expectedGate,
+          admitted: resolved,
+        });
+      }
+  });
+
   test.each(['resolve', 'cancel'] as const)(
     '%s requires the current pause occurrence',
     async mode => {
