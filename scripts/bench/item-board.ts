@@ -52,7 +52,6 @@ process.env.ARCHON_HOME = join(tempDir, 'home');
 process.env.DATABASE_URL = '';
 
 const PROJECT = 'bench/board';
-const STATES = ['running', 'waiting', 'queued', 'failed', 'stopped', 'done', 'resting'] as const;
 
 // A fixed-seed generator, so two checkouts seed the same data.
 let seed = 6723;
@@ -151,12 +150,13 @@ try {
   const { createWorkflowHostStore } = await import('@archon/core/workflows/sql-host');
   const { createWorkflowStore } = await import('@archon/core/workflows/store-adapter');
   const { readItemWindow } = await import('../../packages/workflows/src/item-window');
+  const { ITEM_STANDING_STATES } = await import('../../packages/workflows/src/item-standing');
 
   // Opening the database creates the schema the seed writes into.
   await getDatabase().query('SELECT 1');
   const seeded = seedItems(getSqliteDbPath());
   const source = attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation);
-  const query = { since: '1970-01-01', states: [...STATES] };
+  const query = { since: '1970-01-01', states: ITEM_STANDING_STATES };
 
   const results: Record<string, { ms: number; items: number; requests: number }> = {};
   let totals: unknown = null;

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import type { ItemRead } from '../../skills/items';
+import { ITEM_STATES, listItems, type ItemRead } from '../../skills/items';
 import { listOrderItems, orderSummary, workOrders } from './work-orders';
 
 const ref = (key: string) => ({ id: key, projectKey: 'p', key, title: null });
@@ -52,11 +52,9 @@ test('every item is read with the own read of each work order the window does no
   ];
   const order48 = read('48', 'done', { links: [link('49', 'incoming'), link('50', 'incoming')] });
   const asked: string[] = [];
-  let windowQuery: URLSearchParams | undefined;
   globalThis.fetch = ((url: RequestInfo | URL) => {
     const path = String(url);
     asked.push(path.replace(/\?.*$/, ''));
-    if (path.includes('/api/items/window')) windowQuery = new URL(path, 'http://web').searchParams;
     const body = path.includes('/api/items/window') ? { items: window, next: null } : order48;
     return Promise.resolve(
       new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
@@ -65,9 +63,6 @@ test('every item is read with the own read of each work order the window does no
   const items = await listOrderItems('web');
   // One window read and one item read, for 48 alone.
   expect(asked).toEqual(['/api/items/window', '/api/items']);
-  // The whole board in one answer, not a page loop that places every item once per page.
-  expect(windowQuery?.get('all')).toBe('true');
-  expect(windowQuery?.has('after')).toBe(false);
   const order = workOrders(items).find(entry => entry.item.key === '48');
   // Its own read names member 50, which has no run, and gives it its standing.
   expect(order === undefined ? null : orderSummary(order)).toEqual({
@@ -76,4 +71,36 @@ test('every item is read with the own read of each work order the window does no
     unstarted: 1,
     resolved: true,
   });
+});
+
+test('the board reads every item with a run, in every state, in the order the server placed them', async () => {
+  // One item per state, in an order neither by key nor by state. The fixture answers as the
+  // server would: only items in the named states and with a run at or after `since`.
+  const placed = ITEM_STATES.map((state, i) => ({
+    read: read(`k${String((i * 3) % ITEM_STATES.length)}`, state),
+    startedAt: i === 0 ? '2001-01-01T00:00:00Z' : '2026-11-01T00:00:00Z',
+  }));
+  let query: URLSearchParams | undefined;
+  globalThis.fetch = ((url: RequestInfo | URL) => {
+    query = new URL(String(url), 'http://web').searchParams;
+    const states = (query.get('states') ?? '').split(',');
+    const since = Date.parse(query.get('since') ?? '');
+    const items = placed
+      .filter(entry => states.includes(entry.read.standing.state))
+      .filter(entry => Date.parse(entry.startedAt) >= since)
+      .map(entry => entry.read);
+    return Promise.resolve(
+      new Response(JSON.stringify({ items, next: null }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  }) as typeof fetch;
+  const items = await listItems('web', ITEM_STATES);
+  expect(items.map(item => item.item.key)).toEqual(placed.map(entry => entry.read.item.key));
+  // One request for the whole board: no page loop.
+  expect([query?.get('all'), query?.has('after'), query?.has('limit')]).toEqual([
+    'true',
+    false,
+    false,
+  ]);
 });

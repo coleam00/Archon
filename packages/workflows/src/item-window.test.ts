@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  ITEM_WINDOW_MAX_LIMIT,
   ItemWindowQueryError,
   readItemWindow,
   type ItemWindowQuery,
@@ -77,6 +78,8 @@ interface World {
   items?: WorkflowItem[];
   runsByItem?: Map<string, WorkflowRun[]>;
   links?: ItemLink[];
+  /** Counts `getItemRuns` reads by item key, when given. */
+  runReads?: Map<string, number>;
 }
 
 function source(world: World = {}): ItemWindowSource {
@@ -90,6 +93,7 @@ function source(world: World = {}): ItemWindowSource {
     items = defaultItems,
     runsByItem = defaultRuns,
     links = [],
+    runReads,
   } = world;
   return {
     branchOf: async () => null,
@@ -127,6 +131,7 @@ function source(world: World = {}): ItemWindowSource {
           )
           .slice(0, query.limit),
       getItemRuns: async (_project, key) => {
+        runReads?.set(key, (runReads.get(key) ?? 0) + 1);
         const item = items.find(entry => entry.key === key);
         if (!item) return null;
         const runs = (runsByItem.get(item.id) ?? [])
@@ -495,6 +500,49 @@ describe('reading items over a window', () => {
     expect(every.items.map(read => read.item.key)).toEqual(['b', 'd', 'f', 'e', 'a', 'c']);
     const ofFlow = await readItemWindow(world(), PROJECT, { ...wide, pack: 'flow', all: true });
     expect(ofFlow.items.map(read => read.item.key)).toEqual(['b', 'f', 'e']);
+  });
+
+  test('an all read places each item once, however many storage chunks the window spans', async () => {
+    const wide = { since: '2026-10-01T00:00:00Z', until: '2027-01-01T00:00:00Z' };
+    // Past two chunks of the store's listing, so placing per chunk or per page would show.
+    const count = 2 * ITEM_WINDOW_MAX_LIMIT + 1;
+    const items = Array.from({ length: count }, (_, i) => ({
+      id: `item-${String(i).padStart(4, '0')}`,
+      projectKey: PROJECT,
+      key: `k${String(i)}`,
+    }));
+    const runsByItem = new Map(
+      items.map((item, i) => [
+        item.id,
+        [
+          run(
+            `r${String(i)}`,
+            item.id,
+            'build',
+            `2026-11-${String(1 + (i % 28)).padStart(2, '0')}T00:00:00.000Z`
+          ),
+        ],
+      ])
+    );
+    const reads = async (query: ItemWindowQuery) => {
+      const runReads = new Map<string, number>();
+      const answer = await readItemWindow(source({ items, runsByItem, runReads }), PROJECT, {
+        ...wide,
+        ...query,
+      });
+      return { answer, runReads };
+    };
+    for (const query of [{ states: ITEM_STANDING_STATES }, { pack: 'flow' }]) {
+      const { answer, runReads } = await reads({ ...query, all: true });
+      expect(answer.next).toBeNull();
+      expect([...runReads.values()].every(n => n === 1)).toBe(true);
+      expect(runReads.size).toBe(count);
+    }
+    // A filtered page still places the whole window, once, as it did before `all`: the page's
+    // own items are read from their placement.
+    const { answer, runReads } = await reads({ states: ITEM_STANDING_STATES, limit: 100 });
+    expect(answer.items).toHaveLength(100);
+    expect([runReads.size, [...runReads.values()].every(n => n === 1)]).toEqual([count, true]);
   });
 
   test('all is refused with a cursor or a limit', async () => {
