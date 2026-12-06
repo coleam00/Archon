@@ -2312,7 +2312,8 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(await status()).toBe('active');
   });
 
-  test('open asks that will hand over the checkout keep it until they close', async () => {
+  /** A completed run on an item with an open ask, whose handoff names this checkout. */
+  async function seedOpenAsks(): Promise<string> {
     const asking = await seedRunAt(null, 'completed');
     const itemId = randomUUID();
     await db.query(
@@ -2337,6 +2338,11 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
        VALUES ($1, $2, 'asking', 0, '{}')`,
       [itemId, asking]
     );
+    return asking;
+  }
+
+  test('open asks that will hand over the checkout keep it until they close', async () => {
+    const asking = await seedOpenAsks();
 
     // The branch never left its base, so Git alone proves it merged.
     const held = await sweepMerged(codebaseId, repo);
@@ -2356,5 +2362,38 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     ]);
     expect((await sweepMerged(codebaseId, repo)).removed).toEqual([env.branch_name]);
     expect(existsSync(env.working_path)).toBe(false);
+  });
+
+  test('open asks that arrive while the removal claim is held keep the checkout', async () => {
+    // Nothing is open when the sweep judges eligibility; the asks appear inside the
+    // claim, before the in-claim recheck reads use again.
+    const claim = isolationDb.withWorktreeRegistration;
+    let asking = '';
+    const racing = spyOn(isolationDb, 'withWorktreeRegistration').mockImplementation(
+      (observed, remove) =>
+        claim(observed, async markDestroyed => {
+          asking = await seedOpenAsks();
+          return remove(markDestroyed);
+        })
+    );
+    try {
+      const result = await sweepMerged(codebaseId, repo);
+      expect(result.removed).toEqual([]);
+      expect(result.errors).toEqual([
+        {
+          branchName: env.branch_name,
+          error: expect.stringContaining(
+            `run ${asking.slice(0, 8)} left open asks that will hand over this checkout`
+          ),
+        },
+      ]);
+    } finally {
+      racing.mockRestore();
+    }
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await status()).toBe('active');
+    expect((await isolationDb.getById(env.id))?.metadata).not.toHaveProperty(
+      'worktree_removal_owner'
+    );
   });
 });

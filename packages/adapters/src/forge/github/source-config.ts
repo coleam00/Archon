@@ -20,8 +20,10 @@ import {
 import { jsonValueSchema } from '@archon/workflows/output-ref';
 import {
   bindingWakeSchema,
+  AT_LIMIT_SELF_TARGET,
   itemMappingSchema,
   resourceStartBindingIntentSchema,
+  startsItselfAtLimit,
 } from '@archon/workflows/schemas/resource-start';
 
 export const githubSourceBindingSchema = resourceStartBindingIntentSchema
@@ -130,6 +132,16 @@ export function prHeadCheckout(
   return { checkoutPr: { repo: { host, path }, number } };
 }
 
+/** Why a binding cannot be read, by path within it: its limit's `atLimit`, `wake` and `checkout`. */
+function bindingProblems(
+  binding: GitHubSourceBindingConfig
+): { path: string[]; message: string }[] {
+  const atLimit = startsItselfAtLimit(binding)
+    ? [{ path: ['limit', 'atLimit'], message: AT_LIMIT_SELF_TARGET }]
+    : [];
+  return [...atLimit, ...wakeProblems(binding), ...prHeadProblems(binding)];
+}
+
 /** Why a binding's `wake` cannot be read against its selector, by path within the binding. */
 function wakeProblems(binding: GitHubSourceBindingConfig): { path: string[]; message: string }[] {
   const { wake, selector } = binding;
@@ -196,7 +208,7 @@ export const githubWebhookSourceConfigSchema = z
           path: ['bindings', index, 'item', 'field'],
           message: `${binding.item.field} is unavailable for ${binding.selector.kind}`,
         });
-      for (const problem of [...wakeProblems(binding), ...prHeadProblems(binding)])
+      for (const problem of bindingProblems(binding))
         context.addIssue({
           code: 'custom',
           path: ['bindings', index, ...problem.path],

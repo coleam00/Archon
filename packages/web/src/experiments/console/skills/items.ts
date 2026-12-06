@@ -18,46 +18,22 @@ export const ITEM_STATES = Object.keys({
   resting: true,
 } satisfies Record<ItemState, true>) as ItemState[];
 
-/** A page of items, the cursor of the next one (null on the last), and the window's totals. */
-export type ItemPage = Pick<components['schemas']['ItemWindow'], 'items' | 'next' | 'totals'>;
-
 // The read lists the items with a run started in a window; this one holds every item that has
 // a run. An item with no run is in no window: a work order shows its runless members itself.
 const EVERY_ITEM = '1970-01-01';
 
 /**
- * One page of a project's items standing in one of `states`, most recently active first;
- * `pack` keeps the items standing at a run of that pack, and `since` the items with a run
- * started at or after that time.
+ * Every item of a project that has a run, standing in one of `states`, most recently active
+ * first, in one request: paging a read by state places every item again for each page.
  */
-export async function listItemsPage(
-  projectId: string,
-  states: readonly ItemState[],
-  page: { after?: string; pack?: string; limit?: number; since?: string } = {}
-): Promise<ItemPage> {
-  return requestJson('/api/items/window', 'get', {
-    query: {
-      project: projectId,
-      states: states.join(','),
-      limit: page.limit ?? 100,
-      ...(page.pack === undefined ? {} : { pack: page.pack }),
-      ...(page.after === undefined ? { since: page.since ?? EVERY_ITEM } : { after: page.after }),
-    },
-  });
-}
-
-/** Every item of a project that has a run, standing in one of `states`. */
 export async function listItems(
   projectId: string,
   states: readonly ItemState[]
 ): Promise<ItemRead[]> {
-  const items: ItemRead[] = [];
-  let page = await listItemsPage(projectId, states);
-  for (;;) {
-    items.push(...page.items);
-    if (page.next === null) return items;
-    page = await listItemsPage(projectId, states, { after: page.next });
-  }
+  const window = await requestJson('/api/items/window', 'get', {
+    query: { project: projectId, states: states.join(','), since: EVERY_ITEM, all: 'true' },
+  });
+  return window.items;
 }
 
 /** One item of a project, read whole, whether or not it has a run. */

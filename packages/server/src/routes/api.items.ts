@@ -1,8 +1,9 @@
 /**
  * GET /api/items: read one item, its runs, open questions, and answers with rulings
  * (`readItem`). GET /api/items/window: a page of the project's items with a run started in
- * a window (`readItemWindow`). POST /api/items/rulings records a ruling on an item; POST
- * /api/items/rulings/{rulingId}/withdraw withdraws one. POST /api/items/ends ends an item.
+ * a window, or all of them (`readItemWindow`). POST /api/items/rulings records a ruling on an
+ * item; POST /api/items/rulings/{rulingId}/withdraw withdraws one. POST /api/items/ends ends
+ * an item.
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as codebaseDb from '@archon/core/db/codebases';
@@ -203,11 +204,11 @@ export function registerItemRoutes(app: OpenAPIHono): void {
   });
 
   registerOpenApiRoute(getItemWindowRoute, async c => {
-    const { project: spec, ...query } = getValidatedQuery(c, itemWindowQuerySchema);
+    const { project: spec, all, ...query } = getValidatedQuery(c, itemWindowQuerySchema);
     try {
       const project = await projectKeyOf(spec);
       if ('refusal' in project) return apiError(c, 400, project.refusal);
-      return c.json(await readItemWindow(source, project.key, query));
+      return c.json(await readItemWindow(source, project.key, { ...query, all: all === 'true' }));
     } catch (error) {
       if (error instanceof ItemWindowQueryError) return apiError(c, 400, error.message);
       getLog().error({ err: error }, 'api.item_window_read_failed');

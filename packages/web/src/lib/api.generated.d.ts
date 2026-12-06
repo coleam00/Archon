@@ -2391,6 +2391,8 @@ export interface paths {
           states?: string;
           /** @description Keep only the items that count for this pack (standing.pack), by pack key. Ordered and counted as with states. Name it on every page. */
           pack?: string;
+          /** @description true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit. */
+          all?: 'true' | 'false';
         };
         header?: never;
         path?: never;
@@ -6578,6 +6580,8 @@ export interface components {
           result_of?: string;
           /** @enum {string} */
           at?: 'checkout';
+          history_of?: string;
+          reset_on?: string;
         };
       };
       returns?: string;
@@ -6930,6 +6934,7 @@ export interface components {
       mutates_checkout?: boolean;
       persist_session?: boolean;
       output_type?: string;
+      asks?: boolean;
       command?: string;
       with?: unknown;
       prompt?: string;
@@ -8561,6 +8566,10 @@ export interface components {
               bindingId: string;
               workflow: string;
             };
+            atLimit?: {
+              receiptId: string;
+              workflow: string;
+            };
             fileSetting?: {
               setting: string;
               path: string;
@@ -9114,6 +9123,10 @@ export interface components {
                 bindingId: string;
                 workflow: string;
               };
+              atLimit?: {
+                receiptId: string;
+                workflow: string;
+              };
               fileSetting?: {
                 setting: string;
                 path: string;
@@ -9282,6 +9295,12 @@ export interface components {
               kind: 'run_fired';
               runId: string;
               node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'start_limit';
+              limit: string;
+              receiptId: string;
             }
           | {
               /** @enum {string} */
@@ -9836,6 +9855,10 @@ export interface components {
                 bindingId: string;
                 workflow: string;
               };
+              atLimit?: {
+                receiptId: string;
+                workflow: string;
+              };
               fileSetting?: {
                 setting: string;
                 path: string;
@@ -10350,6 +10373,12 @@ export interface components {
                 kind: 'run_fired';
                 runId: string;
                 node: string | null;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'start_limit';
+                limit: string;
+                receiptId: string;
               }
             | {
                 /** @enum {string} */
@@ -10908,6 +10937,10 @@ export interface components {
                   granted: number;
                   used: number;
                   bindingId: string;
+                  workflow: string;
+                };
+                atLimit?: {
+                  receiptId: string;
                   workflow: string;
                 };
                 fileSetting?: {
@@ -11883,6 +11916,10 @@ export interface components {
                     granted: number;
                     used: number;
                     bindingId: string;
+                    workflow: string;
+                  };
+                  atLimit?: {
+                    receiptId: string;
                     workflow: string;
                   };
                   fileSetting?: {
@@ -13908,6 +13945,7 @@ export interface components {
                 [key: string]: string;
               };
             } | null;
+            atLimit?: string;
             /** @enum {boolean} */
             active: true;
             declared: {
@@ -13943,6 +13981,7 @@ export interface components {
                 [key: string]: string;
               };
             } | null;
+            atLimit?: string;
             /** @enum {boolean} */
             active: false;
             declared: {

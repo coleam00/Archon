@@ -597,12 +597,12 @@ describe('chat turn telemetry', () => {
     });
   });
 
-  test('batch truncation preserves a real answer in a warning-split indicator block', async () => {
+  test('batch truncation keeps a warning-split block whole', async () => {
     const answers = Array.from({ length: 19 }, (_, i) => `Answer ${i + 1}`);
     mockSendQuery.mockImplementationOnce(async function* () {
-      yield { type: 'agent_message_chunk', text: '🔧 Running' };
+      yield { type: 'agent_message_chunk', text: '🔍 Findings' };
       yield { type: 'warning', code: 'pi.extension_notify', message: 'Waiting' };
-      yield { type: 'agent_message_chunk', text: ' tool output', continuesPreviousBlock: true };
+      yield { type: 'agent_message_chunk', text: ' and notes', continuesPreviousBlock: true };
       yield { type: 'agent_message_chunk', text: '\n\nFinal answer', continuesPreviousBlock: true };
       for (const text of answers) yield { type: 'agent_message_chunk', text };
     });
@@ -612,7 +612,7 @@ describe('chat turn telemetry', () => {
     expect(platform.sendMessage).toHaveBeenNthCalledWith(1, 'conv-1', '⚠️ Waiting');
     expect(platform.sendMessage).toHaveBeenLastCalledWith(
       'conv-1',
-      ['Final answer', ...answers].join('\n\n---\n\n')
+      ['🔍 Findings and notes\n\nFinal answer', ...answers].join('\n\n---\n\n')
     );
   });
 
@@ -623,14 +623,14 @@ describe('chat turn telemetry', () => {
     [21, 1],
     [19, 25],
   ])(
-    'batch truncation keeps indicator continuations hidden with %i later blocks and %i fragments',
+    'batch truncation keeps or drops a warning-split block whole with %i later blocks and %i fragments',
     async (count, fragments) => {
       const answers = Array.from({ length: count }, (_, i) => `Answer ${i + 1}`);
       mockSendQuery.mockImplementationOnce(async function* () {
-        yield { type: 'agent_message_chunk', text: '🔧 Running' };
+        yield { type: 'agent_message_chunk', text: '🔍 Findings' };
         yield { type: 'warning', code: 'pi.extension_notify', message: 'Waiting' };
         for (let i = 0; i < fragments; i++) {
-          yield { type: 'agent_message_chunk', text: ' tool output', continuesPreviousBlock: true };
+          yield { type: 'agent_message_chunk', text: ' and notes', continuesPreviousBlock: true };
         }
         for (const text of answers) yield { type: 'agent_message_chunk', text };
       });
@@ -638,9 +638,11 @@ describe('chat turn telemetry', () => {
       (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('batch');
       await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
       expect(platform.sendMessage).toHaveBeenNthCalledWith(1, 'conv-1', '⚠️ Waiting');
+      // The block stays while fewer than 20 answers follow it; its fragments never stand alone.
+      const block = '🔍 Findings' + ' and notes'.repeat(fragments);
       expect(platform.sendMessage).toHaveBeenLastCalledWith(
         'conv-1',
-        answers.slice(-20).join('\n\n---\n\n')
+        (count < 20 ? [block, ...answers] : answers.slice(-20)).join('\n\n---\n\n')
       );
     }
   );
