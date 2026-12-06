@@ -341,8 +341,8 @@ export async function executionLane(
     return continueLane(host, handoff, codebase, platformType, userId, setupExecutor);
   if (handoff?.lane === 'copy') await assertBranchAtHandoff(codebase, handoff);
   if (lane.kind === 'in-place') return { cwd: input.cwd };
-  // A pull-request head is cut at the commit preparation read and recorded, on a generated
-  // branch of the run's own, so concurrent starts on one pull request never share a checkout.
+  // A pull-request head is checked out detached at the commit preparation read and recorded,
+  // in a worktree of the run's own, so concurrent starts on one pull request never share one.
   const prHead = readPrHead(run);
   const cut: LaneCut = prHead
     ? { prHead: { commit: prHead.commit, ref: prHead.ref } }

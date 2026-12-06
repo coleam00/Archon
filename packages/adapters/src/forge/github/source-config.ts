@@ -61,7 +61,7 @@ export const githubSourceBindingSchema = resourceStartBindingIntentSchema
     /**
      * `pr-head` starts the stage in a checkout of its own at the head of the pull request
      * the event is about, read through the forge's `pr.head` when the start is prepared.
-     * The checkout is read-only: its branch has no upstream, so nothing pushes to the
+     * The checkout is read-only: its HEAD is detached, so nothing pushes to the
      * contributor's branch from it.
      */
     checkout: z.literal('pr-head').optional(),

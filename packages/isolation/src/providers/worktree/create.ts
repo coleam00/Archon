@@ -46,6 +46,7 @@ import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
 import {
   CREATION_MARKER,
+  GIT_OPERATION_TIMEOUT_MS,
   directoryExists,
   getForkReviewBranch,
   getLog,
@@ -298,6 +299,16 @@ async function checkOutBranch(
     setupLockReason,
     remote
   );
+  // A pull request's head is read, never built on: the checkout is detached at the head.
+  // The branch cut above stays as the record's `branch_name` and keeps the fetched commit
+  // reachable; destroying the worktree deletes it.
+  if (prHead) {
+    await rollBackOnFailure(repoPath, worktreePath, setupLockReason, () =>
+      execFileAsync('git', ['-C', worktreePath, 'checkout', '--quiet', '--detach'], {
+        timeout: GIT_OPERATION_TIMEOUT_MS,
+      })
+    );
+  }
   return { kind: 'checked_out', ...created };
 }
 

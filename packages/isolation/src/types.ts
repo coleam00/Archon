@@ -136,8 +136,9 @@ export interface TaskIsolationRequest extends IsolationRequestBase {
    */
   startCommit?: { commit: string; branch: BranchName };
   /**
-   * Cut this task's new branch at a pull request's head commit, fetching `ref` from the
-   * remote when the commit is not here yet. The lane names the commit as `fromBranch`.
+   * Check this task out detached at a pull request's head commit, fetching `ref` from the
+   * remote when the commit is not here yet. The lane names the commit as `fromBranch`; the
+   * task's new branch is cut there to hold it, and HEAD is left on no branch.
    */
   prHead?: PrHeadFetch;
 }

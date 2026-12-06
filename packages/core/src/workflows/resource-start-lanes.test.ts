@@ -167,6 +167,7 @@ describe("a start on a pull request's head", () => {
       });
 
       expect(git(lane.cwd, 'rev-parse', 'HEAD')).toBe(read);
+      expect(git(lane.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
       expect(lane.cutFromCommit).toBe(read);
     } finally {
       if (previousHome === undefined) delete process.env.ARCHON_HOME;

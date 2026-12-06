@@ -534,17 +534,17 @@ describe('WorktreeProvider against real git', () => {
       prHead: { commit, ref: 'refs/merge-requests/3/head' },
     });
 
-    test('a task cuts its own branch at the head, with no upstream to push to', async () => {
+    test('a task checks out the head detached, on no branch to push from', async () => {
       const head = await headCommit('contributor work');
       await git(remotePath, 'update-ref', 'refs/merge-requests/3/head', head);
 
       const created = await provider.create(prHeadTask(head));
 
       expect((await git(created.workingPath, 'rev-parse', 'HEAD')).trim()).toBe(head);
+      await expect(git(created.workingPath, 'symbolic-ref', '-q', 'HEAD')).rejects.toThrow();
+      // The record's branch holds the head, so the fetched commit stays reachable.
       expect(created.branchName).toBe(toBranchName('archon/task-inspect-run-1'));
-      await expect(
-        git(created.workingPath, 'rev-parse', '--abbrev-ref', '@{upstream}')
-      ).rejects.toThrow();
+      expect((await git(repoPath, 'rev-parse', created.branchName)).trim()).toBe(head);
     });
 
     test('a head that moved since it was read is refused, not replaced', async () => {
