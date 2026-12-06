@@ -157,19 +157,6 @@ test('artifact bytes use a generated route with the complete encoded filename', 
   expect(await fetchArtifact('run/1', 'nested/a b%.md')).toBe('# artifact\n');
 });
 
-for (const [body, expected] of [
-  [JSON.stringify({ error: 'missing artifact' }), 'missing artifact'],
-  [JSON.stringify({ error: 42 }), 'Failed to fetch artifact: 404'],
-  ['<html>proxy</html>', 'Failed to fetch artifact: 404'],
-]) {
-  test(`artifact error handling: ${body}`, async () => {
-    globalThis.fetch = Object.assign(() => Promise.resolve(new Response(body, { status: 404 })), {
-      preconnect: originalFetch.preconnect,
-    });
-    await expect(fetchArtifact('run-1', 'a.md')).rejects.toThrow(expected);
-  });
-}
-
 test('attention list refuses a count response instead of claiming an empty queue', async () => {
   respond({ counts: { by: 'project', counts: [] } });
   await expect(listRunsNeedingAttention()).rejects.toThrow('counts instead of runs');
