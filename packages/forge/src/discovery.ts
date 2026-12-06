@@ -1,6 +1,6 @@
 import { access, readdir, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { delimiter, extname, resolve } from 'node:path';
+import { delimiter, resolve } from 'node:path';
 import { envPath } from '@archon/paths/env-path';
 import type { PluginMetadata } from './operations';
 import { forgePluginNameSchema, pluginMetadataSchema } from './operations';
@@ -72,10 +72,14 @@ function inspectionFailure(
   );
 }
 
-function executableName(entry: string): string | undefined {
-  const match = /^archon-forge-(.+?)(?:\.exe)?$/i.exec(entry);
+/** The plugin name an `archon-forge-<name>` executable installs, or undefined to skip it. */
+export function executableName(
+  entry: string,
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  const match = /^archon-forge-(.+?)(\.exe)?$/i.exec(entry);
   if (!match) return undefined;
-  if (process.platform === 'win32' && extname(entry).toLowerCase() !== '.exe') return undefined;
+  if (platform === 'win32' && !match[2]) return undefined;
   // Lower ASCII only: toLowerCase maps some non-ASCII letters (the Kelvin sign) to ASCII.
   const name = match[1].replace(/[A-Z]/g, letter => letter.toLowerCase());
   return forgePluginNameSchema.safeParse(name).success ? name : undefined;
