@@ -6,7 +6,7 @@
  */
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import type { AttentionEntry, ItemAsk } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
@@ -62,6 +62,8 @@ async function mount(
   set(K.boardOrders('web'), []);
   const mounted = await mountTree(
     <MemoryRouter initialEntries={[path]}>
+      {/* Another project's tab, reached in the same page as the rail's links reach it. */}
+      <Link data-to-docs to="/console/p/docs/needs-you" />
       <Routes>
         <Route path="/console/p/:projectId/needs-you" element={<ProjectNeedsYouPage />} />
       </Routes>
@@ -223,6 +225,32 @@ test('after a reload the attention list alone decides the rows', async () => {
     unmount = undefined;
     const reloaded = await mount('/console/p/web/needs-you', [ask('ask:c', 'issue-200')]);
     expect(rowsIn(reloaded)).toEqual(['issue-200']);
+  } finally {
+    server.restore();
+  }
+});
+
+test("moving to another project's tab leaves the asks answered here behind", async () => {
+  const server = stubAnswerServer();
+  try {
+    const root = await mount('/console/p/web/needs-you');
+    await answerAskA(root, server);
+    expect(rowsIn(root)).toEqual(['issue-198', 'issue-200']);
+    // The server lists nothing for docs.
+    set(K.projectAttention('docs'), {
+      runs: [],
+      ownerLost: [],
+      asks: [],
+      entries: [],
+      answerRefusals: {},
+      itemIds: new Set<string>(),
+      refs: new Set<string>(),
+      degraded: [],
+    });
+    set(K.boardOrders('docs'), []);
+    await press(root.querySelector('[data-to-docs]'));
+    expect(rowsIn(root)).toEqual([]);
+    expect(root.textContent).toContain('Nothing needs you in this project.');
   } finally {
     server.restore();
   }

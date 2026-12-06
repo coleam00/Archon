@@ -396,6 +396,12 @@ function emptyTitle(entries: readonly FilterEntry[]): string {
 
 export function ProjectNeedsYouPage(): ReactElement {
   const { projectId = '' } = useParams<{ projectId: string }>();
+  // Keyed by project: the asks answered here and the rows opened here are this project's, so
+  // moving to another project's tab starts them afresh rather than carrying them over.
+  return <ProjectNeedsYou key={projectId} projectId={projectId} />;
+}
+
+function ProjectNeedsYou({ projectId }: { projectId: string }): ReactElement {
   const location = useLocation();
   const [params] = useSearchParams();
   const { data: projects } = useEntity<Project[]>(K.projects, () => skill.listProjects());
