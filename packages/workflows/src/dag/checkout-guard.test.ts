@@ -797,7 +797,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       expect(await readFile(await scratchCopy('verdict', 'prev.json'), 'utf8')).toBe('{}');
     });
 
-    it("moves a loop_group body node's scratch: iterations run in order", async () => {
+    it('a loop_group body node still fails on a new file: the group may run beside writers', async () => {
       await initRepo(testDir);
       const deps = await run([
         dagNodeSchema.parse({
@@ -809,9 +809,9 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
           },
         }),
       ]);
-      expect(failed(deps, 'body')).toBeUndefined();
-      expect(existsSync(join(testDir, 'stray.txt'))).toBe(false);
-      expect(warnings(deps)).toHaveLength(1);
+      expect(failed(deps, 'body')).toContain('modified the working tree: stray.txt');
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
     });
 
     it.each([

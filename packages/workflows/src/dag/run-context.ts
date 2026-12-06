@@ -118,9 +118,9 @@ export interface RunInputs {
   /**
    * The run holds its registered worktree alone, so a `mutates_checkout: false` node
    * whose only change is new untracked files has them moved out instead of failing
-   * (#6750). Computed once per run pass by `executeWorkflow`; forwarded into loop_group
-   * iterations, which run in order, and never into composed fan-out instances, which
-   * may run side by side.
+   * (#6750). Computed once per run pass by `executeWorkflow` and read by the top-level
+   * walk only: a loop_group body or composed fan-out instance can run beside other nodes
+   * that write the same checkout, so neither context carries it.
    */
   guardedScratchCleanup?: boolean;
   /**

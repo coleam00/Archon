@@ -289,7 +289,6 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     aiProfile: ctx.aiProfile,
     workflowPreset: run.workflowPreset,
     artifactsDir: ctx.artifactsDir,
-    guardedScratchCleanup: ctx.guardedScratchCleanup,
     stateDir: ctx.stateDir,
     logDir: ctx.logDir,
     baseBranch: ctx.baseBranch,
