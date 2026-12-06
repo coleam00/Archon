@@ -14,7 +14,7 @@ import {
 import type { RunLimitState } from './schemas/run-limit';
 import type { StartRefusalReason } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import type { BindingRefusal } from './schemas/binding-refusal';
+import type { BindingRefusal, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 import type {
@@ -220,9 +220,10 @@ export type HeldStart =
     };
 
 /**
- * A binding start refused for a stored reason (`refusal`) that no run caused: a fire, a
- * schedule, a webhook or a label made it. Its `codebase` is the project its checkout is
- * registered as, and `item` the item its key names there once that exists.
+ * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
+ * caused it (a fire, a schedule, a webhook or a label made it), or a run on another item did
+ * (`causedBy`). Its `codebase` is the project its checkout is registered as, and `item` the
+ * item its key names there once that exists.
  */
 export interface RefusedStart {
   receiptId: string;
@@ -232,6 +233,7 @@ export interface RefusedStart {
   itemKey: string;
   refusal: BindingRefusal;
   refusedAt: string;
+  causedBy: RefusalCause | null;
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;
 }

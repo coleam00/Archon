@@ -15,13 +15,13 @@ import type {
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
-  createRunEndedPreflight,
   createRunEndedStarts,
   launchProjectKey,
   readTriggerFileHosts,
   rebuiltStart,
   type OnBinding,
 } from './run-ended';
+import { createRunEndedPreflight } from './run-ended-checks';
 import { runEndedStops } from './run-ended-stops';
 
 /** No project is registered in these tests. */

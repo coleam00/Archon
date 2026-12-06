@@ -80,3 +80,22 @@ test('an item with a lost run and a lost preparation names the lost run it stand
   );
   expect(reason).toBe('build lost the process running it');
 });
+
+test('an item a refused start stopped names that start, not a run that ended', () => {
+  const read = {
+    standing: { runId: null, state: 'stopped', pack: null },
+    runs: [],
+    questions: [
+      {
+        kind: 'refused_start',
+        start: { workflow: 'stage-ai', reason: 'no_default_provider' },
+      },
+    ],
+  } as unknown as ItemRead;
+  const reason = decisionReason(
+    read,
+    run => run.workflow,
+    (_run, outcome) => outcome
+  );
+  expect(reason).toBe('The start of stage-ai was refused (no_default_provider)');
+});

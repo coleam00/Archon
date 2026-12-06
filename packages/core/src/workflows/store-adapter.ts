@@ -74,12 +74,12 @@ import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree'
 import { loadConfig as loadMergedConfig } from '../config/config-loader';
 import { createLogger } from '@archon/paths';
 import {
-  createRunEndedPreflight,
   createRunEndedStarts,
   getTriggersPath,
   launchProjectKey,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { createRunEndedPreflight } from './run-ended-checks';
 import {
   createAsksCheckout,
   createAsksSettledPreflight,
