@@ -1028,7 +1028,7 @@ describe('validateWorkflowResources — agents capability', () => {
     'brief-gen': { description: 'd', prompt: 'p' },
   };
 
-  test('warns when provider does not support inline agents (codex)', async () => {
+  test('fails when provider does not support inline agents (codex)', async () => {
     const workflow = makeWorkflow(
       'test',
       [
@@ -1042,12 +1042,12 @@ describe('validateWorkflowResources — agents capability', () => {
       'codex'
     );
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warning = issues.find(i => i.level === 'warning' && i.field === 'agents');
-    expect(warning).toBeDefined();
-    expect(warning!.message).toContain("codex doesn't support it");
+    const error = issues.find(i => i.level === 'error' && i.field === 'agents');
+    expect(error).toBeDefined();
+    expect(error!.message).toContain("Node 'step1' (provider 'codex') names agents");
   });
 
-  test('no agents-capability warning when provider is claude', async () => {
+  test('no agents-capability issue when provider is claude', async () => {
     const workflow = makeWorkflow(
       'test',
       [
@@ -1061,11 +1061,10 @@ describe('validateWorkflowResources — agents capability', () => {
       'claude'
     );
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warning = issues.find(i => i.level === 'warning' && i.field === 'agents');
-    expect(warning).toBeUndefined();
+    expect(issues.find(i => i.field === 'agents')).toBeUndefined();
   });
 
-  test('no warning when node has no agents field', async () => {
+  test('no agents-capability issue when node has no agents field', async () => {
     const workflow = makeWorkflow(
       'test',
       [
@@ -1078,8 +1077,45 @@ describe('validateWorkflowResources — agents capability', () => {
       'codex'
     );
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warning = issues.find(i => i.level === 'warning' && i.field === 'agents');
-    expect(warning).toBeUndefined();
+    expect(issues.find(i => i.field === 'agents')).toBeUndefined();
+  });
+});
+
+// =============================================================================
+// validateWorkflowResources — tool restrictions capability
+// =============================================================================
+
+describe('validateWorkflowResources — tool restrictions capability', () => {
+  const nodeWith = (fields: Record<string, unknown>): DagNode =>
+    ({
+      id: 'step1',
+      kind: 'agent',
+      source: { kind: 'inline', prompt: 'p' },
+      ...fields,
+    }) as unknown as DagNode;
+
+  test('fails when the provider cannot apply a tool restriction (codex)', async () => {
+    const workflow = makeWorkflow('test', [nodeWith({ allowed_tools: ['Read'] })], 'codex');
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    const error = issues.find(i => i.level === 'error' && i.field === 'allowed_tools/denied_tools');
+    expect(error).toBeDefined();
+    expect(error!.message).toContain(
+      "Node 'step1' (provider 'codex') names allowed_tools/denied_tools"
+    );
+  });
+
+  test('fails on denied_tools alone', async () => {
+    const workflow = makeWorkflow('test', [nodeWith({ denied_tools: ['Bash'] })], 'codex');
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(
+      issues.find(i => i.level === 'error' && i.field === 'allowed_tools/denied_tools')
+    ).toBeDefined();
+  });
+
+  test('no tool-restriction issue when the provider applies them (claude)', async () => {
+    const workflow = makeWorkflow('test', [nodeWith({ allowed_tools: ['Read'] })], 'claude');
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.find(i => i.field === 'allowed_tools/denied_tools')).toBeUndefined();
   });
 });
 
@@ -2669,12 +2705,6 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     { field: 'sandbox', provider: 'codex', node: { sandbox: { enabled: true } } },
     { field: 'settingSources', provider: 'codex', node: { settingSources: ['project'] } },
     { field: 'hooks', provider: 'codex', node: { hooks: { PreToolUse: [] } } },
-    {
-      field: 'agents',
-      provider: 'codex',
-      node: { agents: { a: { description: 'd', prompt: 'p' } } },
-    },
-    { field: 'allowed_tools/denied_tools', provider: 'codex', node: { allowed_tools: ['Read'] } },
     {
       field: 'env',
       provider: 'lean',

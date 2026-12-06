@@ -2,6 +2,7 @@ import type { DagNode } from '../schemas';
 import {
   type IgnoredField,
   type ScopedCapability,
+  SCOPED_CAPABILITY_FIELD,
   ignoredFieldsMessage,
   ignoredNodeFields,
   scopedCapabilityMismatchMessage,
@@ -24,14 +25,9 @@ const SCOPED_CAPABILITY_HINT: Record<ScopedCapability, (provider: string) => str
     'Remove the plugins field or switch to a provider whose plugins capability is true',
   nativeTools: () =>
     'Remove the tools field or switch to a provider whose nativeTools capability is true',
-};
-
-/** The node field a scoped capability is named by. */
-const SCOPED_CAPABILITY_FIELD: Record<ScopedCapability, string> = {
-  mcp: 'mcp',
-  skills: 'skills',
-  plugins: 'plugins',
-  nativeTools: 'tools',
+  toolRestrictions: () =>
+    'Remove allowed_tools/denied_tools from the node or switch to a provider whose toolRestrictions capability is true',
+  agents: () => 'Remove the agents field or switch to a provider whose agents capability is true',
 };
 
 /** Where to change an ignored field, by where the node got it. */
