@@ -58,6 +58,7 @@ import {
   resolveRepoProjectIdentity,
   slugifyFolderName,
 } from '@archon/paths';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';
 import type { IGitHubAppAuthProvider } from '../github-auth/types';
@@ -288,15 +289,29 @@ function deriveRepoCloneTarget(validatedUrl: string): {
   targetPath: string;
 } {
   const workingUrl = validatedUrl.replace(/\/+$/, '');
-
-  const urlParts = workingUrl.replace(/\.git$/, '').split('/');
-  const repoName = urlParts.pop() ?? 'unknown';
-  const ownerName = urlParts.pop() ?? 'unknown';
+  const named = remoteOwnerRepo(workingUrl);
+  if (!named) {
+    throw new Error('Failed to clone repository: cannot read a host and repository from the URL');
+  }
+  const { owner: ownerName, repo: repoName } = named;
 
   // Clone into project-centric source/ directory
   const targetPath = getProjectSourcePath(ownerName, repoName);
 
   return { workingUrl, ownerName, repoName, targetPath };
+}
+
+/**
+ * The owner and repository a remote names: its last two path segments, or its
+ * host and its only segment. A sub-group path keeps only the last two segments.
+ * Project names (`codebases.name`) and clone directories are built from this.
+ */
+function remoteOwnerRepo(remoteUrl: string): { owner: string; repo: string } | null {
+  const parsed = parseGitRemote(remoteUrl);
+  if (!parsed.ok) return null;
+  const { host, segments } = parsed.remote;
+  const repo = segments.at(-1);
+  return repo ? { owner: segments.at(-2) ?? host, repo } : null;
 }
 
 async function cloneCheckout(
@@ -594,16 +609,8 @@ async function unclaimedRegistrationRemote(
 
 /** `owner/repo` from the remote URL, else the checkout's directory name. */
 function registrationName(localPath: string, remoteUrl: string | null): string {
-  if (!remoteUrl) return basename(localPath);
-  const cleaned = remoteUrl.replace(/\/+$/, '').replace(/\.git$/, '');
-  const sshRemoteMatch = /^git@([^:]+):(.+)$/.exec(cleaned);
-  const workingRemote = sshRemoteMatch
-    ? `https://${sshRemoteMatch[1]}/${sshRemoteMatch[2]}`
-    : cleaned;
-  const parts = workingRemote.split('/');
-  const r = parts.pop();
-  const o = parts.pop();
-  return o && r ? `${o}/${r}` : basename(localPath);
+  const named = remoteUrl ? remoteOwnerRepo(remoteUrl) : null;
+  return named ? `${named.owner}/${named.repo}` : basename(localPath);
 }
 
 /** Create the project structure and its source symlink to the real checkout. */

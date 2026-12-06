@@ -1,12 +1,15 @@
 /**
  * PR state lookup via the `gh` CLI.
  *
- * Non-GitHub remotes return 'NONE'. Failed inspection, including a missing
- * `gh` CLI, returns 'UNAVAILABLE', which callers must not read as "no PR".
+ * Remotes on neither github.com nor the GitHub Enterprise Server `GITHUB_URL`
+ * names return 'NONE'. Failed inspection, including a missing `gh` CLI or no
+ * `gh` login for that host, returns 'UNAVAILABLE', which callers must not read
+ * as "no PR".
  */
-import { execFileAsync } from '@archon/git';
-import type { BranchName, RepoPath } from '@archon/git';
+import { execFileAsync, GITHUB_COM_HOST, readGitHubHost } from '@archon/git';
+import type { BranchName, GitHubHost, RepoPath } from '@archon/git';
 import { createLogger } from '@archon/paths';
+import { parseGitRemote } from '@archon/paths/git-remote';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -70,7 +73,7 @@ export async function getPrState(
     return UNAVAILABLE;
   }
 
-  const selector = githubRemoteSelector(remoteUrl);
+  const selector = githubRemote(remoteUrl)?.selector;
   if (!selector) {
     getLog().debug({ repoPath, branch }, 'isolation.pr_state_github_only');
     cache?.set(cacheKey, NO_PR);
@@ -139,19 +142,24 @@ function errorCode(error: unknown): string | number | undefined {
   return typeof code === 'string' || typeof code === 'number' ? code : undefined;
 }
 
-function githubRemoteSelector(remoteUrl: string): string | undefined {
-  if (/^(?:[^@/]+@)?github\.com:/i.test(remoteUrl)) {
-    return remoteUrl.replace(/^[^@/]+@/, 'git@');
-  }
-  try {
-    const url = new URL(remoteUrl);
-    if (url.hostname.toLowerCase() !== 'github.com') return undefined;
-    url.username = '';
-    url.password = '';
-    return url.href;
-  } catch {
-    return undefined;
-  }
+/** The GitHub host serving a remote, and the `HOST/OWNER/REPO` selector `gh` reads it by. */
+interface GithubRemote {
+  github: GitHubHost;
+  selector: string;
+}
+
+/**
+ * A remote on github.com or on the GitHub Enterprise Server `GITHUB_URL` names.
+ * Hosts are compared by name alone: an SSH remote's port is not the web port.
+ */
+function githubRemote(remoteUrl: string): GithubRemote | undefined {
+  const parsed = parseGitRemote(remoteUrl);
+  if (!parsed.ok) return undefined;
+  const { host, segments } = parsed.remote;
+  const github = [GITHUB_COM_HOST, readGitHubHost()].find(
+    candidate => candidate !== null && new URL(candidate.webUrl).hostname === host
+  );
+  return github ? { github, selector: [github.host, ...segments].join('/') } : undefined;
 }
 
 function parseCommitPr(pr: unknown, repository: string): Extract<PrLookup, { headSha: string }> {
@@ -205,6 +213,7 @@ function isCommitAssociationRejected(error: unknown): boolean {
 }
 
 async function commitExistsOnGithub(
+  github: GitHubHost,
   sha: string,
   repository: string,
   repoPath: RepoPath
@@ -215,7 +224,7 @@ async function commitExistsOnGithub(
     [
       'api',
       '--hostname',
-      'github.com',
+      github.host,
       'graphql',
       '-f',
       'query=query($owner:String!,$name:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$oid){__typename oid}}}',
@@ -257,9 +266,9 @@ export async function getPrsForCommit(
       ['-C', repoPath, 'remote', 'get-url', remote],
       { timeout: 10000 }
     );
-    const remoteUrl = remoteOutput.trim();
-    const selector = githubRemoteSelector(remoteUrl);
-    if (!selector) return { state: 'NONE' };
+    const target = githubRemote(remoteOutput.trim());
+    if (!target) return { state: 'NONE' };
+    const { github, selector } = target;
     stage = 'repository';
     const { stdout: repositoryOutput } = await execFileAsync(
       'gh',
@@ -282,7 +291,7 @@ export async function getPrsForCommit(
         [
           'api',
           '--hostname',
-          'github.com',
+          github.host,
           `repos/${repository.nameWithOwner}/commits/${sha}/pulls?per_page=100`,
           '--paginate',
           '--jq',
@@ -296,7 +305,12 @@ export async function getPrsForCommit(
     }
     if (result.state === 'FOUND') return result;
     stage = 'commit';
-    const commitExists = await commitExistsOnGithub(sha, repository.nameWithOwner, repoPath);
+    const commitExists = await commitExistsOnGithub(
+      github,
+      sha,
+      repository.nameWithOwner,
+      repoPath
+    );
     if (result.state === 'UNAVAILABLE') {
       // GitHub rejects missing SHAs with 422; only the object query proves absence.
       if (!commitExists && isCommitAssociationRejected(result.error))

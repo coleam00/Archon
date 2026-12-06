@@ -26,10 +26,22 @@ mock.module('@archon/git', () => ({
   execFileAsync: mockExecFileAsync,
   toRepoPath: (p: string) => p,
   toBranchName: (b: string) => b,
+  GITHUB_COM_HOST: { host: 'github.com', webUrl: 'https://github.com' },
+  readGitHubHost: () => mockReadGitHubHost(),
 }));
 
 import { getPrState, getPrsForCommit, type PrLookup } from './pr-state';
-import { toBranchName, toRepoPath } from '@archon/git';
+import { toBranchName, toRepoPath, type GitHubHost } from '@archon/git';
+
+// readGitHubHost() with GITHUB_URL unset: github.com only.
+const mockReadGitHubHost = mock((): Partial<GitHubHost> | null => ({
+  host: 'github.com',
+  webUrl: 'https://github.com',
+}));
+const ENTERPRISE: Partial<GitHubHost> = {
+  host: 'ghe.example.com',
+  webUrl: 'https://ghe.example.com',
+};
 
 const REPO = toRepoPath('/workspace/repo');
 const BRANCH = toBranchName('feature-branch');
@@ -76,7 +88,7 @@ describe('getPrState', () => {
           'pr',
           'list',
           '--repo',
-          remoteUrl,
+          'github.com/owner/repo',
           '--head',
           BRANCH,
           '--state',
@@ -92,9 +104,9 @@ describe('getPrState', () => {
   );
 
   test.each([
-    ['https://user:secret@github.com/owner/repo.git', 'https://github.com/owner/repo.git'],
-    ['ssh://user:secret@github.com/owner/repo.git', 'ssh://github.com/owner/repo.git'],
-    ['secret@github.com:owner/repo.git', 'git@github.com:owner/repo.git'],
+    ['https://user:secret@github.com/owner/repo.git', 'github.com/owner/repo'],
+    ['ssh://user:secret@github.com/owner/repo.git', 'github.com/owner/repo'],
+    ['secret@github.com:owner/repo.git', 'github.com/owner/repo'],
   ])('omits remote credentials from the branch selector: %s', async (remote, selector) => {
     setupGhResponse(remote, '[]');
     expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'NONE' });
@@ -181,6 +193,20 @@ describe('getPrState', () => {
     }
   );
 
+  test('asks the GitHub Enterprise Server that GITHUB_URL names about a remote on it', async () => {
+    mockReadGitHubHost.mockReturnValueOnce(ENTERPRISE);
+    setupGhResponse(
+      'deploy@ghe.example.com:owner/repo.git',
+      '[{"state":"MERGED","headRefOid":"abc123"}]'
+    );
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'MERGED', headSha: 'abc123' });
+    expect(mockExecFileAsync).toHaveBeenCalledWith(
+      'gh',
+      expect.arrayContaining(['--repo', 'ghe.example.com/owner/repo']),
+      expect.any(Object)
+    );
+  });
+
   test('queries the custom remote when provided', async () => {
     setupGhResponse(
       'https://github.com/owner/upstream.git',
@@ -197,7 +223,7 @@ describe('getPrState', () => {
     );
     expect(mockExecFileAsync).toHaveBeenCalledWith(
       'gh',
-      expect.arrayContaining(['--repo', 'https://github.com/owner/upstream.git']),
+      expect.arrayContaining(['--repo', 'github.com/owner/upstream']),
       expect.any(Object)
     );
   });
@@ -386,7 +412,7 @@ describe('getPrsForCommit', () => {
     );
     expect(mockExecFileAsync).toHaveBeenCalledWith(
       'gh',
-      ['repo', 'view', 'git@github.com:owner/repo.git', '--json', 'nameWithOwner'],
+      ['repo', 'view', 'github.com/owner/repo', '--json', 'nameWithOwner'],
       expect.any(Object)
     );
     expect(mockExecFileAsync).toHaveBeenCalledWith(
@@ -404,6 +430,18 @@ describe('getPrsForCommit', () => {
     );
   });
 
+  test('asks the GitHub Enterprise Server that GITHUB_URL names about a commit on it', async () => {
+    mockReadGitHubHost.mockReturnValueOnce(ENTERPRISE);
+    setupCommitResponse([[]], undefined, undefined, 'https://ghe.example.com/owner/repo.git');
+    expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'NONE' });
+    const ghCalls = mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh');
+    expect(ghCalls.map(([, args]) => args.slice(0, 3))).toEqual([
+      ['repo', 'view', 'ghe.example.com/owner/repo'],
+      ['api', '--hostname', 'ghe.example.com'],
+      ['api', '--hostname', 'ghe.example.com'],
+    ]);
+  });
+
   test('omits remote credentials from the commit repository selector', async () => {
     setupCommitResponse(
       undefined,
@@ -418,7 +456,7 @@ describe('getPrsForCommit', () => {
     expect(mockExecFileAsync.mock.calls[1][1]).toEqual([
       'repo',
       'view',
-      'https://github.com/owner/repo.git',
+      'github.com/owner/repo',
       '--json',
       'nameWithOwner',
     ]);

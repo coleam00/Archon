@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A checkout whose remote logs in as an SSH user other than `git`, such as `deploy@github.com:acme/app.git`, registers as `acme/app` instead of under the raw remote, and cloning that remote works over SSH as that user instead of failing as an invalid HTTPS URL. A remote with a port registers without the port in its name. Merged cleanup asks the GitHub Enterprise Server `GITHUB_URL` names about a remote on it, where it read "no pull request" before. Registration, cloning and the pull request lookup now read remotes with one parser. (#6793)
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
 ### Changed
 

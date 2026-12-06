@@ -2319,3 +2319,107 @@ describe('RegisterResult shape', () => {
     });
   });
 });
+
+// ────────────────────────────────────────────────────────────────────────────
+// The project name is stored as codebases.name and the clone target is a path on
+// disk, so a remote that named a project before must keep naming it the same way.
+describe('project names and clone targets from remotes', () => {
+  beforeEach(() => {
+    clearMocks();
+    restoreSpies();
+    setupSpies();
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.GH_TOKEN;
+  });
+
+  const registeredName = async (remote: string): Promise<string> => {
+    spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
+      if (args.includes('rev-parse')) return Promise.resolve({ stdout: '.git', stderr: '' });
+      if (args.at(-1) === 'remote') return Promise.resolve({ stdout: 'origin', stderr: '' });
+      if (args.includes('get-url')) return Promise.resolve({ stdout: remote, stderr: '' });
+      return Promise.resolve({ stdout: '', stderr: '' });
+    });
+    mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
+    await registerRepository('/home/user/checkout');
+    return (mockCreateCodebase.mock.calls[0]?.[0] as { name: string }).name;
+  };
+
+  const cloned = async (
+    url: string
+  ): Promise<{ name: string; repositoryUrl: string; targetPath: string }> => {
+    mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
+    await cloneRepository(url);
+    const created = mockCreateCodebase.mock.calls[0]?.[0] as {
+      name: string;
+      repository_url: string;
+    };
+    return {
+      name: created.name,
+      repositoryUrl: created.repository_url,
+      targetPath: getGitCloneCall()?.[1] ?? '',
+    };
+  };
+
+  test.each([
+    ['https://github.com/acme/app', 'acme/app'],
+    ['https://github.com/acme/app.git', 'acme/app'],
+    ['https://github.com/acme/app/', 'acme/app'],
+    ['git@github.com:acme/app.git', 'acme/app'],
+    ['git@github.com:acme/app', 'acme/app'],
+    ['git@gh-work:acme/app.git', 'acme/app'],
+    ['https://gitlab.com/group/sub/app.git', 'sub/app'],
+    ['git@gitlab.com:group/sub/app.git', 'sub/app'],
+    ['ssh://git@git.example.com:2222/acme/app.git', 'acme/app'],
+    ['https://git.example.com:8443/acme/app.git', 'acme/app'],
+    ['https://git.example.com/app.git', 'git.example.com/app'],
+  ])('a checkout with remote %s registers as %s', async (remote, name) => {
+    expect(await registeredName(remote)).toBe(name);
+  });
+
+  test.each([
+    ['https://github.com/acme/app', 'acme/app', 'https://github.com/acme/app'],
+    ['https://github.com/acme/app.git', 'acme/app', 'https://github.com/acme/app.git'],
+    ['https://github.com/acme/app/', 'acme/app', 'https://github.com/acme/app'],
+    ['github.com/acme/app', 'acme/app', 'https://github.com/acme/app'],
+    ['git@github.com:acme/app.git', 'acme/app', 'https://github.com/acme/app.git'],
+    ['git@GitHub.com:acme/app.git', 'acme/app', 'https://github.com/acme/app.git'],
+    ['https://gitlab.com/group/sub/app.git', 'sub/app', 'https://gitlab.com/group/sub/app.git'],
+    ['git@gitlab.com:group/sub/app.git', 'sub/app', 'https://gitlab.com/group/sub/app.git'],
+    [
+      'ssh://git@git.example.com:2222/acme/app.git',
+      'acme/app',
+      'ssh://git@git.example.com:2222/acme/app.git',
+    ],
+    [
+      'https://git.example.com:8443/acme/app.git',
+      'acme/app',
+      'https://git.example.com:8443/acme/app.git',
+    ],
+  ])('cloning %s registers %s at %s', async (url, name, repositoryUrl) => {
+    const [owner, repo] = name.split('/');
+    expect(await cloned(url)).toEqual({
+      name,
+      repositoryUrl,
+      targetPath: `/home/test/.archon/workspaces/${owner}/${repo}/source`,
+    });
+  });
+
+  test.each([
+    ['deploy@github.com:acme/app.git', 'acme/app'],
+    ['ssh://deploy@git.example.com/app.git', 'git.example.com/app'],
+    ['https://git.example.com:8443/app.git', 'git.example.com/app'],
+  ])(
+    'a checkout with remote %s registers as %s, not under the raw remote',
+    async (remote, name) => {
+      expect(await registeredName(remote)).toBe(name);
+    }
+  );
+
+  test('cloning over SSH as a user other than git keeps the SSH remote and names the repository', async () => {
+    expect(await cloned('deploy@github.com:acme/app.git')).toEqual({
+      name: 'acme/app',
+      repositoryUrl: 'deploy@github.com:acme/app.git',
+      targetPath: '/home/test/.archon/workspaces/acme/app/source',
+    });
+  });
+});
