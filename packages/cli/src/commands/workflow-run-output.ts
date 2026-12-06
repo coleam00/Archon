@@ -18,13 +18,12 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { isOperatorPaused } from '@archon/workflows/schemas/pause-cause';
-import { attentionAnswerLines } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, attentionAnswerLines } from '@archon/workflows/deps';
 import type { CLIAdapter } from '../adapters/cli-adapter';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import { refusedStartLines } from './workflow-attention-text';
+import { refusedStartLines } from '@archon/workflows/attention-text';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';

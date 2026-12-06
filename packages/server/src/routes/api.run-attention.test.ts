@@ -26,8 +26,9 @@ import {
   makeDashboardWorkflowRun,
   makeApp,
 } from '../test/api-workflow-runs-harness';
-import { describe, test, expect } from 'bun:test';
-import { heldRunOf } from '@archon/workflows/attention-queue';
+import { describe, test, expect, mock } from 'bun:test';
+import { heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
+import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 import { ItemEndRefusedError, itemEndSchema } from '@archon/workflows/schemas/item-end';
@@ -119,6 +120,8 @@ describe('the attention queue over HTTP', () => {
       const body = runsNeedingAttentionResponseSchema.parse(await list.json());
       expect(body.items.map(item => heldRunOf(item)?.id)).toEqual(['run-other']);
       expect(body.runs.map(run => run.id)).toEqual(['run-other']);
+      // A paused run's item is answered through its run, so it carries no lines.
+      expect(body.lines).toEqual({});
       expect(body.items[0]).toMatchObject({
         kind: 'attention',
         ref: 'run-other:pause-run-other',
@@ -280,7 +283,7 @@ test('batch list and counts preserve degraded reports even when scope or labels 
         expect(await response.json()).toEqual(
           countBy
             ? { counts: { by: 'project', counts: [] }, degraded: warnings }
-            : { runs: [], items: [], answerRefusals: {}, degraded: warnings }
+            : { runs: [], items: [], answerRefusals: {}, lines: {}, degraded: warnings }
         );
       }
     }
@@ -623,6 +626,91 @@ describe('ending an item over HTTP', () => {
   });
 });
 
+// The attention list reads the runs that stopped their item from the store; these tests name them.
+const realItemStops = { ...(await import('@archon/core/db/item-stops')) };
+const mockListStoppedItemRuns = mock<
+  typeof import('@archon/core/db/item-stops')['listStoppedItemRuns']
+>(async () => []);
+mock.module('@archon/core/db/item-stops', () => ({
+  ...realItemStops,
+  listStoppedItemRuns: mockListStoppedItemRuns,
+}));
+
+describe('stopped items over HTTP', () => {
+  const ended = new Date('2026-12-01T10:00:00.000Z');
+  const onItem = (id: string, workflow: string, run: Partial<WorkflowRun>): WorkflowRun => ({
+    ...MOCK_RUNNING_RUN,
+    id,
+    workflow_name: workflow,
+    item_id: `item-${id}`,
+    completed_at: ended,
+    ...run,
+  });
+  // The three stops #6666 saw: a failed stage, a waiting stage whose follow-up start was
+  // refused before launch, and a waiting stage nothing followed.
+  const failed = onItem('run-failed', 'stage-build', {
+    status: 'failed',
+    metadata: { error: 'provider stream ended before settled' },
+  });
+  const refused = onItem('run-refused', 'link', {
+    status: 'completed',
+    completed_outcome: 'waiting',
+    metadata: {
+      item_stopped: {
+        summary: null,
+        refused: [
+          {
+            receiptId: 'receipt-1',
+            bindingId: 'attend-on-link',
+            workflow: 'attend',
+            reason: 'launch_preparation_failed',
+            refusedAt: ended.toISOString(),
+          },
+        ],
+      },
+    },
+  });
+  const unfollowed = onItem('run-unfollowed', 'split', {
+    status: 'completed',
+    completed_outcome: 'waiting',
+    metadata: { item_stopped: { summary: null } },
+  });
+
+  test('lists each stop with the lines the CLI prints for it, its next step included', async () => {
+    mockListStoppedItemRuns.mockImplementation(async () => [failed, refused, unfollowed]);
+    mockGetItem.mockImplementation(async id => ({
+      id,
+      projectKey: '_cwd/scratch',
+      key: id.replace('item-', 'issues/'),
+    }));
+    mockListAttentionQueueRows.mockImplementation(async () => []);
+    try {
+      const response = await makeApp().app.request('/api/runs/attention');
+      expect(response.status).toBe(200);
+      const { items, lines } = runsNeedingAttentionResponseSchema.parse(await response.json());
+      expect(items.map(item => item.ref).sort()).toEqual([
+        'stopped:run-failed',
+        'stopped:run-refused',
+        'stopped:run-unfollowed',
+      ]);
+      for (const item of items) {
+        if (isHeldByRun(item)) throw new Error(`${item.ref} is held by a run`);
+        expect(lines[item.ref]).toEqual(attentionItemWithoutRunLines(item));
+      }
+      expect(lines['stopped:run-failed']).toContainEqual(
+        expect.stringContaining('archon workflow run --supersedes run-failed')
+      );
+      expect(lines['stopped:run-refused']).toContainEqual(
+        expect.stringContaining('archon trigger inspect receipt-1')
+      );
+    } finally {
+      mockListStoppedItemRuns.mockImplementation(async () => []);
+      mockGetItem.mockImplementation(async () => null);
+      mockListAttentionQueueRows.mockReset();
+    }
+  });
+});
+
 describe('asks answered and withdrawn by ref over HTTP', () => {
   const left: WorkflowRun = { ...MOCK_RUNNING_RUN, status: 'completed' };
   const open: StoredItemAsk = {
@@ -663,7 +751,7 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     mockGetWorkflowRun.mockImplementation(async () => left);
   };
 
-  test('the attention list carries a stored open ask with its item and no run', async () => {
+  test('the attention list carries a stored open ask with its item and no run, and its CLI text', async () => {
     const item = { id: 'item-1', projectKey: 'acme/widgets', key: 'issues/7' };
     withAsk(open);
     mockListOpenItemAsks.mockImplementation(async () => [open]);
@@ -672,8 +760,13 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     try {
       const response = await makeApp().app.request('/api/runs/attention');
       expect(response.status).toBe(200);
-      const { items } = runsNeedingAttentionResponseSchema.parse(await response.json());
+      const { items, lines } = runsNeedingAttentionResponseSchema.parse(await response.json());
       expect(items).toHaveLength(1);
+      const [ask] = items;
+      if (ask === undefined || isHeldByRun(ask)) throw new Error('expected an ask no run holds');
+      // The lines `archon workflow attention` prints under the item's heading.
+      expect(lines).toEqual({ 'ask:a1': attentionItemWithoutRunLines(ask) });
+      expect(lines['ask:a1']).toContain('withdraw: archon workflow answer --withdraw ask:a1');
       expect(items[0]).toMatchObject({
         ref: 'ask:a1',
         item,

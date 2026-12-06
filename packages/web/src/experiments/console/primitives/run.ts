@@ -377,10 +377,36 @@ export interface OwnerLostHolder {
   observedStatus: Extract<AttentionQueueItem, { kind: 'owner_lost' }>['observedStatus'];
 }
 
+/**
+ * An item no run holds that is not an ask: a stopped item, a refused or lost start, an overdue
+ * wait, an unreadable queued start, or due continuations no waker resumes. No answer form fits
+ * it; what moves it on is a command, which its `lines` name.
+ */
+type EntryItem = Exclude<AttentionQueueItem, { run: unknown } | { kind: 'attention' }>;
+
+function isEntryItem(item: AttentionQueueItem): item is EntryItem {
+  return item.kind !== 'attention' && !('run' in item);
+}
+
+export interface AttentionEntry {
+  ref: string;
+  kind: EntryItem['kind'];
+  project: EntryItem['project'];
+  item: EntryItem['item'];
+  pausedAt: string | null;
+  /**
+   * What `archon workflow attention` prints under the entry's heading, next step included, as
+   * the server wrote it. The console draws these lines and never words an entry itself.
+   */
+  lines: string[];
+}
+
 export interface RunsAttention {
   runs: Run[];
   ownerLost: OwnerLostHolder[];
   asks: ItemAsk[];
+  /** Everything else no run holds, with its text. */
+  entries: AttentionEntry[];
   /** Each listed ref the caller may not answer, with the server's reason. */
   answerRefusals: AttentionResponse['answerRefusals'];
   /** The id of every item the list holds open, whether a run or an ask holds it. */
@@ -406,4 +432,27 @@ export function toOwnerLostHolders(items: AttentionQueueItem[]): OwnerLostHolder
         ]
       : []
   );
+}
+
+/**
+ * The listed entries (`AttentionEntry`) with the server's text for each. An entry the server
+ * sent no text for breaks the response's contract, so it throws rather than vanish from the page.
+ */
+export function toAttentionEntries(
+  items: AttentionQueueItem[],
+  lines: AttentionResponse['lines']
+): AttentionEntry[] {
+  return items.filter(isEntryItem).map(item => {
+    const text = lines[item.ref];
+    if (text === undefined)
+      throw new Error(`Attention endpoint listed ${item.ref} without its text`);
+    return {
+      ref: item.ref,
+      kind: item.kind,
+      project: item.project,
+      item: item.item,
+      pausedAt: item.pausedAt,
+      lines: text,
+    };
+  });
 }
