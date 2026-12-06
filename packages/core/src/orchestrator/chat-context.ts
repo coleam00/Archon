@@ -12,6 +12,7 @@ import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { loadConfig, loadRepoConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
 import * as messageDb from '../db/messages';
+import { normalizeMetadata } from '../db/workflow-run-normalization';
 import * as workflowDb from '../db/workflows';
 import { formatPausedGateSection, formatWorkflowContextSection } from './prompt-builder';
 import type { WorkflowResultContext } from './prompt-builder';
@@ -214,23 +215,14 @@ export async function loadWorkflowResultContext(
     );
     if (recentResultMessages.length > 0) {
       const workflowResults: WorkflowResultContext[] = recentResultMessages.map(msg => {
-        let workflowName = 'unknown';
-        let runId = 'unknown';
-        try {
-          const parsed = typeof msg.metadata === 'string' ? JSON.parse(msg.metadata) : msg.metadata;
-          const meta = parsed as {
-            workflowResult?: { workflowName?: string; runId?: string };
-          };
-          workflowName = meta.workflowResult?.workflowName ?? 'unknown';
-          runId = meta.workflowResult?.runId ?? 'unknown';
-        } catch (metaErr) {
-          // Malformed metadata — use defaults
-          getLog().warn(
-            { err: metaErr as Error, conversationId, messageId: msg.id },
-            'orchestrator.workflow_result_metadata_parse_failed'
-          );
-        }
-        return { workflowName, runId, summary: msg.content };
+        const { workflowResult } = normalizeMetadata(msg.metadata, { messageId: msg.id }) as {
+          workflowResult?: { workflowName?: string; runId?: string };
+        };
+        return {
+          workflowName: workflowResult?.workflowName ?? 'unknown',
+          runId: workflowResult?.runId ?? 'unknown',
+          summary: msg.content,
+        };
       });
       workflowContext = formatWorkflowContextSection(workflowResults);
     }

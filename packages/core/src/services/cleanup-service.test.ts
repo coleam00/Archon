@@ -46,8 +46,8 @@ import {
   mockExecFileAsync,
   mockContainerDestroy,
   mockListAllActiveWithCodebase,
-  mockMarkWorktreeDestroyed,
-  mockGetLiveRunOwningEnv,
+  mockMarkDestroyed,
+  mockLiveRunOwner,
   mockGetById,
   mockListByCodebase,
   mockListByCodebaseWithAge,
@@ -79,7 +79,7 @@ describe('cleanupContainerEnvironments', () => {
   });
 
   test('does NOT destroy when the run lookup throws — reports the error instead', async () => {
-    mockGetLiveRunOwningEnv.mockRejectedValue(new Error('DB down'));
+    mockLiveRunOwner.mockRejectedValue(new Error('DB down'));
 
     const report = await cleanupContainerEnvironments(7);
     expect(mockContainerDestroy).not.toHaveBeenCalled();
@@ -91,7 +91,7 @@ describe('cleanupContainerEnvironments', () => {
   // The reaper reads the same lock the worktree sweeps use, so a failed run's
   // container survives for `workflow resume` exactly as a paused one does.
   test.each(['paused', 'failed'])('never reaps the container of a %s run', async status => {
-    mockGetLiveRunOwningEnv.mockResolvedValue({ id: 'run-1', status });
+    mockLiveRunOwner.mockResolvedValue({ id: 'run-1', status });
     const report = await cleanupContainerEnvironments(7);
     expect(mockContainerDestroy).not.toHaveBeenCalled();
     expect(report.skipped).toEqual([{ id: oldRow.id, reason: `run run-1 is ${status}` }]);
@@ -125,7 +125,7 @@ describe('cleanupContainerEnvironments', () => {
       skipped: [{ id: oldRow.id, reason: `platform '${RETAINING_PLATFORM}' retains workspaces` }],
       errors: [],
     });
-    expect(mockGetLiveRunOwningEnv).not.toHaveBeenCalled();
+    expect(mockLiveRunOwner).not.toHaveBeenCalled();
     expect(mockContainerDestroy).not.toHaveBeenCalled();
   });
 });
@@ -144,7 +144,7 @@ describe('runScheduledCleanup', () => {
     expect(mockWorktreeExists).not.toHaveBeenCalled();
     expect(mockGetPrState).not.toHaveBeenCalled();
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test('returns empty report when no environments exist', async () => {
@@ -210,9 +210,7 @@ describe('runScheduledCleanup', () => {
         branchName: 'issue-42',
         canonicalRepoPath: '/workspace/repo',
       });
-      expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'env-123' })
-      );
+      expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-123' }));
     }
   );
 
@@ -267,10 +265,8 @@ describe('runScheduledCleanup', () => {
       expect(report.skipped).toEqual([]);
       expect(report.removed).toEqual([`env-later (${sweep})`]);
       expect(report.releasedFailedRuns).toEqual([]);
-      expect(mockMarkWorktreeDestroyed).toHaveBeenCalledTimes(1);
-      expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'env-later' })
-      );
+      expect(mockMarkDestroyed).toHaveBeenCalledTimes(1);
+      expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-later' }));
     }
   );
 
@@ -300,14 +296,14 @@ describe('runScheduledCleanup', () => {
     expect(report.errors).toEqual([{ id: 'env-1', error: 'status unavailable' }]);
     expect(report.skipped).toEqual([]);
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test('skips merged branches with a live owning run and a live-run reason', async () => {
     scheduledSweepFinds(sweptWorktreeEnv('issue-11'));
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockGetLiveRunOwningEnv.mockResolvedValue({ id: 'run-live-1', status: 'paused' });
+    mockLiveRunOwner.mockResolvedValue({ id: 'run-live-1', status: 'paused' });
 
     const report = await runScheduledCleanup();
 
@@ -320,7 +316,7 @@ describe('runScheduledCleanup', () => {
 
   test('skips path-missing environments owned by a live run', async () => {
     scheduledSweepFinds(sweptWorktreeEnv('issue-13'));
-    mockGetLiveRunOwningEnv.mockResolvedValue({ id: 'run-missing-live', status: 'paused' });
+    mockLiveRunOwner.mockResolvedValue({ id: 'run-missing-live', status: 'paused' });
 
     const report = await runScheduledCleanup();
 
@@ -330,7 +326,7 @@ describe('runScheduledCleanup', () => {
     });
     expect(report.removed).toHaveLength(0);
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test('scheduled cleanup retains a declared adapter and removes an age-based control', async () => {
@@ -351,10 +347,8 @@ describe('runScheduledCleanup', () => {
 
     expect(report.removed).toEqual(['age-based (stale)']);
     expect(report.errors).toEqual([]);
-    expect(mockMarkWorktreeDestroyed).toHaveBeenCalledTimes(1);
-    expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'age-based' })
-    );
+    expect(mockMarkDestroyed).toHaveBeenCalledTimes(1);
+    expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'age-based' }));
   });
 
   test('scheduled cleanup without configured platform policies fails and deletes nothing', async () => {
@@ -365,7 +359,7 @@ describe('runScheduledCleanup', () => {
 
     await expect(runScheduledCleanup()).rejects.toThrow('Platform policies are not configured');
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(mockDeleteOldSessions).not.toHaveBeenCalled();
   });
 
@@ -605,7 +599,7 @@ describe('runScheduledCleanup', () => {
     });
     expect(report.removed).toHaveLength(0);
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   // An open PR is active work. Age must not decide it, and the operator needs to see why
@@ -725,7 +719,7 @@ describe('runScheduledCleanup', () => {
     expect(report.removed).toEqual([]);
     expect(mockGetPrState).not.toHaveBeenCalled();
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 });
 
@@ -807,7 +801,7 @@ describe('cleanup environment configuration', () => {
       releasedFailedRuns: [],
     });
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -1067,10 +1061,10 @@ describe('onConversationClosed', () => {
     await onConversationClosed(UNKNOWN_PLATFORM, 'thread-1', { merged: true });
 
     expect(mockUpdateConversation).not.toHaveBeenCalled();
-    expect(mockGetLiveRunOwningEnv).not.toHaveBeenCalled();
+    expect(mockLiveRunOwner).not.toHaveBeenCalled();
     expect(mockDestroy).not.toHaveBeenCalled();
     expect(mockContainerDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledWith(
       { envId: env.id, reason: UNKNOWN_PLATFORM_REASON },
       'cleanup_skipped'
@@ -1154,7 +1148,7 @@ describe('onConversationClosed', () => {
   test('a live owning run keeps the env AND the conversation reference intact', async () => {
     const env = makeEnvironment({ working_path: '/workspace/worktrees/pr-400' });
     conversationUses(env, { cwd: env.working_path });
-    mockGetLiveRunOwningEnv.mockResolvedValue({ id: 'run-live', status: 'paused' });
+    mockLiveRunOwner.mockResolvedValue({ id: 'run-live', status: 'paused' });
 
     await onConversationClosed('github', 'owner/repo#400');
 
@@ -1190,9 +1184,7 @@ describe('cleanupStaleWorktrees', () => {
 
       expect(report.removed).toEqual([env.branch_name]);
       expect(report.skipped).toEqual([]);
-      expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
-        expect.objectContaining({ id: env.id })
-      );
+      expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: env.id }));
     }
   );
 
@@ -1246,7 +1238,7 @@ describe('cleanupStaleWorktrees', () => {
 
   test('skips stale worktrees owned by a live run', async () => {
     staleWorktree();
-    mockGetLiveRunOwningEnv.mockResolvedValue({ id: 'run-live-stale', status: 'paused' });
+    mockLiveRunOwner.mockResolvedValue({ id: 'run-live-stale', status: 'paused' });
 
     const result = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
 
@@ -1280,7 +1272,7 @@ describe('cleanup after a chat plugin is removed', () => {
       expect(report.errors).toEqual([]);
       expect(mockWorktreeExists).not.toHaveBeenCalled();
       expect(mockDestroy).not.toHaveBeenCalled();
-      expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+      expect(mockMarkDestroyed).not.toHaveBeenCalled();
     }
   );
 
@@ -1308,7 +1300,7 @@ describe('cleanup after a chat plugin is removed', () => {
     expect(breakdown.merged).toBe(0);
     expect(breakdown.activeEnvs).toEqual([{ id: env.id, branchName: env.branch_name, reason }]);
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test('container reaping reports unknown platforms without destroying them', async () => {
@@ -1327,7 +1319,7 @@ describe('cleanup after a chat plugin is removed', () => {
       UNKNOWN_PLATFORM_REASON
     );
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 });
 
@@ -1342,7 +1334,7 @@ describe('worktree cleanup provider ownership', () => {
     expect(mockGetPrState).not.toHaveBeenCalled();
     expect(mockWorktreeExists).not.toHaveBeenCalled();
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 });
 
@@ -1358,7 +1350,7 @@ describe('failed-run lock release', () => {
   });
 
   function releasedByTheSweep(): void {
-    mockGetLiveRunOwningEnv.mockResolvedValueOnce(FAILED_RUN).mockResolvedValueOnce(null);
+    mockLiveRunOwner.mockResolvedValueOnce(FAILED_RUN).mockResolvedValueOnce(null);
   }
 
   const staleEnv = (): EnvironmentWithCodebase =>
@@ -1379,7 +1371,7 @@ describe('failed-run lock release', () => {
     expect(result.releasedFailedRuns).toEqual([
       { branchName: 'settled', runId: FAILED_RUN.id, reason: 'merged' },
     ]);
-    expect(mockGetLiveRunOwningEnv).toHaveBeenCalledWith('env-1', { kind: 'settled' });
+    expect(mockLiveRunOwner).toHaveBeenCalledWith('env-1', { kind: 'settled' });
     expect(mockCountCommitsNotReachedBy).not.toHaveBeenCalled();
   });
 
@@ -1393,7 +1385,7 @@ describe('failed-run lock release', () => {
     expect(report.releasedFailedRuns).toEqual([
       { id: 'env-stale-failed', runId: FAILED_RUN.id, reason: 'stale' },
     ]);
-    expect(mockGetLiveRunOwningEnv).toHaveBeenCalledWith('env-stale-failed', {
+    expect(mockLiveRunOwner).toHaveBeenCalledWith('env-stale-failed', {
       kind: 'stale',
       staleDays: 14,
     });
@@ -1426,7 +1418,7 @@ describe('failed-run lock release', () => {
 
       const report = await runScheduledCleanup();
 
-      expect(mockGetLiveRunOwningEnv).toHaveBeenCalledWith(
+      expect(mockLiveRunOwner).toHaveBeenCalledWith(
         env.id,
         sweep === 'merged' ? { kind: 'settled' } : { kind: 'stale', staleDays: 14 }
       );
@@ -1437,7 +1429,7 @@ describe('failed-run lock release', () => {
       expect(report.skipped).toEqual([]);
       expect(report.removed).toEqual([]);
       expect(report.releasedFailedRuns).toEqual([]);
-      expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+      expect(mockMarkDestroyed).not.toHaveBeenCalled();
     }
   );
 
@@ -1509,7 +1501,7 @@ describe('failed-run lock release', () => {
       mockListAllActiveWithCodebase.mockResolvedValue([staleEnv()]);
       mockWorktreeExists.mockResolvedValue(false);
       mockLocalBranchExists.mockResolvedValue(branchLeft);
-      mockGetLiveRunOwningEnv
+      mockLiveRunOwner
         .mockResolvedValueOnce(FAILED_RUN)
         .mockResolvedValueOnce(FAILED_RUN)
         .mockResolvedValueOnce(null);
@@ -1525,7 +1517,7 @@ describe('failed-run lock release', () => {
         countRevs,
         expect.any(Array)
       );
-      expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
+      expect(mockMarkDestroyed).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'env-stale-failed' })
       );
     }
@@ -1545,21 +1537,21 @@ describe('failed-run lock release', () => {
       mockWorktreeExists.mockResolvedValue(false);
       mockLocalBranchExists.mockResolvedValue(false);
       mockGetPrState.mockResolvedValue(pr);
-      mockGetLiveRunOwningEnv.mockResolvedValue(FAILED_RUN);
+      mockLiveRunOwner.mockResolvedValue(FAILED_RUN);
 
       const report = await runScheduledCleanup();
 
       expect(report.skipped).toEqual([{ id: 'env-stale-failed', reason }]);
       expect(report.removed).toEqual([]);
       expect(mockDestroy).not.toHaveBeenCalled();
-      expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+      expect(mockMarkDestroyed).not.toHaveBeenCalled();
     }
   );
 
   test('the scheduled sweep keeps a failed run whose worktree is gone while inside the window', async () => {
     mockListAllActiveWithCodebase.mockResolvedValue([staleEnv()]);
     mockWorktreeExists.mockResolvedValue(false);
-    mockGetLiveRunOwningEnv.mockResolvedValue(FAILED_RUN);
+    mockLiveRunOwner.mockResolvedValue(FAILED_RUN);
 
     const report = await runScheduledCleanup();
 
@@ -1569,12 +1561,12 @@ describe('failed-run lock release', () => {
     });
     expect(report.removed).toEqual([]);
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test('the stale sweep keeps a failed run still inside the window', async () => {
     mockListAllActiveWithCodebase.mockResolvedValue([staleEnv()]);
-    mockGetLiveRunOwningEnv.mockResolvedValue(FAILED_RUN);
+    mockLiveRunOwner.mockResolvedValue(FAILED_RUN);
 
     const report = await runScheduledCleanup();
 
@@ -1587,7 +1579,7 @@ describe('failed-run lock release', () => {
 
   test('a paused run keeps its environment on every sweep, whatever its age', async () => {
     const paused = { id: 'run-paused-1234', status: 'paused' } as const;
-    mockGetLiveRunOwningEnv.mockResolvedValue(paused);
+    mockLiveRunOwner.mockResolvedValue(paused);
     mockListAllActiveWithCodebase.mockResolvedValue([staleEnv()]);
     mockListByCodebase.mockResolvedValue([makeEnvironment({ branch_name: 'paused' })]);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));

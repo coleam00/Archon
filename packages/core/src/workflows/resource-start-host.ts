@@ -106,7 +106,7 @@ import {
   handoffIsolation,
 } from './resource-start-lanes';
 import { resolveBindingInputs, selectStartedWorkflow } from './binding-workflow';
-import { refuseInPlaceLanding, resolveRunLanding } from './item-landing';
+import { prepareLaunchBase } from './launch-base';
 import {
   bindingItem,
   captureBindingDefinitions,
@@ -304,7 +304,7 @@ async function prepareBinding(
       lane = { prHeadOf: intent.checkoutPr };
     } else {
       const isolation = resolveBindingIsolation(intent.launch.isolation, workflow, codebase);
-      await assertLaneStartable(isolation, codebase);
+      await assertLaneStartable(host, isolation, codebase);
       lane = { isolation };
     }
 
@@ -976,10 +976,9 @@ async function landingLane(
   if (run.item_id) {
     const item = await host.deps.store.getItem(run.item_id);
     if (!item) throw new Error(`The run's item '${run.item_id}' is missing from the store.`);
-    const resolved = await resolveRunLanding(host.deps.store, codebase, item);
-    // A hand-off lane is a worktree lane, so only a true in-place start reaches this.
-    if (resolved && prepared.kind === 'in-place') refuseInPlaceLanding(item, resolved);
-    landing = resolved?.branch;
+    // A hand-off lane is a worktree lane, so only a true in-place start is refused.
+    const inPlace = prepared.kind === 'in-place';
+    landing = (await prepareLaunchBase(host.deps.store, codebase, { item, inPlace }))?.branch;
   }
   if (prepared.kind !== 'worktree') return { lane: prepared };
   const baseOverride = landing ?? prepared.baseOverride;

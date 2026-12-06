@@ -439,7 +439,16 @@ async function discoverRunWorkflows(
           host.deps.providers,
           preparedSource.roots
         )
-      : await loadWorkflows(discoveryCwd);
+      : options.continuationRun
+        ? // A run that predates source capture continues from live source, as admitted.
+          await discoverWorkflowsWithConfig(
+            discoveryCwd,
+            host.deps.loadConfig,
+            host.deps.providers,
+            undefined,
+            { admittedRun: true }
+          )
+        : await loadWorkflows(discoveryCwd);
   const sourceCounts = countWorkflowSources(workflowEntries);
 
   if (!options.json && !options.quiet) {
