@@ -6,6 +6,7 @@ import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
   CONTINUATION_RETRY_MS,
+  ResumeCheckoutReleasedError,
   WorkflowResourceBusyError,
   deadlineWaitCursor,
   leasedResumeCursor,
@@ -113,6 +114,16 @@ export async function resumeRunContinuation(
   const run = await host.deps.store.getWorkflowRun(runId);
   if (!run) return { kind: 'unavailable', reason: 'run no longer exists' };
   if (!continuable(run, cursor)) return { kind: 'refused', refusal: notContinuable(run) };
+  // Read before anything this host checks, whose missing directory or source would otherwise
+  // hide that the checkout is gone everywhere. A removal in progress is left to the store.
+  if ((await host.deps.store.readCheckoutRelease(run.id)) === 'gone') {
+    const error = new ResumeCheckoutReleasedError(run.id, run.status, true, run.parent_run_id);
+    return {
+      kind: 'refused',
+      refusal: { kind: 'checkout_released', gone: true, message: error.message },
+      error,
+    };
+  }
   const sourceMissing = await recordedSourceUnavailable(run);
   if (sourceMissing) return sourceMissing;
   if (!run.working_path) return { kind: 'unavailable', reason: 'run has no recorded working path' };

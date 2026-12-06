@@ -16,8 +16,7 @@ export function givenUpAttention(run: WorkflowRun): QueuedRunAttention | undefin
       kind: 'unreadable',
       runId: run.id,
       reason: 'continuation_given_up',
-      // A sub-run restarted alone would run outside its parent, so its parent is the one to act on.
-      detail: `the worktree it runs in (${givenUp.path ?? 'path unavailable'}) was removed, so no host resumes it; the wake stopped at ${givenUp.at}. ${run.parent_run_id === null ? checkoutGoneAdvice(run.id, run.status) : `It is a workflow: sub-run; resume or abandon its parent ${run.parent_run_id} instead.`}`,
+      detail: `the worktree it runs in (${givenUp.path ?? 'path unavailable'}) was removed, so no host resumes it; the wake stopped at ${givenUp.at}. ${checkoutGoneAdvice(run.id, run.status, run.parent_run_id)}`,
     };
   if (!resumeCursorMatches(run, givenUp.cursor)) return undefined;
   return {

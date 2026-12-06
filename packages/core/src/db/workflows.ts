@@ -46,6 +46,7 @@ export {
 export {
   listResumableRunsByParentConversation,
   resumeWorkflowRun,
+  readCheckoutRelease,
   recoverCancelledFanOutRun,
   releasePausedRunSlot,
 } from './workflow-run-resume';

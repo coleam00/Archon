@@ -90,7 +90,10 @@ export async function listResumableRunsByParentConversation(
   }
 }
 
-type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_at'> & {
+type PriorRunRow = Pick<
+  WorkflowRunRow,
+  'status' | 'metadata' | 'files_retired_at' | 'parent_run_id'
+> & {
   resource_key?: string | null;
   item_id?: string | null;
 };
@@ -98,7 +101,7 @@ type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_a
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
   const priorRows = await query<PriorRunRow>(
-    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
+    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at, w.parent_run_id
        FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q
          ON q.id = w.id AND q.status = 'admitted'
@@ -282,7 +285,7 @@ export async function resumeWorkflowRun(
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
     | { retired: string }
-    | { checkoutReleased: { status: WorkflowRunStatus; gone: boolean } }
+    | { checkoutReleased: { status: WorkflowRunStatus; gone: boolean; parent: string | null } }
     | { admitted: WorkflowRun };
   try {
     updateResult = await getDatabase().withTransaction(async query => {
@@ -307,6 +310,7 @@ export async function resumeWorkflowRun(
           checkoutReleased: {
             status: workflowRunStatusSchema.parse(prior.status),
             gone: released === 'gone',
+            parent: prior.parent_run_id,
           },
         };
       // A paused or running run still holds its item; a failed one gave it up.
@@ -335,7 +339,8 @@ export async function resumeWorkflowRun(
     throw new ResumeCheckoutReleasedError(
       id,
       updateResult.checkoutReleased.status,
-      updateResult.checkoutReleased.gone
+      updateResult.checkoutReleased.gone,
+      updateResult.checkoutReleased.parent
     );
 
   if ('rowCount' in updateResult) {
@@ -367,6 +372,11 @@ export async function resumeWorkflowRun(
   return updateResult.admitted;
 }
 
+/** See `IWorkflowStore.readCheckoutRelease`. */
+export async function readCheckoutRelease(id: string): Promise<'gone' | 'removing' | undefined> {
+  return getDatabase().withTransaction(query => runCheckoutReleased(query, id));
+}
+
 export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun> {
   const dialect = getDialect();
   const cancelledReason = dialect.jsonText('metadata', CANCELLED_REASON_METADATA_KEY);
@@ -382,7 +392,9 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
   try {
     return await getDatabase().withTransaction(async query => {
       const released = await runCheckoutReleased(query, id);
-      if (released) throw new ResumeCheckoutReleasedError(id, 'cancelled', released === 'gone');
+      // A cancelled fan-out child's message sends it to its parent without naming one.
+      if (released)
+        throw new ResumeCheckoutReleasedError(id, 'cancelled', released === 'gone', null);
       // A child recovered after its whole tree ended would revive the tree without room.
       const full = await runLimitRefusal(query, id);
       if (full) throw full;

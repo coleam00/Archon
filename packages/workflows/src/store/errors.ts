@@ -182,8 +182,18 @@ export function liveDescendantsRefusal(
   );
 }
 
-/** What to do with run `runId` in `status` once its checkout is gone. */
-export function checkoutGoneAdvice(runId: string, status: WorkflowRunStatus): string {
+/**
+ * What to do with run `runId` in `status` once its checkout is gone. A `workflow:` sub-run (a
+ * cancelled fan-out child is one) restarted alone would run outside its parent, so it is sent
+ * to its parent, named when `parentRunId` is known.
+ */
+export function checkoutGoneAdvice(
+  runId: string,
+  status: WorkflowRunStatus,
+  parentRunId: string | null
+): string {
+  if (parentRunId !== null)
+    return `It is a workflow: sub-run; resume or abandon its parent ${parentRunId} instead.`;
   if (status === 'cancelled')
     return 'It is a workflow: sub-run; resume or abandon its parent instead.';
   const restart = `archon workflow run --supersedes ${runId}`;
@@ -207,14 +217,15 @@ export class ResumeCheckoutReleasedError extends Error {
   constructor(
     public readonly runId: string,
     public readonly status: WorkflowRunStatus,
-    public readonly gone: boolean
+    public readonly gone: boolean,
+    parentRunId: string | null
   ) {
     super(
       (gone
         ? `Run ${runId} cannot resume: the worktree it runs in was removed. It stays ${status}. `
         : `Run ${runId} cannot resume: the worktree it runs in is being removed. It stays ${status}. ` +
           'Resuming again can work if the removal fails and leaves its checkout in place. ') +
-        checkoutGoneAdvice(runId, status)
+        checkoutGoneAdvice(runId, status, parentRunId)
     );
     this.name = 'ResumeCheckoutReleasedError';
   }

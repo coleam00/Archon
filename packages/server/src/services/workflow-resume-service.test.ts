@@ -848,7 +848,7 @@ describe('workflow continuation scanner', () => {
       ok: true,
       workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
     });
-    const released = new ResumeCheckoutReleasedError(failed.id, 'failed', true);
+    const released = new ResumeCheckoutReleasedError(failed.id, 'failed', true, null);
     mockHydrateResumableRun.mockRejectedValueOnce(released);
 
     await expect(resumeWorkflowRunFromServer(host, failed)).resolves.toEqual({

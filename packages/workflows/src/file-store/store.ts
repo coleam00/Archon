@@ -265,7 +265,7 @@ export async function createFileWorkflowStore(
         const run = view.resumableRun(id, cursor);
         // As in the database store, every start onto a checkout reads whether it is released.
         if (await options.isCheckoutReleased?.(run))
-          throw new ResumeCheckoutReleasedError(id, run.status, true);
+          throw new ResumeCheckoutReleasedError(id, run.status, true, run.parent_run_id);
         const blocker = await admission.resume(run);
         if (!blocker) return await view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
@@ -284,11 +284,17 @@ export async function createFileWorkflowStore(
         if (released) view.clearCapacityWait(id);
         return { released };
       }),
+    readCheckoutRelease: id =>
+      query([id], async view => {
+        const run = await view.getWorkflowRun(id);
+        // The file host's records hold no removal claim, so a released checkout is gone.
+        return run && (await options.isCheckoutReleased?.(run)) ? 'gone' : undefined;
+      }),
     recoverCancelledFanOutRun: id =>
       write([id], async view => {
         const run = await view.getWorkflowRun(id);
         if (run && (await options.isCheckoutReleased?.(run))) {
-          throw new ResumeCheckoutReleasedError(id, run.status, true);
+          throw new ResumeCheckoutReleasedError(id, run.status, true, run.parent_run_id);
         }
         return view.recoverCancelledFanOutRun(id);
       }),
