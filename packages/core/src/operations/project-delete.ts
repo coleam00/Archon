@@ -6,7 +6,7 @@
 import { realpath } from 'fs';
 import { rm, stat } from 'fs/promises';
 import { promisify } from 'util';
-import { basename, dirname, isAbsolute, join, normalize, resolve } from 'path';
+import { isAbsolute, normalize } from 'path';
 import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
   isWorktreeRegistered,
@@ -63,6 +63,25 @@ export class ProjectCloneHoldsOtherCheckoutsError extends Error {
   }
 }
 
+/**
+ * The project is kept, and nothing was removed: a path the managed-clone check must
+ * resolve could not be read, so whether it lies inside the clone is unknown.
+ */
+export class ProjectClonePathUnreadableError extends Error {
+  constructor(
+    readonly path: string,
+    cause: unknown
+  ) {
+    const code = (cause as NodeJS.ErrnoException).code ?? String(cause);
+    super(
+      `Project kept: could not resolve ${path} (${code}) to check whether it lies inside the project's clone. ` +
+        'Make that path readable or remove its registration, then retry.',
+      { cause }
+    );
+    this.name = 'ProjectClonePathUnreadableError';
+  }
+}
+
 /** A worktree could not be removed; the project and that worktree's record are kept. */
 export class ProjectWorktreeCleanupError extends Error {
   constructor(envId: string, cause: unknown) {
@@ -115,7 +134,8 @@ export async function deleteProject(
   const worktrees = environments.filter(env => env.provider === 'worktree');
   const managedClone = managedClonePath(codebase.default_cwd);
   if (!force) {
-    const realClone = managedClone ? await realPath(managedClone) : undefined;
+    // A clone that is gone or loops has no tree to inspect, and its removal deletes nothing.
+    const realClone = managedClone ? await checkoutRealPath(managedClone) : undefined;
     if (realClone) await refuseOtherCheckoutsInClone(codebase.id, realClone);
     await refuseHeldCheckouts(realClone, worktrees);
   }
@@ -141,10 +161,8 @@ async function refuseHeldCheckouts(
   const held: HeldCheckout[] = [];
   if (realClone) {
     for (const entry of await readClaimableRunPaths()) {
-      if (
-        isAbsolute(entry.path) &&
-        isPathInside(realClone, await realPath(entry.path), { includeRoot: true })
-      ) {
+      const real = await checkoutRealPath(entry.path);
+      if (real && isPathInside(realClone, real, { includeRoot: true })) {
         held.push({ envId: null, holder: entry.holder });
         break;
       }
@@ -165,9 +183,10 @@ async function refuseHeldCheckouts(
  * symlink and a checkout recorded by its real path still match.
  */
 async function refuseOtherCheckoutsInClone(codebaseId: string, realClone: string): Promise<void> {
-  // A relative legacy path names no place on disk without a base, so it is not inside.
-  const inClone = async (path: string) =>
-    isAbsolute(path) && isPathInside(realClone, await realPath(path), { includeRoot: true });
+  const inClone = async (path: string) => {
+    const real = await checkoutRealPath(path);
+    return real !== undefined && isPathInside(realClone, real, { includeRoot: true });
+  };
   const inside: string[] = [];
   for (const other of await codebaseDb.listCodebaseClaims()) {
     if (other.id !== codebaseId && (await inClone(other.default_cwd))) {
@@ -182,21 +201,24 @@ async function refuseOtherCheckoutsInClone(codebaseId: string, realClone: string
   if (inside.length > 0) throw new ProjectCloneHoldsOtherCheckoutsError(inside);
 }
 
-/**
- * A path's native realpath; a missing path, which a deletion cannot remove, resolves its
- * deepest existing ancestor so an alias above it still compares by identity.
- */
 // The OS's own resolution (its case and separators on Windows), not Node's JS walk.
 const realpathNative = promisify(realpath.native);
 
-async function realPath(path: string): Promise<string> {
+/**
+ * A path's native realpath, or undefined when it cannot name a checkout: it is gone
+ * (ENOENT) or a symlink loop (ELOOP). Such a registration cannot sit inside the clone, so
+ * it never vetoes an unrelated deletion. Any other failure (EACCES, EIO, ...) leaves the
+ * question open, and refuses the deletion naming the path.
+ */
+async function checkoutRealPath(path: string): Promise<string | undefined> {
+  // A relative legacy path names no place on disk without a base.
+  if (!isAbsolute(path)) return undefined;
   try {
     return await realpathNative(path);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
-    const parent = dirname(path);
-    return parent === path ? resolve(path) : join(await realPath(parent), basename(path));
+    if (code === 'ENOENT' || code === 'ELOOP') return undefined;
+    throw new ProjectClonePathUnreadableError(path, error);
   }
 }
 
