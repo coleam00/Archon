@@ -78,6 +78,18 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
     });
 
+    it('counts the env names a provider declares it reads, such as CODEX_API_KEY', () => {
+      const envDir = join(TEST_DIR, '.archon-codex-key');
+      mkdirSync(envDir, { recursive: true });
+      const envPath = join(envDir, '.env');
+
+      writeFileSync(envPath, 'CODEX_API_KEY=sk-codex\n');
+      expect(checkExistingConfig(envPath)).toMatchObject({ hasCodex: true, hasClaude: false });
+
+      writeFileSync(envPath, 'OPENAI_API_KEY=sk-openai\n');
+      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
+    });
+
     it('tells a forge-plugin token apart from the GitHub webhook platform', () => {
       const envDir = join(TEST_DIR, '.archon-forge');
       mkdirSync(envDir, { recursive: true });
@@ -99,7 +111,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       mkdirSync(envDir, { recursive: true });
       const envPath = join(envDir, '.env');
 
-      writeFileSync(envPath, 'ANTHROPIC_API_KEY=sk-ant-test\nDEFAULT_AI_ASSISTANT=pi\n');
+      writeFileSync(envPath, 'OPENROUTER_API_KEY=sk-or-test\nDEFAULT_AI_ASSISTANT=pi\n');
 
       const result = checkExistingConfig(envPath);
 

@@ -19,6 +19,7 @@ import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import { getDefaultBranch } from './branch';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import type {
   RepoPath,
   BranchName,
@@ -414,8 +415,13 @@ export interface CloneRepositoryOptions {
 function normalizeCloneSource(url: string): string {
   if (url.startsWith('/') || url.startsWith('~') || url.startsWith('.')) return url;
 
-  const scpStyle = /^git@([^:]+):(.+)$/.exec(url);
-  if (scpStyle) return `https://${scpStyle[1]}/${scpStyle[2]}`;
+  // A `git@` remote is cloned over HTTPS, where forge credentials apply. Any other
+  // SSH user is a deliberate login, so that remote stays SSH.
+  const parsed = parseGitRemote(url);
+  if (parsed.ok && parsed.remote.form === 'scp' && parsed.remote.sshUser !== undefined) {
+    const { sshUser, host, path } = parsed.remote;
+    return sshUser === 'git' ? `https://${host}/${path}` : url;
+  }
 
   const firstSlash = url.indexOf('/');
   if (firstSlash <= 0 || url.includes('://')) return url;
