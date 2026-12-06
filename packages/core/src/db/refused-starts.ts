@@ -35,8 +35,16 @@ export interface StoredRefusedStart {
  * prepared launch runs a step (`launchRunsStep`), so a start of an observing workflow under
  * the binding clears nothing. A rejection with no item key (the source could not map one)
  * names nothing to list it on, and one an older binary wrote has no `refusal`; both stay in
- * `archon trigger list` only.
+ * `archon trigger list` only. Oldest refusal first, as `listStoredRefusedStarts` reads it.
  */
+export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent,
+            b.refusal, b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key, r.source_actor
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
+        AND COALESCE(b.item_key, r.item_key) IS NOT NULL
+      ORDER BY b.updated_at, b.binding_id`;
+
 export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
   const rows = await getDatabase().query<{
     receipt_id: string;
@@ -47,15 +55,7 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     refusal: unknown;
     source_actor: unknown;
     updated_at: string | Date;
-  }>(
-    `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.refusal, b.updated_at,
-            COALESCE(b.item_key, r.item_key) AS item_key, r.source_actor
-       FROM remote_agent_start_receipt_bindings b
-       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-      WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
-        AND COALESCE(b.item_key, r.item_key) IS NOT NULL
-      ORDER BY b.updated_at, b.binding_id`
-  );
+  }>(refusedStartBindingsSql);
   const steppedSince = await laterStepStarts();
   const starts: StoredRefusedStart[] = [];
   for (const row of rows.rows) {
