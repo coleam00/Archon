@@ -6,18 +6,13 @@ import { mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { clearRegistry } from '@archon/providers';
-import {
-  registerBuiltinProviders,
-  registerOpencodeProvider,
-  registerPiProvider,
-} from '@archon/providers/in-process';
+import { registerBuiltinProviders, registerPiProvider } from '@archon/providers/in-process';
 
 // Bootstrap provider registry (needed by capability-driven checks in validator).
-// Pi supplies a provider whose mcp capability is false; OpenCode one without effort or env.
+// Pi supplies a provider whose mcp capability is false.
 clearRegistry();
 registerBuiltinProviders();
 registerPiProvider();
-registerOpencodeProvider();
 
 import { buildAiProfile } from './model-validation';
 import {
@@ -2619,6 +2614,20 @@ describe('validateWorkflowResources — provider resolution', () => {
 });
 
 describe('validateWorkflowResources — fields the provider ignores', () => {
+  // No shipped provider lacks reasoning control, env injection or named skills, so
+  // `lean` is Pi without them.
+  const pi = providerRegistry.get('pi');
+  if (pi === undefined) throw new Error('expected the pi provider');
+  const lean = {
+    ...pi,
+    id: 'lean',
+    displayName: 'Lean',
+    capabilities: { ...pi.capabilities, effortControl: false, envInjection: false, skills: false },
+  };
+  const registry: ProviderRegistry = {
+    get: id => (id === 'lean' ? lean : providerRegistry.get(id)),
+    list: () => [...providerRegistry.list(), lean],
+  };
   // The warning a run sends when it dispatches the node, word for word.
   const runWarning = (nodeId: string, field: string, provider: string): string =>
     `Node '${nodeId}' uses ${field} but ${provider} doesn't support it — this will be ignored.`;
@@ -2634,19 +2643,19 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     hint?: string;
   }[] = [
     { field: 'maxBudgetUsd', provider: 'codex', node: { maxBudgetUsd: 1 } },
-    { field: 'effort', provider: 'opencode', node: { effort: 'high' } },
+    { field: 'effort', provider: 'lean', node: { effort: 'high' } },
     {
       field: 'effort',
-      provider: 'opencode',
+      provider: 'lean',
       node: {},
       workflow: { effort: 'high' },
       hint: 'workflow level',
     },
     {
       field: 'effort',
-      provider: 'opencode',
+      provider: 'lean',
       node: { model: 'medium' },
-      config: { tiers: { medium: { provider: 'opencode', model: 'a/b', effort: 'high' } } },
+      config: { tiers: { medium: { provider: 'lean', model: 'a/b', effort: 'high' } } },
       hint: 'tier or alias',
     },
     { field: 'fallbackModel', provider: 'codex', node: { fallbackModel: 'gpt-5' } },
@@ -2668,7 +2677,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     { field: 'allowed_tools/denied_tools', provider: 'codex', node: { allowed_tools: ['Read'] } },
     {
       field: 'env',
-      provider: 'opencode',
+      provider: 'lean',
       node: {},
       config: { env: { TOKEN: 'x' } },
       hint: 'config',
@@ -2708,7 +2717,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
       const issues = await validateWorkflowResources(
         { ...makeWorkflow('test', [parsed], provider), ...workflow },
         tmpDir,
-        providerRegistry,
+        registry,
         config
       );
 
@@ -2730,7 +2739,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
       [dagNodeSchema.parse({ id: 'step', prompt: 'Write.', maxBudgetUsd: 1, effort: 'high' })],
       'claude'
     );
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    const issues = await validateWorkflowResources(workflow, tmpDir, registry);
 
     expect(issues).toEqual([]);
   });
@@ -2742,13 +2751,13 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
         [dagNodeSchema.parse({ id: 'step', prompt: 'Write.', skills: ['review'] })],
         provider
       );
-      const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+      const issues = await validateWorkflowResources(workflow, tmpDir, registry);
       return issues.find(issue => issue.level === 'error' && issue.field === 'skills')?.hint;
     };
 
     expect(await hintFor('codex')).toContain('$skill-name');
-    const opencodeHint = await hintFor('opencode');
-    expect(opencodeHint).toContain('optional: true');
-    expect(opencodeHint).not.toContain('$skill-name');
+    const leanHint = await hintFor('lean');
+    expect(leanHint).toContain('optional: true');
+    expect(leanHint).not.toContain('$skill-name');
   });
 });
