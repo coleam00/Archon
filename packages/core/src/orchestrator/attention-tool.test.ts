@@ -5,7 +5,8 @@ import type {
   AttentionQueueItem,
   AttentionQueueItemWithoutRun,
 } from '@archon/workflows/attention-queue';
-import { projectRef, heldRunOf } from '@archon/workflows/attention-queue';
+import { heldRunOf } from '@archon/workflows/attention-queue';
+import { projectRef } from '@archon/workflows/project-ref';
 import { askQueueItem } from '@archon/workflows/queue-items-without-run';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { IWorkflowStore } from '@archon/workflows/store';

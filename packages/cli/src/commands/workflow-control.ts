@@ -9,18 +9,14 @@ import {
   printCleanupWarnings,
 } from './workflow-run-stop';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  checkedResumeCursor,
-  WorkflowNotResumableError,
-  WorkflowResourceBusyError,
-} from '@archon/workflows/store';
+import { checkedResumeCursor } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   cancelledByNodeLabel,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
 import {
-  ResumeRefusedError,
+  resumeRefusalOf,
   assertAnswerAdmissible,
   assertResponseAccepted,
   expectedGateForOccurrence,
@@ -35,6 +31,7 @@ import {
   resolveDiscoveryCwdForCodebase,
   resolveRunIdArg,
   spelledForCli,
+  cliResumeRefusalError,
 } from './workflow-shared';
 import { runDetachedControlCommand } from './workflow-detach';
 import { assertResumeWorkingPathExists } from './workflow-isolation';
@@ -53,13 +50,10 @@ export async function workflowResumeCommand(
   cwd?: string,
   detach?: boolean
 ): Promise<number> {
-  // A run whose owner still answers is the one refusal with a CLI next step to name.
-  // Cancel is not that step: it records the run `cancelled`, which resume refuses.
   const resumeWorkflowOp = (id: string): Promise<WorkflowRun> =>
     host.operations.resumeWorkflow(id, { kind: 'operator' }).catch((error: unknown) => {
-      if (!(error instanceof ResumeRefusedError) || error.reason !== 'live_owner') throw error;
-      const hint = 'Resume it once that process is gone; cancel would end the run for good.';
-      throw new Error(`${error.message}\n${hint}`, { cause: error });
+      const refusal = resumeRefusalOf(error);
+      throw refusal === undefined ? error : cliResumeRefusalError(refusal, error);
     });
 
   // --detach: validate read-only (resumeWorkflowOp checks the run is resumable),
@@ -285,10 +279,11 @@ function isAnswerContinuationEndedAs(
 ): boolean {
   const MAX_CAUSE_DEPTH = 5;
   for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
+    const refusal = resumeRefusalOf(current);
     if (
-      current instanceof WorkflowNotResumableError &&
-      current.runId === runId &&
-      current.currentStatus === status
+      refusal?.kind === 'not_resumable' &&
+      refusal.lostClaim?.runId === runId &&
+      refusal.lostClaim.status === status
     ) {
       return true;
     }
@@ -296,6 +291,14 @@ function isAnswerContinuationEndedAs(
     current = current.cause;
   }
   return false;
+}
+
+/** The refusal text when the answered run kept its place waiting for capacity. */
+function capacityWaitOf(error: unknown): string | undefined {
+  const refusal = error instanceof Error ? resumeRefusalOf(error.cause) : undefined;
+  return refusal?.kind === 'resource_busy' && refusal.state === 'waiting'
+    ? refusal.message
+    : undefined;
 }
 
 /**
@@ -383,14 +386,11 @@ async function continueAnsweredRun(
       console.log(continued);
       return;
     }
-    if (
-      error instanceof Error &&
-      error.cause instanceof WorkflowResourceBusyError &&
-      error.cause.refusal === 'waiting'
-    ) {
+    const capacityWait = capacityWaitOf(error);
+    if (capacityWait !== undefined) {
       console.log(
         `The answer was recorded. Workflow '${result.workflowName}' is waiting for capacity and continues when a slot frees.\n` +
-          error.cause.message
+          capacityWait
       );
       return;
     }

@@ -30,11 +30,13 @@ const { registerChatInbound } = await import('./inbound');
 /** A resume refused for capacity, with the refusal the store derives from the run's state. */
 const refuseForCapacity = (): void => {
   resume.mockImplementationOnce(async (_host: unknown, run: unknown) => ({
-    kind:
-      resumeRefusal(run as WorkflowRun, undefined) === 'waiting'
-        ? 'waiting_for_capacity'
-        : 'resource_busy',
-    message: 'busy',
+    kind: 'refused',
+    refusal: {
+      kind: 'resource_busy',
+      state: resumeRefusal(run as WorkflowRun, undefined),
+      blocker: { kind: 'run', id: 'holder' },
+      message: 'busy',
+    },
   }));
 };
 
@@ -354,12 +356,28 @@ test('a resume refused for its released checkout is refused with the service mes
     [failed.id]
   );
   resume.mockImplementationOnce(async () => ({
-    kind: 'checkout_released',
-    message: 'worktree removed; restart it',
+    kind: 'refused',
+    refusal: { kind: 'checkout_released', message: 'worktree removed; restart it' },
   }));
   expect(
     await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
   ).toEqual({ status: 'refused', message: 'worktree removed; restart it' });
+});
+
+test.each([
+  { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
+  { kind: 'run_limit_full', message: 'The run limit is full.' },
+  { kind: 'already_continuing', message: 'Run is already continuing in another process.' },
+] as const)('a resume refused as $kind is done and not resumed', async refusal => {
+  const failed = await run();
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
+    [failed.id]
+  );
+  resume.mockImplementationOnce(async () => ({ kind: 'refused', refusal }));
+  expect(
+    await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
+  ).toEqual({ status: 'done', result: { kind: 'resumed', resumed: false } });
 });
 
 test('a resume refused for capacity reports a wait only for a run that keeps its place', async () => {

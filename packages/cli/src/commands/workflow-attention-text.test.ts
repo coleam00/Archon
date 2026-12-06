@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { AttentionQueueItem, AttentionQueueScope } from '@archon/workflows/attention-queue';
+import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
+import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import { refusedStartLines } from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { workflowEventCursor } from '@archon/workflows/store';

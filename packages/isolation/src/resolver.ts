@@ -118,6 +118,7 @@ function newIsolationRequest(
     codebaseName: codebase.name,
     canonicalRepoPath: canonicalPath,
     baseBranch: codebase.defaultBranch ?? undefined,
+    ...(hints?.landing ? { landing: hints.landing } : {}),
     identifier: workflowId,
   };
   if (workflowType === 'pr') {

@@ -88,11 +88,14 @@ export async function resolveFanOutChildDefinition(
     // Verified first, so a capture this host cannot read throws a typed error rather
     // than surfacing as a discovery error string.
     verifiedFiles = await assertWorkflowSourceIntegrity(sourceRoots);
+    // The parent run was admitted, so its target is judged as admitted too: a command
+    // emptied since then fails its node in the instance, not the target lookup.
     const { workflows, support, errors } = await discoverWorkflowsWithConfig(
       cwd,
       deps.loadConfig,
       deps.providers,
-      sourceRoots
+      sourceRoots,
+      { admittedRun: true }
     );
     // Discovery qualified a pack's composed targets to that pack, so a support workflow
     // is reachable here only by the composition that names it.

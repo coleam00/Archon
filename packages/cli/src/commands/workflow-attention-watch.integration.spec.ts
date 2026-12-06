@@ -14,8 +14,8 @@ import {
   attentionQueueItemSchema,
   isHeldByRun,
   heldRunOf,
-  type AttentionQueueScope,
 } from '@archon/workflows/attention-queue';
+import { type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { attentionWatchReader } from '@archon/workflows/attention-needs';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { afterEach, expect, spyOn, test } from 'bun:test';
