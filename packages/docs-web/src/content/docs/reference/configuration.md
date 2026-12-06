@@ -106,9 +106,7 @@ assistants:
 
 # Streaming preferences per platform
 streaming:
-  telegram: stream # 'stream' or 'batch'
-  discord: batch
-  slack: batch
+  slack: batch # 'stream' or 'batch'
   github: batch
 
 # Chat routes for attention notices (global config only). The platform must be an
@@ -769,23 +767,6 @@ These variables configure the `chat-slack` plugin. In Docker, a nonempty `SLACK_
 | `SLACK_ALLOWED_USER_IDS` | Comma-separated Slack user IDs for whitelist | Open access |
 | `SLACK_STREAMING_MODE` | Streaming mode (`stream` or `batch`) | `batch` |
 
-### Platform Adapters -- Telegram
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `TELEGRAM_BOT_TOKEN` | Telegram bot token from @BotFather | -- |
-| `TELEGRAM_ALLOWED_USER_IDS` | Comma-separated Telegram user IDs for whitelist | Open access |
-| `TELEGRAM_STREAMING_MODE` | Streaming mode (`stream` or `batch`) | `stream` |
-
-### Platform Adapters -- Discord
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `DISCORD_BOT_TOKEN` | Discord bot token from Developer Portal | -- |
-| `DISCORD_ALLOWED_USER_IDS` | Comma-separated Discord user IDs for whitelist | Open access |
-| `DISCORD_STREAMING_MODE` | Streaming mode (`stream` or `batch`) | `batch` |
-| `DISCORD_REQUIRE_MENTION` | Require @mention to activate in servers (`true` or `false`); DMs never require a mention | `true` |
-
 ### Platform Adapters -- GitHub
 
 | Variable | Description | Default |
@@ -826,16 +807,6 @@ A Better Auth session resolves to the **canonical** `remote_agent_users` row via
 | `ARCHON_WEB_AUTH_REQUIRED` | When web auth is enabled, gate every `/api/*` request server-side (401 without a session/identity), except `/api/auth/*` and `/api/health*`. `false` keeps login-UI-only. | on (when enabled) |
 
 Signup uses email + password (no email verification by default). **Signup posture:** allowlist set → invite-gated (403 for non-listed emails); no allowlist + `ARCHON_AUTH_OPEN_SIGNUP=true` → open; otherwise **disabled** (login only, with a boot WARN) so enabling auth never silently opens public registration. Existing sessions remain valid until expiry even if an email is later removed from the allowlist. When `ARCHON_WEB_AUTH_REQUIRED` is on (default), Better Auth is the real access gate, so the Caddy `forward_auth` sidecar can be retired.
-
-### Platform Adapters -- Gitea
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `GITEA_URL` | Self-hosted Gitea instance URL (e.g. `https://gitea.example.com`) | -- |
-| `GITEA_TOKEN` | Gitea personal access token or bot account token | -- |
-| `GITEA_WEBHOOK_SECRET` | HMAC SHA-256 secret for Gitea webhook signature verification | -- |
-| `GITEA_ALLOWED_USERS` | Comma-separated Gitea usernames for whitelist (case-insensitive) | Open access |
-| `GITEA_BOT_MENTION` | @mention name the bot responds to in issues/PRs | Falls back to `BOT_DISPLAY_NAME` |
 
 ### Database
 
@@ -1007,16 +978,14 @@ docker run -v /my/data:/.archon ghcr.io/coleam00/archon
 
 ## Streaming Modes
 
-Telegram, Slack, and Discord adapters support two streaming modes. The server selects their runtime mode from environment variables. `~/.archon/config.yaml` accepts a `streaming` map keyed by platform identifier and exposes merged preferences through the config API; these YAML preferences currently do not control adapter construction. Existing `telegram`, `slack`, and `discord` keys remain accepted. Additional keys use lowercase kebab-case identifiers of at most 32 characters.
+The Slack adapter supports two streaming modes. The server selects its runtime mode from `SLACK_STREAMING_MODE`. `~/.archon/config.yaml` accepts a `streaming` map keyed by platform identifier and exposes merged preferences through the config API; these YAML preferences currently do not control adapter construction. Keys use lowercase kebab-case identifiers of at most 32 characters.
 
 ### Stream Mode
 
 Messages are sent in real-time as the AI generates responses.
 
 ```ini
-TELEGRAM_STREAMING_MODE=stream
 SLACK_STREAMING_MODE=stream
-DISCORD_STREAMING_MODE=stream
 ```
 
 **Pros:**
@@ -1029,7 +998,7 @@ DISCORD_STREAMING_MODE=stream
 - May hit rate limits with very long responses
 - Creates many messages/comments
 
-**Best for:** Interactive chat platforms (Telegram)
+**Best for:** Interactive chat platforms
 
 ### Batch Mode
 
@@ -1038,9 +1007,7 @@ The assistant reply is sent after AI completes processing. Batch mode joins the 
 A warning that arrives mid-block is sent on its own; the two parts of the block stay together in the reply. Adapters may split long replies into multiple platform messages or comments.
 
 ```ini
-TELEGRAM_STREAMING_MODE=batch
 SLACK_STREAMING_MODE=batch
-DISCORD_STREAMING_MODE=batch
 ```
 
 **Pros:**
@@ -1059,8 +1026,6 @@ DISCORD_STREAMING_MODE=batch
 
 | Platform | Default Mode |
 |----------|-------------|
-| Telegram | `stream` |
-| Discord  | `batch` |
 | Slack    | `batch` |
 | GitHub   | `batch` |
 | Web UI   | SSE streaming (always real-time, not configurable) |

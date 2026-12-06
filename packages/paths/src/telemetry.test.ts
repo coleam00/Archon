@@ -361,7 +361,7 @@ describe('new capture functions are fire-and-forget no-throw', () => {
         webAuthEnabled: true,
         githubAuthMode: 'app',
         chatPluginIds: ['slack', 'community-chat'],
-        // multiUser and the remaining adapter booleans intentionally omitted —
+        // multiUser intentionally omitted —
         // absent fields must be omitted from the wire, not sent as undefined.
       });
     });
@@ -376,8 +376,6 @@ describe('new capture functions are fire-and-forget no-throw', () => {
     expect(JSON.stringify(props)).not.toContain('community-chat');
     // Omitted fields must not appear on the wire at all
     expect('multi_user' in props).toBe(false);
-    expect('adapter_telegram' in props).toBe(false);
-    expect('adapter_discord' in props).toBe(false);
     // Privacy invariants ride on every event
     expect(props.$process_person_profile).toBe(false);
     expect(props.$ip).toBe('');

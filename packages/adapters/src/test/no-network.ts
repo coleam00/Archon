@@ -6,7 +6,7 @@
  * Why this exists (#2186): adapter tests construct real production clients
  * (Octokit, or a bare `fetch` against a configured base URL) and drive
  * `handleWebhook()` end-to-end. When the client is not stubbed the request is
- * actually issued — api.github.com, gitea.example.com, … — so the test's
+ * actually issued — api.github.com, … — so the test's
  * outcome depends on an external host resolving and responding inside Bun's
  * 5000 ms per-test budget. On CI that surfaced as an intermittent ~5001 ms
  * timeout that passed on a plain re-run.
@@ -14,9 +14,8 @@
  * The guard converts that latent 5-second flake into an immediate, named
  * failure: "you forgot to stub the API client, and here is the URL you hit."
  *
- * Adapters swallow their own network errors by design (e.g. Gitea's
- * `fetchCommentHistory` catches and returns `[]`), so throwing from `fetch`
- * alone would be silently absorbed. Violations are therefore RECORDED and
+ * Adapters can swallow their own network errors by design, so throwing from
+ * `fetch` alone would be silently absorbed. Violations are therefore RECORDED and
  * re-raised from an `afterEach` hook, where nothing can catch them.
  *
  * Legitimately stubbing `globalThis.fetch` with `spyOn` still works — the spy
@@ -26,10 +25,8 @@
  * KNOWN LIMITS — do not read this file as proof that no adapter test touches
  * the network:
  *
- * 1. It only traps `globalThis.fetch`. `@discordjs/rest` (undici) issues
- *    zero `fetch` calls under bun, so Discord tests are NOT covered. Auditing
- *    them needs `node:http`/`https`/`net`/`dns` hooks (that sweep was run once
- *    against all packages and came back clean; it is not wired in here).
+ * 1. It only traps `globalThis.fetch`. A client that issues requests through
+ *    `node:http`/`https`/`net` is NOT covered.
  * 2. It is INACTIVE when `bun test` is run from the repo root — the
  *    single-file form CLAUDE.md documents. Bun reads `bunfig.toml` only from
  *    cwd, so `bun test packages/adapters/...` from the root loads the ROOT

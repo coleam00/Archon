@@ -414,12 +414,22 @@ describe('workflow continuation scanner', () => {
     });
 
     const unavailable = workflowResumeTargetForConversation(
-      { platform_type: 'telegram', platform_conversation_id: 'chat-1' },
+      { platform_type: 'matrix', platform_conversation_id: 'chat-1' },
       new Map()
     );
     expect(unavailable).toEqual({
       kind: 'unavailable',
-      reason: "origin adapter 'telegram' is unavailable",
+      reason: "origin adapter 'matrix' is unavailable",
+    });
+    // A run from a removed bundled adapter says the adapter was removed.
+    expect(
+      workflowResumeTargetForConversation(
+        { platform_type: 'gitlab', platform_conversation_id: 'owner/repo#1' },
+        new Map()
+      )
+    ).toEqual({
+      kind: 'unavailable',
+      reason: expect.stringContaining('The bundled GitLab adapter was removed from Archon'),
     });
     expect(
       workflowResumeTargetForConversation(
@@ -998,7 +1008,7 @@ describe('workflow continuation scanner', () => {
     await expect(
       resumeWorkflowRunFromServer(host, paused, undefined, {
         kind: 'unavailable',
-        reason: "origin adapter 'telegram' is unavailable",
+        reason: "origin adapter 'matrix' is unavailable",
       })
     ).resolves.toEqual({ kind: 'not_resumed' });
 

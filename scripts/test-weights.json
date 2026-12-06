@@ -1,12 +1,5 @@
 {
   "@archon/adapters": {
-    "src/chat/telegram/": 2.9,
-    "src/community/forge/gitea/adapter.test.ts": 1.8,
-    "src/community/forge/gitea/registration.test.ts": 0.9,
-    "src/community/forge/gitea/repository-readiness.test.ts": 0.3,
-    "src/community/forge/gitlab/adapter.test.ts": 1,
-    "src/community/forge/gitlab/clone-security.integration.test.ts": 0.2,
-    "src/community/forge/gitlab/registration.test.ts": 1,
     "src/forge-host.test.ts": 2.4,
     "src/forge/checkout-ownership.integration.test.ts": 34.1,
     "src/forge/github/adapter.test.ts": 1.9,
@@ -469,7 +462,6 @@
     "src/chat-host/run-events.test.ts": 0.8,
     "src/chat-host/runtime.test.ts": 1.1,
     "src/chat-host/supervisor.test.ts": 7.8,
-    "src/discord-mention.test.ts": 0.1,
     "src/exit-after-telemetry-flush.test.ts": 2.3,
     "src/github-auth-bootstrap.test.ts": 0.1,
     "src/host-command.binary.test.ts": 0.3,

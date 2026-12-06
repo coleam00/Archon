@@ -284,7 +284,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `role` (`VARCHAR`, default `'admin'`) stores `admin` or `member`. Archon explicitly writes `member` when creating a user. The database default stays `admin` for older binaries; upgrading preserves every existing user's role. Operators manage roles with [`archon user`](/reference/cli/#user). Only a run's starter or an admin can act on it; see [Who can act on a run](/reference/security/#who-can-act-on-a-run). Existing multi-user installs remain unprotected until the operator demotes users who should not be admins
 
 - **`remote_agent_user_identities`** - Platform-to-Archon user mapping
-  - One row per `(platform, platform_user_id)` pair — Slack U-id, Telegram chat id, Discord snowflake, GitHub login, the `web` Better Auth user id, etc.
+  - One row per `(platform, platform_user_id)` pair — Slack U-id, GitHub login, the `web` Better Auth user id, etc.
   - `UNIQUE(platform, platform_user_id)` enforces deduplication at the DB level
   - References `users.id` with `ON DELETE CASCADE` (deleting a user removes their identity mappings)
   - All user_id FKs on the four tables above use `ON DELETE SET NULL` so future user deletion never destructively cascades

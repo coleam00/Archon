@@ -16,8 +16,6 @@ export const RESERVED_CHAT_PLATFORMS: ReadonlyMap<string, string> = new Map([
   ['cli', 'host CLI adapter'],
   ['api', 'host API surface'],
   ['github', 'bundled GitHub forge adapter'],
-  ['gitea', 'bundled Gitea forge adapter'],
-  ['gitlab', 'bundled GitLab forge adapter'],
 ]);
 
 const envVarSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);

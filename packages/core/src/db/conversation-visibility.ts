@@ -2,7 +2,7 @@ import type { Conversation } from '../types';
 
 /**
  * Operator surfaces whose conversations belong to the user who created them.
- * Chat and forge platforms (Slack, Discord, Telegram, GitHub, GitLab, Gitea) own
+ * Chat and forge platforms (chat plugins such as Slack, and GitHub) own
  * their own access model, and a webhook author often resolves to no Archon user,
  * so privacy there would hide a team's conversations from everyone.
  */

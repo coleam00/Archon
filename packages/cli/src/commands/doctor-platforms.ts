@@ -46,31 +46,3 @@ export async function checkSlack(env: NodeJS.ProcessEnv): Promise<CheckResult> {
     };
   }
 }
-
-export async function checkTelegram(env: NodeJS.ProcessEnv): Promise<CheckResult> {
-  const label = 'Telegram';
-  const token = env.TELEGRAM_BOT_TOKEN;
-  if (!token) {
-    return { label, status: 'skip', message: 'no TELEGRAM_BOT_TOKEN set' };
-  }
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    const body = (await res.json()) as { ok?: boolean; description?: string };
-    if (body.ok) {
-      return { label, status: 'pass', message: 'getMe OK' };
-    }
-    return {
-      label,
-      status: 'fail',
-      message: `getMe rejected: ${body.description ?? 'unknown'}`,
-    };
-  } catch (err) {
-    return {
-      label,
-      status: 'skip',
-      message: `ping skipped (${(err as Error).message})`,
-    };
-  }
-}
