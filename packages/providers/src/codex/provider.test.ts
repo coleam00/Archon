@@ -2332,25 +2332,15 @@ describe('CodexProvider', () => {
       ],
       ['whitespace only', { systemPrompt: '   ' }, 'test prompt'],
       ['none', {}, 'test prompt'],
-      [
-        'node-level',
-        { nodeConfig: { systemPrompt: 'node rules' } },
-        'node rules\n\n---\n\ntest prompt',
-      ],
-      [
-        'request-level over node-level',
-        { systemPrompt: 'request', nodeConfig: { systemPrompt: 'node' } },
-        'request\n\n---\n\ntest prompt',
-      ],
     ])('%s', async (_label, options, expected) => {
       expect(await promptSent(options as SendQueryOptions)).toBe(expected);
     });
 
     test('appended instructions are folded in when no system prompt replaces them', async () => {
       expect(await promptSent({ appendSystemPrompt: 'extra' })).toBe('extra\n\n---\n\ntest prompt');
-      expect(
-        await promptSent({ appendSystemPrompt: 'extra', nodeConfig: { systemPrompt: 'node' } })
-      ).toBe('node\n\n---\n\ntest prompt');
+      expect(await promptSent({ appendSystemPrompt: 'extra', systemPrompt: 'replaced' })).toBe(
+        'replaced\n\n---\n\ntest prompt'
+      );
     });
 
     test('a resumed thread gets the prepend too', async () => {

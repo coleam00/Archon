@@ -2351,6 +2351,12 @@ describe('SDK options', () => {
       { type: 'custom', prompt: 'You are a security reviewer', snapshot: false },
     ],
     [
+      'a multi-part request systemPrompt as the contract text',
+      { systemPrompt: ['one', 'two'] },
+      undefined,
+      { type: 'custom', prompt: 'one\n\ntwo', snapshot: false },
+    ],
+    [
       'a request systemPrompt replacing the preset and its append',
       { systemPrompt: 'You are a reviewer', appendSystemPrompt: 'Workflows now: a, b' },
       undefined,

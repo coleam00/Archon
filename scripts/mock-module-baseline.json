@@ -1605,17 +1605,14 @@
       "findLatestByCodebaseAndWorkingPath",
       "findStaleEnvironments",
       "getById",
-      "getLiveRunOwningEnv",
       "isSettleableRunStatus",
       "listActive",
       "listActiveContainerEnvironments",
       "listAllActiveWithCodebase",
       "listByCodebase",
       "listByCodebaseWithAge",
-      "markWorktreeDestroyed",
       "updateMetadata",
-      "updateStatus",
-      "withWorktreeRegistration"
+      "updateStatus"
     ],
     "packages/core/src/db/messages.ts": [
       "addMessage",

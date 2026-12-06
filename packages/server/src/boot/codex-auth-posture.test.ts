@@ -20,4 +20,8 @@ describe('readCodexBootAuth', () => {
       deprecated: [],
     });
   });
+
+  test('CODEX_API_KEY alone counts, as Codex reads it', () => {
+    expect(readCodexBootAuth({ CODEX_API_KEY: 'sk-codex' }).hasCredentials).toBe(true);
+  });
 });
