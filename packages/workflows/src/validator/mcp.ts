@@ -1,6 +1,6 @@
 import { readHomeMcpDirectory } from '../compiled-command';
 import { resolveNodeMcp } from '../dag/provider-resolution';
-import { ignoredFieldsForNode } from '../schemas';
+import { nodeIgnoresField } from '../schemas';
 import type { NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
@@ -17,7 +17,7 @@ export async function validateMcp(
   if (!('mcp' in node) || node.mcp === undefined) return;
   // A kind that never loads `mcp` (a loop_group, an exec node) gets the loader's
   // ignored-field warning instead; its file is not the run's to read.
-  if (ignoredFieldsForNode(node)?.fields.includes('mcp')) return;
+  if (nodeIgnoresField(node, 'mcp')) return;
   // A node whose provider did not resolve is checked as if its provider loads MCP:
   // the file is still the author's to fix, and the provider error is reported already.
   const resolved = await resolveNodeMcp(

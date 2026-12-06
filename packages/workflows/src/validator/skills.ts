@@ -1,7 +1,7 @@
 import { join } from 'path';
 import { locateSkillNames, projectSkillSearchRoots } from '@archon/paths/skills';
 import { declaredSkillRoots } from '@archon/provider-contract';
-import { skillDeclaration } from '../schemas';
+import { nodeIgnoresField, skillDeclaration } from '../schemas';
 import {
   enabledSkillSearchRoots,
   nodeSkillSources,
@@ -25,6 +25,9 @@ export async function validateSkills(
 ): Promise<void> {
   const { node, capabilities } = scope;
   if (!('skills' in node) || !Array.isArray(node.skills)) return;
+  // A kind that never loads `skills` (a loop_group, an exec node) gets the loader's
+  // ignored-field warning instead; the run never looks its skills up.
+  if (nodeIgnoresField(node, 'skills')) return;
   // Only validate filesystem names when the provider actually consumes the
   // YAML list. In particular, Codex's native roots/metadata rules do not
   // match Archon's shared four-root resolver, so accepting a `.claude`

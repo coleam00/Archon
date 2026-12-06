@@ -1634,6 +1634,29 @@ describe('validateWorkflowResources — skills search roots', () => {
     expect(missing[0].hint).not.toContain('.agents');
   });
 
+  test('a loop_group skill is not checked; its body nodes skills still are', async () => {
+    await stageSkill(tmpDir, '.agents', 'my-skill');
+    const workflow = makeWorkflow(
+      'test',
+      [
+        dagNodeSchema.parse({
+          id: 'group',
+          skills: ['my-skill'],
+          loop_group: {
+            until: 'DONE',
+            max_iterations: 1,
+            nodes: [{ id: 'body', prompt: 'p', skills: ['my-skill'] }],
+          },
+        }),
+      ],
+      'claude'
+    );
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(
+      issues.filter(i => i.field === 'skills').map(({ level, nodeId }) => ({ level, nodeId }))
+    ).toEqual([{ level: 'error', nodeId: 'body' }]);
+  });
+
   test('Claude accepts a skill under <cwd>/.claude/skills/', async () => {
     await stageSkill(tmpDir, '.claude', 'my-skill');
     const issues = await validateWorkflowResources(

@@ -160,6 +160,7 @@ export {
 } from './loop-group-body';
 export {
   ignoredFieldsForNode,
+  nodeIgnoresField,
   isOutputFormatEnforced,
   BASH_NODE_AI_FIELDS,
   LOOP_NODE_AI_FIELDS,
