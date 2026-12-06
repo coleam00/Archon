@@ -51,6 +51,7 @@ export {
 } from './credential-catalog';
 
 export { maintainedDescriptors } from './maintained-descriptors';
+export { processScopedProviderSettings } from './maintained-descriptors';
 export { descriptor as claudeDescriptor } from './claude/descriptor';
 export { descriptor as codexDescriptor } from './codex/descriptor';
 export { descriptor as piDescriptor } from './community/pi/descriptor';

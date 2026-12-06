@@ -1,11 +1,11 @@
 // Validators for config file content. Each refuses a value Archon cannot honour by
 // throwing InvalidConfigError, naming the file and the key.
 import { deprecatedQuotaPolicyWarning } from '@archon/workflows/schemas/run-config';
-import type { ProviderConfigScope } from '@archon/provider-contract';
 import {
   getRegistration,
   InvalidProviderRunConfigError,
   isRegisteredProvider,
+  processScopedProviderSettings,
 } from '@archon/providers';
 import {
   rawAliasesConfigSchema,
@@ -91,9 +91,9 @@ export function isConfigRecord(value: unknown): value is Record<string, unknown>
 }
 
 /**
- * Validate `assistants.<provider>` through that provider's own strict parser
- * for the config's scope. Repository defaults share the scope of an explicitly
- * selected `--config` run layer; global defaults use the install scope.
+ * Validate `assistants.<provider>` through that provider's own strict install-scope
+ * parser — the scope the contract gives both global and repository defaults, so a
+ * provider whose install and run schemas differ keeps accepting what it always did.
  *
  * A setting the provider would drop must refuse to load, because the run
  * reports it as the value the node ran at (#2582). Values are checked, not rewritten — narrowing
@@ -102,11 +102,7 @@ export function isConfigRecord(value: unknown): value is Record<string, unknown>
  * Entries for unregistered providers pass through untouched. There is no owner
  * to validate them and their current handling is to be ignored, not rejected.
  */
-export function validateAssistantDefaults(
-  parsed: unknown,
-  configPath: string,
-  scope: Exclude<ProviderConfigScope, 'snapshot'> = 'install'
-): void {
+export function validateAssistantDefaults(parsed: unknown, configPath: string): void {
   if (!isConfigRecord(parsed)) return;
   const { assistants } = parsed;
   // A key written with nothing under it parses to null, which YAML gives no way
@@ -123,22 +119,17 @@ export function validateAssistantDefaults(
   for (const [provider, defaults] of Object.entries(assistants)) {
     if (defaults === undefined || defaults === null) continue;
     if (!isRegisteredProvider(provider)) continue;
-    validateProviderDefaults(provider, defaults, configPath, scope);
+    validateProviderDefaults(provider, defaults, configPath);
   }
 }
 
-function validateProviderDefaults(
-  provider: string,
-  defaults: unknown,
-  configPath: string,
-  scope: Exclude<ProviderConfigScope, 'snapshot'> = 'install'
-): void {
+function validateProviderDefaults(provider: string, defaults: unknown, configPath: string): void {
   const label = 'Invalid assistants config';
   if (!isConfigRecord(defaults)) {
     throw new InvalidConfigError(label, configPath, `'assistants.${provider}' must be an object.`);
   }
   try {
-    getRegistration(provider).parseConfig(defaults, scope);
+    getRegistration(provider).parseConfig(defaults, 'install');
   } catch (error) {
     if (!(error instanceof InvalidProviderRunConfigError)) throw error;
     const suffix = error.fieldPath ? `.${error.fieldPath}` : '';
@@ -147,6 +138,31 @@ function validateProviderDefaults(
       configPath,
       `'assistants.${provider}${suffix}': ${error.message}.`
     );
+  }
+}
+
+/**
+ * Repository `assistants.<provider>` defaults: install-scope acceptance for every
+ * provider, plus a refusal of any setting the provider itself declares process-scoped,
+ * which a repository layer cannot honour. That refusal reads the provider's descriptor
+ * rather than the registry, so a host without the provider's executable refuses the
+ * setting instead of loading a config it would later fail on.
+ */
+export function validateRepositoryAssistantDefaults(parsed: unknown, configPath: string): void {
+  validateAssistantDefaults(parsed, configPath);
+  if (!isConfigRecord(parsed)) return;
+  const { assistants } = parsed;
+  if (!isConfigRecord(assistants)) return;
+  for (const [provider, defaults] of Object.entries(assistants)) {
+    if (!isConfigRecord(defaults)) continue;
+    for (const [key, reason] of processScopedProviderSettings(provider)) {
+      if (!Object.hasOwn(defaults, key)) continue;
+      throw new InvalidConfigError(
+        'Invalid assistants config',
+        configPath,
+        `'assistants.${provider}.${key}': ${reason}.`
+      );
+    }
   }
 }
 

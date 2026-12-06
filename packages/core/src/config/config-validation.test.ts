@@ -115,20 +115,27 @@ assistants:
   pi:
     env:
       PLANNOTATOR_REMOTE: '1'
+      KEEP_ME: 'yes'
     maxConcurrent: 4
 `);
 
       const config = await loadGlobalConfig();
       expect(config.assistants?.pi).toEqual({
-        env: { PLANNOTATOR_REMOTE: '1' },
+        env: { PLANNOTATOR_REMOTE: '1', KEEP_ME: 'yes' },
         maxConcurrent: 4,
       });
 
       await updateGlobalConfig({ assistants: { pi: { maxConcurrent: 2 } } });
+      await updateGlobalConfig({ assistants: { pi: { env: { PLANNOTATOR_REMOTE: '0' } } } });
       expect(
         mockFsWriteFile.mock.calls.map(([, content]) => Bun.YAML.parse(content))
       ).toMatchObject([
-        { assistants: { pi: { env: { PLANNOTATOR_REMOTE: '1' }, maxConcurrent: 2 } } },
+        {
+          assistants: {
+            pi: { env: { PLANNOTATOR_REMOTE: '1', KEEP_ME: 'yes' }, maxConcurrent: 2 },
+          },
+        },
+        { assistants: { pi: { env: { PLANNOTATOR_REMOTE: '0' }, maxConcurrent: 4 } } },
       ]);
     });
 

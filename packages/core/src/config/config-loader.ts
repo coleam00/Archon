@@ -40,6 +40,7 @@ import {
   validateGlobalConfigBlocks,
   validateModelBindingConfig,
   validateProviderConcurrencyConfig,
+  validateRepositoryAssistantDefaults,
   validateWorkflowContinuationConfig,
 } from './config-validation';
 import { patchYamlText } from './config-yaml-patch';
@@ -371,7 +372,7 @@ export async function loadRepoConfig(repoPath: string): Promise<RepoConfig> {
   if (parsed.env !== undefined && !isConfigRecord(parsed.env)) {
     throw new InvalidConfigError('Invalid env config', configPath, 'env must be a map of names');
   }
-  validateAssistantDefaults(parsed, configPath, 'run');
+  validateRepositoryAssistantDefaults(parsed, configPath);
   return parsed;
 }
 

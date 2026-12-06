@@ -201,9 +201,15 @@ export function registerProjectionTests() {
         const expected = scope === 'snapshot' ? snapshot : canonical;
         expect(registration.parseConfig(raw, scope)).toEqual(expected);
         expect(registration.parseConfig(raw, scope)).toEqual(inProcess(raw, scope));
-        expect(() => registration.parseConfig({ ...raw, unknown: true }, scope)).toThrow(
-          InvalidProviderRunConfigError
-        );
+        try {
+          registration.parseConfig({ ...raw, unknown: true }, scope);
+          throw new Error('accepted an unknown setting');
+        } catch (error) {
+          expect(error).toBeInstanceOf(InvalidProviderRunConfigError);
+          if (error instanceof InvalidProviderRunConfigError) {
+            expect(error.fieldPath).toBe('unknown');
+          }
+        }
       }
       if (maintained.id === piDescriptor.id) {
         const emptyRecords = { extensionFlags: {}, nodes: { plan: {} } };
