@@ -502,7 +502,7 @@ describe('reading items over a window', () => {
     expect(ofFlow.items.map(read => read.item.key)).toEqual(['b', 'f', 'e']);
   });
 
-  test('an all read places each item once, however many storage chunks the window spans', async () => {
+  test('an all read reads each item once, however many storage chunks the window spans or links reach it', async () => {
     const wide = { since: '2026-10-01T00:00:00Z', until: '2027-01-01T00:00:00Z' };
     // Past two chunks of the store's listing, so placing per chunk or per page would show.
     const count = 2 * ITEM_WINDOW_MAX_LIMIT + 1;
@@ -524,12 +524,21 @@ describe('reading items over a window', () => {
         ],
       ])
     );
+    // Items that are rows of the window and also placed as linked items: k1 is what k0
+    // depends on, and k2 is a part of the work order k3.
+    const act = { at: '2026-11-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null } as const;
+    const links: ItemLink[] = [
+      { id: 'dep', kind: 'depends_on', from: items[0], to: items[1], ...act, ended: null },
+      { id: 'part', kind: 'part_of', from: items[2], to: items[3], ...act, ended: null },
+    ];
     const reads = async (query: ItemWindowQuery) => {
       const runReads = new Map<string, number>();
-      const answer = await readItemWindow(source({ items, runsByItem, runReads }), PROJECT, {
-        ...wide,
-        ...query,
-      });
+      const answer = await readItemWindow(
+        source({ items, runsByItem, links, statuses: { r1: 'failed' }, runReads }),
+        PROJECT,
+        // A later page's cursor carries its window.
+        { ...(query.after === undefined ? wide : {}), ...query }
+      );
       return { answer, runReads };
     };
     for (const query of [{ states: ITEM_STANDING_STATES }, { pack: 'flow' }]) {
@@ -538,6 +547,23 @@ describe('reading items over a window', () => {
       expect([...runReads.values()].every(n => n === 1)).toBe(true);
       expect(runReads.size).toBe(count);
     }
+    // Sharing the reads leaves where the linked items stand, and the order, as pages give them.
+    const { answer: whole } = await reads({ states: ITEM_STANDING_STATES, all: true });
+    const standing = (key: string) =>
+      whole.items.find(read => read.item.key === key)?.standing.state;
+    expect(['k0', 'k1', 'k2', 'k3'].map(standing)).toEqual([
+      'waiting',
+      'failed',
+      'resting',
+      'resting',
+    ]);
+    const paged: string[] = [];
+    for (let page = await reads({ states: ITEM_STANDING_STATES, limit: 100 }); ; ) {
+      paged.push(...page.answer.items.map(read => read.item.key));
+      if (page.answer.next === null) break;
+      page = await reads({ states: ITEM_STANDING_STATES, after: page.answer.next, limit: 100 });
+    }
+    expect(whole.items.map(read => read.item.key)).toEqual(paged);
     // A filtered page still places the whole window, once, as it did before `all`: the page's
     // own items are read from their placement.
     const { answer, runReads } = await reads({ states: ITEM_STANDING_STATES, limit: 100 });
