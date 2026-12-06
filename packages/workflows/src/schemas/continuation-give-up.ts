@@ -1,7 +1,6 @@
 /**
  * A continuation host's give-up on a run, recorded on the run so it outlives the host: after
- * repeated failures to read the run's frozen source, or once its checkout was released, the
- * host stops resuming it. It names the
+ * repeated failures to read the run's frozen source the host stops resuming it. It names the
  * continuation it gave up on (`cursor`), so a reader applies it only while the run is still
  * at that continuation; a resume clears it (`resumeTransition`).
  */
@@ -34,11 +33,6 @@ export const continuationGiveUpSchema = z.object({
   path: z.string().nullable(),
   /** The `WorkflowResumeCursor` the host gave up on, as `resumeCursorMatches` reads it. */
   cursor: storedCursorSchema,
-  /**
-   * Why: absent for a frozen source the host could not read (every record before this field),
-   * `checkout_released` for a run whose worktree was removed.
-   */
-  reason: z.literal('checkout_released').optional(),
 });
 export type ContinuationGiveUp = z.infer<typeof continuationGiveUpSchema>;
 

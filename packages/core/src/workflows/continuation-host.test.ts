@@ -7,7 +7,6 @@ import { createHash } from 'node:crypto';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeCursor } from '@archon/workflows/store';
-import { givenUpAttention } from '../../../workflows/src/given-up-attention';
 const mockWarn = mock((_fields: unknown, _message: string) => undefined);
 const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
@@ -304,6 +303,7 @@ describe('a refused continuation keeps the wake report kinds', () => {
     [{ kind: 'item_held', message: 'held', holderRunId: 'holder' }, 'not-accepted'],
     [{ kind: 'already_continuing', message: 'continuing' }, 'not-accepted'],
     [{ kind: 'run_limit_full', message: 'full' }, 'run_limit_full'],
+    [{ kind: 'checkout_released', message: 'removed' }, 'failed'],
     [{ kind: 'run_files_retired', message: 'retired' }, 'unavailable'],
     [{ kind: 'resource_busy', message: 'busy', blocker, state: 'waiting' }, 'waiting_for_capacity'],
     [{ kind: 'resource_busy', message: 'busy', blocker, state: 'failed' }, 'resource_busy'],
@@ -318,82 +318,6 @@ describe('a refused continuation keeps the wake report kinds', () => {
     );
     expect(outcomes.map(outcome => outcome.kind)).toEqual([kind]);
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
-  });
-
-  const released = () =>
-    mock(async () => ({
-      kind: 'refused' as const,
-      refusal: { kind: 'checkout_released' as const, message: 'worktree removed' },
-      error: new Error('original'),
-    }));
-  const now = new Date('2026-08-24T11:00:00.000Z');
-
-  test('a paused run whose checkout is gone fails once, shows as given up, and is not tried again', async () => {
-    const gone = { ...run('released', 'paused', { wait }), working_path: '/nonexistent/archon-wt' };
-    mockListDueWorkflowContinuations.mockResolvedValue([gone]);
-    mockDeferWorkflowContinuation.mockClear();
-    mockUpdateWorkflowRun.mockClear();
-    const resume = released();
-    const first = await wakeDueWorkflowContinuations(store, now, resume);
-    expect(first.map(outcome => outcome.kind)).toEqual(['failed']);
-    const failed = first[0];
-    if (failed?.kind !== 'failed') throw new Error('expected a failed outcome');
-    expect((failed.error as Error).cause).toEqual(new Error('original'));
-    const recorded = mockUpdateWorkflowRun.mock.calls[0] as unknown as [
-      string,
-      { metadata: Record<string, unknown> },
-    ];
-    expect(recorded[0]).toBe('released');
-    // Attention reads the recorded give-up on the paused run.
-    const attention = givenUpAttention({
-      ...gone,
-      metadata: { ...gone.metadata, ...recorded[1].metadata },
-    });
-    expect(attention).toMatchObject({
-      kind: 'unreadable',
-      reason: 'continuation_given_up',
-      detail: expect.stringContaining('archon workflow abandon released'),
-    });
-    expect(await wakeDueWorkflowContinuations(store, now, resume)).toEqual([]);
-    expect(resume).toHaveBeenCalledTimes(1);
-    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    ['a paused run whose checkout still exists', 'paused', tmpdir()],
-    ['a failed run', 'failed', '/nonexistent/archon-wt'],
-  ] as const)('%s keeps being retried', async (_name, status, workingPath) => {
-    const id = `released-retried-${status}`;
-    const candidate = {
-      ...run(
-        id,
-        status,
-        status === 'paused'
-          ? { wait }
-          : {
-              scheduled_resume: {
-                reason: 'quota',
-                resumeAt: '2026-08-24T11:00:00.000Z',
-                deadlineAt: '2026-08-25T11:00:00.000Z',
-                attempt: 1,
-                maxAttempts: 3,
-              },
-            }
-      ),
-      working_path: workingPath,
-    };
-    mockListDueWorkflowContinuations.mockResolvedValue([candidate]);
-    mockDeferWorkflowContinuation.mockClear();
-    mockUpdateWorkflowRun.mockClear();
-    const resume = released();
-    expect((await wakeDueWorkflowContinuations(store, now, resume)).map(o => o.kind)).toEqual([
-      'failed',
-    ]);
-    expect((await wakeDueWorkflowContinuations(store, now, resume)).map(o => o.kind)).toEqual([
-      'failed',
-    ]);
-    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
-    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(2);
   });
 });
 

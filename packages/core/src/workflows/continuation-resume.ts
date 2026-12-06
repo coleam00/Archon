@@ -1,8 +1,4 @@
-import { stat } from 'node:fs/promises';
-import {
-  CONTINUATION_GIVEN_UP_METADATA_KEY,
-  type ContinuationGiveUp,
-} from '@archon/workflows/schemas/continuation-give-up';
+import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -24,7 +20,6 @@ import {
   CONTINUATION_PASS_SIZE,
   countSourceFailure,
   eligibleDueContinuations,
-  giveUpOn,
   forgetSourceFailures,
 } from './continuation-eligibility';
 import { createLogger, getArchonWorkspacesPath } from '@archon/paths';
@@ -266,7 +261,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
       return { kind: 'run_limit_full', message: refusal.message };
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };
-    // Reported failed; the pass gives the run up only when its checkout is gone.
+    // Reported failed and retried, as when this refusal was thrown.
     case 'checkout_released':
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
     // Clears when the holder ends, so a later pass retries it as it does a busy resource.
@@ -311,21 +306,9 @@ export async function wakeDueWorkflowContinuations(
       }
       let outcome: ContinuationWakeOutcome;
       try {
-        const admission = await resume(run, cursor);
-        outcome = { runId: run.id, ...wakeAdmission(admission) };
+        outcome = { runId: run.id, ...wakeAdmission(await resume(run, cursor)) };
         if (outcome.kind === 'failed')
           log.warn({ err: outcome.error, runId: run.id }, 'workflow_continuation_resume_failed');
-        // No later pass can resume a run whose checkout is gone: stop retrying it and record
-        // the stop where attention shows it, as for a source this host cannot read.
-        if (
-          admission.kind === 'refused' &&
-          admission.refusal.kind === 'checkout_released' &&
-          (await checkoutGone(run))
-        ) {
-          giveUpOn(run.id, cursor);
-          await recordGiveUp(store, run.id, 1, null, cursor, 'checkout_released');
-          return outcome;
-        }
       } catch (error) {
         if (!(error instanceof runSource.WorkflowSourceIntegrityError))
           log.warn({ err: error, runId: run.id }, 'workflow_continuation_resume_failed');
@@ -357,31 +340,13 @@ export async function wakeDueWorkflowContinuations(
   );
 }
 
-/**
- * Whether a run refused for its released checkout can never resume here: attention shows a
- * give-up only for a paused run, and the refusal also covers a removal still in progress,
- * which can be released if the removal fails. So only a paused run whose working directory
- * is gone counts; any other keeps being retried, as before.
- */
-async function checkoutGone(run: WorkflowRun): Promise<boolean> {
-  if (run.status !== 'paused') return false;
-  if (!run.working_path) return true;
-  try {
-    await stat(run.working_path);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT';
-  }
-}
-
 /** Record on the run that this host gave up on it, so attention shows it after a restart. */
 async function recordGiveUp(
   store: Pick<ContinuationStore, 'updateWorkflowRun'>,
   runId: string,
   attempts: number,
   path: string | null,
-  cursor: WorkflowResumeCursor,
-  reason?: ContinuationGiveUp['reason']
+  cursor: WorkflowResumeCursor
 ): Promise<void> {
   try {
     await store.updateWorkflowRun(runId, {
@@ -391,7 +356,6 @@ async function recordGiveUp(
           attempts,
           path,
           cursor,
-          ...(reason === undefined ? {} : { reason }),
         },
       },
     });

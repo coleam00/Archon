@@ -1,7 +1,6 @@
 /**
  * Which due continuations a wake pass on this host takes: the store's due rows, past the
- * occurrences this host gave up on: after repeated failures to read their source, or at once
- * for a checkout that was released. The give-up
+ * occurrences this host gave up on after repeated failures to read their source. The give-up
  * count lives in this process and resets on restart. Kept apart from `continuation-resume`,
  * which loads workflow sources and discovery, so the attention queue reads due runs cheaply.
  */
@@ -56,11 +55,6 @@ export function countSourceFailure(
   const count = (structuralFailures.get(runId)?.count ?? 0) + 1;
   structuralFailures.set(runId, { cursor, count });
   return { count, gaveUp: count >= MAX_SOURCE_FAILURES };
-}
-
-/** Give up on `runId` at `cursor` at once: a refusal no later pass can clear. */
-export function giveUpOn(runId: string, cursor: WorkflowResumeCursor): void {
-  structuralFailures.set(runId, { cursor, count: MAX_SOURCE_FAILURES });
 }
 
 /** Forget the source failures of `runId`, once one of its continuations was accepted. */
