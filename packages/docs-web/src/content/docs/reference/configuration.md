@@ -1002,9 +1002,9 @@ SLACK_STREAMING_MODE=stream
 
 ### Batch Mode
 
-The assistant reply is sent after AI completes processing. Batch mode filters sections that start with tool-indicator emoji. If filtering leaves no text, it sends the original assistant messages joined with separators, including those indicators. Provider warnings are sent as they arrive.
+The assistant reply is sent after AI completes processing. Batch mode joins the assistant's text blocks with separators and drops blank ones; tool calls are not part of the reply. Provider warnings are sent as they arrive.
 
-Filtering operates on provider text blocks, including continuations split by an immediate warning. Adapters may split long replies into multiple platform messages or comments.
+A warning that arrives mid-block is sent on its own; the two parts of the block stay together in the reply. Adapters may split long replies into multiple platform messages or comments.
 
 ```ini
 SLACK_STREAMING_MODE=batch
@@ -1018,7 +1018,7 @@ SLACK_STREAMING_MODE=batch
 **Cons:**
 - Assistant text is held until processing completes
 - Longer wait for first response
-- Intermediate tool-indicator sections are normally omitted; the all-filtered fallback includes them
+- Tool calls are not shown in the reply
 
 **Best for:** Issue trackers and async platforms (GitHub)
 

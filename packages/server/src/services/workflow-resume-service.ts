@@ -15,7 +15,7 @@ import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-writ
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { ResumeRequestCursor } from '@archon/workflows/store';
+import { ResumeCheckoutReleasedError, type ResumeRequestCursor } from '@archon/workflows/store';
 
 const log = createLogger('workflow-resume-service');
 let continuationScheduler: ReturnType<typeof setInterval> | undefined;
@@ -107,11 +107,15 @@ export async function workflowResumeTargetForRun(
  * The run's resource is busy: `waiting_for_capacity` keeps the paused run's place as a
  * capacity waiter, `resource_busy` leaves it failed or not-ready paused with no place.
  * `run_limit_full`: the install's run limit is full and the run keeps its state.
- * `message` says what blocks it and who continues it.
+ * `checkout_released`: the failed run's worktree was removed or is being removed; it stays failed.
+ * `message` says what blocks it and what to do.
  */
 export type ServerResumeOutcome =
   | { kind: 'resumed' }
-  | { kind: 'waiting_for_capacity' | 'resource_busy' | 'run_limit_full'; message: string }
+  | {
+      kind: 'waiting_for_capacity' | 'resource_busy' | 'run_limit_full' | 'checkout_released';
+      message: string;
+    }
   | { kind: 'not_resumed' };
 
 export async function resumeWorkflowRunFromServer(
@@ -138,6 +142,8 @@ export async function resumeWorkflowRunFromServer(
       return { kind: admission.kind, message: admission.message };
     return { kind: 'not_resumed' };
   } catch (error) {
+    if (error instanceof ResumeCheckoutReleasedError)
+      return { kind: 'checkout_released', message: error.message };
     log.warn({ err: error, runId: run.id }, 'workflow_resume_headless_unexpected_error');
     return { kind: 'not_resumed' };
   }

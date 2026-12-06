@@ -8566,6 +8566,10 @@ export interface components {
               bindingId: string;
               workflow: string;
             };
+            atLimit?: {
+              receiptId: string;
+              workflow: string;
+            };
             fileSetting?: {
               setting: string;
               path: string;
@@ -9119,6 +9123,10 @@ export interface components {
                 bindingId: string;
                 workflow: string;
               };
+              atLimit?: {
+                receiptId: string;
+                workflow: string;
+              };
               fileSetting?: {
                 setting: string;
                 path: string;
@@ -9287,6 +9295,12 @@ export interface components {
               kind: 'run_fired';
               runId: string;
               node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'start_limit';
+              limit: string;
+              receiptId: string;
             }
           | {
               /** @enum {string} */
@@ -9841,6 +9855,10 @@ export interface components {
                 bindingId: string;
                 workflow: string;
               };
+              atLimit?: {
+                receiptId: string;
+                workflow: string;
+              };
               fileSetting?: {
                 setting: string;
                 path: string;
@@ -10355,6 +10373,12 @@ export interface components {
                 kind: 'run_fired';
                 runId: string;
                 node: string | null;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'start_limit';
+                limit: string;
+                receiptId: string;
               }
             | {
                 /** @enum {string} */
@@ -10913,6 +10937,10 @@ export interface components {
                   granted: number;
                   used: number;
                   bindingId: string;
+                  workflow: string;
+                };
+                atLimit?: {
+                  receiptId: string;
                   workflow: string;
                 };
                 fileSetting?: {
@@ -11888,6 +11916,10 @@ export interface components {
                     granted: number;
                     used: number;
                     bindingId: string;
+                    workflow: string;
+                  };
+                  atLimit?: {
+                    receiptId: string;
                     workflow: string;
                   };
                   fileSetting?: {
@@ -13913,6 +13945,7 @@ export interface components {
                 [key: string]: string;
               };
             } | null;
+            atLimit?: string;
             /** @enum {boolean} */
             active: true;
             declared: {
@@ -13948,6 +13981,7 @@ export interface components {
                 [key: string]: string;
               };
             } | null;
+            atLimit?: string;
             /** @enum {boolean} */
             active: false;
             declared: {

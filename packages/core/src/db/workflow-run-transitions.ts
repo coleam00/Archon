@@ -12,7 +12,6 @@ import {
   SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/run-metadata';
 import { type IWorkflowStore, cancelledByNodeMetadata } from '@archon/workflows/store';
-import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import {
   claimedFailureStatuses,
   sourceReleaseMetadata,
@@ -53,7 +52,12 @@ import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getWorkflowRunStatus } from './workflow-run-reads';
-import { getLog, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
+import {
+  claimCheckoutReleased,
+  getLog,
+  lockedRunRow,
+  normalizeMetadata,
+} from './workflow-run-shared';
 import {
   insertTerminalWorkflowEvent,
   observeRunTerminalArtifacts,
@@ -218,23 +222,6 @@ export async function createWorkflowRun(data: WorkflowRunInsert): Promise<Workfl
     getLog().error({ err }, 'db.workflow_run_create_failed');
     throw err;
   }
-}
-
-/**
- * True when the checkout the run in `remote_agent_workflow_runs` starts from (its path, or
- * `$2`) has worktree records and none is active, or one is being removed: no claim may start
- * it. The claim and its refusal read the same fragment.
- */
-function claimCheckoutReleased(): string {
-  return `EXISTS (
-            SELECT 1 FROM remote_agent_isolation_environments e
-             WHERE e.provider = 'worktree'
-               AND e.codebase_id = remote_agent_workflow_runs.codebase_id
-               AND e.working_path = COALESCE(remote_agent_workflow_runs.working_path, CAST($2 AS TEXT))
-             GROUP BY e.working_path
-            HAVING SUM(CASE WHEN e.status = 'active' THEN 1 ELSE 0 END) = 0
-                OR SUM(CASE WHEN e.status = 'active' AND ${getDialect().jsonText('e.metadata', WORKTREE_REMOVAL_OWNER)} IS NOT NULL THEN 1 ELSE 0 END) > 0
-          )`;
 }
 
 /**

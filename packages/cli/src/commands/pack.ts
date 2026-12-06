@@ -43,7 +43,6 @@ import {
   type RunEndedBinding,
   runEndedTriggerCheck,
 } from '@archon/core/workflows/run-ended';
-import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { providerRegistry } from '@archon/providers';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
@@ -74,6 +73,7 @@ import type {
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
 import { loadedLine, otherCopyLine } from './pack-copies';
+import { assertEventAtLimit, assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
@@ -314,6 +314,9 @@ function limitFields(
             ...(limit.reset_on === undefined
               ? {}
               : { resetOn: workflowNameFor(pack, id, limit.reset_on) }),
+            ...(limit.at_limit === undefined
+              ? {}
+              : { atLimit: workflowNameFor(pack, id, limit.at_limit) }),
           },
         }),
     ...(grants === undefined ? {} : { grants: bindingName(target, grants) }),
@@ -619,22 +622,6 @@ async function assertSiblingFiles(
   }
 }
 
-/**
- * A wake binding's `{ input }` reads a run of its `wake.workflow`, so a name that workflow
- * does not declare would map nothing on every start: refused here, before an event arrives.
- */
-function assertWakeInputs(id: string, binding: PackBinding, pack: DeclaredPack): void {
-  const problems = packWakeInputProblems(binding, pack.workflows)?.problems ?? [];
-  if (problems.length > 0)
-    throw new Error(
-      [
-        'Wake bindings have problems:',
-        ...problems.map(problem => `  Binding '${id}': ${problem}`),
-        'Nothing was written.',
-      ].join('\n')
-    );
-}
-
 /** Every selected binding, generated and checked before the first file is written. */
 async function generateChecked(
   pack: DeclaredPack,
@@ -650,9 +637,10 @@ async function generateChecked(
     await assertSiblingFiles(id, binding, ids, target);
     // An unprovided workflow is refused before its inputs are read, as validate refuses it.
     for (const name of bindingWorkflowNames(binding)) workflowNameFor(pack, id, name);
-    assertWakeInputs(id, binding, pack);
+    assertWakeInputs(id, binding, pack.workflows);
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);
+      assertEventAtLimit(item, pack.workflows);
       if (check !== undefined && 'runEnded' in check) ended.push({ id, check });
       if (check !== undefined && 'asksSettled' in check) asks.push({ id, check });
       generated.push(item);

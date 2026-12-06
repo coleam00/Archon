@@ -8,6 +8,7 @@ import {
 } from '@archon/workflows/engine-port';
 import {
   leasedResumeCursor,
+  ResumeCheckoutReleasedError,
   RunLimitError,
   WorkflowItemHeldError,
   WorkflowResourceBusyError,
@@ -364,6 +365,11 @@ async function resumeRun(
       error instanceof RunLimitError
     )
       throw new Error(`Cannot resume workflow '${workflowName}' now: ${error.message}`, {
+        cause: error,
+      });
+    // The run stays failed; its worktree was released, so this is no load failure.
+    if (error instanceof ResumeCheckoutReleasedError)
+      throw new Error(`Cannot resume workflow '${workflowName}': ${error.message}`, {
         cause: error,
       });
     const err = error as Error;
