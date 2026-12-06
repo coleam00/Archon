@@ -197,7 +197,7 @@ Invalid assistants config in '/Users/you/.archon/config.yaml':
 
 ### How the rest of the file is validated
 
-Each config file is read through one schema, whichever part of Archon reads it first: the loader, store selection, admission or `archon doctor`. A wrong value for a known key stops the load with a message naming the file, the key path and what was expected. The message never repeats the value, because config can hold secrets:
+Each config file is read through one schema, whichever part of Archon reads it first: the loader, store selection, admission, forge plugin discovery, `archon setup` or `archon doctor`. A wrong value for a known key stops the load with a message naming the file, the key path and what was expected. The message never repeats the value, because config can hold secrets:
 
 ```
 Invalid env config in '/path/to/repo/.archon/config.yaml': env.PORT: Invalid input: expected string, received number

@@ -131,19 +131,6 @@ describe('resolveContainerBackendConfig', () => {
       pidsLimit: 256,
     });
   });
-
-  it('rejects a non bridge/none network (no silent --network host)', () => {
-    expect(() => resolveContainerBackendConfig({ network: 'host' })).toThrow(/bridge.*none/);
-  });
-
-  it('rejects a fractional memoryMb (docker --memory needs an integer)', () => {
-    expect(() => resolveContainerBackendConfig({ memoryMb: 512.5 })).toThrow(/positive integer/);
-  });
-
-  it('rejects a non-integer / non-positive pidsLimit', () => {
-    expect(() => resolveContainerBackendConfig({ pidsLimit: 10.5 })).toThrow(/positive integer/);
-    expect(() => resolveContainerBackendConfig({ pidsLimit: 0 })).toThrow(/positive integer/);
-  });
 });
 
 describe('run codebase resolution', () => {

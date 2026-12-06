@@ -249,6 +249,16 @@ describe("a run's definitions", () => {
     expect((await refusal(checkout)).message).toContain('Invalid env config');
   });
 
+  test('refuse a config that is not valid YAML, naming the copy, rather than read it as no command folder', async () => {
+    const { checkout, upstream } = project();
+    land(upstream, { '.archon/config.yaml': 'commands: [\n' });
+    expect((await refusal(checkout)).message).toMatch(
+      /\.archon\/config\.yaml, the copy on origin\/dev, is invalid.*not valid YAML/
+    );
+    write(checkout, '.archon/config.yaml', 'commands: [\n');
+    expect((await refusal(checkout)).message).toMatch(/\.archon\/config\.yaml' is not valid YAML/);
+  });
+
   test('take a local change the base made identically', async () => {
     const { checkout, upstream } = project();
     land(upstream, {

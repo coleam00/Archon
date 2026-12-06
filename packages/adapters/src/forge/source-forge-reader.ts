@@ -1,3 +1,5 @@
+import { readForgeBlock } from '@archon/core/config/config-file';
+import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import { randomUUID } from 'node:crypto';
 import type { ForgeRequest, ForgeResponse, RepoRef } from '@archon/forge';
 import { dispatchForge } from '@archon/forge/dispatch';
@@ -29,7 +31,9 @@ export function hostSourceForgeReader(
 ): SourceForgeReader {
   let options: Promise<DispatchOptions> | undefined;
   const discovery = (): Promise<DispatchOptions> => {
-    options ??= hostForgeDiscovery(env).then(found => ({ ...found, credentialEnv }));
+    options ??= hostForgeDiscovery(env, {
+      readConfig: () => readForgeBlock(getArchonConfigPath(getArchonHome(env))),
+    }).then(found => ({ ...found, credentialEnv }));
     return options;
   };
   const read = async (request: ForgeRequest): Promise<ForgeResponse & { ok: true }> => {

@@ -36,6 +36,7 @@ import {
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { type Document, isScalar, parseDocument, Scalar, YAMLMap } from 'yaml';
+import { parseConfigMapping } from '@archon/core/config/config-file';
 import { copyArchonSkill } from './skill';
 import {
   SetupExit,
@@ -553,10 +554,9 @@ async function installProjectSkill(
  * Return `existing` config text with `docs.path` set, or null when a real `docs` key
  * already exists. Comments and other content are preserved.
  */
-function withDocsPath(existing: string, docsPath: string): string | null {
-  // Use the runtime loader's parser to resolve aliases, merges and complex keys.
-  const parsed: unknown = Bun.YAML.parse(existing);
-  if (parsed !== null && typeof parsed === 'object' && Object.hasOwn(parsed, 'docs')) return null;
+function withDocsPath(existing: string, configPath: string, docsPath: string): string | null {
+  // Read as the loader reads it, so aliases, merges and complex keys resolve the same way.
+  if (Object.hasOwn(parseConfigMapping(existing, configPath, 'repo'), 'docs')) return null;
 
   const document: Document = parseDocument(existing, { uniqueKeys: false });
   if (document.errors.length > 0) throw document.errors[0];
@@ -594,7 +594,7 @@ export async function configureDocsPath(repoPath: string): Promise<void> {
     mkdirSync(archonDir, { recursive: true });
     const configPath = join(archonDir, 'config.yaml');
     const existing = existsSync(configPath) ? readFileSync(configPath, 'utf-8') : '';
-    const updated = withDocsPath(existing, docsPath.trim());
+    const updated = withDocsPath(existing, configPath, docsPath.trim());
     if (updated !== null) {
       writeFileSync(configPath, updated);
     } else {

@@ -8,6 +8,7 @@ export {
   type ConfigWarning,
   describeConfigWarning,
   readConfigFileAt,
+  readForgeBlock,
 } from './config-file';
 export { toSafeProjectConfig } from './safe-project-config';
 export {

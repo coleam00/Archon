@@ -1,26 +1,9 @@
 /** Where a host process (the CLI or `archon serve`) finds forge plugins and their config. */
-import { readFile } from 'node:fs/promises';
 import { BUNDLED_IS_BINARY, getPluginsPath } from '@archon/paths';
-import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
+import { getArchonHome } from '@archon/paths/archon-paths';
 import { getSourceGithubForgeEntry } from '@archon/paths/source-tree-paths';
 import type { SourcePlugin } from './discovery';
 import { type ForgePluginConfig, forgePluginConfigSchema } from './plugin-config';
-
-/** The `forge:` block of an Archon config file; empty when the file or the block is absent. */
-export async function readForgeConfig(configPath: string): Promise<unknown> {
-  let source: string;
-  try {
-    source = await readFile(configPath, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    throw error;
-  }
-  const config: unknown = Bun.YAML.parse(source);
-  if (config === null) return {};
-  if (typeof config !== 'object' || Array.isArray(config))
-    throw new Error('Archon config must be an object');
-  return 'forge' in config ? config.forge : {};
-}
 
 /**
  * Release binaries carry no forge plugin and load only installed executables. Source
@@ -47,29 +30,32 @@ export interface HostForgeDiscovery {
 }
 
 /**
- * Where a host finds forge plugins, from `env`'s Archon home: the `forge:` block of its
- * config, the plugins directory `archon plugin add` writes, and the source checkout's
- * bundled plugins. Every host lookup goes through here, so a preflight never answers for a
- * different plugin than the one dispatch runs. Pass the trusted env: repo env must not move
- * the plugins directory. `configPath`, `readConfig` and `sourcePlugins` replace their
- * defaults for `archon forge --config-path` and tests.
+ * Where a host finds forge plugins: the `forge:` block of its Archon config, which
+ * `readConfig` returns (the host reads it through the config file schema, from `env`'s
+ * Archon home), the plugins directory `archon plugin add` writes under that home, and the
+ * source checkout's bundled plugins. Every host lookup goes through here, so a preflight
+ * never answers for a different plugin than the one dispatch runs. Pass the trusted env:
+ * repo env must not move the plugins directory. `sourcePlugins` replaces its default for
+ * tests.
  */
 export async function hostForgeDiscovery(
   env: NodeJS.ProcessEnv,
   overrides: {
-    configPath?: string;
-    readConfig?: () => Promise<unknown>;
+    readConfig: () => Promise<unknown>;
     sourcePlugins?: readonly SourcePlugin[];
-  } = {}
+  }
 ): Promise<HostForgeDiscovery> {
-  const archonHome = getArchonHome(env);
-  const config = overrides.readConfig
-    ? await overrides.readConfig()
-    : await readForgeConfig(overrides.configPath ?? getArchonConfigPath(archonHome));
+  const parsed = forgePluginConfigSchema.safeParse(await overrides.readConfig());
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map(issue => `${['forge', ...issue.path].join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid forge config: ${issues}`);
+  }
   return {
-    config: forgePluginConfigSchema.parse(config),
+    config: parsed.data,
     env,
-    pluginsDir: getPluginsPath(archonHome),
+    pluginsDir: getPluginsPath(getArchonHome(env)),
     sourcePlugins: overrides.sourcePlugins ?? sourceForgePlugins(),
   };
 }

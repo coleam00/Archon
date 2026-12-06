@@ -8,6 +8,7 @@
  * warning: an older and a newer binary may read the same file. Messages carry key paths,
  * never values, because config can hold secrets.
  */
+import { readFileSync } from 'fs';
 import { readFile } from 'fs/promises';
 import type { z } from '@hono/zod-openapi';
 // The leaf module, not the package root: admission reads config through here on every
@@ -240,6 +241,41 @@ export async function readConfigFileAt(
     throw error;
   }
   return validateConfigMapping(parseConfigMapping(content, configPath, scope), configPath, scope);
+}
+
+/** `readConfigFileAt` for synchronous callers (CLI setup prompts). */
+export function readConfigFileAtSync(
+  configPath: string,
+  scope: 'global'
+): ConfigFileRead<GlobalConfig> | undefined;
+export function readConfigFileAtSync(
+  configPath: string,
+  scope: 'repo'
+): ConfigFileRead<RepoConfig> | undefined;
+export function readConfigFileAtSync(
+  configPath: string,
+  scope: ConfigFileScope
+): ConfigFileRead<GlobalConfig | RepoConfig> | undefined;
+export function readConfigFileAtSync(
+  configPath: string,
+  scope: ConfigFileScope
+): ConfigFileRead<GlobalConfig | RepoConfig> | undefined {
+  let content: string;
+  try {
+    content = readFileSync(configPath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  return validateConfigMapping(parseConfigMapping(content, configPath, scope), configPath, scope);
+}
+
+/**
+ * The `forge:` block of the install config at `configPath`, read through the file schema,
+ * for `hostForgeDiscovery`; `@archon/forge` validates the block itself. `{}` when absent.
+ */
+export async function readForgeBlock(configPath: string): Promise<unknown> {
+  return (await readConfigFileAt(configPath, 'global'))?.config.forge ?? {};
 }
 
 /** Describe a warning for an operator: the key path and why it does nothing. */

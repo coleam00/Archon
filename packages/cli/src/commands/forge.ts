@@ -1,3 +1,5 @@
+import { readForgeBlock } from '@archon/core/config/config-file';
+import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { discoverPlugins, type PluginDiscovery, type SourcePlugin } from '@archon/forge/discovery';
@@ -139,9 +141,9 @@ async function readForgeInput(
   }
   // Config and plugin discovery resolve from the same trusted environment the plugin
   // runs in, never from this process's ambient env.
+  const configPath = options.configPath ?? getArchonConfigPath(getArchonHome(context.trustedEnv));
   const discovery = await hostForgeDiscovery(context.trustedEnv, {
-    configPath: options.configPath,
-    readConfig: context.dependencies.readConfig,
+    readConfig: context.dependencies.readConfig ?? (() => readForgeBlock(configPath)),
     sourcePlugins: context.dependencies.sourcePlugins,
   });
   return { op, supplied, discovery };
@@ -151,7 +153,11 @@ async function readForgeInput(
 export async function discoverInstalledForgePlugins(
   trustedEnv: NodeJS.ProcessEnv
 ): Promise<PluginDiscovery> {
-  return discoverPlugins(await hostForgeDiscovery(trustedEnv));
+  return discoverPlugins(
+    await hostForgeDiscovery(trustedEnv, {
+      readConfig: () => readForgeBlock(getArchonConfigPath(getArchonHome(trustedEnv))),
+    })
+  );
 }
 
 /**
