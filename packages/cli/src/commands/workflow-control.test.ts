@@ -16,7 +16,6 @@ import {
   firstJsonPayload,
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
-import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
