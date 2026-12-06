@@ -38,6 +38,7 @@ function standing(
     /** The queue holds a stop for a failed run of the item. */
     failed?: boolean;
     refused?: boolean;
+    refusedAtLimit?: boolean;
   } = {}
 ) {
   return itemStanding({
@@ -62,6 +63,21 @@ function standing(
           ]
         : []),
       ...(facts.refused === true ? [{ kind: 'refused_start' as const }] : []),
+      ...(facts.refusedAtLimit === true
+        ? [
+            {
+              kind: 'refused_start' as const,
+              start: {
+                reason: 'start_limit',
+                receiptId: 'r1',
+                bindingId: 'build',
+                hostId: null,
+                workflow: 'build',
+                itemKey: 'order-1',
+              },
+            },
+          ]
+        : []),
     ],
     merged: facts.merged ?? false,
     ended: facts.ended ?? null,
@@ -196,6 +212,8 @@ describe('where an item stands', () => {
     expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
     // Except a start refused on it: its parts go on, but nothing starts its next stage.
     expect(standing(split, { parts, refused: true }).state).toBe('stopped');
+    // A start refused at its limit is the item's own decision made: it stays at rest.
+    expect(standing(split, { parts, refusedAtLimit: true }).state).toBe('resting');
     expect(standing(split, { parts, refused: true, merged: true }).state).toBe('done');
   });
 

@@ -376,7 +376,9 @@ test('a refused start names its item, its reason and what moves it on', () => {
     },
     'brief'
   ).join('\n');
-  expect(linked).toContain('caused by run run-7 (deliver) on another item');
+  expect(linked.split('\n')).toContainEqual(
+    expect.stringMatching(/^\s*caused by run run-7 \(deliver\) on another item$/)
+  );
   expect(linked).toContain('archon workflow run build --item issue-1');
   expect(linked).toContain("closing run run-7's stop does not clear this");
 });

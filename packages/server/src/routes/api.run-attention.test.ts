@@ -982,7 +982,9 @@ test('a linked refused start keeps the run that caused it in the body and its li
     const [refused] = items;
     if (refused?.kind !== 'refused_start') throw new Error('Expected the refused start');
     expect(refused.start.causedBy).toEqual({ runId: 'run-member', workflow: 'stage-a' });
-    expect(lines[refused.ref]?.join('\n')).toContain('run-member');
+    expect(lines[refused.ref]).toContainEqual(
+      expect.stringContaining('caused by run run-member (stage-a) on another item')
+    );
   } finally {
     mockListStoredRefusedStarts.mockImplementation(async () => []);
     mockListAttentionQueueRows.mockReset();
