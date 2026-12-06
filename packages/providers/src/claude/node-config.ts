@@ -146,7 +146,7 @@ export async function applyNodeConfig(
   if (nodeConfig.agents) {
     options.agents = {
       ...(options.agents ?? {}),
-      ...(nodeConfig.agents as NonNullable<Options['agents']>),
+      ...nodeConfig.agents,
     };
     getLog().info({ agentIds: Object.keys(nodeConfig.agents) }, 'claude.inline_agents_registered');
   }
