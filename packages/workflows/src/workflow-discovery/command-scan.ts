@@ -4,7 +4,7 @@ import { isIncludeDirective, isLoopGroupNode, isLoopNode } from '../schemas';
 import { isValidCommandName } from '../command-validation';
 import { collectFileBackedCommandNames, getFileBackedCommandName } from '../command-file';
 import { parsePackagedResourceReference } from '../packaged-workflow';
-import type { IncludeCommandContent } from '../compiled-command';
+import { readComposedFanOutBody, type IncludeCommandContent } from '../compiled-command';
 import { commandProblem, resolveCommand, type CommandResolution } from '../command-resolution';
 import {
   assertCapturedFilesPresent,
@@ -63,9 +63,9 @@ export function includeCommandContent(
 }
 
 /**
- * Every node of a flattened workflow, loop_group bodies included, whose command file is
- * empty. Discovery refuses such a workflow when it is admitted, so a run never spends on
- * earlier nodes and then fails at this one.
+ * Every node of a flattened workflow whose command file is empty, loop_group bodies and
+ * composed fan-out bodies included. Discovery refuses such a workflow when it is admitted,
+ * so a run never spends on earlier nodes and then fails at this one.
  */
 export function emptyCommandProblems(
   nodes: readonly (DagNode | IncludeDirective)[],
@@ -81,6 +81,7 @@ export function emptyCommandProblems(
       problems.push({ nodeId: node.id, field, message: content.message });
     }
     if (isLoopGroupNode(node)) node.loop_group.nodes.forEach(visit);
+    readComposedFanOutBody(node)?.forEach(visit);
   };
   nodes.forEach(visit);
   return problems;

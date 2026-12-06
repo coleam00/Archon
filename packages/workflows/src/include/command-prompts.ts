@@ -101,6 +101,9 @@ function materializeCommandAgent(
   source: Extract<AgentNode['source'], { kind: 'command' }>,
   scope: BlockCommandScope
 ): DagNode {
+  // An empty body has nothing to compile. The node stays a command node, so admission
+  // refuses it on its own node and field, and an already admitted run fails it there.
+  if (scope.commandContents.get(source.name)?.kind === 'empty') return node;
   const compiled = compileBlockCommand(node, source.name, scope);
   if (compiled.error !== undefined) {
     const content = scope.commandContents.get(source.name);

@@ -156,17 +156,15 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
   });
 
-  test('rejects an empty command body during composition', () => {
+  test('leaves an empty command body for admission to refuse on its own node', () => {
     const [block, parent] = blockWithCommand();
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
       commandBodies([['my-cmd', '  \n\t']])
     );
-    expect(workflows.has('parent')).toBe(false);
-    const message = errors.find(error => error.filename === 'parent')?.error;
-    expect(message).toBe(
-      "Node 'inc': included workflow 'cmdblk' node 'runner' command 'my-cmd': Command file is empty: my-cmd.md"
-    );
+    expect(errors).toEqual([]);
+    const runner = workflows.get('parent')?.nodes.find(node => node.id === 'inc__runner');
+    expect(runner).toMatchObject({ source: { kind: 'command', name: 'my-cmd' } });
   });
 
   // #2964 — a command node's own `with:` map is a RUNTIME channel: the executor resolves

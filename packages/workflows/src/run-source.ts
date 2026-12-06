@@ -230,6 +230,9 @@ export async function resolveContinuationWorkflow(
   const roots = capturedSourceRoots(capture.anchor);
 
   const { discoverWorkflowsWithConfig } = await import('./workflow-discovery');
+  // Admission judged this run when it started. A command file emptied since then fails
+  // its node, not the whole graph; callers continuing a pre-capture run from live source
+  // pass the same option.
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
     deps.loadConfig,

@@ -363,6 +363,53 @@ nodes:
       expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('planner');
     });
 
+    it('refuses an empty command inside an included block on its node and field', async () => {
+      await mkdir(join(testDir, '.archon', 'commands'), { recursive: true });
+      await writeFile(join(testDir, '.archon', 'commands', 'plan.md'), '');
+      await writeWorkflowFile(
+        testDir,
+        'block.yaml',
+        JSON.stringify({
+          name: 'block',
+          description: 'block',
+          inputs: { item: { required: false } },
+          nodes: [
+            { id: 'ask', command: 'plan' },
+            { id: 'repeat', loop: { command: 'plan', until: 'DONE', max_iterations: 2 } },
+          ],
+        })
+      );
+      await writeWorkflowFile(
+        testDir,
+        'parent.yaml',
+        JSON.stringify({
+          name: 'parent',
+          description: 'parent',
+          nodes: [
+            { id: 'list', bash: 'echo []' },
+            { id: 'inc', include: 'block', depends_on: ['list'] },
+            {
+              id: 'fan',
+              include: 'block',
+              depends_on: ['list'],
+              fan_out: { items: '$list.output', as: 'item' },
+            },
+          ],
+        })
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('parent');
+      const message = 'Command file is empty: plan.md';
+      expect(result.errors.find(error => error.filename === 'parent.yaml')?.problems).toEqual([
+        { nodeId: 'inc__ask', field: 'command', message },
+        { nodeId: 'inc__repeat', field: 'loop.command', message },
+        { nodeId: 'fan__ask', field: 'command', message },
+        { nodeId: 'fan__repeat', field: 'loop.command', message },
+      ]);
+      const admitted = await discoverWorkflows(testDir, { loadDefaults: false, admittedRun: true });
+      expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('parent');
+    });
+
     it('rejects a shared module used as a named script while loading the workflow', async () => {
       const pack = join(testDir, '.archon', 'workflows', 'module-pack');
       await mkdir(join(pack, '.shared'), { recursive: true });
