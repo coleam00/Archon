@@ -722,7 +722,7 @@ export async function requestOperatorPause(
       const write =
         row &&
         operatorPauseRequestWrite(
-          { status: row.status, metadata: normalizeMetadata(row.metadata) },
+          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
           requested
         );
       if (write?.metadata) {
@@ -754,7 +754,11 @@ export async function pauseWorkflowRunForOperator(
       const write =
         row &&
         operatorPauseWrite(
-          { id, status: row.status, metadata: normalizeMetadata(row.metadata) },
+          {
+            id,
+            status: row.status,
+            metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
+          },
           claimId,
           new Date().toISOString()
         );

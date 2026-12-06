@@ -436,6 +436,67 @@ export class WorktreeRemovalInProgressError extends WorktreeRegistrationChangedE
   }
 }
 
+/**
+ * Metadata that reads as {} may have been stored as {}, JSON null, SQL NULL, an array or a
+ * scalar. A store that reads such a row records the stored value, parsed, on the metadata
+ * object under this non-enumerable key: JSON, `Object.keys` and equality checks do not see
+ * it, and a spread copy of the row shares the same metadata object, so it keeps it.
+ */
+const STORED_METADATA = Symbol('archon.storedMetadata');
+
+/**
+ * A fresh {} carrying the parsed value it was read from, for a row whose metadata reads as
+ * {}. SQL NULL is recorded as JSON null. A store records nothing for text it cannot parse,
+ * so such a row is never proven unchanged.
+ */
+export function emptyMetadataStoredAs(stored: unknown): Record<string, unknown> {
+  const metadata: Record<string, unknown> = {};
+  Object.defineProperty(metadata, STORED_METADATA, { value: { stored } });
+  return metadata;
+}
+
+/**
+ * A row's metadata as it was stored, parsed: the recorded value for a row that reads as
+ * {}, otherwise the metadata itself. Undefined for a row that reads as {} with nothing
+ * recorded (built, deep-copied, or unparseable when read), which proves nothing.
+ */
+function storedMetadata(row: IsolationEnvironmentRow): { stored: unknown } | undefined {
+  const recorded = (row.metadata as Record<symbol, unknown>)[STORED_METADATA];
+  if (recorded !== undefined) return recorded as { stored: unknown };
+  return Object.keys(row.metadata).length > 0 ? { stored: row.metadata } : undefined;
+}
+
+/**
+ * The one definition of unchanged metadata for a tokenless registration: both stored values
+ * are known and are the same parsed JSON value; a row with a recorded value never matches
+ * one without. So `{}` equals `{ }`, `[1]` equals
+ * `[ 1.0 ]`, SQL NULL equals JSON null, and `[1]` differs from `7`. A store's write fence
+ * compares the same way in SQL, using `observedMetadataJson`.
+ */
+function sameStoredMetadata(a: IsolationEnvironmentRow, b: IsolationEnvironmentRow): boolean {
+  const aStored = storedMetadata(a);
+  const bStored = storedMetadata(b);
+  // Neither recorded anything: rows from a store that keeps objects, compared as read.
+  if (aStored === undefined && bStored === undefined) {
+    return isDeepStrictEqual(a.metadata, b.metadata);
+  }
+  return (
+    aStored !== undefined &&
+    bStored !== undefined &&
+    isDeepStrictEqual(aStored.stored, bStored.stored)
+  );
+}
+
+/**
+ * The observed registration's stored metadata as JSON text for a store's fence, which
+ * compares it with the stored column as parsed JSON (`sameStoredMetadata`'s rule).
+ * Undefined when nothing proves what was stored; the fence then refuses.
+ */
+export function observedMetadataJson(observed: IsolationEnvironmentRow): string | undefined {
+  const stored = storedMetadata(observed);
+  return stored === undefined ? undefined : JSON.stringify(stored.stored);
+}
+
 export function sameWorktreeRegistration(
   current: IsolationEnvironmentRow,
   observed: IsolationEnvironmentRow
@@ -446,7 +507,10 @@ export function sameWorktreeRegistration(
     ? current.id === observed.id &&
         current.working_path === observed.working_path &&
         current.metadata[WORKTREE_REGISTRATION_ID] === token
-    : isDeepStrictEqual({ ...current, status: observed.status }, observed);
+    : isDeepStrictEqual(
+        { ...current, status: observed.status, metadata: undefined },
+        { ...observed, metadata: undefined }
+      ) && sameStoredMetadata(current, observed);
 }
 
 export * from './checkout-lease';
