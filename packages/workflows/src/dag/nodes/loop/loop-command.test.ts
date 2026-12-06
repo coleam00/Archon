@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'fs/promises';
 import * as fs from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { unlinkSync } from 'fs';
-import { dirname, join, relative } from 'path';
+import { dirname, join, relative, sep } from 'path';
 import { tmpdir } from 'os';
 import {
   createMockStore,
@@ -273,8 +273,11 @@ describe('loop.command (command-file-backed loop nodes)', () => {
             event => event.event_type === 'node_failed' && event.step_name === nodeId
           );
           const error = String(failed?.data?.error);
-          // An empty command is named by its path in the pack, the same live or captured.
-          expect(error).toContain(scenario === 'empty' ? relative(dirname(pack), own) : own);
+          // An empty command is named by its path in the pack, the same live or captured,
+          // and with `/` separators on every platform.
+          expect(error).toContain(
+            scenario === 'empty' ? relative(dirname(pack), own).split(sep).join('/') : own
+          );
           if (scenario === 'missing') expect(error).toContain(shared);
         }
       } finally {

@@ -49,7 +49,14 @@ export async function resolveRunWorkflow(
 
   let discovery: Awaited<ReturnType<typeof discoverWorkflowsWithConfig>>;
   try {
-    discovery = await discoverWorkflowsWithConfig(workflowCwd, deps.loadConfig, deps.providers);
+    // A run that predates source capture continues from live source, as admitted.
+    discovery = await discoverWorkflowsWithConfig(
+      workflowCwd,
+      deps.loadConfig,
+      deps.providers,
+      undefined,
+      { admittedRun: true }
+    );
   } catch (error) {
     const err = toError(error);
     log.error({ err, cwd: workflowCwd, runId: run.id }, 'workflow.resume_discovery_failed');
