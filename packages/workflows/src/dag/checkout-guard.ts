@@ -60,6 +60,18 @@ async function fingerprint(path: string): Promise<CheckoutContent> {
   return { kind: 'file', value: hash.digest('hex') };
 }
 
+/** Porcelain v1 `-z` records as status and path; a rename/copy yields both endpoints. */
+function* porcelainRecords(stdout: string): Generator<{ status: string; path: string }> {
+  const records = stdout.split('\0');
+  for (let i = 0; i < records.length - 1; i++) {
+    const record = records[i];
+    const status = record.slice(0, 2);
+    yield { status, path: record.slice(3) };
+    // Porcelain -z places the destination first and the rename/copy source next.
+    if (status.includes('R') || status.includes('C')) yield { status, path: records[++i] };
+  }
+}
+
 /**
  * Observe Git-visible dirty paths, excluding engine-owned roots. Unavailable Git
  * or filesystem observations skip the assertion rather than compare partial data.
@@ -83,18 +95,10 @@ export async function snapshotCheckout(
       timeout: 10_000,
     });
     const repositoryRoot = resolvePath(cwd, root.replace(/\r?\n$/, ''));
-    const records = stdout.split('\0');
-    for (let i = 0; i < records.length - 1; i++) {
-      const record = records[i];
-      const status = record.slice(0, 2);
-      const paths = [record.slice(3)];
-      // Porcelain -z places the destination first and the rename/copy source next.
-      if (status.includes('R') || status.includes('C')) paths.push(records[++i]);
-      for (const path of paths) {
-        const absolute = resolvePath(repositoryRoot, path);
-        if (isInsideAny(absolute, excludeDirs) || snapshot.has(path)) continue;
-        snapshot.set(path, { status, content: await fingerprint(absolute), absolute });
-      }
+    for (const { status, path } of porcelainRecords(stdout)) {
+      const absolute = resolvePath(repositoryRoot, path);
+      if (isInsideAny(absolute, excludeDirs) || snapshot.has(path)) continue;
+      snapshot.set(path, { status, content: await fingerprint(absolute), absolute });
     }
     return snapshot;
   } catch (error) {
@@ -105,18 +109,49 @@ export async function snapshotCheckout(
 }
 
 /**
+ * The ignored paths Git reports before a node runs, a wholly ignored directory as one
+ * `dir/` entry. The dirty snapshot omits them, so without this list a path that was
+ * ignored before and is untracked after would look new. `undefined` when Git cannot
+ * say: then no path is provably new, and nothing is moved.
+ */
+async function listIgnored(cwd: string): Promise<readonly string[] | undefined> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all'],
+      { cwd, timeout: 10_000 }
+    );
+    return [...porcelainRecords(stdout)].filter(r => r.status === '!!').map(r => r.path);
+  } catch (error) {
+    getLog().warn({ cwd, err: error }, 'dag_checkout_ignored_unavailable');
+    return undefined;
+  }
+}
+
+/** What a guarded node's checkout held before it ran. */
+interface GuardBaseline {
+  entries: CheckoutSnapshot;
+  ignored: readonly string[] | undefined;
+}
+
+/**
  * Take a `mutates_checkout: false` node's pre-run snapshot and record it in its
  * concurrent layer's snapshot set, so a sibling's violation can name it. Returns
- * `undefined` for an undeclared node: nothing to assert.
+ * `undefined` for an undeclared node, or when the snapshot is unavailable: nothing
+ * to assert.
  */
 export async function snapshotGuardedNode(
   ctx: Pick<RunLayersContext, 'cwd' | 'guardedLayerSnapshots'>,
   node: DagNode,
   excludeDirs: readonly string[]
-): Promise<CheckoutSnapshot | undefined> {
+): Promise<GuardBaseline | undefined> {
   if (node.mutates_checkout !== false) return undefined;
   ctx.guardedLayerSnapshots?.add(node.id);
-  return snapshotCheckout(ctx.cwd, excludeDirs);
+  const [entries, ignored] = await Promise.all([
+    snapshotCheckout(ctx.cwd, excludeDirs),
+    listIgnored(ctx.cwd),
+  ]);
+  return entries === undefined ? undefined : { entries, ignored };
 }
 
 /**
@@ -128,46 +163,85 @@ export function isCheckoutGuarded(node: DagNode): boolean {
 }
 
 /**
- * A path the node may have left behind as scratch: absent before it ran, untracked
- * after, and a file or symlink. A directory (`other`, e.g. a nested repository) never
- * qualifies, so the guard never moves a directory. Ignored paths never reach here:
- * the status read omits them.
+ * A path the node may have left behind as scratch: provably absent before it ran
+ * (neither dirty nor ignored then), untracked after, and a file or symlink. A directory
+ * (`other`, e.g. a nested repository) never qualifies, so the guard never moves a
+ * directory. Paths ignored after the node never reach here: the status read omits them.
  */
-function isNewScratch(before: CheckoutSnapshot, path: string, entry: CheckoutEntry): boolean {
+function isNewScratch(before: GuardBaseline, path: string, entry: CheckoutEntry): boolean {
   return (
-    !before.has(path) &&
+    before.ignored !== undefined &&
+    !before.entries.has(path) &&
+    !before.ignored.some(i => (i.endsWith('/') ? path.startsWith(i) : path === i)) &&
     entry.status === '??' &&
     (entry.content.kind === 'file' || entry.content.kind === 'symlink')
   );
 }
 
 /**
- * Move scratch files out of the checkout into `<artifactsDir>/checkout-scratch/<nodeId>/`.
- * Moved, not deleted: in a `--no-worktree` run or a checkout several runs share, a new
- * untracked file seen during the node's window is not provably the node's, so it must
- * stay recoverable. Copy-then-unlink, because the artifacts dir may be on another
- * filesystem than the checkout; `verbatimSymlinks` keeps a symlink a link.
+ * Move scratch files out of the checkout into the invocation's own directory under
+ * `<artifactsDir>/checkout-scratch/`, never overwriting an earlier copy. Moved, not
+ * deleted: in a `--no-worktree` run or a checkout several runs share, a new untracked
+ * file seen during the node's window is not provably the node's, so it must stay
+ * recoverable. The warning is persisted (a write that reports failure) after the copies
+ * and before any file leaves the checkout, so a file is removed only once the run
+ * records where it went. Copy-then-unlink, because the artifacts dir may be on another
+ * filesystem than the checkout; `verbatimSymlinks` keeps a symlink a link. Returns the
+ * paths that stayed in the checkout.
  */
 async function moveScratch(
   nodeId: string,
+  execution: NonNullable<NodeExecutionResult['execution']>,
   artifactsDir: string,
-  scratch: ReadonlyArray<[path: string, entry: CheckoutEntry]>
-): Promise<{ moved: Array<{ path: string; dest: string }>; failed: string[] }> {
-  const moved: Array<{ path: string; dest: string }> = [];
-  const failed: string[] = [];
+  scratch: ReadonlyArray<[path: string, entry: CheckoutEntry]>,
+  deps: WorkflowDeps
+): Promise<string[]> {
+  const root = join(artifactsDir, 'checkout-scratch', nodeId, execution.invocation.id);
+  const copied: Array<{ path: string; absolute: string; dest: string }> = [];
+  const kept: string[] = [];
   for (const [path, entry] of scratch) {
-    const dest = join(artifactsDir, 'checkout-scratch', nodeId, path);
+    const dest = join(root, path);
     try {
       await mkdir(dirname(dest), { recursive: true });
-      await cp(entry.absolute, dest, { verbatimSymlinks: true, force: true });
-      await unlink(entry.absolute);
-      moved.push({ path, dest });
+      await cp(entry.absolute, dest, { verbatimSymlinks: true, errorOnExist: true, force: false });
+      copied.push({ path, absolute: entry.absolute, dest });
     } catch (err) {
       getLog().error({ err, nodeId, path }, 'dag_mutates_checkout_scratch_move_failed');
-      failed.push(path);
+      kept.push(path);
     }
   }
-  return { moved, failed };
+  if (copied.length === 0) return kept;
+  try {
+    await deps.store.persistWorkflowEvent({
+      workflow_run_id: execution.runId,
+      event_type: 'workflow_cleanup_warning',
+      step_name: execution.path,
+      data: {
+        warnings: copied.map(
+          ({ path, dest }) =>
+            `Node \`${nodeId}\` declared \`mutates_checkout: false\` and left the new untracked file \`${path}\`; moved it out of the checkout to \`${dest}\`.`
+        ),
+      },
+    });
+  } catch (err) {
+    // Unrecorded, the files stay where the node left them and the node fails naming them.
+    getLog().error({ err, nodeId }, 'dag_mutates_checkout_scratch_warning_persist_failed');
+    return [...kept, ...copied.map(c => c.path)];
+  }
+  // An unlink that fails after the warning is recorded fails the node naming the path,
+  // so the warning's claim never stands alone.
+  const moved: string[] = [];
+  for (const { path, absolute } of copied) {
+    try {
+      await unlink(absolute);
+      moved.push(path);
+    } catch (err) {
+      getLog().error({ err, nodeId, path }, 'dag_mutates_checkout_scratch_move_failed');
+      kept.push(path);
+    }
+  }
+  getLog().warn({ nodeId, paths: moved }, 'dag_mutates_checkout_scratch_moved');
+  return kept;
 }
 
 /**
@@ -188,7 +262,7 @@ export async function assertCheckoutUntouched(
   node: DagNode,
   cwd: string,
   excludeDirs: readonly string[],
-  before: CheckoutSnapshot | undefined,
+  before: GuardBaseline | undefined,
   result: NodeExecutionResult,
   deps: WorkflowDeps,
   logDir: string,
@@ -200,8 +274,8 @@ export async function assertCheckoutUntouched(
   }
   const after = await snapshotCheckout(cwd, excludeDirs);
   if (after === undefined) return result;
-  const changed = [...new Set([...before.keys(), ...after.keys()])].filter(path => {
-    const a = before.get(path);
+  const changed = [...new Set([...before.entries.keys(), ...after.keys()])].filter(path => {
+    const a = before.entries.get(path);
     const b = after.get(path);
     return (
       a === undefined ||
@@ -224,35 +298,8 @@ export async function assertCheckoutUntouched(
       : [];
   });
   if (concurrentGuardedSiblings.length === 0 && scratch.length === changed.length) {
-    const { moved, failed } = await moveScratch(node.id, artifactsDir, scratch);
-    if (moved.length > 0) {
-      getLog().warn(
-        { nodeId: node.id, paths: moved.map(m => m.path) },
-        'dag_mutates_checkout_scratch_moved'
-      );
-      const runId = result.execution.runId;
-      await deps.store
-        .createWorkflowEvent({
-          workflow_run_id: runId,
-          event_type: 'workflow_cleanup_warning',
-          step_name: result.execution.path,
-          data: {
-            warnings: moved.map(
-              ({ path, dest }) =>
-                `Node \`${node.id}\` declared \`mutates_checkout: false\` and left the new untracked file \`${path}\`; moved it out of the checkout to \`${dest}\`.`
-            ),
-          },
-        })
-        .catch((err: unknown) => {
-          // The files are kept under the artifacts dir, so a lost warning loses nothing.
-          getLog().error(
-            { err, nodeId: node.id, runId },
-            'dag_mutates_checkout_scratch_warning_persist_failed'
-          );
-        });
-    }
-    if (failed.length === 0) return result;
-    violations = failed;
+    violations = await moveScratch(node.id, result.execution, artifactsDir, scratch, deps);
+    if (violations.length === 0) return result;
   }
   const changedPaths = violations.sort().slice(0, 10).join(', ');
   const error =

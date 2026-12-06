@@ -2,7 +2,7 @@
 import { describe, mock, beforeEach, afterEach, it, expect, spyOn } from 'bun:test';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { mkdir, writeFile, readFile, rm, symlink, readlink } from 'fs/promises';
+import { mkdir, writeFile, readFile, rm, symlink, readlink, readdir } from 'fs/promises';
 import { existsSync } from 'fs';
 import * as fsPromises from 'node:fs/promises';
 import { snapshotCheckout, checkoutSnapshotExcludes } from './checkout-guard';
@@ -44,7 +44,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
 
   const runBashNode = async (
     script: string,
-    declareReadOnly: boolean,
+    checkout: 'read-only' | 'mutating' | 'unset',
     retry?: ExecNode['retry']
   ): Promise<ReturnType<typeof createMockDeps>> => {
     const mockDeps = createMockDeps();
@@ -60,7 +60,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       runtime: 'sh',
       script,
       retry,
-      ...(declareReadOnly ? { mutates_checkout: false as const } : {}),
+      ...(checkout === 'unset' ? {} : { mutates_checkout: checkout === 'mutating' }),
     };
     await executeDagWorkflow(
       dagOptions({
@@ -88,13 +88,32 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
 
   const cleanupWarnings = (
     deps: ReturnType<typeof createMockDeps>
-  ): Array<{ step_name?: string; warnings: string[] }> => {
+  ): Array<{ workflow_run_id: string; step_name?: string; warnings: string[] }> => {
     const calls = (deps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
-      [{ event_type: string; step_name?: string; data?: { warnings?: string[] } }]
+      [
+        {
+          workflow_run_id: string;
+          event_type: string;
+          step_name?: string;
+          data?: { warnings?: string[] };
+        },
+      ]
     >;
     return calls
       .filter(([e]) => e.event_type === 'workflow_cleanup_warning')
-      .map(([e]) => ({ step_name: e.step_name, warnings: e.data?.warnings ?? [] }));
+      .map(([e]) => ({
+        workflow_run_id: e.workflow_run_id,
+        step_name: e.step_name,
+        warnings: e.data?.warnings ?? [],
+      }));
+  };
+
+  // Where a moved scratch file went: its node's single invocation directory.
+  const scratchCopy = async (nodeId: string, path: string): Promise<string> => {
+    const root = join(testDir, 'artifacts', 'checkout-scratch', nodeId);
+    const invocations = await readdir(root);
+    expect(invocations).toHaveLength(1);
+    return join(root, invocations[0], path);
   };
 
   // A committed file, so editing it is a tracked change and never scratch.
@@ -130,13 +149,13 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
 
   it('a clean read-only node succeeds', async () => {
     await initRepo(testDir);
-    const deps = await runBashNode('echo untouched', true);
+    const deps = await runBashNode('echo untouched', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
   });
 
   it('a read-only node that edits a tracked file fails naming the node and path', async () => {
     await initRepoWithTracked();
-    const deps = await runBashNode('echo edited > tracked.txt', true);
+    const deps = await runBashNode('echo edited > tracked.txt', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toBe(
       'Node `guarded` declared `mutates_checkout: false` but modified the working tree: tracked.txt'
     );
@@ -146,33 +165,149 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         data: expect.objectContaining({ failure_kind: 'output_contract' }),
       })
     );
+    expect(deps.store.failWorkflowRun).toHaveBeenCalled();
+    expect(deps.store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(cleanupWarnings(deps)).toEqual([]);
+  });
+
+  it('a read-only node that deletes a committed file fails', async () => {
+    await initRepoWithTracked();
+    const deps = await runBashNode('rm tracked.txt', 'read-only');
+    expect(nodeFailedError(deps, 'guarded')).toBe(
+      'Node `guarded` declared `mutates_checkout: false` but modified the working tree: tracked.txt'
+    );
+  });
+
+  it('a read-only node that stages a new file fails and leaves it in place', async () => {
+    await initRepo(testDir);
+    const deps = await runBashNode('echo x > staged.txt && git add staged.txt', 'read-only');
+    expect(nodeFailedError(deps, 'guarded')).toBe(
+      'Node `guarded` declared `mutates_checkout: false` but modified the working tree: staged.txt'
+    );
+    expect(existsSync(join(testDir, 'staged.txt'))).toBe(true);
     expect(cleanupWarnings(deps)).toEqual([]);
   });
 
   it('a read-only node that leaves a new untracked file has it moved out with a warning (#6750)', async () => {
     await initRepo(testDir);
-    const deps = await runBashNode('echo scratch > stray.txt', true);
+    const deps = await runBashNode('echo scratch > stray.txt', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
     expect(deps.store.createWorkflowEvent).toHaveBeenCalledWith(
       expect.objectContaining({ event_type: 'node_completed', step_name: 'guarded' })
     );
     expect(deps.store.completeWorkflowRun).toHaveBeenCalled();
     expect(existsSync(join(testDir, 'stray.txt'))).toBe(false);
-    const dest = join(testDir, 'artifacts', 'checkout-scratch', 'guarded', 'stray.txt');
+    const dest = await scratchCopy('guarded', 'stray.txt');
     expect(await readFile(dest, 'utf8')).toBe('scratch\n');
-    expect(cleanupWarnings(deps)).toEqual([
-      {
-        step_name: 'guarded',
-        warnings: [
-          `Node \`guarded\` declared \`mutates_checkout: false\` and left the new untracked file \`stray.txt\`; moved it out of the checkout to \`${dest}\`.`,
-        ],
-      },
-    ]);
+    const [warning, ...others] = cleanupWarnings(deps);
+    expect(others).toEqual([]);
+    expect(warning?.workflow_run_id).toBe('mc-run-id');
+    expect(warning?.step_name).toBe('guarded');
+    expect(warning?.warnings).toHaveLength(1);
+    expect(warning?.warnings[0]).toContain('`stray.txt`');
+    expect(warning?.warnings[0]).toContain(dest);
+  });
+
+  it('a guarded agent that leaves a new untracked file has it moved out of the checkout', async () => {
+    await initRepo(testDir);
+    mockSendQueryDag.mockImplementation(async function* () {
+      await writeFile(join(testDir, 'prev.json'), '{}');
+      yield { type: 'agent_message_chunk', text: 'Verdict: pass.' };
+      yield { type: 'result', sessionId: 'dag-session-id' };
+    });
+    const deps = createMockDeps();
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        platform: createMockPlatform(),
+        conversationId: 'conv-mc',
+        workflowRun: makeWorkflowRun('mc-run-id'),
+        cwd: testDir,
+        workflow: {
+          name: 'guarded-agent',
+          nodes: [
+            {
+              id: 'verdict',
+              kind: 'agent',
+              source: { kind: 'inline', prompt: 'Give a verdict.' },
+              mutates_checkout: false,
+            },
+          ],
+        },
+      })
+    );
+    expect(nodeFailedError(deps, 'verdict')).toBeUndefined();
+    expect(deps.store.completeWorkflowRun).toHaveBeenCalled();
+    expect(existsSync(join(testDir, 'prev.json'))).toBe(false);
+    expect(await readFile(await scratchCopy('verdict', 'prev.json'), 'utf8')).toBe('{}');
+    expect(cleanupWarnings(deps)[0]?.warnings[0]).toContain('`prev.json`');
+  });
+
+  it('a path ignored before the node and untracked after it is not treated as new', async () => {
+    await initRepo(testDir);
+    await writeFile(join(testDir, '.git', 'info', 'exclude'), 'local.txt\n');
+    await writeFile(join(testDir, 'local.txt'), 'before');
+    const deps = await runBashNode(
+      'printf "" > .git/info/exclude && echo after > local.txt',
+      'read-only'
+    );
+    expect(nodeFailedError(deps, 'guarded')).toContain('local.txt');
+    expect(await readFile(join(testDir, 'local.txt'), 'utf8')).toBe('after\n');
+    expect(cleanupWarnings(deps)).toEqual([]);
+  });
+
+  it('an earlier copy of a scratch file is never overwritten', async () => {
+    await initRepo(testDir);
+    const first = await runBashNode('echo one > scratch.txt', 'read-only');
+    const second = await runBashNode('echo two > scratch.txt', 'read-only');
+    expect(nodeFailedError(first, 'guarded')).toBeUndefined();
+    expect(nodeFailedError(second, 'guarded')).toBeUndefined();
+    const root = join(testDir, 'artifacts', 'checkout-scratch', 'guarded');
+    const copies = await Promise.all(
+      (await readdir(root)).map(dir => readFile(join(root, dir, 'scratch.txt'), 'utf8'))
+    );
+    expect(copies.sort()).toEqual(['one\n', 'two\n']);
+  });
+
+  it('a scratch file whose warning cannot be recorded fails the node and stays in place', async () => {
+    await initRepo(testDir);
+    const deps = createMockDeps();
+    const persist = deps.store.persistWorkflowEvent as ReturnType<typeof mock>;
+    const original = persist.getMockImplementation();
+    persist.mockImplementation(async (event: { event_type: string }) => {
+      if (event.event_type === 'workflow_cleanup_warning') throw new Error('store down');
+      return original?.(event);
+    });
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        platform: createMockPlatform(),
+        conversationId: 'conv-mc',
+        workflowRun: makeWorkflowRun('mc-run-id'),
+        cwd: testDir,
+        workflow: {
+          name: 'mc-test',
+          nodes: [
+            {
+              id: 'guarded',
+              kind: 'exec',
+              runtime: 'sh',
+              script: 'touch stray.txt',
+              mutates_checkout: false,
+            },
+          ],
+        },
+      })
+    );
+    expect(nodeFailedError(deps, 'guarded')).toBe(
+      'Node `guarded` declared `mutates_checkout: false` but modified the working tree: stray.txt'
+    );
+    expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
   });
 
   it('names every moved scratch file, beyond the violation list cap', async () => {
     await initRepo(testDir);
-    const deps = await runBashNode('for i in $(seq 1 12); do touch "f$i.txt"; done', true);
+    const deps = await runBashNode('for i in $(seq 1 12); do touch "f$i.txt"; done', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
     const [warning] = cleanupWarnings(deps);
     expect(warning?.warnings).toHaveLength(12);
@@ -184,7 +319,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
 
   it('a tracked edit beside a new untracked file fails and moves nothing', async () => {
     await initRepoWithTracked();
-    const deps = await runBashNode('echo edited > tracked.txt && touch stray.txt', true);
+    const deps = await runBashNode('echo edited > tracked.txt && touch stray.txt', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toBe(
       'Node `guarded` declared `mutates_checkout: false` but modified the working tree: stray.txt, tracked.txt'
     );
@@ -195,7 +330,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
   it('a change to an untracked file that existed before the node fails and moves nothing', async () => {
     await initRepo(testDir);
     await writeFile(join(testDir, 'existing.txt'), 'before');
-    const deps = await runBashNode('echo after > existing.txt', true);
+    const deps = await runBashNode('echo after > existing.txt', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toContain('existing.txt');
     expect(await readFile(join(testDir, 'existing.txt'), 'utf8')).toBe('after\n');
     expect(cleanupWarnings(deps)).toEqual([]);
@@ -204,7 +339,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
   it('a new ignored file is left alone', async () => {
     await writeFile(join(testDir, '.gitignore'), '*.log\n');
     await initRepo(testDir);
-    const deps = await runBashNode('echo x > debug.log', true);
+    const deps = await runBashNode('echo x > debug.log', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
     expect(await readFile(join(testDir, 'debug.log'), 'utf8')).toBe('x\n');
     expect(cleanupWarnings(deps)).toEqual([]);
@@ -216,7 +351,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       Object.assign(new Error('denied'), { code: 'EACCES' })
     );
     try {
-      const deps = await runBashNode('touch stray.txt', true);
+      const deps = await runBashNode('touch stray.txt', 'read-only');
       expect(nodeFailedError(deps, 'guarded')).toBe(
         'Node `guarded` declared `mutates_checkout: false` but modified the working tree: stray.txt'
       );
@@ -232,12 +367,10 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     async () => {
       await writeFile(join(testDir, 'target.txt'), 'target');
       await initRepo(testDir);
-      const deps = await runBashNode('ln -s target.txt link', true);
+      const deps = await runBashNode('ln -s target.txt link', 'read-only');
       expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
       expect(existsSync(join(testDir, 'link'))).toBe(false);
-      expect(
-        await readlink(join(testDir, 'artifacts', 'checkout-scratch', 'guarded', 'link'))
-      ).toBe('target.txt');
+      expect(await readlink(await scratchCopy('guarded', 'link'))).toBe('target.txt');
       expect(await readFile(join(testDir, 'target.txt'), 'utf8')).toBe('target');
     }
   );
@@ -246,7 +379,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     await writeFile(join(testDir, 'tracked.txt'), 'clean');
     await initRepo(testDir);
     await writeFile(join(testDir, 'tracked.txt'), 'dirty');
-    const deps = await runBashNode('printf other > tracked.txt', true);
+    const deps = await runBashNode('printf other > tracked.txt', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toContain('mutates_checkout: false');
     expect(nodeFailedError(deps, 'guarded')).toContain('tracked.txt');
   });
@@ -255,15 +388,11 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     await initRepo(testDir);
     await mkdir(join(testDir, 'untracked'));
     await writeFile(join(testDir, 'untracked', 'before.txt'), 'before');
-    const deps = await runBashNode('touch untracked/after.txt', true);
+    const deps = await runBashNode('touch untracked/after.txt', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
     expect(existsSync(join(testDir, 'untracked', 'after.txt'))).toBe(false);
     expect(await readFile(join(testDir, 'untracked', 'before.txt'), 'utf8')).toBe('before');
-    expect(
-      existsSync(
-        join(testDir, 'artifacts', 'checkout-scratch', 'guarded', 'untracked', 'after.txt')
-      )
-    ).toBe(true);
+    expect(existsSync(await scratchCopy('guarded', 'untracked/after.txt'))).toBe(true);
     expect(cleanupWarnings(deps)[0]?.warnings[0]).toContain('`untracked/after.txt`');
   });
 
@@ -306,13 +435,15 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     await writeFile(join(testDir, 'tracked.txt'), 'clean');
     await initRepo(testDir);
     await writeFile(join(testDir, 'tracked.txt'), 'dirty');
-    expect(nodeFailedError(await runBashNode('echo untouched', true), 'guarded')).toBeUndefined();
+    expect(
+      nodeFailedError(await runBashNode('echo untouched', 'read-only'), 'guarded')
+    ).toBeUndefined();
   });
 
   it('names a dirty path removed from status', async () => {
     await initRepo(testDir);
     await writeFile(join(testDir, 'removed.txt'), 'dirty');
-    expect(nodeFailedError(await runBashNode('rm removed.txt', true), 'guarded')).toContain(
+    expect(nodeFailedError(await runBashNode('rm removed.txt', 'read-only'), 'guarded')).toContain(
       'removed.txt'
     );
   });
@@ -321,7 +452,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     await initRepoWithTracked();
     const deps = await runBashNode(
       'mkdir -p "$ARTIFACTS_DIR" && echo attempt >> "$ARTIFACTS_DIR/attempts" && echo edited > tracked.txt',
-      true,
+      'read-only',
       { max_attempts: 3, delay_ms: 1, on_error: 'all' }
     );
     expect(await readFile(join(testDir, 'artifacts', 'attempts'), 'utf8')).toBe('attempt\n');
@@ -448,7 +579,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       const execFile = git.execFileAsync;
       let statusCalls = 0;
       const exec = spyOn(git, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
-        if (cmd === 'git' && args[0] === 'status') {
+        if (cmd === 'git' && args[0] === 'status' && !args.includes('--ignored=matching')) {
           statusCalls++;
           if (statusCalls === (phase === 'before' ? 1 : 2)) {
             expect(options?.maxBuffer).toBeUndefined();
@@ -461,7 +592,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         return execFile(cmd, args, options);
       });
       try {
-        const deps = await runBashNode('touch stray.txt', true);
+        const deps = await runBashNode('touch stray.txt', 'read-only');
         expect(statusCalls).toBe(phase === 'before' ? 1 : 2);
         expect(await readFile(join(testDir, 'stray.txt'), 'utf8')).toBe('');
         expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
@@ -513,20 +644,23 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     }
   });
 
-  it('an undeclared mutating node is not checked', async () => {
-    await initRepo(testDir);
-    const deps = await runBashNode('touch stray.txt', false);
-    expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
-    expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
-    expect(cleanupWarnings(deps)).toEqual([]);
-  });
+  it.each(['unset', 'mutating'] as const)(
+    'a node with mutates_checkout %s is not checked',
+    async checkout => {
+      await initRepo(testDir);
+      const deps = await runBashNode('touch stray.txt', checkout);
+      expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+      expect(cleanupWarnings(deps)).toEqual([]);
+    }
+  );
 
   it('writes under the engine-owned artifacts dir do not trip the assertion', async () => {
     await initRepo(testDir);
     // executeBashNode injects ARTIFACTS_DIR into the script's environment.
     const deps = await runBashNode(
       'mkdir -p "$ARTIFACTS_DIR" && echo x > "$ARTIFACTS_DIR/out.txt"',
-      true
+      'read-only'
     );
     expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
   });
@@ -535,14 +669,14 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     await initRepo(testDir);
     const deps = await runBashNode(
       'mkdir -p "${ARTIFACTS_DIR}-old" && echo x > "${ARTIFACTS_DIR}-old/out.txt"',
-      true
+      'read-only'
     );
     expect(cleanupWarnings(deps)[0]?.warnings[0]).toContain('`artifacts-old/out.txt`');
     expect(existsSync(join(testDir, 'artifacts-old', 'out.txt'))).toBe(false);
   });
 
   it('outside a git repo the check fails open and the node succeeds', async () => {
-    const deps = await runBashNode('touch stray.txt', true);
+    const deps = await runBashNode('touch stray.txt', 'read-only');
     expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
   });
 
@@ -751,7 +885,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     await initRepo(testDir);
     const deps = await runBashNode(
       'mkdir -p "$ARTIFACTS_DIR/日本語" && echo x > "$ARTIFACTS_DIR/日本語/out.txt"',
-      true
+      'read-only'
     );
     expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
   });

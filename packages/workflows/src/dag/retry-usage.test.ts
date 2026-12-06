@@ -115,16 +115,19 @@ describe('retry usage completeness', () => {
         { ...node, mutates_checkout: false },
         '/unused',
         [],
-        new Map([
-          [
-            'changed',
-            {
-              status: ' M',
-              content: { kind: 'file', value: 'before' },
-              absolute: '/unused/changed',
-            },
-          ],
-        ]),
+        {
+          entries: new Map([
+            [
+              'changed',
+              {
+                status: ' M',
+                content: { kind: 'file', value: 'before' },
+                absolute: '/unused/changed',
+              },
+            ],
+          ]),
+          ignored: [],
+        },
         { ...serializeNodeOutput(execution), costPartial: true },
         deps,
         '/unused',
