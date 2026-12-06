@@ -180,7 +180,7 @@ test.each(['none', 'path', 'proof', 'partial-proof', 'env', 'completed', 'handof
       await git(repo, 'rev-parse', '--verify', created.branchName);
     } else {
       expect(result.releasedWorktrees ?? []).toHaveLength(0);
-      expect(result.cleanupWarnings?.join('\n')).toContain(`claimable run ${other}`);
+      expect(result.cleanupWarnings?.join('\n')).toContain(`run ${String(other).slice(0, 8)} is `);
       expect(existsSync(created.workingPath)).toBe(true);
       expect((await host.records.isolation.getById(env.id))?.status).toBe('active');
     }

@@ -128,6 +128,7 @@ const mockAdoptionMetadata = mock<typeof import('../../db/isolation-environments
 const mockAdoptedEnv = mock(async (): Promise<IsolationEnvironmentRow | null> => makeEnvRow());
 const mockUpdateIsolationStatus = mock(() => Promise.resolve());
 mock.module('../../db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   getById: mockAdoptedEnv,
   updateMetadata: mockAdoptionMetadata,
   createIsolationStore: mock(() => ({

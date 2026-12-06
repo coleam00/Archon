@@ -1,4 +1,9 @@
-import { isGeneratedTaskBranch, type IsolationEnvironmentRow } from '@archon/isolation';
+import {
+  isGeneratedTaskBranch,
+  type CheckoutHolder,
+  type FailedRunRelease,
+  type IsolationEnvironmentRow,
+} from '@archon/isolation';
 import {
   countCommitsNotReachedBy,
   execFileAsync,
@@ -10,92 +15,9 @@ import {
   worktreeExists,
 } from '@archon/git';
 import type { RepoPath } from '@archon/git';
-import * as isolationEnvDb from '../../db/isolation-environments';
-import {
-  getEnvUse,
-  type FailedRunRelease,
-  type WaitingHandoff,
-} from '../../db/isolation-env-users';
+import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
 import { retainsWorkspace } from '../../platforms/registry';
-
-export interface LiveRunBlocker {
-  reason: 'live_run';
-  display: string;
-  runId: string;
-  runStatus: string;
-}
-
-/**
- * A start handed the environment's checkout that has not been admitted yet, or open asks
- * or waits that will hand it to one. Never settleable.
- */
-export type HandoffBlocker = { reason: 'pending_handoff'; display: string } & WaitingHandoff;
-
-/** Something that will still use the environment's checkout. */
-export type UseBlocker = LiveRunBlocker | HandoffBlocker;
-
-/**
- * The use lock removers report, with the refusal text chat, the CLI, and the sweeps
- * share: a workflow run that can still claim the environment — running, pending,
- * paused, or failed-but-resumable — or else a start handed its checkout that still
- * waits. Both come from one read (getEnvUse), so ownership moving between them cannot
- * fall between two reads. Historical conversation references are data, not locks.
- * A lookup failure throws; callers must refuse removal rather than read it as "no use".
- */
-export async function getUseBlocker(envId: string): Promise<UseBlocker | null> {
-  const { owner, handoff } = await getEnvUse(envId);
-  if (owner) return toLiveRunBlocker(owner);
-  return handoff ? toHandoffBlocker(handoff) : null;
-}
-
-/**
- * A running, pending or paused run on the environment, or a start that waits for its
- * checkout: what a removal re-reads once its claim is set (see removeEnvironment). A
- * failed run is left out, because the caller's own check already decided whether its
- * lock holds. Resuming it is refused while the claim is set: `resumeWorkflowRun` locks the
- * checkout's records and reads `claimCheckoutReleased`, the predicate that also refuses a
- * pending run's claim.
- */
-export async function getActiveUseBlocker(envId: string): Promise<UseBlocker | null> {
-  const { releasedOwner, handoff } = await getEnvUse(envId, { kind: 'settled' });
-  if (releasedOwner) return toLiveRunBlocker(releasedOwner);
-  return handoff ? toHandoffBlocker(handoff) : null;
-}
-
-/** The identifiers a log line records for a use lock. */
-export function useBlockerLogFields(blocker: UseBlocker): Record<string, string> {
-  if (blocker.reason === 'live_run') return { runId: blocker.runId, runStatus: blocker.runStatus };
-  const { reason: _reason, display: _display, ...handoff } = blocker;
-  return handoff;
-}
-
-function toHandoffBlocker(handoff: WaitingHandoff): HandoffBlocker {
-  return { reason: 'pending_handoff', display: handoffDisplay(handoff), ...handoff };
-}
-
-function handoffDisplay(handoff: WaitingHandoff): string {
-  const from = `run ${handoff.fromRunId.slice(0, 8)}`;
-  switch (handoff.waitingFor) {
-    case 'capacity':
-      return `start request ${handoff.requestId} handed this checkout by ${from} is queued (archon trigger withdraw ${handoff.requestId} releases it)`;
-    case 'preparation':
-      return `a start handed this checkout by ${from} is being prepared (receipt ${handoff.receiptId}, binding ${handoff.bindingId})`;
-    case 'asks':
-      return `${from} left open asks that will hand over this checkout (answer or withdraw them; archon workflow runs --item ${handoff.itemKey} lists them)`;
-    case 'waits':
-      return `${from} left open waits that will hand over this checkout (archon workflow runs --item ${handoff.itemKey} lists them)`;
-  }
-}
-
-function toLiveRunBlocker(run: { id: string; status: string }): LiveRunBlocker {
-  return {
-    reason: 'live_run',
-    display: `run ${run.id.slice(0, 8)} is ${run.status}`,
-    runId: run.id,
-    runStatus: run.status,
-  };
-}
 
 /**
  * What a cleanup sweep has established about an environment's outcome. A failed
@@ -117,10 +39,14 @@ export interface ReleasedFailedRun {
   reason: FailedRunReleaseReason;
 }
 
+/**
+ * `free` and `released` carry the settlement's release of a failed run, which the removal
+ * claim (withCheckoutRemoval) must apply when it reads the holders again.
+ */
 export type CleanupRunLock =
-  | { kind: 'free' }
-  | { kind: 'locked'; blocker: UseBlocker }
-  | ({ kind: 'released' } & ReleasedFailedRun)
+  | { kind: 'free'; release: FailedRunRelease | undefined }
+  | { kind: 'locked'; blocker: CheckoutHolder }
+  | ({ kind: 'released'; release: FailedRunRelease } & ReleasedFailedRun)
   | { kind: 'unpushed'; runId: string | null; commits: number; display: string };
 
 const RELEASE_REASONS: Record<
@@ -133,20 +59,18 @@ const RELEASE_REASONS: Record<
 };
 
 /**
- * The run lock a cleanup sweep must respect. Running, pending, and paused runs
- * always lock. A failed run locks until the sweep's settlement releases it (#4090):
- * Git integration, a merged or explicitly included closed PR, or inactivity past
- * the stale window. The run row is left as it is.
+ * The run lock a cleanup sweep must respect, read before its removal claim to report
+ * early: the checkout's holders (readCheckoutHolders), with the sweep's settlement of a
+ * failed run applied. Running, pending, and paused runs always hold. A failed run holds
+ * until the settlement releases it (#4090): Git integration, a merged or explicitly
+ * included closed PR, or inactivity past the stale window. The run row is left as it is.
+ * A start handed the checkout, or asks or waits that will hand it on, hold whatever the
+ * settlement: no outcome of the run that handed it releases the stage it started.
  *
  * Removal force-deletes a branch Archon created, so neither age nor `on-remote`
  * removes an environment whose worktree HEAD or branch holds a commit on no remote
  * ref, whether or not a run owns it: that work stays until an operator removes it
  * explicitly. Merged or closed-PR settlement already proved coverage of both local tips.
- *
- * A start handed the checkout that still waits, or asks or waits that will hand it on,
- * lock whatever the settlement: no outcome of the run that handed it releases the stage
- * it started. Runs, the settled runs and waiting starts come from one read, for the
- * reason getUseBlocker gives.
  */
 export async function getCleanupRunLock(
   env: { id: string; working_path: string; branch_name: string | null },
@@ -154,25 +78,25 @@ export async function getCleanupRunLock(
   settlement: CleanupSettlement
 ): Promise<CleanupRunLock> {
   const release = failedRunRelease(settlement);
-  const { owner, releasedOwner, handoff } = await getEnvUse(env.id, release);
-  // A non-settleable owner locks; a settleable one locks unless a release applies to
-  // every owner (releasedOwner is what is left once it applies).
-  const lock =
-    owner && release && isolationEnvDb.isSettleableRunStatus(owner.status) ? releasedOwner : owner;
-  if (lock) return { kind: 'locked', blocker: toLiveRunBlocker(lock) };
-  if (handoff) return { kind: 'locked', blocker: toHandoffBlocker(handoff) };
+  const { holder, releasedRun } = await readCheckoutHolders(env.id, { release });
+  if (holder) return { kind: 'locked', blocker: holder };
   const commits =
     'remoteTips' in settlement
       ? await countUnpushedCommits(env, repoPath, await settlement.remoteTips(repoPath))
       : 0;
-  if (commits > 0) return toUnpushedLock(env, owner?.id ?? null, commits);
-  // Without a release every owner locked above, so an `on-remote` settlement has none here.
-  return owner && settlement.kind !== 'on-remote'
-    ? { kind: 'released', runId: owner.id, reason: RELEASE_REASONS[settlement.kind] }
-    : { kind: 'free' };
+  if (commits > 0) return toUnpushedLock(env, releasedRun?.id ?? null, commits);
+  // `on-remote` releases nothing, so a run it found already holds above.
+  return releasedRun && release && settlement.kind !== 'on-remote'
+    ? {
+        kind: 'released',
+        release,
+        runId: releasedRun.id,
+        reason: RELEASE_REASONS[settlement.kind],
+      }
+    : { kind: 'free', release };
 }
 
-/** What a settlement releases of a failed owner's lock: nothing for `on-remote`. */
+/** What a settlement releases of a failed run's hold: nothing for `on-remote`. */
 function failedRunRelease(settlement: CleanupSettlement): FailedRunRelease | undefined {
   switch (settlement.kind) {
     case 'stale':
@@ -296,17 +220,22 @@ async function listAdvertisedTips(repo: RepoPath, remote: string): Promise<strin
 /** Why an environment cannot be removed. */
 export type RemovalBlocker =
   | { reason: 'uncommitted_changes'; display: string }
-  | UseBlocker
+  | CheckoutHolder
   | { reason: 'unpushed_commits'; display: string; runId: string | null };
 
 export type RemovalCheck =
   | { blocker: RemovalBlocker }
-  | { blocker: null; released: ReleasedFailedRun | null };
+  | {
+      blocker: null;
+      released: ReleasedFailedRun | null;
+      /** The settlement's release of a failed run; the removal claim applies it too. */
+      release: FailedRunRelease | undefined;
+    };
 
 /**
  * Whether a sweep may remove the environment. Checks uncommitted changes first
  * (avoids a DB query when changes are present), then the run lock. Historical
- * conversation references are data, not locks; see getLiveRunOwningEnv.
+ * conversation references are data, not locks.
  */
 export async function checkRemoval(
   env: { id: string; working_path: string; branch_name: string },
@@ -320,9 +249,13 @@ export async function checkRemoval(
   const lock = await getCleanupRunLock(env, repoPath, settlement);
   switch (lock.kind) {
     case 'free':
-      return { blocker: null, released: null };
+      return { blocker: null, released: null, release: lock.release };
     case 'released':
-      return { blocker: null, released: { runId: lock.runId, reason: lock.reason } };
+      return {
+        blocker: null,
+        released: { runId: lock.runId, reason: lock.reason },
+        release: lock.release,
+      };
     case 'locked':
       return { blocker: lock.blocker };
     case 'unpushed':

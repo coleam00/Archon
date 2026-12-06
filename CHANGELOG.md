@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Unless the operator forces it, no route removes a worktree something still holds. Every removal (cleanup sweeps, `archon isolation cleanup` and `complete`, chat `/worktree remove`, abandon, completion release, listing's reconciliation of a vanished checkout, project deletion) claims the worktree and then reads its holders inside the claim: a run that can still act on it, a start handed it, or an ended run's open asks or waits that will hand it on. Before, most routes checked only before the claim, abandon and completion release checked runs only, and project deletion checked nothing, so a run that started in between, or a checkout an open ask had promised, could be removed. (#6778)
 - `archon validate workflows` warns for every node field the node's provider will ignore, with the warning a run sends: `effort` (declared or from a tier), `maxBudgetUsd`, `fallbackModel`, `sandbox`, `settingSources`, configured env vars and `webSearchMode`, besides hooks, inline agents and tool restrictions. It warned only for the last three before, so a Codex node with `maxBudgetUsd` validated clean and ran without its budget cap. The validator now asks the run's own provider resolution and capability decisions instead of keeping copies. (#6789)
 - A GitHub token refresh that finishes after the user disconnected or reconnected no longer writes the old grant back. Disconnect stays disconnected, and a reconnect as another account keeps that account's row. (#6796)
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
@@ -28,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `DELETE /api/codebases/{id}` takes an optional `force` query parameter (`true` or `false`, default `false`) and answers 409 with the holder named, removing nothing, while a run, a start handed a worktree, or open asks or waits hold one of the project's worktrees, or a run works without a worktree in the clone Archon would delete. API clients that deleted projects with live work now get the 409; send `?force=true` to remove the checkouts anyway (force skips only the holder check: active containers and a worktree with uncommitted work still keep the project). Chat `/remove-project` runs the same deletion: it now also removes the project's worktrees and, for a project Archon cloned, its clone; before, it left them on disk with nothing pointing at them. (#6778)
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
 
 ### Removed
