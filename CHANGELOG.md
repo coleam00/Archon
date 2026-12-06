@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Setup and the Settings page count Codex as authenticated from the server environment when `CODEX_API_KEY` is set, and no longer when only `OPENAI_API_KEY` is set, which Codex ignores. Claude also counts `ANTHROPIC_AUTH_TOKEN`. A provider's credential spec now names the env vars it reads (`envVars`), and readiness checks only those. (#6804)
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
 ### Changed
 
