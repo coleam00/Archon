@@ -1,11 +1,7 @@
 /** `archon trigger check`: what every binding this install can start would do, read only. */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  getTriggersPath,
-  readOnBindings,
-  runEndedTriggerCheck,
-  type OnBinding,
-} from '@archon/core/workflows/run-ended';
+import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
+import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
