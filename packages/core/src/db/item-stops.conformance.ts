@@ -521,7 +521,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test("one changed run that does not read keeps no other changed run's stop out of the read", async () => {
+  test('a changed run that does not read keeps no other stop out of the read, and still names its item', async () => {
     const harness = await makeHarness();
     try {
       const stop = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-1');
@@ -536,6 +536,36 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       expect(read).toContainEqual(expect.objectContaining({ ref: `stopped:${stop}` }));
       // The unreadable run is reported in its place, as the whole read reports it.
       expect(read).toContainEqual({ type: 'degraded', reason: 'run_unreadable', runId: broken });
+
+      // A changed run whose row does not read still names its item: the run that ended pr-4
+      // releases the stop on pr-3, which depends on pr-4, on that tick.
+      const projectKey = projectKeyForCodebase(
+        { name: 'conformance', default_cwd: '/conformance' },
+        ''
+      );
+      await harness.store.recordItemLink({
+        projectKey,
+        fromKey: 'pr-3',
+        toKey: 'pr-4',
+        kind: 'depends_on',
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        fromRun: null,
+      });
+      const waiting = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-3');
+      const finisher = await createOnItem(harness, 'deliver', 'pr-4');
+      await harness.store.claimPendingWorkflowRun(finisher);
+      await harness.store.completeWorkflowRun(finisher, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'enum', value: 'close' },
+        end: { reason: "Workflow 'deliver' ended the item with outcome 'close'", node: 'decide' },
+      });
+      await harness.db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
+        JSON.stringify({ conversationId: 7 }),
+        finisher,
+      ]);
+      const released =
+        (await itemDeps(harness).queue.itemsWithoutRun?.({ shown: [], changed: [finisher] })) ?? [];
+      expect(released).toContainEqual(expect.objectContaining({ ref: `stopped:${waiting}` }));
     } finally {
       await harness.close();
     }

@@ -65,6 +65,26 @@ export async function getWorkflowRunsByIds(ids: readonly string[]): Promise<Work
   }
 }
 
+/**
+ * The items the runs with these ids are on, each once. Only `item_id` is read, so a run whose
+ * row does not normalize (an unreadable origin, say) still names its item.
+ */
+export async function getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]> {
+  const unique = [...new Set(ids)];
+  const items = new Set<string>();
+  for (let start = 0; start < unique.length; start += RUN_ID_CHUNK) {
+    const chunk = unique.slice(start, start + RUN_ID_CHUNK);
+    const placeholders = chunk.map((_, index) => `$${String(index + 1)}`).join(', ');
+    const result = await pool.query<{ item_id: string }>(
+      `SELECT DISTINCT item_id FROM remote_agent_workflow_runs
+        WHERE id IN (${placeholders}) AND item_id IS NOT NULL`,
+      chunk
+    );
+    for (const row of result.rows) items.add(String(row.item_id));
+  }
+  return [...items];
+}
+
 export async function getWorkflowRunForAttention(
   id: string
 ): Promise<AttentionRead<WorkflowRun> | null> {

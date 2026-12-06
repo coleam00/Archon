@@ -240,7 +240,7 @@ export type StoppedItemStore = Pick<
   | 'getCodebase'
   | 'getItemMerge'
   | 'listItemLinks'
-  | 'getWorkflowRunForAttention'
+  | 'getWorkflowRunItemIds'
 > &
   ItemEndStore;
 
@@ -380,24 +380,19 @@ export async function stoppedItems(
 /**
  * The stops a watch read covers: those of its shown and changed runs, and, on the items of
  * the changed runs, those a change there can show or hide (`itemsAffectedBy`). A quiet read
- * reads no links. Each changed run is read on its own, so one whose row does not read names
- * no item but keeps the others' stops in the read; its own stop is reported unreadable by the
- * stop read, which it is named in.
+ * reads no links. The changed runs' items are read from their `item_id` alone, so a run whose
+ * row does not otherwise read still names its item; its own stop is reported unreadable by
+ * the stop read, which it is named in.
  */
 async function stoppedRunsScope(
   store: StoppedItemStore,
   { shown, changed }: AttentionScope
 ): Promise<StoppedItemRunsScope> {
   if (changed.length === 0) return { runs: shown, items: [] };
-  const changedItems: string[] = [];
-  for (const runId of new Set(changed)) {
-    const run = await store.getWorkflowRunForAttention(runId);
-    if (run !== null && !isAttentionDegraded(run) && run.item_id !== null)
-      changedItems.push(run.item_id);
-  }
+  const changedItems = await store.getWorkflowRunItemIds(changed);
   return {
     runs: [...new Set([...shown, ...changed])],
-    items: await itemsAffectedBy(store, [...new Set(changedItems)]),
+    items: await itemsAffectedBy(store, changedItems),
   };
 }
 

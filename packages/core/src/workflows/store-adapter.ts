@@ -51,6 +51,7 @@ import { pendingRunSlotFull } from '../db/resource-slots';
 import { acceptStartReceipt } from '../db/start-receipt-writes';
 import { createWakeMapping } from './wake-start';
 import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
+import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
@@ -426,6 +427,7 @@ export function createWorkflowStore(): IWorkflowStore {
     recordWorkflowRunCheckoutBaseline: workflowDb.recordWorkflowRunCheckoutBaseline,
     getWorkflowRun: workflowDb.getWorkflowRun,
     getWorkflowRunsByIds: workflowDb.getWorkflowRunsByIds,
+    getWorkflowRunItemIds,
     getWorkflowRunForAttention: workflowDb.getWorkflowRunForAttention,
     findChildRuns: workflowDb.findChildRuns,
     getRunAncestry: workflowDb.getRunAncestry,

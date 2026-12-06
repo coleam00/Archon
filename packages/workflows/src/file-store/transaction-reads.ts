@@ -23,6 +23,7 @@ type TransactionReads = Pick<
   | 'listDueWorkflowContinuations'
   | 'getWorkflowRun'
   | 'getWorkflowRunsByIds'
+  | 'getWorkflowRunItemIds'
   | 'getWorkflowRunForAttention'
   | 'getWorkflowRunStatus'
   | 'listWorkflowEvents'
@@ -131,6 +132,9 @@ export function createTransactionReads(
     getWorkflowRun: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunsByIds: async ids =>
       structuredClone([...new Set(ids)].flatMap(id => runs.get(id) ?? [])),
+    getWorkflowRunItemIds: async ids => [
+      ...new Set(ids.flatMap(id => runs.get(id)?.item_id ?? [])),
+    ],
     getWorkflowRunForAttention: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunStatus: async id => runs.get(id)?.status ?? null,
     listWorkflowEvents: async (id, options) =>
