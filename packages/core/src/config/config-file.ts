@@ -287,13 +287,11 @@ export async function readConfigFileAt(
 }
 
 /**
- * One top-level key of `~/.archon/config.yaml`, checked by that key's own schema field and
- * nothing else; undefined when the file or the key is absent. Invalid YAML still throws.
+ * The `store` setting of `~/.archon/config.yaml`, checked by its own schema field and nothing
+ * else, for CLI route preflight. Undefined only when the file or the key is absent: a blank
+ * `store:` is refused like any other wrong value. Invalid YAML still throws.
  */
-export async function readGlobalConfigKey<K extends keyof GlobalConfig>(
-  configPath: string,
-  key: K
-): Promise<GlobalConfig[K] | undefined> {
+export async function readStoreSetting(configPath: string): Promise<GlobalConfig['store']> {
   let content: string;
   try {
     content = await readFile(configPath, 'utf-8');
@@ -302,16 +300,13 @@ export async function readGlobalConfigKey<K extends keyof GlobalConfig>(
     throw error;
   }
   const raw = parseConfigMapping(content, configPath, 'global');
-  if (!Object.hasOwn(raw, key) || raw[key] === null) return undefined;
-  const field = globalConfigFileSchema.shape[key];
-  const result = field.safeParse(raw[key]);
+  if (!Object.hasOwn(raw, 'store')) return undefined;
+  const result = globalConfigFileSchema.shape.store.safeParse(raw.store);
   if (!result.success) {
-    const detail = result.error.issues
-      .map(issue => `${[key, ...issue.path.map(String)].join('.')}: ${issue.message}`)
-      .join('; ');
-    throw new InvalidConfigError(blockLabel(key), configPath, detail);
+    const detail = result.error.issues.map(issue => `store: ${issue.message}`).join('; ');
+    throw new InvalidConfigError(blockLabel('store'), configPath, detail);
   }
-  return result.data as GlobalConfig[K];
+  return result.data;
 }
 
 /** Describe a warning for an operator: the key path and why it does nothing. */

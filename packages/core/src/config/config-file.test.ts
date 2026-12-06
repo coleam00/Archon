@@ -1,5 +1,8 @@
 // @archon-test-isolated
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { join } from 'path';
+import { clearRegistry } from '@archon/providers';
+import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { clearLoggedConfigWarnings, validateConfigMapping } from './config-file';
 import { loadConfig, loadGlobalConfig, loadRepoConfig } from './config-loader';
 import { loadResourceCapacities, loadRunLimit } from './concurrency-config';
@@ -212,5 +215,81 @@ describe('config file schema', () => {
   test('a repository process-scoped setting is refused for its scope before its value is checked', async () => {
     files('', 'assistants:\n  pi:\n    maxConcurrent: not-a-number\n');
     await expect(loadRepoConfig('/repo')).rejects.toThrow('~/.archon/config.yaml');
+  });
+
+  describe('a refusal never repeats the configured value and names the file', () => {
+    const token = 'synthetic-secret-token-7f3a';
+    const globalFile = join(archonHome, 'config.yaml');
+
+    async function refusal(read: () => Promise<unknown>): Promise<string> {
+      const error = await read().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(Error);
+      return (error as Error).message;
+    }
+
+    test('malformed YAML with a secret under env', async () => {
+      files('', `env:\n  TOKEN: ${token}\n  broken: [\n`);
+      const message = await refusal(() => loadRepoConfig('/repo'));
+      expect(message).toContain(join('/repo', '.archon', 'config.yaml'));
+      expect(message).not.toContain(token);
+    });
+
+    test('an invalid store read by CLI route preflight', async () => {
+      files(`store: ${token}\n`);
+      const message = await refusal(() => loadStoreKindSetting());
+      expect(message).toContain(globalFile);
+      expect(message).not.toContain(token);
+    });
+
+    test('a default assistant no provider registers', async () => {
+      files(`defaultAssistant: ${token}\n`);
+      const message = await refusal(() => loadConfig());
+      expect(message).toContain(globalFile);
+      expect(message).toContain('defaultAssistant');
+      expect(message).not.toContain(token);
+    });
+
+    test('a repository assistant no provider registers', async () => {
+      files('', `assistant: ${token}\n`);
+      const message = await refusal(() => loadConfig('/repo'));
+      expect(message).toContain('assistant');
+      expect(message).not.toContain(token);
+    });
+
+    test('a whitespace docs path is logged by key, not by value', async () => {
+      files('', 'docs:\n  path: "   "\n');
+      mockLogger.warn.mockClear();
+      await loadConfig('/repo');
+      expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('"   "');
+    });
+  });
+
+  test('a blank store is refused by CLI route preflight; an absent one is the database', async () => {
+    files('store:\n');
+    await expect(loadStoreKindSetting()).rejects.toThrow('store');
+    files('botName: Archon\n');
+    await expect(loadStoreKindSetting()).resolves.toBe('database');
+  });
+
+  describe('with Pi not registered', () => {
+    beforeEach(() => clearRegistry());
+    afterEach(() => {
+      clearRegistry();
+      registerBuiltinProviders();
+      registerCommunityProviders();
+    });
+
+    test.each([['"2"'], [''], ['0']])(
+      "admission refuses a Pi cap of %s through Pi's own schema",
+      async value => {
+        files(`assistants:\n  pi:\n    maxConcurrent: ${value}\n`);
+        await expect(loadProviderConcurrencyCaps()).rejects.toThrow('assistants.pi.maxConcurrent');
+      }
+    );
+
+    test("an unregistered provider's other settings load untouched", async () => {
+      files('assistants:\n  pi:\n    model: some-model\n    futureSetting: 1\n');
+      await expect(loadProviderConcurrencyCaps()).resolves.toEqual(new Map());
+    });
   });
 });

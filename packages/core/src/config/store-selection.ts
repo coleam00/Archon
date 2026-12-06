@@ -1,7 +1,7 @@
 import { getArchonConfigPath, type ArchonStoreKind } from '@archon/paths';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { WorkflowStoreKind } from '@archon/workflows/store';
-import { logConfigWarnings, readConfigFileAt, readGlobalConfigKey } from './config-file';
+import { logConfigWarnings, readConfigFileAt, readStoreSetting } from './config-file';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
 import { loadRunLimit } from './concurrency-config';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
@@ -28,7 +28,7 @@ export async function loadStoreSelection(): Promise<WorkflowStoreKind> {
  * settings repair commands fix one, so neither may be blocked before it runs.
  */
 export async function loadStoreKindSetting(): Promise<WorkflowStoreKind> {
-  const selected = (await readGlobalConfigKey(getArchonConfigPath(), 'store')) ?? 'database';
+  const selected = (await readStoreSetting(getArchonConfigPath())) ?? 'database';
   if (selected === 'files') refuseDatabaseUrl();
   return selected;
 }

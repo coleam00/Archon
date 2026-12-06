@@ -6,7 +6,7 @@ import {
   DEFAULT_TOOL_CALL_ATTENTION_MS,
   liveWorkflowPolicy,
 } from '@archon/workflows/schemas/run-config';
-import { createLogger } from '@archon/paths';
+import { createLogger, getArchonConfigPath } from '@archon/paths';
 import { getRegisteredPlatformPolicies } from '../platforms/registry';
 import { InvalidConfigError } from './config-validation';
 import type {
@@ -29,6 +29,14 @@ function getLog(): ReturnType<typeof createLogger> {
 /** The host registers providers before loading configuration. */
 function getRegisteredProviderNames(): string[] {
   return getRegisteredProviders().map(p => p.id);
+}
+
+/** Why a config key's provider is refused, without repeating the configured value. */
+function unregisteredProviderDetail(key: string): string {
+  const registered = getRegisteredProviderNames();
+  return `${key}: expected a registered provider (${
+    registered.length > 0 ? registered.join(', ') : 'none registered'
+  }); add one with \`archon provider add\``;
 }
 
 /**
@@ -214,8 +222,8 @@ export function mergeGlobalConfig(defaults: MergedConfig, global: GlobalConfig):
     } else {
       throw new InvalidConfigError(
         'Invalid defaultAssistant',
-        '~/.archon/config.yaml',
-        missingProviderMessage(providerRegistry, global.defaultAssistant)
+        getArchonConfigPath(),
+        unregisteredProviderDetail('defaultAssistant')
       );
     }
   }
@@ -266,7 +274,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
       throw new InvalidConfigError(
         'Invalid assistant',
         '.archon/config.yaml',
-        missingProviderMessage(providerRegistry, repo.assistant)
+        unregisteredProviderDetail('assistant')
       );
     }
   }
@@ -340,7 +348,7 @@ function mergeRepoWorktreeSettings(result: MergedConfig, repo: RepoConfig): void
     if (trimmed) {
       result.docsPath = trimmed;
     } else {
-      getLog().warn({ rawValue: repo.docs.path }, 'config.docs_path_whitespace_ignored');
+      getLog().warn({ key: 'docs.path' }, 'config.docs_path_whitespace_ignored');
     }
   }
 }
