@@ -987,8 +987,10 @@ the owner forks the newest such node instead, so it carries that node's turns to
 [Chains of resumers](/reference/workflow-language/#chains-of-resumers)).
 Each later owner turn forks the owner's own last completed turn, so the branch keeps every
 completed turn and never a failed or rejected attempt. Once the
-group completes, a node after it that resumes `implement` continues the owner's final
-session. Reviewers
+group completes, a node after it that resumes `implement` continues the latest session the
+group's owners of `implement` continued, an owner in a nested group included. When owners
+diverged, it continues their last shared session and the group's node record names the
+branches it gave up. Reviewers
 start fresh and cannot replace the owner's cursor. Explicit named ownership also wins
 over `fresh_context` and parallel-layer resets. Multiple owners fork separate branches;
 a skipped owner keeps its cursor, or waits to fork until its first executed turn.

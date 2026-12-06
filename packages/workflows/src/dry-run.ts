@@ -217,8 +217,8 @@ function createDryRunContext(
     sessionScope: {
       nodes: options.workflow.nodes,
       entry: new Map(),
-      ownerCursors: undefined,
-      exported: new Set(),
+      handles: new Map(),
+      bodyCursors: undefined,
     },
   };
 }

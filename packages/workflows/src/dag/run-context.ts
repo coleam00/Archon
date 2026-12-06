@@ -21,13 +21,14 @@ import type {
   NodeOutput,
   SandboxSettings,
   SessionCursor,
+  SessionLineageEntry,
   WebSearchMode,
   WorkflowNodeSession,
   WorkflowRun,
 } from '../schemas';
 import type { DagResumeSnapshot, PersistedNodeOutput, PriorFailedNode } from '../store';
 import type { RunBudgetLedger } from '../run-budget';
-import type { ResumeLineage } from './resume-lineage';
+import { isExportedSessionKey, type ResumeLineage } from './resume-lineage';
 import type { ModelAliasPreset, ResolvedAiProfile, TierName } from '../model-validation';
 import type { ExecutionContext, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { LoopBodyScope } from './loop-scope';
@@ -66,6 +67,10 @@ export interface LayerNodeResult {
   sessionProvider?: string;
   /** The model the node resolved to, when it resolved one; recorded with its session. */
   sessionModel?: string;
+  /** For a named resume: the sessions the one it completed in was forked from, oldest first. */
+  sessionLineage?: readonly SessionLineageEntry[];
+  /** For a named resume: the branch sessions its chain joined and gave up. */
+  sessionResolves?: readonly string[];
 }
 
 /**
@@ -382,4 +387,17 @@ export function sessionCheckpoint(
       provider_session_id: sessionId,
     });
   };
+}
+
+/**
+ * The session a named resume in this scope may fork under `key`: a completed node's, or a
+ * group's export. Inside a body an export lives with the owner cursors, which every pause
+ * persists; an owner's own cursor is never found this way, so a body walk sees only the
+ * turns of the current iteration.
+ */
+export function forkableHandle(ctx: RunLayersContext, key: string): SessionCursor | undefined {
+  return (
+    ctx.nodeSessionHandles?.get(key) ??
+    (isExportedSessionKey(key) ? ctx.bodySessionCursors?.get(key) : undefined)
+  );
 }

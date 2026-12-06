@@ -11,8 +11,8 @@ import { loopBodyStepNamePrefix, resolvedBodyNodes } from '../../../graph-plan';
 import { type ModelAliasPreset, type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
-import { beginExecution, type RunLayersContext } from '../../run-context';
-import { directResumeOwners } from '../../resume-lineage';
+import { beginExecution, forkableHandle, type RunLayersContext } from '../../run-context';
+import { groupExports, resolveResumeLineage } from '../../resume-lineage';
 import type {
   InterruptedIteration,
   LoopGroupBodyResult,
@@ -160,6 +160,9 @@ async function recordGroupResult(
       diagnostics: {
         loopIterations: result.loopIterations,
         ...(result.maxIterations !== undefined ? { maxIterations: result.maxIterations } : {}),
+        ...(result.sessionDroppedBranches !== undefined
+          ? { sessionDroppedBranches: result.sessionDroppedBranches }
+          : {}),
       },
     })
   );
@@ -226,21 +229,50 @@ async function executeLoopGroupBody(
     ),
   };
   const result = await runGroupBody(run);
-  if (result.state === 'completed') exportOwnerSessions(run);
-  return result;
+  if (result.state !== 'completed') return result;
+  const dropped = await publishGroupExports(run);
+  return dropped.length > 0 ? { ...result, sessionDroppedBranches: dropped } : result;
 }
 
 /**
- * A completed group's owners' final sessions become forkable for the nodes after it, as
- * resumers of their source (#6470). The owner cursors are the ones a pause persists and
- * restores, so a group that completes after a resume exports the same sessions. A failed
- * or suspended group exports nothing.
+ * A completed group counts as a resumer for the nodes after it (#6470): for each outside
+ * source it publishes the session `groupExports` resolves from what its owners forked.
+ * At top level the export becomes a handle and a checkpoint row, which run resume restores
+ * once the group completed. Inside an enclosing body it joins that body's owner cursors,
+ * which every pause of the enclosing group persists, so it survives an approval there. A
+ * failed or suspended group exports nothing.
  */
-function exportOwnerSessions({ ctx, node, resume }: LoopGroupRun): void {
-  for (const { ownerId } of directResumeOwners(node)) {
-    const cursor = resume.bodySessionCursors?.get(ownerId);
-    if (cursor !== undefined) ctx.nodeSessionHandles?.set(`${node.id}.${ownerId}`, cursor);
+async function publishGroupExports({ ctx, node, resume }: LoopGroupRun): Promise<string[]> {
+  const scopeNodes = ctx.layers.flat();
+  const { exports, dropped } = groupExports(node, resume.bodySessionCursors, sourceId => {
+    const { forkKey } = resolveResumeLineage(
+      scopeNodes,
+      node.id,
+      sourceId,
+      key => forkableHandle(ctx, key) !== undefined,
+      ctx.resumeEntryLineages?.get(sourceId)
+    );
+    return forkableHandle(ctx, forkKey);
+  });
+  const inBody = ctx.loopGroupPath.length > 0;
+  for (const { key, sourceId, cursor } of exports) {
+    if (inBody) {
+      // A source of the enclosing body is forked afresh each iteration, never carried.
+      if (!scopeNodes.some(n => n.id === sourceId)) ctx.bodySessionCursors?.set(key, cursor);
+      continue;
+    }
+    await ctx.deps.store.upsertWorkflowRunNodeSession({
+      workflow_run_id: ctx.workflowRun.id,
+      node_id: ctx.stepNamePrefix + key,
+      provider: cursor.provider,
+      provider_session_id: cursor.sessionId,
+    });
+    ctx.nodeSessionHandles?.set(key, cursor);
   }
+  if (dropped.length > 0) {
+    getLog().info({ nodeId: node.id, dropped }, 'dag.session_branches_dropped');
+  }
+  return [...dropped];
 }
 
 async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {

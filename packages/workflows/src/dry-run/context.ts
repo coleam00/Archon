@@ -31,12 +31,13 @@ import {
   isWaitNode,
   isWorkflowNode,
   type DagNode,
+  type SessionCursor,
   type NodeOutput,
   type SkipCause,
   type ResolvedWorkflow,
 } from '../schemas';
 import type { DryRunNodeType, DryRunResolution, DryRunTraceEntry } from './schemas';
-import type { ResumeLineage } from '../dag/resume-lineage';
+import { isExportedSessionKey, type ResumeLineage } from '../dag/resume-lineage';
 import {
   assertAuthoredStubSatisfiesSchema,
   generatedStubFor,
@@ -147,19 +148,26 @@ export interface DryRunSessionScope {
   nodes: readonly DagNode[];
   /** Per outside source, the lineage the enclosing group was reached with. */
   entry: ReadonlyMap<string, ResumeLineage>;
-  /** Inside a body: the owners that already hold a session in this group invocation. */
-  ownerCursors: Set<string> | undefined;
-  /** Owner sessions exported by groups that completed in this graph. */
-  exported: Set<string>;
+  /** Simulated sessions of the resumers this scope completed, and the exports it can see. */
+  handles: Map<string, SessionCursor>;
+  /** Inside a body: owner cursors and nested exports, kept across the group's iterations. */
+  bodyCursors: Map<string, SessionCursor> | undefined;
 }
 
-/** A simulated node left a session another node may fork: it completed, or a group exported it. */
-export function dryRunLeftSession(
+/**
+ * The simulated session a named resume may fork under `key`, read as the executor reads
+ * `forkableHandle`. A completed node that resumed nothing stands for itself by its key.
+ */
+export function dryRunHandle(
   key: string,
   outputs: ReadonlyMap<string, NodeOutput>,
   scope: DryRunSessionScope
-): boolean {
-  return outputs.get(key)?.state === 'completed' || scope.exported.has(key);
+): SessionCursor | undefined {
+  return (
+    scope.handles.get(key) ??
+    (isExportedSessionKey(key) ? scope.bodyCursors?.get(key) : undefined) ??
+    (outputs.get(key)?.state === 'completed' ? { sessionId: key, provider: 'dry-run' } : undefined)
+  );
 }
 
 export async function loadDryRunCommand(

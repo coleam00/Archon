@@ -232,6 +232,7 @@ export {
   workflowRunOutcomeSchema,
   workflowWaitContextSchema,
   sessionCursorSchema,
+  type SessionLineageEntry,
   bodySessionCursorsSchema,
   bodySessionCursorAncestrySchema,
   type BodySessionCursorAncestry,

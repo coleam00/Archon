@@ -279,7 +279,14 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
     const store = await fixture.runAddressableWorkflow(nodes);
     const pause = (store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>).mock
       .calls[0]?.[1];
-    expect(pause?.bodySessionCursors).toEqual({ owner: { sessionId: 'O1', provider: 'claude' } });
+    // The owner's first turn forked `source`, and its cursor records that (#6470).
+    expect(pause?.bodySessionCursors).toEqual({
+      owner: {
+        sessionId: 'O1',
+        provider: 'claude',
+        lineage: [{ key: 'source', sessionId: 'S', provider: 'claude' }],
+      },
+    });
     const resumedStore = createMockStore();
     await executeDagWorkflow(
       dagOptions({
@@ -357,7 +364,13 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
       await fixture.runAddressableWorkflow(nodes, firstStore);
       const metadata = JSON.parse(JSON.stringify(firstStore.getState().metadata));
       const paused = boundary === 'gate' ? metadata.approval : metadata.wait;
-      expect(paused.bodySessionCursors).toEqual({ owner: { sessionId: 'O1', provider: 'claude' } });
+      expect(paused.bodySessionCursors).toEqual({
+        owner: {
+          sessionId: 'O1',
+          provider: 'claude',
+          lineage: [{ key: 'source', sessionId: 'S', provider: 'claude' }],
+        },
+      });
       if (boundary === 'gate') paused.resolved = 'approved';
       if (boundary === 'time') paused.resumeAt = '2020-01-01T00:00:00.000Z';
       if (boundary === 'event') paused.signaledAt = new Date().toISOString();
@@ -483,9 +496,23 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
       const metadata = JSON.parse(JSON.stringify(firstStore.getState().metadata));
       const pause = metadata.approval;
       expect(pause.bodySessionCursorAncestry).toEqual({
-        [JSON.stringify(['outer', []])]: { owner: { sessionId: 'O1', provider: 'claude' } },
+        [JSON.stringify(['outer', []])]: {
+          owner: {
+            sessionId: 'O1',
+            provider: 'claude',
+            lineage: [{ key: 'source', sessionId: 'S', provider: 'claude' }],
+          },
+        },
         [JSON.stringify(['outer.inner', [{ groupId: 'outer', iteration: 1 }]])]: {
-          owner: { sessionId: 'I1', provider: 'claude' },
+          // The inner owner's first turn forked the outer owner, the newest resumer.
+          owner: {
+            sessionId: 'I1',
+            provider: 'claude',
+            lineage: [
+              { key: 'source', sessionId: 'S', provider: 'claude' },
+              { key: 'owner', sessionId: 'O1', provider: 'claude' },
+            ],
+          },
         },
       });
       pause.resolved = 'approved';

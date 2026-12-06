@@ -22,11 +22,15 @@ import {
   resolveText,
   stubFor,
   withResolution,
-  dryRunLeftSession,
+  dryRunHandle,
   type DryRunContext,
 } from '../context';
 import type { DryRunTraceEntry } from '../schemas';
-import { ownsBodySessionCursor, resolveResumeLineage } from '../../dag/resume-lineage';
+import {
+  forkedLineage,
+  ownsBodySessionCursor,
+  resolveResumeLineage,
+} from '../../dag/resume-lineage';
 import { completedOutput, generatedStubFor, type DryRunStubValue } from '../stubs';
 import {
   assertAuthoredBindings,
@@ -228,8 +232,8 @@ function hydrateStub(
 
 /**
  * The session a named resume continues, chosen as the executor chooses it: a body owner's
- * own session once it holds one, else the fork point the graph resolves. Records the
- * owner's session for its later iterations.
+ * own last turn once it holds one, else the fork point the graph resolves. Records the
+ * simulated session it ends in, with its lineage, for later nodes and the group's export.
  */
 function continuedSession(
   node: AgentNode,
@@ -239,17 +243,27 @@ function continuedSession(
   if (!isNodeContextResume(node.context)) return undefined;
   const source = node.context.resume;
   const scope = ctx.sessionScope;
-  if (scope.ownerCursors?.has(node.id) === true) return { source, continues: node.id };
-  const fork = resolveResumeLineage(
-    scope.nodes,
-    node.id,
-    source,
-    key => dryRunLeftSession(key, outputs, scope),
-    scope.entry.get(source)
-  );
-  const bodyIds = new Set(scope.nodes.map(n => n.id));
-  if (scope.ownerCursors !== undefined && ownsBodySessionCursor(node, bodyIds)) {
-    scope.ownerCursors.add(node.id);
+  const ownerCursor = scope.bodyCursors?.get(node.id);
+  const fork =
+    ownerCursor !== undefined
+      ? { forkKey: node.id, dropped: [] }
+      : resolveResumeLineage(
+          scope.nodes,
+          node.id,
+          source,
+          key => dryRunHandle(key, outputs, scope) !== undefined,
+          scope.entry.get(source)
+        );
+  const forked = ownerCursor ?? dryRunHandle(fork.forkKey, outputs, scope);
+  if (forked !== undefined) {
+    const sessionId = [
+      ...ctx.loopGroupPath.map(frame => `${frame.groupId}#${String(frame.iteration)}`),
+      node.id,
+    ].join('/');
+    const cursor = { sessionId, provider: 'dry-run', lineage: forkedLineage(fork.forkKey, forked) };
+    scope.handles.set(node.id, cursor);
+    const bodyIds = new Set(scope.nodes.map(n => n.id));
+    if (ownsBodySessionCursor(node, bodyIds)) scope.bodyCursors?.set(node.id, cursor);
   }
   return {
     source,

@@ -5,12 +5,20 @@
  * and its run resume all fork the same point. A node continues the newest completed
  * upstream node that itself resumed S, or S when there is none. Resumers on parallel
  * branches stay unresolved until a later resumer of S joins them: it continues their last
- * shared point and names the branches it gave up. A completed loop_group's owner counts as
- * a resumer for the nodes after the group, under its step path (`group.owner`).
+ * shared point and names the branches it gave up. A completed loop_group counts as a
+ * resumer for the nodes after it, through the session it exports: the newest one all its
+ * owners (nested groups included) continued, chosen by {@link resolveGroupExport} from
+ * the lineage each owner's session recorded.
  *
  * S and every fork stay immutable: the provider always forks the chosen session.
  */
-import type { DagNode, LoopGroupNode, NodeContext } from '../schemas';
+import type {
+  DagNode,
+  LoopGroupNode,
+  NodeContext,
+  SessionCursor,
+  SessionLineageEntry,
+} from '../schemas';
 import { isLoopGroupNode, isNodeContextResume, isNodeContextSame } from '../schemas';
 import { resolvedBodyNodes } from '../graph-plan';
 
@@ -48,44 +56,21 @@ export function ownsBodySessionCursor(
 }
 
 /**
- * The body nodes of a group that own a session forked from a source outside the body. A
- * completed group exports each one's final session under `<group>.<owner>`, which is also
- * the step path its checkpoint row has. An owner in a nested group stays private to the
- * enclosing body.
+ * Reserved step marker for a loop group's exported session. Authored node ids may not
+ * contain it, so an export key never equals a node id or a step path.
  */
-export function directResumeOwners(
-  group: LoopGroupNode
-): readonly { ownerId: string; sourceId: string }[] {
-  const bodyNodes = resolvedBodyNodes(group.loop_group);
-  const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
-  return bodyNodes.flatMap(n =>
-    isNodeContextResume(n.context) && ownsBodySessionCursor(n, bodyNodeIds)
-      ? [{ ownerId: n.id, sourceId: n.context.resume }]
-      : []
-  );
-}
+export const RESUME_EXPORT_MARKER = '__archon_resume__';
 
 /**
- * The owner whose final session a completed group passes on for one source: the one every
- * other owner that left a session leads into within the body, so it resolved them. Owners
- * keep private cursors across iterations, so no other ancestry between their final
- * sessions is known; without such an owner they stay diverged branches.
+ * The one spelling of the handle key under which a completed loop group passes on its
+ * session for `sourceId`. Its checkpoint row has the same key after the group's step prefix.
  */
-function resolvingOwner(group: LoopGroupNode, owners: readonly string[]): string | undefined {
-  const byId = new Map(resolvedBodyNodes(group.loop_group).map(n => [n.id, n]));
-  const upstream = (id: string, seen = new Set<string>()): Set<string> => {
-    for (const dep of byId.get(id)?.depends_on ?? []) {
-      if (!seen.has(dep)) {
-        seen.add(dep);
-        upstream(dep, seen);
-      }
-    }
-    return seen;
-  };
-  return owners.find(candidate => {
-    const before = upstream(candidate);
-    return owners.every(other => other === candidate || before.has(other));
-  });
+export function exportedSessionKey(groupId: string, sourceId: string): string {
+  return `${groupId}${RESUME_EXPORT_MARKER}${sourceId}`;
+}
+
+export function isExportedSessionKey(key: string): boolean {
+  return key.includes(RESUME_EXPORT_MARKER);
 }
 
 /** Every source a node inside the group resumes, nested groups included. */
@@ -99,6 +84,143 @@ export function sourcesResumedWithin(group: LoopGroupNode): ReadonlySet<string> 
   };
   walk(resolvedBodyNodes(group.loop_group));
   return sources;
+}
+
+/** The sources a group can export a session for: resumed inside it, defined outside it. */
+export function exportableSources(group: LoopGroupNode): readonly string[] {
+  const inside = new Set<string>();
+  const walk = (nodes: readonly DagNode[]): void => {
+    for (const node of nodes) {
+      inside.add(node.id);
+      if (isLoopGroupNode(node)) walk(resolvedBodyNodes(node.loop_group));
+    }
+  };
+  walk(resolvedBodyNodes(group.loop_group));
+  return [...sourcesResumedWithin(group)].filter(sourceId => !inside.has(sourceId));
+}
+
+/** A session a group body ended with for one source, under the key that names it. */
+export interface GroupTip {
+  key: string;
+  cursor: SessionCursor;
+}
+
+/**
+ * What a completed group passes on for one source, from the sessions its body ended with:
+ * a direct owner's final cursor, or a nested group's export. Each tip's chain is its
+ * recorded lineage plus itself, compared by session id. A tip whose session another tip's
+ * chain joined and gave up (`resolves`) is absorbed, and so is a chain that is a prefix of
+ * another. One chain left is the export. Diverged chains export their last shared
+ * session, and every tip is dropped; when they share nothing beyond the session the group
+ * was entered with (`entry`), the group exports nothing and its entry passes through.
+ */
+export function resolveGroupExport(
+  tips: readonly GroupTip[],
+  entry: SessionCursor | undefined
+): { exported?: SessionCursor; dropped: readonly string[] } {
+  // A tip another tip's chain joined and gave up is resolved, as it is at a top-level join.
+  const resolved = new Set(tips.flatMap(({ cursor }) => cursor.resolves ?? []));
+  const chains = tips
+    .filter(({ cursor }) => !resolved.has(cursor.sessionId))
+    .map(({ key, cursor }) => [...(cursor.lineage ?? []), lineageEntry(key, cursor)]);
+  const ids = (chain: readonly SessionLineageEntry[]): string =>
+    chain.map(e => e.sessionId).join('\n');
+  const isStrictPrefix = (a: readonly SessionLineageEntry[], b: readonly SessionLineageEntry[]) =>
+    a.length < b.length && a.every((e, i) => b[i]?.sessionId === e.sessionId);
+  const distinct = [...new Map(chains.map(chain => [ids(chain), chain])).values()];
+  const kept = distinct.filter(chain => !distinct.some(other => isStrictPrefix(chain, other)));
+  const [first, ...rest] = kept;
+  if (first === undefined) return { dropped: [] };
+  if (rest.length === 0)
+    return { exported: cursorAt(first, first.length, [...resolved]), dropped: [] };
+  let shared = first.length;
+  for (const chain of rest) {
+    let i = 0;
+    while (i < shared && i < chain.length && chain[i]?.sessionId === first[i]?.sessionId) i++;
+    shared = i;
+  }
+  const dropped = kept.map(chain => chain.at(-1)?.key ?? '');
+  const entryIds = new Set(
+    entry === undefined ? [] : [...(entry.lineage ?? []), entry].map(e => e.sessionId)
+  );
+  const last = first[shared - 1];
+  if (last === undefined || entryIds.has(last.sessionId)) return { dropped };
+  return { exported: cursorAt(first, shared), dropped };
+}
+
+function lineageEntry(key: string, cursor: SessionCursor): SessionLineageEntry {
+  return {
+    key,
+    sessionId: cursor.sessionId,
+    provider: cursor.provider,
+    ...(cursor.model !== undefined ? { model: cursor.model } : {}),
+  };
+}
+
+/** The session at `length` along a chain, with the entries before it as its lineage. */
+function cursorAt(
+  chain: readonly SessionLineageEntry[],
+  length: number,
+  resolves: readonly string[] = []
+): SessionCursor {
+  const at = chain[length - 1];
+  if (at === undefined) throw new Error('cursorAt needs a non-empty chain');
+  return {
+    sessionId: at.sessionId,
+    provider: at.provider,
+    ...(at.model !== undefined ? { model: at.model } : {}),
+    ...(length > 1 ? { lineage: chain.slice(0, length - 1) } : {}),
+    ...(resolves.length > 0 ? { resolves: [...resolves] } : {}),
+  };
+}
+
+/** The lineage a session forked under `key` from `forked` descends from. */
+export function forkedLineage(key: string, forked: SessionCursor): SessionLineageEntry[] {
+  return [...(forked.lineage ?? []), lineageEntry(key, forked)];
+}
+
+/**
+ * A completed group's exports, one per exportable source with a resolved session, and the
+ * branches it dropped. `bodyCursors` holds the body's direct owner cursors and its nested
+ * groups' exports; `entryHandle(S)` is the session the group was reached with for S.
+ */
+export function groupExports(
+  group: LoopGroupNode,
+  bodyCursors: ReadonlyMap<string, SessionCursor> | undefined,
+  entryHandle: (sourceId: string) => SessionCursor | undefined
+): {
+  exports: readonly { key: string; sourceId: string; cursor: SessionCursor }[];
+  dropped: readonly string[];
+} {
+  const bodyNodes = resolvedBodyNodes(group.loop_group);
+  const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
+  const exports: { key: string; sourceId: string; cursor: SessionCursor }[] = [];
+  const dropped: string[] = [];
+  for (const sourceId of exportableSources(group)) {
+    const tipKeys = bodyNodes.flatMap(n =>
+      isLoopGroupNode(n)
+        ? [exportedSessionKey(n.id, sourceId)]
+        : isNodeContextResume(n.context) &&
+            n.context.resume === sourceId &&
+            ownsBodySessionCursor(n, bodyNodeIds)
+          ? [n.id]
+          : []
+    );
+    const tips = tipKeys.flatMap(key => {
+      const cursor = bodyCursors?.get(key);
+      return cursor === undefined ? [] : [{ key, cursor }];
+    });
+    const result = resolveGroupExport(tips, entryHandle(sourceId));
+    dropped.push(...result.dropped);
+    if (result.exported !== undefined) {
+      exports.push({
+        key: exportedSessionKey(group.id, sourceId),
+        sourceId,
+        cursor: result.exported,
+      });
+    }
+  }
+  return { exports, dropped };
 }
 
 /**
@@ -169,18 +291,10 @@ function scopeLineage(
         result = { tips: [[...forkOf(before, sourceId).chain, nodeId]] };
       }
     } else if (node !== undefined && isLoopGroupNode(node)) {
-      const owners = directResumeOwners(node)
-        .filter(o => o.sourceId === sourceId && leftSession(`${nodeId}.${o.ownerId}`))
-        .map(o => o.ownerId);
-      if (owners.length > 0) {
-        const resolver = resolvingOwner(node, owners);
-        const base = forkOf(before, sourceId).chain;
-        result = {
-          tips: (resolver !== undefined ? [resolver] : owners).map(o => [
-            ...base,
-            `${nodeId}.${o}`,
-          ]),
-        };
+      // A group's own export, chosen from what its owners actually forked.
+      const exportKey = exportedSessionKey(nodeId, sourceId);
+      if (leftSession(exportKey)) {
+        result = { tips: [[...forkOf(before, sourceId).chain, exportKey]] };
       }
     }
     memo.set(nodeId, result);

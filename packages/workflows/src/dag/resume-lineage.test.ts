@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { dagNodeSchema, type DagNode } from '../schemas';
-import { resolveResumeLineage, type ResumeLineage } from './resume-lineage';
+import {
+  exportedSessionKey,
+  resolveGroupExport,
+  resolveResumeLineage,
+  type ResumeLineage,
+} from './resume-lineage';
 
 /** A node as authored YAML parses it; these fixtures never use `include:`. */
 function parsed(raw: unknown): DagNode {
@@ -161,46 +166,10 @@ describe('resolveResumeLineage', () => {
     });
   }
 
-  it("counts a completed loop group's owner as a resumer for the nodes after it", () => {
+  it("continues a completed group's export for the source, and passes through without one", () => {
     const nodes = [
       node('source'),
-      group(
-        'corrections',
-        ['source'],
-        [{ id: 'owner', prompt: 'o', context: { resume: 'source' } }]
-      ),
-      node('report', ['corrections'], 'source'),
-    ];
-    expect(resolve(nodes, 'report', 'source').forkKey).toBe('corrections.owner');
-    expect(resolve(nodes, 'report', 'source', ['corrections.owner']).forkKey).toBe('source');
-  });
-
-  it('continues the later of serial owners in one group', () => {
-    const nodes = [
-      node('s'),
-      group(
-        'g',
-        ['s'],
-        [
-          { id: 'owner', prompt: 'o', context: { resume: 's' } },
-          { id: 'second', prompt: 'p', context: { resume: 's' }, depends_on: ['owner'] },
-        ]
-      ),
-      node('report', ['g'], 's'),
-    ];
-    expect(resolve(nodes, 'report', 's')).toEqual({
-      forkKey: 'g.second',
-      // Owners keep private cursors, so `second`'s final session is not a child of
-      // `owner`'s: `second` resolved `owner`, and only its session is passed on.
-      chain: ['g.second'],
-      dropped: [],
-    });
-  });
-
-  it('keeps a nested owner private to the enclosing body', () => {
-    const nodes = [
-      node('s'),
-      node('fix', ['s'], 's'),
+      node('fix', ['source'], 'source'),
       group(
         'outer',
         ['fix'],
@@ -210,62 +179,21 @@ describe('resolveResumeLineage', () => {
             loop_group: {
               max_iterations: 2,
               until_bash: 'true',
-              nodes: [{ id: 'owner', prompt: 'o', context: { resume: 's' } }],
+              nodes: [{ id: 'owner', prompt: 'o', context: { resume: 'source' } }],
             },
           },
         ]
       ),
-      node('report', ['outer'], 's'),
+      node('report', ['outer'], 'source'),
     ];
-    expect(resolve(nodes, 'report', 's').forkKey).toBe('fix');
-  });
-
-  it('passes on the owner that resolved parallel owners inside the group', () => {
-    const nodes = [
-      node('s'),
-      group(
-        'g',
-        ['s'],
-        [
-          { id: 'a', prompt: 'a', context: { resume: 's' } },
-          { id: 'b', prompt: 'b', context: { resume: 's' } },
-          { id: 'join', prompt: 'j', context: { resume: 's' }, depends_on: ['a', 'b'] },
-        ]
-      ),
-      node('report', ['g'], 's'),
-    ];
-    expect(resolve(nodes, 'report', 's')).toEqual({
-      forkKey: 'g.join',
-      chain: ['g.join'],
+    const exportKey = exportedSessionKey('outer', 'source');
+    // A nested owner reaches the nodes after its groups through the outer group's export.
+    expect(resolve(nodes, 'report', 'source')).toEqual({
+      forkKey: exportKey,
+      chain: ['fix', exportKey],
       dropped: [],
     });
-    // Without its session the join resolved nothing: the owners stay diverged.
-    expect(resolve(nodes, 'report', 's', ['g.join'])).toEqual({
-      forkKey: 's',
-      chain: [],
-      dropped: ['g.a', 'g.b'],
-    });
-  });
-
-  it('never infers ancestry between owners the body does not order', () => {
-    const nodes = [
-      node('s'),
-      group(
-        'g',
-        ['s'],
-        [
-          { id: 'a', prompt: 'a', context: { resume: 's' } },
-          { id: 'c', prompt: 'c', context: { resume: 's' }, depends_on: ['a'] },
-          { id: 'b', prompt: 'b', context: { resume: 's' } },
-        ]
-      ),
-      node('report', ['g'], 's'),
-    ];
-    expect(resolve(nodes, 'report', 's')).toEqual({
-      forkKey: 's',
-      chain: [],
-      dropped: ['g.a', 'g.c', 'g.b'],
-    });
+    expect(resolve(nodes, 'report', 'source', [exportKey]).forkKey).toBe('fix');
   });
 
   it('starts a body from the lineage its group was reached with', () => {
@@ -282,5 +210,91 @@ describe('resolveResumeLineage', () => {
       dropped: ['a', 'b'],
     });
     expect(resolve(body, 'second', 'source', [], entry).forkKey).toBe('owner');
+  });
+});
+
+describe('resolveGroupExport', () => {
+  const cursor = (sessionId: string, lineage: string[] = [], resolves?: string[]) => ({
+    sessionId,
+    provider: 'claude',
+    ...(lineage.length > 0
+      ? { lineage: lineage.map(id => ({ key: id, sessionId: id, provider: 'claude' })) }
+      : {}),
+    ...(resolves !== undefined ? { resolves } : {}),
+  });
+  const entry = cursor('fix', ['s']);
+
+  it('passes on a single owner', () => {
+    const result = resolveGroupExport(
+      [{ key: 'o', cursor: cursor('o2', ['s', 'fix', 'o1']) }],
+      entry
+    );
+    expect(result).toEqual({ exported: cursor('o2', ['s', 'fix', 'o1']), dropped: [] });
+  });
+
+  it('passes on the session two owners both forked, and drops both', () => {
+    const result = resolveGroupExport(
+      [
+        { key: 'a', cursor: cursor('a1', ['s', 'fix']) },
+        { key: 'b', cursor: cursor('b1', ['s', 'fix', 'a1']) },
+        { key: 'c', cursor: cursor('c1', ['s', 'fix', 'a1']) },
+      ],
+      entry
+    );
+    expect(result.exported?.sessionId).toBe('a1');
+    expect(result.exported?.lineage?.map(e => e.sessionId)).toEqual(['s', 'fix']);
+    expect(result.dropped).toEqual(['b', 'c']);
+  });
+
+  it('exports nothing when owners share only the entry', () => {
+    const result = resolveGroupExport(
+      [
+        { key: 'a', cursor: cursor('a2', ['s', 'fix', 'a1']) },
+        { key: 'b', cursor: cursor('b1', ['s', 'fix']) },
+      ],
+      entry
+    );
+    expect(result).toEqual({ dropped: ['a', 'b'] });
+  });
+
+  it('absorbs an owner whose session another owner continued', () => {
+    const result = resolveGroupExport(
+      [
+        { key: 'a', cursor: cursor('a1', ['s', 'fix']) },
+        { key: 'b', cursor: cursor('b1', ['s', 'fix', 'a1']) },
+      ],
+      entry
+    );
+    expect(result).toEqual({ exported: cursor('b1', ['s', 'fix', 'a1']), dropped: [] });
+  });
+
+  it('absorbs branches a joining owner gave up', () => {
+    const result = resolveGroupExport(
+      [
+        { key: 'a', cursor: cursor('a1', ['s', 'fix']) },
+        { key: 'b', cursor: cursor('b1', ['s', 'fix']) },
+        { key: 'join', cursor: cursor('j1', ['s', 'fix'], ['a1', 'b1']) },
+      ],
+      entry
+    );
+    expect(result.exported?.sessionId).toBe('j1');
+    expect(result.dropped).toEqual([]);
+  });
+
+  it('treats a cursor without lineage (older metadata) as a chain of itself', () => {
+    const result = resolveGroupExport(
+      [
+        { key: 'a', cursor: cursor('a1') },
+        { key: 'b', cursor: cursor('b1', ['s', 'fix']) },
+      ],
+      entry
+    );
+    expect(result).toEqual({ dropped: ['a', 'b'] });
+  });
+
+  it("takes a nested group's export as a tip", () => {
+    const nested = exportedSessionKey('inner', 's');
+    const result = resolveGroupExport([{ key: nested, cursor: cursor('i1', ['s', 'fix']) }], entry);
+    expect(result.exported?.sessionId).toBe('i1');
   });
 });

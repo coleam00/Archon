@@ -7332,6 +7332,13 @@ export interface components {
             sessionId: string;
             provider: string;
             model?: string;
+            lineage?: {
+              key: string;
+              sessionId: string;
+              provider: string;
+              model?: string;
+            }[];
+            resolves?: string[];
           };
         };
         bodySessionCursorAncestry?: {
@@ -7340,6 +7347,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
         };
@@ -7997,6 +8011,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -8005,6 +8026,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -8029,6 +8057,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -8037,6 +8072,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -8065,6 +8107,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -8073,6 +8122,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };

@@ -4,17 +4,24 @@ import { describeUnmetCompletion, stripCompletionTags } from '../../executor-sha
 import { loopBodyScope } from '../../dag/loop-scope';
 import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
 import { resolveNodeModelScope, type WorkflowModelScope } from '../../node-model-resolution';
-import { canSuspend, type LoopGroupNode, type NodeOutput } from '../../schemas';
+import { canSuspend, type LoopGroupNode, type NodeOutput, type SessionCursor } from '../../schemas';
 import {
   firstOperationalFailure,
   recordSkipped,
   recordFailed,
   withResolution,
-  dryRunLeftSession,
+  dryRunHandle,
   type DryRunContext,
   type DryRunSessionScope,
 } from '../context';
-import { lineageAt, sourcesResumedWithin, type ResumeLineage } from '../../dag/resume-lineage';
+import {
+  groupExports,
+  isExportedSessionKey,
+  lineageAt,
+  resolveResumeLineage,
+  sourcesResumedWithin,
+  type ResumeLineage,
+} from '../../dag/resume-lineage';
 import { completionReason } from '../loop-completion';
 import { evaluateLoopCompletion } from '../until-bash';
 import { simulateNodes } from '../simulate';
@@ -58,7 +65,7 @@ export async function simulateLoopGroup(
   const outerLoopGroupPath = ctx.loopGroupPath;
   const outerSessions = ctx.sessionScope;
   const entry = groupEntryLineages(node, outputs, outerSessions);
-  const ownerCursors = new Set<string>();
+  const bodyCursors = new Map<string, SessionCursor>();
   let loopPrevOutputs: Map<string, NodeOutput> | undefined;
   let lastOutput: NodeOutput = { state: 'completed', output: '' };
   for (let current = 1; current <= node.loop_group.max_iterations; current++) {
@@ -72,7 +79,12 @@ export async function simulateLoopGroup(
     ctx.loopPrevOutputs = loopPrevOutputs;
     ctx.loopBodyScopes = [...outerLoopBodyScopes, iterScope];
     ctx.loopGroupPath = [...outerLoopGroupPath, { groupId: node.id, iteration: current }];
-    ctx.sessionScope = { nodes: bodyNodes, entry, ownerCursors, exported: new Set<string>() };
+    ctx.sessionScope = {
+      nodes: bodyNodes,
+      entry,
+      handles: bodyHandles(outerSessions),
+      bodyCursors,
+    };
     try {
       ctx.interactionAdmission = loopBodyAdmission(outerAdmission);
       await simulateNodes(bodyPlan, bodyOutputs, ctx, current);
@@ -127,7 +139,7 @@ export async function simulateLoopGroup(
       [...outerLoopBodyScopes, iterScope]
     );
     if (groupCompletion.kind !== 'incomplete') {
-      exportOwnerSessions(node, ownerCursors, ctx);
+      publishGroupExports(node, bodyCursors, outputs, ctx.sessionScope);
       outputs.set(node.id, lastOutput);
       ctx.trace.push({
         nodeId: node.id,
@@ -141,7 +153,9 @@ export async function simulateLoopGroup(
       return;
     }
   }
-  if (node.loop_group.on_exhausted === 'complete') exportOwnerSessions(node, ownerCursors, ctx);
+  if (node.loop_group.on_exhausted === 'complete') {
+    publishGroupExports(node, bodyCursors, outputs, ctx.sessionScope);
+  }
   endExhaustedGroup(node, outputs, ctx, lastOutput, iteration);
 }
 
@@ -159,7 +173,7 @@ function groupEntryLineages(
         scope.nodes,
         node.id,
         sourceId,
-        key => dryRunLeftSession(key, outputs, scope),
+        key => dryRunHandle(key, outputs, scope) !== undefined,
         scope.entry.get(sourceId)
       )
     );
@@ -167,13 +181,36 @@ function groupEntryLineages(
   return lineages;
 }
 
-/** A completed group's direct owners that held a session count as resumers after it. */
-function exportOwnerSessions(
+/** What a body may fork: everything the enclosing scope may, its body exports included. */
+function bodyHandles(scope: DryRunSessionScope): Map<string, SessionCursor> {
+  const handles = new Map(scope.handles);
+  for (const [key, cursor] of scope.bodyCursors ?? []) {
+    if (isExportedSessionKey(key)) handles.set(key, cursor);
+  }
+  return handles;
+}
+
+/** A completed group's exports, published where the executor publishes them. */
+function publishGroupExports(
   node: LoopGroupNode,
-  ownerCursors: ReadonlySet<string>,
-  ctx: DryRunContext
+  bodyCursors: ReadonlyMap<string, SessionCursor>,
+  outputs: ReadonlyMap<string, NodeOutput>,
+  scope: DryRunSessionScope
 ): void {
-  for (const owner of ownerCursors) ctx.sessionScope.exported.add(`${node.id}.${owner}`);
+  const { exports } = groupExports(node, bodyCursors, sourceId => {
+    const { forkKey } = resolveResumeLineage(
+      scope.nodes,
+      node.id,
+      sourceId,
+      key => dryRunHandle(key, outputs, scope) !== undefined,
+      scope.entry.get(sourceId)
+    );
+    return dryRunHandle(forkKey, outputs, scope);
+  });
+  for (const { key, sourceId, cursor } of exports) {
+    if (scope.bodyCursors === undefined) scope.handles.set(key, cursor);
+    else if (!scope.nodes.some(n => n.id === sourceId)) scope.bodyCursors.set(key, cursor);
+  }
 }
 
 function groupOutput(

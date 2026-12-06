@@ -21,7 +21,7 @@ import {
 import { resolvedBodyNodes } from '../graph-plan';
 import type { PersistedNodeOutput } from '../store';
 import { getLog } from './log';
-import { directResumeOwners } from './resume-lineage';
+import { exportableSources, exportedSessionKey } from './resume-lineage';
 import type { PersistScope, SequentialSessionCursor } from './run-context';
 
 export interface RestoredRunState {
@@ -41,17 +41,16 @@ export function restoreRunState(
 ): RestoredRunState {
   const nodeOutputs = priorNodeOutputs(workflow, workflowRun, priorCompletedNodes);
   const forkableSessionNodeIds = collectForkableSessionNodes(workflow.nodes);
-  const exportedOwnerGroups = exportedOwnerGroupsByKey(workflow.nodes);
+  const exportGroups = exportGroupsByKey(workflow.nodes);
   const nodeSessionHandles = new Map<string, SequentialSessionCursor>();
   for (const row of priorNodeSessions ?? []) {
     // The completed-output snapshot is the authority for which nodes actually
     // survived the previous pass. Never resurrect a handle without its completion:
-    // a top-level node's own, or for a resumer a loop group exports, its completed
-    // group's. The group's completion is what exports it, so an owner skipped in the
-    // last iteration still counts.
+    // a top-level node's own, or for a loop group's export, the group's: its completion
+    // is what publishes the export.
     const completedId = forkableSessionNodeIds.has(row.node_id)
       ? row.node_id
-      : exportedOwnerGroups.get(row.node_id);
+      : exportGroups.get(row.node_id);
     if (completedId !== undefined && nodeOutputs.has(completedId)) {
       nodeSessionHandles.set(row.node_id, {
         sessionId: row.provider_session_id,
@@ -195,13 +194,14 @@ function collectForkableSessionNodes(nodes: readonly DagNode[]): Set<string> {
   return forkable;
 }
 
-/** The top-level group each exported owner session key (`<group>.<owner>`) belongs to. */
-function exportedOwnerGroupsByKey(nodes: readonly DagNode[]): Map<string, string> {
+/** The top-level group each export key (`exportedSessionKey`) belongs to. */
+function exportGroupsByKey(nodes: readonly DagNode[]): Map<string, string> {
   const groups = new Map<string, string>();
   for (const node of nodes) {
     if (!isLoopGroupNode(node)) continue;
-    for (const { ownerId } of directResumeOwners(node))
-      groups.set(`${node.id}.${ownerId}`, node.id);
+    for (const sourceId of exportableSources(node)) {
+      groups.set(exportedSessionKey(node.id, sourceId), node.id);
+    }
   }
   return groups;
 }

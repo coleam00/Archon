@@ -1221,7 +1221,7 @@ describe('runFixtures', () => {
   });
 
   it.each([
-    { expected: 'corrections.owner', passes: true },
+    { expected: 'corrections__archon_resume__implement', passes: true },
     { expected: 'implement', passes: false },
   ])('asserts the session a named resume continues ($passes)', async ({ expected, passes }) => {
     const { cwd } = writeTempProject({
@@ -1272,9 +1272,51 @@ describe('runFixtures', () => {
         ? {}
         : {
             failureReason:
-              "expected node 'report' to continue 'implement', but it continues 'corrections.owner'",
+              "expected node 'report' to continue 'implement', but it continues 'corrections__archon_resume__implement'",
           }),
     });
+  });
+
+  it('models the session two loop owners both forked, as the executor exports it', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: s',
+        '    prompt: s',
+        '  - id: g',
+        '    depends_on: [s]',
+        '    loop_group:',
+        '      until: DONE',
+        '      max_iterations: 1',
+        '      on_exhausted: complete',
+        '      nodes:',
+        '        - { id: a, prompt: a, context: { resume: s } }',
+        '        - { id: b, prompt: b, context: { resume: s }, depends_on: [a] }',
+        '        - { id: c, prompt: c, context: { resume: s }, depends_on: [a] }',
+        '  - id: report',
+        '    prompt: report',
+        '    context: { resume: s }',
+        '    depends_on: [g]',
+      ].join('\n'),
+      body: [
+        'fixture:',
+        '  session-continues:',
+        '    b: a',
+        '    c: a',
+        '    report: g__archon_resume__s',
+        's: done',
+        'a: done',
+        'b: done',
+        'c: done',
+        'report: done',
+      ].join('\n'),
+    });
+
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+
+    expect(report.results[0]).toMatchObject({ pass: true, outcome: 'completed' });
   });
 
   it.each([

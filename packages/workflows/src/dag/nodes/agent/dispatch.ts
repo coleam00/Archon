@@ -4,7 +4,7 @@
  */
 import { join as joinPath } from 'path';
 import { requireProvider, sessionPreview } from '@archon/provider-contract';
-import type { AgentNode, SessionCursor } from '../../../schemas';
+import type { AgentNode, SessionCursor, SessionLineageEntry } from '../../../schemas';
 import type { WorkflowNodeSession } from '../../../schemas';
 import {
   isNodeContextResume,
@@ -31,9 +31,10 @@ import {
   type PersistScope,
   type RunLayersContext,
   type SessionResumeIntent,
+  forkableHandle,
   sessionCheckpoint,
 } from '../../run-context';
-import { resolveResumeLineage, type ResumeFork } from '../../resume-lineage';
+import { forkedLineage, resolveResumeLineage, type ResumeFork } from '../../resume-lineage';
 import { executeAgentNode } from './agent';
 
 interface SessionSelection {
@@ -43,6 +44,10 @@ interface SessionSelection {
   named: boolean;
   /** For a named resume that forks: the point it forks and the branches it dropped. */
   fork?: ResumeFork;
+  /** For a named resume: the lineage of the session it forks, ending with that session. */
+  forkedFrom?: readonly SessionLineageEntry[];
+  /** For a named resume: the branch sessions its chain joined and gave up. */
+  resolves?: readonly string[];
 }
 
 export async function dispatchAgentNode(
@@ -204,6 +209,8 @@ export async function dispatchAgentNode(
     output,
     sessionProvider: provider,
     ...(resolvedNodeModel !== undefined ? { sessionModel: resolvedNodeModel } : {}),
+    ...(session.forkedFrom !== undefined ? { sessionLineage: session.forkedFrom } : {}),
+    ...(session.resolves !== undefined ? { sessionResolves: session.resolves } : {}),
   };
 }
 
@@ -541,8 +548,8 @@ function selectNamedSession(
 ): SessionSelection {
   // Computed once, before the retry loop: every attempt and reask forks this same point.
   // A loop owner that already holds a turn forks its own last completed turn, so a failed
-  // attempt never enters its branch either.
-  const handles = ctx.nodeSessionHandles;
+  // attempt never enters its branch either. Every named turn forks, so every session id
+  // recorded below is immutable: a group export relies on that (`resolveGroupExport`).
   const ownerCursor = ctx.bodySessionCursors?.get(node.id);
   const fork: ResumeFork =
     ownerCursor !== undefined
@@ -551,14 +558,14 @@ function selectNamedSession(
           ctx.layers.flat(),
           node.id,
           sourceNodeId,
-          key => handles?.has(key) === true,
+          key => forkableHandle(ctx, key) !== undefined,
           ctx.resumeEntryLineages?.get(sourceNodeId)
         );
   const sourceLabel =
     fork.forkKey === sourceNodeId
       ? `'${sourceNodeId}'`
       : `'${sourceNodeId}' through '${fork.forkKey}'`;
-  const handle = ownerCursor ?? handles?.get(fork.forkKey);
+  const handle = ownerCursor ?? forkableHandle(ctx, fork.forkKey);
   assertForkable(ctx, node, provider, sourceLabel, handle);
   if (fork.dropped.length > 0) {
     getLog().info(
@@ -571,6 +578,11 @@ function selectNamedSession(
     resumeIntent: 'source-fork',
     named: true,
     fork,
+    forkedFrom: forkedLineage(fork.forkKey, handle),
+    resolves: [
+      ...(handle.resolves ?? []),
+      ...fork.dropped.flatMap(key => forkableHandle(ctx, key)?.sessionId ?? []),
+    ],
   };
 }
 

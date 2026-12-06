@@ -7,6 +7,7 @@ import {
 } from '../../../test-utils';
 import { dagNodeSchema, type DagNode, type WorkflowRunNodeSession } from '../../../../schemas';
 import { foldDagResumeSnapshot } from '../../../../dag-resume-snapshot';
+import { exportedSessionKey } from '../../../resume-lineage';
 import type { setupAddressableTests } from './sessions-owner-branches';
 import { createEscalationStore } from '../../../pause-test-utils';
 import { createMockDeps, dagOptions, makeWorkflowRun } from '../../../test-utils';
@@ -213,24 +214,23 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     const reportStarted = persistedEvents(store).find(
       event => event.event_type === 'node_started' && event.step_name === 'report'
     );
-    expect(reportStarted?.data).toMatchObject({ session_forked_node_id: 'corrections.owner' });
+    const exportKey = exportedSessionKey('corrections', 'implement');
+    expect(reportStarted?.data).toMatchObject({ session_forked_node_id: exportKey });
+    // The export is durable under its own key, so run resume can restore it.
     expect(store.upsertWorkflowRunNodeSession).toHaveBeenCalledWith(
-      expect.objectContaining({
-        node_id: 'corrections.owner',
-        provider_session_id: 'owner-session-2',
-      })
+      expect.objectContaining({ node_id: exportKey, provider_session_id: 'owner-session-2' })
     );
   });
 
-  it('starts a nested owner from the middle resumer and keeps it private to the enclosing body', async () => {
-    mockSessionPerPrompt();
+  /** `implement`, `fix`, a group whose nested group's owner resumes `implement`, `report`. */
+  function nestedOwner(withOuterApproval: boolean): DagNode[] {
     const loop = (nodes: unknown[]) => ({
       max_iterations: 1,
       until_bash: 'exit 1',
       on_exhausted: 'complete',
       nodes,
     });
-    await fixture.runAddressableWorkflow([
+    return [
       prompt('implement'),
       prompt('fix', ['implement'], 'implement'),
       parsed({
@@ -241,13 +241,30 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
             id: 'inner',
             loop_group: loop([{ id: 'owner', prompt: 'owner', context: { resume: 'implement' } }]),
           },
+          ...(withOuterApproval
+            ? [{ id: 'pause', depends_on: ['inner'], approval: { message: 'Continue?' } }]
+            : []),
         ]),
       }),
       prompt('report', ['outer'], 'implement'),
-    ]);
+    ];
+  }
+
+  it("carries a nested owner's session past its groups, starting from the middle resumer", async () => {
+    mockSessionPerPrompt();
+    await fixture.runAddressableWorkflow(nestedOwner(false));
 
     expect(resumedBy('owner')).toEqual([['fix-session', true]]);
-    expect(resumedBy('report')).toEqual([['fix-session', true]]);
+    expect(resumedBy('report')).toEqual([['owner-session', true]]);
+  });
+
+  it("carries a nested owner's session past an outer approval without rerunning it", async () => {
+    mockSessionPerPrompt();
+    await approveAndResume(nestedOwner(true));
+
+    // The same session the uninterrupted run continues.
+    expect(resumedBy('owner')).toEqual([]);
+    expect(resumedBy('report')).toEqual([['owner-session', true]]);
   });
 
   /** `s`, a one-round group with `body`, then `report` resuming `s` after it. */
@@ -284,7 +301,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
 
   it('forks the source after owners that ran in different rounds without joining', async () => {
     mockSessionPerPrompt();
-    await fixture.runAddressableWorkflow(
+    const store = await fixture.runAddressableWorkflow(
       aroundGroup(
         [
           { id: 'a', prompt: 'a', context: { resume: 's' }, when: "$LOOP_PREV.c.output != 'c'" },
@@ -304,20 +321,21 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('b')).toEqual([['s-session', true]]);
     // `b` never saw `a`'s turns, so `a` is no shared point.
     expect(resumedBy('report')).toEqual([['s-session', true]]);
+    const groupCompleted = persistedEvents(store).find(
+      event => event.event_type === 'node_completed' && event.step_name === 'g'
+    );
+    expect(groupCompleted?.data).toMatchObject({ session_dropped_branches: ['c', 'b'] });
   });
 
-  it("exports an owner's session when its group completes after an approval resumed it", async () => {
-    mockSessionPerPrompt();
-    const nodes = aroundGroup([
-      { id: 'owner', prompt: 'owner', context: { resume: 's' } },
-      { id: 'pause', depends_on: ['owner'], approval: { message: 'Continue?' } },
-    ]);
+  /**
+   * Run `nodes` until its body approval pauses, approve it, and resume in a new executor
+   * from what the first pass recorded: its metadata, folded event log and session rows.
+   */
+  async function approveAndResume(nodes: DagNode[]): Promise<void> {
     const first = createEscalationStore('addressable-run');
     await fixture.runAddressableWorkflow(nodes, first);
     const metadata = JSON.parse(JSON.stringify(first.getState().metadata));
-    expect(metadata.approval?.bodySessionCursors).toEqual({
-      owner: { sessionId: 'owner-session', provider: 'claude' },
-    });
+    expect(metadata.approval).toBeDefined();
     metadata.approval.resolved = 'approved';
     const snapshot = await foldDagResumeSnapshot(persistedEvents(first), 'addressable-run');
     const rows = first.upsertWorkflowRunNodeSession.mock.calls.map(([row]) =>
@@ -335,10 +353,39 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
         priorNodeSessions: rows,
       })
     );
-
     expect(second.failWorkflowRun).not.toHaveBeenCalled();
+  }
+
+  it("exports an owner's session when its group completes after an approval resumed it", async () => {
+    mockSessionPerPrompt();
+    await approveAndResume(
+      aroundGroup([
+        { id: 'owner', prompt: 'owner', context: { resume: 's' } },
+        { id: 'pause', depends_on: ['owner'], approval: { message: 'Continue?' } },
+      ])
+    );
+
     expect(resumedBy('owner')).toEqual([]);
     expect(resumedBy('report')).toEqual([['owner-session', true]]);
+  });
+
+  it('passes on the session two owners forked from a third, and drops both', async () => {
+    mockSessionPerPrompt();
+    const store = await fixture.runAddressableWorkflow(
+      aroundGroup([
+        { id: 'a', prompt: 'a', context: { resume: 's' } },
+        { id: 'b', prompt: 'b', context: { resume: 's' }, depends_on: ['a'] },
+        { id: 'c', prompt: 'c', context: { resume: 's' }, depends_on: ['a'] },
+      ])
+    );
+
+    expect(resumedBy('b')).toEqual([['a-session', true]]);
+    expect(resumedBy('c')).toEqual([['a-session', true]]);
+    expect(resumedBy('report')).toEqual([['a-session', true]]);
+    const groupCompleted = persistedEvents(store).find(
+      event => event.event_type === 'node_completed' && event.step_name === 'g'
+    );
+    expect(groupCompleted?.data).toMatchObject({ session_dropped_branches: ['b', 'c'] });
   });
 
   it('exports nothing from a loop group that failed at max_iterations', async () => {
@@ -452,6 +499,30 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       rows
     );
   }
+
+  it("never restores a group's export row while the group itself has not completed", async () => {
+    mockSessionPerPrompt();
+    await fixture.runAddressableWorkflow(
+      chainThroughGroup(2),
+      createMockStore(),
+      new Map([
+        ['implement', { output: 'implement' }],
+        ['fix', { output: 'fix' }],
+      ]),
+      [
+        sessionRow('implement', 'prior-implement'),
+        sessionRow('fix', 'prior-fix'),
+        sessionRow(exportedSessionKey('corrections', 'implement'), 'stale-export'),
+      ]
+    );
+
+    // The group runs again and exports its new session; the stale row never comes back.
+    expect(resumedBy('owner')).toEqual([
+      ['prior-fix', true],
+      ['owner-session', true],
+    ]);
+    expect(resumedBy('report')).toEqual([['owner-session-2', true]]);
+  });
 
   it('restores the middle resumer the first pass recorded and continues it', async () => {
     await runThenResume(implementFixReport, 'report');
