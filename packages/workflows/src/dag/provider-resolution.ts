@@ -115,7 +115,7 @@ export async function resolveNodeMcp(
   const fullPath = selected.kind === 'missing' ? selected.attemptedPaths[0] : selected.path;
   const parsed =
     selected.kind === 'found' ? parseMcpConfigText(selected.content, fullPath) : undefined;
-  const servers = parsed?.ok ? Object.keys(parsed.servers) : undefined;
+  const servers = parsed?.ok ? Object.keys(parsed.servers) : parsed?.serverNames;
   if (optional && !capabilities.mcp) {
     return {
       kind: 'unavailable',

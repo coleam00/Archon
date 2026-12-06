@@ -1,5 +1,4 @@
 import { join } from 'path';
-import { access } from 'fs/promises';
 import { locateSkillNames, projectSkillSearchRoots } from '@archon/paths/skills';
 import { declaredSkillRoots } from '@archon/provider-contract';
 import { skillDeclaration } from '../schemas';
@@ -17,16 +16,6 @@ interface SkillScope {
   sources: readonly ('project' | 'user')[] | undefined;
   searchRoots: string[];
   projectRoots: string[];
-}
-
-/** Check if a file exists */
-async function fileExists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Named skills resolve to a skill directory the node's provider loads. */
@@ -82,9 +71,13 @@ async function validateSkill(
   skillName: string
 ): Promise<void> {
   const { cwd, issues } = validation;
-  for (const root of searchRoots) {
-    if (!(await fileExists(join(root, skillName, 'SKILL.md')))) continue;
-    if (!projectRoots.includes(root)) {
+  // The provider's own lookup. Without declared roots there is nothing a provider
+  // refuses, so a skill found outside the enabled roots stays a warning below.
+  const declaredRoots = discovery ? declaredSkillRoots(discovery, cwd, { env }) : [];
+  const located = locateSkillNames(cwd, searchRoots, declaredRoots, [skillName]);
+  const found = located.found[0];
+  if (found !== undefined) {
+    if (!projectRoots.some(root => join(root, skillName.trim()) === found.path)) {
       issues.push({
         level: 'warning',
         nodeId: node.id,
@@ -97,23 +90,18 @@ async function validateSkill(
   }
 
   // A provider that declares its skill roots refuses a skill installed only outside the
-  // roots it enables, with the split `locateSkillNames` makes. A name that exists nowhere
-  // on disk may be a built-in or `plugin:skill` entry the provider resolves itself, so it
-  // is a warning.
-  const unreachable =
-    discovery !== undefined &&
-    locateSkillNames(cwd, searchRoots, declaredSkillRoots(discovery, cwd, { env }), [skillName])
-      .unreachable.length > 0;
+  // roots it enables. A name that exists nowhere on disk may be a built-in or
+  // `plugin:skill` entry the provider resolves itself, so it is a warning.
+  const unreachable = discovery !== undefined && located.unreachable.length > 0;
 
   if (unreachable) {
     const displayName = descriptor?.displayName ?? invocation?.provider;
-    const everyDeclaredRoot = declaredSkillRoots(discovery, cwd, { env });
     issues.push({
       level: 'error',
       nodeId: node.id,
       field: 'skills',
       message: `${displayName} skill '${skillName}' not found in an enabled skill directory, though it is installed elsewhere`,
-      hint: `${displayName} loads skills only from ${everyDeclaredRoot.join(', ')}${capabilities?.settingSources ? ', in the scopes settingSources enables' : ''}. A skill is a directory containing SKILL.md`,
+      hint: `${displayName} loads skills only from ${declaredRoots.join(', ')}${capabilities?.settingSources ? ', in the scopes settingSources enables' : ''}. A skill is a directory containing SKILL.md`,
     });
     return;
   }

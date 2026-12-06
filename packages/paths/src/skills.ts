@@ -130,9 +130,10 @@ export function findInstalledSkillNames(roots: string[], skillNames: string[]): 
 }
 
 /**
- * The named skills a provider cannot load from `enabledRoots`, split by whether their
- * directory exists anywhere a skill could be installed (`unreachable`: Archon's shared
- * roots and the provider's `declaredRoots` in every scope) or nowhere on disk
+ * Where a provider finds each named skill. `found` maps a name to the skill directory it
+ * loads from `enabledRoots`, first root wins. A name it cannot load is split by whether
+ * its directory exists anywhere a skill could be installed (`unreachable`: Archon's
+ * shared roots and the provider's `declaredRoots` in every scope) or nowhere on disk
  * (`missing`: a built-in or `plugin:skill` name the provider may resolve itself). A
  * provider refuses an unreachable name; workflow validation reports the same split.
  */
@@ -141,13 +142,23 @@ export function locateSkillNames(
   enabledRoots: string[],
   declaredRoots: string[],
   skillNames: string[]
-): { unreachable: string[]; missing: string[] } {
-  const notFound = resolveSkillDirectoriesFromRoots(enabledRoots, skillNames).missing;
+): { found: { name: string; path: string }[]; unreachable: string[]; missing: string[] } {
+  const found: { name: string; path: string }[] = [];
+  const notFound: string[] = [];
+  const seen = new Set<string>();
+  for (const rawName of skillNames) {
+    const name = rawName.trim();
+    if (name.length === 0 || seen.has(name)) continue;
+    seen.add(name);
+    const path = isSkillName(name) ? findSkillDirectory(enabledRoots, name) : undefined;
+    if (path) found.push({ name: rawName, path });
+    else notFound.push(rawName);
+  }
   const unreachable = findInstalledSkillNames(
     [...skillSearchRoots(cwd), ...declaredRoots],
     notFound
   );
-  return { unreachable, missing: notFound.filter(name => !unreachable.includes(name)) };
+  return { found, unreachable, missing: notFound.filter(name => !unreachable.includes(name)) };
 }
 
 export const SETTING_SOURCES = ['project', 'user'] as const;

@@ -694,6 +694,10 @@ nodes:
         '{"figma": {"command": "npx", "env": {"PORT": 3000}}}',
         'MCP config figma.env.PORT must be a string',
       ],
+      [
+        '{"figma": {"url": "https://example.test", "headers": {"X-Retries": 3}}}',
+        'MCP config figma.headers.X-Retries must be a string',
+      ],
     ]) {
       const mcpPath = join(tmpDir, 'servers.json');
       await writeFile(mcpPath, content);
@@ -799,6 +803,42 @@ nodes:
       workflowSource: 'bundled',
     });
     expect(issues.filter(i => i.field === 'mcp')).toEqual([]);
+
+    // A present file the provider would refuse is withheld the same way: Pi never reads it.
+    const mcpPath = join(tmpDir, 'bad.json');
+    await writeFile(mcpPath, '{bad json');
+    const withFile = makeWorkflow(
+      'test',
+      [
+        {
+          id: 'step1',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'do stuff' },
+          mcp: { path: mcpPath, optional: true },
+        } as DagNode,
+      ],
+      'pi'
+    );
+    const fileIssues = await validateWorkflowResources(withFile, tmpDir, providerRegistry);
+    expect(fileIssues.filter(i => i.field === 'mcp')).toEqual([]);
+  });
+
+  test('a loop_group mcp file is not checked; the run never loads it', async () => {
+    const mcpPath = join(tmpDir, 'bad.json');
+    await writeFile(mcpPath, '{"tool": {"command": "npx", "env": {"PORT": 3000}}}');
+    const workflow = makeWorkflow('test', [
+      dagNodeSchema.parse({
+        id: 'group',
+        mcp: mcpPath,
+        loop_group: {
+          until: 'DONE',
+          max_iterations: 1,
+          nodes: [{ id: 'body', prompt: 'p', mcp: mcpPath }],
+        },
+      }),
+    ]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.field === 'mcp').map(i => i.nodeId)).toEqual(['body']);
   });
 
   test('an optional MCP declaration whose file exists still rejects invalid JSON', async () => {

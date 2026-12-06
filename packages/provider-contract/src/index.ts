@@ -156,7 +156,6 @@ export {
   parseMcpConfigText,
   type CheckedMcpServer,
   type McpServerMap,
-  type ParsedMcpConfig,
 } from './mcp-config';
 
 export {

@@ -36,9 +36,10 @@ export type CheckedMcpServer = Record<string, unknown> & {
   headers?: Record<string, string>;
 };
 
+/** A failure keeps the server names when the server map itself was readable. */
 export type ParsedMcpConfig =
   | { ok: true; servers: Record<string, CheckedMcpServer> }
-  | { ok: false; error: string };
+  | { ok: false; error: string; serverNames?: string[] };
 
 /**
  * An MCP config file's text, parsed and checked the way a provider loads it: valid JSON,
@@ -59,19 +60,21 @@ export function parseMcpConfigText(raw: string, label: string): ParsedMcpConfig 
   }
   const serverMap = mcpServerMap(parsed);
   if (!serverMap.ok) return { ok: false, error: `${serverMap.error}: ${label}` };
+  const serverNames = Object.keys(serverMap.servers);
   const servers: Record<string, CheckedMcpServer> = {};
   for (const [name, server] of Object.entries(serverMap.servers)) {
     if (!isPlainRecord(server)) {
       return {
         ok: false,
         error: `MCP server "${name}" must be a JSON object (got ${describeJsonType(server)})`,
+        serverNames,
       };
     }
     const checked: CheckedMcpServer = { ...server };
     for (const field of ['env', 'headers'] as const) {
       if (server[field] === undefined) continue;
       const record = stringRecord(server[field], `${name}.${field}`);
-      if (typeof record === 'string') return { ok: false, error: record };
+      if (typeof record === 'string') return { ok: false, error: record, serverNames };
       checked[field] = record;
     }
     servers[name] = checked;
