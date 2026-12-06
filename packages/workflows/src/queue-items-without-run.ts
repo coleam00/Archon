@@ -25,8 +25,6 @@ import {
 } from './attention-item-refs';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
-  projectRef,
-  projectRefForRun,
   queueItemOf,
   runProject,
   withPriority,
@@ -41,6 +39,7 @@ import {
   type StoppedQueueItem,
   type UnreadableStartQueueItem,
 } from './attention-queue';
+import { projectRef, projectRefForRun } from './project-ref';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
@@ -60,6 +59,7 @@ import type { StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
+import type { PreparingStart } from './resource-start-store';
 
 /** The store reads an ask's queue item needs. */
 export type AskItemStore = Pick<
@@ -411,10 +411,12 @@ export type PreparingItemStore = Pick<
  * or changed owner after the list was read is not listed: its preparer finished.
  */
 export async function preparationLostItems(
-  store: PreparingItemStore
+  store: PreparingItemStore,
+  /** The preparing starts a caller already read, so it and this list see one snapshot. */
+  preparing?: readonly PreparingStart[]
 ): Promise<PreparationLostQueueItem[]> {
   const items: PreparationLostQueueItem[] = [];
-  for (const start of await store.listPreparingStarts()) {
+  for (const start of preparing ?? (await store.listPreparingStarts())) {
     if (start.preparer === null || !isOwnerProvablyGone(start.preparer)) continue;
     const { receiptId, bindingId, hostId, workflow, itemKey, ownerId } = start;
     const binding = (await store.getStartReceipt(receiptId))?.bindings.find(
@@ -481,7 +483,7 @@ export async function unreadableStartItems(
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts no run caused that are still their item's newest step, as queue items,
+ * The refused starts listed on their own item (`RefusedStart`) that are still its newest step, as queue items,
  * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are; nothing
  * here changes them.
  */
@@ -512,6 +514,7 @@ export async function refusedStartItems(
         reason: refusal.reason,
         ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
         ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
+        ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
       },
     });
   }

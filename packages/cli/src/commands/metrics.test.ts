@@ -383,6 +383,7 @@ test('with --project, the item metrics a pack declares are reported over the win
     getInstallHold: async () => null,
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
+    listPreparingStarts: async () => [],
     listItemStarts: async () => [],
     listItemLinks: async () => [],
   };

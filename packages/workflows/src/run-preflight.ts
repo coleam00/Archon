@@ -391,9 +391,12 @@ export function collectRunCredentialRequirements(
   const models = assistantModelDefaults(prepared.config);
   walkProviderInvokingNodes(
     workflow.nodes,
-    prepared.scope,
-    models,
-    prepared.aiProfile,
+    {
+      scope: prepared.scope,
+      assistantModels: models,
+      aiProfile: prepared.aiProfile,
+      persistSessions: false,
+    },
     ({ invoked, resolved }) => {
       if (!resolved.ok) throw resolved.error;
       if (invoked.kind === 'loop_group') return;

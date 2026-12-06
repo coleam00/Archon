@@ -423,8 +423,8 @@ function expandComposeFanOut(
   // an outer include from another pack sees `$INPUTS.<name>` in a `with:` slot it must
   // supply, and each runtime item receives what it supplied. A forward still standing at
   // run time is left to each item's own same-pack instantiation (planComposeInstances).
-  attachComposedFanOutBody(node, namespaced);
   if (forwardedSettings.length === 0) {
+    attachComposedFanOutBody(node, namespaced);
     list.expandedNodes.push(node);
     return;
   }

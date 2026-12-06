@@ -1,6 +1,6 @@
 /**
- * The launch a resource start stores: what its run and execution need, written at
- * preparation and read by every binary that drains or executes the start.
+ * The launch a prepared start runs, as its request stores it (either stored version), and
+ * whether admission guards its checkout.
  */
 import { z } from 'zod';
 import { jsonValueSchema } from '../output-ref';

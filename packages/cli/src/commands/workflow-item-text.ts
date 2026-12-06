@@ -15,7 +15,7 @@ import type {
   ItemSkippedStart,
 } from '@archon/workflows/item-read';
 import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause';
-import type { ItemHeldStart } from '@archon/workflows/schemas/item-held-start';
+import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { prioritySourceText } from './workflow-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
@@ -212,8 +212,19 @@ function heldLines(start: ItemHeldStart, served: ReadonlySet<string>, held: bool
 }
 
 /**
- * The item's starts with no run: those waiting to start, unprepared ones first, then any
- * that were refused.
+ * A start a process is preparing. Nothing else prepares it until that process finishes; the
+ * recovery is for after the operator confirmed it stopped, since this read cannot prove it.
+ */
+function preparingLines(start: ItemPreparingStart): string[] {
+  return [
+    `  receipt ${start.receiptId}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, preparing since ${minute(start.claimedAt)} (owner ${start.ownerId})`,
+    `            If that process has stopped: archon trigger recover-preparation ${start.receiptId} ${start.bindingId} --owner ${start.ownerId} --yes, then drain the host.`,
+  ];
+}
+
+/**
+ * The item's starts with no run: those waiting to start, unprepared ones first, then those
+ * being prepared, then any that were refused.
  */
 function startSectionLines(read: ItemRead, served: ReadonlySet<string>): string[] {
   const lines = ['', 'Waiting to start:'];
@@ -228,6 +239,7 @@ function startSectionLines(read: ItemRead, served: ReadonlySet<string>): string[
     );
   const held = read.hold !== null;
   for (const start of read.held) lines.push(...heldLines(start, served, held));
+  for (const start of read.preparing) lines.push(...preparingLines(start));
   const unplaced = read.degraded.flatMap(report =>
     report.reason === 'held_start_unplaced' ? [report] : []
   );
@@ -235,7 +247,12 @@ function startSectionLines(read: ItemRead, served: ReadonlySet<string>): string[
     lines.push(
       `  ${start.workflow ?? 'A trigger start'} (receipt ${start.receiptId}) names this item's key, but its project is unknown: ${start.message}`
     );
-  if (read.queued.length === 0 && read.held.length === 0 && unplaced.length === 0)
+  if (
+    read.queued.length === 0 &&
+    read.held.length === 0 &&
+    read.preparing.length === 0 &&
+    unplaced.length === 0
+  )
     lines.push('  none');
   for (const start of read.queued) lines.push(...queuedLines(start, read.runLimit, served, held));
   if (read.skipped.length > 0) {
