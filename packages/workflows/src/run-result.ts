@@ -16,7 +16,7 @@ import type { ResolvedWorkflow, WorkflowInputSpec, WorkflowRun } from './schemas
 import type { ResultCommit, TerminalRecord } from './schemas/terminal-record';
 import { readSubrunMetadata, runInputsMetadata, SUBRUN_METADATA_KEYS } from './schemas';
 import { splitAttentionRead } from './schemas/attention-degraded';
-import type { IWorkflowStore } from './store';
+import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
 import { getTerminalRecord, recordedReturn, type TerminalRecordEvent } from './terminal-record';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
@@ -69,12 +69,15 @@ function resultOfReturns(returns: TerminalRecord['returns']): RunResultRead {
  * where the record reports none.
  */
 export async function readCompletingResult(
-  store: Pick<IWorkflowStore, 'listWorkflowEvents'>,
+  store: Pick<IWorkflowStore, 'listEventsForRuns'>,
   run: Pick<WorkflowRun, 'id' | 'metadata'>,
   returnsNode: string | undefined
 ): Promise<JsonValue | undefined> {
   if (returnsNode === undefined) return undefined;
-  const events = await store.listWorkflowEvents(run.id);
+  const events =
+    (await store.listEventsForRuns([run.id], NODE_STATE_EVENT_TYPES, { strict: true })).get(
+      run.id
+    ) ?? [];
   const read = resultOfReturns(recordedReturn(run, events, returnsNode));
   return read.kind === 'result' ? read.value : undefined;
 }
