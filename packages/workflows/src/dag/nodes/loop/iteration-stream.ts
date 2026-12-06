@@ -261,7 +261,7 @@ function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPa
     presentText: text => stripCompletionTags(text, node.loop.until),
     abortController,
     idleTimeoutMs: node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS,
-    statusCheck: { at: 0 },
+    statusCheckAt: 0,
     activity: run.activity,
     nodeStartTime: iterationStart,
     staleResumeRetry: true,

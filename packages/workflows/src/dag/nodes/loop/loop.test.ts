@@ -455,10 +455,12 @@ describe('loop node execution', () => {
     const store = createMockStore();
     let status: 'running' | 'cancelled' = 'running';
     store.getWorkflowRunStatus.mockImplementation(async () => status);
+    let reachedFirstChunk = false;
     let advancedPastFirstChunk = false;
     mockSendQueryDag.mockImplementation(async function* () {
       // The loop's between-iteration check has already passed.
       status = 'cancelled';
+      reachedFirstChunk = true;
       yield { type: 'agent_message_chunk', text: 'Working' };
       advancedPastFirstChunk = true;
       yield { type: 'agent_message_chunk', text: '<promise>COMPLETE</promise>' };
@@ -483,6 +485,7 @@ describe('loop node execution', () => {
       })
     );
 
+    expect(reachedFirstChunk).toBe(true);
     expect(advancedPastFirstChunk).toBe(false);
   });
 
@@ -498,7 +501,7 @@ describe('loop node execution', () => {
       status = 'cancelled';
       setSystemTime(new Date(start + 12_000));
       yield { type: 'agent_message_chunk', text: '<promise>COMPLETE</promise>' };
-      yield { type: 'result', sessionId: 'loop-cancel-late' };
+      yield { type: 'result', sessionId: 'loop-cancel-late', cost: 0.0731 };
     });
 
     try {
@@ -528,11 +531,62 @@ describe('loop node execution', () => {
       setSystemTime(); // restore the real clock
     }
 
-    const states = persistedEvents(store)
-      .filter(e => e.step_name === 'my-loop')
-      .map(e => e.event_type);
-    expect(states).not.toContain('node_completed');
-    expect(states).toContain('node_failed');
+    const rows = persistedEvents(store).filter(e => e.step_name === 'my-loop');
+    expect(rows.map(e => e.event_type)).not.toContain('node_completed');
+    // The failed record carries the result's cost, so the result was streamed and refused.
+    expect(rows.find(e => e.event_type === 'node_failed')?.data).toMatchObject({
+      cost_usd: 0.0731,
+    });
+  });
+
+  it('stops an iteration whose settlement arrives after the run was cancelled', async () => {
+    const store = createMockStore();
+    let status: 'running' | 'cancelled' = 'running';
+    store.getWorkflowRunStatus.mockImplementation(async () => status);
+    const start = Date.now();
+    mockSendQueryDag.mockImplementation(async function* () {
+      setSystemTime(new Date(start + 5_000));
+      yield { type: 'agent_message_chunk', text: 'Working <promise>COMPLETE</promise>' };
+      setSystemTime(new Date(start + 9_000));
+      yield { type: 'result', sessionId: 'loop-cancel-settle', cost: 0.0417 };
+      // Cancelled after the result passed its check, before the turn settled.
+      status = 'cancelled';
+      setSystemTime(new Date(start + 16_000));
+      yield { type: 'settled' };
+    });
+
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: {
+            name: 'dag-loop-cancel-settle',
+            nodes: [
+              {
+                id: 'my-loop',
+                kind: 'loop',
+                loop: {
+                  prompt: 'Work',
+                  until: 'COMPLETE',
+                  max_iterations: 1,
+                  fresh_context: false,
+                },
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun('loop-cancel-settle-run'),
+        })
+      );
+    } finally {
+      setSystemTime(); // restore the real clock
+    }
+
+    const rows = persistedEvents(store).filter(e => e.step_name === 'my-loop');
+    expect(rows.map(e => e.event_type)).not.toContain('node_completed');
+    expect(rows.find(e => e.event_type === 'node_failed')?.data).toMatchObject({
+      cost_usd: 0.0417,
+    });
   });
 
   it("sends a batch iteration only as the loop's cleaned message when a warning follows the result", async () => {

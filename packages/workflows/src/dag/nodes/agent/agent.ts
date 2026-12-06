@@ -159,7 +159,7 @@ export async function executeAgentNode(
     streamingMode: platform.getStreamingMode(),
     abortController,
     idleTimeoutMs: node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS,
-    statusCheck: { at: 0 },
+    statusCheckAt: 0,
     activity: { at: 0 },
     nodeStartTime,
     staleResumeRetry: session.namedResumeSourceNodeId === undefined,

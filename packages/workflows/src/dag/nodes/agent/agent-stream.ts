@@ -72,7 +72,7 @@ export interface AgentPassContext {
   abortController: AbortController;
   idleTimeoutMs: number;
   /** When this turn last read the run status, for throttling. */
-  statusCheck: { at: number };
+  statusCheckAt: number;
   /**
    * When run activity was last written, for throttling. A loop shares one across all its
    * turns, so short iterations do not each write the run row.
@@ -244,9 +244,10 @@ export async function runStreamPass(
 
       if (msg.type === 'result') recordResult(pc, state, pass, msg);
       else if (isProviderEvent(msg)) await providerEvents.handle(msg);
-      // A result is checked against the run status at once: a run stopped since the last
-      // throttled check must not have this turn's reply accepted.
-      const stopped = await shouldStopStream(msg.type === 'result');
+      // A result and the settlement that accepts it are checked against the run status at
+      // once: a run stopped since the last throttled check must not have this turn's reply
+      // accepted.
+      const stopped = await shouldStopStream(msg.type === 'result' || msg.type === 'settled');
       if (msg.type === 'result' && (!stopped || state.cutOff)) throwOnResultError(pc, msg);
       if (stopped) break;
 
@@ -379,8 +380,8 @@ function stopCheck(
     await providerEvents.refreshAttention();
     await stallMessages.check(providerEvents.stall());
     const tickNow = Date.now();
-    if (force || tickNow - pc.statusCheck.at > CANCEL_CHECK_INTERVAL_MS) {
-      pc.statusCheck.at = tickNow;
+    if (force || tickNow - pc.statusCheckAt > CANCEL_CHECK_INTERVAL_MS) {
+      pc.statusCheckAt = tickNow;
       try {
         const streamStatus = await ctx.deps.store.getWorkflowRunStatus(ctx.workflowRun.id);
         if (!shouldContinueStreamingForStatus(streamStatus)) {
