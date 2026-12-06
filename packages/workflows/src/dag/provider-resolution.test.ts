@@ -1364,6 +1364,9 @@ describe('resolveNodeMcp', () => {
       kind: 'load',
       path: join(testDir, 'broken.json'),
       servers: new Set(),
+      invalid: expect.stringContaining(
+        `MCP config file is not valid JSON: ${join(testDir, 'broken.json')}`
+      ),
     });
   });
 });
