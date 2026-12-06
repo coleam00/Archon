@@ -10,7 +10,7 @@
  */
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { ConcurrencyConfigError } from '@archon/workflows/store';
-import { readConfigFileAt } from './config-file';
+import { logConfigWarnings, readConfigFileAt } from './config-file';
 import type { GlobalConfig } from './config-types';
 import { ConfigParseError, InvalidConfigError } from './config-validation';
 
@@ -23,7 +23,9 @@ export { ConcurrencyConfigError };
 export async function readConcurrencyConfig(refused: string): Promise<GlobalConfig> {
   const configPath = getArchonConfigPath();
   try {
-    return (await readConfigFileAt(configPath, 'global'))?.config ?? {};
+    const read = await readConfigFileAt(configPath, 'global');
+    if (read) logConfigWarnings(configPath, 'global', read.warnings);
+    return read?.config ?? {};
   } catch (error) {
     const detail =
       error instanceof InvalidConfigError || error instanceof ConfigParseError

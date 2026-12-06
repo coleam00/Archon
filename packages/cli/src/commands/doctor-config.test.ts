@@ -1,38 +1,80 @@
-import { describe, it, expect } from 'bun:test';
+import { afterEach, beforeAll, describe, it, expect } from 'bun:test';
+import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { checkConfigFiles, checkCwdEnvIsolation } from './doctor-config';
 
 describe('checkConfigFiles', () => {
   it('passes and names the resolved default assistant', async () => {
-    const result = await checkConfigFiles(
-      '/repo',
-      async () => ({ assistant: 'codex' }),
-      async () => []
-    );
+    const result = await checkConfigFiles('/repo', async () => ({
+      assistant: 'codex',
+      ignored: [],
+      errors: [],
+    }));
     expect(result.status).toBe('pass');
     expect(result.message).toContain('codex');
   });
 
   it('warns, listing every ignored key', async () => {
-    const ignored = ["/repo/.archon/config.yaml: unknown key 'foo' is ignored", 'b'];
-    const result = await checkConfigFiles(
-      '/repo',
-      async () => ({ assistant: 'codex' }),
-      async () => ignored
-    );
+    const result = await checkConfigFiles('/repo', async () => ({
+      assistant: 'codex',
+      ignored: ['/home/config.yaml: first-ignored-key', '/repo/config.yaml: second-ignored-key'],
+      errors: [],
+    }));
     expect(result.status).toBe('warn');
-    expect(result.message).toContain("unknown key 'foo'");
+    expect(result.message).toContain('first-ignored-key');
+    expect(result.message).toContain('second-ignored-key');
   });
 
-  it('fails with the loader message when assistants config is invalid', async () => {
-    const result = await checkConfigFiles('/repo', async () => {
-      throw new Error(
-        "Invalid assistants config in '/repo/.archon/config.yaml': " +
-          "'assistants.codex.modelReasoningEffort': expected minimal, low, medium, high, xhigh, max."
-      );
-    });
+  it('fails with the loader message, still listing the ignored keys of the file that loaded', async () => {
+    const result = await checkConfigFiles('/repo', async () => ({
+      ignored: ['/home/config.yaml: global-ignored-key'],
+      errors: ["Invalid env config in '/repo/.archon/config.yaml': env.PORT: must be a string"],
+    }));
     expect(result.status).toBe('fail');
-    expect(result.message).toContain('assistants.codex.modelReasoningEffort');
+    expect(result.message).toContain('env.PORT');
+    expect(result.message).toContain('global-ignored-key');
+  });
+
+  describe('reading real files', () => {
+    const roots = trackTempRoots();
+    const priorHome = process.env.ARCHON_HOME;
+    // The merge reads platform streaming defaults; these files configure none.
+    beforeAll(() => setPlatformPolicies([]));
+    afterEach(() => {
+      if (priorHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = priorHome;
+    });
+
+    function files(global: string, repo: string): string {
+      const home = roots(mkdtempSync(join(tmpdir(), 'doctor-config-home-')));
+      const project = roots(mkdtempSync(join(tmpdir(), 'doctor-config-repo-')));
+      process.env.ARCHON_HOME = home;
+      writeFileSync(join(home, 'config.yaml'), global);
+      mkdirSync(join(project, '.archon'));
+      writeFileSync(join(project, '.archon', 'config.yaml'), repo);
+      return project;
+    }
+
+    it('lists the ignored keys of both files on every run', async () => {
+      const project = files('globalTypoKey: 1\n', 'repoTypoKey: 1\n');
+      for (const run of [1, 2]) {
+        const result = await checkConfigFiles(project);
+        expect({ run, status: result.status }).toEqual({ run, status: 'warn' });
+        expect(result.message).toContain('globalTypoKey');
+        expect(result.message).toContain('repoTypoKey');
+      }
+    });
+
+    it("keeps a loaded file's ignored keys when the other file fails", async () => {
+      const project = files('globalTypoKey: 1\n', 'env:\n  PORT: 3000\n');
+      const result = await checkConfigFiles(project);
+      expect(result.status).toBe('fail');
+      expect(result.message).toContain('env.PORT');
+      expect(result.message).toContain('globalTypoKey');
+    });
   });
 });
 

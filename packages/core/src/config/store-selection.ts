@@ -1,7 +1,7 @@
 import { getArchonConfigPath, type ArchonStoreKind } from '@archon/paths';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { WorkflowStoreKind } from '@archon/workflows/store';
-import { readConfigFileAt } from './config-file';
+import { logConfigWarnings, readConfigFileAt, readGlobalConfigKey } from './config-file';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
 import { loadRunLimit } from './concurrency-config';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
@@ -12,9 +12,23 @@ function refuseDatabaseUrl(): void {
       'DATABASE_URL with store: files (ambiguous storage selection)'
     );
 }
+/** The store this install uses, read with the whole config file, which must be valid. */
 export async function loadStoreSelection(): Promise<WorkflowStoreKind> {
-  const read = await readConfigFileAt(getArchonConfigPath(), 'global');
+  const configPath = getArchonConfigPath();
+  const read = await readConfigFileAt(configPath, 'global');
+  if (read) logConfigWarnings(configPath, 'global', read.warnings);
   const selected = read?.config.store ?? 'database';
+  if (selected === 'files') refuseDatabaseUrl();
+  return selected;
+}
+
+/**
+ * The store setting alone, checked by its own schema field, for CLI route preflight. The
+ * rest of the file is left to the command: `archon doctor` reports an invalid file and the
+ * settings repair commands fix one, so neither may be blocked before it runs.
+ */
+export async function loadStoreKindSetting(): Promise<WorkflowStoreKind> {
+  const selected = (await readGlobalConfigKey(getArchonConfigPath(), 'store')) ?? 'database';
   if (selected === 'files') refuseDatabaseUrl();
   return selected;
 }

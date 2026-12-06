@@ -185,6 +185,7 @@ mock.module('@archon/core', () => ({
 }));
 mock.module('@archon/core/config/store-selection', () => ({
   loadStoreSelection: async (): Promise<'database'> => 'database',
+  loadStoreKindSetting: async (): Promise<'database'> => 'database',
   loadOpenedStoreKind: async (): Promise<'sqlite'> => 'sqlite',
 }));
 

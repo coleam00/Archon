@@ -8,7 +8,7 @@
  * and `forge` to `@archon/forge`, whose host callers validate it.
  */
 import { z } from '@hono/zod-openapi';
-import type { WorktreeCreateConfig } from '@archon/isolation';
+import { worktreeConfigSchema } from '@archon/isolation/worktree-config';
 import { WORKFLOW_STORE_KINDS } from '@archon/workflows/store';
 import {
   rawAliasesConfigSchema,
@@ -75,7 +75,7 @@ export const globalConfigFileSchema = z
     itemTracker: itemTrackerConfigSchema,
     retention: retentionConfigSchema,
     /** Install-wide worktree defaults: only `linkFiles` is read here. */
-    worktree: z.object({ linkFiles: nonEmptyStrings }).partial(),
+    worktree: worktreeConfigSchema.pick({ linkFiles: true }),
     concurrency: z
       .object({
         maxConversations: positiveInt,
@@ -104,8 +104,8 @@ export const repoConfigFileSchema = z
         autoLoad: z.boolean(),
       })
       .partial(),
-    /** Owned by `@archon/isolation`, which validates it (`validateWorktreeConfig`). */
-    worktree: z.custom<WorktreeCreateConfig>(isMap, { message: 'expected a map of settings' }),
+    /** Owned by `@archon/isolation`; `validateWorktreeConfig` adds its cross-field checks. */
+    worktree: worktreeConfigSchema,
     docs: z.object({ path: z.string() }).partial(),
     /** Per-project environment for workflow node processes. Can hold secrets. */
     // YAML reads an unquoted 3000 as a number, 1.10 as 1.1 and true as a boolean, so a
