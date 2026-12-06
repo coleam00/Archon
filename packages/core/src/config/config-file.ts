@@ -14,6 +14,7 @@ import type { z } from '@hono/zod-openapi';
 // attempt and must not load the isolation providers.
 import { validateWorktreeConfig } from '@archon/isolation/worktree-config';
 import { deprecatedQuotaPolicyWarning } from '@archon/workflows/schemas/run-config';
+import { configSchemas as piConfigSchemas } from '@archon/providers/pi/config';
 import { createLogger } from '@archon/paths';
 import { type ConfigFileScope, configFileSchemas, globalConfigFileSchema } from './config-schema';
 import type { GlobalConfig, RepoConfig } from './config-types';
@@ -154,8 +155,10 @@ export function validateConfigMapping(
   }
   const config = result.data;
 
-  if (scope === 'global') validateAssistantDefaults(config, configPath);
-  else validateRepositoryAssistantDefaults(config, configPath);
+  if (scope === 'global') {
+    checkPiCap(config, configPath);
+    validateAssistantDefaults(config, configPath);
+  } else validateRepositoryAssistantDefaults(config, configPath);
   // The schema types each worktree field; this adds the repository's checks across fields.
   if (scope === 'repo') checkWorktree(config.worktree, configPath);
 
@@ -164,6 +167,25 @@ export function validateConfigMapping(
   const quota = config.workflows && deprecatedQuotaPolicyWarning(config.workflows);
   if (quota) warnings.push({ key: 'workflows', kind: 'deprecated', detail: quota });
   return { config, warnings };
+}
+
+/**
+ * A present `assistants.pi.maxConcurrent`, checked by Pi's own install schema field whether or
+ * not Pi is registered: admission reads this cap either way. The rest of an unregistered Pi
+ * block stays opaque, like any unregistered provider's.
+ */
+function checkPiCap(config: GlobalConfig, configPath: string): void {
+  const pi: unknown = config.assistants?.pi;
+  if (!isConfigRecord(pi) || !Object.hasOwn(pi, 'maxConcurrent')) return;
+  const result = piConfigSchemas.install.shape.maxConcurrent.safeParse(pi.maxConcurrent);
+  if (!result.success) {
+    const reason = result.error.issues.map(issue => issue.message).join('; ');
+    throw new InvalidConfigError(
+      'Invalid assistants config',
+      configPath,
+      `assistants.pi.maxConcurrent: ${reason}`
+    );
+  }
 }
 
 function checkWorktree(worktree: unknown, configPath: string): void {
