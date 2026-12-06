@@ -117,30 +117,35 @@ test('core ambient detection agrees with pi-ai on AWS combinations and explicit 
 // a lookup before then answers no and remembers nothing. Project and location are read fresh on
 // every call, so one child compares every project and location variant for its file state.
 //
-// When the file is present, the child repeats the variant that needs it (project and location
-// set) until pi-ai accepts it, bounded at 5 s: that first accepted lookup is pi-ai's real first
-// answer, not a prefill. When the file is absent, pi-ai answers no whether or not it has loaded,
-// so no wait is needed. The child then creates the file and asks core again: core checks on
-// every call, while a long-lived pi-ai keeps its first answer.
+// Both children wait at the same startup boundary, which does not depend on the case's file.
+// After importing pi-ai, the child imports a second, separate instance of pi-ai's env-api-keys
+// module and repeats a lookup there that also needs all three modules (an ADC path in
+// process.env rather than the env argument) until it is accepted, bounded at 5 s. The second
+// instance started its loads after the first did, so the first has finished too. Its remembered
+// answer stays in the second instance. The child then compares, creates the file, and asks core
+// again: core checks on every call, while a long-lived pi-ai keeps its first answer.
 const VARIANTS = PROJECTS.flatMap(project =>
   LOCATIONS.map(location => ({ ...project, ...location }))
 );
 
-function defaultAdcChild(present: boolean): string {
+function defaultAdcChild(): string {
   return `
+const { join, dirname } = await import('node:path');
+const { mkdirSync, writeFileSync } = await import('node:fs');
 const { getEnvApiKey } = await import(process.env.PI_AI);
 const { isAmbientConfigured } = await import(process.env.AMBIENT);
-const { mkdirSync, writeFileSync } = await import('node:fs');
-const { dirname } = await import('node:path');
-const variants = ${JSON.stringify(VARIANTS)};
-const pi = env => getEnvApiKey('google-vertex', env) !== undefined;
-if (${present}) {
-  const ready = { GOOGLE_CLOUD_PROJECT: 'p', GOOGLE_CLOUD_LOCATION: 'l' };
-  const deadline = Date.now() + 5000;
-  while (!pi(ready) && Date.now() < deadline) await Bun.sleep(5);
+const startup = await import(join(dirname(process.env.PI_AI), 'env-api-keys.js') + '?startup');
+const ready = { GOOGLE_CLOUD_PROJECT: 'p', GOOGLE_CLOUD_LOCATION: 'l' };
+process.env.GOOGLE_APPLICATION_CREDENTIALS = process.env.STARTUP_ADC;
+const deadline = Date.now() + 5000;
+while (startup.getEnvApiKey('google-vertex', ready) === undefined) {
+  if (Date.now() > deadline) throw new Error('pi-ai env-api-keys never loaded node:fs, node:os and node:path');
+  await Bun.sleep(5);
 }
+process.env.GOOGLE_APPLICATION_CREDENTIALS = '';
+const variants = ${JSON.stringify(VARIANTS)};
 const result = {
-  pi: variants.map(pi),
+  pi: variants.map(env => getEnvApiKey('google-vertex', env) !== undefined),
   core: variants.map(env => isAmbientConfigured('google-vertex', env)),
 };
 mkdirSync(dirname(process.env.DEFAULT_ADC), { recursive: true });
@@ -158,7 +163,7 @@ for (const present of [true, false]) {
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'pi-ambient-home-')));
     const defaultAdc = join(home, '.config', 'gcloud', 'application_default_credentials.json');
     if (present) writeAdc(defaultAdc);
-    const child = Bun.spawnSync([process.execPath, '-e', defaultAdcChild(present)], {
+    const child = Bun.spawnSync([process.execPath, '-e', defaultAdcChild()], {
       cwd: ROOT,
       env: {
         ...process.env,
@@ -169,6 +174,7 @@ for (const present of [true, false]) {
         PI_AI,
         AMBIENT,
         DEFAULT_ADC: defaultAdc,
+        STARTUP_ADC: writeAdc(join(home, 'startup', 'adc.json')),
       },
     });
     const stderr = child.stderr.toString();
