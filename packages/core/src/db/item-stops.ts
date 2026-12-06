@@ -21,7 +21,7 @@ import {
 } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { getDatabaseType, getDialect, pool } from './connection';
+import { getDialect, pool } from './connection';
 import { stepRun } from './item-step';
 import type { TransactionQuery as Query } from './resource-slots';
 import {
@@ -96,7 +96,7 @@ export async function listStoppedItemRuns(
  * The last step is ordered as the later-step check below orders runs, so both agree on ties.
  */
 export function stoppedItemRunsSql(scope?: { runs: number; items: number }): string {
-  const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+  const tie = getDialect().rowOrderTieBreaker;
   const params = (after: number, count: number): string =>
     Array.from({ length: count }, (_, i) => `$${String(after + i + 1)}`).join(', ');
   const candidates = [
@@ -226,11 +226,9 @@ export async function causingRunOf(
 /**
  * Record that a refused start stopped its item, inside the refusing transaction, on the run
  * `causingRunOf` names; a start with none (a fire, a schedule, a node, or a linked start
- * refused at its limit) is listed by `listStoredRefusedStarts`. Admission refuses at a start
- * limit (`limit`), which stops the item only when the run left no open ask or wait: then it
- * is the item's last step. A start refused before launch (`refused`) is always recorded, so
- * the causing run says what it failed to start; whether the item needs someone is
- * `listStoppedItemRuns`'s to decide.
+ * refused at its limit) is listed by `listStoredRefusedStarts`. A start refused at its limit
+ * (`limit`) or before launch (`refused`) is always recorded, so the causing run says what it
+ * failed to start; whether the item needs someone is `listStoppedItemRuns`'s to decide.
  */
 export async function recordRefusedStartStop(
   query: Query,
@@ -259,20 +257,11 @@ export async function recordRunRefusedStart(
   const source = { id: runId };
   // Locked, so a sibling binding's refusal in another transaction adds to this stop rather
   // than replacing it: a limit and the preparation refusals of one run's end are kept together.
-  const limited =
-    'limit' in refusal
-      ? `AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
-                          WHERE run_id = $2 AND closed_as IS NULL)
-         AND NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
-                          WHERE run_id = $2 AND closed_as IS NULL)`
-      : '';
   const run = (
     await query<{ metadata: unknown }>(
       `SELECT metadata FROM remote_agent_workflow_runs
-        WHERE id = $1 AND status = 'completed' AND item_id IS NOT NULL
-          ${limited}${getDialect().rowLock()}`,
-      // The run id twice: the runs table keys it as a UUID on PostgreSQL, asks and waits as text.
-      'limit' in refusal ? [source.id, source.id] : [source.id]
+        WHERE id = $1 AND status = 'completed' AND item_id IS NOT NULL${getDialect().rowLock()}`,
+      [source.id]
     )
   ).rows[0];
   if (run === undefined) return;

@@ -29,7 +29,7 @@ import {
   type RunFilesKeptReason,
   type RunFilesRetention,
 } from '@archon/workflows/store';
-import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
+import { getDatabase, getDialect, pool } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
 import { stepRun } from './item-step';
@@ -314,7 +314,7 @@ const NO_LIVE_ADOPTERS = `NOT EXISTS (
 async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   // The same order `listStoppedItemRuns` reads runs in: start time, then this tie-break.
-  const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+  const tie = getDialect().rowOrderTieBreaker;
   const list = ids.map((_, index) => `$${String(index + 1)}`).join(', ');
   const deleted = await query<{ item_id: string; started_at: unknown; tie: unknown }>(
     `SELECT item_id, started_at, ${tie} AS tie FROM remote_agent_workflow_runs

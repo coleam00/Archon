@@ -6,10 +6,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { runSubprocess } from '@archon/workflows/subprocess';
 import { executionClaim } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import {
-  createInMemoryWorkflowStore,
-  createInMemoryWorkflowHostStore,
-} from '../test-support/workflow-store';
+import { createScratchWorkflowStore } from '../test-support/workflow-store';
 import { registerOwnedRunTermination } from './owned-run-termination';
 
 const trackTempRoot = trackTempRoots();
@@ -17,7 +14,7 @@ const posixOnly = process.platform === 'win32' ? test.skip : test;
 const strayPids: number[] = [];
 
 async function runningRun(): Promise<WorkflowRun> {
-  const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+  const store = await createScratchWorkflowStore(trackTempRoot);
   const run = await store.createWorkflowRun({ workflow_name: 'signal', user_message: '' });
   const claimed = await store.claimPendingWorkflowRun(run.id);
   if (!claimed) throw new Error('Run was not claimed');

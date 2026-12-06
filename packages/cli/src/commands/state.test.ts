@@ -9,7 +9,7 @@ import { loadConfig } from '@archon/core/config/config-loader';
 import { canonicalizeProjectPath, getProjectStoragePaths } from '@archon/paths';
 import { stateCommand, type StateCommandOptions } from './state';
 import {
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
   createInMemoryWorkflowHostStore,
 } from '../test-support/workflow-store';
 
@@ -23,7 +23,7 @@ async function fixture() {
   const root = track(mkdtempSync(join(tmpdir(), 'state-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(track, records);
   const host = {
     records,
     deps: {
