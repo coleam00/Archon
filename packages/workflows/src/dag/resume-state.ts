@@ -21,7 +21,7 @@ import {
 import { resolvedBodyNodes } from '../graph-plan';
 import type { PersistedNodeOutput } from '../store';
 import { getLog } from './log';
-import { directResumeOwners, exportedOwnerKey } from './resume-lineage';
+import { exportedResumers } from './resume-lineage';
 import type { PersistScope, SequentialSessionCursor } from './run-context';
 
 export interface RestoredRunState {
@@ -46,7 +46,9 @@ export function restoreRunState(
   for (const row of priorNodeSessions ?? []) {
     // The completed-output snapshot is the authority for which nodes actually
     // survived the previous pass. Never resurrect a handle without its completion:
-    // a top-level node's own, or for an exported loop owner, its completed group's.
+    // a top-level node's own, or for a resumer a loop group exports, its completed
+    // group's. The group's completion is what exports it, so an owner skipped in the
+    // last iteration still counts.
     const completedId = forkableSessionNodeIds.has(row.node_id)
       ? row.node_id
       : exportedOwnerGroups.get(row.node_id);
@@ -193,14 +195,12 @@ function collectForkableSessionNodes(nodes: readonly DagNode[]): Set<string> {
   return forkable;
 }
 
-/** The top-level group each exported owner session key belongs to. */
+/** The top-level group each exported resumer session key belongs to: its step path. */
 function exportedOwnerGroupsByKey(nodes: readonly DagNode[]): Map<string, string> {
   const groups = new Map<string, string>();
   for (const node of nodes) {
     if (!isLoopGroupNode(node)) continue;
-    for (const { ownerId } of directResumeOwners(node)) {
-      groups.set(exportedOwnerKey(node.id, ownerId), node.id);
-    }
+    for (const path of exportedResumers(node)) groups.set(`${node.id}.${path}`, node.id);
   }
   return groups;
 }

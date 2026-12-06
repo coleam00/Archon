@@ -206,15 +206,18 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
     for (const fresh of [false, true]) {
       it(`keeps the ${provider} owner branch across fresh reviews (fresh_context=${String(fresh)})`, async () => {
         let reviews = 0;
+        let owners = 0;
         mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
           const done = prompt === 'review' && ++reviews === 3;
+          if (prompt === 'owner') owners++;
           yield {
             type: 'agent_message_chunk',
             text: prompt === 'review' ? JSON.stringify({ done }) : prompt,
           };
           yield {
             type: 'result',
-            sessionId: prompt === 'source' ? 'S' : prompt === 'owner' ? 'O' : `R${reviews}`,
+            sessionId:
+              prompt === 'source' ? 'S' : prompt === 'owner' ? `O${owners}` : `R${reviews}`,
             ...(options?.outputFormat ? { structuredOutput: { done } } : {}),
             ...(session ? { resumed: true } : {}),
           };
@@ -226,19 +229,21 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
           undefined,
           'S',
           undefined,
-          'O',
+          'O1',
           undefined,
-          'O',
+          'O2',
           undefined,
         ]);
+        // Each owner turn forks the owner's last completed turn, so a failed attempt
+        // never enters the branch the next turn or a later node continues (#6470).
         expect(
           mockSendQueryDag.mock.calls.filter(c => c[0] === 'owner').map(c => c[3]?.forkSession)
-        ).toEqual([true, false, false]);
+        ).toEqual([true, true, true]);
         const completed = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls
           .map(c => c[0])
           .filter(e => e.event_type === 'node_completed' && e.step_name === 'corrections.owner');
-        expect(completed.map(e => e.data.session_id)).toEqual(['O', 'O', 'O']);
-        expect(completed.map(e => e.data.session_forked)).toEqual([true, false, false]);
+        expect(completed.map(e => e.data.session_id)).toEqual(['O1', 'O2', 'O3']);
+        expect(completed.map(e => e.data.session_forked)).toEqual([true, true, true]);
         expect(store.upsertWorkflowRunNodeSession).toHaveBeenCalledWith({
           workflow_run_id: 'addressable-run',
           node_id: 'source',
@@ -256,15 +261,17 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
     group.loop_group.interactive = true;
     group.loop_group.gate_message = 'Review';
     let reviews = 0;
+    let owners = 0;
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
       const done = prompt === 'review' && ++reviews === 2;
+      if (prompt === 'owner') owners++;
       yield {
         type: 'agent_message_chunk',
         text: prompt === 'review' ? JSON.stringify({ done }) : prompt,
       };
       yield {
         type: 'result',
-        sessionId: prompt === 'source' ? 'S' : prompt === 'owner' ? 'O' : `R${reviews}`,
+        sessionId: prompt === 'source' ? 'S' : prompt === 'owner' ? `O${owners}` : `R${reviews}`,
         ...(options?.outputFormat ? { structuredOutput: { done } } : {}),
         ...(session ? { resumed: true } : {}),
       };
@@ -272,7 +279,7 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
     const store = await fixture.runAddressableWorkflow(nodes);
     const pause = (store.pauseWorkflowRun as Mock<IWorkflowStore['pauseWorkflowRun']>).mock
       .calls[0]?.[1];
-    expect(pause?.bodySessionCursors).toEqual({ owner: { sessionId: 'O', provider: 'claude' } });
+    expect(pause?.bodySessionCursors).toEqual({ owner: { sessionId: 'O1', provider: 'claude' } });
     const resumedStore = createMockStore();
     await executeDagWorkflow(
       dagOptions({
@@ -302,7 +309,7 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
       mockSendQueryDag.mock.calls.filter(c => c[0] === 'owner').map(c => [c[2], c[3]?.forkSession])
     ).toEqual([
       ['S', true],
-      ['O', false],
+      ['O1', true],
     ]);
     expect(mockSendQueryDag.mock.calls.filter(c => c[0] === 'review').map(c => c[2])).toEqual([
       undefined,
@@ -332,14 +339,16 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
               }),
         })
       );
+      let owners = 0;
       mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
+        if (prompt === 'owner') owners++;
         yield {
           type: 'agent_message_chunk',
           text: prompt === 'review' ? '{"done":false}' : prompt,
         };
         yield {
           type: 'result',
-          sessionId: prompt === 'source' ? 'S' : prompt === 'owner' ? 'O' : 'R',
+          sessionId: prompt === 'source' ? 'S' : prompt === 'owner' ? `O${owners}` : 'R',
           ...(options?.outputFormat ? { structuredOutput: { done: false } } : {}),
           ...(session ? { resumed: true } : {}),
         };
@@ -348,7 +357,7 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
       await fixture.runAddressableWorkflow(nodes, firstStore);
       const metadata = JSON.parse(JSON.stringify(firstStore.getState().metadata));
       const paused = boundary === 'gate' ? metadata.approval : metadata.wait;
-      expect(paused.bodySessionCursors).toEqual({ owner: { sessionId: 'O', provider: 'claude' } });
+      expect(paused.bodySessionCursors).toEqual({ owner: { sessionId: 'O1', provider: 'claude' } });
       if (boundary === 'gate') paused.resolved = 'approved';
       if (boundary === 'time') paused.resumeAt = '2020-01-01T00:00:00.000Z';
       if (boundary === 'event') paused.signaledAt = new Date().toISOString();
@@ -385,13 +394,16 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
           .map(c => [c[2], c[3]?.forkSession])
       ).toEqual([
         ['S', true],
-        ['O', false],
+        ['O1', true],
       ]);
       const second =
         boundary === 'gate'
           ? secondStore.getState().metadata.approval
           : secondStore.getState().metadata.wait;
-      expect(second).toMatchObject({ iteration: 2, bodySessionCursors: paused.bodySessionCursors });
+      expect(second).toMatchObject({
+        iteration: 2,
+        bodySessionCursors: { owner: { sessionId: 'O2', provider: 'claude' } },
+      });
     });
   }
 
@@ -442,9 +454,11 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
       ];
       let reviews = 0;
       let innerBranches = 0;
+      let outerTurns = 0;
       mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
         const done = prompt === 'inner-review' && ++reviews === 2;
-        if (prompt === 'inner-owner' && options?.forkSession) innerBranches++;
+        if (prompt === 'inner-owner') innerBranches++;
+        if (prompt === 'outer-owner') outerTurns++;
         yield {
           type: 'agent_message_chunk',
           text: prompt === 'inner-review' ? JSON.stringify({ done }) : prompt,
@@ -455,7 +469,7 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
             prompt === 'source'
               ? 'S'
               : prompt === 'outer-owner'
-                ? 'O'
+                ? `O${outerTurns}`
                 : prompt === 'inner-owner'
                   ? `I${innerBranches}`
                   : `R${reviews}`,
@@ -469,7 +483,7 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
       const metadata = JSON.parse(JSON.stringify(firstStore.getState().metadata));
       const pause = metadata.approval;
       expect(pause.bodySessionCursorAncestry).toEqual({
-        [JSON.stringify(['outer', []])]: { owner: { sessionId: 'O', provider: 'claude' } },
+        [JSON.stringify(['outer', []])]: { owner: { sessionId: 'O1', provider: 'claude' } },
         [JSON.stringify(['outer.inner', [{ groupId: 'outer', iteration: 1 }]])]: {
           owner: { sessionId: 'I1', provider: 'claude' },
         },
@@ -553,8 +567,8 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
           .map(c => [c[2], c[3]?.forkSession])
       ).toEqual([
         ['S', true],
-        ['O', false],
-        ['O', false],
+        ['O1', true],
+        ['O2', true],
       ]);
       expect(
         mockSendQueryDag.mock.calls
@@ -563,15 +577,15 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
       ).toEqual([
         // The inner owner's first turn continues the outer owner, the newest upstream
         // resumer of `source` (#6470).
-        ['O', true],
-        ['I1', false],
-        ['O', true],
+        ['O1', true],
+        ['I1', true],
+        ['O3', true],
       ]);
       expect(resumedStore.getState().metadata.approval).toMatchObject({
         bodySessionCursorAncestry: {
-          [JSON.stringify(['outer', []])]: { owner: { sessionId: 'O', provider: 'claude' } },
+          [JSON.stringify(['outer', []])]: { owner: { sessionId: 'O3', provider: 'claude' } },
           [JSON.stringify(['outer.inner', [{ groupId: 'outer', iteration: 2 }]])]: {
-            owner: { sessionId: 'I2', provider: 'claude' },
+            owner: { sessionId: 'I3', provider: 'claude' },
           },
         },
       });
@@ -585,25 +599,25 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
           .map(c => [c[2], c[3]?.forkSession])
       ).toEqual([
         ['S', true],
-        ['O', false],
-        ['O', false],
-        ['O', false],
+        ['O1', true],
+        ['O2', true],
+        ['O3', true],
       ]);
       expect(
         mockSendQueryDag.mock.calls
           .filter(c => c[0] === 'inner-owner')
           .map(c => [c[2], c[3]?.forkSession])
       ).toEqual([
-        ['O', true],
-        ['I1', false],
-        ['O', true],
-        ['I2', false],
+        ['O1', true],
+        ['I1', true],
+        ['O3', true],
+        ['I3', true],
       ]);
       expect(thirdStore.getState().metadata.approval).toMatchObject({
         iteration: 2,
         bodySessionCursorAncestry: {
           [JSON.stringify(['outer.inner', [{ groupId: 'outer', iteration: 2 }]])]: {
-            owner: { sessionId: 'I2', provider: 'claude' },
+            owner: { sessionId: 'I4', provider: 'claude' },
           },
         },
       });

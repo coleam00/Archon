@@ -12,7 +12,7 @@ import { type ModelAliasPreset, type TierName } from '../../../model-validation'
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
-import { directResumeOwners, exportedOwnerKey } from '../../resume-lineage';
+import { exportedResumers } from '../../resume-lineage';
 import type {
   InterruptedIteration,
   LoopGroupBodyResult,
@@ -212,6 +212,7 @@ async function executeLoopGroupBody(
     msgContext,
     execution,
     progress,
+    exportedSessions: new Map(),
     workflowProvider,
     workflowModel,
     workflowTier,
@@ -226,19 +227,19 @@ async function executeLoopGroupBody(
     ),
   };
   const result = await runGroupBody(run);
-  if (result.state === 'completed') exportOwnerSessions(run);
+  if (result.state === 'completed') exportResumerSessions(run);
   return result;
 }
 
 /**
- * A completed group's owners' final sessions become forkable for the nodes after it, as
- * resumers of their source (#6470). A failed or suspended group exports nothing.
+ * A completed group's resumers' final sessions become forkable for the nodes after it, as
+ * resumers of their source (#6470). A direct owner that did not run since a pause keeps
+ * the cursor its pause restored. A failed or suspended group exports nothing.
  */
-function exportOwnerSessions({ ctx, node, resume }: LoopGroupRun): void {
-  for (const { ownerId } of directResumeOwners(node)) {
-    const cursor = resume.bodySessionCursors?.get(ownerId);
-    if (cursor !== undefined)
-      ctx.nodeSessionHandles?.set(exportedOwnerKey(node.id, ownerId), cursor);
+function exportResumerSessions({ ctx, node, resume, exportedSessions }: LoopGroupRun): void {
+  for (const path of exportedResumers(node)) {
+    const handle = exportedSessions.get(path) ?? resume.bodySessionCursors?.get(path);
+    if (handle !== undefined) ctx.nodeSessionHandles?.set(`${node.id}.${path}`, handle);
   }
 }
 

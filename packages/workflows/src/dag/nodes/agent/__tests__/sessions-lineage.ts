@@ -1,9 +1,14 @@
 import { expect, it } from 'bun:test';
-import { createMockStore, mockSendQueryDag, persistedEvents } from '../../../test-utils';
+import {
+  createMockStore,
+  mockSendQueryDag,
+  persistedEvents,
+  type MockWorkflowStore,
+} from '../../../test-utils';
 import { dagNodeSchema, type DagNode, type WorkflowRunNodeSession } from '../../../../schemas';
+import { foldDagResumeSnapshot } from '../../../../dag-resume-snapshot';
 import type { setupAddressableTests } from './sessions-owner-branches';
 
-/** Each prompt's session is `<prompt>-session`; a resumed call reports it resumed. */
 /** A node as authored YAML parses it; these fixtures never use `include:`. */
 function parsed(raw: unknown): DagNode {
   const node = dagNodeSchema.parse(raw);
@@ -11,12 +16,20 @@ function parsed(raw: unknown): DagNode {
   return node;
 }
 
-function mockSessionPerPrompt(): void {
+/**
+ * A prompt's first call ends in `<prompt>-session`, its n-th in `<prompt>-session-<n>`; a
+ * resumed call reports it resumed. `fail` names prompts whose first call throws.
+ */
+function mockSessionPerPrompt(fail: readonly string[] = []): void {
+  const calls = new Map<string, number>();
   mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, resumeSessionId) {
-    yield { type: 'agent_message_chunk', text: String(prompt) };
+    const n = (calls.get(prompt) ?? 0) + 1;
+    calls.set(prompt, n);
+    if (n === 1 && fail.includes(prompt)) throw new Error(`${prompt} failed`);
+    yield { type: 'agent_message_chunk', text: prompt };
     yield {
       type: 'result',
-      sessionId: `${String(prompt)}-session`,
+      sessionId: n === 1 ? `${prompt}-session` : `${prompt}-session-${String(n)}`,
       ...(resumeSessionId !== undefined ? { resumed: true } : {}),
     };
   });
@@ -99,6 +112,23 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       event => event.event_type === 'node_started' && event.step_name === 'fix'
     );
     expect(fixStarted?.data).not.toHaveProperty('session_forked_node_id');
+    // The middle resumer's session is durable, so run resume can continue it.
+    expect(store.upsertWorkflowRunNodeSession).toHaveBeenCalledWith(
+      expect.objectContaining({ node_id: 'fix', provider_session_id: 'fix-session' })
+    );
+  });
+
+  it('keeps a parallel resumer on a longer path off its completed sibling', async () => {
+    mockSessionPerPrompt();
+    await fixture.runAddressableWorkflow([
+      prompt('s'),
+      prompt('a', ['s'], 's'),
+      prompt('x', ['s']),
+      prompt('b', ['x'], 's'),
+    ]);
+
+    expect(resumedBy('a')).toEqual([['s-session', true]]);
+    expect(resumedBy('b')).toEqual([['s-session', true]]);
   });
 
   it('forks the last shared point of parallel resumers and names the dropped branches', async () => {
@@ -171,11 +201,12 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     const store = await fixture.runAddressableWorkflow(chainThroughGroup(2));
 
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    // The second turn forks the first, so its session is new and the first stays intact.
     expect(resumedBy('owner')).toEqual([
       ['fix-session', true],
-      ['owner-session', false],
+      ['owner-session', true],
     ]);
-    expect(resumedBy('report')).toEqual([['owner-session', true]]);
+    expect(resumedBy('report')).toEqual([['owner-session-2', true]]);
     const reportStarted = persistedEvents(store).find(
       event => event.event_type === 'node_started' && event.step_name === 'report'
     );
@@ -183,9 +214,37 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(store.upsertWorkflowRunNodeSession).toHaveBeenCalledWith(
       expect.objectContaining({
         node_id: 'corrections.owner',
-        provider_session_id: 'owner-session',
+        provider_session_id: 'owner-session-2',
       })
     );
+  });
+
+  it("carries a nested owner's session past its enclosing group, starting from the middle resumer", async () => {
+    mockSessionPerPrompt();
+    const loop = (nodes: unknown[]) => ({
+      max_iterations: 1,
+      until_bash: 'exit 1',
+      on_exhausted: 'complete',
+      nodes,
+    });
+    await fixture.runAddressableWorkflow([
+      prompt('implement'),
+      prompt('fix', ['implement'], 'implement'),
+      parsed({
+        id: 'outer',
+        depends_on: ['fix'],
+        loop_group: loop([
+          {
+            id: 'inner',
+            loop_group: loop([{ id: 'owner', prompt: 'owner', context: { resume: 'implement' } }]),
+          },
+        ]),
+      }),
+      prompt('report', ['outer'], 'implement'),
+    ]);
+
+    expect(resumedBy('owner')).toEqual([['fix-session', true]]);
+    expect(resumedBy('report')).toEqual([['owner-session', true]]);
   });
 
   it('exports nothing from a loop group that failed at max_iterations', async () => {
@@ -196,41 +255,143 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['fix-session', true]]);
   });
 
-  it('restores the middle resumer on run resume and continues it', async () => {
-    mockSessionPerPrompt();
-    await fixture.runAddressableWorkflow(
-      implementFixReport,
-      createMockStore(),
-      new Map([
-        ['implement', { output: 'implement' }],
-        ['fix', { output: 'fix' }],
-      ]),
-      [sessionRow('implement', 'prior-implement'), sessionRow('fix', 'prior-fix')]
-    );
+  it("forks a loop owner's last completed turn on a retry, never the failed attempt", async () => {
+    let ownerCalls = 0;
+    mockSendQueryDag.mockImplementation(async function* (p, _cwd, resumeSessionId) {
+      if (p === 'owner' && ++ownerCalls === 2) {
+        yield {
+          type: 'result',
+          sessionId: 'owner-failed',
+          isError: true,
+          errors: ['upstream overloaded'],
+          failure: { class: 'transient', evidence: 'upstream overloaded' },
+        };
+        return;
+      }
+      yield { type: 'agent_message_chunk', text: p };
+      yield {
+        type: 'result',
+        sessionId: p === 'owner' ? `owner-${String(ownerCalls)}` : `${p}-session`,
+        ...(resumeSessionId !== undefined ? { resumed: true } : {}),
+      };
+    });
+    const nodes = chainThroughGroup(2);
+    const group = nodes[2];
+    const owner = group?.kind === 'loop_group' ? group.loop_group.nodes[0] : undefined;
+    if (owner === undefined || owner.kind !== 'agent') throw new Error('missing owner');
+    // Set after parsing: the schema's delay floor would slow the test, not change it.
+    owner.retry = { max_attempts: 1, delay_ms: 1 };
+    const store = await fixture.runAddressableWorkflow(nodes);
 
-    expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-    expect(resumedBy('report')).toEqual([['prior-fix', true]]);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(resumedBy('owner')).toEqual([
+      ['fix-session', true],
+      ['owner-1', true],
+      ['owner-1', true],
+    ]);
+    expect(resumedBy('report')).toEqual([['owner-3', true]]);
   });
 
-  it("restores a completed group's exported owner session on run resume", async () => {
-    mockSessionPerPrompt();
-    await fixture.runAddressableWorkflow(
-      chainThroughGroup(2),
-      createMockStore(),
-      new Map([
-        ['implement', { output: 'implement' }],
-        ['fix', { output: 'fix' }],
-        ['corrections', { output: 'owner' }],
-        ['corrections.owner', { output: 'owner' }],
-      ]),
-      [
-        sessionRow('implement', 'prior-implement'),
-        sessionRow('fix', 'prior-fix'),
-        sessionRow('corrections.owner', 'prior-owner'),
-      ]
-    );
+  for (const provider of ['pi', 'codex']) {
+    it(`reasks a ${provider} named fork from the same middle session, not the rejected pass`, async () => {
+      let reportPasses = 0;
+      mockSendQueryDag.mockImplementation(async function* (p, _cwd, resumeSessionId) {
+        const isReport = p.startsWith('report');
+        if (isReport) reportPasses++;
+        yield { type: 'agent_message_chunk', text: isReport ? '{}' : p };
+        yield {
+          type: 'result',
+          sessionId: isReport ? `report-pass-${String(reportPasses)}` : `${p}-session`,
+          ...(resumeSessionId !== undefined ? { resumed: true } : {}),
+          ...(isReport
+            ? { structuredOutput: reportPasses === 1 ? { wrong: true } : { summary: 'done' } }
+            : {}),
+        };
+      });
+      const nodes: DagNode[] = [
+        prompt('implement'),
+        prompt('fix', ['implement'], 'implement'),
+        parsed({
+          id: 'report',
+          prompt: 'report',
+          context: { resume: 'implement' },
+          depends_on: ['fix'],
+          output_format: {
+            type: 'object',
+            properties: { summary: { type: 'string' } },
+            required: ['summary'],
+          },
+        }),
+        prompt('final', ['report'], 'implement'),
+      ].map(node => ({ ...node, provider }));
+      const store = await fixture.runAddressableWorkflow(nodes);
 
-    expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-    expect(resumedBy('report')).toEqual([['prior-owner', true]]);
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+      const reportCalls = mockSendQueryDag.mock.calls.filter(call => call[0].startsWith('report'));
+      expect(reportCalls.map(call => [call[2], call[3]?.forkSession])).toEqual([
+        ['fix-session', true],
+        ['fix-session', true],
+      ]);
+      // The re-fork carries the task itself, since the rejected pass is not in it.
+      expect(reportCalls[1]?.[0]).toStartWith('report');
+      expect(resumedBy('final')).toEqual([['report-pass-2', true]]);
+    });
+  }
+
+  /**
+   * Run `nodes` with `fail`'s first call throwing, then resume the run from what the first
+   * pass recorded: its folded event log and its checkpointed session rows.
+   */
+  async function runThenResume(nodes: DagNode[], fail: string): Promise<void> {
+    mockSessionPerPrompt([fail]);
+    const first = await fixture.runAddressableWorkflow(nodes);
+    expect(first.failWorkflowRun).toHaveBeenCalled();
+    const snapshot = await foldDagResumeSnapshot(persistedEvents(first), 'addressable-run');
+    const rows = (first as MockWorkflowStore).upsertWorkflowRunNodeSession.mock.calls.map(([row]) =>
+      sessionRow(row.node_id, row.provider_session_id)
+    );
+    mockSendQueryDag.mockClear();
+    await fixture.runAddressableWorkflow(
+      nodes,
+      createMockStore(),
+      snapshot.completedNodeOutputs,
+      rows
+    );
+  }
+
+  it('restores the middle resumer the first pass recorded and continues it', async () => {
+    await runThenResume(implementFixReport, 'report');
+
+    expect(mockSendQueryDag.mock.calls.map(call => call[0])).toEqual(['report']);
+    expect(resumedBy('report')).toEqual([['fix-session', true]]);
+  });
+
+  it("restores a completed group's owner session when the owner skipped its last round", async () => {
+    const nodes: DagNode[] = [
+      prompt('implement'),
+      parsed({
+        id: 'corrections',
+        depends_on: ['implement'],
+        loop_group: {
+          max_iterations: 2,
+          until_bash: 'exit 1',
+          on_exhausted: 'complete',
+          nodes: [
+            {
+              id: 'owner',
+              prompt: 'owner',
+              context: { resume: 'implement' },
+              when: "$LOOP_PREV.check.output != 'check'",
+            },
+            { id: 'check', prompt: 'check', depends_on: ['owner'], trigger_rule: 'all_done' },
+          ],
+        },
+      }),
+      prompt('report', ['corrections'], 'implement'),
+    ];
+    await runThenResume(nodes, 'report');
+
+    expect(mockSendQueryDag.mock.calls.map(call => call[0])).toEqual(['report']);
+    expect(resumedBy('report')).toEqual([['owner-session', true]]);
   });
 }

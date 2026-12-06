@@ -539,30 +539,27 @@ function selectNamedSession(
   provider: string,
   sourceNodeId: string
 ): SessionSelection {
-  const ownerCursor = ctx.bodySessionCursors?.get(node.id);
-  if (ownerCursor !== undefined) {
-    assertForkable(ctx, node, provider, `'${sourceNodeId}'`, ownerCursor, 'owner-continuation');
-    return {
-      resumeSessionId: ownerCursor.sessionId,
-      resumeIntent: 'owner-continuation',
-      named: true,
-    };
-  }
   // Computed once, before the retry loop: every attempt and reask forks this same point.
+  // A loop owner that already holds a turn forks its own last completed turn, so a failed
+  // attempt never enters its branch either.
   const handles = ctx.nodeSessionHandles;
-  const fork = resolveResumeLineage(
-    ctx.layers.flat(),
-    node.id,
-    sourceNodeId,
-    key => handles?.has(key) === true,
-    ctx.resumeEntryLineages?.get(sourceNodeId)
-  );
+  const ownerCursor = ctx.bodySessionCursors?.get(node.id);
+  const fork: ResumeFork =
+    ownerCursor !== undefined
+      ? { forkKey: node.id, chain: [node.id], dropped: [] }
+      : resolveResumeLineage(
+          ctx.layers.flat(),
+          node.id,
+          sourceNodeId,
+          key => handles?.has(key) === true,
+          ctx.resumeEntryLineages?.get(sourceNodeId)
+        );
   const sourceLabel =
     fork.forkKey === sourceNodeId
       ? `'${sourceNodeId}'`
       : `'${sourceNodeId}' through '${fork.forkKey}'`;
-  const handle = handles?.get(fork.forkKey);
-  assertForkable(ctx, node, provider, sourceLabel, handle, 'source-fork');
+  const handle = ownerCursor ?? handles?.get(fork.forkKey);
+  assertForkable(ctx, node, provider, sourceLabel, handle);
   if (fork.dropped.length > 0) {
     getLog().info(
       { nodeId: node.id, sourceNodeId, forkedNodeId: fork.forkKey, dropped: fork.dropped },
@@ -582,8 +579,7 @@ function assertForkable(
   node: AgentNode,
   provider: string,
   sourceLabel: string,
-  handle: SessionCursor | undefined,
-  resumeIntent: SessionResumeIntent
+  handle: SessionCursor | undefined
 ): asserts handle is SessionCursor {
   if (handle === undefined || handle.sessionId.trim() === '') {
     throw new Error(
@@ -596,7 +592,7 @@ function assertForkable(
     );
   }
   const caps = requireProvider(ctx.deps.providers, provider).capabilities;
-  if (!caps.sessionResume || (resumeIntent === 'source-fork' && caps.sessionFork !== true)) {
+  if (!caps.sessionResume || caps.sessionFork !== true) {
     throw new Error(
       `Node '${node.id}' cannot resume ${sourceLabel}: resolved provider '${provider}' does not support immutable session forks.`
     );

@@ -3,10 +3,11 @@
  *
  * The answer comes from the dependency graph, never from timing, so a run, its retries
  * and its run resume all fork the same point. A node continues the newest completed
- * upstream node that itself resumed S, or S when there is none. Parallel resumers
- * diverge, so a node downstream of several continues their last shared point and names
- * the branches it dropped. A loop_group owner's final session counts as a resumer for
- * nodes after the group, under {@link exportedOwnerKey}.
+ * upstream node that itself resumed S, or S when there is none. Resumers on parallel
+ * branches stay unresolved until a later resumer of S joins them: it continues their last
+ * shared point and names the branches it gave up. A loop_group passes on whatever its body
+ * left, so an owner's final session, nested owners included, counts as a resumer for the
+ * nodes after the group under the owner's step path relative to the scope (`group.owner`).
  *
  * S and every fork stay immutable: the provider always forks the chosen session.
  */
@@ -15,29 +16,24 @@ import { isLoopGroupNode, isNodeContextResume, isNodeContextSame } from '../sche
 import { resolvedBodyNodes } from '../graph-plan';
 
 /**
- * The resumers of a source a point in the graph has seen, oldest first, after the source
- * itself; and the resumer branches given up to reach it.
+ * The resumers of a source a point in the graph has seen. Each tip is a chain of session
+ * keys after the source, oldest first. More than one tip means resumers on parallel
+ * branches that no later resumer has joined yet. `[[]]` is the source itself.
  */
 export interface ResumeLineage {
+  tips: readonly (readonly string[])[];
+}
+
+/** A node's starting point for its source: the key it forks, and the branches it gave up. */
+export interface ResumeFork {
+  /** The handle key to fork: the shared chain's last key, or the source itself. */
+  forkKey: string;
+  /** The chain the fork point ends, after the source. */
   chain: readonly string[];
   dropped: readonly string[];
 }
 
-/** A node's starting point for its source: the session key it forks, and how it got there. */
-export interface ResumeFork extends ResumeLineage {
-  /** The handle key to fork: the chain's last element, or the source itself. */
-  forkKey: string;
-}
-
-const EMPTY: ResumeLineage = { chain: [], dropped: [] };
-
-/**
- * The key under which a completed loop_group exports an owner's final session. It equals
- * the step path the owner's session checkpoint is recorded under, so run resume finds it.
- */
-export function exportedOwnerKey(groupId: string, ownerId: string): string {
-  return `${groupId}.${ownerId}`;
-}
+export const SOURCE_LINEAGE: ResumeLineage = { tips: [[]] };
 
 /**
  * A loop_group body node owns a private session cursor continued across iterations when
@@ -52,25 +48,59 @@ export function ownsBodySessionCursor(
   return isNodeContextResume(node.context) && !bodyNodeIds.has(node.context.resume);
 }
 
-/** The body nodes of a group that own a session forked from a source outside the body. */
-export function directResumeOwners(
-  group: LoopGroupNode
-): readonly { ownerId: string; sourceId: string }[] {
-  const bodyNodes = resolvedBodyNodes(group.loop_group);
-  const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
-  return bodyNodes.flatMap(n =>
-    isNodeContextResume(n.context) && ownsBodySessionCursor(n, bodyNodeIds)
-      ? [{ ownerId: n.id, sourceId: n.context.resume }]
-      : []
-  );
+/**
+ * The resumers inside a group, nested groups included, whose source lies outside it, by
+ * step path relative to the group (`owner`, `inner.owner`). A completed group exports
+ * their sessions under `<group>.<path>`, which is also the path their checkpoint row has.
+ */
+export function exportedResumers(group: LoopGroupNode): readonly string[] {
+  const inside = new Set<string>();
+  const resumers: { path: string; sourceId: string }[] = [];
+  const walk = (nodes: readonly DagNode[], prefix: string): void => {
+    for (const node of nodes) {
+      inside.add(node.id);
+      if (isNodeContextResume(node.context)) {
+        resumers.push({ path: prefix + node.id, sourceId: node.context.resume });
+      }
+      if (isLoopGroupNode(node)) {
+        walk(resolvedBodyNodes(node.loop_group), `${prefix}${node.id}.`);
+      }
+    }
+  };
+  walk(resolvedBodyNodes(group.loop_group), '');
+  return resumers.filter(r => !inside.has(r.sourceId)).map(r => r.path);
+}
+
+/** Every source a node inside the group resumes, nested groups included. */
+export function sourcesResumedWithin(group: LoopGroupNode): ReadonlySet<string> {
+  const sources = new Set<string>();
+  const walk = (nodes: readonly DagNode[]): void => {
+    for (const node of nodes) {
+      if (isNodeContextResume(node.context)) sources.add(node.context.resume);
+      if (isLoopGroupNode(node)) walk(resolvedBodyNodes(node.loop_group));
+    }
+  };
+  walk(resolvedBodyNodes(group.loop_group));
+  return sources;
 }
 
 /**
- * The starting point of `nodeId`, which resumes `sourceId`, within one scope's `nodes`.
+ * The lineage `nodeId` starts from for `sourceId`, within one scope's `nodes`.
  * `leftSession(key)` holds when that key completed and left a session a later node may
- * fork. `entry` is the lineage the scope starts from: none at top level, and inside a
- * loop_group body the lineage the group itself was reached with.
+ * fork. `entry` is the lineage the scope starts from: the source at top level, and inside
+ * a loop_group body the lineage the group itself was reached with.
  */
+export function lineageAt(
+  nodes: readonly DagNode[],
+  nodeId: string,
+  sourceId: string,
+  leftSession: (key: string) => boolean,
+  entry: ResumeLineage = SOURCE_LINEAGE
+): ResumeLineage {
+  return scopeLineage(nodes, sourceId, leftSession, entry, '').at(nodeId);
+}
+
+/** The point `nodeId`, which resumes `sourceId`, forks. See {@link lineageAt}. */
 export function resolveResumeLineage(
   nodes: readonly DagNode[],
   nodeId: string,
@@ -78,19 +108,36 @@ export function resolveResumeLineage(
   leftSession: (key: string) => boolean,
   entry: ResumeLineage | undefined
 ): ResumeFork {
-  const lineage = scopeLineage(nodes, sourceId, leftSession, entry ?? EMPTY).at(nodeId);
-  return { ...lineage, forkKey: lineage.chain.at(-1) ?? sourceId };
+  return forkOf(lineageAt(nodes, nodeId, sourceId, leftSession, entry), sourceId);
 }
 
-/** `at(id)` is the lineage a node starts from. Memoized, so a wide diamond is walked once. */
+/** Where a lineage meets: its tips' longest common prefix; every tip beyond it is dropped. */
+function forkOf(lineage: ResumeLineage, sourceId: string): ResumeFork {
+  const [first = [], ...rest] = lineage.tips;
+  let shared = first.length;
+  for (const tip of rest) {
+    let i = 0;
+    while (i < shared && i < tip.length && tip[i] === first[i]) i++;
+    shared = i;
+  }
+  const chain = first.slice(0, shared);
+  const dropped = lineage.tips.flatMap(tip => (tip.length > shared ? [tip.at(-1) ?? ''] : []));
+  return { forkKey: chain.at(-1) ?? sourceId, chain, dropped };
+}
+
+/**
+ * Lineages of one scope, keyed for the scope that asks: a body evaluated for the nodes
+ * after its group names its keys `<prefix><id>`. Memoized, so a wide diamond is walked once.
+ */
 function scopeLineage(
   nodes: readonly DagNode[],
   sourceId: string,
   leftSession: (key: string) => boolean,
-  entry: ResumeLineage
-): { at: (nodeId: string) => ResumeLineage } {
+  entry: ResumeLineage,
+  prefix: string
+): { at: (nodeId: string) => ResumeLineage; exit: () => ResumeLineage } {
   const byId = new Map(nodes.map(n => [n.id, n]));
-  const outMemo = new Map<string, ResumeLineage>();
+  const memo = new Map<string, ResumeLineage>();
 
   const at = (nodeId: string): ResumeLineage => {
     const deps = byId.get(nodeId)?.depends_on ?? [];
@@ -98,52 +145,41 @@ function scopeLineage(
   };
 
   const out = (nodeId: string): ResumeLineage => {
-    const memo = outMemo.get(nodeId);
-    if (memo !== undefined) return memo;
+    const known = memo.get(nodeId);
+    if (known !== undefined) return known;
     const node = byId.get(nodeId);
     const before = at(nodeId);
+    const key = prefix + nodeId;
     let result = before;
     if (node !== undefined && isNodeContextResume(node.context)) {
-      if (node.context.resume === sourceId && leftSession(nodeId)) {
-        result = { chain: [...before.chain, nodeId], dropped: [] };
+      // A resumer joins whatever branches reached it: it continues their shared point.
+      if (node.context.resume === sourceId && leftSession(key)) {
+        result = { tips: [[...forkOf(before, sourceId).chain, key]] };
       }
     } else if (node !== undefined && isLoopGroupNode(node)) {
-      const exported = directResumeOwners(node)
-        .filter(o => o.sourceId === sourceId)
-        .map(o => exportedOwnerKey(node.id, o.ownerId))
-        .filter(leftSession);
-      if (exported.length > 0) {
-        result = merge(exported.map(key => ({ chain: [...before.chain, key], dropped: [] })));
-      }
+      result = scopeLineage(
+        resolvedBodyNodes(node.loop_group),
+        sourceId,
+        leftSession,
+        before,
+        `${key}.`
+      ).exit();
     }
-    outMemo.set(nodeId, result);
+    memo.set(nodeId, result);
     return result;
   };
 
-  return { at };
+  return { at, exit: () => merge(nodes.map(n => out(n.id))) };
 }
 
 /**
  * The fork chains form a tree rooted at the source. A chain that is a prefix of another
- * is absorbed by it: the longer one already holds its turns. Chains that diverge meet at
- * their longest common prefix, and each one's tip beyond it is dropped.
+ * is absorbed by it: the longer one already holds its turns. Diverged chains all stay.
  */
 function merge(inputs: readonly ResumeLineage[]): ResumeLineage {
   const isStrictPrefix = (a: readonly string[], b: readonly string[]): boolean =>
     a.length < b.length && a.every((key, i) => b[i] === key);
-  const distinct = [...new Map(inputs.map(i => [i.chain.join('\n'), i.chain])).values()];
-  const tips = distinct.filter(chain => !distinct.some(other => isStrictPrefix(chain, other)));
-  const first = tips[0] ?? [];
-  let shared = first.length;
-  for (const chain of tips) {
-    let i = 0;
-    while (i < shared && i < chain.length && chain[i] === first[i]) i++;
-    shared = i;
-  }
-  const dropped = new Set(inputs.flatMap(i => i.dropped));
-  for (const chain of tips) {
-    const tip = chain.at(-1);
-    if (chain.length > shared && tip !== undefined) dropped.add(tip);
-  }
-  return { chain: first.slice(0, shared), dropped: [...dropped] };
+  const all = inputs.flatMap(i => i.tips);
+  const distinct = [...new Map(all.map(tip => [tip.join('\n'), tip])).values()];
+  return { tips: distinct.filter(tip => !distinct.some(other => isStrictPrefix(tip, other))) };
 }

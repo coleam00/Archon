@@ -329,6 +329,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
       workflowModel: undefined,
       workflowTier: undefined,
       workflowPreset: undefined,
+      exportedSessions: new Map(),
       resume: {
         loopGateMeta: undefined,
         loopOwnedWaitMeta: undefined,

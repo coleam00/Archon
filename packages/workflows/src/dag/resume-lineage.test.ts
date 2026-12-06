@@ -132,28 +132,106 @@ describe('resolveResumeLineage', () => {
     expect(resolve(nodes, 'writer3', 'writer2').forkKey).toBe('writer2');
   });
 
+  it('keeps diverged branches unresolved through a join that does not resume the source', () => {
+    const nodes = [
+      node('s'),
+      node('a', ['s'], 's'),
+      node('b', ['s'], 's'),
+      node('check', ['a', 'b']),
+      node('report', ['check', 'a'], 's'),
+    ];
+    // A redundant edge to one branch must not pick that branch.
+    expect(resolve(nodes, 'report', 's')).toEqual({
+      forkKey: 's',
+      chain: [],
+      dropped: ['a', 'b'],
+    });
+  });
+
+  it('keeps a parallel resumer on a longer path from continuing its sibling', () => {
+    const nodes = [node('s'), node('a', ['s'], 's'), node('x', ['s']), node('b', ['x'], 's')];
+    expect(resolve(nodes, 'b', 's').forkKey).toBe('s');
+  });
+
+  function group(id: string, depends_on: string[], body: unknown[]): DagNode {
+    return parsed({
+      id,
+      depends_on,
+      loop_group: { max_iterations: 2, until_bash: 'true', nodes: body },
+    });
+  }
+
   it("counts a completed loop group's owner as a resumer for the nodes after it", () => {
     const nodes = [
       node('source'),
-      parsed({
-        id: 'corrections',
-        depends_on: ['source'],
-        loop_group: {
-          max_iterations: 2,
-          until_bash: 'true',
-          nodes: [{ id: 'owner', prompt: 'owner', context: { resume: 'source' } }],
-        },
-      }),
+      group(
+        'corrections',
+        ['source'],
+        [{ id: 'owner', prompt: 'o', context: { resume: 'source' } }]
+      ),
       node('report', ['corrections'], 'source'),
     ];
     expect(resolve(nodes, 'report', 'source').forkKey).toBe('corrections.owner');
     expect(resolve(nodes, 'report', 'source', ['corrections.owner']).forkKey).toBe('source');
   });
 
+  it('continues the later of serial owners in one group', () => {
+    const nodes = [
+      node('s'),
+      group(
+        'g',
+        ['s'],
+        [
+          { id: 'owner', prompt: 'o', context: { resume: 's' } },
+          { id: 'second', prompt: 'p', context: { resume: 's' }, depends_on: ['owner'] },
+        ]
+      ),
+      node('report', ['g'], 's'),
+    ];
+    expect(resolve(nodes, 'report', 's')).toEqual({
+      forkKey: 'g.second',
+      chain: ['g.owner', 'g.second'],
+      dropped: [],
+    });
+  });
+
+  it("carries a nested owner's session out of its enclosing group", () => {
+    const nodes = [
+      node('s'),
+      node('fix', ['s'], 's'),
+      group(
+        'outer',
+        ['fix'],
+        [
+          {
+            id: 'inner',
+            loop_group: {
+              max_iterations: 2,
+              until_bash: 'true',
+              nodes: [{ id: 'owner', prompt: 'o', context: { resume: 's' } }],
+            },
+          },
+        ]
+      ),
+      node('report', ['outer'], 's'),
+    ];
+    expect(resolve(nodes, 'report', 's').forkKey).toBe('outer.inner.owner');
+    expect(resolve(nodes, 'report', 's', ['outer.inner.owner']).forkKey).toBe('fix');
+  });
+
   it('starts a body from the lineage its group was reached with', () => {
     const body = [node('owner', [], 'source'), node('second', ['owner'], 'source')];
-    const entry = { chain: ['fix'], dropped: ['other'] };
-    expect(resolve(body, 'owner', 'source', [], entry)).toEqual({ forkKey: 'fix', ...entry });
+    const entry = {
+      tips: [
+        ['fix', 'a'],
+        ['fix', 'b'],
+      ],
+    };
+    expect(resolve(body, 'owner', 'source', [], entry)).toEqual({
+      forkKey: 'fix',
+      chain: ['fix'],
+      dropped: ['a', 'b'],
+    });
     expect(resolve(body, 'second', 'source', [], entry).forkKey).toBe('owner');
   });
 });

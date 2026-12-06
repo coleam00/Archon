@@ -32,7 +32,12 @@ import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
 import { sumTokenUsage } from '../../usage';
 import type { RunLayersContext } from '../../run-context';
-import { directResumeOwners, resolveResumeLineage, type ResumeLineage } from '../../resume-lineage';
+import {
+  exportedResumers,
+  lineageAt,
+  sourcesResumedWithin,
+  type ResumeLineage,
+} from '../../resume-lineage';
 import { nodeTemplateReferences } from '../../references';
 import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
 import { shouldContinueStreamingForStatus } from '../../run-control';
@@ -78,6 +83,7 @@ export async function runLoopGroupIteration(
   const body = bodyIteration(run, state, i);
   await runLayers(body.iterCtx);
   addIterationUsage(run, body.iterCtx, i);
+  retainExportedSessions(run, body.iterCtx);
 
   // A body approval/cancel node may have paused or cancelled the run mid-iteration.
   // `paused` is tolerated (a sibling gate in the same iteration layer) — mirror
@@ -345,8 +351,8 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
 }
 
 /**
- * For each outside source a body owner resumes, the lineage the group itself is reached
- * with in the enclosing scope: an owner's first turn continues it (#6470).
+ * For each source a node inside the group resumes, the lineage the group itself is reached
+ * with in the enclosing scope: a body owner's first turn continues it (#6470).
  */
 function groupEntryLineages(
   ctx: RunLayersContext,
@@ -354,17 +360,30 @@ function groupEntryLineages(
 ): Map<string, ResumeLineage> {
   const handles = ctx.nodeSessionHandles;
   const lineages = new Map<string, ResumeLineage>();
-  for (const { sourceId } of directResumeOwners(group)) {
-    const { chain, dropped } = resolveResumeLineage(
-      ctx.layers.flat(),
-      group.id,
+  for (const sourceId of sourcesResumedWithin(group)) {
+    lineages.set(
       sourceId,
-      key => handles?.has(key) === true,
-      ctx.resumeEntryLineages?.get(sourceId)
+      lineageAt(
+        ctx.layers.flat(),
+        group.id,
+        sourceId,
+        key => handles?.has(key) === true,
+        ctx.resumeEntryLineages?.get(sourceId)
+      )
     );
-    lineages.set(sourceId, { chain, dropped });
   }
   return lineages;
+}
+
+/**
+ * Keep the newest session each resumer the group exports left in this iteration's body
+ * handles: a direct owner's own, or a nested group's export.
+ */
+function retainExportedSessions(run: LoopGroupRun, iterCtx: RunLayersContext): void {
+  for (const path of exportedResumers(run.node)) {
+    const handle = iterCtx.nodeSessionHandles?.get(path);
+    if (handle !== undefined) run.exportedSessions.set(path, handle);
+  }
 }
 
 /** Accumulate usage across iterations (charged on the failure paths too). */
