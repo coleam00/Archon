@@ -1,13 +1,8 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import { getAgentProvider } from '@archon/core/services/provider-admission';
 import { getProviderInfoList } from '@archon/providers';
-import { introspectOpencodeCredentials } from '@archon/providers/community/opencode';
-import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
-import {
-  providerListResponseSchema,
-  piModelListResponseSchema,
-  opencodeCredentialListResponseSchema,
-} from './schemas/provider.schemas';
+import { getLog, openApiRouteRegistrar } from './api-route-kit';
+import { providerListResponseSchema, piModelListResponseSchema } from './schemas/provider.schemas';
 
 const getPiModelsRoute = createRoute({
   method: 'get',
@@ -35,25 +30,6 @@ const getProvidersRoute = createRoute({
       content: { 'application/json': { schema: providerListResponseSchema } },
       description: 'List of registered providers',
     },
-  },
-});
-
-const getOpencodeCredentialsRoute = createRoute({
-  method: 'get',
-  path: '/api/providers/opencode/credentials',
-  tags: ['System'],
-  summary: "Introspect OpenCode's backend providers and auth state",
-  description:
-    "Proxies the embedded OpenCode server's provider introspection (catalog, " +
-    'env var names, install-wide connected state). Heavyweight: starts the ' +
-    'embedded server when not already running — call on demand from the ' +
-    'settings card, never on passive page load (#1955).',
-  responses: {
-    200: {
-      content: { 'application/json': { schema: opencodeCredentialListResponseSchema } },
-      description: 'OpenCode backend providers (metadata only, no secrets)',
-    },
-    503: jsonError('Embedded OpenCode runtime unavailable'),
   },
 });
 
@@ -91,18 +67,6 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
       // Model hints are best-effort; failure must not block the settings page.
       getLog().warn({ err: error }, 'providers.pi_models_list_failed');
       return c.json({ models: [] });
-    }
-  });
-
-  // GET /api/providers/opencode/credentials - OpenCode backend introspection
-  // (on-demand; starts the embedded runtime). 503 on failure — never a silent [].
-  registerOpenApiRoute(getOpencodeCredentialsRoute, async c => {
-    try {
-      const result = await introspectOpencodeCredentials();
-      return c.json(result);
-    } catch (error) {
-      getLog().error({ err: error }, 'providers.opencode_credentials_introspect_failed');
-      return apiError(c, 503, 'Embedded OpenCode runtime unavailable');
     }
   });
 }

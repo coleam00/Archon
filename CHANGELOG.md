@@ -19,8 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `archon validate workflows` warns for every node field the node's provider will ignore, with the warning a run sends: `effort` (declared or from a tier), `maxBudgetUsd`, `fallbackModel`, `sandbox`, `settingSources`, configured env vars and `webSearchMode`, besides hooks, inline agents and tool restrictions. It warned only for the last three before, so a Codex node with `maxBudgetUsd` validated clean and ran without its budget cap. The validator now asks the run's own provider resolution and capability decisions instead of keeping copies. (#6789)
 - A GitHub token refresh that finishes after the user disconnected or reconnected no longer writes the old grant back. Disconnect stays disconnected, and a reconnect as another account keeps that account's row. (#6796)
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
+### Removed
+
+- The bundled Copilot and OpenCode providers are removed, with their SDKs, the embedded OpenCode runtime and its `GET /api/providers/opencode/credentials` route, their console model pickers, and the provider deprecation notices (`archon doctor`'s Provider support check and the `archon ai default` notice). A config, workflow or tier that names `copilot` or `opencode` now fails with a message that the provider was removed and that a community provider plugin can register it again. The `github-copilot` credential vendor and its subscription login stay, for Pi. (#6786)
+
 ### Changed
 
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)

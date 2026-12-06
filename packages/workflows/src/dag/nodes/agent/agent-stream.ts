@@ -470,7 +470,7 @@ function recordResult(
   if (msg.stopReason !== undefined) state.stopReason = msg.stopReason;
   if (msg.numTurns !== undefined) state.numTurns = msg.numTurns;
   // Assigned UNCONDITIONALLY. A guarded assignment cannot CLEAR a stale value:
-  // Pi/Copilot reask loops yield several result chunks, and Pi omits resolvedModel
+  // Pi's reask loop yields several result chunks, and Pi omits resolvedModel
   // when its later assistant message has no responseModel — so an earlier attempt's
   // model would be persisted as the final attempt's answer. Fabricated attribution
   // is the exact defect #2314 exists to prevent; absence must stay absence.

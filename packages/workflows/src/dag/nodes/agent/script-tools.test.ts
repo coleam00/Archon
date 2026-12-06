@@ -19,6 +19,7 @@ import {
   mockSendQueryDag,
   persistedEvents,
   minimalConfig,
+  LIMITED_PROVIDER,
   spyOnNodeExec,
   type MockWorkflowStore,
 } from '../../test-utils';
@@ -157,7 +158,7 @@ test.each([
 });
 
 test('a node on a provider that cannot offer tools is refused before any model call', async () => {
-  await expect(runWithCall({ pr: 7 }, 'opencode')).rejects.toThrow();
+  await expect(runWithCall({ pr: 7 }, LIMITED_PROVIDER)).rejects.toThrow();
   expect(mockSendQueryDag).not.toHaveBeenCalled();
 });
 
