@@ -62,6 +62,9 @@ const RELEASE_REASONS: Record<
  * included closed PR, or inactivity past the stale window. The run row is left as it is.
  * A start handed the checkout, or asks or waits that will hand it on, hold whatever the
  * settlement: no outcome of the run that handed it releases the stage it started.
+ * This read only reports early; the removal claim (withCheckoutRemoval) reads holders
+ * again, and from the claim on every start onto the checkout refuses
+ * (claimCheckoutReleased), so a run that slips past this read is seen or refused.
  *
  * Removal force-deletes a branch Archon created, so neither age nor `on-remote`
  * removes an environment whose worktree HEAD or branch holds a commit on no remote

@@ -123,6 +123,8 @@ async function destroyRegisteredWorktree(
   canonicalRepoPath: RepoPath | undefined,
   options: RemoveEnvironmentOptions | undefined
 ): Promise<DestroyResult> {
+  // The lease reads holders inside its claim; starts read the claim (claimCheckoutReleased),
+  // so a start and this removal never both proceed.
   const lease = options?.force ? { force: true as const } : { release: options?.release };
   return claimedOrThrow(
     await isolationEnvDb.withCheckoutRemoval(env, lease, async markDestroyed => {

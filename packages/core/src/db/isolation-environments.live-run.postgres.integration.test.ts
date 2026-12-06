@@ -56,6 +56,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   let getById: typeof import('./isolation-environments').getById;
   let updateMetadata: typeof import('./isolation-environments').updateMetadata;
   let resumeWorkflowRun: typeof import('./workflow-run-resume').resumeWorkflowRun;
+  let recoverCancelledFanOutRun: typeof import('./workflow-run-resume').recoverCancelledFanOutRun;
   let readCheckoutHolders: typeof import('./isolation-env-users').readCheckoutHolders;
   let lockAdmission: typeof import('./resource-slots').lockAdmission;
 
@@ -80,7 +81,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     ({ create, getById, updateMetadata, withCheckoutRemoval } = await import(
       './isolation-environments'
     ));
-    ({ resumeWorkflowRun } = await import('./workflow-run-resume'));
+    ({ resumeWorkflowRun, recoverCancelledFanOutRun } = await import('./workflow-run-resume'));
     ({ readCheckoutHolders } = await import('./isolation-env-users'));
     ({ lockAdmission } = await import('./resource-slots'));
   }, 120000);
@@ -340,6 +341,30 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       })
     ).rejects.toThrow('removal failed');
     expect((await resumeWorkflowRun(runId)).status).toBe('running');
+  });
+
+  test('a paused run and a cancelled fan-out child are refused while the removal claim is held', async () => {
+    const env = await createEnv('pg-start-fence');
+    const paused = await seedFailedRunOn(env);
+    const child = await seedFailedRunOn(env);
+    await db.query("UPDATE remote_agent_workflow_runs SET status = 'paused' WHERE id = $1", [
+      paused,
+    ]);
+    await db.query(
+      `UPDATE remote_agent_workflow_runs SET status = 'cancelled', metadata = '{"cancelled_reason":"fan_out_sibling"}'::jsonb WHERE id = $1`,
+      [child]
+    );
+    await expect(
+      withCheckoutRemoval(env, { force: true }, async () => {
+        await expect(resumeWorkflowRun(paused)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
+        await expect(recoverCancelledFanOutRun(child)).rejects.toBeInstanceOf(
+          ResumeCheckoutReleasedError
+        );
+        expect([await runStatus(paused), await runStatus(child)]).toEqual(['paused', 'cancelled']);
+        throw new Error('removal failed');
+      })
+    ).rejects.toThrow('removal failed');
+    expect((await recoverCancelledFanOutRun(child)).status).toBe('running');
   });
 
   test('a failed run whose checkout was removed is refused on resume', async () => {

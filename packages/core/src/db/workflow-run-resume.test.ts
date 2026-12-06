@@ -61,6 +61,9 @@ describe('workflow run resume', () => {
       const updatedRun = { ...mockWorkflowRun, status: 'running' as const, completed_at: null };
       // Pre-CAS read of the metadata about to be cleared (no prior error here)
       mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running', metadata: {} }]));
+      // Its checkout: records locked, then not released.
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ released: false }]));
       // UPDATE query returns rowCount 1
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       // SELECT query returns the updated row
@@ -77,8 +80,8 @@ describe('workflow run resume', () => {
       // value the CAS clears, so the preserved error could be stale (#2348).
       expect(priorQuery).toContain('FOR UPDATE');
       expect(priorParams).toEqual(['workflow-run-123']);
-      // Second call: UPDATE
-      const [updateQuery, updateParams] = mockQuery.mock.calls[1] as [string, unknown[]];
+      // Then the checkout read, then the UPDATE
+      const [updateQuery, updateParams] = mockQuery.mock.calls[3] as [string, unknown[]];
       expect(updateQuery).toContain("status = 'running'");
       expect(updateQuery).toContain('completed_at = NULL');
       expect(updateQuery).toContain('metadata = (metadata || $2::jsonb');
@@ -95,16 +98,19 @@ describe('workflow run resume', () => {
         execution_claim: expect.any(String),
         execution_owner: currentExecutionOwner(),
       });
-      // Third call: SELECT
-      const [selectQuery, selectParams] = mockQuery.mock.calls[2] as [string, unknown[]];
+      // Then the SELECT
+      const [selectQuery, selectParams] = mockQuery.mock.calls[4] as [string, unknown[]];
       expect(selectQuery).toContain('SELECT *');
       expect(selectParams).toEqual(['workflow-run-123']);
-      // No prior error → no audit event (only three statements ran).
-      expect(mockQuery.mock.calls).toHaveLength(3);
+      // No prior error → no audit event (only five statements ran).
+      expect(mockQuery.mock.calls).toHaveLength(5);
     });
 
     test('advances phase priority without overwriting creation time', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running', metadata: {} }]));
+      // Its checkout: records locked, then not released.
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ released: false }]));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       mockQuery.mockResolvedValueOnce(
         createQueryResult([{ ...mockWorkflowRun, status: 'running' as const }])
@@ -112,7 +118,7 @@ describe('workflow run resume', () => {
 
       await resumeWorkflowRun('workflow-run-123');
 
-      const [updateQuery] = mockQuery.mock.calls[1] as [string, unknown[]];
+      const [updateQuery] = mockQuery.mock.calls[3] as [string, unknown[]];
       expect(updateQuery).toContain('active_phase_started_at = NOW()');
       expect(updateQuery).not.toMatch(/(?:^|\s)started_at =/);
     });
@@ -139,6 +145,9 @@ describe('workflow run resume', () => {
       mockQuery.mockResolvedValueOnce(
         createQueryResult([{ status: 'running', metadata: { execution_claim: 'claim-1' } }])
       );
+      // Its checkout: records locked, then not released.
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ released: false }]));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       mockQuery.mockResolvedValueOnce(
         createQueryResult([{ ...mockWorkflowRun, status: 'running' as const }])
@@ -150,7 +159,7 @@ describe('workflow run resume', () => {
         lease: testRunOwnerLease('workflow-run-123'),
       });
 
-      const [updateQuery, updateParams] = mockQuery.mock.calls[1] as [string, unknown[]];
+      const [updateQuery, updateParams] = mockQuery.mock.calls[3] as [string, unknown[]];
       expect(updateQuery).toContain("AND status = 'running' AND");
       expect(updateQuery).toContain("->>'execution_claim' = $3");
       expect(updateQuery).not.toContain("status IN ('failed', 'paused')");
@@ -166,6 +175,9 @@ describe('workflow run resume', () => {
           { status: 'running', metadata: { error: 'Process terminated (SIGTERM)' } },
         ])
       );
+      // Its checkout: records locked, then not released.
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ released: false }]));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1)); // CAS wins
       mockQuery.mockResolvedValueOnce(createQueryResult([])); // event INSERT
       mockQuery.mockResolvedValueOnce(
@@ -174,7 +186,7 @@ describe('workflow run resume', () => {
 
       await resumeWorkflowRun('workflow-run-123');
 
-      const [eventQuery, eventParams] = mockQuery.mock.calls[2] as [string, unknown[]];
+      const [eventQuery, eventParams] = mockQuery.mock.calls[4] as [string, unknown[]];
       expect(eventQuery).toContain('INSERT INTO remote_agent_workflow_events');
       // [id, workflow_run_id, event_type, step_index, step_name, data]
       expect(eventParams[1]).toBe('workflow-run-123');
@@ -264,6 +276,9 @@ describe('workflow run resume', () => {
           { status: 'running', metadata: { error: 'Process terminated (SIGTERM)' } },
         ])
       );
+      // Its checkout: records locked, then not released.
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ released: false }]));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 0)); // CAS loses
       mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running' }])); // probe
 
@@ -290,6 +305,9 @@ describe('workflow run resume', () => {
 
     test('throws "not resumable" when the run was concurrently activated (CAS miss)', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running', metadata: {} }]));
+      // Its checkout: records locked, then not released.
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ released: false }]));
       // UPDATE matches nothing because the row is already 'running'
       mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
       // Probe SELECT reveals the current status
@@ -302,6 +320,9 @@ describe('workflow run resume', () => {
 
     test('throws on database error during the disambiguation probe', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running', metadata: {} }]));
+      // Its checkout: records locked, then not released.
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ released: false }]));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 0)); // UPDATE matched nothing
       mockQuery.mockRejectedValueOnce(new Error('Connection lost')); // probe fails
 
@@ -312,6 +333,9 @@ describe('workflow run resume', () => {
 
     test('throws on database error during UPDATE', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running', metadata: {} }]));
+      // Its checkout: records locked, then not released.
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ released: false }]));
       mockQuery.mockRejectedValueOnce(new Error('Lock timeout'));
 
       await expect(resumeWorkflowRun('workflow-run-123')).rejects.toThrow(
@@ -331,6 +355,9 @@ describe('workflow run resume', () => {
 
     test('throws when row vanishes between UPDATE and SELECT', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running', metadata: {} }]));
+      // Its checkout: records locked, then not released.
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ released: false }]));
       // UPDATE succeeds (rowCount 1)
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       // SELECT returns nothing (row deleted between statements)
