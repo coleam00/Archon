@@ -66,6 +66,6 @@ test('a run another host just resumed is refused, not resumed a second time', as
     (error: unknown) => error
   );
   expect(refusal).toBeInstanceOf(ResumeRefusedError);
-  expect((refusal as ResumeRefusedError).reason).toBe('owner_unreachable');
+  expect((refusal as ResumeRefusedError).refusal.kind).toBe('owner_unreachable');
   expect((refusal as ResumeRefusedError).message).toContain('host-2');
 });
