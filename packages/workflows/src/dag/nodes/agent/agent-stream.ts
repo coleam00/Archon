@@ -244,10 +244,7 @@ export async function runStreamPass(
 
       if (msg.type === 'result') recordResult(pc, state, pass, msg);
       else if (isProviderEvent(msg)) await providerEvents.handle(msg);
-      // A result and the settlement that accepts it are checked against the run status at
-      // once: a run stopped since the last throttled check must not have this turn's reply
-      // accepted.
-      const stopped = await shouldStopStream(msg.type === 'result' || msg.type === 'settled');
+      const stopped = await shouldStopStream(acceptsReply(msg));
       if (msg.type === 'result' && (!stopped || state.cutOff)) throwOnResultError(pc, msg);
       if (stopped) break;
 
@@ -283,6 +280,14 @@ export async function runStreamPass(
       'dag.node_stream_ended_with_live_background_tasks'
     );
   }
+}
+
+/**
+ * A result and the settlement that accepts it are checked against the run status at once:
+ * a run stopped since the last throttled check must not have this turn's reply accepted.
+ */
+function acceptsReply(msg: MessageChunk): boolean {
+  return msg.type === 'result' || msg.type === 'settled';
 }
 
 function resetPass(state: AgentAttemptState, pass: StructuredOutputPass): void {
