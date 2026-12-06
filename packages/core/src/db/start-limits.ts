@@ -178,9 +178,10 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
  * transaction after `lockAdmission`, so two starts cannot both take the last one. Returns
  * what the start's request records, or why it is refused. A limited start on no item is
  * refused: the count is per item, and letting it through would start it without a limit.
- * A grant on no item raises nothing. A start refused at its limit whose limit names
- * `atLimit` writes the receipt that starts that workflow on the item in its place
- * (`atLimitStart`); one that names none may stop its item (`recordRefusedStartStop`).
+ * A grant on no item raises nothing. A start refused at its limit may stop its item
+ * (`recordRefusedStartStop`), and when the limit names `atLimit` it also writes the receipt
+ * that starts that workflow on the item in its place (`atLimitStart`). That start moves the
+ * item on, as any new step does; if it is refused in turn, its refusal joins the stop.
  * `start` names the receipt, its source, the binding and the refused start's stored intent.
  */
 export async function countStartLimits(
@@ -227,31 +228,26 @@ export async function countStartLimits(
       bindingId,
       workflow: persisted.launch.workflowName,
     };
-    if (limit.atLimit !== undefined) {
-      // The at-limit stage is the item's next step, so the item is not stopped.
-      const followUp = await insertStartReceipt(
-        query,
-        atLimitStart({
-          refused: {
-            receiptId: start.receiptId,
-            sourceInstanceId: start.sourceInstanceId,
-            intent: persisted,
-          },
-          limitName: name,
-          workflowName: limit.atLimit,
-          itemKey: item.key,
-          receiptId: randomUUID(),
-          receivedAt: new Date().toISOString(),
-        })
-      );
-      return {
-        refused: startLimitRefusal(standing, item.key, limit.atLimit),
-        limit: stop,
-        atLimit: { receiptId: followUp.receiptId, workflow: limit.atLimit },
-      };
-    }
     await recordRefusedStartStop(query, start.receiptId, { limit: stop, itemKey: item.key });
-    return { refused: startLimitRefusal(standing, item.key), limit: stop };
+    if (limit.atLimit === undefined)
+      return { refused: startLimitRefusal(standing, item.key), limit: stop };
+    const followUp = await insertStartReceipt(
+      query,
+      atLimitStart({
+        refused: {
+          receiptId: start.receiptId,
+          sourceInstanceId: start.sourceInstanceId,
+          intent: persisted,
+        },
+        limitName: name,
+        workflowName: limit.atLimit,
+        itemKey: item.key,
+        receiptId: randomUUID(),
+        receivedAt: new Date().toISOString(),
+      })
+    );
+    const atLimit = { receiptId: followUp.receiptId, workflow: limit.atLimit };
+    return { refused: startLimitRefusal(standing, item.key, atLimit), limit: stop, atLimit };
   }
   return { startLimit: JSON.stringify(limit), grantsLimit };
 }

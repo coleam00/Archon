@@ -16,7 +16,7 @@ import {
   type SourceReceiptInput,
 } from '@archon/workflows/schemas/resource-start';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
-import { pool } from './connection';
+import { getDatabaseType, pool } from './connection';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
@@ -30,7 +30,7 @@ type Harness = WorkflowStoreHarness;
 type LimitFields = Pick<
   ResourceStartBindingIntent,
   'limit' | 'grants' | 'eventInputs' | 'checkoutFrom'
->;
+> & { inputs?: Record<string, string> };
 
 /**
  * Starts on items through the real receipt, preparation and admission path. Nothing here
@@ -67,8 +67,16 @@ export function starts(harness: Harness) {
           runAsUserId: 'operator',
           resource: 'resource',
           overlap: 'queue',
-          launch: { cwd: '/c', workflowName: 'w', inputs: {}, isolation: { kind: 'in-place' } },
-          ...fields,
+          launch: {
+            cwd: '/c',
+            workflowName: 'w',
+            inputs: fields.inputs ?? {},
+            isolation: { kind: 'in-place' },
+          },
+          ...(fields.limit ? { limit: fields.limit } : {}),
+          ...(fields.grants ? { grants: fields.grants } : {}),
+          ...(fields.eventInputs ? { eventInputs: fields.eventInputs } : {}),
+          ...(fields.checkoutFrom ? { checkoutFrom: fields.checkoutFrom } : {}),
         },
       ],
     });
@@ -224,7 +232,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
     }
   });
 
-  test('a start refused at a limit that names an at-limit workflow starts it on the item once, uncounted', async () => {
+  test('a start refused at a limit that names an at-limit workflow requests it on the item once, uncounted', async () => {
     const harness = await makeHarness();
     try {
       const { store } = harness;
@@ -232,6 +240,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const limit = { name: 'check', starts: 2, atLimit: 'escalate' };
       const fields: LimitFields = {
         limit,
+        inputs: { mode: 'strict' },
         eventInputs: { round: 'three' },
         checkoutFrom: { runId: 'ended-run', branch: 'work', commit: 'a'.repeat(40) },
       };
@@ -241,12 +250,20 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
 
       expect(refused.result).toEqual({
         status: 'refused',
-        reason: expect.stringContaining("'escalate' was started on the item in its place"),
+        reason: expect.stringContaining("'escalate' was requested on the item in its place"),
         atLimitReceiptId: expect.any(String),
       });
       if (refused.result?.status !== 'refused' || refused.result.atLimitReceiptId === undefined)
-        throw new Error('Expected a refusal that started the at-limit workflow');
+        throw new Error('Expected a refusal that requested the at-limit workflow');
       const followUpId = refused.result.atLimitReceiptId;
+      const stop = {
+        name: 'check',
+        starts: 2,
+        granted: 0,
+        used: 2,
+        bindingId: 'binding',
+        workflow: 'w',
+      };
       const refusal = await pool.query<{ refusal: unknown }>(
         'SELECT refusal FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
         [refused.receiptId]
@@ -256,15 +273,13 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         bindingRefusalSchema.parse(typeof stored === 'string' ? JSON.parse(stored) : stored)
       ).toEqual({
         reason: 'start_limit',
-        limit: {
-          name: 'check',
-          starts: 2,
-          granted: 0,
-          used: 2,
-          bindingId: 'binding',
-          workflow: 'w',
-        },
+        limit: stop,
         atLimit: { receiptId: followUpId, workflow: 'escalate' },
+      });
+      // The receipt read links the refused start to the start it requested.
+      expect((await store.getStartReceipt(refused.receiptId))?.bindings[0]?.atLimit).toEqual({
+        receiptId: followUpId,
+        workflow: 'escalate',
       });
 
       // Written in the refusing transaction: one pending start of the at-limit workflow on
@@ -279,34 +294,102 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       expect(followUp?.bindings[0]).toMatchObject({ status: 'pending' });
       const intent = followUp?.bindings[0]?.intent;
       expect(intent?.launch.workflowName).toBe('escalate');
+      expect(intent?.launch.inputs).toEqual({ mode: 'strict' });
       expect(intent?.eventInputs).toEqual({ round: 'three' });
       expect(intent?.checkoutFrom).toEqual(fields.checkoutFrom);
       expect(intent?.itemKey).toBe('x');
       expect(intent?.limit).toBeUndefined();
       expect(intent?.grants).toBeUndefined();
 
-      // The item is not stopped: the at-limit stage is its next step.
+      // The refused start stops the item and names the limit, as any refusal at a limit does.
       const run = await store.getWorkflowRun(ended);
-      expect(readItemStopped(run?.metadata ?? {})).toBeUndefined();
+      expect(readItemStopped(run?.metadata ?? {})).toEqual({ summary: null, limit: stop });
 
       // Admitting the follow-up leaves the count where the refusal left it.
-      await store.claimStartBindingPreparation({
-        receiptId: followUpId,
-        bindingId: 'binding',
-        ownerId: 'owner',
-      });
+      const identity = { receiptId: followUpId, bindingId: 'binding', ownerId: 'owner' };
+      await store.claimStartBindingPreparation(identity);
       const admittedFollowUp = await store.completeStartBindingPreparation({
-        receiptId: followUpId,
-        bindingId: 'binding',
-        ownerId: 'owner',
+        ...identity,
         launch: resourceStartFixtures(
           CONFORMANCE_CODEBASE_ID,
           CONFORMANCE_CONVERSATION_ID
         ).launch(),
       });
       expect(admittedFollowUp?.status).toBe('admitted');
-      const itemId = run?.item_id ?? '';
-      expect(await standing(itemId)).toMatchObject({ used: 2, left: 0 });
+      expect(await standing(run?.item_id ?? '')).toMatchObject({ used: 2, left: 0 });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('an at-limit start refused before launch adds its refusal to the stop that names the limit', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { start, admitted } = starts(harness);
+      const limit = { name: 'check', starts: 1, atLimit: 'escalate' };
+      const ended = await admitted('y', { limit });
+      const refused = await start('y', { limit }, { source: RUN_ENDED_SOURCE_ACTOR, id: ended });
+      if (refused.result?.status !== 'refused' || refused.result.atLimitReceiptId === undefined)
+        throw new Error('Expected a refusal that requested the at-limit workflow');
+      const identity = {
+        receiptId: refused.result.atLimitReceiptId,
+        bindingId: 'binding',
+        ownerId: 'owner',
+      };
+      await store.claimStartBindingPreparation(identity);
+      await store.failStartBindingPreparation({
+        ...identity,
+        retryable: false,
+        error: 'launch_preparation_failed',
+        refusal: 'launch_preparation_failed',
+      });
+      const stop = readItemStopped((await store.getWorkflowRun(ended))?.metadata ?? {});
+      expect(stop?.limit).toMatchObject({ name: 'check', used: 1 });
+      expect(stop?.refused).toEqual([
+        expect.objectContaining({ receiptId: identity.receiptId, workflow: 'escalate' }),
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a refusal at a limit whose rejection cannot be written requests no at-limit start', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { claimed, admitted } = starts(harness);
+      const limit = { name: 'check', starts: 1, atLimit: 'escalate' };
+      await admitted('z', { limit });
+      const identity = await claimed('z', { limit }, null);
+      // The rejection is the last write of the refusing transaction; failing it must undo
+      // the at-limit start written before it.
+      await pool.query(
+        getDatabaseType() === 'postgresql'
+          ? `CREATE FUNCTION refuse_rejection() RETURNS trigger AS $$
+               BEGIN RAISE EXCEPTION 'rejection refused'; END; $$ LANGUAGE plpgsql;
+             CREATE TRIGGER refuse_rejection BEFORE UPDATE ON remote_agent_start_receipt_bindings
+               FOR EACH ROW WHEN (NEW.preparation_status = 'rejected') EXECUTE FUNCTION refuse_rejection()`
+          : `CREATE TRIGGER refuse_rejection BEFORE UPDATE ON remote_agent_start_receipt_bindings
+               WHEN NEW.preparation_status = 'rejected' BEGIN SELECT RAISE(ABORT, 'rejection refused'); END`
+      );
+      await expect(
+        store.completeStartBindingPreparation({
+          ...identity,
+          launch: resourceStartFixtures(
+            CONFORMANCE_CODEBASE_ID,
+            CONFORMANCE_CONVERSATION_ID
+          ).launch(),
+        })
+      ).rejects.toThrow();
+      const followUps = await pool.query(
+        'SELECT 1 FROM remote_agent_start_receipts WHERE delivery_id = $1',
+        [`at-limit:${identity.receiptId}:binding`]
+      );
+      expect(followUps.rows).toEqual([]);
+      expect((await store.getStartReceipt(identity.receiptId))?.bindings[0]?.status).toBe(
+        'preparing'
+      );
     } finally {
       await harness.close();
     }

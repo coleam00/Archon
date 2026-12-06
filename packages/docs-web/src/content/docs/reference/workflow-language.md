@@ -3307,13 +3307,16 @@ its workflow on one item, as
 admission refuses the start past the limit with a reason, and a completed run of `reset_on`, a
 workflow of this pack, on the item starts the count again. Every file the binding is written as
 counts under one name. `limit.at_limit: <workflow>`, a workflow of this pack, says what starts
-when the limit refuses a start on an item: the same admission starts that workflow on the item
-in its place, with the inputs, event inputs, checkout and resource the refused start had. That
-start is not counted under the limit and raises none, no stop is recorded for the refused
-start, and the run's `cause` names the limit and the refused start's receipt. `at_limit` may
-not name the binding's own workflow, and `archon pack bindings` refuses one that does not take
-the binding's inputs, as it refuses the started workflow. Without `at_limit` the refused start
-starts nothing. `grants: <binding id>`, on an asks-settled binding only, allows that
+when the limit refuses a start on an item: the same admission requests that workflow on the
+item in its place, with the inputs, event inputs and checkout the refused start had. It takes a
+slot of the binding's `resource` unless the workflow declares a `resource:` of its own, which
+wins, as it does for any binding start. That start is not counted under the limit and raises
+none, and the run's `cause` names the limit and the refused start's receipt. The refused start
+stops its item as any start refused at its limit does, and the at-limit start moves the item on;
+if that start is refused in turn, its refusal joins the same stop, which still names the limit.
+`at_limit` may not name the binding's own workflow, and `archon pack bindings` refuses one that
+does not take the binding's inputs, as it refuses the started workflow. The pack graph shows it
+on the binding's arrow. Without `at_limit` the refused start starts nothing. `grants: <binding id>`, on an asks-settled binding only, allows that
 binding one more start on the item each time this one starts; it must name a declared binding
 with a `limit`. A binding without `limit` starts as often as it matches.
 

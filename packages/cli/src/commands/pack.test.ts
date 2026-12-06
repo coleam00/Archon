@@ -849,6 +849,38 @@ describe('archon pack bindings: start limits', () => {
   });
 });
 
+describe('archon pack bindings: an event binding limit', () => {
+  // `opened` passes `number` from the event and `mode` as a literal.
+  const atLimit = (workflow: string) =>
+    DECLARATION.replace(
+      '    event:\n      kind: issue.lifecycle',
+      `    limit: { starts: 1, at_limit: ${workflow} }\n    event:\n      kind: issue.lifecycle`
+    );
+  const github = () => options({ repo: 'github.com/acme/widgets' });
+  const writeEscalate = () =>
+    writeWorkflow(
+      join(cwd, '.archon', 'workflows', 'fixture'),
+      'fixture-escalate',
+      'name: fixture-escalate\ndescription: d\ninputs:\n  number: { required: true }\n  mode: {}\nnodes:\n  - id: a\n    bash: echo hi\n'
+    );
+
+  it('writes an at-limit workflow that takes the binding inputs', async () => {
+    await writePack(atLimit('fixture-escalate'));
+    await writeEscalate();
+    await packCommand('bindings', ['fixture'], github());
+    expect(existsSync(out)).toBe(true);
+  });
+
+  it('refuses an at-limit workflow that does not take its inputs, writing nothing', async () => {
+    await writePack(atLimit('fixture-build'));
+    await writeEscalate();
+    await expect(packCommand('bindings', ['fixture'], github())).rejects.toThrow(
+      "Binding 'opened' (limit.at_limit)"
+    );
+    expect(existsSync(out)).toBe(false);
+  });
+});
+
 describe('archon pack bindings: --labellers', () => {
   // A label binding with its own predicates, including a labeller list narrower than the
   // operator's, one with none, and a label wake, beside the fixture's timers, fire-only

@@ -464,6 +464,37 @@ describe('a pack graph', () => {
     ]);
   });
 
+  test("an arrow names the workflow its binding's limit starts in its place, as the file installed it", () => {
+    const staged = stages(
+      stage('build', ['built']),
+      stage('check', ['again']),
+      stage('escalate', ['asked'])
+    );
+    const binding = packRunEndedBindingSchema.parse({
+      workflow: 'build',
+      resource: 'build',
+      overlap: 'queue',
+      run_ended: { workflow: 'check', outcome: 'again' },
+      limit: { starts: 2, at_limit: 'escalate' },
+    });
+    const declared = { 'build-again': binding };
+    const declaredOnly = graphOf(staged, { declared, installed: [] });
+    expect(declaredOnly.arrows.map(arrow => arrow.atLimit)).toEqual(['escalate']);
+    expect(declaredOnly.stages.find(entry => entry.name === 'escalate')?.inFlow).toBe(true);
+
+    const file = installed('check', 'again', 'build', 'build-again');
+    const withFallback = graphOf(staged, {
+      declared,
+      installed: [{ ...file, atLimit: 'escalate' }],
+    });
+    expect(withFallback.arrows.map(arrow => [arrow.active, arrow.atLimit])).toEqual([
+      [true, 'escalate'],
+    ]);
+    // A file that lost the fallback shows without it.
+    const lost = graphOf(staged, { declared, installed: [file] });
+    expect(lost.arrows.map(arrow => [arrow.active, arrow.atLimit])).toEqual([[true, undefined]]);
+  });
+
   test('a linked trigger file is never the declared same-item arrow it shares stages with', () => {
     const graph = graphOf(stages(stage('a', ['ready']), stage('b', ['done'])), {
       declared: { 'b-after-a': runEnded('b', 'a', 'ready') },

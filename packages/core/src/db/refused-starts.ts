@@ -12,7 +12,7 @@ import {
 import { getDatabase } from './connection';
 import { heldIntent } from './install-hold';
 import { launchRunsStep, stepRun } from './item-step';
-import { causingRun } from './item-stops';
+import { causingRunOf } from './item-stops';
 import { parseStoredJson } from './stored-intent';
 import { toHydratedTimestamp } from './timestamps';
 import { getLog } from './workflow-run-shared';
@@ -114,11 +114,12 @@ async function laterStepStarts(): Promise<Set<string>> {
 }
 
 /**
- * True when a run's end or settled asks caused the receipt (`causingRun`) and that run still
- * exists: its stop shows the refusal.
+ * True when a run's end or settled asks caused the receipt (`causingRunOf`) and that run
+ * still exists: its stop shows the refusal.
  */
 async function causingRunExists(stored: unknown): Promise<boolean> {
-  const runId = causingRun(stored);
+  const db = getDatabase();
+  const runId = await causingRunOf((sql, params) => db.query(sql, params), stored);
   if (runId === undefined) return false;
   const run = await getDatabase().query('SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1', [
     runId,

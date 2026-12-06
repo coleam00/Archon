@@ -255,6 +255,16 @@ describe('a start limit with an at-limit stage', () => {
     expect(escalated.map(run => run.cause)).toEqual([
       { kind: 'start_limit', limit: 'build-again-limit', receiptId: rejected[0]?.receipt_id },
     ]);
+    // The refused start's receipt links to the start it requested, as that start stands now.
+    const inspected = JSON.parse(
+      await fixture.cli(route.trigger, ['trigger', 'inspect', rejected[0]?.receipt_id ?? ''])
+    ) as { bindings: { atLimit?: unknown }[] };
+    expect(inspected.bindings[0]?.atLimit).toMatchObject({
+      workflow: 'escalate',
+      status: 'complete',
+      requestStatus: 'admitted',
+      runId: escalated[0]?.id,
+    });
     expect(read.startLimits.find(entry => entry.name === 'build-again-limit')).toMatchObject({
       used: 2,
       left: 0,
@@ -284,8 +294,23 @@ describe('trigger check', () => {
       runEnded: { ...RUN_ENDED.runEnded, linked: { ...linked, items: '/start' } },
     });
 
+    // A fire-only file whose limit starts a workflow the project does not have: the check of
+    // its started workflow checks the at-limit one too.
+    const fire = fixture.fireConfig('quick-fire', 'quick', 'pool', 1, HOST, true);
+    const document = JSON.parse(readFileSync(fire, 'utf8')) as {
+      binding: Record<string, unknown>;
+    };
+    document.binding.limit = { name: 'quick-limit', starts: 1, atLimit: 'missing-escalate' };
+    writeFileSync(fire, JSON.stringify(document));
+
     const checked = await fixture.attempt(route.trigger, ['trigger', 'check']);
     expect(checked.exitCode).not.toBe(0);
+    const fires = (
+      JSON.parse(checked.stdout) as { bindings: { file: string; problems: string[] }[] }
+    ).bindings.filter(entry => basename(entry.file, '.json') === 'quick-fire');
+    expect(fires.map(entry => entry.problems)).toEqual([
+      [expect.stringContaining("workflow 'missing-escalate'")],
+    ]);
     const problems = new Map(
       (
         JSON.parse(checked.stdout) as { runEnded: { file: string; problems: string[] }[] }

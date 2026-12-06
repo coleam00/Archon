@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- A binding's start limit can name what starts when it refuses a start on an item: `limit.at_limit: <workflow>` in a pack (`limit.atLimit` in a trigger file). The transaction that refuses the start also starts that workflow on the item with the refused start's inputs, uncounted under the limit, and records no stop; the run's `cause` is `{ kind: "start_limit", limit, receiptId }`. A pack can end a build-and-check loop after N rounds with no script reading the count. (#6201)
+- A binding's start limit can name what starts when it refuses a start on an item: `limit.at_limit: <workflow>` in a pack (`limit.atLimit` in a trigger file). The transaction that refuses the start also starts that workflow on the item with the refused start's inputs, uncounted under the limit; the run's `cause` is `{ kind: "start_limit", limit, receiptId }`. A pack can end a build-and-check loop after N rounds with no script reading the count. (#6201)
 
 ### Fixed
 

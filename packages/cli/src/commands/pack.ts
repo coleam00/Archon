@@ -44,6 +44,7 @@ import {
   runEndedTriggerCheck,
 } from '@archon/core/workflows/run-ended';
 import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
+import { startedWorkflowInputProblems } from '@archon/core/workflows/binding-workflow';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { providerRegistry } from '@archon/providers';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
@@ -637,6 +638,39 @@ function assertWakeInputs(id: string, binding: PackBinding, pack: DeclaredPack):
     );
 }
 
+/**
+ * An event binding's `limit.at_limit` workflow starts with the binding's inputs when the
+ * limit refuses a start, so it must load and take them, by the check a start of it runs.
+ * Nothing else checks it before the limit is reached: a run-ended or asks-settled binding's
+ * is checked with its started workflow, and a timer's or fire-only file's by `trigger check`.
+ */
+function assertEventAtLimit(id: string, binding: PackBinding, pack: DeclaredPack): void {
+  const atLimit = binding.limit?.at_limit;
+  if (atLimit === undefined || kindedPackBinding(binding).kind !== 'event') return;
+  const name = workflowNameFor(pack, id, atLimit);
+  const workflow = pack.workflows.find(stage => stage.name === name);
+  const launchInputs: Record<string, string> = {};
+  const mapped: string[] = [];
+  for (const [input, source] of Object.entries(binding.inputs))
+    if (typeof source === 'string') launchInputs[input] = source;
+    // A repo or binding path is a literal only the target knows; its name is enough here.
+    else if ('repo' in source || 'binding' in source) launchInputs[input] = '';
+    else mapped.push(input);
+  const problems = startedWorkflowInputProblems(
+    workflow ? { workflow } : { refused: `workflow '${name}' failed to load` },
+    launchInputs,
+    { mapped }
+  );
+  if (problems.length > 0)
+    throw new Error(
+      [
+        'Event bindings have problems:',
+        ...problems.map(problem => `  Binding '${id}' (limit.at_limit): ${problem}`),
+        'Nothing was written.',
+      ].join('\n')
+    );
+}
+
 /** Every selected binding, generated and checked before the first file is written. */
 async function generateChecked(
   pack: DeclaredPack,
@@ -653,6 +687,7 @@ async function generateChecked(
     // An unprovided workflow is refused before its inputs are read, as validate refuses it.
     for (const name of bindingWorkflowNames(binding)) workflowNameFor(pack, id, name);
     assertWakeInputs(id, binding, pack);
+    assertEventAtLimit(id, binding, pack);
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);
       if (check !== undefined && 'runEnded' in check) ended.push({ id, check });

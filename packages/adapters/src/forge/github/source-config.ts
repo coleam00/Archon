@@ -15,8 +15,10 @@ import {
 import { jsonValueSchema } from '@archon/workflows/output-ref';
 import {
   bindingWakeSchema,
+  AT_LIMIT_SELF_TARGET,
   itemMappingSchema,
   resourceStartBindingIntentSchema,
+  startsItselfAtLimit,
 } from '@archon/workflows/schemas/resource-start';
 
 export const githubSourceBindingSchema = resourceStartBindingIntentSchema
@@ -120,6 +122,12 @@ export const githubWebhookSourceConfigSchema = z
             path: ['bindings', index, ...issue.path],
             message: issue.message,
           });
+      if (startsItselfAtLimit(binding))
+        context.addIssue({
+          code: 'custom',
+          path: ['bindings', index, 'limit', 'atLimit'],
+          message: AT_LIMIT_SELF_TARGET,
+        });
       if (binding.item && !isForgeEventFieldAvailable(binding.selector.kind, binding.item.field))
         context.addIssue({
           code: 'custom',

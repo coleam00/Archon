@@ -153,12 +153,14 @@ export async function withLimitBindings(
 
 /**
  * Why admission refused a start at its limit, written where `trigger inspect` shows it.
- * `atLimit` is the workflow the limit started on the item in its place, when it names one.
+ * `atLimit` is the start the limit requested on the item in its place, when it names one;
+ * the text is written before that start is prepared, so it names the receipt to inspect
+ * rather than saying the stage ran.
  */
 export function startLimitRefusal(
   standing: StartLimitStanding,
   itemKey: string,
-  atLimit?: string
+  atLimit?: { receiptId: string; workflow: string }
 ): string {
   const allowed = standing.starts + standing.granted;
   const since =
@@ -168,7 +170,7 @@ export function startLimitRefusal(
   const next =
     atLimit === undefined
       ? `An asks-settled binding that grants '${standing.name}' allows one more.`
-      : `'${atLimit}' was started on the item in its place.`;
+      : `Its at-limit workflow '${atLimit.workflow}' was requested on the item in its place as receipt ${atLimit.receiptId}; its atLimit entry here shows whether it started.`;
   return `Start limit '${standing.name}' reached on item '${itemKey}': ${String(standing.used)} of ${String(allowed)} starts used${since}. ${next}`;
 }
 

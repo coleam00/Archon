@@ -1,4 +1,7 @@
-import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import {
+  bindingRefusalSchema,
+  storedBindingRefusal,
+} from '@archon/workflows/schemas/binding-refusal';
 import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
 import { z } from 'zod';
@@ -407,7 +410,15 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     intent: row.intent == null ? null : readStoredIntent(row),
     requestStatus,
     disposition: requestDisposition,
+    ...atLimitOf(row.refusal),
   };
+}
+
+/** The at-limit start a refusal at a start limit requested, when it requested one. */
+function atLimitOf(stored: unknown): Pick<StartBindingInspection, 'atLimit'> {
+  if (stored == null) return {};
+  const refusal = bindingRefusalSchema.safeParse(parseStoredJson(stored));
+  return refusal.success && refusal.data.atLimit ? { atLimit: refusal.data.atLimit } : {};
 }
 
 export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS request_status,

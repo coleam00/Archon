@@ -506,6 +506,19 @@ export const startLimitSchema = z
   .strict();
 export type StartLimit = z.infer<typeof startLimitSchema>;
 
+/**
+ * Why a binding may not name its own workflow as its limit's `atLimit`. Every binding file
+ * a start limit can be written in (a trigger file, a source plugin's binding) refuses it.
+ */
+export const AT_LIMIT_SELF_TARGET =
+  'At its limit this binding would start its own workflow again, uncounted, so the loop would never end: name another workflow in limit.atLimit';
+
+export function startsItselfAtLimit(
+  binding: Pick<ResourceStartBindingIntent, 'launch' | 'limit'>
+): boolean {
+  return binding.limit?.atLimit === binding.launch.workflowName;
+}
+
 export const resourceStartBindingIntentSchema = z
   .object({
     bindingId: z.string().min(1),
@@ -893,16 +906,10 @@ export const triggerConfigSchema = z
     message: 'Only an asks-settled binding grants: an answer is how an operator allows one more',
     path: ['binding', 'grants'],
   })
-  .refine(
-    config =>
-      config.binding.limit?.atLimit === undefined ||
-      config.binding.limit.atLimit !== config.binding.launch.workflowName,
-    {
-      message:
-        'At its limit this binding would start its own workflow again, uncounted, so the loop would never end: name another workflow in limit.atLimit',
-      path: ['binding', 'limit', 'atLimit'],
-    }
-  )
+  .refine(config => !startsItselfAtLimit(config.binding), {
+    message: AT_LIMIT_SELF_TARGET,
+    path: ['binding', 'limit', 'atLimit'],
+  })
   // The engine picks the lane of a start on another run's checkout; a fixed one here
   // would contradict it.
   .superRefine((config, context) => {

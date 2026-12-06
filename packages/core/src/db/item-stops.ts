@@ -7,6 +7,7 @@ import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
+  START_LIMIT_SOURCE_ACTOR,
   sourceReceiptInputSchema,
 } from '@archon/workflows/schemas/resource-start';
 import {
@@ -105,20 +106,42 @@ export function stoppedItemRunsSql(): string {
  * start anything else caused (a fire, a schedule, a webhook), whatever its delivery id.
  * Throws on an actor that does not parse; a writer lets that fail its transaction.
  */
-export function causingRun(stored: unknown): string | undefined {
-  const actor = sourceReceiptInputSchema.shape.sourceActor.safeParse(
-    typeof stored === 'string' ? JSON.parse(stored) : (stored ?? null)
-  );
-  const source = actor.success ? actor.data : undefined;
+function causingRun(stored: unknown): string | undefined {
+  const source = storedActor(stored);
   return source?.source === RUN_ENDED_SOURCE_ACTOR || source?.source === ASKS_SETTLED_SOURCE_ACTOR
     ? source.id
     : undefined;
 }
 
+function storedActor(stored: unknown) {
+  const actor = sourceReceiptInputSchema.shape.sourceActor.safeParse(
+    typeof stored === 'string' ? JSON.parse(stored) : (stored ?? null)
+  );
+  return actor.success ? actor.data : undefined;
+}
+
+/**
+ * `causingRun` of a receipt's stored source actor, following an at-limit start to the start
+ * its limit refused (the actor's `id`), so a refusal of the at-limit stage lands on the same
+ * run as the limit's stop.
+ */
+export async function causingRunOf(query: Query, stored: unknown): Promise<string | undefined> {
+  const actor = storedActor(stored);
+  if (actor?.source !== START_LIMIT_SOURCE_ACTOR) return causingRun(stored);
+  const refused = (
+    await query<{ source_actor: unknown }>(
+      'SELECT source_actor FROM remote_agent_start_receipts WHERE id = $1',
+      [actor.id]
+    )
+  ).rows[0];
+  return causingRun(refused?.source_actor);
+}
+
 /**
  * Record that a refused start stopped its item, inside the refusing transaction: on the
  * completed run whose end (a run-ended binding) or settled asks (an asks-settled binding)
- * caused the start. A start caused by anything else (a fire, a schedule, a node) has no
+ * caused the start, or caused the start whose refusal at its limit started this one
+ * (`causingRunOf`). A start caused by anything else (a fire, a schedule, a node) has no
  * such run. Admission refuses at a start limit (`limit`), which stops the item only when the
  * start was on the run's own item (`itemKey`, not a linked start) and the run left no open
  * ask or wait: then it is the item's last step. A start refused before launch (`refused`)
@@ -136,7 +159,7 @@ export async function recordRefusedStartStop(
       [receiptId]
     )
   ).rows[0];
-  const causedBy = causingRun(receipt?.source_actor);
+  const causedBy = await causingRunOf(query, receipt?.source_actor);
   if (causedBy !== undefined) await recordRunRefusedStart(query, causedBy, refusal);
 }
 

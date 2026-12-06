@@ -144,6 +144,11 @@ export const DIRECT_START_HOST_ID = 'direct-start';
 export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> & {
   requestStatus: ResourceStartRequestInspection['status'] | null;
   disposition: ResourceStartDisposition | null;
+  /**
+   * For a start refused at a limit that names `atLimit`: the receipt that starts that
+   * workflow on the item in its place. Read that receipt for how it stands.
+   */
+  atLimit?: NonNullable<BindingRefusal['atLimit']>;
 };
 
 export interface StartReceiptInspection {
