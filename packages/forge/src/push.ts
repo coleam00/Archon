@@ -22,8 +22,13 @@ export const PR_PUSH_GIT_TIMEOUT_MS = 60_000;
  * and the head ref. An unbounded read would spend the host budget the write needs.
  */
 export const PR_PUSH_PREFLIGHT_TIMEOUT_MS = 30_000;
-/** One local Git read before the write: the commit object check and the URL rewrite rules. */
+/**
+ * One local Git read before the write: the branch-name check, the commit object check and the URL
+ * rewrite rules.
+ */
 export const PR_PUSH_LOCAL_READ_TIMEOUT_MS = 10_000;
+/** How many local Git reads run before the write. */
+export const PR_PUSH_LOCAL_READS = 3;
 /**
  * The reads after the write: the read-back, or the fresh pull request and preflight that classify
  * an explicit rejection.
@@ -40,5 +45,5 @@ export const PR_PUSH_HOST_TIMEOUT_MS =
   PR_PUSH_GIT_TIMEOUT_MS +
   PR_PUSH_PREFLIGHT_TIMEOUT_MS +
   PR_PUSH_AFTERMATH_TIMEOUT_MS +
-  2 * PR_PUSH_LOCAL_READ_TIMEOUT_MS +
+  PR_PUSH_LOCAL_READS * PR_PUSH_LOCAL_READ_TIMEOUT_MS +
   PR_PUSH_CLEANUP_MS;
