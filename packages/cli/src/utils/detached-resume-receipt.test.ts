@@ -74,11 +74,21 @@ describe('detached resume acceptance', () => {
     expectReleased(f);
   });
 
+  it('counts a receipt that arrives after the child closes', async () => {
+    const f = fixture();
+    f.child.emit('exit', 0, null);
+    f.child.emit('close', 0, null);
+    f.pipe.write(DETACHED_RESUME_RECEIPT);
+    await f.result;
+    expectReleased(f);
+  });
+
   for (const code of [0, 1, DETACHED_RUN_FAILED_EXIT_CODE]) {
     it(`refuses exit ${String(code)} without acceptance`, async () => {
       const f = fixture();
       f.child.emit('exit', code, null);
       f.child.emit('close', code, null);
+      f.pipe.end();
       await expect(f.result).rejects.toThrow(`exit ${String(code)}`);
       expectReleased(f);
     });
@@ -92,9 +102,19 @@ describe('detached resume acceptance', () => {
     expectReleased(f);
   });
 
+  it('keeps the exit details when the pipe fails after the child closes', async () => {
+    const f = fixture();
+    f.child.emit('exit', 1, null);
+    f.child.emit('close', 1, null);
+    f.pipe.emit('error', new Error('pipe failed'));
+    await expect(f.result).rejects.toThrow('exit 1');
+    expectReleased(f);
+  });
+
   it('preserves the exit signal after drainage without a complete receipt', async () => {
     const f = fixture();
     f.pipe.write(DETACHED_RESUME_RECEIPT.slice(0, 5));
+    f.pipe.end();
     f.child.emit('exit', null, 'SIGTERM');
     f.child.emit('close', null, 'SIGTERM');
     await expect(f.result).rejects.toThrow('signal SIGTERM');
@@ -123,6 +143,16 @@ describe('detached resume acceptance', () => {
     jest.advanceTimersByTime(DETACHED_RESUME_CONFIRMATION_MS);
     await expect(f.result).rejects.toThrow('inspect the run before retrying');
     expect(kill).not.toHaveBeenCalled();
+    expectReleased(f);
+  });
+
+  it('reports the exit when the pipe is still open at the confirmation timeout', async () => {
+    jest.useFakeTimers();
+    const f = fixture();
+    f.child.emit('exit', 1, null);
+    f.child.emit('close', 1, null);
+    jest.advanceTimersByTime(DETACHED_RESUME_CONFIRMATION_MS);
+    await expect(f.result).rejects.toThrow('exit 1');
     expectReleased(f);
   });
 
