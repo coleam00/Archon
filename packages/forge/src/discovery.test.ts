@@ -201,3 +201,19 @@ test('a configured plugin directory that cannot be read fails discovery and name
     await removeTempTree(root);
   }
 });
+
+bunTest.skipIf(process.platform === 'win32')(
+  'skips an executable whose name is a plugin name only after Unicode lowercasing',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'forge-kelvin-'));
+    try {
+      // U+212A KELVIN SIGN lowercases to ASCII `k`; it is not a valid plugin name.
+      await symlink(join(root, 'missing'), join(root, 'archon-forge-K'));
+      const found = await discoverPlugins({ config: { pluginDirs: [root], scanPath: false } });
+      expect(found.plugins).toEqual([]);
+      expect(found.unavailable).toEqual([]);
+    } finally {
+      await removeTempTree(root);
+    }
+  }
+);

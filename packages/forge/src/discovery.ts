@@ -76,7 +76,8 @@ function executableName(entry: string): string | undefined {
   const match = /^archon-forge-(.+?)(?:\.exe)?$/i.exec(entry);
   if (!match) return undefined;
   if (process.platform === 'win32' && extname(entry).toLowerCase() !== '.exe') return undefined;
-  const name = match[1].toLowerCase();
+  // Lower ASCII only: toLowerCase maps some non-ASCII letters (the Kelvin sign) to ASCII.
+  const name = match[1].replace(/[A-Z]/g, letter => letter.toLowerCase());
   return forgePluginNameSchema.safeParse(name).success ? name : undefined;
 }
 
