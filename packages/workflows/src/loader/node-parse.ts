@@ -5,6 +5,7 @@ import { NODE_ASKS_PROPERTY } from '../schemas/dag-node-base';
 import { dagNodeSchema } from '../schemas/dag-node';
 import { ignoredFieldsForNode } from '../schemas/node-ignored-fields';
 import { nodeDisplaySchema } from '../schemas/display';
+import type { NodeLoadProblem } from '../schemas/workflow';
 import { getLog } from './log';
 import {
   collectLoopUntilDeprecationWarnings,
@@ -16,11 +17,11 @@ import {
 /**
  * Format a Zod validation error issue into a human-readable string for a named node.
  */
-function formatNodeIssue(id: string, issue: z.ZodIssue): string {
+function formatNodeIssue(id: string, issue: z.ZodIssue): NodeLoadProblem {
   const pathStr = issue.path.length > 0 ? `'${issue.path.join('.')}' ` : '';
   const ownerId = issue.code === 'custom' ? issue.params?.nodeId : undefined;
   const nodeId = typeof ownerId === 'string' && ownerId ? ownerId : id;
-  return `Node '${nodeId}': ${pathStr}${issue.message}`;
+  return { nodeId, message: `Node '${nodeId}': ${pathStr}${issue.message}` };
 }
 
 function composedCheckoutError(
@@ -148,7 +149,7 @@ function withNodeWords(raw: unknown, index: number, label: string, warnings: str
 function parseDagNode(
   raw: unknown,
   index: number,
-  errors: string[],
+  errors: NodeLoadProblem[],
   warnings: string[]
 ): DagNode | IncludeDirective | null {
   // Extract id early for error messages (may be empty/invalid — schema will catch it)
@@ -168,7 +169,7 @@ function parseDagNode(
     composedCheckoutError(node, raw as Record<string, unknown>, id) ??
     authoredAsksPropertyError(node);
   if (nodeError !== undefined) {
-    errors.push(nodeError);
+    errors.push({ nodeId: id, message: nodeError });
     return null;
   }
   collectUnknownNodeKeys(raw, id, `Node '${id}'`, warnings);
@@ -181,14 +182,16 @@ function parseDagNode(
 }
 
 /**
- * Parse every raw node, or the combined validation error when any node fails. The warnings
- * collected here are the start of the workflow's parse warnings.
+ * Parse every raw node, or the combined validation error when any node fails, with each
+ * node's problems. The warnings collected here are the start of the workflow's parse warnings.
  */
 export function parseDagNodes(
   rawNodes: readonly unknown[],
   filename: string
-): { nodes: (DagNode | IncludeDirective)[]; warnings: string[] } | string {
-  const validationErrors: string[] = [];
+):
+  | { nodes: (DagNode | IncludeDirective)[]; warnings: string[] }
+  | { error: string; problems: NodeLoadProblem[] } {
+  const validationErrors: NodeLoadProblem[] = [];
   const warnings: string[] = [];
   const nodes = rawNodes
     .map((n: unknown, i: number) =>
@@ -198,7 +201,10 @@ export function parseDagNodes(
 
   if (nodes.length !== rawNodes.length) {
     getLog().debug({ filename, validationErrors }, 'dag_node_validation_failed');
-    return `DAG node validation failed: ${validationErrors.join('; ')}`;
+    return {
+      error: `DAG node validation failed: ${validationErrors.map(p => p.message).join('; ')}`,
+      problems: validationErrors,
+    };
   }
   return { nodes, warnings };
 }

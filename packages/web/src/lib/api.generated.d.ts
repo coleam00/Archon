@@ -4402,7 +4402,9 @@ export interface paths {
     /** Validate a workflow definition without saving */
     post: {
       parameters: {
-        query?: never;
+        query?: {
+          cwd?: string;
+        };
         header?: never;
         path?: never;
         cookie?: never;
@@ -14076,6 +14078,15 @@ export interface components {
     ValidateWorkflowResponse: {
       valid: boolean;
       errors?: string[];
+      issues?: components['schemas']['WorkflowValidationIssue'][];
+    };
+    WorkflowValidationIssue: {
+      /** @enum {string} */
+      level: 'error' | 'warning';
+      nodeId?: string;
+      field: string;
+      message: string;
+      hint?: string;
     };
     ValidateWorkflowBody: {
       definition: {
