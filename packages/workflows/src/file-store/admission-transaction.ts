@@ -1,3 +1,4 @@
+import { queuedResume } from '../schemas/pause-cause';
 import { WORKFLOW_NOTICE_LIMITS } from '../workflow-notice';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import {
@@ -297,6 +298,16 @@ export function createAdmissionTransaction(
   }
   // Paused runs, and so waiters, live only on run rows: finding them scans every run, as
   // the due scan does.
+  /** The admitted launches of the queued resumes among `runs` admitted on a slot. */
+  async function queuedResumes(runs: readonly WorkflowRun[], admitted: readonly string[]) {
+    const launches: { id: string; launch: Request['launch'] }[] = [];
+    for (const run of runs) {
+      if (!queuedResume(run) || !admitted.includes(run.id)) continue;
+      const row = await request(run.id);
+      if (row?.status === 'admitted') launches.push(row);
+    }
+    return launches;
+  }
   async function occupancy(
     resource: string,
     launch?: Request['launch']
@@ -305,16 +316,22 @@ export function createAdmissionTransaction(
     const queued = await queuedStarts(resource, row.queue);
     const { queue } = queued;
     const reusable = await listReusableCheckouts();
+    const runs = (await listRunSnapshots(root)).sort(
+      (a, b) => a.started_at.getTime() - b.started_at.getTime() || compareCodeUnits(a.id, b.id)
+    );
+    // The checkouts whose foreign holders matter: the queue's, the deciding launch's, and those
+    // a queued resume here resumes in, since a foreign run there holds it back.
     const checkouts = heldCheckouts(
-      launch ? [...queue, { id: launch.run.id, launch }] : queue,
+      [
+        ...queue,
+        ...(await queuedResumes(runs, row.admitted)),
+        ...(launch ? [{ id: launch.run.id, launch }] : []),
+      ],
       reusable
     );
     const admittedRuns: (WorkflowRun & { launch: Request['launch'] })[] = [];
     const foreign: (WorkflowRun & { launch?: Request['launch'] })[] = [];
     const possiblyLocal: (WorkflowRun & { launch: Request['launch'] })[] = [];
-    const runs = (await listRunSnapshots(root)).sort(
-      (a, b) => a.started_at.getTime() - b.started_at.getTime() || compareCodeUnits(a.id, b.id)
-    );
     let unknownForeignCheckoutHolder: string | undefined;
     for (const run of runs) {
       if (isTerminalRunStatus(run.status)) continue;

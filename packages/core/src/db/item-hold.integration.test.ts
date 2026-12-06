@@ -105,6 +105,7 @@ async function bindingStart(input: {
   item: string;
   resource: string;
   overlap: 'queue' | 'skip';
+  capacity?: number;
 }) {
   const receiptId = crypto.randomUUID();
   const runId = crypto.randomUUID();
@@ -127,7 +128,7 @@ async function bindingStart(input: {
         hostId: 'host',
         runAsUserId: USER_ID,
         resource: input.resource,
-        capacity: 5,
+        capacity: input.capacity ?? 5,
         overlap: input.overlap,
         launch: {
           cwd: '/tmp/test',
@@ -492,12 +493,50 @@ describe('one run of a workflow per item', () => {
     expect(await store.drainResourceStarts({ resource: 'pool', hostId: 'host' })).toMatchObject([
       { status: 'admitted', runId: before.runId },
     ]);
-    // Its resume takes the item back only once admitted: while the earlier start holds it, it is refused.
+    // Its resume takes the item back only once admitted: while the earlier start holds it,
+    // it keeps waiting for that run, though the slot is free.
     for (const holder of holders.slice(1)) await finish(holder.runId);
     await expect(resumeWorkflowRun(failed.runId)).rejects.toMatchObject({
-      name: 'WorkflowItemHeldError',
-      holderRunId: before.runId,
+      refusal: 'waiting',
+      blocker: { kind: 'run', id: before.runId },
     });
+    await finish(before.runId);
+    expect((await resumeWorkflowRun(failed.runId)).status).toBe('running');
+  });
+
+  test('a queued resume whose item a run on another resource takes waits for it and keeps no slot', async () => {
+    const on = (item: string, resource = 'solo') =>
+      bindingStart({ workflow: 'build', item, resource, overlap: 'queue', capacity: 1 });
+    const finish = async (id: string) => {
+      await claimPendingWorkflowRun(id);
+      await end(id);
+    };
+    const failed = await on('issue-1');
+    await claimPendingWorkflowRun(failed.runId);
+    await getDatabase().query(
+      "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
+      [failed.runId]
+    );
+    const holder = await on('issue-2');
+    await expect(resumeWorkflowRun(failed.runId)).rejects.toMatchObject({ refusal: 'waiting' });
+    // A run of the same workflow on another resource takes issue-1 while the resume waits.
+    const other = await on('issue-1', 'other');
+    expect(other.disposition).toMatchObject({ status: 'admitted' });
+    const later = await on('issue-3');
+    expect(later.disposition).toMatchObject({ status: 'queued' });
+    await finish(holder.runId);
+    // The resume cannot run, so it keeps no slot from the start queued behind it.
+    expect(await store.drainResourceStarts({ resource: 'solo', hostId: 'host' })).toMatchObject([
+      { status: 'admitted', runId: later.runId },
+    ]);
+    await finish(later.runId);
+    // With the slot free, it still waits for the run on its item, then resumes once it ends.
+    await expect(resumeWorkflowRun(failed.runId)).rejects.toMatchObject({
+      refusal: 'waiting',
+      blocker: { kind: 'run', id: other.runId },
+    });
+    await finish(other.runId);
+    expect((await resumeWorkflowRun(failed.runId)).status).toBe('running');
   });
 
   test('two claims of one workflow on one item from separate processes admit exactly one', async () => {

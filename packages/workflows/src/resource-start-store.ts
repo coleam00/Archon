@@ -40,13 +40,14 @@ import {
 import type { ProcessOwner } from '@archon/paths/process-owner';
 import type { WorkflowResource } from './schemas/resource-name';
 import type { ResumeClaimCursor, ResumeRefusal } from './store';
-import { itemHolder } from './item-hold';
-import { queuedResume } from './schemas/pause-cause';
+import { checkoutHolder, queuedItemHolder, type ReusableCheckout } from './resource-checkouts';
 import {
   compareCodeUnits,
   hasPriority,
   isQueuedAhead,
+  queuedResumeHolder,
   queuedResumePlace,
+  reservedAhead,
   startPlace,
   waiterAhead,
   waiterBefore,
@@ -57,6 +58,7 @@ import type { StartLimitStanding } from './start-limit';
 export type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 // The queue and waiter order are part of the admission rules every store reads.
 export * from './resource-queue-order';
+export * from './resource-checkouts';
 
 export function skippedFireNotice(
   receipt: Pick<SourceReceiptInput, 'deliveryId' | 'sourceActor'>,
@@ -360,71 +362,6 @@ export function compareStartReceipts(
 
 export type ResourceBlocker = Extract<ResourceStartDisposition, { status: 'queued' }>['blocker'];
 
-const checkoutPath = (path: string): string => JSON.stringify(['path', path]);
-const checkoutBranch = (codebaseId: string, branch: string): string =>
-  JSON.stringify(['branch', codebaseId, branch]);
-
-/**
- * The checkout a launch locks, when admission can know it before execution starts: the
- * in-place path, or the reusable worktree an explicit branch names in its codebase. A
- * worktree lane without a branch gets a checkout of its own, so it never shares one.
- */
-function launchCheckout(launch: PreparedWorkflowLaunch): string | undefined {
-  const { cwd, isolation } = launch.execution;
-  if (isolation.kind === 'in-place') return checkoutPath(cwd);
-  return isolation.branch === undefined
-    ? undefined
-    : checkoutBranch(launch.run.codebase_id, isolation.branch);
-}
-
-export interface ReusableCheckout {
-  codebaseId: string;
-  branch: string;
-  workingPath: string;
-}
-
-/** The checkout keys a run holds: its launch checkout, its working path, and their aliases. */
-export function checkoutKeys(
-  launch: PreparedWorkflowLaunch | undefined,
-  workingPath: string | null | undefined,
-  reusable: readonly ReusableCheckout[]
-): Set<string> {
-  const keys = new Set(
-    [
-      launch ? launchCheckout(launch) : undefined,
-      workingPath ? checkoutPath(workingPath) : undefined,
-    ].filter((key): key is string => key !== undefined)
-  );
-  for (const checkout of reusable)
-    if (keys.has(checkoutBranch(checkout.codebaseId, checkout.branch)))
-      keys.add(checkoutPath(checkout.workingPath));
-  for (const checkout of reusable)
-    if (keys.has(checkoutPath(checkout.workingPath)))
-      keys.add(checkoutBranch(checkout.codebaseId, checkout.branch));
-  return keys;
-}
-
-/**
- * Oldest-first holders contribute launch identities, paths and registered branch aliases. A
- * queued resume holds none until its resume is admitted (`queuedResume`).
- */
-export function heldCheckouts(
-  live: Iterable<
-    { id: string; working_path?: string | null; launch?: PreparedWorkflowLaunch } & Partial<
-      Pick<WorkflowRun, 'status' | 'metadata'>
-    >
-  >,
-  reusable: readonly ReusableCheckout[] = []
-): Map<string, string> {
-  const held = new Map<string, string>();
-  for (const run of live) {
-    if (queuedResume(run)) continue;
-    for (const key of checkoutKeys(run.launch, run.working_path, reusable))
-      if (!held.has(key)) held.set(key, run.id);
-  }
-  return held;
-}
-
 /** A queued start request with what admission needs to decide it. */
 export interface QueuedStart {
   id: string;
@@ -465,38 +402,6 @@ export interface ResourceSlotOccupancy {
   heldItems: ReadonlyMap<string, string>;
   /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
   priorityItems: ReadonlySet<string>;
-}
-
-/** The run that holds the start's item for its workflow, other than the start's own run. */
-export function queuedItemHolder(
-  held: ReadonlyMap<string, string>,
-  start: Pick<QueuedStart, 'launch' | 'itemId'>
-): string | undefined {
-  return itemHolder(held, {
-    runId: start.launch.run.id,
-    workflow: start.launch.run.workflow_name,
-    itemId: start.itemId,
-  });
-}
-
-/** The run that holds the checkout `launch` locks, other than its own run. */
-export function checkoutHolder(
-  slot: Pick<
-    ResourceSlotOccupancy,
-    'heldCheckouts' | 'foreignHeldCheckouts' | 'unknownForeignCheckoutHolder'
-  >,
-  launch: PreparedWorkflowLaunch
-): string | undefined {
-  const checkout = launchCheckout(launch);
-  if (checkout === undefined) return undefined;
-  const holders = [
-    slot.heldCheckouts.get(checkout),
-    ...(readAdmissionCheckoutGuard(launch)
-      ? [slot.foreignHeldCheckouts.get(checkout), slot.unknownForeignCheckoutHolder]
-      : []),
-  ];
-  // A direct start's run row exists before its admission and holds its own checkout.
-  return holders.find(holder => holder !== undefined && holder !== launch.run.id);
 }
 
 /** The queued starts whose admission guard reads; a corrupt one is logged and passed over. */
@@ -555,19 +460,21 @@ export function resourceStartBlocker(
 ): ResourceBlocker | null {
   readAdmissionCheckoutGuard(launch);
   if (slot.queueError) throw slot.queueError;
+  const reserved = reservedAhead(slot, waiter =>
+    waiterAhead(slot, waiter, startPlace(slot, { itemId }))
+  );
   // The item check comes first: a refused (skipped) start records this blocker, and the
   // item read names the holder only when it is the run on the same item.
-  const itemRun = queuedItemHolder(slot.heldItems, { launch, itemId });
+  const itemRun = queuedItemHolder(reserved.slot.heldItems, { launch, itemId });
   if (itemRun !== undefined) return { kind: 'run', id: itemRun };
   const priority = hasPriority(slot, itemId);
   const older = runnableQueue(slot).find(
     start => start.hostId === hostId && (!priority || hasPriority(slot, start.itemId))
   );
   if (older) return { kind: 'request', id: older.id };
-  const holder = checkoutHolder(slot, launch);
+  const holder = checkoutHolder(reserved.slot, launch);
   if (holder !== undefined) return { kind: 'run', id: holder };
-  const place = startPlace(slot, { itemId });
-  const ahead = slot.waiters.filter(waiter => waiterAhead(slot, waiter, place));
+  const ahead = reserved.waiters;
   const first = slot.holders[0] ?? ahead[0];
   return first && slot.holders.length + ahead.length >= slot.capacity
     ? { kind: 'run', id: first.id }
@@ -580,8 +487,8 @@ export function resourceStartBlocker(
  * A paused run that still holds its slot keeps it. A paused run that gave its slot back
  * never lost its admission, so it waits only for holders and for waiters refused before
  * it, never for queued new starts. A queued resume waits at its place in the start queue:
- * for holders, for the waiters ahead of it, and for any queued request ahead of it that
- * could run. A failed run's claim ended, so its resume is a new decision and must not pass
+ * for a run that holds its checkout or item, for holders, for the waiters ahead of it, and
+ * for any queued request ahead of it that could run. A failed run's claim ended, so its resume is a new decision and must not pass
  * any promised work: a waiter the slot cannot also fit, or a queued request that could run.
  */
 export function resourceResumeBlocker(
@@ -592,34 +499,46 @@ export function resourceResumeBlocker(
   const others = slot.holders.filter(holder => holder.id !== run.id);
   if (others[0] && others.length >= slot.capacity) return { kind: 'run', id: others[0].id };
   if (others.length < slot.holders.length) return null;
-  const ahead = waitersBefore(slot, run);
-  if (ahead[0] && others.length + ahead.length >= slot.capacity)
-    return { kind: 'run', id: ahead[0].id };
-  const queued = requestBefore(slot, run);
+  const own = slot.waiters.find(waiter => waiter.id === run.id);
+  const ahead = reservedAhead(
+    slot,
+    waiter => waiter.id !== run.id && waitsFor(slot, run, own, waiter)
+  );
+  // A queued resume takes its checkout and item back only when it is admitted: while another
+  // run holds either, it waits for that run, as a queued request does.
+  const holder = own && queuedResumeHolder(ahead.slot, own);
+  if (holder !== undefined) return { kind: 'run', id: holder };
+  const first = ahead.waiters[0];
+  if (first && others.length + ahead.waiters.length >= slot.capacity)
+    return { kind: 'run', id: first.id };
+  const queued = requestBefore(slot, run, own);
   return queued ? { kind: 'request', id: queued.id } : null;
 }
 
 type ResumingRun = Parameters<typeof resourceResumeBlocker>[1];
 
 /**
- * The waiters a resume of `run` waits for, in order: every one for a failed run; for a
- * paused run, those before it (`waiterBefore`), or, refused for the first time, the paused
- * waiters, since it becomes one with no queue place.
+ * Whether a resume of `run` waits for `waiter`: every one for a failed run; for a paused
+ * run, those before it (`waiterBefore`), or, refused for the first time, the paused waiters,
+ * since it becomes one with no queue place.
  */
-function waitersBefore(slot: ResourceSlotOccupancy, run: ResumingRun): CapacityWaiter[] {
-  const own = slot.waiters.find(waiter => waiter.id === run.id);
-  return slot.waiters.filter(
-    waiter =>
-      waiter.id !== run.id &&
-      (run.status === 'failed' ||
-        (own === undefined ? waiter.queuedAfter === undefined : waiterBefore(slot, waiter, own)))
-  );
+function waitsFor(
+  slot: ResourceSlotOccupancy,
+  run: ResumingRun,
+  own: CapacityWaiter | undefined,
+  waiter: CapacityWaiter
+): boolean {
+  if (run.status === 'failed') return true;
+  return own === undefined ? waiter.queuedAfter === undefined : waiterBefore(slot, waiter, own);
 }
 
 /** The runnable queued request a resume of `run` waits for: any, or one ahead of a queued resume. */
-function requestBefore(slot: ResourceSlotOccupancy, run: ResumingRun): QueuedStart | undefined {
+function requestBefore(
+  slot: ResourceSlotOccupancy,
+  run: ResumingRun,
+  own: CapacityWaiter | undefined
+): QueuedStart | undefined {
   if (run.status === 'failed') return runnableQueue(slot)[0];
-  const own = slot.waiters.find(waiter => waiter.id === run.id);
   const place = own && queuedResumePlace(slot, own);
   return place === undefined
     ? undefined

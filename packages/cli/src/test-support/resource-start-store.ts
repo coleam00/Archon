@@ -76,14 +76,14 @@ export function createInMemoryResourceStartStore(
   });
   const occupancy = async (resource: string): Promise<ResourceSlotOccupancy> => {
     const holders: { id: string }[] = [];
-    const candidates: WorkflowRun[] = [];
+    const candidates: (WorkflowRun & { launch: PreparedWorkflowLaunch })[] = [];
     const live: (WorkflowRun & { launch: PreparedWorkflowLaunch })[] = [];
     for (const request of requests.values()) {
       if (request.resource !== resource || request.status !== 'admitted') continue;
       const run = await getRun(request.id);
       if (!run || isTerminalRunStatus(run.status)) continue;
       live.push({ ...run, launch: request.launch });
-      if (released.has(run.id)) candidates.push(run);
+      if (released.has(run.id)) candidates.push({ ...run, launch: request.launch });
       else holders.push({ id: run.id });
     }
     const reusable = await listReusableCheckouts();

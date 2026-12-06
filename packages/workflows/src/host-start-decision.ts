@@ -8,6 +8,7 @@ import {
   checkoutHolder,
   checkoutKeys,
   queuedItemHolder,
+  reservedAhead,
   validQueuedStarts,
   type QueuedStart,
   type ResourceSlotOccupancy,
@@ -91,21 +92,26 @@ export function decideHostStarts(input: {
 
 /**
  * Whether the start's resource keeps it: no capacity left beside its holders, the waiters
- * ahead of it (`waiterAhead`) and the starts this walk admitted, or its checkout or item is
- * held.
+ * ahead of it that take capacity (`reservedAhead`) and the starts this walk admitted, or its
+ * checkout or item is held, by a live run, an earlier admit or a queued resume ahead of it.
  */
 function resourceHolds(
   state: SlotState,
   heldItems: ReadonlyMap<string, string>,
   start: QueuedStart
 ): boolean {
-  const place = startPlace(state.slot, start);
-  const ahead = state.slot.waiters.filter(waiter => waiterAhead(state.slot, waiter, place));
-  if (state.slot.holders.length + ahead.length + state.admitted >= state.slot.capacity) return true;
-  const slot = { ...state.slot, heldCheckouts: state.held, foreignHeldCheckouts: state.foreign };
+  const walked = {
+    ...state.slot,
+    heldCheckouts: state.held,
+    foreignHeldCheckouts: state.foreign,
+    heldItems,
+  };
+  const place = startPlace(walked, start);
+  const { waiters, slot } = reservedAhead(walked, waiter => waiterAhead(walked, waiter, place));
+  if (walked.holders.length + waiters.length + state.admitted >= walked.capacity) return true;
   return (
     checkoutHolder(slot, start.launch) !== undefined ||
-    queuedItemHolder(heldItems, start) !== undefined
+    queuedItemHolder(slot.heldItems, start) !== undefined
   );
 }
 

@@ -428,7 +428,7 @@ test('a paused waiter goes ahead of a queued resume, and capacity is never excee
   expect(resourceResumeBlocker(roomy, run('queued-resume'))).toBeNull();
   expect(resourceStartBlocker(roomy, launch(false), 'direct-start', null)).toEqual({
     kind: 'run',
-    id: 'queued-resume',
+    id: 'paused-waiter',
   });
   expect(
     resourceResumeBlocker({ ...roomy, holders: [{ id: 'holder' }] }, run('queued-resume'))

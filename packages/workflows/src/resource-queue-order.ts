@@ -1,12 +1,15 @@
 /**
  * The orders admission compares by, shared by every store: text in code-unit order, a place
  * in a resource's start queue (rank by item priority, then queue position), and the place of
- * each run that waits paused for a slot (`CapacityWaiter`). The blockers in
- * `resource-start-store` count capacity through `waiterAhead`, so a start, a drain and a
- * resume agree on which waiters go first.
+ * each run that waits paused for a slot (`CapacityWaiter`) and what it reserves
+ * (`reservedAhead`). The blockers in `resource-start-store` and the host drain read them, so a
+ * start, a drain and a resume agree on which waiters go first and which take a slot.
  */
 import { readCapacityWait, type WorkflowRun } from './schemas/workflow-run';
+import { checkoutHolder, checkoutKeys, queuedItemHolder } from './resource-checkouts';
+import { itemHoldKey } from './item-hold';
 import type { ResourceSlotOccupancy } from './resource-start-store';
+import type { PreparedWorkflowLaunch } from './schemas/resource-start';
 
 /**
  * Ascending code-unit order, as SQLite's default BINARY collation sorts text. In-process
@@ -40,6 +43,11 @@ export interface CapacityWaiter {
   queuedAfter?: number;
   /** The run's item, which gives a queued resume its rank (`hasPriority`). */
   itemId: string | null;
+  /**
+   * A queued resume's admitted launch: the checkout and item it takes back only when its
+   * resume is admitted (`reservedAhead`). Absent for a paused waiter, which still holds them.
+   */
+  launch?: PreparedWorkflowLaunch;
 }
 
 /**
@@ -48,7 +56,10 @@ export interface CapacityWaiter {
  */
 export function capacityWaiters(
   candidates: Iterable<
-    Pick<WorkflowRun, 'id' | 'status' | 'metadata'> & { item_id?: string | null }
+    Pick<WorkflowRun, 'id' | 'status' | 'metadata'> & {
+      item_id?: string | null;
+      launch?: PreparedWorkflowLaunch;
+    }
   >
 ): CapacityWaiter[] {
   const waiters: CapacityWaiter[] = [];
@@ -58,7 +69,9 @@ export function capacityWaiters(
       waiters.push({
         id: run.id,
         since: wait.since,
-        ...(wait.after === undefined ? {} : { queuedAfter: wait.after }),
+        ...(wait.after === undefined || run.launch === undefined
+          ? {}
+          : { queuedAfter: wait.after, launch: run.launch }),
         itemId: run.item_id ?? null,
       });
   }
@@ -129,4 +142,62 @@ export function waiterBefore(
   if (placeB === undefined) return placeA === undefined && compareCapacityWaiters(a, b) < 0;
   if (placeA === undefined || isQueuedAhead(placeA, placeB)) return true;
   return !isQueuedAhead(placeB, placeA) && compareCapacityWaiters(a, b) < 0;
+}
+
+/**
+ * The run a queued resume waits on before it can take a slot: the live run holding its
+ * checkout or its item, by the rule that holds a queued request (`runnableQueue`). Until that
+ * run ends the queued resume keeps its place and reserves nothing. Undefined for a paused
+ * waiter, which still holds its own.
+ */
+export function queuedResumeHolder(
+  slot: ResourceSlotOccupancy,
+  waiter: CapacityWaiter
+): string | undefined {
+  const { launch } = waiter;
+  if (launch === undefined) return undefined;
+  return (
+    checkoutHolder(slot, launch) ??
+    queuedItemHolder(slot.heldItems, { launch, itemId: waiter.itemId })
+  );
+}
+
+/**
+ * The waiters that `ahead` selects and that take capacity, in queue order, and the slot as
+ * the work behind them sees it. A paused waiter takes its unit. A queued resume that can run
+ * now (`queuedResumeHolder`) takes its unit, its checkout and its item, as an admitted start
+ * would; one that cannot takes nothing, so it never keeps a free slot from runnable work.
+ * Every capacity, checkout and item decision about waiters reads this one rule.
+ */
+export function reservedAhead(
+  slot: ResourceSlotOccupancy,
+  ahead: (waiter: CapacityWaiter) => boolean
+): { waiters: CapacityWaiter[]; slot: ResourceSlotOccupancy } {
+  const ordered = slot.waiters
+    .filter(ahead)
+    .sort((a, b) => (waiterBefore(slot, a, b) ? -1 : waiterBefore(slot, b, a) ? 1 : 0));
+  const waiters: CapacityWaiter[] = [];
+  let view = slot;
+  for (const waiter of ordered) {
+    if (queuedResumeHolder(view, waiter) !== undefined) continue;
+    waiters.push(waiter);
+    if (waiter.launch !== undefined) view = reserve(view, waiter.id, waiter.launch, waiter.itemId);
+  }
+  return { waiters, slot: view };
+}
+
+/** `slot` with run `id`'s checkout keys and item held, as an admitted start's row holds them. */
+function reserve(
+  slot: ResourceSlotOccupancy,
+  id: string,
+  launch: PreparedWorkflowLaunch,
+  itemId: string | null
+): ResourceSlotOccupancy {
+  const heldCheckouts = new Map(slot.heldCheckouts);
+  for (const key of checkoutKeys(launch, launch.run.working_path, slot.reusableCheckouts))
+    if (!heldCheckouts.has(key)) heldCheckouts.set(key, id);
+  const heldItems = new Map(slot.heldItems);
+  const item = itemId === null ? undefined : itemHoldKey(launch.run.workflow_name, itemId);
+  if (item !== undefined && !heldItems.has(item)) heldItems.set(item, id);
+  return { ...slot, heldCheckouts, heldItems };
 }
