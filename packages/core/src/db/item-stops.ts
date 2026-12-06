@@ -253,8 +253,6 @@ export async function recordRunRefusedStart(
   const source = { id: runId };
   // Locked, so a sibling binding's refusal in another transaction adds to this stop rather
   // than replacing it: a limit and the preparation refusals of one run's end are kept together.
-  // Recorded whatever asks or waits the run left open: `listStoppedItemRuns` holds the stop
-  // back while they are open, so it shows once they close and nothing has started since.
   const run = (
     await query<{ metadata: unknown }>(
       `SELECT metadata FROM remote_agent_workflow_runs
