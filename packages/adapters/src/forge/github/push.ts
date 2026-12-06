@@ -285,7 +285,7 @@ export async function pushPullRequest(
   const { path } = location(head);
   const url = new URL(`https://${head.host}/${path}.git`);
   try {
-    await validateBranchName(before.head);
+    await validateBranchName(before.head, budgets.localReadMs);
     const local = await execFileAsync(
       'git',
       [

@@ -681,3 +681,17 @@ test('a GitHub read that never answers fails within its own bound and never reac
   expect(phases).toEqual([]);
   expect(exec.mock.calls.some(([, args]) => (args as string[]).includes('push'))).toBe(false);
 });
+
+test('the branch-name check runs under the same local-read budget as the other reads', async () => {
+  const { pushPullRequest } = await import('./push');
+  const response = await pushPullRequest(request, github.fetch, token, () => {}, {
+    preflightMs: 5_000,
+    aftermathMs: 5_000,
+    localReadMs: 1234,
+  });
+  expect(response.ok).toBe(true);
+  const branchCheck = exec.mock.calls.find(
+    ([, args]) => (args as string[])[0] === 'check-ref-format'
+  );
+  expect(branchCheck?.[2]).toMatchObject({ timeout: 1234 });
+});
