@@ -6,14 +6,17 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { readCheckoutMark } from './checkout-mark';
 import * as checkout from './checkout-observation';
 import { REPOSITORY_SELECTORS } from './checkout-observation';
+import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import {
   readItemInputs,
+  resolveItemInputs,
   observeReturnsCheckout,
   sampleResultCommit,
   type ReturnsCheckout,
 } from './run-result';
 import type { AttentionRead } from './schemas/attention-degraded';
 import type { StoredItemAsk } from './schemas/item-ask';
+import { readSubrunMetadata } from './schemas';
 import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 
@@ -348,6 +351,70 @@ test('a result and a history read the item runs once', async () => {
   expect(rounds?.kind === 'history' ? rounds.runs.map(entry => entry.result) : []).toEqual([
     null,
     { last: true },
+  ]);
+});
+
+test('a history keeps every run and every whole result: it has no size bound', async () => {
+  const runs = Array.from({ length: 150 }, (_, index) =>
+    runOf(`check-${String(index)}`, 'check', index * 2, index * 2 + 1)
+  );
+  const large = 'x'.repeat(40_000);
+  const { store } = historyStore(
+    runs,
+    new Map(runs.map(run => [run.id, run.id === 'check-0' ? { large } : { id: run.id }]))
+  );
+  const { runs: entries } = await historyOf(store, 'check');
+  expect(entries.map(entry => entry.run_id)).toEqual(runs.map(run => run.id));
+  expect(entries[0]?.result).toEqual({ large });
+});
+
+test('a started run receives its history as a list, with the answers and recommendations its asks hold', async () => {
+  const round = runOf('check-1', 'check', 1, 2);
+  const { store } = historyStore([round], new Map([['check-1', { verdict: 'fix' }]]), [
+    askOf('check-1', 0, { as: 'answered', answer: { decision: 'ship', text: 'ship it' }, act }),
+  ]);
+  let written: Record<string, unknown> | undefined;
+  const deps = {
+    store: {
+      ...store,
+      getItem: async () => item,
+      updateWorkflowRun: async (_id: string, update: { metadata: Record<string, unknown> }) => {
+        written = update.metadata;
+      },
+    },
+  } as unknown as WorkflowDeps;
+  const platform = {
+    sendMessage: async () => undefined,
+    getStreamingMode: () => 'batch',
+    getPlatformType: () => 'test',
+  } as unknown as IWorkflowPlatform;
+  const starting = { ...older, id: 'reader', status: 'running' as const, completed_at: null };
+  const started = await resolveItemInputs(
+    deps,
+    platform,
+    'conversation',
+    starting,
+    new Map([['rounds', { kind: 'history', workflow: 'check' }]]),
+    { observation: { kind: 'not_git' } } as never
+  );
+  expect(started.stopped).toBe(false);
+  // The node reads its inputs from the run's metadata: the value is the list itself.
+  const delivered = readSubrunMetadata(written).inputs?.rounds;
+  expect(Array.isArray(delivered)).toBe(true);
+  expect(delivered).toEqual([
+    {
+      run_id: 'check-1',
+      completed_at: '1970-01-01T00:00:02.000Z',
+      result: { verdict: 'fix' },
+      asks: [
+        {
+          question: 'question 0',
+          recommendation: { option: 'fix', why: 'safer' },
+          answer: { option: 'ship', text: 'ship it' },
+          closed: 'answered',
+        },
+      ],
+    },
   ]);
 });
 
