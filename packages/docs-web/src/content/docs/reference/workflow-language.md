@@ -3925,7 +3925,7 @@ Consequences worth planning for:
 
 | `join` | The node succeeds when… | `$<id>.output` |
 |--------|------------------------|----------------|
-| `all_done` (default) | every child reached a terminal state and at least one child run was created (or the item list was empty) | JSON array in item order: each element is the child's **result value** (a structured child's terminal payload lands as the object itself, single-encoded; a text child's output stays the raw string), with each failed/cancelled child represented as `{ archon_failed: true, error, status }` in its slot |
+| `all_done` (default) | every child reached a terminal state and at least one child run was created (or the item list was empty) | JSON array in item order: each element is the child's **result value** (a structured child's terminal payload lands as the object itself, single-encoded; a text child's output stays the raw string, even when it looks like JSON), with each failed/cancelled child represented as `{ archon_failed: true, error, status }` in its slot |
 | `all_success` | every child completed | same array; any failed or cancelled child fails the node instead |
 | `first_success` | never (load error) | Racing: **rejected**, not deferred. See below. Rejected at load rather than silently treated as another join |
 
@@ -4220,7 +4220,9 @@ What you get, compared with the `workflow:` fan-out above:
   aggregate value, and `$INPUTS` binding follows the block's declared `inputs:`. The item
   binding named by `fan_out.as` is required; there is no implicit `$ARGUMENTS` fallback.
 - **Ordered aggregate.** `$<id>.output` is a JSON array of the instances' terminal outputs
-  **in item order**, not completion order; under `join: all_done` a failed instance
+  **in item order**, not completion order. Elements are built as on a `workflow:` fan-out:
+  an instance's structured output lands as the value itself, and a text-only instance's
+  output stays a string, even when it looks like JSON; under `join: all_done` a failed instance
   contributes the `{ archon_failed: true, error, status }` marker. An empty item list
   completes immediately with `[]`. Under `join: all_success` any failed instance fails the
   node.

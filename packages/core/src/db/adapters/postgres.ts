@@ -446,7 +446,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
  * PostgreSQL SQL dialect helpers
  */
 export const postgresDialect: SqlDialect = {
-  messageOrderTieBreaker: 'id',
+  rowOrderTieBreaker: 'id',
   generateUuid(): string {
     return crypto.randomUUID();
   },
