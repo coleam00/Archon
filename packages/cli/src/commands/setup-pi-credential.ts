@@ -87,10 +87,6 @@ function keyPlaces(target: PiCredentialTarget, inheritedEnv: NodeJS.ProcessEnv):
       place: `assistants.pi.env in ${homeConfigPath}`,
       keyOf: name => configEnvValue(homeConfig, ['assistants', 'pi', 'env'], name),
     },
-    {
-      place: `assistants.pi.env in ${repoConfigPath}`,
-      keyOf: name => configEnvValue(repoConfig, ['assistants', 'pi', 'env'], name),
-    },
     { place: `env in ${repoConfigPath}`, keyOf: name => configEnvValue(repoConfig, ['env'], name) },
   ];
 }
