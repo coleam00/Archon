@@ -3,7 +3,7 @@ import { bashInvocation } from '../../bash-invocation';
 import { mkdir } from 'node:fs/promises';
 import { resolveBashPath } from '@archon/git';
 import { certifyExecOutput } from '../../dag/nodes/exec/exec-output';
-import { discoverScriptsForCwd } from '../../script-discovery';
+import { discoverScriptsForCwd, resolveNamedScript } from '../../script-discovery';
 import {
   formatHostSpawnFailure,
   formatSubprocessFailure,
@@ -131,11 +131,16 @@ async function resolveCodeInvocation(
     return scriptInvocation(node.runtime, { kind: 'inline', code }, node.deps, ctx.artifactsDir);
   }
   await assertWorkflowSourceIntegrity(ctx.sourceRoots);
-  const script = (await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots)).get(code);
-  if (!script) throw new Error(`Named script '${code}' was not found`);
+  const resolved = resolveNamedScript(
+    await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots),
+    code,
+    node
+  );
+  if (!resolved.ok && resolved.reason === 'runtime_mismatch') throw new Error(resolved.message);
+  if (!resolved.ok) throw new Error(`Named script '${code}' was not found`);
   return scriptInvocation(
-    script.runtime,
-    { kind: 'file', path: script.path },
+    resolved.script.runtime,
+    { kind: 'file', path: resolved.script.path },
     node.deps,
     ctx.artifactsDir
   );

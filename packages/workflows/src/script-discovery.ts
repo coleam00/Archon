@@ -30,7 +30,7 @@ import {
 } from './packaged-workflow';
 import { FIXTURES_DIR } from './fixture-layout';
 import { isReservedScopeDirName } from './workflow-discovery/pack-layout';
-import type { WorkflowSource } from './schemas';
+import type { ExecNode, WorkflowSource } from './schemas';
 import { getRuntimeForExtension, type ScriptRuntime } from './script-runtime';
 
 /** Normalize path separators to forward slashes for cross-platform consistency */
@@ -52,6 +52,44 @@ export interface ScriptDefinition {
   name: string;
   path: string;
   runtime: ScriptRuntime;
+}
+
+export type NamedScriptResolution =
+  | { readonly ok: true; readonly script: ScriptDefinition }
+  | { readonly ok: false; readonly reason: 'not_found' }
+  | { readonly ok: false; readonly reason: 'runtime_mismatch'; readonly message: string };
+
+/** How to satisfy a declared runtime instead of changing it. */
+const RUNTIME_FIX: Record<ExecNode['runtime'], string> = {
+  sh: 'write the body under bash:',
+  bun: 'name a .ts or .js script',
+  uv: 'name a .py script',
+};
+
+/**
+ * The one resolution of a named `script:` reference, shared by the loader, `archon
+ * validate`, dry run and the executor so all four accept and refuse the same node with
+ * the same words. A file's extension decides how it runs, so a node whose declared
+ * `runtime` disagrees with it is refused rather than run under the file's runtime.
+ * `node` is omitted for an agent tool, which declares no runtime.
+ */
+export function resolveNamedScript(
+  scripts: ReadonlyMap<string, ScriptDefinition>,
+  name: string,
+  node?: Pick<ExecNode, 'id' | 'runtime'>
+): NamedScriptResolution {
+  const script = scripts.get(name);
+  if (script === undefined) return { ok: false, reason: 'not_found' };
+  if (node === undefined || node.runtime === script.runtime) return { ok: true, script };
+  const shown = parsePackagedResourceReference(name)?.name ?? name;
+  return {
+    ok: false,
+    reason: 'runtime_mismatch',
+    message:
+      `Node '${node.id}' declares runtime '${node.runtime}', but named script '${shown}' is ` +
+      `${basename(script.path)}, which runs with '${script.runtime}'. Set the node's runtime ` +
+      `to '${script.runtime}', or ${RUNTIME_FIX[node.runtime]}.`,
+  };
 }
 
 /**

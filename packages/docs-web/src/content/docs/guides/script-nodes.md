@@ -338,8 +338,10 @@ Named scripts derive their runtime from the file extension:
 | `.ts`, `.js` | `bun` |
 | `.py` | `uv` |
 
-The `runtime:` declared on the node **must match the file's extension** — the
-validator rejects `runtime: uv` pointing at a `.ts` file, and vice versa. For
+The `runtime:` declared on the node **must match the file's extension**. A
+workflow with `runtime: uv` pointing at a `.ts` file, or the reverse, fails to
+load, and `archon validate` reports the same error, naming the node, the file and
+both runtimes. For
 inline scripts, you can use any language that the chosen runtime supports.
 
 ## Offer a script to an agent as a tool
