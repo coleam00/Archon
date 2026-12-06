@@ -314,7 +314,7 @@ A node that keeps its session keeps its earlier reasoning too. A reviewer that c
 
 ### Claude SDK Advanced Options
 
-These node options pass through to the provider. `effort`, `fallbackModel`, `betas` and `sandbox` can also be set at the workflow level as defaults; a node's own value wins. `maxBudgetUsd`, `systemPrompt` and `settingSources` are per node only (`settingSources` also has an assistant-level default in `.archon/config.yaml`). A provider that does not support an option warns and ignores it.
+These node options pass through to the provider. `effort`, `fallbackModel`, `betas` and `sandbox` can also be set at the workflow level as defaults; a node's own value wins. `maxBudgetUsd`, `systemPrompt` and `settingSources` are per node only (`settingSources` also has an assistant-level default in `.archon/config.yaml`). A provider that does not support an option warns and ignores it, and `archon validate workflows` reports the same warning for the node before any run.
 
 **effort** is the one reasoning-depth field, on every provider that has a request-level reasoning control (Claude, Codex, Pi):
 
