@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A provider request carries its system prompt once, as `systemPrompt`: `NodeConfig.systemPrompt` is removed from `@archon/provider-contract`. A provider plugin that read `nodeConfig.systemPrompt` reads the request's `systemPrompt` instead, through the new `systemPromptText`, which turns a multi-part prompt into one text joined by blank lines. Claude, Codex and Pi all use it, so a multi-part prompt is the same instructions on each; Pi dropped one before. Workflow nodes send the same instructions as before. (#6887)
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
 
 ### Removed

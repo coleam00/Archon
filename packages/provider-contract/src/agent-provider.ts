@@ -57,6 +57,15 @@ export const systemPromptInputSchema = z.union([z.string(), z.array(z.string())]
 export type SystemPromptInput = z.infer<typeof systemPromptInputSchema>;
 
 /**
+ * The text of a request's system prompt: an array's parts joined by a blank line. Every
+ * provider reads the prompt through this, so a multi-part prompt is the same text whichever
+ * provider runs it; how the text reaches the vendor SDK stays the provider's own.
+ */
+export function systemPromptText(systemPrompt: SystemPromptInput): string {
+  return typeof systemPrompt === 'string' ? systemPrompt : systemPrompt.join('\n\n');
+}
+
+/**
  * Where a provider turn (or a deterministic bash/script subprocess) runs.
  *  - `host`      — directly on the Archon host process, inheriting its environment.
  *    This is today's behavior and the default everywhere.
@@ -229,7 +238,6 @@ export interface NodeConfig {
   betas?: string[];
   output_format?: Record<string, unknown>;
   maxBudgetUsd?: number;
-  systemPrompt?: SystemPromptInput;
   fallbackModel?: string;
   /**
    * Per-node override for Claude Code settingSources — which filesystem
