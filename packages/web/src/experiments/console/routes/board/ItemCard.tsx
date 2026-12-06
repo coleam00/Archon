@@ -135,7 +135,7 @@ export function ItemCard({
 
 /**
  * The card's actions, a row of buttons at its bottom: the PR, "Needs you · N" for open asks,
- * and a run that waits for an answer. Nothing when it has none. Keyed on the asks, not the
+ * and a run that waits for an answer (not one whose owner is gone). Nothing when it has none. Keyed on the asks, not the
  * state: an item can wait with an open ask its standing names no question for. Each button
  * sits above the card-wide link on its own, so the row's gaps still open the run log.
  */
@@ -148,8 +148,11 @@ function CardActions({
   projectId: string;
   progress: CardProgress;
 }): ReactElement | null {
+  // A run whose owner is gone waits for no answer: resume, abandon or execute moves it.
   const [heldByRun] = read.questions.flatMap(question =>
-    'run' in question && question.run !== undefined ? [question.run] : []
+    question.kind !== 'owner_lost' && 'run' in question && question.run !== undefined
+      ? [question.run]
+      : []
   );
   if (progress.pr === null && progress.asks === null && heldByRun === undefined) return null;
   return (

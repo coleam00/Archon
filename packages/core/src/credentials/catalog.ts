@@ -9,9 +9,6 @@
  * Requires the provider registry to be bootstrapped (registerHostProviders) —
  * all process entrypoints do this before serving requests.
  */
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { getRegisteredProviders, type CredentialKind } from '@archon/providers';
 import {
   consumesStoredCredential,
@@ -19,6 +16,7 @@ import {
   type CredentialSpec,
   type StoredCredentialKind,
 } from '@archon/provider-contract';
+import { isAmbientConfigured } from './ambient';
 import { KNOWN_VENDORS, normalizeCredentialVendor } from './delivery';
 import { SUBSCRIPTION_PROVIDERS } from './oauth-providers';
 
@@ -133,33 +131,6 @@ export interface AgentCredentialMatrixEntry {
    */
   ready: boolean;
   credentials: AgentCredentialStatus[];
-}
-
-/**
- * Ambient cloud-credential detection (status-only, mirrors pi-ai's
- * env-api-keys logic). Never reads or returns secret values.
- */
-function isAmbientConfigured(vendor: string): boolean {
-  if (vendor === 'amazon-bedrock') {
-    return !!(
-      process.env.AWS_PROFILE ||
-      (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) ||
-      process.env.AWS_BEARER_TOKEN_BEDROCK ||
-      process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI ||
-      process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI ||
-      process.env.AWS_WEB_IDENTITY_TOKEN_FILE
-    );
-  }
-  if (vendor === 'google-vertex') {
-    const adcPath =
-      process.env.GOOGLE_APPLICATION_CREDENTIALS ||
-      join(homedir(), '.config', 'gcloud', 'application_default_credentials.json');
-    const hasAdc = existsSync(adcPath);
-    const hasProject = !!(process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT);
-    const hasLocation = !!process.env.GOOGLE_CLOUD_LOCATION;
-    return hasAdc && hasProject && hasLocation;
-  }
-  return false;
 }
 
 /**

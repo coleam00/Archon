@@ -3,7 +3,11 @@ import { bashInvocation } from '../../bash-invocation';
 import { mkdir } from 'node:fs/promises';
 import { resolveBashPath } from '@archon/git';
 import { certifyExecOutput } from '../../dag/nodes/exec/exec-output';
-import { discoverScriptsForCwd } from '../../script-discovery';
+import {
+  discoverScriptsForCwd,
+  resolveNamedScript,
+  type NamedScriptResolution,
+} from '../../script-discovery';
 import {
   formatHostSpawnFailure,
   formatSubprocessFailure,
@@ -119,6 +123,35 @@ function codeNodeFailure(node: ExecNode, command: string, err: RawSubprocessReje
   return err.signal ? `${userMessage} [signal ${err.signal}]` : userMessage;
 }
 
+/** A script node's named script, resolved as the run resolves it; undefined for inline code. */
+async function resolveDryRunScript(
+  node: ExecNode,
+  code: string,
+  ctx: DryRunContext
+): Promise<NamedScriptResolution | undefined> {
+  if (node.runtime === 'sh' || isInlineScript(code)) return undefined;
+  await assertWorkflowSourceIntegrity(ctx.sourceRoots);
+  // Discover only the selected name, as the executor does, so an unrelated duplicate
+  // cannot fail a node the real run would accept.
+  const scripts = await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots, new Set([code]));
+  return resolveNamedScript(scripts, code, node);
+}
+
+/**
+ * The run's refusal of a named script whose file disagrees with the node's `runtime:`,
+ * checked without launching anything so a stubbed node is refused as the run would be.
+ */
+export async function scriptRuntimeMismatch(
+  node: ExecNode,
+  code: string,
+  ctx: DryRunContext
+): Promise<string | undefined> {
+  const resolved = await resolveDryRunScript(node, code, ctx);
+  return resolved?.ok === false && resolved.reason === 'runtime_mismatch'
+    ? resolved.message
+    : undefined;
+}
+
 async function resolveCodeInvocation(
   node: ExecNode,
   code: string,
@@ -127,15 +160,15 @@ async function resolveCodeInvocation(
   if (node.runtime === 'sh') {
     return { command: resolveBashPath(), ...bashInvocation(code) };
   }
-  if (isInlineScript(code)) {
+  const resolved = await resolveDryRunScript(node, code, ctx);
+  if (resolved === undefined) {
     return scriptInvocation(node.runtime, { kind: 'inline', code }, node.deps, ctx.artifactsDir);
   }
-  await assertWorkflowSourceIntegrity(ctx.sourceRoots);
-  const script = (await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots)).get(code);
-  if (!script) throw new Error(`Named script '${code}' was not found`);
+  if (!resolved.ok && resolved.reason === 'runtime_mismatch') throw new Error(resolved.message);
+  if (!resolved.ok) throw new Error(`Named script '${code}' was not found`);
   return scriptInvocation(
-    script.runtime,
-    { kind: 'file', path: script.path },
+    resolved.script.runtime,
+    { kind: 'file', path: resolved.script.path },
     node.deps,
     ctx.artifactsDir
   );

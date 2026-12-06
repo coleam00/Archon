@@ -41,6 +41,7 @@ import {
 import { logWorkflowError } from './logger';
 import { safeSendMessage } from './platform-messages';
 import { isTierName, selectModelRef } from './model-validation';
+import { providerConflictKey, workflowProviderConflict } from './node-model-resolution';
 import { getLog } from './dag/log';
 import { runUsageMismatch, type RunUsageFigures } from './dag/usage';
 import { RunSourceUnreadableError } from './dag/node-source';
@@ -488,6 +489,19 @@ async function preflightRun(
 }
 
 /**
+ * Run dispatch already warned about a workflow-level provider conflict. The collapse put
+ * the same `provider:` and `model:` on every node that inherits them, so those nodes'
+ * identical conflict is not warned about again.
+ */
+function warnedAtWorkflowLevel(
+  workflow: ExecuteDagWorkflowOptions['workflow'],
+  aiProfile: ExecuteDagWorkflowOptions['aiProfile']
+): Set<string> {
+  const conflict = workflowProviderConflict(workflow, aiProfile);
+  return new Set(conflict ? [providerConflictKey(conflict)] : []);
+}
+
+/**
  * The run's `returns:` node to observe. A run that takes no path lock marks its checkout
  * as its first pass begins, so completion can show nothing moved HEAD while it judged.
  */
@@ -622,7 +636,7 @@ async function createRunContext(
     nodeSessionHandles,
     forkableSessionNodeIds,
     lastSequentialSession: undefined,
-    warnedProviderConflicts: new Set<string>(),
+    warnedProviderConflicts: warnedAtWorkflowLevel(workflow, aiProfile),
     totalCostUsd: priorUsage?.costUsd,
     totalTokens: priorUsage?.tokens,
     totalTokensUnknown: priorUsage?.tokensUnknown,

@@ -46,12 +46,16 @@ function makeTestWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun 
 }
 
 const output: unknown[] = [];
+const NOT_ACCEPTED = {
+  kind: 'refused',
+  refusal: { kind: 'already_continuing', message: 'Run is already continuing.' },
+} as const;
 const scan = mock<
   typeof import('@archon/core/workflows/continuation-resume').wakeDueWorkflowContinuations
 >(async () => []);
 const resume = mock<
   typeof import('@archon/core/workflows/continuation-host').resumeWorkflowContinuation
->(async () => ({ kind: 'not-accepted' }));
+>(async () => NOT_ACCEPTED);
 const getRun = mock(async () => makeTestWorkflowRun());
 const signal = mock(async () => ({ signaled: true }));
 const install = mock(async (_config: NativeScheduleConfig) => ({
@@ -132,6 +136,7 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
   }
 }
 import { workflowContinuationCommand } from './workflow-continuations';
+import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
 import { followedWakeJob, lastPassRecorder } from './wake-job';
 import { workflowWakeScheduleCommand } from './wake-schedule';
 import { isolationCleanupScheduleCommand } from './isolation-schedule';
@@ -144,7 +149,7 @@ beforeEach(() => {
   scan.mockReset();
   scan.mockResolvedValue([]);
   resume.mockReset();
-  resume.mockResolvedValue({ kind: 'not-accepted' });
+  resume.mockResolvedValue(NOT_ACCEPTED);
   getRun.mockReset();
   writeStdout.mockClear();
   signal.mockClear();
@@ -1120,12 +1125,14 @@ test.each([false, true])(
     scan.mockImplementationOnce(async (_store, _now, admit) => [
       {
         runId: 'run',
-        ...(await admit(makeTestWorkflowRun(), {
-          kind: 'wait',
-          pauseId: 'wait',
-          nodeId: 'hold',
-          resumeAt: '2026-08-24T11:00:00Z',
-        })),
+        ...wakeAdmission(
+          await admit(makeTestWorkflowRun(), {
+            kind: 'wait',
+            pauseId: 'wait',
+            nodeId: 'hold',
+            resumeAt: '2026-08-24T11:00:00Z',
+          })
+        ),
       },
     ]);
     const command = workflowContinuationCommand(host, 'wake', [], { json: true, watch: true }).then(
@@ -1163,12 +1170,14 @@ test('a failed accepted report still drains cleanup and fails the wake', async (
   scan.mockImplementationOnce(async (_store, _now, admit) => [
     {
       runId: 'run',
-      ...(await admit(makeTestWorkflowRun(), {
-        kind: 'wait',
-        pauseId: 'wait',
-        nodeId: 'hold',
-        resumeAt: '2026-08-24T11:00:00Z',
-      })),
+      ...wakeAdmission(
+        await admit(makeTestWorkflowRun(), {
+          kind: 'wait',
+          pauseId: 'wait',
+          nodeId: 'hold',
+          resumeAt: '2026-08-24T11:00:00Z',
+        })
+      ),
     },
   ]);
   writeStdout.mockImplementationOnce(async () => {
@@ -1522,12 +1531,14 @@ test('a pass drains the install hosts without waiting for a resumed run to finis
   scan.mockImplementationOnce(async (_store, _now, admit) => [
     {
       runId: 'run',
-      ...(await admit(makeTestWorkflowRun(), {
-        kind: 'wait',
-        pauseId: 'wait',
-        nodeId: 'hold',
-        resumeAt: '2026-08-24T11:00:00Z',
-      })),
+      ...wakeAdmission(
+        await admit(makeTestWorkflowRun(), {
+          kind: 'wait',
+          pauseId: 'wait',
+          nodeId: 'hold',
+          resumeAt: '2026-08-24T11:00:00Z',
+        })
+      ),
     },
   ]);
   try {
