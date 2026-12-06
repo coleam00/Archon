@@ -37,6 +37,7 @@
     "./queue-items-without-run": "./src/queue-items-without-run.ts",
     "./attention-counts": "./src/attention-counts.ts",
     "./attention-watch": "./src/attention-watch.ts",
+    "./attention-stream-line": "./src/attention-stream-line.ts",
     "./attention-needs": "./src/attention-needs.ts",
     "./item-read": "./src/item-read.ts",
     "./work-order": "./src/work-order.ts",
