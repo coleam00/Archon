@@ -1334,7 +1334,7 @@ test('a change that cannot be recorded keeps the opened pull request on stdout a
 async function metadataFromDisk(
   trustedHome: string,
   ambientHome: string
-): Promise<{ code: number; message: string }> {
+): Promise<{ code: number; message: string; response: unknown }> {
   const output: unknown[] = [];
   const code = await forgeCommand(
     'metadata',
@@ -1351,7 +1351,7 @@ async function metadataFromDisk(
     }
   );
   const failure = output[0] as { error?: { message?: string } } | undefined;
-  return { code, message: failure?.error?.message ?? '' };
+  return { code, message: failure?.error?.message ?? '', response: output[0] };
 }
 
 function homeWithConfig(content: string): string {
@@ -1360,28 +1360,41 @@ function homeWithConfig(content: string): string {
   return home;
 }
 
+const SECRET = 'synthetic-forge-secret-9c1e';
+
 test.each([
   [
     'an invalid setting elsewhere in the file',
-    'forge:\n  scanPath: false\nstore: postgres\n',
+    `forge:\n  scanPath: false\nstore: ${SECRET}\n`,
     'store',
   ],
-  ['a forge setting of the wrong type', 'forge:\n  scanPath: "no"\n', 'forge.scanPath'],
+  ['a forge setting of the wrong type', `forge:\n  scanPath: ${SECRET}\n`, 'forge.scanPath'],
+  [
+    'a numeric host command',
+    'forge:\n  hosts:\n    forge.example:\n      plugin: github\n      command: 42\n',
+    'forge.hosts.forge.example.command',
+  ],
+  [
+    'a numeric host argument',
+    `forge:\n  hosts:\n    forge.example:\n      plugin: github\n      command: ${join(tmpdir(), 'x')}\n      args: [42]\n`,
+    'forge.hosts.forge.example.args.0',
+  ],
   ['a forge block written with nothing under it', 'forge:\n', 'forge'],
 ])(
-  'refuses the trusted home config with %s, naming the file and key',
+  'refuses the trusted home config with %s, naming the file and key, never the value',
   async (_case, content, key) => {
     const trusted = homeWithConfig(content);
     const ambient = homeWithConfig('forge:\n  scanPath: false\n');
-    const { code, message } = await metadataFromDisk(trusted, ambient);
+    const { code, message, response } = await metadataFromDisk(trusted, ambient);
     expect(code).not.toBe(0);
     expect(message).toContain(join(trusted, 'config.yaml'));
     expect(message).toContain(`${key}: `);
+    expect(JSON.stringify(response)).not.toContain(SECRET);
   }
 );
 
 test('reads an absent forge block as the default configuration', async () => {
   const trusted = homeWithConfig('botName: Archon\n');
-  const { message } = await metadataFromDisk(trusted, homeWithConfig('store: postgres\n'));
-  expect(message).not.toContain('config.yaml');
+  const { response } = await metadataFromDisk(trusted, homeWithConfig('store: postgres\n'));
+  expect(response).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
 });

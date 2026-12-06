@@ -262,10 +262,16 @@ describe("a run's definitions", () => {
   });
 
   test('refuse a config path that cannot be read, rather than read it as no command folder', async () => {
-    const { checkout } = project();
+    const { checkout, upstream } = project();
     rmSync(join(checkout, '.archon', 'config.yaml'));
     mkdirSync(join(checkout, '.archon', 'config.yaml'));
-    expect(await compose(checkout).catch((caught: unknown) => caught)).toBeInstanceOf(Error);
+    // The project's own copy is valid, so only the checkout's command-folder read meets the
+    // directory.
+    const error = await withLayeredDefinitions(
+      { checkout, repoPath: upstream },
+      async () => {}
+    ).catch((caught: unknown) => caught);
+    expect((error as NodeJS.ErrnoException).code).toBe('EISDIR');
   });
 
   test("read the commands of an uncommitted repair's folder over a base config that is not valid YAML", async () => {

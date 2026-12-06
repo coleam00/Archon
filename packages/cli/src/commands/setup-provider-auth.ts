@@ -629,12 +629,17 @@ export async function writeHomePiModelConfig(model: string): Promise<void> {
   const next = doc.toString();
   // Check the provider caps admission will read, parsed and validated the way every reader
   // does: the `yaml` library resolves merge keys (`<<`) differently from the loader's parser.
-  // Only the Pi defaults and the caps are checked, so an unrelated bad block does not stop
-  // setup from saving the model.
+  // Only the Pi defaults and the provider caps are checked, so an unrelated bad setting does
+  // not stop setup from saving the model.
   const written = parseConfigMapping(next, configPath, 'global');
   const writtenPi = isConfigRecord(written.assistants) ? written.assistants.pi : undefined;
+  const writtenCaps = isConfigRecord(written.concurrency)
+    ? written.concurrency.providers
+    : undefined;
+  // The file schema checks only what admission reads from this file for Pi: Pi's defaults
+  // and the provider-attempt caps. Other `concurrency` settings are not this writer's.
   const { config } = validateConfigMapping(
-    { concurrency: written.concurrency, assistants: { pi: writtenPi } },
+    { concurrency: { providers: writtenCaps }, assistants: { pi: writtenPi } },
     configPath,
     'global'
   );
