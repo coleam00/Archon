@@ -14,7 +14,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import {
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
   createInMemoryWorkflowHostStore,
 } from '../test-support/workflow-store';
 import { registerFolder } from '@archon/core/handlers/clone';
@@ -29,9 +29,9 @@ const tempRoots = trackTempRoots();
 
 type FireConfig = z.infer<typeof triggerConfigSchema>;
 
-function hostForTest(): WorkflowHost {
+async function hostForTest(): Promise<WorkflowHost> {
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(tempRoots, records);
   const deps = {
     store,
     providers: providerRegistry,
@@ -84,7 +84,7 @@ async function orderFixture(inputs: Record<string, string>): Promise<{
   process.env.ARCHON_HOME = join(root, 'home');
   registerBuiltinProviders();
   setPlatformPolicies([]);
-  const host = hostForTest();
+  const host = await hostForTest();
   await registerFolder(host.records.codebases, project, 'portable');
   const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
   if (!user) throw new Error('Expected test identity');
