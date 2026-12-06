@@ -4,6 +4,7 @@ import {
   type ChatContext,
   type ChatSend,
   type ChatResultFooter,
+  splitMessage,
 } from '@archon/chat-contract';
 import { formatCostFooter } from './blocks';
 import { logFailure } from './log';
@@ -33,23 +34,6 @@ export function stripBotMention(text: string): string {
     .replace(/<(https?:\/\/[^|>]+)(?:\|[^>]+)?>/g, '$1');
   // Slack intercepts /reset before it reaches the bot.
   return normalized.toLowerCase() === 'reset' ? '/reset' : normalized;
-}
-
-export function splitMessage(text: string): string[] {
-  const limit = MAX_MARKDOWN_BLOCK_LENGTH - 64;
-  const chunks: string[] = [];
-  while (text.length > limit) {
-    let end = text.lastIndexOf('\n\n', limit);
-    if (end <= 0) end = text.lastIndexOf('\n', limit);
-    if (end <= 0) end = limit;
-    // Avoid splitting a UTF-16 surrogate pair when a long line has no breaks.
-    const code = text.charCodeAt(end - 1);
-    if (code >= 0xd800 && code <= 0xdbff) end--;
-    chunks.push(text.slice(0, end));
-    text = text.slice(end);
-  }
-  if (text) chunks.push(text);
-  return chunks;
 }
 
 export class SlackAdapter {
@@ -277,9 +261,14 @@ export class SlackAdapter {
 
   async send({ conversationId, text }: ChatSend): Promise<void> {
     const [channel, threadTs] = splitConversationId(conversationId);
-    const chunks = text.length <= MAX_MARKDOWN_BLOCK_LENGTH ? [text] : splitMessage(text);
-    for (const [index, chunk] of chunks.entries()) {
-      const body = chunks.length > 1 ? `${chunk}\n\n_part ${index + 1}/${chunks.length}_` : chunk;
+    if (!text) return;
+    // The 64 units held back from each part leave room for its `part i/n` label.
+    const parts =
+      text.length <= MAX_MARKDOWN_BLOCK_LENGTH
+        ? [text]
+        : splitMessage(text, MAX_MARKDOWN_BLOCK_LENGTH - 64);
+    for (const [index, part] of parts.entries()) {
+      const body = parts.length > 1 ? `${part}\n\n_part ${index + 1}/${parts.length}_` : part;
       try {
         await this.getApp().client.chat.postMessage({
           channel,

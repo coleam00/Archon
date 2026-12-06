@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { App, SlashCommand } from '@slack/bolt';
 import type { ChatContext } from '@archon/chat-contract';
-import { SlackAdapter, splitMessage, stripBotMention } from './adapter';
+import { SlackAdapter, stripBotMention } from './adapter';
 import { SlackPlugin } from './plugin';
 import { descriptor } from './descriptor';
 import { StubSlack } from './test/slack';
@@ -210,7 +210,6 @@ test('markdown sends preserve threads and plain text fallback', async () => {
 });
 test('long unbroken Unicode messages split within Slack limits without damaging content', async () => {
   const text = '🦊'.repeat(20000);
-  expect(splitMessage(text).join('')).toBe(text);
   await start();
   await plugin.send({ conversationId: 'C1:1', text });
   expect(slack.posts.length).toBeGreaterThan(1);
@@ -232,11 +231,17 @@ test('long unbroken Unicode messages split within Slack limits without damaging 
     .join('');
   expect(reconstructed).toBe(text);
 });
-test('paragraph and line splits retain the complete content', () => {
-  for (const text of ['a'.repeat(20000), 'paragraph\n\n'.repeat(5000), 'line\n'.repeat(5000)]) {
-    expect(splitMessage(text).join('')).toBe(text);
-    expect(splitMessage(text).every(chunk => chunk.length < 12000)).toBe(true);
-  }
+test('a reply of 12,000 characters is sent whole and one of 12,001 is split', async () => {
+  await start();
+  await plugin.send({ conversationId: 'C1:1', text: 'a'.repeat(12000) });
+  expect(slack.posts).toHaveLength(1);
+  await plugin.send({ conversationId: 'C1:1', text: 'a'.repeat(12001) });
+  expect(slack.posts).toHaveLength(3);
+});
+test('an empty reply posts nothing', async () => {
+  await start();
+  await plugin.send({ conversationId: 'C1:1', text: '' });
+  expect(slack.posts).toHaveLength(0);
 });
 test('footers are informational and no-op without cost or usage', async () => {
   await start();
