@@ -8,7 +8,11 @@ const mockStat = mock(
   async (_path: string): Promise<{ isDirectory: () => boolean }> => ({ isDirectory: () => false })
 );
 
+const realFsPromises = await import('node:fs/promises');
+
 mock.module('fs/promises', () => ({
+  // The real module first, so an export this mock does not name keeps its implementation.
+  ...realFsPromises,
   access: mock(async () => undefined),
   mkdir: mock(async () => undefined),
   readdir: mockReaddir,

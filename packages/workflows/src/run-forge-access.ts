@@ -403,7 +403,9 @@ export async function forgeThroughCli(
 export function readForgeAnswer(
   subcommand: string,
   stdout: string,
-  ended: { exitCode: number | null; signalCode: string | null }
+  // Bun 1.4 types `signalCode` as the signal's name or its number, so both are accepted here; the
+  // value only ever reaches a message.
+  ended: { exitCode: number | null; signalCode: string | number | null }
 ): ForgeCliAnswer {
   let raw: unknown;
   try {
