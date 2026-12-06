@@ -38,7 +38,7 @@ describe('removeEnvironment', () => {
     const result = await removeEnvironment(await selectedEnvironment());
 
     expect(mockDestroy).toHaveBeenCalledWith('/path/that/does/not/exist', {
-      force: undefined,
+      force: false,
       branchName: 'issue-187',
       canonicalRepoPath: '/workspace/repo',
     });
@@ -114,7 +114,7 @@ describe('removeEnvironment', () => {
     await removeEnvironment(await selectedEnvironment());
 
     expect(mockDestroy).toHaveBeenCalledWith('/workspace/worktrees/operator-branch', {
-      force: undefined,
+      force: false,
       canonicalRepoPath: '/workspace/repo',
     });
     expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-1' }));

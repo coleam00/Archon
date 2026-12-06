@@ -430,7 +430,8 @@ describe('isolationCompleteCommand', () => {
     );
     expect(mockRemoveEnvironment).toHaveBeenCalledTimes(1);
     expect(mockRemoveEnvironment).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-123' }), {
-      force: true,
+      discardUncommittedWork: true,
+      overrideHolders: true,
       deleteRemoteBranch: true,
     });
     expect(consoleLogSpy).toHaveBeenCalledWith('  Completed: feature-branch');
@@ -495,7 +496,7 @@ describe('isolationCompleteCommand', () => {
 
     expect(mockRemoveEnvironment).toHaveBeenCalledWith(
       { ...row, codebase_default_cwd },
-      { force: undefined, deleteRemoteBranch: true }
+      { discardUncommittedWork: undefined, overrideHolders: undefined, deleteRemoteBranch: true }
     );
     expect(consoleLogSpy).toHaveBeenCalledWith('  Completed: feature-branch');
   });
@@ -596,7 +597,8 @@ describe('isolationCompleteCommand', () => {
     });
     await isolationCompleteCommand(['feature-branch'], { force: true });
     expect(mockRemoveEnvironment).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-123' }), {
-      force: true,
+      discardUncommittedWork: true,
+      overrideHolders: true,
       deleteRemoteBranch: true,
     });
   });
@@ -667,7 +669,8 @@ describe('isolationCompleteCommand', () => {
     await isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true });
 
     expect(mockRemoveEnvironment).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-123' }), {
-      force: false,
+      discardUncommittedWork: false,
+      overrideHolders: false,
       deleteRemoteBranch: true,
     });
     expect(consoleLogSpy).toHaveBeenCalledWith('  Completed: feature-branch');
@@ -1030,7 +1033,8 @@ describe('isolationCompleteCommand', () => {
     await isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true });
 
     expect(mockRemoveEnvironment).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-123' }), {
-      force: false,
+      discardUncommittedWork: false,
+      overrideHolders: false,
       deleteRemoteBranch: true,
     });
     expect(consoleErrorSpy).not.toHaveBeenCalledWith('  Blocked: feature-branch');
@@ -1140,7 +1144,8 @@ describe('isolationCompleteCommand', () => {
 
       expect(mockRemoveEnvironment).toHaveBeenCalledTimes(2);
       expect(mockRemoveEnvironment).toHaveBeenCalledWith(later, {
-        force: false,
+        discardUncommittedWork: false,
+        overrideHolders: false,
         deleteRemoteBranch: true,
       });
       expect(consoleWarnSpy).toHaveBeenCalledWith(
@@ -1188,7 +1193,8 @@ describe('isolationCompleteCommand', () => {
     expect(mockReadCheckoutHolders).not.toHaveBeenCalled();
     expect(mockExecFileAsync).not.toHaveBeenCalled();
     expect(mockRemoveEnvironment).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-123' }), {
-      force: true,
+      discardUncommittedWork: true,
+      overrideHolders: true,
       deleteRemoteBranch: true,
     });
     expect(consoleLogSpy).toHaveBeenCalledWith('  Completed: dirty-branch');
