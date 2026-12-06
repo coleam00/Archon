@@ -51,16 +51,16 @@ export class ClassifiedProviderError extends Error {
 }
 
 /**
- * The class an HTTP status alone can justify; anything else is `unknown`. Claude and Pi both
- * classify from it, so a status means the same class for each.
+ * The class an HTTP status alone can justify; anything else is `unknown`. Every provider
+ * classifies a status through it, so a status means the same class for each.
  *
  * `429` is a rate limit, `401`/`403` are `auth`, and every `5xx` is `transient` — a generic
  * server error, including `503`, does not establish *capacity*, so it never becomes
  * `overloaded`; that class needs a typed capacity signal from the provider.
  *
- * The 5xx range is bounded by 600 because a text prefix is only three digits: `"600: …"`
- * is not an HTTP status at all, and treating it as a server error would invent a class
- * for text that is not one.
+ * The 5xx range is bounded by 600 because no HTTP status lies above it: Pi's `"600: …"` text
+ * prefix or a Codex `httpStatusCode` of 600 says nothing about the server, and treating it
+ * as a server error would invent a class.
  */
 export function classOfHttpStatus(status: number | null | undefined): ProviderFailureClass {
   if (status === 429) return 'rate_limited';

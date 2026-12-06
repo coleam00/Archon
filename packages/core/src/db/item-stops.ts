@@ -21,7 +21,7 @@ import {
 } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { getDatabaseType, getDialect, pool } from './connection';
+import { getDialect, pool } from './connection';
 import { stepRun } from './item-step';
 import type { TransactionQuery as Query } from './resource-slots';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
@@ -92,7 +92,7 @@ export async function listStoppedItemRuns(
  * The last step is ordered as the later-step check below orders runs, so both agree on ties.
  */
 export function stoppedItemRunsSql(scope?: { runs: number; items: number }): string {
-  const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+  const tie = getDialect().rowOrderTieBreaker;
   const params = (after: number, count: number): string =>
     Array.from({ length: count }, (_, i) => `$${String(after + i + 1)}`).join(', ');
   const candidates = [
