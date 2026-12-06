@@ -289,14 +289,25 @@ function validInputSpecs(
  * `default`, reads one of them, and the keys that qualify one (`at`, `reset_on`) need it.
  */
 function itemInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
+  return qualifierContradiction(name, spec) ?? filledInputContradiction(name, spec);
+}
+
+/** `result_of` and `history_of` exclude each other, and `at`/`reset_on` each need theirs. */
+function qualifierContradiction(name: string, spec: WorkflowInputSpec): string | null {
   if (spec.result_of !== undefined && spec.history_of !== undefined)
     return `Input '${name}' declares both 'result_of' and 'history_of': an input reads either the latest result or the runs`;
   if (spec.at !== undefined && spec.result_of === undefined)
     return `Input '${name}' declares 'at' without 'result_of': 'at' only says which result a result_of input reads`;
-  if (spec.reset_on !== undefined && spec.history_of === undefined)
+  if (spec.reset_on === undefined) return null;
+  if (spec.history_of === undefined)
     return `Input '${name}' declares 'reset_on' without 'history_of': 'reset_on' only says where a history_of input's runs start`;
-  if (spec.reset_on !== undefined && spec.reset_on === spec.history_of)
-    return `Input '${name}' declares 'reset_on' equal to 'history_of': every run of '${spec.history_of}' would end its own window, so the input would always be empty`;
+  return spec.reset_on === spec.history_of
+    ? `Input '${name}' declares 'reset_on' equal to 'history_of': every run of '${spec.history_of}' would end its own window, so the input would always be empty`
+    : null;
+}
+
+/** An input filled from the item takes no `required` or `default`. */
+function filledInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
   const key =
     spec.result_of !== undefined
       ? 'result_of'

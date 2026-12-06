@@ -333,33 +333,7 @@ export async function readItemInputs(
   item: { id: string; projectKey: string; key: string },
   requests: ReadonlyMap<string, ItemInputRequest>
 ): Promise<Map<string, ItemInputRead>> {
-  const found = await store.getItemRuns(item.projectKey, item.key);
-  if (found === null) throw new Error(`Item '${item.key}' was not found`);
-  const { values: runs, degraded } = splitAttentionRead(found.runs);
-  if (degraded.length > 0)
-    throw new Error(
-      `item runs ${degraded.map(report => report.runId).join(', ')} did not read, and any of them may be the latest`
-    );
-  const named = new Set(
-    [...requests.values()].flatMap(request =>
-      request.kind === 'history' && request.resetOn !== undefined
-        ? [request.workflow, request.resetOn]
-        : [request.workflow]
-    )
-  );
-  const candidates = runs.filter(
-    run => run.status === 'completed' && run.completed_at !== null && named.has(run.workflow_name)
-  );
-  // Ordering reads only each event's `event_order`, which a tolerant read keeps when the
-  // event's data does not parse.
-  const placed: ReadonlyMap<string, WorkflowEventRow[]> =
-    candidates.length === 0
-      ? new Map()
-      : await store.listEventsForRuns(
-          candidates.map(run => run.id),
-          ['workflow_completed']
-        );
-  const completed = completedInOrder(candidates, placed);
+  const completed = await completedItemRuns(store, item, [...requests.values()]);
   const byWorkflow = groupBy(completed, run => run.workflow_name);
   const windows = new Map<string, { runs: WorkflowRun[]; reset: WorkflowRun | undefined }>();
   for (const [input, request] of requests)
@@ -386,27 +360,69 @@ export async function readItemInputs(
   const asks = inWindows.length === 0 ? new Map() : await asksByRun(store, item.id, inWindows);
   const results = new Map<string, ItemInputRead>();
   for (const [input, request] of requests) {
-    if (request.kind === 'history') {
-      const window = windows.get(input) ?? { runs: [], reset: undefined };
-      results.set(input, {
-        kind: 'history',
-        runs: window.runs.map(run => historyEntry(run, events, asks.get(run.id) ?? [])),
-        resetRunId: window.reset?.id ?? null,
-      });
-      continue;
-    }
-    const of = byWorkflow.get(request.workflow) ?? [];
-    const latest = of.at(-1);
-    results.set(input, {
-      kind: 'result',
-      ...(latest === undefined
-        ? { runId: null, result: { kind: 'none', reason: 'no completed run on the item' } }
-        : request.at === undefined
-          ? resultOf(latest, events)
-          : resultAt(of, latest, request.at.commit, events)),
-    });
+    const window = windows.get(input) ?? { runs: [], reset: undefined };
+    results.set(
+      input,
+      request.kind === 'history'
+        ? {
+            kind: 'history',
+            runs: window.runs.map(run => historyEntry(run, events, asks.get(run.id) ?? [])),
+            resetRunId: window.reset?.id ?? null,
+          }
+        : { kind: 'result', ...resultRead(byWorkflow.get(request.workflow) ?? [], request, events) }
+    );
   }
   return results;
+}
+
+/**
+ * The item's completed runs of the workflows `requests` name, in completion order. Throws
+ * when an item run does not read: it may be one of them.
+ */
+async function completedItemRuns(
+  store: ItemInputStore,
+  item: { projectKey: string; key: string },
+  requests: readonly ItemInputRequest[]
+): Promise<WorkflowRun[]> {
+  const found = await store.getItemRuns(item.projectKey, item.key);
+  if (found === null) throw new Error(`Item '${item.key}' was not found`);
+  const { values: runs, degraded } = splitAttentionRead(found.runs);
+  if (degraded.length > 0)
+    throw new Error(
+      `item runs ${degraded.map(report => report.runId).join(', ')} did not read, and any of them may be the latest`
+    );
+  const named = new Set(
+    requests.flatMap(request =>
+      request.kind === 'history' && request.resetOn !== undefined
+        ? [request.workflow, request.resetOn]
+        : [request.workflow]
+    )
+  );
+  const candidates = runs.filter(
+    run => run.status === 'completed' && run.completed_at !== null && named.has(run.workflow_name)
+  );
+  if (candidates.length === 0) return [];
+  // Ordering reads only each event's `event_order`, which a tolerant read keeps when the
+  // event's data does not parse.
+  const placed = await store.listEventsForRuns(
+    candidates.map(run => run.id),
+    ['workflow_completed']
+  );
+  return completedInOrder(candidates, placed);
+}
+
+/** What a result request reads from `of`, its workflow's completed runs, oldest first. */
+function resultRead(
+  of: readonly WorkflowRun[],
+  request: Extract<ItemInputRequest, { kind: 'result' }>,
+  events: ReadonlyMap<string, readonly TerminalRecordEvent[]>
+): LatestResult {
+  const latest = of.at(-1);
+  if (latest === undefined)
+    return { runId: null, result: { kind: 'none', reason: 'no completed run on the item' } };
+  return request.at === undefined
+    ? resultOf(latest, events)
+    : resultAt(of, latest, request.at.commit, events);
 }
 
 /** `values` grouped by `key`, each group in the order of `values`. */
@@ -653,48 +669,18 @@ export async function resolveItemInputs(
     const reads = await readItemInputs(
       deps.store,
       item,
-      new Map(
-        [...unsupplied].map(([input, spec]): [string, ItemInputRequest] => [
-          input,
-          spec.kind === 'history'
-            ? spec
-            : {
-                kind: 'result',
-                workflow: spec.workflow,
-                ...(spec.at === 'checkout' ? { at: { commit: startCommit } } : {}),
-              },
-        ])
-      )
+      new Map([...unsupplied].map(([input, spec]) => [input, itemInputRequest(spec, startCommit)]))
     );
     const resolved: Record<string, JsonValue> = {};
     const lines: string[] = [];
-    const read: Record<
-      string,
-      { runId: string | null; at?: string | null } | { runIds: string[]; resetRunId: string | null }
-    > = {};
+    const read: Record<string, FilledInput['read']> = {};
     for (const [input, spec] of unsupplied) {
       const got = reads.get(input);
       if (got === undefined) throw new Error(`No value read for '${input}'`);
-      if (got.kind === 'history') {
-        resolved[input] = got.runs;
-        read[input] = { runIds: got.runs.map(run => run.run_id), resetRunId: got.resetRunId };
-        lines.push(
-          historyLine(input, spec.workflow, spec.kind === 'history' ? spec.resetOn : undefined, got)
-        );
-        continue;
-      }
-      const atCheckout = spec.kind === 'result' && spec.at === 'checkout';
-      const { runId, result } = got;
-      // An `at: checkout` value carries the commit it holds at, so a land merges that
-      // commit and not whatever its checkout is on by the time it acts.
-      resolved[input] =
-        result.kind !== 'result'
-          ? null
-          : atCheckout
-            ? { commit: String(startCommit), result: result.value }
-            : result.value;
-      read[input] = atCheckout ? { runId, at: startCommit } : { runId };
-      lines.push(readLine(input, spec.workflow, got, startCommit));
+      const filled = filledInput(input, spec, got, startCommit);
+      resolved[input] = filled.value;
+      read[input] = filled.read;
+      lines.push(filled.line);
     }
     const metadata = runInputsMetadata(
       { ...readSubrunMetadata(workflowRun.metadata).inputs, ...resolved },
@@ -712,17 +698,80 @@ export async function resolveItemInputs(
       value: { ...workflowRun, metadata: { ...workflowRun.metadata, ...metadata } },
     };
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: workflowRun.id }, 'workflow.result_inputs_failed');
-    const reason = `Unable to read the earlier runs its item inputs name: ${err.message}`;
-    await sendCriticalMessage(platform, conversationId, `❌ **Workflow failed**: ${reason}`);
-    await requireTerminalStatusWrite(deps.store.failWorkflowRun(workflowRun.id, reason), {
-      workflowRunId: workflowRun.id,
-      site: 'workflow.result_inputs_failure_record_failed',
-    });
-    return {
-      stopped: true,
-      result: { success: false, workflowRunId: workflowRun.id, error: reason },
-    };
+    return failItemInputs(deps, platform, conversationId, workflowRun, error as Error);
   }
+}
+
+/** What one spec asks the item for; an `at: checkout` input reads at the starting commit. */
+function itemInputRequest(spec: ItemInputSpec, startCommit: string | null): ItemInputRequest {
+  if (spec.kind === 'history') return spec;
+  return {
+    kind: 'result',
+    workflow: spec.workflow,
+    ...(spec.at === 'checkout' ? { at: { commit: startCommit } } : {}),
+  };
+}
+
+/** One filled input: its value, the run ids the log records, and its start-message line. */
+interface FilledInput {
+  value: JsonValue;
+  read:
+    | { runId: string | null; at?: string | null }
+    | { runIds: string[]; resetRunId: string | null };
+  line: string;
+}
+
+function filledInput(
+  input: string,
+  spec: ItemInputSpec,
+  got: ItemInputRead,
+  startCommit: string | null
+): FilledInput {
+  if (got.kind === 'history')
+    return {
+      value: got.runs,
+      read: { runIds: got.runs.map(run => run.run_id), resetRunId: got.resetRunId },
+      line: historyLine(
+        input,
+        spec.workflow,
+        spec.kind === 'history' ? spec.resetOn : undefined,
+        got
+      ),
+    };
+  const atCheckout = spec.kind === 'result' && spec.at === 'checkout';
+  const { runId, result } = got;
+  // An `at: checkout` value carries the commit it holds at, so a land merges that commit
+  // and not whatever its checkout is on by the time it acts.
+  const value: JsonValue =
+    result.kind !== 'result'
+      ? null
+      : atCheckout
+        ? { commit: String(startCommit), result: result.value }
+        : result.value;
+  return {
+    value,
+    read: atCheckout ? { runId, at: startCommit } : { runId },
+    line: readLine(input, spec.workflow, got, startCommit),
+  };
+}
+
+/** Fail a run whose item inputs could not be read, saying why on its conversation. */
+async function failItemInputs(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  conversationId: string,
+  workflowRun: WorkflowRun,
+  err: Error
+): Promise<RunPhase<WorkflowRun>> {
+  getLog().error({ err, workflowRunId: workflowRun.id }, 'workflow.result_inputs_failed');
+  const reason = `Unable to read the earlier runs its item inputs name: ${err.message}`;
+  await sendCriticalMessage(platform, conversationId, `❌ **Workflow failed**: ${reason}`);
+  await requireTerminalStatusWrite(deps.store.failWorkflowRun(workflowRun.id, reason), {
+    workflowRunId: workflowRun.id,
+    site: 'workflow.result_inputs_failure_record_failed',
+  });
+  return {
+    stopped: true,
+    result: { success: false, workflowRunId: workflowRun.id, error: reason },
+  };
 }
