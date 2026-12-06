@@ -1,7 +1,7 @@
 import type { paths } from '@/lib/api.generated';
 import type { ListRunsOptions, RunsAttention } from '../primitives/run';
 export type { ListRunsOptions, RunsAttention } from '../primitives/run';
-import { requestJson, buildApiUrl } from '../lib/http';
+import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
 import {
   isItemAsk,
   toAttentionEntries,
@@ -164,19 +164,10 @@ export async function listRunArtifacts(runId: string): Promise<ArtifactFile[]> {
 
 /** Fetch a single artifact file as text (markdown or plain). */
 export async function fetchArtifact(runId: string, path: string): Promise<string> {
-  const res = await fetch(
-    buildApiUrl('/api/artifacts/{runId}/{filename}', 'get', { params: { runId, filename: path } })
-  );
-  if (!res.ok) {
-    const body: unknown = await res.json().catch(() => ({}));
-    const error: ArtifactError['error'] | undefined =
-      typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string'
-        ? body.error
-        : undefined;
-    throw new Error(error ?? `Failed to fetch artifact: ${res.status.toString()}`);
-  }
+  const url = buildApiUrl('/api/artifacts/{runId}/{filename}', 'get', {
+    params: { runId, filename: path },
+  });
+  const res = await fetch(url);
+  if (!res.ok) throw await failedResponse(res, url);
   return res.text();
 }
-
-type ArtifactError =
-  paths['/api/artifacts/{runId}/{filename}']['get']['responses'][400]['content']['application/json'];
