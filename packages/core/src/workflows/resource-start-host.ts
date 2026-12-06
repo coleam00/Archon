@@ -489,8 +489,7 @@ async function preparePendingBinding(
   }
   if (disposition.status === 'admitted')
     await startAdmittedRequest(host, failures, disposition.requestId, receiptId);
-  // The limit's at-limit start is prepared now, not on the next drain. Its receipt is
-  // durable, so a crash before this leaves it pending for the next drain.
+  // Now, not at the next drain, which a crash before this leaves it to.
   if (disposition.status === 'refused' && disposition.atLimitReceiptId !== undefined)
     await preparePendingBindings(host, failures, pass, [disposition.atLimitReceiptId]);
 }

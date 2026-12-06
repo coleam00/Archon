@@ -493,6 +493,17 @@ describe('a pack graph', () => {
     // A file that lost the fallback shows without it.
     const lost = graphOf(staged, { declared, installed: [file] });
     expect(lost.arrows.map(arrow => [arrow.active, arrow.atLimit])).toEqual([[true, undefined]]);
+
+    // An entry binding has no arrow; its at-limit stage is in flow all the same.
+    const event = packEventBindingSchema.parse({
+      workflow: 'build',
+      resource: 'build',
+      overlap: 'queue',
+      event: { kind: 'issue.comment' },
+      limit: { starts: 2, at_limit: 'escalate' },
+    });
+    const entry = graphOf(staged, { declared: { opened: event }, installed: [] });
+    expect(entry.stages.find(stage => stage.name === 'escalate')?.inFlow).toBe(true);
   });
 
   test('a linked trigger file is never the declared same-item arrow it shares stages with', () => {

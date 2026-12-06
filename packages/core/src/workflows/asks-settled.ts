@@ -53,8 +53,7 @@ import {
 } from './run-ended';
 import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
 import {
-  selectStartedWorkflow,
-  startedLaunches,
+  selectStartedWorkflows,
   startedWorkflowInputProblems,
   type StartedWorkflow,
 } from './binding-workflow';
@@ -346,7 +345,7 @@ export async function asksSettledBindingCheck(
   if ('refused' in read) return [read.refused];
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
-  const started = startedLaunches(binding).map(launch => selectStartedWorkflow(launch, discovered));
+  const started = selectStartedWorkflows(binding, discovered);
   return [
     ...askingWorkflowProblems(asksSettled, workflows),
     ...checkoutProblems(asksSettled, started, workflows),

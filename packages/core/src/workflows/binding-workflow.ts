@@ -18,17 +18,20 @@ import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resou
 export type StartedWorkflow = { workflow: ResolvedWorkflow } | { refused: string };
 
 /**
- * Each launch a binding can start: its own, then, when its limit names `atLimit`, the same
- * launch with that workflow, which starts in its place when the limit refuses a start. A
- * check of the started workflow checks each.
+ * Each workflow a binding can start (`selectStartedWorkflow`): its own, then, when its limit
+ * names `atLimit`, that one, which starts with the same launch when the limit refuses a
+ * start. A check of the started workflow checks each.
  */
-export function startedLaunches(
-  binding: Pick<ResourceStartBindingIntent, 'launch' | 'limit'>
-): ResourceStartBindingIntent['launch'][] {
+export function selectStartedWorkflows(
+  binding: Pick<ResourceStartBindingIntent, 'launch' | 'limit'>,
+  discovered: Pick<WorkflowLoadResult, 'workflows' | 'errors'>
+): StartedWorkflow[] {
   const atLimit = binding.limit?.atLimit;
-  return atLimit === undefined
-    ? [binding.launch]
-    : [binding.launch, { ...binding.launch, workflowName: atLimit }];
+  const launches =
+    atLimit === undefined
+      ? [binding.launch]
+      : [binding.launch, { ...binding.launch, workflowName: atLimit }];
+  return launches.map(launch => selectStartedWorkflow(launch, discovered));
 }
 
 /**

@@ -60,11 +60,7 @@ import {
   type RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
-import {
-  selectStartedWorkflow,
-  startedLaunches,
-  startedWorkflowInputProblems,
-} from './binding-workflow';
+import { selectStartedWorkflows, startedWorkflowInputProblems } from './binding-workflow';
 import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
 import { itemAnswers, type ItemAnswers } from './item-answers';
 
@@ -913,10 +909,9 @@ export async function runEndedBindingCheck(
     problems.push(
       `workflow '${ended.name}' runs in place (worktree.enabled: false), so it leaves no checkout for checkout: ended-run`
     );
-  const [started, ...atLimit] = startedLaunches(binding).map(launch =>
-    selectStartedWorkflow(launch, discovered)
-  );
-  for (const each of [started, ...atLimit]) {
+  const all = selectStartedWorkflows(binding, discovered);
+  const [started] = all;
+  for (const each of all) {
     if (
       runEnded.checkout !== undefined &&
       'workflow' in each &&

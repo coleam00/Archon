@@ -864,8 +864,17 @@ describe('archon pack bindings: an event binding limit', () => {
       'name: fixture-escalate\ndescription: d\ninputs:\n  number: { required: true }\n  mode: {}\nnodes:\n  - id: a\n    bash: echo hi\n'
     );
 
-  it('writes an at-limit workflow that takes the binding inputs', async () => {
-    await writePack(atLimit('fixture-escalate'));
+  it('writes an at-limit workflow that takes the binding inputs, read as generated', async () => {
+    // A repo literal reaches the check as the target resolves it, so a pack setting that
+    // allows only that host accepts it.
+    await writePack(
+      `inputs:\n  repo_host: { type: enum, values: [github.com] }\n${atLimit(
+        'fixture-escalate'
+      ).replace(
+        '      number: { event: subject.number }\n',
+        '      number: { event: subject.number }\n      repo_host: { repo: host }\n'
+      )}`
+    );
     await writeEscalate();
     await packCommand('bindings', ['fixture'], github());
     expect(existsSync(out)).toBe(true);

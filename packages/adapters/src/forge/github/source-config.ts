@@ -60,6 +60,16 @@ export const githubSourceBindingSchema = resourceStartBindingIntentSchema
       .optional(),
   });
 
+/** Why a binding cannot be read, by path within it: its `wake`, and its limit's `atLimit`. */
+function bindingProblems(
+  binding: z.infer<typeof githubSourceBindingSchema>
+): { path: string[]; message: string }[] {
+  const atLimit = startsItselfAtLimit(binding)
+    ? [{ path: ['limit', 'atLimit'], message: AT_LIMIT_SELF_TARGET }]
+    : [];
+  return [...atLimit, ...wakeProblems(binding)];
+}
+
 /** Why a binding's `wake` cannot be read against its selector, by path within the binding. */
 function wakeProblems(
   binding: z.infer<typeof githubSourceBindingSchema>
@@ -122,19 +132,13 @@ export const githubWebhookSourceConfigSchema = z
             path: ['bindings', index, ...issue.path],
             message: issue.message,
           });
-      if (startsItselfAtLimit(binding))
-        context.addIssue({
-          code: 'custom',
-          path: ['bindings', index, 'limit', 'atLimit'],
-          message: AT_LIMIT_SELF_TARGET,
-        });
       if (binding.item && !isForgeEventFieldAvailable(binding.selector.kind, binding.item.field))
         context.addIssue({
           code: 'custom',
           path: ['bindings', index, 'item', 'field'],
           message: `${binding.item.field} is unavailable for ${binding.selector.kind}`,
         });
-      for (const problem of wakeProblems(binding))
+      for (const problem of bindingProblems(binding))
         context.addIssue({
           code: 'custom',
           path: ['bindings', index, ...problem.path],

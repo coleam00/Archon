@@ -716,11 +716,10 @@ export async function completeStartBindingPreparation(
       return { status: 'held', hold };
     }
     const persisted = readStoredIntent(row);
-    const receipt = await receiptSource(query, input.receiptId);
-    const item = await namedItem(query, input, row.item_key, receipt.itemKey);
+    const { item, sourceInstanceId } = await namedItem(query, input, row.item_key);
     const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {
       ...input,
-      sourceInstanceId: receipt.sourceInstanceId,
+      sourceInstanceId,
       persisted,
     });
     if ('refused' in counted) {
@@ -758,33 +757,24 @@ export async function completeStartBindingPreparation(
 
 /**
  * The item the binding mapped, else the one its receipt named, in the project preparation
- * resolved. It is written with the start request, so a start that waits for capacity
- * already has its item.
+ * resolved, and the receipt's source. The item is written with the start request, so a start
+ * that waits for capacity already has its item.
  */
 async function namedItem(
   query: Query,
   input: PreparedBindingInput,
-  bindingItemKey: string | null,
-  receiptItemKey: string | null
-): Promise<{ id: string; key: string } | null> {
-  const key = bindingItemKey ?? receiptItemKey;
-  if (!key) return null;
-  return { id: await ensureItem(query, input.launch.run.codebase_id, key), key };
-}
-
-/** The source and item of the receipt a binding being admitted belongs to. */
-async function receiptSource(
-  query: Query,
-  receiptId: string
-): Promise<{ sourceInstanceId: string; itemKey: string | null }> {
+  bindingItemKey: string | null
+): Promise<{ item: { id: string; key: string } | null; sourceInstanceId: string }> {
   const receipt = (
     await query<{ source_instance_id: string; item_key: string | null }>(
       'SELECT source_instance_id, item_key FROM remote_agent_start_receipts WHERE id = $1',
-      [receiptId]
+      [input.receiptId]
     )
   ).rows[0];
-  if (receipt === undefined) throw new Error(`Start receipt '${receiptId}' is missing`);
-  return { sourceInstanceId: receipt.source_instance_id, itemKey: receipt.item_key };
+  if (receipt === undefined) throw new Error(`Start receipt '${input.receiptId}' is missing`);
+  const key = bindingItemKey ?? receipt.item_key;
+  const item = key ? { id: await ensureItem(query, input.launch.run.codebase_id, key), key } : null;
+  return { item, sourceInstanceId: receipt.source_instance_id };
 }
 
 export { failStartBindingPreparation } from './refused-preparation';
