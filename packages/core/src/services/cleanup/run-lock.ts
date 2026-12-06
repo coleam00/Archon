@@ -49,6 +49,18 @@ export async function getUseBlocker(envId: string): Promise<UseBlocker | null> {
   return handoff ? toHandoffBlocker(handoff) : null;
 }
 
+/**
+ * A running, pending or paused run on the environment, or a start that waits for its
+ * checkout: what a removal re-reads once its claim is set (see removeEnvironment). A
+ * failed run is left out, because the caller's own check already decided whether its
+ * lock holds, and resuming it needs a claim the removal claim refuses.
+ */
+export async function getActiveUseBlocker(envId: string): Promise<UseBlocker | null> {
+  const { releasedOwner, handoff } = await getEnvUse(envId, { kind: 'settled' });
+  if (releasedOwner) return toLiveRunBlocker(releasedOwner);
+  return handoff ? toHandoffBlocker(handoff) : null;
+}
+
 /** The identifiers a log line records for a use lock. */
 export function useBlockerLogFields(blocker: UseBlocker): Record<string, string> {
   if (blocker.reason === 'live_run') return { runId: blocker.runId, runStatus: blocker.runStatus };
@@ -139,33 +151,36 @@ export async function getCleanupRunLock(
   repoPath: RepoPath,
   settlement: CleanupSettlement
 ): Promise<CleanupRunLock> {
-  const release: FailedRunRelease | undefined =
-    settlement.kind === 'stale'
-      ? { kind: 'stale', staleDays: settlement.staleDays }
-      : settlement.kind === 'on-remote'
-        ? undefined
-        : { kind: 'settled' };
+  const release = failedRunRelease(settlement);
   const { owner, releasedOwner, handoff } = await getEnvUse(env.id, release);
-  if (owner) {
-    // A non-settleable owner locks; a settleable one locks unless a release applies
-    // to every owner (releasedOwner is what is left once it applies).
-    const lock =
-      release && isolationEnvDb.isSettleableRunStatus(owner.status) ? releasedOwner : owner;
-    if (lock) return { kind: 'locked', blocker: toLiveRunBlocker(lock) };
-  }
+  // A non-settleable owner locks; a settleable one locks unless a release applies to
+  // every owner (releasedOwner is what is left once it applies).
+  const lock =
+    owner && release && isolationEnvDb.isSettleableRunStatus(owner.status) ? releasedOwner : owner;
+  if (lock) return { kind: 'locked', blocker: toLiveRunBlocker(lock) };
   if (handoff) return { kind: 'locked', blocker: toHandoffBlocker(handoff) };
-  if (settlement.kind === 'stale' || settlement.kind === 'on-remote') {
-    const commits = await countUnpushedCommits(
-      env,
-      repoPath,
-      await settlement.remoteTips(repoPath)
-    );
-    if (commits > 0) return toUnpushedLock(env, owner?.id ?? null, commits);
-  }
+  const commits =
+    'remoteTips' in settlement
+      ? await countUnpushedCommits(env, repoPath, await settlement.remoteTips(repoPath))
+      : 0;
+  if (commits > 0) return toUnpushedLock(env, owner?.id ?? null, commits);
   // Without a release every owner locked above, so an `on-remote` settlement has none here.
   return owner && settlement.kind !== 'on-remote'
     ? { kind: 'released', runId: owner.id, reason: RELEASE_REASONS[settlement.kind] }
     : { kind: 'free' };
+}
+
+/** What a settlement releases of a failed owner's lock: nothing for `on-remote`. */
+function failedRunRelease(settlement: CleanupSettlement): FailedRunRelease | undefined {
+  switch (settlement.kind) {
+    case 'stale':
+      return { kind: 'stale', staleDays: settlement.staleDays };
+    case 'on-remote':
+      return undefined;
+    case 'merged':
+    case 'pr-closed':
+      return { kind: 'settled' };
+  }
 }
 
 export function toUnpushedLock(

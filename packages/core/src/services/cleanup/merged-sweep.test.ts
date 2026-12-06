@@ -43,10 +43,12 @@ describe('cleanupMergedWorktrees', () => {
   test('continues merged cleanup when the settled owner query fails for one environment', async () => {
     mergedSweepFinds(...['before', 'broken', 'after'].map(name => worktreeEnv(name)));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockGetLiveRunOwningEnv
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'failed-run', status: 'failed' })
-      .mockRejectedValueOnce(new Error('settled owner query failed'));
+    // Only `broken` has an owner: a failed run whose settled read fails.
+    mockGetLiveRunOwningEnv.mockImplementation(async (envId, release) => {
+      if (envId !== 'env-broken') return null;
+      if (release) throw new Error('settled owner query failed');
+      return { id: 'failed-run', status: 'failed' };
+    });
 
     const result = await sweepMerged('codebase-1', '/workspace/repo');
 

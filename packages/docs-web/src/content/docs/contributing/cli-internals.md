@@ -338,7 +338,9 @@ archon isolation cleanup [days] (default: 7)
 6. A `merged` or explicitly included `pr-closed` verdict reaches `checkRemoval`: dirty worktrees and running, pending,
    or paused owners stay. A failed run's lock may be released by this settlement.
    `provider.destroy` removes the worktree and local branch, then retires the
-   registration. Remote branches are retained with a warning because ownership
+   registration. Once the removal claim is set, `removeEnvironment` reads use again
+   (`getActiveUseBlocker`): a run that started after `checkRemoval` keeps the checkout,
+   and a run claimed from then on is refused by the claim. Remote branches are retained with a warning because ownership
    cannot be proved after retirement.
 
 Manual `includeClosed` also authorizes closed PRs whose head covers every local tip,

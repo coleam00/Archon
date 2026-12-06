@@ -132,6 +132,7 @@ mock.module('@archon/core/services/cleanup/remove-environment', () => ({
   incompleteRemovalReason: mock(),
 }));
 mock.module('@archon/core/services/cleanup/run-lock', () => ({
+  getActiveUseBlocker: mock(async () => null),
   listRemoteTips: mock(),
   sweepRemoteTips: mock(() => async () => []),
   checkOnRemoteRemoval: mock(),

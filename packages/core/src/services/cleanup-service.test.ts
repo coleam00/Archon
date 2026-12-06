@@ -1379,7 +1379,7 @@ describe('failed-run lock release', () => {
     expect(result.releasedFailedRuns).toEqual([
       { branchName: 'settled', runId: FAILED_RUN.id, reason: 'merged' },
     ]);
-    expect(mockGetLiveRunOwningEnv).toHaveBeenLastCalledWith('env-1', { kind: 'settled' });
+    expect(mockGetLiveRunOwningEnv).toHaveBeenCalledWith('env-1', { kind: 'settled' });
     expect(mockCountCommitsNotReachedBy).not.toHaveBeenCalled();
   });
 
@@ -1393,7 +1393,7 @@ describe('failed-run lock release', () => {
     expect(report.releasedFailedRuns).toEqual([
       { id: 'env-stale-failed', runId: FAILED_RUN.id, reason: 'stale' },
     ]);
-    expect(mockGetLiveRunOwningEnv).toHaveBeenLastCalledWith('env-stale-failed', {
+    expect(mockGetLiveRunOwningEnv).toHaveBeenCalledWith('env-stale-failed', {
       kind: 'stale',
       staleDays: 14,
     });
@@ -1426,7 +1426,7 @@ describe('failed-run lock release', () => {
 
       const report = await runScheduledCleanup();
 
-      expect(mockGetLiveRunOwningEnv).toHaveBeenLastCalledWith(
+      expect(mockGetLiveRunOwningEnv).toHaveBeenCalledWith(
         env.id,
         sweep === 'merged' ? { kind: 'settled' } : { kind: 'stale', staleDays: 14 }
       );

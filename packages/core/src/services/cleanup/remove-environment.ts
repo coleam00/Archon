@@ -15,6 +15,7 @@ import type { RepoPath } from '@archon/git';
 import { unknownPlatformReason, type UnknownPlatformReason } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
 import * as codebaseDb from '../../db/codebases';
+import { getActiveUseBlocker } from './run-lock';
 import { getLog } from './log';
 
 export interface RemoveEnvironmentOptions {
@@ -119,6 +120,13 @@ function destroyRegisteredWorktree(
   options: RemoveEnvironmentOptions | undefined
 ): Promise<DestroyResult> {
   return isolationEnvDb.withWorktreeRegistration(env, async markDestroyed => {
+    // The caller checked use before this claim. A run that started since then is not
+    // refused by it, while any run claimed from now on is (claimCheckoutReleased), so
+    // reading use again here closes the window. Throwing releases the claim.
+    if (!options?.force) {
+      const inUse = await getActiveUseBlocker(env.id);
+      if (inUse) throw new Error(`${inUse.display}; checkout kept`);
+    }
     const provider = getIsolationProvider();
     // A branch this environment did not create (an existing branch it checked out)
     // may hold the only copy of someone's commits, so local deletion requires a

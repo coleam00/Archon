@@ -2115,6 +2115,35 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(await remoteRefs()).toBe(before);
   });
 
+  test('a run that starts between the check and the removal claim keeps the checkout', async () => {
+    await checkOutPullRequestHead(true);
+    const claim = isolationDb.withWorktreeRegistration;
+    let started = '';
+    const racing = spyOn(isolationDb, 'withWorktreeRegistration').mockImplementation(
+      async (observed, remove) => {
+        started = await seedRunAt(env.working_path, 'running');
+        return claim(observed, remove);
+      }
+    );
+    try {
+      const result = await sweepMerged(codebaseId, repo);
+      expect(result.removed).toEqual([]);
+      expect(result.errors).toEqual([
+        {
+          branchName: env.branch_name,
+          error: `run ${started.slice(0, 8)} is running; checkout kept`,
+        },
+      ]);
+    } finally {
+      racing.mockRestore();
+    }
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await status()).toBe('active');
+    expect((await isolationDb.getById(env.id))?.metadata).not.toHaveProperty(
+      'worktree_removal_owner'
+    );
+  });
+
   test('the scheduled sweep removes it too', async () => {
     await checkOutPullRequestHead(true);
     const report = await runScheduledCleanup();
