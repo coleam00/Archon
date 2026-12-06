@@ -9,17 +9,17 @@ export function processProviderRegistration(
   argv: readonly [string, ...string[]],
   origin: ProcessProviderOrigin = 'installed'
 ): ProviderRegistration {
-  const registration = descriptorRegistration(
+  return descriptorRegistration(
     input,
-    descriptor => new ProcessAgentProvider(descriptor, argv, origin)
-  );
-  // `descriptorRegistration` has validated the descriptor, so its credential specs are present.
-  for (const spec of input.credentials.specs) {
-    if (spec.kinds.includes('api_key') && !KNOWN_VENDORS.has(spec.vendor)) {
-      throw new Error(
-        `Provider plugin ${registration.id}: no credential delivery rule for ${spec.vendor}`
-      );
+    descriptor => new ProcessAgentProvider(descriptor, argv, origin),
+    descriptor => {
+      for (const spec of descriptor.credentials.specs) {
+        if (spec.kinds.includes('api_key') && !KNOWN_VENDORS.has(spec.vendor)) {
+          throw new Error(
+            `Provider plugin ${descriptor.id}: no credential delivery rule for ${spec.vendor}`
+          );
+        }
+      }
     }
-  }
-  return registration;
+  );
 }

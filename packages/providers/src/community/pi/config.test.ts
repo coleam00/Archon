@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import { InvalidProviderRunConfigError } from '@archon/provider-contract';
+import { InvalidProviderRunConfigError, type ProviderConfigScope } from '@archon/provider-contract';
 import { parsePiConfig, resolvePiExtensionSettings } from './config';
-import { descriptorRegistration } from '../../descriptor-registration';
-import { descriptor } from './descriptor';
+import { getRegistration } from '../../registry';
+import { registerPiProvider } from './registration';
 
 describe('parsePiConfig', () => {
   test('parses valid model string', () => {
@@ -162,10 +162,11 @@ describe('parsePiConfig', () => {
   });
 });
 
-// Config load parses through the registration built from the descriptor, as the host does.
-const { parseConfig: parseRegisteredPiConfig } = descriptorRegistration(descriptor, () => {
-  throw new Error('not started');
-});
+// The in-process registration tests use: it must parse as the host's descriptor path does.
+function parseRegisteredPiConfig(raw: Record<string, unknown>, scope: ProviderConfigScope) {
+  registerPiProvider();
+  return getRegistration('pi').parseConfig(raw, scope);
+}
 
 describe('Pi registration config parsing', () => {
   test('refuses a model without a Pi vendor prefix', () => {

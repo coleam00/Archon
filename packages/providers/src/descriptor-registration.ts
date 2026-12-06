@@ -22,12 +22,15 @@ import { modelConfigSchema, scopedConfigSchema } from './scoped-config';
  */
 export function descriptorRegistration(
   input: ProviderPluginDescriptor,
-  factory: (descriptor: ProviderPluginDescriptor) => IAgentProvider
+  factory: (descriptor: ProviderPluginDescriptor) => IAgentProvider,
+  /** Host policy checks on the validated descriptor, run before the config schemas compile. */
+  checkDescriptor?: (descriptor: ProviderPluginDescriptor) => void
 ): ProviderRegistration {
   const descriptor = providerPluginDescriptorSchema.parse(input);
   if (!hasValidProviderCapabilities(descriptor.capabilities)) {
     throw new Error(`Provider plugin ${descriptor.id}: sessionFork requires sessionResume`);
   }
+  checkDescriptor?.(descriptor);
   const config = descriptor.config;
   const legacySchema = z.fromJSONSchema(descriptor.configSchema);
   const schemas = config

@@ -411,6 +411,22 @@ export function registerConfigTests() {
     ).toThrow('process-fixture: no credential delivery rule for unknown');
   });
 
+  test('an undeliverable vendor is reported before a config schema that does not compile', () => {
+    expect(() =>
+      processProviderRegistration(
+        {
+          ...descriptor,
+          credentials: {
+            kind: 'static',
+            specs: [{ vendor: 'unknown', displayName: 'Unknown', kinds: ['api_key'] }],
+          },
+          config: { ...descriptor.config, run: { $ref: '#/$defs/missing' } },
+        },
+        argv
+      )
+    ).toThrow('process-fixture: no credential delivery rule for unknown');
+  });
+
   test('scoped wire config agrees with the in-process parser', () => {
     const registration = processProviderRegistration(descriptor, argv);
     for (const scope of ['install', 'run', 'snapshot'] as const) {
