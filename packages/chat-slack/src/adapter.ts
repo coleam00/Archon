@@ -261,12 +261,14 @@ export class SlackAdapter {
 
   async send({ conversationId, text }: ChatSend): Promise<void> {
     const [channel, threadTs] = splitConversationId(conversationId);
-    if (!text) return;
-    // The 64 units held back from each part leave room for its `part i/n` label.
-    const parts =
+    // A reply that fits is sent whole; when it does not, each part leaves 64 units for its
+    // `part i/n` label.
+    const parts = splitMessage(
+      text,
       text.length <= MAX_MARKDOWN_BLOCK_LENGTH
-        ? [text]
-        : splitMessage(text, MAX_MARKDOWN_BLOCK_LENGTH - 64);
+        ? MAX_MARKDOWN_BLOCK_LENGTH
+        : MAX_MARKDOWN_BLOCK_LENGTH - 64
+    );
     for (const [index, part] of parts.entries()) {
       const body = parts.length > 1 ? `${part}\n\n_part ${index + 1}/${parts.length}_` : part;
       try {

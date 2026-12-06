@@ -89,7 +89,7 @@ the prefix's trailing space is significant.
 parts of at most `limit` UTF-16 code units. A reply within `limit` comes back whole and an
 empty one as no parts. Otherwise each part ends at the last paragraph break that fits, else
 the last line break, else a hard cut that never splits a surrogate pair; the newlines at a cut
-are dropped and nothing else is. A plugin that labels parts (`part 1/3`) passes its platform
+are dropped, and so is a blank paragraph at the start; nothing else is. A plugin that labels parts (`part 1/3`) passes its platform
 limit minus room for the label. `limit` must be at least 2; a smaller one throws.
 
 ## Compatibility

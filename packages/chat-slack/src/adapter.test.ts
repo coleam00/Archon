@@ -231,12 +231,33 @@ test('long unbroken Unicode messages split within Slack limits without damaging 
     .join('');
   expect(reconstructed).toBe(text);
 });
+function markdownTexts(): string[] {
+  return slack.posts.map(post => {
+    const block = 'blocks' in post && Array.isArray(post.blocks) ? post.blocks[0] : undefined;
+    if (!block || !('text' in block) || typeof block.text !== 'string') {
+      throw new Error('missing markdown');
+    }
+    return block.text;
+  });
+}
 test('a reply of 12,000 characters is sent whole and one of 12,001 is split', async () => {
   await start();
   await plugin.send({ conversationId: 'C1:1', text: 'a'.repeat(12000) });
-  expect(slack.posts).toHaveLength(1);
+  expect(markdownTexts()).toEqual(['a'.repeat(12000)]);
+  slack.posts.length = 0;
   await plugin.send({ conversationId: 'C1:1', text: 'a'.repeat(12001) });
-  expect(slack.posts).toHaveLength(3);
+  expect(markdownTexts()).toEqual([
+    `${'a'.repeat(11936)}\n\n_part 1/2_`,
+    `${'a'.repeat(65)}\n\n_part 2/2_`,
+  ]);
+});
+test('a part cut at a paragraph break does not start with its blank line', async () => {
+  await start();
+  await plugin.send({ conversationId: 'C1:1', text: `${'p'.repeat(8000)}\n\n${'q'.repeat(8000)}` });
+  expect(markdownTexts()).toEqual([
+    `${'p'.repeat(8000)}\n\n_part 1/2_`,
+    `${'q'.repeat(8000)}\n\n_part 2/2_`,
+  ]);
 });
 test('an empty reply posts nothing', async () => {
   await start();

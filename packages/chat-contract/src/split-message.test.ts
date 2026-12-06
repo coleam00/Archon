@@ -66,6 +66,11 @@ describe('splitMessage', () => {
     expect(splitMessage('\naaaa\n\nbbbb', 6)).toEqual(['\naaaa', 'bbbb']);
   });
 
+  test('drops a leading blank paragraph, and a leading newline only when the cut falls there', () => {
+    expect(splitMessage('\n\naaaa\n\nbbbb', 6)).toEqual(['aaaa', 'bbbb']);
+    expect(splitMessage('\naaaaaa\nbb', 6)).toEqual(['aaaaaa', 'bb']);
+  });
+
   test('does not reopen a code fence in a later part', () => {
     expect(splitMessage('```\nline1\nline2\nline3\n```', 12)).toEqual([
       '```\nline1',

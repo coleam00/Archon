@@ -82,14 +82,29 @@ describe('message splitting', () => {
     expect(payloads(mockCreateComment)).toEqual([first, second]);
   });
 
-  test('keeps a leading newline that is not at a cut', async () => {
+  // The comment splitter before the shared one gave these payloads for each reply.
+  test.each<[string, string, string[]]>([
+    [
+      'one leading newline before two paragraphs',
+      `\n${'a'.repeat(34000)}\n\n${'b'.repeat(34000)}`,
+      [`\n${'a'.repeat(34000)}`, 'b'.repeat(34000)],
+    ],
+    [
+      'a leading blank paragraph',
+      `\n\n${'a'.repeat(34000)}\n\n${'b'.repeat(34000)}`,
+      ['a'.repeat(34000), 'b'.repeat(34000)],
+    ],
+    [
+      'a leading newline before a line that exactly fits',
+      `\n${'a'.repeat(64500)}\n${'b'.repeat(1000)}`,
+      ['a'.repeat(64500), 'b'.repeat(1000)],
+    ],
+  ])('splits %s as before', async (_, message, expected) => {
     const mockCreateComment = makeCreateCommentMock();
-    const first = `\n${'a'.repeat(34000)}`;
-    const second = 'b'.repeat(34000);
 
-    await createDelivery(mockCreateComment).send('owner/repo#123', `${first}\n\n${second}`);
+    await createDelivery(mockCreateComment).send('owner/repo#123', message);
 
-    expect(payloads(mockCreateComment)).toEqual([first, second]);
+    expect(payloads(mockCreateComment)).toEqual(expected);
   });
 
   test('a single line longer than the comment limit goes out in parts that each fit', async () => {
@@ -107,11 +122,11 @@ describe('message splitting', () => {
   test('posts a reply of 65,000 characters whole and splits one of 65,001', async () => {
     const whole = makeCreateCommentMock();
     await createDelivery(whole).send('owner/repo#123', 'a'.repeat(65000));
-    expect(whole).toHaveBeenCalledTimes(1);
+    expect(payloads(whole)).toEqual(['a'.repeat(65000)]);
 
     const split = makeCreateCommentMock();
     await createDelivery(split).send('owner/repo#123', 'a'.repeat(65001));
-    expect(payloads(split).map(part => part.length)).toEqual([64500, 501]);
+    expect(payloads(split)).toEqual(['a'.repeat(64500), 'a'.repeat(501)]);
   });
 
   test('should throw error when chunk posting fails', async () => {
