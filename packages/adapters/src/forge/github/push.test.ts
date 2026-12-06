@@ -741,12 +741,14 @@ test('a GitHub read that never answers fails within its own bound and never reac
 test('a read that never answers is cancelled at its phase deadline, not left running', async () => {
   const { pushPullRequest } = await import('./push');
   const sockets = new Set<Socket>();
+  let accepted = 0;
   let closed: (() => void) | undefined;
   const socketClosed = new Promise<void>(resolve => {
     closed = resolve;
   });
   // A server that accepts the request and never answers it, so only the client can end the read.
   const server = createServer(socket => {
+    accepted += 1;
     sockets.add(socket);
     socket.on('close', () => {
       sockets.delete(socket);
@@ -765,10 +767,14 @@ test('a read that never answers is cancelled at its phase deadline, not left run
           Bun.fetch(`http://127.0.0.1:${String(port)}${new URL(String(input)).pathname}`, init),
         token,
         phase => phases.push(phase),
-        { preflightMs: 200, aftermathMs: 200, localReadMs: 200 }
+        // A budget that expires before the connection is established leaves no socket to close,
+        // which proves nothing about cancellation; this one outlasts a loaded runner's connect.
+        { preflightMs: 2_000, aftermathMs: 2_000, localReadMs: 2_000 }
       )
     ).rejects.toMatchObject({ detail: { kind: 'unavailable' } });
     expect(phases).toEqual([]);
+    // The deadline cancelled a request that was really in flight, not a connect that never happened.
+    expect(accepted).toBeGreaterThan(0);
     expect(
       await Promise.race([
         socketClosed.then(() => 'closed' as const),
