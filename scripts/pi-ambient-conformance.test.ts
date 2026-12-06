@@ -42,9 +42,9 @@ function writeAdc(path: string): string {
   return path;
 }
 
-// pi-ai loads node:fs through a dynamic import when its module loads and answers "no ADC" until
-// then. Both the test and its child wait until an explicit ADC file, which pi-ai never caches,
-// is accepted, and fail clearly if that never happens.
+// pi-ai loads node:fs through a dynamic import when its module loads and answers "no ADC" for an
+// explicit ADC file until then. An explicit file needs only node:fs and is never cached, so the
+// explicit-file test waits until one is accepted, and fails clearly if that never happens.
 async function waitForPiAi(
   getEnvApiKey: (provider: string, env?: Env) => string | undefined,
   adcFile: string
@@ -112,34 +112,53 @@ test('core ambient detection agrees with pi-ai on AWS combinations and explicit 
 });
 
 // The default ADC file lives under the home directory, which the runtime reads once at startup,
-// so each case runs in a child with a scratch home. pi-ai caches its first default-ADC answer
-// in module scope, so the comparison is that first lookup. The child then creates the file and
-// asks core again: core checks on every call, while a long-lived pi-ai keeps its first answer.
-const DEFAULT_ADC_CHILD = `
+// so each file state runs in its own child with a scratch home. pi-ai remembers whether that
+// file exists after its first lookup that runs with node:fs, node:os and node:path all loaded;
+// a lookup before then answers no and remembers nothing. Project and location are read fresh on
+// every call, so one child compares every project and location variant for its file state.
+//
+// When the file is present, the child repeats the variant that needs it (project and location
+// set) until pi-ai accepts it, bounded at 5 s: that first accepted lookup is pi-ai's real first
+// answer, not a prefill. When the file is absent, pi-ai answers no whether or not it has loaded,
+// so no wait is needed. The child then creates the file and asks core again: core checks on
+// every call, while a long-lived pi-ai keeps its first answer.
+const VARIANTS = PROJECTS.flatMap(project =>
+  LOCATIONS.map(location => ({ ...project, ...location }))
+);
+
+function defaultAdcChild(present: boolean): string {
+  return `
 const { getEnvApiKey } = await import(process.env.PI_AI);
 const { isAmbientConfigured } = await import(process.env.AMBIENT);
 const { mkdirSync, writeFileSync } = await import('node:fs');
 const { dirname } = await import('node:path');
-${waitForPiAi.toString()}
-await waitForPiAi(getEnvApiKey, process.env.PROBE_ADC);
-const env = JSON.parse(process.env.CASE_ENV);
-const pi = getEnvApiKey('google-vertex', env) !== undefined;
-const core = isAmbientConfigured('google-vertex', env);
+const variants = ${JSON.stringify(VARIANTS)};
+const pi = env => getEnvApiKey('google-vertex', env) !== undefined;
+if (${present}) {
+  const ready = { GOOGLE_CLOUD_PROJECT: 'p', GOOGLE_CLOUD_LOCATION: 'l' };
+  const deadline = Date.now() + 5000;
+  while (!pi(ready) && Date.now() < deadline) await Bun.sleep(5);
+}
+const result = {
+  pi: variants.map(pi),
+  core: variants.map(env => isAmbientConfigured('google-vertex', env)),
+};
 mkdirSync(dirname(process.env.DEFAULT_ADC), { recursive: true });
 writeFileSync(process.env.DEFAULT_ADC, '{}');
-console.log(JSON.stringify({ pi, core, coreAfterCreate: isAmbientConfigured('google-vertex', env) }));
+result.coreAfterCreate = variants.map(env => isAmbientConfigured('google-vertex', env));
+console.log(JSON.stringify(result));
 `;
+}
 
-for (const [label, present, env] of [
-  ['present', true, { GOOGLE_CLOUD_PROJECT: 'p', GOOGLE_CLOUD_LOCATION: 'l' }],
-  ['absent', false, { GOOGLE_CLOUD_PROJECT: 'p', GOOGLE_CLOUD_LOCATION: 'l' }],
-  ['present without a location', true, { GOOGLE_CLOUD_PROJECT: 'p' }],
-] as const) {
-  test(`core and pi-ai agree on the default ADC file: ${label}`, () => {
+const complete = (env: Env): boolean =>
+  ('GOOGLE_CLOUD_PROJECT' in env || 'GCLOUD_PROJECT' in env) && 'GOOGLE_CLOUD_LOCATION' in env;
+
+for (const present of [true, false]) {
+  test(`core and pi-ai agree on the default ADC file when it is ${present ? 'present' : 'absent'}`, () => {
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'pi-ambient-home-')));
     const defaultAdc = join(home, '.config', 'gcloud', 'application_default_credentials.json');
     if (present) writeAdc(defaultAdc);
-    const child = Bun.spawnSync([process.execPath, '-e', DEFAULT_ADC_CHILD], {
+    const child = Bun.spawnSync([process.execPath, '-e', defaultAdcChild(present)], {
       cwd: ROOT,
       env: {
         ...process.env,
@@ -149,18 +168,20 @@ for (const [label, present, env] of [
         USERPROFILE: home,
         PI_AI,
         AMBIENT,
-        PROBE_ADC: writeAdc(join(home, 'probe', 'adc.json')),
         DEFAULT_ADC: defaultAdc,
-        CASE_ENV: JSON.stringify(env),
       },
     });
-    expect(child.stderr.toString()).toBe('');
-    const result = JSON.parse(child.stdout.toString()) as Record<string, boolean>;
-    const expected = present && 'GOOGLE_CLOUD_LOCATION' in env;
+    const stderr = child.stderr.toString();
+    expect({ exitCode: child.exitCode, stderr: child.exitCode === 0 ? '' : stderr }).toEqual({
+      exitCode: 0,
+      stderr: '',
+    });
+    const result = JSON.parse(child.stdout.toString()) as Record<string, boolean[]>;
+    const expected = VARIANTS.map(env => present && complete(env));
     expect(result).toEqual({
       pi: expected,
       core: expected,
-      coreAfterCreate: 'GOOGLE_CLOUD_LOCATION' in env,
+      coreAfterCreate: VARIANTS.map(complete),
     });
   });
 }
