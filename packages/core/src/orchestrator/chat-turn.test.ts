@@ -460,6 +460,82 @@ describe('stale session ID clearing on error_during_execution', () => {
   });
 });
 
+// ─── A refusal for a call the turn never started ──────────────────────────────
+
+describe('a refusal for a call the turn never started', () => {
+  beforeEach(() => {
+    mockCaptureChatTurn.mockClear();
+    mockUpdateSession.mockClear();
+    mockTransitionSession.mockClear();
+    mockGetOrCreateConversation.mockReset();
+    mockGetCodebase.mockReset();
+    mockSendQuery.mockReset();
+    mockLogger.warn.mockClear();
+    mockGetRecentWorkflowResultMessages.mockReset();
+    mockGetRecentWorkflowResultMessages.mockImplementation(() => Promise.resolve([]));
+    mockDiscoverWorkflowsWithConfig.mockReset();
+    mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
+      Promise.resolve({ workflows: [], errors: [] })
+    );
+    mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
+    mockGetCodebase.mockImplementation(() => Promise.resolve(null));
+    mockListCodebases.mockReset();
+    mockListCodebases.mockImplementation(() => Promise.resolve([]));
+  });
+
+  for (const mode of ['stream', 'batch'] as const) {
+    test(`${mode}: a late refusal after a successful answer still sends the answer`, async () => {
+      mockSendQuery.mockImplementationOnce(async function* () {
+        yield { type: 'agent_message_chunk', text: 'The background command was declined.' };
+        yield { type: 'result', cost: 0.1, tokens: { input: 100, output: 10 } };
+        yield {
+          type: 'tool_call_update',
+          toolCallId: 'background-shell',
+          status: 'failed',
+          refused: true,
+          output: 'declined by the operator',
+        };
+      });
+      const platform = makePlatform();
+      (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
+      await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+
+      expect(platform.sendMessage).toHaveBeenCalledWith(
+        'conv-1',
+        expect.stringContaining('The background command was declined.')
+      );
+      expect(platform.sendMessage).not.toHaveBeenCalledWith(
+        'conv-1',
+        expect.stringContaining('A tool failed or was cancelled')
+      );
+      expect(mockCaptureChatTurn).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome: 'completed' })
+      );
+    });
+
+    test(`${mode}: a refusal for a call the turn started still reports the tool failure`, async () => {
+      mockSendQuery.mockImplementationOnce(async function* () {
+        yield { type: 'tool_call', toolCallId: 'shell', name: 'Bash', rawInput: { command: 'ls' } };
+        yield {
+          type: 'tool_call_update',
+          toolCallId: 'shell',
+          status: 'failed',
+          refused: true,
+          output: 'denied',
+        };
+      });
+      const platform = makePlatform();
+      (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
+      await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+
+      expect(platform.sendMessage).toHaveBeenCalledWith(
+        'conv-1',
+        expect.stringContaining('A tool failed or was cancelled')
+      );
+    });
+  }
+});
+
 // ─── Assistant prose has no side effects ───────────────────────────────────────
 
 describe('assistant command examples are ordinary text', () => {

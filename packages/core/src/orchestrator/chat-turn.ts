@@ -338,6 +338,7 @@ async function streamReply(input: ChatTurnInput) {
   const allMessages: string[] = [];
   let newSessionId: string | undefined;
   let toolFailed = false;
+  const startedToolCalls = new Set<string>();
   const stream = stoppableChunks(input);
 
   for await (const msg of stream.chunks) {
@@ -348,6 +349,7 @@ async function streamReply(input: ChatTurnInput) {
         await platform.sendMessage(conversationId, msg.text);
         break;
       case 'tool_call': {
+        startedToolCalls.add(msg.toolCallId);
         const toolMessage = formatToolCall(msg.name, msg.rawInput, msg.title);
         await platform.sendMessage(conversationId, toolMessage, {
           category: 'tool_call_formatted',
@@ -356,7 +358,12 @@ async function streamReply(input: ChatTurnInput) {
         break;
       }
       case 'tool_call_update': {
-        toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
+        // A refusal for a call this turn never started is an observation, not an
+        // unanswered tool failure: the provider declined a background command after the
+        // answer, and the answer still stands.
+        if (!(msg.refused === true && !startedToolCalls.has(msg.toolCallId))) {
+          toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
+        }
         await platform.sendStructuredEvent?.(conversationId, msg);
         break;
       }
@@ -429,6 +436,7 @@ async function collectBatchChunks(input: ChatTurnInput) {
   let totalChunksTruncated = false;
   let newSessionId: string | undefined;
   let toolFailed = false;
+  const startedToolCalls = new Set<string>();
   const stream = stoppableChunks(input);
 
   for await (const msg of stream.chunks) {
@@ -441,13 +449,16 @@ async function collectBatchChunks(input: ChatTurnInput) {
         break;
       case 'tool_call':
         {
+          startedToolCalls.add(msg.toolCallId);
           const toolMessage = formatToolCall(msg.name, msg.rawInput, msg.title);
           allChunks.push({ type: 'tool', content: toolMessage });
           getLog().debug({ toolName: msg.name }, 'tool_call');
         }
         break;
       case 'tool_call_update':
-        toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
+        if (!(msg.refused === true && !startedToolCalls.has(msg.toolCallId))) {
+          toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
+        }
         break;
       case 'warning':
         // A warning surfaces as it arrives, not batched into the reply.
