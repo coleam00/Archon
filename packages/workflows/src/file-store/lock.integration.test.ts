@@ -514,12 +514,18 @@ describe('file store filesystem primitives', () => {
     const breaker = { ...currentProcessOwner, pid: live.pid, instance: randomUUID() };
     await writeFile(join(root, 'lock'), dead);
     await writeFile(join(root, 'lock.break'), JSON.stringify(breaker));
-    const error = await rejection(withFileStoreLock(root, async () => {}, 50));
+    // Every read advances this clock 30 ms, so the 50 ms deadline passes between two reads
+    // while the live breaker still holds `lock.break`.
+    let reads = 0;
+    const clock = { now: () => 30 * reads++, sleep: () => Promise.resolve() };
+    const error = await rejection(withFileStoreLock(root, async () => {}, 50, clock));
     expect(error).toBeInstanceOf(FileStoreLockHeldError);
     expect({ ...(error as FileStoreLockHeldError) }).toMatchObject({
       path: join(root, 'lock.break'),
       owner: breaker,
     });
+    // The lock read this clock rather than the wall clock.
+    expect(clock.now()).toBeGreaterThan(50);
     expect(await readFile(join(root, 'lock'), 'utf8')).toBe(dead);
     expect(JSON.parse(await readFile(join(root, 'lock.break'), 'utf8'))).toEqual(breaker);
   });
