@@ -3009,6 +3009,10 @@ declare module 'archon:script' {
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
         };
+        readonly causedBy?: {
+          readonly runId: string;
+          readonly workflow: string;
+        };
       };
     } | {
       readonly kind: 'preparation_lost';
@@ -3879,6 +3883,10 @@ declare module 'archon:script' {
             readonly setting: string;
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+          };
+          readonly causedBy?: {
+            readonly runId: string;
+            readonly workflow: string;
           };
         };
       } | {

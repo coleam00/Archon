@@ -302,13 +302,28 @@ describe('a start refused before launch', () => {
     ]);
     await cli(route.run, runOn('stage-a', 'm1', 'm1'));
     const member = fixture.rows<RunRow>(RUNS_SQL).find(run => run.workflow_name === 'stage-a');
-    expect(await attention()).toEqual([
-      expect.objectContaining({
-        kind: 'stopped',
-        item: expect.objectContaining({ key: 'm1' }),
-        stoppedIn: expect.objectContaining({ runId: member?.id }),
-        refused: [expect.objectContaining({ workflow: 'stage-ai', reason: 'no_default_provider' })],
-      }),
-    ]);
+    const listed = await attention();
+    // The causing run's stop names it, and the linked item lists it, naming that run.
+    expect(listed).toHaveLength(2);
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'stopped',
+          item: expect.objectContaining({ key: 'm1' }),
+          stoppedIn: expect.objectContaining({ runId: member?.id }),
+          refused: [
+            expect.objectContaining({ workflow: 'stage-ai', reason: 'no_default_provider' }),
+          ],
+        }),
+        expect.objectContaining({
+          kind: 'refused_start',
+          item: expect.objectContaining({ key: 'order-1' }),
+          start: expect.objectContaining({
+            reason: 'no_default_provider',
+            causedBy: { runId: member?.id, workflow: 'stage-a' },
+          }),
+        }),
+      ])
+    );
   });
 });

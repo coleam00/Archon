@@ -242,8 +242,9 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
 }
 
 /**
- * A start no run caused that was refused and is its item's newest step: what it was for,
- * why, and what moves the item on. A run on the item, or the binding starting on it, closes it.
+ * A start listed on its own item that was refused and is that item's newest step: what it was
+ * for, the run on another item that caused it when one did, why, and what moves the item on.
+ * A run on the item, or the binding starting on it, closes it.
  */
 function refusedStartItemLines(
   item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
@@ -259,6 +260,9 @@ function refusedStartItemLines(
       : [
           `${what}: ${fileSetting === undefined ? refusalText(reason) : fileSettingReason(fileSetting)}`,
         ];
+  const { causedBy } = item.start;
+  if (causedBy !== undefined)
+    lines.push(`caused by run ${causedBy.runId} (${causedBy.workflow}) on another item`);
   lines.push(...refusalFixLines(item.start));
   lines.push(`see the refusal: archon trigger inspect ${receiptId}`);
   return lines;

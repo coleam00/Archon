@@ -8586,6 +8586,10 @@ export interface components {
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
             };
+            causedBy?: {
+              runId: string;
+              workflow: string;
+            };
           };
         }
       | {
@@ -9142,6 +9146,10 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              };
+              causedBy?: {
+                runId: string;
+                workflow: string;
               };
             };
           }
@@ -9882,6 +9890,10 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              };
+              causedBy?: {
+                runId: string;
+                workflow: string;
               };
             };
           }
@@ -10975,6 +10987,10 @@ export interface components {
                   /** @enum {string} */
                   origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
                 };
+                causedBy?: {
+                  runId: string;
+                  workflow: string;
+                };
               };
             }
           | {
@@ -11953,6 +11969,10 @@ export interface components {
                     path: string;
                     /** @enum {string} */
                     origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  };
+                  causedBy?: {
+                    runId: string;
+                    workflow: string;
                   };
                 };
               }

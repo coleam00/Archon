@@ -481,7 +481,7 @@ export async function unreadableStartItems(
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts no run caused that are still their item's newest step, as queue items,
+ * The refused starts listed on their own item (`RefusedStart`) that are still its newest step, as queue items,
  * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are; nothing
  * here changes them.
  */
@@ -512,6 +512,7 @@ export async function refusedStartItems(
         reason: refusal.reason,
         ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
         ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
+        ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
       },
     });
   }

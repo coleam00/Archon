@@ -356,6 +356,21 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
+  // A linked start names the run on another item that caused it.
+  const linked = attentionItemLines(
+    {
+      ...base,
+      kind: 'refused_start',
+      ref: 'refused:r-1:build',
+      start: {
+        ...start,
+        reason: 'no_default_provider',
+        causedBy: { runId: 'run-7', workflow: 'deliver' },
+      },
+    },
+    'brief'
+  ).join('\n');
+  expect(linked).toContain('caused by run run-7 (deliver) on another item');
 });
 
 test('a lost preparation names its start and the recovery that returns it to pending', () => {

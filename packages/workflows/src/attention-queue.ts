@@ -238,10 +238,11 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     kind: z.literal('refused_start'),
     ...itemBase,
     /**
-     * A binding start that no run caused (a fire, a schedule, a webhook or a label), refused
-     * as its binding row records it (`bindingRefusalSchema`). `pausedAt` is when it was
-     * refused. It takes no answer; a run on the item, or a later start of the same binding
-     * on it, closes it.
+     * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
+     * run caused (a fire, a schedule, a webhook or a label), or that a run on another item
+     * caused (`causedBy`, a linked start; that run's stop shows it too). `pausedAt` is when
+     * it was refused. It takes no answer; a run on the item, or a later start of the same
+     * binding on it, closes it.
      */
     start: z.object({
       receiptId: z.string(),
@@ -250,6 +251,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
       workflow: z.string().nullable(),
       itemKey: z.string(),
       ...bindingRefusalSchema.shape,
+      causedBy: z.object({ runId: z.string(), workflow: z.string() }).optional(),
     }),
   }),
   z.object({
