@@ -1,12 +1,9 @@
-import {
-  isGeneratedTaskBranch,
-  readUncommittedWork,
-  type IsolationEnvironmentRow,
-} from '@archon/isolation';
+import { isGeneratedTaskBranch, type IsolationEnvironmentRow } from '@archon/isolation';
 import {
   countCommitsNotReachedBy,
   execFileAsync,
   getDefaultRemote,
+  hasUncommittedChangesStrict,
   localBranchExists,
   toBranchName,
   toWorktreePath,
@@ -227,42 +224,55 @@ export type RemoteTipsReader = (repo: RepoPath) => Promise<string[]>;
  * does. Network: never call in a claim.
  */
 export async function listRemoteTips(repo: RepoPath): Promise<string[]> {
-  // A repository with no remote, or several and none chosen, has no tips to read: its
-  // unpushed commits stay counted, so the worktree is retained for them.
-  const remote =
-    (await loadRepoConfig(repo)).worktree?.remote?.trim() || (await getDefaultRemote(repo));
-  if (!remote) return [];
-  const live = ['-C', repo, 'ls-remote', '--quiet', '--', remote];
-  return (await execFileAsync('git', live, { timeout: 10000 })).stdout
-    .split('\n')
-    .map(line => line.split('\t')[0])
-    .filter(Boolean);
+  const remote = await readTipsRemote(repo);
+  return remote ? listAdvertisedTips(repo, remote) : [];
 }
 
-/** A reader that lists each repository's remote tips once, for one sweep. A failed read is not retried in it. */
+/**
+ * A reader for one sweep: the first read of a repository fetches its remote (`git fetch`,
+ * the same fetch a run start does), then lists the advertised tips; later reads reuse
+ * them. The fetch keeps what the sweep judges against current: the merge judgment's
+ * remote-tracking base, and the objects of the advertised branch tips, without which a
+ * published commit would read as unpushed. A sweep reads it before it judges a
+ * repository's environments, so a failed fetch or listing keeps them all and reports why.
+ * A failure is not retried within the sweep.
+ */
 export function sweepRemoteTips(): RemoteTipsReader {
   const read = new Map<RepoPath, Promise<string[]>>();
   return repo => {
     let tips = read.get(repo);
     if (!tips) {
-      tips = listRemoteTips(repo);
+      tips = fetchAndListTips(repo);
       read.set(repo, tips);
     }
     return tips;
   };
 }
 
+async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
+  const remote = await readTipsRemote(repo);
+  if (!remote) return [];
+  await execFileAsync('git', ['-C', repo, 'fetch', '--quiet', '--', remote], {
+    timeout: 5 * 60 * 1000,
+  });
+  return listAdvertisedTips(repo, remote);
+}
+
 /**
- * Whether the environment's worktree holds uncommitted work. An absent worktree holds
- * none; an untracked copy of the canonical checkout's file is not work (see
- * readUncommittedWork).
+ * `worktree.remote`, else `origin` or the only remote. A repository with no remote, or
+ * several and none chosen, has no tips to read: its unpushed commits stay counted, so
+ * the worktree is retained for them.
  */
-export async function hasUncommittedWork(
-  env: { working_path: string },
-  repoPath: RepoPath
-): Promise<boolean> {
-  const path = toWorktreePath(env.working_path);
-  return (await worktreeExists(path)) && (await readUncommittedWork(path, repoPath)).work;
+async function readTipsRemote(repo: RepoPath): Promise<string | null> {
+  return (await loadRepoConfig(repo)).worktree?.remote?.trim() || (await getDefaultRemote(repo));
+}
+
+async function listAdvertisedTips(repo: RepoPath, remote: string): Promise<string[]> {
+  const live = ['-C', repo, 'ls-remote', '--quiet', '--', remote];
+  return (await execFileAsync('git', live, { timeout: 10000 })).stdout
+    .split('\n')
+    .map(line => line.split('\t')[0])
+    .filter(Boolean);
 }
 
 /** Why an environment cannot be removed. */
@@ -285,7 +295,8 @@ export async function checkRemoval(
   repoPath: RepoPath,
   settlement: CleanupSettlement
 ): Promise<RemovalCheck> {
-  if (await hasUncommittedWork(env, repoPath)) {
+  const workingPath = toWorktreePath(env.working_path);
+  if ((await worktreeExists(workingPath)) && (await hasUncommittedChangesStrict(workingPath))) {
     return { blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' } };
   }
   const lock = await getCleanupRunLock(env, repoPath, settlement);

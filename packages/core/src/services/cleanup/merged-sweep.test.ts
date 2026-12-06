@@ -14,7 +14,7 @@ import {
   prAt,
   worktreeEnv,
   makeEnvironmentWithAge,
-  mockReadUncommittedWork,
+  mockHasUncommittedChanges,
   mockWorktreeExists,
   mockGetDefaultBranch,
   mockGetDefaultRemote,
@@ -189,7 +189,7 @@ describe('cleanupMergedWorktrees', () => {
     mergedSweepFinds(worktreeEnv('dirty-branch'));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
     mockWorktreeExists.mockResolvedValue(true);
-    mockReadUncommittedWork.mockResolvedValue({ work: true, placed: [] });
+    mockHasUncommittedChanges.mockResolvedValue(true);
 
     const result = await sweepMerged('codebase-1', '/workspace/repo');
 
@@ -507,9 +507,11 @@ describe('commit-associated PR cleanup', () => {
   test.each(['NONE', 'OPEN', 'uncovered'] as const)(
     'tries the other distinct tip after %s evidence',
     async first => {
-      mockExecFileAsync
-        .mockResolvedValueOnce({ stdout: 'a'.repeat(40), stderr: '' })
-        .mockResolvedValueOnce({ stdout: 'b'.repeat(40), stderr: '' });
+      // The worktree HEAD and the branch tip resolve to two distinct commits.
+      mockExecFileAsync.mockImplementation(async (_file, args) => ({
+        stdout: (args.includes('HEAD^{commit}') ? 'a' : 'b').repeat(40),
+        stderr: '',
+      }));
       mockGetPrsForCommit
         .mockResolvedValueOnce(
           first === 'NONE'

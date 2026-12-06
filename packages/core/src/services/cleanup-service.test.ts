@@ -31,7 +31,7 @@ import {
   makeEnvironmentWithAge,
   makeContainerEnvironment,
   mockLogger,
-  mockReadUncommittedWork,
+  mockHasUncommittedChanges,
   mockWorktreeExists,
   mockGetDefaultBranch,
   mockIsBranchMerged,
@@ -278,7 +278,7 @@ describe('runScheduledCleanup', () => {
     scheduledSweepFinds(sweptWorktreeEnv('issue-10'));
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockReadUncommittedWork.mockResolvedValue({ work: true, placed: [] });
+    mockHasUncommittedChanges.mockResolvedValue(true);
 
     const report = await runScheduledCleanup();
 
@@ -293,7 +293,7 @@ describe('runScheduledCleanup', () => {
     scheduledSweepFinds(makeEnvironmentWithCodebase());
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockReadUncommittedWork.mockRejectedValueOnce(new Error('status unavailable'));
+    mockHasUncommittedChanges.mockRejectedValueOnce(new Error('status unavailable'));
 
     const report = await runScheduledCleanup();
 
@@ -451,9 +451,11 @@ describe('runScheduledCleanup', () => {
     scheduledSweepFinds(sweptWorktreeEnv('two-tips'));
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('OPEN'));
-    mockExecFileAsync
-      .mockResolvedValueOnce({ stdout: 'a'.repeat(40), stderr: '' })
-      .mockResolvedValueOnce({ stdout: 'b'.repeat(40), stderr: '' });
+    // The worktree HEAD and the branch tip resolve to two distinct commits.
+    mockExecFileAsync.mockImplementation(async (_file, args) => ({
+      stdout: (args.includes('HEAD^{commit}') ? 'a' : 'b').repeat(40),
+      stderr: '',
+    }));
     mockGetPrsForCommit.mockResolvedValueOnce({ state: 'NONE' }).mockResolvedValueOnce({
       state: 'FOUND',
       prs: [{ state: 'MERGED', headSha: PR_HEAD_SHA }],
@@ -1230,7 +1232,7 @@ describe('cleanupStaleWorktrees', () => {
   test('skips stale worktrees with uncommitted changes', async () => {
     staleWorktree();
     mockWorktreeExists.mockResolvedValue(true);
-    mockReadUncommittedWork.mockResolvedValue({ work: true, placed: [] });
+    mockHasUncommittedChanges.mockResolvedValue(true);
 
     const result = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
 

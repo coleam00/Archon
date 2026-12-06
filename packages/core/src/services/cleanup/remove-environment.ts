@@ -1,11 +1,16 @@
 import {
   getIsolationProvider,
-  readUncommittedWork,
   readWorktreeBranchCreated,
   readWorktreeCreationId,
 } from '@archon/isolation';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
-import { toBranchName, toRepoPath, toWorktreePath, worktreeExists } from '@archon/git';
+import {
+  hasUncommittedChangesStrict,
+  toBranchName,
+  toRepoPath,
+  toWorktreePath,
+  worktreeExists,
+} from '@archon/git';
 import type { RepoPath } from '@archon/git';
 import { unknownPlatformReason, type UnknownPlatformReason } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
@@ -63,7 +68,7 @@ export async function removeEnvironment(
   const pathExists = await worktreeExists(toWorktreePath(env.working_path));
 
   try {
-    if (pathExists && !options?.force && (await hasUncommittedWork(env, canonicalRepoPath))) {
+    if (pathExists && !options?.force && (await hasUncommittedWork(env))) {
       return {
         worktreeRemoved: false,
         branchDeleted: false,
@@ -100,14 +105,8 @@ async function readCanonicalRepoPath(env: IsolationEnvironmentRow): Promise<Repo
   return codebase?.default_cwd ? toRepoPath(codebase.default_cwd) : undefined;
 }
 
-async function hasUncommittedWork(
-  env: IsolationEnvironmentRow,
-  canonicalRepoPath: RepoPath | undefined
-): Promise<boolean> {
-  const { work: hasChanges } = await readUncommittedWork(
-    toWorktreePath(env.working_path),
-    canonicalRepoPath
-  );
+async function hasUncommittedWork(env: IsolationEnvironmentRow): Promise<boolean> {
+  const hasChanges = await hasUncommittedChangesStrict(toWorktreePath(env.working_path));
   if (hasChanges) {
     getLog().warn({ envId: env.id, workingPath: env.working_path }, 'env_has_uncommitted_changes');
   }

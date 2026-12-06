@@ -3,12 +3,13 @@
  * it, confirm Git no longer tracks it, then delete its branches best-effort.
  */
 
-import { chmod, readdir, readFile, rm, unlink } from 'fs/promises';
+import { chmod, readdir, readFile, rm } from 'fs/promises';
 import { join } from 'path';
 
 import {
   execFileAsync,
   getGitCheckoutIdentity,
+  hasUncommittedChangesStrict,
   isWorktreeRegistered,
   toRepoPath,
   toWorktreePath,
@@ -22,7 +23,6 @@ import {
   WorktreeUncommittedChangesError,
 } from '../../errors';
 import type { DestroyResult, WorktreeDestroyOptions } from '../../types';
-import { readUncommittedWork } from '../../uncommitted-work';
 import { deleteBranchTracked, deleteRemoteBranchTracked } from './branches';
 import {
   CREATION_MARKER,
@@ -205,15 +205,12 @@ async function removeCheckout(
   options: WorktreeDestroyOptions,
   result: DestroyResult
 ): Promise<void> {
-  if (!options.force && !options.removeLocked) {
-    const { work, placed } = await readUncommittedWork(
-      toWorktreePath(worktreePath),
-      options.canonicalRepoPath
-    );
-    if (work) throw new WorktreeUncommittedChangesError(worktreePath);
-    // Copies of the canonical checkout's files hold nothing to lose. Deleting them lets
-    // the plain removal below run, so Git still refuses anything that appeared since.
-    for (const path of placed) await unlink(join(worktreePath, path));
+  if (
+    !options.force &&
+    !options.removeLocked &&
+    (await hasUncommittedChangesStrict(toWorktreePath(worktreePath)))
+  ) {
+    throw new WorktreeUncommittedChangesError(worktreePath);
   }
   const gitArgs = ['-C', repoPath, 'worktree', 'remove'];
   // Git refuses a locked worktree even with one `--force`; the second one is

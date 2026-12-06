@@ -19,17 +19,19 @@ import {
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import {
   execFileAsync,
+  hasUncommittedChangesStrict,
   isWorktreeRegistered,
   listWorktrees,
   toBranchName,
   toRepoPath,
   toWorktreePath,
+  worktreeExists,
 } from '@archon/git';
 import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
 import * as codebaseDb from '../../db/codebases';
-import { countUnpushedCommits, hasUncommittedWork, listRemoteTips } from './run-lock';
+import { countUnpushedCommits, listRemoteTips } from './run-lock';
 import { getLog } from './log';
 
 export interface ReleasedWorktree {
@@ -80,7 +82,8 @@ async function judgeLocalCompletedWorktree(
   repo: RepoPath,
   liveTips: readonly string[]
 ): Promise<WorktreeDisposition> {
-  if (await hasUncommittedWork(env, repo)) {
+  const path = toWorktreePath(env.working_path);
+  if ((await worktreeExists(path)) && (await hasUncommittedChangesStrict(path))) {
     return { disposition: 'retained', reason: 'uncommitted_changes' };
   }
   const commits = await countUnpushedCommits(env, repo, liveTips);

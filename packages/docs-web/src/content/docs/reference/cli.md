@@ -2973,12 +2973,6 @@ and unpushed-commit checks. Git integration checks use `worktree.baseBranch` or 
 A base inspection failure stops the judgment and retains the worktree, even when
 a PR could otherwise prove coverage.
 
-An untracked file whose bytes and permissions equal the file at the same path in the project's checkout,
-such as a [`worktree.copyFiles`](/reference/configuration/) copy that Git does not
-ignore, is not an uncommitted change: every cleanup, a completing run and `archon
-complete` delete it with the worktree. An edited copy, one whose mode changed, one whose
-source changed after it was copied, or any other change, keeps the worktree.
-
 Cleanup does not coordinate with direct Git commits or other operator edits. Do not
 modify a worktree or its branch while cleanup runs; a commit after inspection can
 otherwise lose its checkout and branch reference.
@@ -3030,6 +3024,14 @@ remote-tracking ref is not evidence, since it outlives a remote branch deleted s
 last prune. When the remote cannot be read, the environment is kept and the failure is
 reported; a repository with no such remote keeps every environment whose tips hold
 commits.
+
+Each cleanup pass (`--merged`, the server's scheduled cleanup, and age-based cleanup)
+runs `git fetch <remote>` once per repository, the same fetch a run start does, before it
+judges a merge or counts unpushed commits there. Git integration is then judged against the
+remote's current base rather than a tracking ref from an older fetch, and a commit that
+reached the remote through a newer branch tip counts as on the remote. The fetch updates
+the project checkout's remote-tracking refs and prunes nothing. When it fails, the pass
+keeps the repository's environments and reports the error.
 
 A completed run removes the worktree it created on its own generated branch when it
 completes, if the checkout is clean and no commit on its HEAD or branch is on no remote,

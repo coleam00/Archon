@@ -2211,7 +2211,6 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       reason: 'unpushed_commits',
       detail: '1 commit(s) on no remote',
     });
-    await placeCopy();
     await db.query(
       `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-30 days') WHERE id = $1`,
       [env.id]
@@ -2220,6 +2219,32 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(scheduled.removed.filter(entry => entry.startsWith(env.id))).toEqual([]);
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
+  });
+
+  test('a commit the remote rewound off its base is kept, though the local tracking base still has it', async () => {
+    await git(env.working_path, 'checkout', '-q', '--detach');
+    await writeFile(join(env.working_path, 'landed'), 'landed');
+    await git(env.working_path, 'add', 'landed');
+    await git(env.working_path, 'commit', '-qm', 'landed on main');
+    const landed = await git(env.working_path, 'rev-parse', 'HEAD');
+    await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+    // The remote rewinds main; nothing here fetches, so origin/main still holds the commit.
+    await git(join(root, 'remote.git'), 'update-ref', 'refs/heads/main', cutFrom);
+    expect(await git(repo, 'rev-parse', 'refs/remotes/origin/main')).toBe(landed);
+
+    const result = await sweepMerged(codebaseId, repo);
+
+    expect(result).toMatchObject({
+      errors: [],
+      removed: [],
+      skipped: [
+        {
+          branchName: env.branch_name,
+          reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+        },
+      ],
+    });
+    expect(existsSync(env.working_path)).toBe(true);
   });
 
   test('an open pull request on one tip keeps the worktree when another tip is unknown to the forge', async () => {
@@ -2249,41 +2274,6 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(scheduled.removed.filter(entry => entry.startsWith(env.id))).toEqual([]);
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
-  });
-
-  /** An untracked, unignored file of the canonical checkout, copied in as copyFiles does. */
-  async function placeCopy(content = 'settings: 1\n'): Promise<string> {
-    await mkdir(join(repo, '.archon', 'packs'), { recursive: true });
-    await writeFile(join(repo, '.archon', 'packs', 'pack.yaml'), 'settings: 1\n');
-    const copy = join(env.working_path, '.archon', 'packs', 'pack.yaml');
-    await mkdir(join(env.working_path, '.archon', 'packs'), { recursive: true });
-    await writeFile(copy, content);
-    return copy;
-  }
-
-  test('a copy of a canonical file is not work: release and the sweep remove the worktree', async () => {
-    await placeCopy();
-    expect(await assess()).toEqual({ disposition: 'release' });
-
-    const result = await sweepMerged(codebaseId, repo);
-
-    expect(result).toMatchObject({ errors: [], skipped: [], removed: [env.branch_name] });
-    expect(existsSync(env.working_path)).toBe(false);
-    expect(await readFile(join(repo, '.archon', 'packs', 'pack.yaml'), 'utf8')).toBe(
-      'settings: 1\n'
-    );
-  });
-
-  test('a copy edited after it was placed is work', async () => {
-    const copy = await placeCopy('settings: 2\n');
-    expect(await assess()).toEqual({ disposition: 'retained', reason: 'uncommitted_changes' });
-
-    const result = await sweepMerged(codebaseId, repo);
-
-    expect(result.skipped).toEqual([
-      { branchName: env.branch_name, reason: 'has uncommitted changes' },
-    ]);
-    expect(await readFile(copy, 'utf8')).toBe('settings: 2\n');
   });
 
   test('open asks that will hand over the checkout keep it until they close', async () => {

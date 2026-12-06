@@ -445,7 +445,6 @@ const {
 } = await import('@archon/isolation');
 mock.module('@archon/isolation', () => ({
   checkWorktreeStartable: mock(async () => undefined),
-  readUncommittedWork: mock(async () => ({ work: false, placed: [] })),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
   validateWorktreeConfig,
@@ -530,7 +529,6 @@ mock.module('../../services/cleanup-service', () => ({
 mock.module('../../services/cleanup/run-lock', () => ({
   listRemoteTips: mock(),
   sweepRemoteTips: mock(),
-  hasUncommittedWork: mock(),
   checkOnRemoteRemoval: mock(),
   getUseBlocker: mockGetUseBlocker,
   useBlockerLogFields: () => ({}),

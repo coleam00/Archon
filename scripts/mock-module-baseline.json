@@ -2595,6 +2595,7 @@
       "getWorktreeBase",
       "githubTokenCredentials",
       "hasUncommittedChanges",
+      "hasUncommittedChangesStrict",
       "inspectRemoteBranches",
       "isAncestorOf",
       "isBranchMerged",

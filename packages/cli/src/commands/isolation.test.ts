@@ -131,15 +131,11 @@ mock.module('@archon/core/services/cleanup/remove-environment', () => ({
   removeEnvironment: mockRemoveEnvironment,
   incompleteRemovalReason: mock(),
 }));
-const mockHasUncommittedWork = mock<typeof CleanupRunLock.hasUncommittedWork>(() =>
-  Promise.resolve(false)
-);
 mock.module('@archon/core/services/cleanup/run-lock', () => ({
   listRemoteTips: mock(),
-  getCleanupRunLock: mockGetCleanupRunLock,
-  hasUncommittedWork: mockHasUncommittedWork,
-  sweepRemoteTips: mock(),
+  sweepRemoteTips: mock(() => async () => []),
   checkOnRemoteRemoval: mock(),
+  getCleanupRunLock: mockGetCleanupRunLock,
   getUseBlocker: mockGetUseBlocker,
   useBlockerLogFields: () => ({}),
   toUnpushedLock: mock(),
@@ -188,6 +184,9 @@ mock.module('@archon/core/operations/isolation-operations', () => ({
 }));
 
 const mockWorktreeExists = mock<typeof Git.worktreeExists>(() => Promise.resolve(true));
+const mockHasUncommittedChanges = mock<typeof Git.hasUncommittedChangesStrict>(() =>
+  Promise.resolve(false)
+);
 // Default: gh returns empty PR array and git reports no unpushed commits.
 const mockExecFileAsync = mock<typeof Git.execFileAsync>((cmd: string) =>
   Promise.resolve({ stdout: cmd === 'gh' ? '[]' : '', stderr: '' })
@@ -201,6 +200,7 @@ const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>(() => Promise.r
 
 mock.module('@archon/git', () => ({
   GitFailure,
+  hasUncommittedChangesStrict: mockHasUncommittedChanges,
   execFileAsync: mockExecFileAsync,
   toWorktreePath: mock((p: string) => p),
   toRepoPath: mock((p: string) => p),
@@ -229,7 +229,6 @@ const {
 } = await import('@archon/isolation');
 mock.module('@archon/isolation', () => ({
   checkWorktreeStartable: mock(async () => undefined),
-  readUncommittedWork: mock(async () => ({ work: false, placed: [] })),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
   validateWorktreeConfig,
@@ -375,8 +374,8 @@ describe('isolationCompleteCommand', () => {
     });
     mockRemoveEnvironment.mockReset();
     mockWorktreeExists.mockReset().mockResolvedValue(true);
-    mockHasUncommittedWork.mockReset();
-    mockHasUncommittedWork.mockResolvedValue(false);
+    mockHasUncommittedChanges.mockReset();
+    mockHasUncommittedChanges.mockResolvedValue(false);
     mockGetUseBlocker.mockReset();
     mockGetUseBlocker.mockResolvedValue(null);
     mockExecFileAsync.mockReset();
@@ -678,8 +677,22 @@ describe('isolationCompleteCommand', () => {
     expect(consoleLogSpy).toHaveBeenCalledWith('\nComplete: 0 completed, 0 failed, 1 not found');
   });
 
+  it('does not query status for an absent checkout', async () => {
+    mockWorktreeExists.mockResolvedValueOnce(false);
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      worktreeRemoved: true,
+      branchDeleted: true,
+      warnings: [],
+    });
+
+    await isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true });
+
+    expect(mockHasUncommittedChanges).not.toHaveBeenCalled();
+    expect(mockRemoveEnvironment).toHaveBeenCalled();
+  });
+
   it('blocks a failed status query without calling it uncommitted changes', async () => {
-    mockHasUncommittedWork.mockRejectedValueOnce(new Error('status unavailable'));
+    mockHasUncommittedChanges.mockRejectedValueOnce(new Error('status unavailable'));
 
     await expect(
       isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true })
@@ -695,7 +708,7 @@ describe('isolationCompleteCommand', () => {
   it('blocks when env has uncommitted changes without --force', async () => {
     const env = makeEnvironment({ branch_name: 'dirty-branch' });
     mockListActive.mockResolvedValueOnce([env]);
-    mockHasUncommittedWork.mockResolvedValueOnce(true);
+    mockHasUncommittedChanges.mockResolvedValueOnce(true);
 
     await expect(
       isolationCompleteCommand(['dirty-branch'], { force: false, deleteRemote: true })
@@ -1053,7 +1066,7 @@ describe('isolationCompleteCommand', () => {
   });
 
   it('reports all blockers in safety-check order when multiple checks fail', async () => {
-    mockHasUncommittedWork.mockResolvedValueOnce(true);
+    mockHasUncommittedChanges.mockResolvedValueOnce(true);
     mockGetUniqueCommitCount.mockResolvedValueOnce(2);
     mockGetUseBlocker.mockResolvedValueOnce(liveRunBlocker('running'));
     mockExecFileAsync.mockImplementation((cmd: string) => {
@@ -1123,7 +1136,7 @@ describe('isolationCompleteCommand', () => {
   );
 
   it('keeps dirty-worktree and commit checks when the PR query fails', async () => {
-    mockHasUncommittedWork.mockResolvedValue(true);
+    mockHasUncommittedChanges.mockResolvedValue(true);
     mockGetUniqueCommitCount.mockResolvedValue(2);
     mockExecFileAsync.mockImplementation((cmd: string) =>
       cmd === 'gh'
@@ -1142,7 +1155,7 @@ describe('isolationCompleteCommand', () => {
   it('proceeds despite all checks when --force is set', async () => {
     const env = makeEnvironment({ branch_name: 'dirty-branch' });
     mockListActive.mockResolvedValueOnce([env]);
-    mockHasUncommittedWork.mockResolvedValueOnce(true);
+    mockHasUncommittedChanges.mockResolvedValueOnce(true);
     mockGetUseBlocker.mockResolvedValueOnce(liveRunBlocker('failed'));
     mockRemoveEnvironment.mockResolvedValueOnce({
       worktreeRemoved: true,
@@ -1153,7 +1166,7 @@ describe('isolationCompleteCommand', () => {
     await isolationCompleteCommand(['dirty-branch'], { force: true, deleteRemote: true });
 
     // All safety checks should NOT be called when force is true
-    expect(mockHasUncommittedWork).not.toHaveBeenCalled();
+    expect(mockHasUncommittedChanges).not.toHaveBeenCalled();
     expect(mockGetUseBlocker).not.toHaveBeenCalled();
     expect(mockExecFileAsync).not.toHaveBeenCalled();
     expect(mockRemoveEnvironment).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-123' }), {
@@ -1651,6 +1664,7 @@ describe('isolationCleanupCommand', () => {
 
     expect(mockGetCleanupRunLock).toHaveBeenCalledWith(mockEnv, '/test/repo', {
       kind: 'stale',
+      remoteTips: expect.any(Function),
       staleDays: 3,
     });
   });

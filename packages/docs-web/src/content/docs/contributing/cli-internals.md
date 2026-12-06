@@ -276,7 +276,7 @@ archon isolation cleanup [days] (default: 7)
   │         └─ For each stale worktree:
   │              ├─ Skip environments owned by resumable runs
   │              ├─ Skip any with a commit no ref the remote advertises reaches
-  │              │    (getCleanupRunLock; ls-remote once per repository, never tracking refs)
+  │              │    (getCleanupRunLock; one fetch and ls-remote per repository, never tracking refs)
   │              └─ provider.destroy(path, options)
   │                   └─ Mark destroyed only after complete removal
   │
@@ -329,8 +329,10 @@ archon isolation cleanup [days] (default: 7)
    for a run's own worktree (generated task branch, platform that does not retain
    workspaces): `checkRemoval` with the `on-remote` settlement, which every owner
    locks, lets the sweep remove it without touching the remote branch when it is
-   clean and every local tip is reachable from a ref the remote advertises (read
-   once per repository per sweep, `sweepRemoteTips`; tracking refs never count).
+   clean and every local tip is reachable from a ref the remote advertises
+   (`sweepRemoteTips`; tracking refs never count). Before the first judgment in a
+   repository, the sweep fetches its remote once through the same reader, so the
+   Git-integration check above reads a current base.
 6. A `merged` or explicitly included `pr-closed` verdict reaches `checkRemoval`: dirty worktrees and running, pending,
    or paused owners stay. A failed run's lock may be released by this settlement.
    `provider.destroy` removes the worktree and local branch, then retires the

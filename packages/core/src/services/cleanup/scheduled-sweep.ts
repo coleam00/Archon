@@ -118,6 +118,8 @@ export async function sweepScheduledEnvironment(
   // environment for the next cycle. It must not fall through to the staleness
   // sweep: an unresolved merge check would then be indistinguishable from
   // confirmed-unmerged work and lose its branch to age.
+  // Fetches the remote once per cycle, so the judgment's base is current.
+  await sweep.remoteTips(mainRepoPath);
   const verdict = await judgeBranchForRemoval({
     repoPath: mainRepoPath,
     branchName: toBranchName(env.branch_name),

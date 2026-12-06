@@ -10,6 +10,9 @@ import {
   toRepoPath,
   toBranchName,
   execFileAsync,
+  hasUncommittedChangesStrict,
+  worktreeExists,
+  toWorktreePath,
   getDefaultBranch,
   getUniqueCommitCount,
   isPatchEquivalent,
@@ -28,7 +31,6 @@ import {
 import {
   getCleanupRunLock,
   getUseBlocker,
-  hasUncommittedWork,
   sweepRemoteTips,
   useBlockerLogFields,
   type RemoteTipsReader,
@@ -414,7 +416,8 @@ async function checkCompletionWorktree(
   blockers: string[]
 ): Promise<void> {
   try {
-    if (await hasUncommittedWork(env, toRepoPath(env.codebase_default_cwd))) {
+    const workingPath = toWorktreePath(env.working_path);
+    if ((await worktreeExists(workingPath)) && (await hasUncommittedChangesStrict(workingPath))) {
       blockers.push('uncommitted changes in worktree');
     }
   } catch (error) {

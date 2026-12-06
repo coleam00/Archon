@@ -170,6 +170,7 @@ mock.module('@archon/paths', () => ({
 // Every mock's default is installed by the top-level beforeEach, so no test sees
 // another's leftovers.
 export const mockExecFileAsync = mock<typeof Git.execFileAsync>();
+export const mockHasUncommittedChanges = mock<typeof Git.hasUncommittedChangesStrict>();
 export const mockWorktreeExists = mock<typeof Git.worktreeExists>();
 export const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
 export const mockGetDefaultRemote = mock<typeof Git.getDefaultRemote>();
@@ -188,6 +189,7 @@ mock.module('@archon/git', () => ({
   }),
   countCommitsNotReachedBy: mockCountCommitsNotReachedBy,
   execFileAsync: mockExecFileAsync,
+  hasUncommittedChangesStrict: mockHasUncommittedChanges,
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
   getDefaultRemote: mockGetDefaultRemote,
@@ -202,7 +204,6 @@ mock.module('@archon/git', () => ({
 }));
 
 export const mockDestroy = mock<IIsolationProvider['destroy']>();
-export const mockReadUncommittedWork = mock<typeof Isolation.readUncommittedWork>();
 export const mockGetPrsForCommit = mock<typeof Isolation.getPrsForCommit>();
 export const mockGetPrState = mock<typeof Isolation.getPrState>();
 export const mockContainerDestroy = mock<ContainerBackend['destroy']>();
@@ -250,7 +251,6 @@ mock.module('@archon/isolation', () => ({
   }),
   getPrState: mockGetPrState,
   getPrsForCommit: mockGetPrsForCommit,
-  readUncommittedWork: mockReadUncommittedWork,
   ContainerBackend: MockContainerBackend,
 }));
 
@@ -379,7 +379,7 @@ export function resetCleanupMocks(): void {
   ]);
   mockLogger.warn.mockClear();
   mockRunConfiguredRetention.mockReset().mockResolvedValue(undefined);
-  mockReadUncommittedWork.mockReset().mockResolvedValue({ work: false, placed: [] });
+  mockHasUncommittedChanges.mockReset().mockResolvedValue(false);
   mockWorktreeExists.mockReset().mockResolvedValue(false);
   mockGetDefaultBranch.mockReset().mockResolvedValue(toBranchName('main'));
   mockGetDefaultRemote.mockReset().mockResolvedValue('origin');

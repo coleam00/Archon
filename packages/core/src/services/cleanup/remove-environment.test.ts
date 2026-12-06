@@ -3,7 +3,7 @@ import { describe, test, expect, beforeEach } from 'bun:test';
 import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import {
   makeEnvironment,
-  mockReadUncommittedWork,
+  mockHasUncommittedChanges,
   mockWorktreeExists,
   mockDestroy,
   mockMarkWorktreeDestroyed,
@@ -125,7 +125,7 @@ describe('removeEnvironment', () => {
   test('returns skippedReason when worktree has uncommitted changes without force', async () => {
     mockGetById.mockResolvedValue(makeEnvironment());
     mockWorktreeExists.mockResolvedValue(true);
-    mockReadUncommittedWork.mockResolvedValue({ work: true, placed: [] });
+    mockHasUncommittedChanges.mockResolvedValue(true);
 
     const result = await removeEnvironment(await selectedEnvironment());
 
@@ -143,7 +143,7 @@ describe('removeEnvironment', () => {
     mockGetById.mockResolvedValue(makeEnvironment());
     mockWorktreeExists.mockResolvedValue(true);
     const failure = new Error('status unavailable');
-    mockReadUncommittedWork.mockRejectedValueOnce(failure);
+    mockHasUncommittedChanges.mockRejectedValueOnce(failure);
 
     await expect(removeEnvironment(await selectedEnvironment())).rejects.toBe(failure);
     expect(mockDestroy).not.toHaveBeenCalled();

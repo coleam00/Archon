@@ -213,6 +213,8 @@ async function judgeMergedEnvironment(
   sweep: MergedSweep
 ): Promise<MergeVerdict | null> {
   try {
+    // Fetches the remote once per sweep, so the judgment's base is current.
+    await sweep.remoteTips(sweep.repoPath);
     return await judgeBranchForRemoval({
       repoPath: sweep.repoPath,
       branchName: toBranchName(env.branch_name),

@@ -54,6 +54,7 @@ export {
   countCommitsAhead,
   countCommitsNotReachedBy,
   hasUncommittedChanges,
+  hasUncommittedChangesStrict,
   isBranchMerged,
   isPatchEquivalent,
   isAncestorOf,

@@ -40,7 +40,6 @@ mock.module('../services/cleanup/merged-sweep', () => ({
 mock.module('../services/cleanup/run-lock', () => ({
   listRemoteTips: mock(),
   sweepRemoteTips: mock(),
-  hasUncommittedWork: mock(),
   checkOnRemoteRemoval: mock(),
   getUseBlocker: mockGetUseBlocker,
   useBlockerLogFields: () => ({}),
