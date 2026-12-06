@@ -214,6 +214,12 @@ describe('writeHomePiModelConfig', () => {
     expect(readFileSync(configPath())).toEqual(Buffer.from(original));
     expect(manualNote).toHaveBeenCalledTimes(1);
     expect(warning).toHaveBeenCalledTimes(1);
+    // Following the note must not drop the settings the mapping inherits.
+    const message = manualNote.mock.calls[0][0] as string;
+    expect(message).toContain('inside the existing assistants.pi mapping');
+    expect(message).toContain('including inherited ones such as maxConcurrent');
+    expect(message).toContain('Do not paste a new assistants.pi block');
+    expect(message).toContain('do not add a second mapping that shadows the existing one');
   });
 
   it.each(['vendor/"weird-model"', 'vendor/back\\slash'])(
@@ -227,9 +233,7 @@ describe('writeHomePiModelConfig', () => {
       await writeHomePiModelConfig(model);
       expect(readFileSync(configPath())).toEqual(Buffer.from(original));
       const message = manualNote.mock.calls[0][0] as string;
-      expect(parse(message.slice(message.indexOf('\n\n') + 2))).toEqual({
-        assistants: { pi: { model } },
-      });
+      expect(parse(message.slice(message.indexOf('\n\n') + 2))).toEqual({ model });
     }
   );
 
@@ -249,12 +253,14 @@ describe('writeHomePiModelConfig', () => {
     });
   });
 
-  it('leaves a config.yaml it cannot parse untouched', async () => {
+  it.each([
+    ['an unclosed sequence', 'assistants: [unclosed\n'],
+    ['an unresolved alias', 'unrelated: *missing\n'],
+  ])('leaves a config.yaml with %s untouched', async (_label, broken) => {
     const manualNote = spyOn(prompts, 'note').mockImplementation(() => {});
     spies.push(manualNote);
-    const broken = 'assistants: [unclosed\n';
     writeFileSync(configPath(), broken);
-    await writeHomePiModelConfig('xai/grok-4.7');
+    await expect(writeHomePiModelConfig('xai/grok-4.7')).resolves.toBeUndefined();
     expect(readFileSync(configPath(), 'utf-8')).toBe(broken);
     expect(manualNote).toHaveBeenCalledTimes(1);
   });

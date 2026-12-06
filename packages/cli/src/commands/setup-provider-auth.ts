@@ -591,7 +591,9 @@ export async function writeHomePiModelConfig(model: string): Promise<void> {
       // JSON string escaping is a valid YAML double-quoted scalar, so the note an
       // operator copies parses back to the selected model even when it holds a
       // quote or a backslash.
-      `Add to ${configPath}:\n\nassistants:\n  pi:\n    model: ${JSON.stringify(model)}`,
+      // The note shows the entry alone: a whole `assistants.pi` block pasted
+      // beside the existing one shadows it and drops the settings it inherits.
+      `Set this entry inside the existing assistants.pi mapping in ${configPath}, keeping every Pi setting that mapping already has, including inherited ones such as maxConcurrent. Do not paste a new assistants.pi block, and do not add a second mapping that shadows the existing one:\n\n    model: ${JSON.stringify(model)}`,
       'Pi model config'
     );
 
