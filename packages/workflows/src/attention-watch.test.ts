@@ -2055,6 +2055,9 @@ describe('items runs stopped', () => {
       expect(stream.lines.some(about('stopped:r1', 'attention'))).toBe(false);
       setSystemTime(new Date(start + 30_000));
       await stream.next(about('stopped:r1', 'attention'));
+      // The sweep restarts the interval: the ticks after it are scoped again.
+      await ticks(source.scopes, 2);
+      expect(source.scopes.at(-1)).toEqual(['r1']);
     } finally {
       await stream.close();
       setSystemTime();

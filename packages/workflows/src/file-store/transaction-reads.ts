@@ -277,7 +277,11 @@ export function createTransactionReads(
       structuredClone(
         [...runs.values()]
           .filter(run => isOutcomeUnknownRun(run) && (runIds?.includes(run.id) ?? true))
-          .sort((a, b) => a.started_at.getTime() - b.started_at.getTime())
+          // The id breaks a tie, so a scoped read, which loads runs in the scope's order,
+          // orders them as the whole read does.
+          .sort(
+            (a, b) => a.started_at.getTime() - b.started_at.getTime() || a.id.localeCompare(b.id)
+          )
       ),
     findOpenWorkRuns: async options => {
       const candidates = newestFirst(

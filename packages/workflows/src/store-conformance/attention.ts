@@ -135,12 +135,10 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       await store.failWorkflowRun(ordinary.id, 'boom', { exitReason: 'node_error' });
       const listed = async (runIds?: readonly string[]): Promise<string[]> =>
         (await store.listStoppedItemRuns(runIds)).flatMap(run => ('id' in run ? [run.id] : []));
-      expect(await listed()).toEqual([top.id, child.id]);
+      const whole = await listed();
+      expect([...whole].sort()).toEqual([top.id, child.id].sort());
       // A scoped read is the whole read narrowed to the runs it names, in the same order.
-      expect(await listed([child.id, ordinary.id, crypto.randomUUID(), top.id])).toEqual([
-        top.id,
-        child.id,
-      ]);
+      expect(await listed([child.id, ordinary.id, crypto.randomUUID(), top.id])).toEqual(whole);
       expect(await listed([child.id])).toEqual([child.id]);
       expect(await listed([])).toEqual([]);
       await store.resumeWorkflowRun(top.id);
