@@ -170,10 +170,14 @@ describe('parsePiConfigStrict', () => {
   test.each([
     ['env', { TOKEN: 'secret' }],
     ['maxConcurrent', 2],
-  ] as const)('accepts process-scoped %s from config.yaml and refuses it per run', (key, value) => {
-    expect(parsePiConfigStrict({ [key]: value }, 'install')).toEqual({ [key]: value });
-    expect(() => parsePiConfigStrict({ [key]: value }, 'run')).toThrow(/process/);
-  });
+  ] as const)(
+    'accepts process-scoped %s globally and refuses it for repositories and runs',
+    (key, value) => {
+      expect(parsePiConfigStrict({ [key]: value }, 'install')).toEqual({ [key]: value });
+      expect(() => parsePiConfigStrict({ [key]: value }, 'run')).toThrow(/process/);
+      expect(() => parsePiConfigStrict({ [key]: value }, 'run')).toThrow('~/.archon/config.yaml');
+    }
+  );
 
   test.each([
     ['env', { TOKEN: 1 }, 'env.TOKEN'],

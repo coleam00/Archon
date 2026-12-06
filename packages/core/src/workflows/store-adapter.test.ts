@@ -120,7 +120,11 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
 
 const credentialCatalog = await import('../../../providers/src/credential-catalog');
 const codexCredentialEnv = await import('../../../providers/src/codex/credential-env');
+const { processScopedProviderSettings } = await import(
+  '../../../providers/src/maintained-descriptors'
+);
 mock.module('@archon/providers', () => ({
+  processScopedProviderSettings,
   CODEX_CREDENTIAL_ENV: codexCredentialEnv.CODEX_CREDENTIAL_ENV,
   providerRegistry: { get: () => undefined, list: () => [] } satisfies ProviderRegistry,
   LEGACY_VENDOR_ALIASES: credentialCatalog.LEGACY_VENDOR_ALIASES,
