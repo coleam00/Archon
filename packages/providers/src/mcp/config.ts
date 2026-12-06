@@ -1,6 +1,6 @@
 import { readFile } from 'fs/promises';
 import { isAbsolute, resolve } from 'path';
-import { mcpServerMap } from '@archon/provider-contract';
+import { type McpServerConfig, parseMcpConfigText } from '@archon/provider-contract';
 import { ClassifiedProviderError } from '../shared/failure';
 
 type EnvSource = Record<string, string | undefined>;
@@ -11,30 +11,17 @@ export interface LoadedMcpConfig {
   missingVars: string[];
 }
 
-function describeJsonType(value: unknown): string {
-  if (value === null) return 'null';
-  if (Array.isArray(value)) return 'array';
-  return typeof value;
-}
-
 /**
- * Expand $VAR_NAME and ${VAR_NAME} references in string-valued records from
+ * Expand $VAR_NAME and ${VAR_NAME} references in a server's `env` and `headers` from
  * the supplied environment source.
  */
 function expandEnvVarsInRecord(
-  record: Record<string, unknown>,
+  record: Record<string, string>,
   missingVars: string[],
-  envSource: EnvSource,
-  fieldPath: string
+  envSource: EnvSource
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [key, val] of Object.entries(record)) {
-    if (typeof val !== 'string') {
-      throw new ClassifiedProviderError(
-        'misconfigured',
-        `MCP config ${fieldPath}.${key} must be a string (got ${describeJsonType(val)})`
-      );
-    }
     result[key] = val.replace(
       /\$(?:\{([A-Z_][A-Z0-9_]*)\}|([A-Z_][A-Z0-9_]*))/g,
       (_, braced: string | undefined, bare: string | undefined) => {
@@ -51,50 +38,21 @@ function expandEnvVarsInRecord(
 }
 
 function expandEnvVars(
-  config: Record<string, unknown>,
+  config: Record<string, McpServerConfig>,
   envSource: EnvSource
-): {
-  expanded: Record<string, unknown>;
-  missingVars: string[];
-} {
-  const result: Record<string, unknown> = {};
+): { expanded: Record<string, McpServerConfig>; missingVars: string[] } {
+  const expanded: Record<string, McpServerConfig> = {};
   const missingVars: string[] = [];
   for (const [serverName, serverConfig] of Object.entries(config)) {
-    if (typeof serverConfig !== 'object' || serverConfig === null || Array.isArray(serverConfig)) {
-      throw new ClassifiedProviderError(
-        'misconfigured',
-        `MCP server "${serverName}" must be a JSON object (got ${describeJsonType(serverConfig)})`
-      );
-    }
-    const server = { ...(serverConfig as Record<string, unknown>) };
+    const server: McpServerConfig = { ...serverConfig };
     for (const field of ['env', 'headers'] as const) {
-      if (server[field] === undefined) continue;
-      server[field] = expandServerRecord(
-        server[field],
-        missingVars,
-        envSource,
-        `${serverName}.${field}`
-      );
+      const record = serverConfig[field];
+      if (record !== undefined)
+        server[field] = expandEnvVarsInRecord(record, missingVars, envSource);
     }
-
-    result[serverName] = server;
+    expanded[serverName] = server;
   }
-  return { expanded: result, missingVars };
-}
-
-function expandServerRecord(
-  value: unknown,
-  missingVars: string[],
-  envSource: EnvSource,
-  fieldPath: string
-): Record<string, string> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new ClassifiedProviderError(
-      'misconfigured',
-      `MCP config ${fieldPath} must be a JSON object of string values (got ${describeJsonType(value)})`
-    );
-  }
-  return expandEnvVarsInRecord(value as Record<string, unknown>, missingVars, envSource, fieldPath);
+  return { expanded, missingVars };
 }
 
 /**
@@ -126,22 +84,9 @@ export async function loadMcpConfig(
     throw new Error(message);
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (parseErr) {
-    const detail = (parseErr as SyntaxError).message;
-    throw new ClassifiedProviderError(
-      'misconfigured',
-      `MCP config file is not valid JSON: ${mcpPath} - ${detail}`
-    );
-  }
-
-  const serverMap = mcpServerMap(parsed);
-  if (!serverMap.ok) {
-    throw new ClassifiedProviderError('misconfigured', `${serverMap.error}: ${mcpPath}`);
-  }
-  const { expanded, missingVars } = expandEnvVars(serverMap.servers, envSource);
+  const config = parseMcpConfigText(raw, mcpPath);
+  if (!config.ok) throw new ClassifiedProviderError('misconfigured', config.error);
+  const { expanded, missingVars } = expandEnvVars(config.servers, envSource);
   const serverNames = Object.keys(expanded);
   return { servers: expanded, serverNames, missingVars };
 }

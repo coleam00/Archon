@@ -1,15 +1,13 @@
 import { join } from 'path';
 import { access } from 'fs/promises';
-import {
-  findInstalledSkillNames,
-  parseSettingSources,
-  DEFAULT_SETTING_SOURCES,
-  projectSkillSearchRoots,
-  skillSearchRoots,
-} from '@archon/paths/skills';
+import { locateSkillNames, projectSkillSearchRoots } from '@archon/paths/skills';
 import { declaredSkillRoots } from '@archon/provider-contract';
 import { skillDeclaration } from '../schemas';
-import { enabledSkillSearchRoots, resolveNodeSkills } from '../dag/provider-resolution';
+import {
+  enabledSkillSearchRoots,
+  nodeSkillSources,
+  resolveNodeSkills,
+} from '../dag/provider-resolution';
 import type { NodeValidation, ResourceValidation } from './context';
 
 /** Where one node's provider looks for skills, and which of those roots are the project's. */
@@ -61,18 +59,14 @@ export async function validateSkills(
 
 function nodeSkillScope(
   validation: ResourceValidation,
-  { node, invocation, descriptor, capabilities }: NodeValidation
+  { invocation, descriptor, capabilities, node }: NodeValidation
 ): SkillScope {
   const { cwd, config } = validation;
-  const provider = invocation?.provider;
   const discovery = descriptor?.skillDiscovery;
   const env = config?.env;
-  const nodeSources = 'settingSources' in node ? node.settingSources : undefined;
   const sources =
-    provider !== undefined && capabilities?.settingSources
-      ? (nodeSources ??
-        parseSettingSources(config?.assistants?.[provider]?.settingSources) ??
-        DEFAULT_SETTING_SOURCES)
+    invocation !== undefined && capabilities !== undefined
+      ? nodeSkillSources(node, capabilities, config?.assistants?.[invocation.provider])
       : undefined;
   const searchRoots = enabledSkillSearchRoots({ cwd, discovery, env, sources });
   const projectRoots = discovery
@@ -102,20 +96,16 @@ async function validateSkill(
     return;
   }
 
-  // Mirror the declaring provider's rule (e.g. claude/node-config.ts): a
-  // skill that exists under some other root is installed but
-  // unreachable, so it is an error. A name that exists nowhere on disk
-  // may be a built-in or `plugin:skill` entry the provider resolves
-  // itself — warn there rather than failing a workflow that runs. Same
-  // helper checks host paths; execution preflight owns run availability.
-  const installedButUnusable =
+  // A provider that declares its skill roots refuses a skill installed only outside the
+  // roots it enables, with the split `locateSkillNames` makes. A name that exists nowhere
+  // on disk may be a built-in or `plugin:skill` entry the provider resolves itself, so it
+  // is a warning.
+  const unreachable =
     discovery !== undefined &&
-    findInstalledSkillNames(
-      [...searchRoots, ...skillSearchRoots(cwd), ...declaredSkillRoots(discovery, cwd, { env })],
-      [skillName]
-    ).length > 0;
+    locateSkillNames(cwd, searchRoots, declaredSkillRoots(discovery, cwd, { env }), [skillName])
+      .unreachable.length > 0;
 
-  if (installedButUnusable) {
+  if (unreachable) {
     const displayName = descriptor?.displayName ?? invocation?.provider;
     const everyDeclaredRoot = declaredSkillRoots(discovery, cwd, { env });
     issues.push({

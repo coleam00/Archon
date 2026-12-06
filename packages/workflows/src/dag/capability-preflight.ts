@@ -16,7 +16,11 @@ import {
   isOutputFormatEnforced,
 } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
-import { type WorkflowModelScope, resolveNodeModelScope } from '../node-model-resolution';
+import {
+  type WorkflowModelScope,
+  loopGroupBodyModelScope,
+  resolveNodeModelScope,
+} from '../node-model-resolution';
 import { gateReworkNode } from '../gate-rework';
 import {
   type ScopedCapability,
@@ -106,16 +110,7 @@ export function walkProviderInvokingNodes(
     }
     visit({ node: invocation.node, invoked, resolved });
     if (invocation.kind !== 'group') continue;
-    const bodyScope: WorkflowModelScope = resolved.ok
-      ? {
-          ...scope,
-          provider: resolved.resolution.provider,
-          model: resolved.resolution.model,
-          preset: resolved.resolution.preset,
-          tier: resolved.resolution.tier,
-          providerOrigin: resolved.resolution.providerOrigin,
-        }
-      : scope;
+    const bodyScope = resolved.ok ? loopGroupBodyModelScope(scope, resolved.resolution) : scope;
     walkProviderInvokingNodes(
       invocation.node.loop_group.nodes,
       bodyScope,

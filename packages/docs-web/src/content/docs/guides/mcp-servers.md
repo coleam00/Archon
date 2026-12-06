@@ -84,9 +84,11 @@ the node as described under [Connection Failure Handling](#connection-failure-ha
 The engine adds nothing to the prompt. The agent sees which servers loaded from its own
 tool list, so write the prompt to check for the `mcp__<server>__*` tools, as above.
 
-Only a missing file counts as absent. A file that exists but is unreadable or invalid
-JSON still fails `archon validate workflows`. Invalid JSON and unreadable checkout
-config files fail the node on a provider that loads MCP. A host-local read failure
+Only a missing file counts as absent. On a provider that loads MCP, a file that exists
+but is unreadable or that the provider refuses (invalid JSON, a server that is not an
+object, an `env` or `headers` value that is not a string) fails the node, and
+`archon validate workflows` reports the same reason. Unreadable checkout config files
+fail the node too. A host-local read failure
 in a run's captured home MCP config pauses the run so it can resume on a host that
 can read the capture, including when the MCP declaration is optional.
 `archon validate workflows` reports nothing for an optional declaration whose file is missing or whose provider
@@ -497,7 +499,8 @@ bun run cli workflow run my-workflow "Review PR #123"
 - **Haiku model** — Tool search (lazy loading for many tools) is not supported on
   Haiku. You'll see a warning. Consider using Sonnet or Opus for MCP nodes.
 - **No load-time validation** — Loading the workflow YAML does not read the MCP config
-  file. `archon validate workflows` checks that a required file exists and is valid JSON;
+  file. `archon validate workflows` checks that a required file exists and that the
+  provider will accept it;
   otherwise a typo in the path surfaces when the node runs.
 - **No inline config** — MCP configs must be in a separate JSON file, not inline in YAML.
   This is intentional — it keeps secrets out of version-controlled workflow files.

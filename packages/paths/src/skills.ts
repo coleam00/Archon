@@ -129,6 +129,27 @@ export function findInstalledSkillNames(roots: string[], skillNames: string[]): 
   return installed;
 }
 
+/**
+ * The named skills a provider cannot load from `enabledRoots`, split by whether their
+ * directory exists anywhere a skill could be installed (`unreachable`: Archon's shared
+ * roots and the provider's `declaredRoots` in every scope) or nowhere on disk
+ * (`missing`: a built-in or `plugin:skill` name the provider may resolve itself). A
+ * provider refuses an unreachable name; workflow validation reports the same split.
+ */
+export function locateSkillNames(
+  cwd: string,
+  enabledRoots: string[],
+  declaredRoots: string[],
+  skillNames: string[]
+): { unreachable: string[]; missing: string[] } {
+  const notFound = resolveSkillDirectoriesFromRoots(enabledRoots, skillNames).missing;
+  const unreachable = findInstalledSkillNames(
+    [...skillSearchRoots(cwd), ...declaredRoots],
+    notFound
+  );
+  return { unreachable, missing: notFound.filter(name => !unreachable.includes(name)) };
+}
+
 export const SETTING_SOURCES = ['project', 'user'] as const;
 
 /**
