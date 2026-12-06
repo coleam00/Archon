@@ -139,6 +139,22 @@ function targetRejected(cause: unknown, refspec: string): boolean {
  * publish to a repository the forge never selected. `git config --get-regexp` exits 1 when no
  * key matches, which is the ordinary case of a checkout that rewrites nothing.
  */
+/**
+ * A destination without its userinfo. A rewrite rule's base may carry credentials, and the
+ * refusal names the destination the rules would have used, so the diagnostic keeps the host and
+ * path and drops whatever the rule put in front of them.
+ */
+function withoutUserinfo(destination: string): string {
+  const scheme = destination.indexOf('://');
+  if (scheme < 0) return destination;
+  const authorityStart = scheme + 3;
+  const authorityEnd = destination.indexOf('/', authorityStart);
+  const at = destination.lastIndexOf('@', authorityEnd < 0 ? destination.length : authorityEnd);
+  return at < authorityStart
+    ? destination
+    : `${destination.slice(0, authorityStart)}${destination.slice(at + 1)}`;
+}
+
 async function rewrittenDestinations(checkout: string, url: string): Promise<string[]> {
   let stdout: string;
   try {
@@ -166,7 +182,9 @@ async function rewrittenDestinations(checkout: string, url: string): Promise<str
     if (!url.startsWith(prefix)) continue;
     const base = entry.slice(0, separator).replace(/^url\.|\.(?:insteadOf|pushInsteadOf)$/gi, '');
     const destination = `${base}${url.slice(prefix.length)}`;
-    if (destination !== url && !destinations.includes(destination)) destinations.push(destination);
+    if (destination === url) continue;
+    const shown = withoutUserinfo(destination);
+    if (!destinations.includes(shown)) destinations.push(shown);
   }
   return destinations;
 }

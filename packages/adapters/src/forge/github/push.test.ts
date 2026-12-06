@@ -629,3 +629,37 @@ test('a checkout that rewrites the destination URL is refused before anything is
   expect(await branches(other)).toBe('');
   expect(await branches(remote)).toBe(`refs/heads/${branch} ${initial}`);
 });
+
+test('a rewrite destination that carries credentials is refused without exposing them', async () => {
+  const fixture = await scratchGit();
+  const { root, checkout, remote, local, real, branches } = fixture;
+  const other = join(root, 'other.git');
+  await real('git', ['init', '-q', '--bare', other]);
+  await local('-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'initial');
+  const initial = await local('rev-parse', 'HEAD');
+  const tree = await local('rev-parse', 'HEAD^{tree}');
+  const candidate = await local('commit-tree', tree, '-p', initial, '-m', 'candidate');
+  await local('push', '--porcelain', remote, `${initial}:refs/heads/${branch}`);
+  await local(
+    'config',
+    'url.https://push-user:push-secret@mirror.example/.pushInsteadOf',
+    `https://github.com/${repo.path}.git`
+  );
+  github.state.head.sha = initial;
+  github.head.revision = initial;
+  scratchPushes(fixture, () => {
+    throw new Error('The push must not run');
+  });
+  const response = await run({ ...request, checkout, commit: candidate, expectedHead: initial });
+  expect(response).toMatchObject({
+    ok: false,
+    error: { kind: 'invalid_request' },
+    mutation: { outcome: 'refused' },
+  });
+  const serialized = JSON.stringify(response);
+  expect(serialized).toContain('mirror.example');
+  expect(serialized).not.toContain('push-secret');
+  expect(serialized).not.toContain('push-user');
+  expect(await branches(other)).toBe('');
+  expect(await branches(remote)).toBe(`refs/heads/${branch} ${initial}`);
+});
