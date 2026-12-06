@@ -410,6 +410,44 @@ nodes:
       expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('parent');
     });
 
+    it('names each wrapper of a fanned-out block in its empty-command problem', async () => {
+      await mkdir(join(testDir, '.archon', 'commands'), { recursive: true });
+      await writeFile(join(testDir, '.archon', 'commands', 'plan.md'), '');
+      const workflows = {
+        block: { inputs: { item: { required: false } }, nodes: [{ id: 'ask', command: 'plan' }] },
+        fanner: {
+          nodes: [
+            { id: 'list', bash: 'echo []' },
+            {
+              id: 'fan',
+              include: 'block',
+              depends_on: ['list'],
+              fan_out: { items: '$list.output', as: 'item' },
+            },
+          ],
+        },
+        parent: {
+          nodes: [
+            { id: 'a', include: 'fanner' },
+            { id: 'b', include: 'fanner' },
+          ],
+        },
+      };
+      for (const [name, body] of Object.entries(workflows)) {
+        await writeWorkflowFile(
+          testDir,
+          `${name}.yaml`,
+          JSON.stringify({ name, description: name, ...body })
+        );
+      }
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      const message = 'Command file is empty: plan.md';
+      expect(result.errors.find(error => error.filename === 'parent.yaml')?.problems).toEqual([
+        { nodeId: 'a__fan__ask', field: 'command', message },
+        { nodeId: 'b__fan__ask', field: 'command', message },
+      ]);
+    });
+
     it('rejects a shared module used as a named script while loading the workflow', async () => {
       const pack = join(testDir, '.archon', 'workflows', 'module-pack');
       await mkdir(join(pack, '.shared'), { recursive: true });
