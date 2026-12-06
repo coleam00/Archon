@@ -193,6 +193,9 @@ export function buildApprovalBlocks(input: {
   };
 }
 
+/** Slack rejects section text over 3000 characters. */
+const SECTION_TEXT_MAX = 3000;
+
 export function buildApprovalResolutionBlocks(input: {
   runId: string;
   nodeId: string;
@@ -208,20 +211,23 @@ export function buildApprovalResolutionBlocks(input: {
       : input.decision === 'reject'
         ? 'Rejected'
         : `Selected ${input.decision}`;
-  const lines: string[] = [
-    `${icon} *${verb}* by <@${input.actorUserId}> — run \`${shortRunId(input.runId)}\``,
-    '',
-    input.originalMessage,
-  ];
-  if (input.outcomeNote) {
-    lines.push('', `_${input.outcomeNote}_`);
-  }
+  const intro = `${icon} *${verb}* by <@${input.actorUserId}> — run \`${shortRunId(input.runId)}\``;
   const blocks: KnownBlock[] = [
     {
       type: 'section',
-      text: { type: 'mrkdwn', text: lines.join('\n') },
+      // A long prompt is cut, never the outcome below it, which has its own section.
+      text: {
+        type: 'mrkdwn',
+        text: truncate(`${intro}\n\n${input.originalMessage}`, SECTION_TEXT_MAX),
+      },
     },
   ];
+  if (input.outcomeNote) {
+    blocks.push({
+      type: 'section',
+      text: { type: 'mrkdwn', text: truncate(`_${input.outcomeNote}_`, SECTION_TEXT_MAX) },
+    });
+  }
   return {
     blocks,
     fallbackText: `${verb} run ${shortRunId(input.runId)}`,
@@ -558,13 +564,12 @@ function noticeChoices(notice: OpenNotice): string {
 }
 
 function noticeIntro(notice: OpenNotice, header: string): KnownBlock {
-  // Slack rejects section text over 3000 characters.
   return {
     type: 'section',
     text: {
       type: 'mrkdwn',
       // The choices lead, so the cut falls on a long message, not on what to choose.
-      text: truncate(`${header}${noticeChoices(notice)}\n\n${notice.message}`, 3000),
+      text: truncate(`${header}${noticeChoices(notice)}\n\n${notice.message}`, SECTION_TEXT_MAX),
     },
   };
 }

@@ -41,8 +41,8 @@ import {
   launchProjectKey,
   type OnBinding,
   type RunEndedBinding,
-  runEndedTriggerCheck,
 } from '@archon/core/workflows/run-ended';
+import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { providerRegistry } from '@archon/providers';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';

@@ -5,7 +5,8 @@ import { clearRegistry } from '@archon/providers';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { clearLoggedConfigWarnings, validateConfigMapping } from './config-file';
 import { loadConfig, loadGlobalConfig, loadRepoConfig } from './config-loader';
-import { loadResourceCapacities, loadRunLimit } from './concurrency-config';
+import { InvalidConfigError } from './config-validation';
+import { ConcurrencyConfigError, loadResourceCapacities, loadRunLimit } from './concurrency-config';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 import { loadStoreKindSetting, loadStoreSelection } from './store-selection';
 import { archonHome, mockFsReadFile, mockLogger, useConfigTestEnv } from './test-harness';
@@ -279,13 +280,35 @@ describe('config file schema', () => {
       registerCommunityProviders();
     });
 
-    test.each([['"2"'], [''], ['0']])(
-      "admission refuses a Pi cap of %s through Pi's own schema",
+    const token = 'synthetic-secret-token-7f3a';
+
+    test.each([['"2"'], [`"${token}"`], [''], ['0']])(
+      'every reader of the whole global file refuses a Pi cap of %s',
       async value => {
         files(`assistants:\n  pi:\n    maxConcurrent: ${value}\n`);
-        await expect(loadProviderConcurrencyCaps()).rejects.toThrow('assistants.pi.maxConcurrent');
+        for (const [read, errorType] of [
+          [() => loadGlobalConfig(true), InvalidConfigError],
+          [() => loadStoreSelection(), InvalidConfigError],
+          [() => loadProviderConcurrencyCaps(), ConcurrencyConfigError],
+        ] as const) {
+          const error = await read().catch((caught: unknown) => caught);
+          expect(error).toBeInstanceOf(errorType);
+          const { message } = error as Error;
+          expect(message).toContain('assistants.pi.maxConcurrent');
+          // Admission also refuses a valid cap for an unregistered Pi; this is the value refusal.
+          expect(message).not.toContain('names no registered provider');
+          expect(message).not.toContain(token);
+        }
       }
     );
+
+    test('a valid Pi cap loads, and admission refuses it as naming no registered provider', async () => {
+      files('assistants:\n  pi:\n    maxConcurrent: 2\n');
+      await expect(loadGlobalConfig(true)).resolves.toBeDefined();
+      await expect(loadProviderConcurrencyCaps()).rejects.toThrow(
+        'assistants.pi.maxConcurrent: names no registered provider'
+      );
+    });
 
     test("an unregistered provider's other settings load untouched", async () => {
       files('assistants:\n  pi:\n    model: some-model\n    futureSetting: 1\n');

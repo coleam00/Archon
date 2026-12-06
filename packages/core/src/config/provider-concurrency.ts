@@ -7,10 +7,8 @@
  */
 import { getArchonConfigPath } from '@archon/paths';
 import { isRegisteredProvider } from '@archon/providers';
-import { configSchemas as piConfigSchemas } from '@archon/providers/pi/config';
 import { ConcurrencyConfigError, readConcurrencyConfig } from './concurrency-config';
 import type { GlobalConfig } from './config-types';
-import { InvalidConfigError } from './config-validation';
 
 const REFUSED = 'Provider attempts';
 
@@ -18,16 +16,16 @@ const REFUSED = 'Provider attempts';
  * Caps keyed by provider registration ID, with Pi's `maxConcurrent` folded in as the lower
  * of the two, and the config keys whose provider ID no registered provider owns.
  */
-export function providerCapsOf(
-  config: GlobalConfig,
-  configPath: string
-): {
+export function providerCapsOf(config: GlobalConfig): {
   caps: Map<string, number>;
   unknownKeys: string[];
 } {
   const providers = config.concurrency?.providers ?? {};
   const caps = new Map(Object.entries(providers));
-  const piCap = piMaxConcurrent(config, configPath);
+  // The file reader refuses a present cap that is not a positive integer, whether or not Pi is
+  // registered, so anything but a number here is an absent cap.
+  const configuredPiCap = config.assistants?.pi?.maxConcurrent;
+  const piCap = typeof configuredPiCap === 'number' ? configuredPiCap : undefined;
   if (piCap !== undefined) caps.set('pi', Math.min(caps.get('pi') ?? piCap, piCap));
   const unknownKeys = [...caps.keys()]
     .filter(id => !isRegisteredProvider(id))
@@ -38,40 +36,13 @@ export function providerCapsOf(
   return { caps, unknownKeys };
 }
 
-/**
- * Pi's cap, checked by Pi's own install schema field. The file schema checks a provider's
- * block only while the provider is registered, but admission reads this cap either way, so
- * it must not pass a value Pi would refuse.
- */
-function piMaxConcurrent(config: GlobalConfig, configPath: string): number | undefined {
-  const pi: unknown = config.assistants?.pi;
-  if (typeof pi !== 'object' || pi === null || !Object.hasOwn(pi, 'maxConcurrent')) {
-    return undefined;
-  }
-  const result = piConfigSchemas.install.shape.maxConcurrent.safeParse(
-    (pi as { maxConcurrent: unknown }).maxConcurrent
-  );
-  if (!result.success) {
-    const reason = result.error.issues.map(issue => issue.message).join('; ');
-    throw new InvalidConfigError(
-      'Invalid assistants config',
-      configPath,
-      `assistants.pi.maxConcurrent: ${reason}`
-    );
-  }
-  return result.data;
-}
-
 export function unknownProvidersDetail(unknownKeys: readonly string[]): string {
   return `${unknownKeys.join(', ')}: names no registered provider`;
 }
 
 /** Caps keyed by provider registration ID. An absent provider is unlimited. */
 export async function loadProviderConcurrencyCaps(): Promise<ReadonlyMap<string, number>> {
-  const { caps, unknownKeys } = providerCapsOf(
-    await readConcurrencyConfig(REFUSED),
-    getArchonConfigPath()
-  );
+  const { caps, unknownKeys } = providerCapsOf(await readConcurrencyConfig(REFUSED));
   if (unknownKeys.length > 0) {
     throw new ConcurrencyConfigError(
       getArchonConfigPath(),

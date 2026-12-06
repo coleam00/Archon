@@ -2,7 +2,7 @@ import type { DagNode, ExecNode, WorkflowDefinition } from './schemas';
 import { inputEnvKey, isExecNode, isIncludeDirective } from './schemas';
 import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
 import { readComposedMeta, type IncludeCommandContent } from './compiled-command';
-import { collectFileBackedCommandNames } from './command-file';
+import { commandFileUses } from './command-file';
 import { INPUTS_REF } from './output-ref';
 import { isInlineScript } from './executor-shared';
 import type { TemplateSlot } from './template-walker';
@@ -292,8 +292,15 @@ export function packSettingReads(
       }
     });
   }
-  for (const command of collectFileBackedCommandNames(nodes)) {
-    const body = commandContents.get(command);
+  for (const { name, compiledPrompt, inFanOutBody } of commandFileUses(nodes)) {
+    // A fan-out body receives only what its fan-out node's `with:` passes, and that
+    // binding was scanned above with the node's other slots.
+    if (inFanOutBody) continue;
+    if (compiledPrompt !== undefined) {
+      scanTemplate(compiledPrompt);
+      continue;
+    }
+    const body = commandContents.get(name);
     if (body?.kind === 'found') scanTemplate(body.content);
     else readAll();
   }

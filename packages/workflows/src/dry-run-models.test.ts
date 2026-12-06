@@ -110,6 +110,9 @@ describe('dryRunWorkflow — effective provider/model per node', () => {
     expect(body).toBeDefined();
     expect(body?.model).toBe(group?.model);
     expect(body?.provider).toBe(group?.provider);
+    // The body inherits the group's preset, so its effort and the provider's origin are
+    // the group's model ref, not the workflow's default assistant.
+    expect(body).toMatchObject({ effort: 'xhigh', providerFrom: 'model ref' });
   });
 
   test('reports a provider/model conflict the real run would warn about', async () => {

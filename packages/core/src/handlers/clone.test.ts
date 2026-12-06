@@ -2437,6 +2437,16 @@ describe('project names and clone targets from remotes', () => {
       'Git.Example.com:2222/app',
     ],
     [
+      'ssh://git@git.example.com:2222/team/app#staging.git',
+      'ssh://git@git.example.com:2222/team/app#staging.git',
+      'team/app#staging',
+    ],
+    [
+      'git://git.example.com/team/app?v2.git',
+      'git://git.example.com/team/app?v2.git',
+      'team/app?v2',
+    ],
+    [
       'ssh://git@git.example.com:02222/app.git',
       'ssh://git@git.example.com:02222/app.git',
       'git.example.com:02222/app',
@@ -2469,6 +2479,9 @@ describe('project names and clone targets from remotes', () => {
   test.each([
     ['git@git.example.com:acme/my app.git', 'acme/my app'],
     ['https://github.com/acme/app?tab=readme', 'acme/app'],
+    ['ssh://git@git.example.com:2222/team/app#staging.git', 'team/app#staging'],
+    ['git+ssh://git@git.example.com/team/app?v2.git', 'team/app?v2'],
+    ['git@git.example.com:team/app#staging.git', 'team/app#staging'],
     ['git+ssh://git@github.com/acme/app.git', 'acme/app'],
     ['ssh+git://git@github.com/acme/app.git', 'acme/app'],
     ['git://github.com/acme/app.git', 'acme/app'],
