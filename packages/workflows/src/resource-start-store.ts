@@ -14,7 +14,7 @@ import {
 import type { RunLimitState } from './schemas/run-limit';
 import type { StartRefusalReason } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import type { BindingRefusal } from './schemas/binding-refusal';
+import type { BindingRefusal, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 import type {
@@ -233,7 +233,7 @@ export interface RefusedStart {
   itemKey: string;
   refusal: BindingRefusal;
   refusedAt: string;
-  causedBy: { runId: string; workflow: string } | null;
+  causedBy: RefusalCause | null;
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;
 }

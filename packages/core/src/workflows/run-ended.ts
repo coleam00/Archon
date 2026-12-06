@@ -832,6 +832,7 @@ export function bindingReceipt(
           status: 'rejected',
           reason: refused,
           refused: { workflow: candidate.binding.launch.workflowName, reason: refusal },
+          intent: { ...candidate.binding, bindingRevision },
         },
       ],
     });

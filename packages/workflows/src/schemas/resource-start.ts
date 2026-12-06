@@ -721,6 +721,11 @@ const sourceReceiptAcceptanceBaseSchema = z
             refused: handoffRefusalSchema.optional(),
             /** The item the binding maps the event to, when it got that far before refusing. */
             itemKey: z.string().min(1).optional(),
+            /**
+             * The start a rejected binding would have made, without the inputs that did not
+             * map: kept so its refusal names its workflow and is placed in its project.
+             */
+            intent: resourceStartBindingIntentSchema.optional(),
           })
           .strict()
       )

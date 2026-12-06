@@ -14,6 +14,7 @@ import { readItem } from '@archon/workflows/item-read';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import { deleteWorkflowRun } from './workflow-run-writes';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
@@ -246,6 +247,62 @@ test('a linked start refused before launch also stops its own item, naming the r
   await getDatabase().query(
     "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '+1 minute') WHERE id = $1",
     [step.id]
+  );
+  expect(await refused()).toEqual([]);
+});
+
+test('a linked refusal outlives the causing stop, keeps no cause once that run is deleted, and clears when its binding starts a step there', async () => {
+  const runOn = async (workflow: string, itemKey: string) => {
+    const run = await store().createWorkflowRun({
+      workflow_name: workflow,
+      user_message: '',
+      codebase_id: CODEBASE_ID,
+      item_key: itemKey,
+    });
+    await store().claimPendingWorkflowRun(run.id);
+    await store().completeWorkflowRun(run.id, { duration_ms: 1 });
+    return run;
+  };
+  await runOn('plan', 'issue-1');
+  const causing = await runOn('deliver', 'issue-0');
+  const linked = await claimed(intent(), { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id });
+  await store().failStartBindingPreparation({
+    ...linked,
+    error: 'launch_preparation_failed',
+    retryable: false,
+    refusal: 'no_default_provider',
+  });
+  const listed = (causedBy?: unknown) =>
+    expect.objectContaining({
+      item: expect.objectContaining({ key: 'issue-1' }),
+      start:
+        causedBy === undefined
+          ? expect.not.objectContaining({ causedBy: expect.anything() })
+          : expect.objectContaining({ causedBy }),
+    });
+
+  // A later step on the causing run's own item closes that run's stop, not this listing.
+  const later = await runOn('deliver', 'issue-0');
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '+1 minute') WHERE id = $1",
+    [later.id]
+  );
+  expect(await refused()).toEqual([listed({ runId: causing.id, workflow: 'deliver' })]);
+
+  // Deleting the causing run drops only the cause.
+  await deleteWorkflowRun(causing.id);
+  expect(await refused()).toEqual([listed()]);
+
+  // The same binding preparing a step on the item later clears it by itself: the run it
+  // launched is dated before the refusal, so no step started on the item since.
+  await getDatabase().query(
+    "UPDATE remote_agent_start_receipt_bindings SET updated_at = datetime(updated_at, '-1 minute') WHERE receipt_id = $1",
+    [linked.receiptId]
+  );
+  const next = await claimed(intent());
+  await store().completeStartBindingPreparation({ ...next, launch: launch() });
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-1 hour')"
   );
   expect(await refused()).toEqual([]);
 });

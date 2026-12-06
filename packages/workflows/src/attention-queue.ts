@@ -42,7 +42,7 @@ import {
 import { readRunItemId } from './item-of-run';
 import { workflowRunStatusSchema } from './schemas/run-status';
 import { stoppedLimitSchema, stoppedRefusalSchema } from './schemas/run-metadata';
-import { bindingRefusalSchema } from './schemas/binding-refusal';
+import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { observeLostOwners, type LostOwner, type OwnerObserver } from './owner-observation';
 import { resolveRunAttention } from './run-attention-resolution';
 import { givenUpAttention } from './given-up-attention';
@@ -233,7 +233,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
       workflow: z.string().nullable(),
       itemKey: z.string(),
       ...bindingRefusalSchema.shape,
-      causedBy: z.object({ runId: z.string(), workflow: z.string() }).optional(),
+      causedBy: refusalCauseSchema.optional(),
     }),
   }),
   z.object({

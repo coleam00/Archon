@@ -194,6 +194,9 @@ describe('where an item stands', () => {
     expect(standing(split, { parts, stopped: true }).state).toBe('resting');
     expect(standing([run('r1', 'failed')], { parts, failed: true }).state).toBe('resting');
     expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
+    // Except a start refused on it: its parts go on, but nothing starts its next stage.
+    expect(standing(split, { parts, refused: true }).state).toBe('stopped');
+    expect(standing(split, { parts, refused: true, merged: true }).state).toBe('done');
   });
 
   test('an item that waits on an item it depends on is waiting, not in need of a decision', () => {

@@ -45,6 +45,8 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `queued`: a start is admitted or waits for admission and has not begun.
  * - `done`: its change merged, whatever its last run did, or it has parts and every one of
  *   them is done.
+ * - `stopped`, when it has parts not all done and a start was refused on it
+ *   (`refused_start`): its work goes on in them, but nothing starts its own next stage.
  * - `resting`, when it has parts: its work goes on in them, so it never needs a decision of
  *   its own, whatever its last run did, and an end its outcome recorded does not finish them.
  * - `done`, when the end that holds on it (`readHoldingItemEnd`) is the engine's: a run's
@@ -115,6 +117,7 @@ export function itemStanding(facts: {
   const asked = facts.questions.some(question => !needsDecision(question.kind));
   const at = live.at(-1) ?? steps.at(-1);
   const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
+  const refused = stops.some(stop => stop.kind === 'refused_start');
   // A loss that names a run anchors the item over one that names none (a lost preparation):
   // that run is what the operator recovers. The board's reason follows the same run.
   const losses = facts.questions.filter(question => ownerGone(question.kind));
@@ -124,6 +127,9 @@ export function itemStanding(facts: {
     if (status('running')) return 'running';
     if (status('paused') || asked || facts.waits.length > 0) return 'waiting';
     if (status('pending') || facts.queued.length > 0 || facts.held.length > 0) return 'queued';
+    // An item that goes on in its parts needs no decision of its own, except a start refused
+    // on it: nothing else starts its next stage.
+    if (refused && !facts.merged && facts.parts.some(part => !part.done)) return 'stopped';
     const finished = finishedState(facts);
     if (finished !== undefined) return finished;
     if (failedStop !== undefined) return 'failed';

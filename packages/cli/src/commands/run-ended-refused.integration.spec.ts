@@ -325,5 +325,52 @@ describe('a start refused before launch', () => {
         }),
       ])
     );
+    // The order goes on in its part, but nothing starts its next stage: it needs someone,
+    // and its question is the listed refusal.
+    const order = itemReadSchema.parse(
+      JSON.parse(await cli(route.runs, ['workflow', 'runs', '--item', 'order-1', '--json']))
+    );
+    expect(order.standing.state).toBe('stopped');
+    const onOrder = listed.find(entry => entry.kind === 'refused_start');
+    expect(order.questions.map(question => question.ref)).toEqual([String(onOrder?.ref)]);
+  });
+
+  test('a linked start whose inputs do not map is listed on the item it was for', async () => {
+    const { fixture, cli, attention } = await noProviderFixture('unmapped-linked');
+    fixture.bind(
+      'judge-order',
+      {
+        runEnded: {
+          workflowName: 'stage-a',
+          outcome: 'planned',
+          linked: { kind: 'part_of', holder: 'to' },
+          inputs: { plan: { result: '/plan/not-present' }, issue: { item: 'key' } },
+        },
+      },
+      { workflowName: 'stage-ai' }
+    );
+    await cli(route.run, [
+      ...['workflow', 'run', 'stage-b', '--no-worktree'],
+      ...['--input', 'plan=p', '--input', 'issue=i'],
+    ]);
+    await cli(route.link, [
+      ...['workflow', 'link', '--item', 'm1', '--kind', 'part_of', '--to', 'order-1'],
+    ]);
+    await cli(route.run, runOn('stage-a', 'm1', 'm1'));
+    const member = fixture.rows<RunRow>(RUNS_SQL).find(run => run.workflow_name === 'stage-a');
+    const onOrder = (await attention()).find(entry => entry.kind === 'refused_start');
+    expect(onOrder).toMatchObject({
+      item: { key: 'order-1' },
+      start: {
+        workflow: 'stage-ai',
+        reason: 'inputs_unmapped',
+        causedBy: { runId: member?.id, workflow: 'stage-a' },
+      },
+    });
+    const order = itemReadSchema.parse(
+      JSON.parse(await cli(route.runs, ['workflow', 'runs', '--item', 'order-1', '--json']))
+    );
+    expect(order.standing.state).toBe('stopped');
+    expect(order.questions.map(question => question.ref)).toEqual([String(onOrder?.ref)]);
   });
 });
