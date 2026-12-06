@@ -92,6 +92,7 @@ describe('GitHub outbound producer', () => {
         'pr.ready',
         'pr.draft',
         'pr.close',
+        'pr.push',
         'comment.upsert',
         'pr.merge',
         'checks.rerun',

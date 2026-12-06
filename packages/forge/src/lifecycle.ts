@@ -1,13 +1,6 @@
 /**
- * Work-item and pull-request lifecycle operations, and the evidence a mutation
- * owes its caller.
- *
- * A write that cannot prove it landed is not a failure a caller may retry blindly.
- * Every mutation therefore resolves to exactly one of four outcomes: `applied`
- * (performed and read back), `refused` (nothing was written), `verification_failed`
- * (the write was acknowledged but the read-back disagreed), or `outcome_unknown`
- * (the request may or may not have reached the forge). The last two carry what a
- * reconciling operator needs, never a promise that the mutation was prevented.
+ * Lifecycle mutations report applied (read back), refused (nothing written), verification_failed
+ * (acknowledged but unverified), or outcome_unknown (possibly written). Never blindly retry a write.
  */
 
 import { z } from 'zod';
@@ -21,6 +14,8 @@ import {
 } from './identity';
 
 import { checkSelectionSchema, selectedChecksSchema } from './checks';
+import { prPushRequestSchema } from './push';
+export * from './push';
 
 const text = z.string().min(1);
 
@@ -549,6 +544,7 @@ export const mutationRequestSchemas = [
   prReadyRequestSchema,
   prDraftRequestSchema,
   prCloseRequestSchema,
+  prPushRequestSchema,
   commentUpsertRequestSchema,
   workItemCommentUpsertRequestSchema,
   workItemCreateRequestSchema,
@@ -817,6 +813,7 @@ export const mutationResultSchemas = [
   z.object({ op: prReadyRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prDraftRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prCloseRequestSchema.shape.op, value: appliedPrSchema }),
+  z.object({ op: prPushRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({
     op: commentUpsertRequestSchema.shape.op,
     value: appliedSchema.extend({ comment: commentRecordSchema }),

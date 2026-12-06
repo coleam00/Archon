@@ -489,6 +489,10 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'pr.ready': draftChange,
   'pr.draft': draftChange,
   'pr.close': closeChange,
+  'pr.push': (request, value) =>
+    sameTarget(value.target, request.ref) &&
+    sameRef(value.pr, request.ref) &&
+    value.pr.head_revision === request.commit,
   'pr.thread.reply': (request, value) =>
     sameTarget(value.target, request.ref) &&
     value.thread === request.thread &&

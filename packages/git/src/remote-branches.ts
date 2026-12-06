@@ -29,12 +29,12 @@ export class InvalidBaseBranchError extends Error {
   }
 }
 
-export async function validateBranchName(branch: string): Promise<void> {
+export async function validateBranchName(branch: string, timeoutMs = 10_000): Promise<void> {
   if (!branch.trim() || branch !== branch.trim() || branch.startsWith('-'))
     throw new InvalidBaseBranchError(branch);
   try {
     const { stdout } = await execFileAsync('git', ['check-ref-format', '--branch', branch], {
-      timeout: 10000,
+      timeout: timeoutMs,
     });
     if (stdout.trim() !== branch) throw new InvalidBaseBranchError(branch);
   } catch (error) {

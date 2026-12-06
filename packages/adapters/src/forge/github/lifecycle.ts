@@ -20,6 +20,7 @@ import {
   setDraftState,
 } from './pull-requests';
 import { mergePullRequest } from './merge';
+import { pushPullRequest } from './push';
 import { upsertComment } from './comments';
 import { replyOnThread, resolveThread } from './review-threads';
 import { submitReview } from './reviews';
@@ -76,6 +77,8 @@ export async function handleGithubMutation(
         return await setDraftState(request, fetchImpl, token, submit);
       case 'pr.close':
         return await closePullRequest(request, fetchImpl, token, submit);
+      case 'pr.push':
+        return await pushPullRequest(request, fetchImpl, token, submit);
       case 'comment.upsert':
       case 'workitem.comment.upsert':
         return await upsertComment(request, fetchImpl, token, submit);

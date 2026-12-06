@@ -52,6 +52,7 @@ import {
   repoFileSchema,
   type ForgeMutationRequest,
 } from './lifecycle';
+import { PR_PUSH_HOST_TIMEOUT_MS } from './push';
 import {
   repoOverviewItemSchema,
   repoOverviewRequestSchema,
@@ -273,6 +274,14 @@ export const forgeRequestSchema = z.discriminatedUnion('op', [
 ]);
 export type ForgeRequest = z.infer<typeof forgeRequestSchema>;
 /**
+ * The host deadline for an operation whose plugin work outlasts the default one. `pr.push` runs
+ * a bounded Git write inside the plugin, so the default deadline would kill that write after it
+ * succeeded and leave its outcome unknown. A caller that passes `timeoutMs` keeps its own bound.
+ */
+export const OPERATION_TIMEOUT_MS: Partial<Record<ForgeRequest['op'], number>> = {
+  'pr.push': PR_PUSH_HOST_TIMEOUT_MS,
+};
+/**
  * The failures that say nothing about the request itself: the forge did not answer or
  * answered that it is failing (`unavailable`), or it is limiting the caller
  * (`rate_limited`). The host repeats a read that fails with one of them. A plugin sets
@@ -284,6 +293,9 @@ export const forgeErrorSchema = z.object({
     ...temporaryErrorKinds,
     ...forgeAccessRefusalKinds,
     'conflict',
+    'maintainer_edits_disabled',
+    'head_moved',
+    'head_branch_deleted',
     'forge_error',
     'invalid_request',
     'invalid_response',

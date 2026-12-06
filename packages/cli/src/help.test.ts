@@ -227,6 +227,12 @@ describe('CLI help output', () => {
   const filled: Record<string, Record<string, string>> = {
     'pr.merge': { ...ref, method: '"squash"', 'conditions.head': '"abc123"' },
     'pr.close': ref,
+    'pr.push': {
+      ...ref,
+      checkout: '"/checkout"',
+      commit: `"${'b'.repeat(40)}"`,
+      expectedHead: `"${'a'.repeat(40)}"`,
+    },
     'workitem.create': {
       ...repo,
       title: '"Title"',

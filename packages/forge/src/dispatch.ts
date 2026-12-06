@@ -8,6 +8,7 @@ import {
   mutationTarget,
   mutationAttempt,
   PR_VIEW_ANY_STATE,
+  OPERATION_TIMEOUT_MS,
   RESOLVE_SUBJECT,
   temporaryErrorKinds,
   type ForgeAccessRefusalKind,
@@ -697,7 +698,7 @@ async function runOperation(
     forge: plugin.metadata.forge,
     stdin: JSON.stringify(request),
     token,
-    timeoutMs: options.timeoutMs,
+    timeoutMs: options.timeoutMs ?? OPERATION_TIMEOUT_MS[request.op],
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,
   });
