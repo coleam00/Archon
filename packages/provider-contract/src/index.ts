@@ -154,7 +154,7 @@ export { buildProviderSubprocessEnv } from './agent-provider';
 export {
   mcpServerMap,
   parseMcpConfigText,
-  type McpServerConfig,
+  type CheckedMcpServer,
   type McpServerMap,
   type ParsedMcpConfig,
 } from './mcp-config';

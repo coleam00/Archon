@@ -31,13 +31,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** One server in a checked MCP config: any provider keys, with `env` and `headers` as strings. */
-export type McpServerConfig = Record<string, unknown> & {
+export type CheckedMcpServer = Record<string, unknown> & {
   env?: Record<string, string>;
   headers?: Record<string, string>;
 };
 
 export type ParsedMcpConfig =
-  | { ok: true; servers: Record<string, McpServerConfig> }
+  | { ok: true; servers: Record<string, CheckedMcpServer> }
   | { ok: false; error: string };
 
 /**
@@ -59,7 +59,7 @@ export function parseMcpConfigText(raw: string, label: string): ParsedMcpConfig 
   }
   const serverMap = mcpServerMap(parsed);
   if (!serverMap.ok) return { ok: false, error: `${serverMap.error}: ${label}` };
-  const servers: Record<string, McpServerConfig> = {};
+  const servers: Record<string, CheckedMcpServer> = {};
   for (const [name, server] of Object.entries(serverMap.servers)) {
     if (!isPlainRecord(server)) {
       return {
@@ -67,7 +67,7 @@ export function parseMcpConfigText(raw: string, label: string): ParsedMcpConfig 
         error: `MCP server "${name}" must be a JSON object (got ${describeJsonType(server)})`,
       };
     }
-    const checked: McpServerConfig = { ...server };
+    const checked: CheckedMcpServer = { ...server };
     for (const field of ['env', 'headers'] as const) {
       if (server[field] === undefined) continue;
       const record = stringRecord(server[field], `${name}.${field}`);

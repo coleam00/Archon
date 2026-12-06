@@ -1,6 +1,6 @@
 import { readFile } from 'fs/promises';
 import { isAbsolute, resolve } from 'path';
-import { type McpServerConfig, parseMcpConfigText } from '@archon/provider-contract';
+import { type CheckedMcpServer, parseMcpConfigText } from '@archon/provider-contract';
 import { ClassifiedProviderError } from '../shared/failure';
 
 type EnvSource = Record<string, string | undefined>;
@@ -38,13 +38,13 @@ function expandEnvVarsInRecord(
 }
 
 function expandEnvVars(
-  config: Record<string, McpServerConfig>,
+  config: Record<string, CheckedMcpServer>,
   envSource: EnvSource
-): { expanded: Record<string, McpServerConfig>; missingVars: string[] } {
-  const expanded: Record<string, McpServerConfig> = {};
+): { expanded: Record<string, CheckedMcpServer>; missingVars: string[] } {
+  const expanded: Record<string, CheckedMcpServer> = {};
   const missingVars: string[] = [];
   for (const [serverName, serverConfig] of Object.entries(config)) {
-    const server: McpServerConfig = { ...serverConfig };
+    const server: CheckedMcpServer = { ...serverConfig };
     for (const field of ['env', 'headers'] as const) {
       const record = serverConfig[field];
       if (record !== undefined)
