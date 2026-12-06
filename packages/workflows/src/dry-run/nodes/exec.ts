@@ -131,7 +131,10 @@ async function resolveDryRunScript(
 ): Promise<NamedScriptResolution | undefined> {
   if (node.runtime === 'sh' || isInlineScript(code)) return undefined;
   await assertWorkflowSourceIntegrity(ctx.sourceRoots);
-  return resolveNamedScript(await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots), code, node);
+  // Discover only the selected name, as the executor does, so an unrelated duplicate
+  // cannot fail a node the real run would accept.
+  const scripts = await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots, new Set([code]));
+  return resolveNamedScript(scripts, code, node);
 }
 
 /**
