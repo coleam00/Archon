@@ -3,7 +3,6 @@
  */
 import { getRegisteredPlatformPolicies } from '../platforms/registry';
 import { pool, getDialect, getDatabaseType } from './connection';
-import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import {
   WORKTREE_REGISTRATION_ID,
   WORKTREE_REMOVAL_OWNER,
@@ -11,6 +10,8 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import type {
+  CheckoutRemoval,
+  CheckoutRemovalLease,
   IsolationEnvironmentRow,
   IsolationWorkflowType,
   IIsolationStore,
@@ -23,15 +24,9 @@ import {
   parseProcessOwner,
 } from '@archon/paths/process-owner';
 import { toHydratedTimestamp } from './timestamps';
-import { readWorkflowRunStatus } from './workflow-run-status';
 import { assertAbsoluteDefaultCwd } from './codebase-path';
 import { ACTIVE_CONTAINER_ENVIRONMENT_PREDICATE } from './isolation-environment-predicates';
-import {
-  liveRunOwnerSql,
-  SETTLEABLE_WORKFLOW_STATUSES,
-  type FailedRunRelease,
-} from './isolation-env-users';
-export type { FailedRunRelease } from './isolation-env-users';
+import { readCheckoutHolders, SETTLEABLE_WORKFLOW_STATUSES } from './isolation-env-users';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -368,39 +363,30 @@ async function retryPastRemovalClaim<T>(
   return write();
 }
 
-/** Mark only the observed worktree registration destroyed, never a replacement registration. */
-export async function markWorktreeDestroyed(observed: IsolationEnvironmentRow): Promise<void> {
-  const predicate = observedRegistrationPredicate(observed, 2);
-  const retired = await retryPastRemovalClaim(
-    () => getById(observed.id),
-    async () => {
-      const result = await pool.query(
-        `UPDATE remote_agent_isolation_environments SET status = 'destroyed'
-         WHERE id = $1${predicate.sql}`,
-        [observed.id, ...predicate.params]
-      );
-      return result.rowCount === 1 ? result : undefined;
-    }
-  );
-  if (!retired) throw new WorktreeRegistrationChangedError(observed.id);
-  getLog().debug({ envId: observed.id }, 'db.isolation_env_worktree_destroyed');
-}
-
 /**
- * Claim the observed registration with a committed metadata record naming this process,
- * run `remove` with no transaction open, then retire the registration if `remove`
- * resolved after calling `markDestroyed`, or release the claim otherwise. While the claim
- * is held, replacement upserts, adoption, other retirement and run activation in that
- * checkout refuse. A claim whose process died is released by the next writer that meets it.
+ * The checkout lease's removal on the database; see IIsolationStore.withCheckoutRemoval.
+ * The claim is a committed metadata record naming this process, and `remove` runs with
+ * no transaction open. A claim whose process died is released by the next writer that
+ * meets it (retryPastRemovalClaim).
  */
-export async function withWorktreeRegistration<T>(
+export async function withCheckoutRemoval<T>(
   observed: IsolationEnvironmentRow,
+  lease: CheckoutRemovalLease,
   remove: (markDestroyed: () => Promise<void>) => Promise<T>
-): Promise<T> {
+): Promise<CheckoutRemoval<T>> {
   await claimRemoval(observed);
   let retire = false;
   let result: T;
   try {
+    // Read inside the claim: a holder that committed before it is seen here, and the
+    // starts the claim fences refuse after it.
+    const { holder } = lease.force
+      ? { holder: null }
+      : await readCheckoutHolders(observed.id, { release: lease.release });
+    if (holder) {
+      await settleRemovalClaim(observed.id, false);
+      return { kind: 'held', holder };
+    }
     result = await remove(async () => {
       retire = true;
     });
@@ -411,7 +397,7 @@ export async function withWorktreeRegistration<T>(
     throw error;
   }
   await settleRemovalClaim(observed.id, retire);
-  return result;
+  return { kind: 'claimed', result };
 }
 
 async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
@@ -493,26 +479,6 @@ export async function countActiveByCodebase(codebaseId: string): Promise<number>
 /** Whether a claiming run's lock is one a cleanup sweep can release. */
 export function isSettleableRunStatus(status: string): boolean {
   return (SETTLEABLE_WORKFLOW_STATUSES as readonly string[]).includes(status);
-}
-
-/**
- * Find a workflow run that still owns an environment, the signal that pins an env
- * for cleanup; see liveRunOwnerSql for what owning means. `excludeRunId` leaves out
- * a run that is still claimable while it decides about its own environment.
- * Cleanup reads it together with waiting hand-offs through getEnvUse instead.
- */
-export async function getLiveRunOwningEnv(
-  envId: string,
-  release?: FailedRunRelease,
-  excludeRunId?: string
-): Promise<{ id: string; status: WorkflowRunStatus } | null> {
-  const params: unknown[] = [envId];
-  const result = await pool.query<{ id: string; status: string }>(
-    liveRunOwnerSql(params, release, excludeRunId),
-    params
-  );
-  const row = result.rows[0];
-  return row ? { id: row.id, status: readWorkflowRunStatus(row.id, row.status) } : null;
 }
 
 /**
@@ -617,7 +583,7 @@ export async function listByCodebaseWithAge(
  * List active CONTAINER isolation environments (folder-project container backend),
  * newest first, with the codebase name and age in days. This inventory serves
  * both listing and cleanup. Listing's environment-ID run match is display-only;
- * cleanup separately checks wider ownership via {@link getLiveRunOwningEnv}.
+ * cleanup separately reads its holders through readCheckoutHolders.
  */
 export async function listActiveContainerEnvironments(): Promise<
   readonly (IsolationEnvironmentRow & {
@@ -650,8 +616,9 @@ export function createIsolationStore(): IIsolationStore {
     create: (env: CreateEnvironmentParams) => create(env),
     updateStatus,
     updateMetadata,
-    markWorktreeDestroyed,
-    withWorktreeRegistration,
+    readCheckoutHolder: async (envId, options) =>
+      (await readCheckoutHolders(envId, options)).holder,
+    withCheckoutRemoval,
     countActiveByCodebase,
   };
 }

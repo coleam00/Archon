@@ -19,6 +19,9 @@ import type {
   IsolationWorkflowType,
   IIsolationProvider,
   WorktreeCreationEnvironment,
+  CheckoutHolder,
+  CheckoutRemoval,
+  CheckoutRemovalLease,
 } from './types';
 
 export interface IIsolationStore {
@@ -43,22 +46,30 @@ export interface IIsolationStore {
     observed?: IsolationEnvironmentRow
   ): Promise<void>;
   /**
-   * Retire only the observed worktree registration, atomically. Succeeds if that
-   * registration is already destroyed; throws WorktreeRegistrationChangedError
-   * if it was replaced. A store that does not serialize this with a running removal
-   * refuses it with that error's WorktreeRemovalInProgressError subclass instead of
-   * waiting. An upsert keeps the row id, so a write by id is unsafe.
+   * Who holds environment `envId`'s checkout (see checkout-lease.ts), or null: the newest
+   * run that holds it, else the start or asks it is promised to. `excludeRunId` leaves out a
+   * run still deciding about its own checkout. `handoffOnly` reads only the promise, whatever
+   * run also holds the checkout.
    */
-  markWorktreeDestroyed(observed: IsolationEnvironmentRow): Promise<void>;
+  readCheckoutHolder(
+    envId: string,
+    options?: { excludeRunId?: string; handoffOnly?: boolean }
+  ): Promise<CheckoutHolder | null>;
   /**
-   * Run `remove` for the observed active registration and retire it only if `remove`
-   * resolved after calling `markDestroyed`; otherwise it stays active. No replacement
-   * registration is published while `remove` runs.
+   * The only way to claim a checkout for removal. Commits a claim on the observed active
+   * registration first, then, unless `lease.force`, reads the holders inside the claim and
+   * refuses with the one it finds, releasing the claim. A holder that committed before the
+   * claim is seen by that read; adoption, replacement registration, and the starts the
+   * claim fences refuse after it. Otherwise runs `remove` and retires the registration only
+   * if `remove` resolved after calling `markDestroyed`; else it stays active. Throws
+   * WorktreeRegistrationChangedError when the observed registration was replaced, and its
+   * WorktreeRemovalInProgressError subclass when another live process holds the claim.
    */
-  withWorktreeRegistration<T>(
+  withCheckoutRemoval<T>(
     observed: IsolationEnvironmentRow,
+    lease: CheckoutRemovalLease,
     remove: (markDestroyed: () => Promise<void>) => Promise<T>
-  ): Promise<T>;
+  ): Promise<CheckoutRemoval<T>>;
   countActiveByCodebase(codebaseId: string): Promise<number>;
 }
 

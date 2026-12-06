@@ -5,6 +5,7 @@
  * admission keys it; this lays it out when the run starts.
  */
 import { execFileAsync, toBranchName, toRepoPath, type BranchName } from '@archon/git';
+import { refusePromisedCheckout } from '@archon/isolation/types';
 import {
   checkWorktreeStartable,
   getIsolationProvider,
@@ -111,6 +112,10 @@ async function adoptBranchWorktree(
   );
   if (!existing || !(await getIsolationProvider().healthCheck(existing.working_path)))
     return undefined;
+  refusePromisedCheckout(
+    existing.working_path,
+    await host.records.isolation.readCheckoutHolder(existing.id, { handoffOnly: true })
+  );
   await recordWorktreeAdoption(host.records.isolation, existing, codebase.default_cwd);
   const resolvedBaseBranch = readWorktreeBaseBranch(existing.metadata);
   return { cwd: existing.working_path, envId: existing.id, resolvedBaseBranch };

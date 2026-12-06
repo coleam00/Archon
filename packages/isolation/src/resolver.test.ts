@@ -51,7 +51,13 @@ function makeEnvRow(overrides?: Partial<IsolationEnvironmentRow>): IsolationEnvi
   };
 }
 
-function makeMockStore(overrides?: Partial<IIsolationStore>): IIsolationStore {
+/** `markDestroyed` observes what the default removal claim retires. */
+function makeMockStore(
+  overrides?: Partial<IIsolationStore> & {
+    markDestroyed?: (observed: IsolationEnvironmentRow) => Promise<void>;
+  }
+): IIsolationStore {
+  const { markDestroyed, ...storeOverrides } = overrides ?? {};
   return {
     getById: async () => null,
     findActiveByWorkflow: async () => null,
@@ -66,12 +72,14 @@ function makeMockStore(overrides?: Partial<IIsolationStore>): IIsolationStore {
         ...(env.metadata ? { metadata: env.metadata } : {}),
       }),
     updateStatus: async () => undefined,
-    withWorktreeRegistration: async (observed, remove) =>
-      remove(() => overrides?.markWorktreeDestroyed?.(observed) ?? Promise.resolve()),
-    markWorktreeDestroyed: async () => undefined,
+    readCheckoutHolder: async () => null,
+    withCheckoutRemoval: async (observed, _lease, remove) => ({
+      kind: 'claimed',
+      result: await remove(() => markDestroyed?.(observed) ?? Promise.resolve()),
+    }),
     updateMetadata: async () => undefined,
     countActiveByCodebase: async () => 0,
-    ...overrides,
+    ...storeOverrides,
   };
 }
 
@@ -690,7 +698,7 @@ describe('IsolationResolver', () => {
     const resolver = createResolver({
       store: makeMockStore({
         getById: async () => env,
-        markWorktreeDestroyed: async observed => {
+        markDestroyed: async observed => {
           retired.push(observed);
         },
       }),
@@ -715,7 +723,7 @@ describe('IsolationResolver', () => {
       store: makeMockStore({
         findActiveByWorkflow: async (_cid, wt, wid) =>
           wt === 'issue' && wid === '42' ? env : null,
-        markWorktreeDestroyed: async observed => {
+        markDestroyed: async observed => {
           retired.push(observed);
         },
       }),
@@ -752,7 +760,7 @@ describe('IsolationResolver', () => {
       store: makeMockStore({
         findActiveByWorkflow: async (_cid, wt, wid) =>
           wt === 'issue' && wid === '10' ? linkedEnv : null,
-        markWorktreeDestroyed: async observed => {
+        markDestroyed: async observed => {
           retired.push(observed);
         },
       }),
@@ -781,7 +789,7 @@ describe('IsolationResolver', () => {
       store: makeMockStore({
         findActiveByWorkflow: async (_cid, wt, wid) =>
           wt === 'issue' && wid === '42' ? env : null,
-        markWorktreeDestroyed: async () => {
+        markDestroyed: async () => {
           throw new Error('DB connection lost');
         },
       }),
@@ -1028,7 +1036,7 @@ describe('IsolationResolver', () => {
           updateStatus: async (...args) => {
             statusUpdates.push(args);
           },
-          markWorktreeDestroyed: async observed => {
+          markDestroyed: async observed => {
             statusUpdates.push([observed.id, 'destroyed']);
           },
           ...storeOverrides,

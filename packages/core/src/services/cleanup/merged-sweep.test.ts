@@ -26,7 +26,7 @@ import {
   mockGetPrState,
   mockGetPrsForCommit,
   mockExecFileAsync,
-  mockGetLiveRunOwningEnv,
+  mockLiveRunOwner,
   mockGetById,
   mockListByCodebaseWithAge,
   mockLoadRepoConfig,
@@ -44,7 +44,7 @@ describe('cleanupMergedWorktrees', () => {
     mergedSweepFinds(...['before', 'broken', 'after'].map(name => worktreeEnv(name)));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
     // Only `broken` has an owner: a failed run whose settled read fails.
-    mockGetLiveRunOwningEnv.mockImplementation(async (envId, release) => {
+    mockLiveRunOwner.mockImplementation(async (envId, release) => {
       if (envId !== 'env-broken') return null;
       if (release) throw new Error('settled owner query failed');
       return { id: 'failed-run', status: 'failed' };
@@ -223,7 +223,7 @@ describe('cleanupMergedWorktrees', () => {
   test('skips merged branches with a live owning run', async () => {
     mergedSweepFinds(worktreeEnv('live-run-branch'));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockGetLiveRunOwningEnv.mockResolvedValue({ id: 'run-abc12345-6789', status: 'running' });
+    mockLiveRunOwner.mockResolvedValue({ id: 'run-abc12345-6789', status: 'running' });
 
     const result = await sweepMerged('codebase-1', '/workspace/repo');
 
@@ -477,7 +477,7 @@ describe('cleanupMergedWorktrees', () => {
     });
     expect(mockLoadRepoConfig).not.toHaveBeenCalled();
     expect(mockGetDefaultBranch).not.toHaveBeenCalled();
-    expect(mockGetLiveRunOwningEnv).not.toHaveBeenCalled();
+    expect(mockLiveRunOwner).not.toHaveBeenCalled();
     expect(mockDestroy).not.toHaveBeenCalled();
   });
 

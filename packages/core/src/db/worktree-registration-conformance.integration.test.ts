@@ -144,7 +144,7 @@ for (const token of [undefined, 'original', '', '1', 'true']) {
     ]),
   ];
   for (const [name, candidate] of cases) {
-    for (const operation of ['claim', 'retire', 'status', 'metadata'] as const) {
+    for (const operation of ['claim', 'status', 'metadata'] as const) {
       test(`${pgUrl ? 'postgres' : 'sqlite'}/file ${tokened ? `token ${JSON.stringify(token)}` : 'legacy'} ${operation}: ${name}`, async () => {
         const current: IsolationEnvironmentRow =
           operation === 'status' ? { ...candidate, status: 'destroyed' } : candidate;
@@ -176,10 +176,7 @@ for (const token of [undefined, 'original', '', '1', 'true']) {
         const matches = sameWorktreeRegistration(current, observed);
         const accepts =
           matches &&
-          (operation === 'retire' ||
-            (operation === 'status'
-              ? current.status === 'destroyed'
-              : current.status === 'active'));
+          (operation === 'status' ? current.status === 'destroyed' : current.status === 'active');
         const expected = tokened
           ? ![
               'id',
@@ -193,7 +190,7 @@ for (const token of [undefined, 'original', '', '1', 'true']) {
             ].includes(name)
           : ['unchanged', 'metadata key order', 'token removed', 'status'].includes(name);
         expect(matches).toBe(expected);
-        for (const store of [sql, file]) {
+        for (const store of [sql.createIsolationStore(), file]) {
           await checkOperation(store, operation, observed, current, accepts, name);
         }
       });
@@ -201,7 +198,7 @@ for (const token of [undefined, 'original', '', '1', 'true']) {
   }
 }
 
-type Operation = 'claim' | 'retire' | 'status' | 'metadata';
+type Operation = 'claim' | 'status' | 'metadata';
 
 async function checkOperation(
   store: IIsolationStore,
@@ -214,11 +211,10 @@ async function checkOperation(
   let called = false;
   const actions = {
     claim: () =>
-      store.withWorktreeRegistration(observed, async mark => {
+      store.withCheckoutRemoval(observed, {}, async mark => {
         called = true;
         await mark();
       }),
-    retire: () => store.markWorktreeDestroyed(observed),
     status: () => store.updateStatus(observed.id, 'active', observed),
     metadata: () => store.updateMetadata(observed.id, { adopted: true }, observed),
   };
@@ -233,7 +229,6 @@ async function checkOperation(
   const persisted = await store.getById(current.id);
   const resultingStatus = {
     claim: 'destroyed',
-    retire: 'destroyed',
     status: 'active',
     metadata: current.status,
   } as const;

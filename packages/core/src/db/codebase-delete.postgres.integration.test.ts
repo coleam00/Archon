@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { toBranchName } from '@archon/git';
+import type { IsolationEnvironmentRow } from '@archon/isolation';
 import { expect, mock, test } from 'bun:test';
 import { Pool } from 'pg';
 import {
@@ -83,9 +84,11 @@ for (const provider of ['container', 'worktree'] as const) {
             ).rows
           ).toHaveLength(1);
           if (provider === 'worktree') {
-            const { listByCodebase, create, markWorktreeDestroyed } = await import(
+            const { listByCodebase, create, withCheckoutRemoval } = await import(
               './isolation-environments'
             );
+            const retire = (observed: IsolationEnvironmentRow) =>
+              withCheckoutRemoval(observed, {}, markDestroyed => markDestroyed());
             const original = (await listByCodebase(project.id))[0];
             if (!original) throw new Error('Expected registered worktree');
             const replacement = await create({
@@ -98,7 +101,7 @@ for (const provider of ['container', 'worktree'] as const) {
               branch_name: toBranchName(original.branch_name),
             });
             expect(replacement.id).toBe(original.id);
-            await expect(markWorktreeDestroyed(original)).rejects.toThrow('changed during cleanup');
+            await expect(retire(original)).rejects.toThrow('changed during cleanup');
             await expect(
               deleteCodebase(project.id, { requireWorktreeCleanup: true })
             ).rejects.toThrow(original.id);
@@ -111,13 +114,11 @@ for (const provider of ['container', 'worktree'] as const) {
               metadata: replacement.metadata,
             });
             expect(identical.id).toBe(replacement.id);
-            await expect(markWorktreeDestroyed(replacement)).rejects.toThrow(
-              'changed during cleanup'
-            );
+            await expect(retire(replacement)).rejects.toThrow('changed during cleanup');
             await expect(
               deleteCodebase(project.id, { requireWorktreeCleanup: true })
             ).rejects.toThrow(identical.id);
-            await markWorktreeDestroyed(identical);
+            await retire(identical);
             await deleteCodebase(project.id, { requireWorktreeCleanup: true });
             expect(await getCodebase(project.id)).toBeNull();
           }

@@ -34,6 +34,7 @@ import type {
 } from './types';
 import {
   WorktreeRegistrationChangedError,
+  holderLogFields,
   sameWorktreeRegistration,
   worktreeRegistrationMetadata,
 } from './types';
@@ -541,12 +542,21 @@ export class IsolationResolver {
   }
 
   /**
-   * Best-effort retire the observed registration of a worktree whose path is gone.
+   * Best-effort retire the observed registration of a worktree whose path is gone, through
+   * the checkout lease: a registration something still holds stays active.
    * Registration conflicts must stop resolution before it clears or replaces live state.
    */
   private async markDestroyedBestEffort(env: IsolationEnvironmentRow): Promise<void> {
     try {
-      await this.store.markWorktreeDestroyed(env);
+      const removal = await this.store.withCheckoutRemoval(env, {}, markDestroyed =>
+        markDestroyed()
+      );
+      if (removal.kind === 'held') {
+        getLog().info(
+          { isolationEnvId: env.id, ...holderLogFields(removal.holder) },
+          'isolation_ghost_kept_for_holder'
+        );
+      }
     } catch (cleanupError) {
       if (cleanupError instanceof WorktreeRegistrationChangedError) throw cleanupError;
       const err = cleanupError instanceof Error ? cleanupError : new Error(String(cleanupError));
@@ -646,7 +656,7 @@ export class IsolationResolver {
       return;
     }
     try {
-      await this.store.withWorktreeRegistration(env, async markDestroyed => {
+      const removal = await this.store.withCheckoutRemoval(env, {}, async markDestroyed => {
         const removed = await removeCreatedWorktree(this.provider, env.working_path, {
           canonicalRepoPath: method.canonicalRepoPath,
           creationId: method.creationId,
@@ -654,6 +664,12 @@ export class IsolationResolver {
         });
         if (removed) await markDestroyed();
       });
+      if (removal.kind === 'held') {
+        getLog().warn(
+          { isolationEnvId: env.id, ...holderLogFields(removal.holder) },
+          'isolation_rollback_skipped_held'
+        );
+      }
     } catch (error) {
       getLog().error(
         { err: error instanceof Error ? error : new Error(String(error)), isolationEnvId: env.id },

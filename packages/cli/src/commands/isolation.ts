@@ -1,7 +1,11 @@
 /**
  * Isolation commands - list, cleanup, and complete worktrees
  */
-import type { IsolationEnvironmentRow } from '@archon/isolation/types';
+import {
+  holderLogFields,
+  type CheckoutHolder,
+  type IsolationEnvironmentRow,
+} from '@archon/isolation/types';
 import { getCodebase } from '@archon/core/db/codebases';
 import * as isolationDb from '@archon/core/db/isolation-environments';
 import { loadRepoConfig } from '@archon/core';
@@ -22,6 +26,7 @@ import {
   readWorktreeBranchCreated,
   readWorktreeCreationId,
 } from '@archon/isolation';
+import { readCheckoutHolders } from '@archon/core/db/isolation-env-users';
 import { cleanupContainerEnvironments } from '@archon/core/services/cleanup-service';
 import { listContainerEnvironments } from '@archon/core/services/cleanup/containers';
 import {
@@ -29,13 +34,9 @@ import {
   type RemoveEnvironmentResult,
 } from '@archon/core/services/cleanup/remove-environment';
 import {
-  getActiveUseBlocker,
   getCleanupRunLock,
-  getUseBlocker,
   sweepRemoteTips,
-  useBlockerLogFields,
   type RemoteTipsReader,
-  type UseBlocker,
 } from '@archon/core/services/cleanup/run-lock';
 import {
   listEnvironments,
@@ -140,9 +141,9 @@ async function reportCleanupReconciliation(): Promise<void> {
 
 type StaleEnvironment = Awaited<ReturnType<typeof isolationDb.findStaleEnvironments>>[number];
 
-function skipInUse(env: StaleEnvironment, blocker: UseBlocker): 'skipped' {
-  getLog().info({ envId: env.id, ...useBlockerLogFields(blocker) }, `skip_stale_${blocker.reason}`);
-  console.log(`  Status: Skipped — ${blocker.display}`);
+function skipInUse(env: StaleEnvironment, holder: CheckoutHolder): 'skipped' {
+  getLog().info({ envId: env.id, ...holderLogFields(holder) }, `skip_stale_${holder.reason}`);
+  console.log(`  Status: Skipped — ${holder.display}`);
   return 'skipped';
 }
 
@@ -159,9 +160,9 @@ async function cleanupStaleWorktree(
     // Same lock the cleanup-service sweeps use: a run that can still claim the
     // environment blocks removal, even when the conversation recency filter
     // marks the env stale. A failed run past the window no longer does.
+    const settlement = { kind: 'stale', staleDays: daysStale } as const;
     const lock = await getCleanupRunLock(env, toRepoPath(env.codebase_default_cwd), {
-      kind: 'stale',
-      staleDays: daysStale,
+      ...settlement,
       remoteTips,
     });
     if (lock.kind === 'locked') return skipInUse(env, lock.blocker);
@@ -174,35 +175,34 @@ async function cleanupStaleWorktree(
       return 'skipped';
     }
 
-    const removal = await isolationDb.withWorktreeRegistration<
-      { kept: UseBlocker } | { removed: Awaited<ReturnType<typeof provider.destroy>> }
-    >(env, async markDestroyed => {
-      // The lock above was read before this claim, and it released a failed run. A run that
-      // started since then is not refused by the claim, so use is read again, as
-      // removeEnvironment does: returning releases the claim and keeps the checkout.
-      const inUse = await getActiveUseBlocker(env.id);
-      if (inUse) return { kept: inUse };
-      const result = await provider.destroy(env.working_path, {
-        // A stale environment's branch is deleted only when the environment created it;
-        // an existing branch it checked out may hold commits that exist nowhere else.
-        branchName:
-          env.branch_name && readWorktreeBranchCreated(env.metadata)
-            ? toBranchName(env.branch_name)
-            : undefined,
-        canonicalRepoPath: toRepoPath(env.codebase_default_cwd),
-        creationId: readWorktreeCreationId(env.metadata) ?? undefined,
-      });
+    // The claim reads the holders again with the same release, so a run that started since
+    // the lock above keeps the checkout.
+    const removal = await isolationDb.withCheckoutRemoval(
+      env,
+      { release: settlement },
+      async markDestroyed => {
+        const result = await provider.destroy(env.working_path, {
+          // A stale environment's branch is deleted only when the environment created it;
+          // an existing branch it checked out may hold commits that exist nowhere else.
+          branchName:
+            env.branch_name && readWorktreeBranchCreated(env.metadata)
+              ? toBranchName(env.branch_name)
+              : undefined,
+          canonicalRepoPath: toRepoPath(env.codebase_default_cwd),
+          creationId: readWorktreeCreationId(env.metadata) ?? undefined,
+        });
 
-      if (!result.worktreeRemoved || !result.directoryClean) {
-        throw new Error(
-          `Worktree removal incomplete; environment retained. ${result.warnings.join('; ')}`
-        );
+        if (!result.worktreeRemoved || !result.directoryClean) {
+          throw new Error(
+            `Worktree removal incomplete; environment retained. ${result.warnings.join('; ')}`
+          );
+        }
+        await markDestroyed();
+        return result;
       }
-      await markDestroyed();
-      return { removed: result };
-    });
-    if ('kept' in removal) return skipInUse(env, removal.kept);
-    for (const warning of removal.removed.warnings) console.log(`  Warning: ${warning}`);
+    );
+    if (removal.kind === 'held') return skipInUse(env, removal.holder);
+    for (const warning of removal.result.warnings) console.log(`  Warning: ${warning}`);
     console.log(
       lock.kind === 'released'
         ? `  Status: Cleaned (failed run ${lock.runId.slice(0, 8)} released: ${lock.reason})`
@@ -440,8 +440,8 @@ async function checkCompletionLiveRun(
   blockers: string[]
 ): Promise<void> {
   try {
-    const liveRun = await getUseBlocker(env.id);
-    if (liveRun) blockers.push(liveRun.display);
+    const { holder } = await readCheckoutHolders(env.id);
+    if (holder) blockers.push(holder.display);
   } catch (error) {
     const err = error as Error;
     getLog().warn({ err, branch }, 'isolation.complete_live_run_check_failed');
