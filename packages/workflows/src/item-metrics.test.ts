@@ -14,6 +14,7 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
     outcome,
     startedAt,
     completedAt: startedAt,
+    cancelledByNode: null,
     cause: null,
     awaitingExecution: null,
     startLimit: null,

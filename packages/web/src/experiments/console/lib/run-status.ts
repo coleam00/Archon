@@ -20,6 +20,19 @@ export const statusLabel: Record<RunStatus, string> = {
   cancelled: 'Cancelled',
 };
 
+/** The label of a run its own `cancel:` node ended: no operator stopped it, so not `Cancelled`. */
+export const ENDED_BY_WORKFLOW_LABEL = 'Ended by the workflow';
+
+/**
+ * The `cancel:` node that ended the run and its reason (#6669), or null for any other run.
+ * A surface that names such a run asks here instead of repeating the condition.
+ */
+export function workflowEnding(
+  run: Pick<Run, 'status' | 'cancelledByNode'>
+): NonNullable<Run['cancelledByNode']> | null {
+  return run.status === 'cancelled' ? (run.cancelledByNode ?? null) : null;
+}
+
 /**
  * The label every surface uses to name a run's state.
  *
@@ -50,6 +63,7 @@ export function runStatusLabel(run: Run, now: number): string {
     if (stopReason?.reason !== 'process_terminated') return statusLabel.failed;
     return stopReason.signal === undefined ? 'Interrupted' : `Interrupted (${stopReason.signal})`;
   }
+  if (workflowEnding(run) !== null) return ENDED_BY_WORKFLOW_LABEL;
   if (run.status === 'paused' && run.operatorPause?.state === 'paused') return 'Paused by operator';
   if (run.status !== 'paused' || run.wait == null) return statusLabel[run.status];
   if (run.wait.kind === 'attention') return 'Waiting for action';

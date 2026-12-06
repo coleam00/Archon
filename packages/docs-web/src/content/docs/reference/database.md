@@ -124,15 +124,22 @@ A build running from inside an Archon home's `workspaces/` directory, such as a 
 - No network access (CLI and server can't share database across different hosts)
 
 Every Archon process on a machine shares one SQLite file, and SQLite lets one writer at a
-time hold its lock. When another process holds the lock past the 5-second busy timeout,
-replayable operations keep waiting instead of failing: a single statement retries, and a
-transaction rolls back and reruns from the start, with a growing pause of up to 2 seconds between
-attempts. There is no deadline, so a run whose write is waiting stays alive until the lock
-clears. While it waits, Archon logs `db.sqlite_busy_waiting` at warn level every 30
-seconds. A repeating warning points at a process that is holding the lock. Other SQLite
-errors still fail right away. Schema convergence uses the same retry policy during
-synchronous database open (`operation: 'open'`); a needed upgrade waits for the writer
-before the constructor returns.
+time hold its lock. A write transaction takes that lock when it begins (`BEGIN IMMEDIATE`),
+so it never has to roll back because another process wrote between its reads and its
+writes. The run-limit status read is the exception: it runs as a read-only snapshot that
+does not wait on another connection's writer lock. When another process holds the lock past
+the 5-second busy timeout, a statement or a write transaction's `BEGIN` keeps waiting
+instead of failing: it retries with a growing pause of up to 2 seconds between attempts.
+There is no deadline, so a run whose write is waiting stays alive until the lock clears.
+While it waits, Archon logs `db.sqlite_busy_waiting` at warn level every 30 seconds. A
+repeating warning points at a process that is holding the lock. Other SQLite errors still
+fail right away. Schema convergence uses the same retry policy during synchronous database
+open (`operation: 'open'`); a needed upgrade waits for the writer before the constructor
+returns.
+
+Each process also runs its own database calls one at a time, in order. That is a separate
+wait from the one for another connection's lock: a statement queued behind a transaction
+whose `BEGIN` is already waiting, even a read, stays queued until that transaction finishes.
 
 Worktree cleanup first claims the registration with a short write that records the
 removing process in its metadata (`worktree_removal_owner`). Git and filesystem
@@ -241,6 +248,8 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - The `observes_item` key of `metadata`, `true`, is written when a run of a workflow that declares [`observes: true`](/reference/workflow-language/#workflow-fields) is created. Such a run is not a step of its item: it is never listed as stopped, it does not close a stop, and it neither opens an end nor keeps one from holding. Older binaries ignore the key and count the run as a step
   - Nullable `parent_run_id` (#2121 Phase 2) — self-referential FK (`ON DELETE SET NULL`) linking a `workflow:` sub-run to the run that spawned it; null for top-level runs. Makes the run tree walkable (`findChildRuns`/`getRunAncestry`) for the abandon cascade and cost roll-up.
   - `conversation_id` cascades on conversation delete: a hard `DELETE` of a conversation would erase its run rows and silently drop the live-run cleanup pin for their isolation environments (#2868). Soft delete is the only supported path — a future hard-delete must resolve live runs first.
+  - The partial indexes `idx_workflow_runs_live` on `(started_at, id)` and `idx_workflow_runs_live_path` on `working_path` hold only runs that are not terminal. Resource and run-limit admission read the live runs through the first inside their write transaction, and the path lock looks up one checkout's live runs through the second, so neither reads the run history. Their predicate, and the term these reads state, names the live statuses (`status IN ('pending', 'running', 'paused')`) rather than excluding the terminal ones. SQLite uses a partial index only when the query states its predicate as written. PostgreSQL, before it has statistics for a restored or bulk-loaded history, estimates a `NOT IN` as matching nearly every row and would scan that history. The admission read of one item's live runs also names `idx_workflow_runs_live` with `INDEXED BY` on SQLite, which would otherwise search `idx_workflow_runs_item_started` through every terminal run of a long-lived item
+  - The partial index `idx_workflow_runs_wake` holds the wake pass's candidates: paused runs, and failed runs whose `scheduled_resume` (a quota resume an older binary scheduled) has a `resumeAt` and no `triggeredAt`. The 5-second wake query states that predicate as a term its branches already imply, and on SQLite names the index with `INDEXED BY`, because without `ANALYZE` statistics SQLite prefers the `status` index, and with them it scans the table
 
 - **`remote_agent_workflow_events`** - Step-level workflow event log; see [node execution records](/reference/node-execution/) for payloads and resume compatibility
   - Records step transitions, artifacts, and errors per workflow run

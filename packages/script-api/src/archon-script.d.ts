@@ -2526,6 +2526,10 @@ declare module 'archon:script' {
       readonly outcome: string | null;
       readonly startedAt: string;
       readonly completedAt: string | null;
+      readonly cancelledByNode: {
+        readonly nodeId: string;
+        readonly reason: string;
+      } | null;
       readonly observes: boolean;
       readonly cause: {
         readonly kind: 'run_ended';
@@ -3434,6 +3438,10 @@ declare module 'archon:script' {
         readonly outcome: string | null;
         readonly startedAt: string;
         readonly completedAt: string | null;
+        readonly cancelledByNode: {
+          readonly nodeId: string;
+          readonly reason: string;
+        } | null;
         readonly observes: boolean;
         readonly cause: {
           readonly kind: 'run_ended';
@@ -4299,6 +4307,10 @@ declare module 'archon:script' {
     readonly outcome: string | null;
     readonly startedAt: string;
     readonly completedAt: string | null;
+    readonly cancelledByNode: {
+      readonly nodeId: string;
+      readonly reason: string;
+    } | null;
     readonly result: {
       readonly kind: 'result';
       readonly value: unknown;

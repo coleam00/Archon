@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { rerunPath } from '../lib/rerun';
+import { workflowEnding } from '../lib/run-status';
 import { useRunActions, type RunAction } from '../lib/use-run-actions';
 import type { Run } from '../primitives/run';
 import { isLegacyAttention } from './AttentionAnswerPanel';
@@ -133,7 +134,8 @@ function RerunAction({ run }: RunActionBarProps): ReactElement | null {
     </button>
   ) : run.status === 'completed' || run.status === 'cancelled' ? (
     <span className="text-console-12 text-text-tertiary">
-      This run is {run.status}. Choose a project to start a new run.
+      This run {workflowEnding(run) === null ? `is ${run.status}` : 'was ended by the workflow'}.
+      Choose a project to start a new run.
     </span>
   ) : null;
 }

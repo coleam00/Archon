@@ -167,7 +167,12 @@ it.each(['This is the workflow summary', undefined])(
   async summary => {
     mockExecuteDagWorkflow.mockResolvedValueOnce(summary);
     const result = await startWorkflow();
-    if (!result.success || 'paused' in result || 'handedOff' in result)
+    if (
+      !result.success ||
+      'paused' in result ||
+      'handedOff' in result ||
+      'cancelledByNode' in result
+    )
       throw new Error('Expected completed result');
     expect(result.summary).toBe(summary);
   }

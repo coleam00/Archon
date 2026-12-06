@@ -32,6 +32,7 @@ export function itemOn(
         outcome: null,
         startedAt: '2026-11-20T10:00:00.000Z',
         completedAt: null,
+        cancelledByNode: null,
         cause: null,
         awaitingExecution: null,
         startLimit: null,

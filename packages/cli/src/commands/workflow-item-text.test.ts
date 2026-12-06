@@ -32,6 +32,7 @@ const read: ItemRead = {
       observes: false,
       startedAt: '2026-11-01T09:00:00.000Z',
       completedAt: '2026-11-01T09:30:00.000Z',
+      cancelledByNode: null,
       cause: null,
       awaitingExecution: null,
       startLimit: null,

@@ -398,8 +398,7 @@ function assertWindowDays(olderThanDays: number): void {
  * resumes between the select and the delete would otherwise be deleted while running, and
  * its files removed. `FOR UPDATE` makes such a resume wait for this transaction, and a resume
  * that committed first leaves its row failing the status check, so it is not selected.
- * SQLite needs no lock: a write committed after this transaction read reruns it from the
- * start. A sub-run that starts in between is the gap `NO_LIVE_DESCENDANTS` already accepts.
+ * SQLite needs no lock: the transaction holds the write lock from BEGIN. A sub-run that starts in between is the gap `NO_LIVE_DESCENDANTS` already accepts.
  */
 export async function deleteOldWorkflowRuns(
   olderThanDays: number
