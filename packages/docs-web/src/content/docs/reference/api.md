@@ -210,6 +210,22 @@ curl -X POST http://localhost:3090/api/codebases \
   -d '{"path": "/home/user/projects/my-repo"}'
 ```
 
+A path inside a git repository registers that repository at its root, so `/home/user/projects/my-repo/packages/app` registers `/home/user/projects/my-repo`. A path that is already registered exactly answers `200` with that registration. A path in no git repository is refused with `422` and nothing is registered:
+
+```json
+{ "error": "Not a git repository: /home/user/notes", "detail": "Send \"folder\": true to register it as a folder project." }
+```
+
+Send `"folder": true` to register the path as a [folder project](/guides/multi-repo-projects/), whether or not it is in a git repository:
+
+```bash
+curl -X POST http://localhost:3090/api/codebases \
+  -H "Content-Type: application/json" \
+  -d '{"path": "/home/user/notes", "folder": true}'
+```
+
+The CLI (`archon project add`, `--folder`) and chat (`/register-project`, `--folder`) follow the same rule.
+
 ### Rename a Codebase
 
 ```bash

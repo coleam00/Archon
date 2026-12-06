@@ -2,11 +2,8 @@ import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { canonicalizeProjectPath } from '@archon/paths';
 import { statSync } from 'node:fs';
-import {
-  registerRepository,
-  registerFolder,
-  ProjectRegistrationError,
-} from '@archon/core/handlers/clone';
+import { ProjectRegistrationError } from '@archon/core/handlers/clone';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { InvalidCodebaseDefaultCwdError } from '@archon/core/utils/codebase-path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { Codebase } from '@archon/core/schemas/codebase';
@@ -268,8 +265,8 @@ export async function resolveRunCodebase(
   await assertInheritedWorkflowCodebase(host, codebase?.id);
   assertRegistrationOptions(options, codebase, repoRoot);
 
-  if (codebase || !(options.folder || repoRoot)) return { codebase, registered: false };
-  return registerRunCodebase(host, projectCwd, options, repoRoot);
+  if (codebase) return { codebase, registered: false };
+  return registerRunCodebase(host, projectCwd, options);
 }
 
 /**
@@ -277,7 +274,7 @@ export async function resolveRunCodebase(
  * else the folder or repository of `cwd`. Read-only, so a lookup that must agree with
  * the run's own project (the item a fresh start takes its config from) asks it here
  * instead of resolving `cwd` a second way. `codebase` is null when nothing is registered
- * yet; `repoRoot` and the canonical `cwd` are what registration needs after that.
+ * yet; `repoRoot` checks the registration options and the canonical `cwd` is what registers.
  */
 export function findLaunchCodebase(
   host: WorkflowHost,
@@ -369,19 +366,20 @@ function assertRegistrationOptions(
   }
 }
 
-/** Register the unregistered folder or repository the run starts in. */
+/** Register the run's directory; one in no repository needs `--folder`, else stays unregistered. */
 async function registerRunCodebase(
   host: WorkflowHost,
   cwd: string,
-  options: RunCodebaseOptions,
-  repoRoot: string | null
-): Promise<{ codebase: Codebase; registered: boolean; registeredFolder?: RegisteredFolder }> {
+  options: RunCodebaseOptions
+): ReturnType<typeof resolveRunCodebase> {
   try {
-    const result = options.folder
-      ? await registerFolder(host.records.codebases, cwd)
-      : await registerRepository(host.records.codebases, repoRoot ?? cwd, {
-          baseBranch: options.registrationBaseBranch,
-        });
+    const registration = await registerLocalProject(host.records.codebases, {
+      path: cwd,
+      folder: options.folder,
+      baseBranch: options.registrationBaseBranch,
+    });
+    if (registration.status === 'not_a_repository') return { codebase: null, registered: false };
+    const { result } = registration;
     const codebase = await host.records.codebases.getCodebase(result.codebaseId);
     if (!codebase)
       throw new Error(`Registered project "${result.codebaseId}" could not be read back.`);

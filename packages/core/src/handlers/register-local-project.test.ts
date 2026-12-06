@@ -8,9 +8,10 @@ mock.module('@archon/git', () => ({
   findRepoRoot: mock<typeof findRepoRoot>(() => Promise.reject(failure)),
   trustRegisteredPath: mock(() => Promise.resolve()),
 }));
-const { detectProjectKind, ProjectKindDetectionError } = await import('./project-kind');
+const { localProjectTarget, ProjectKindDetectionError } = await import('./register-local-project');
 test('Git detection failures preserve the original cause for an existing path', async () => {
-  const error = await detectProjectKind(import.meta.dir).catch((error: unknown) => error);
+  const codebases = { findCodebaseByDefaultCwd: async () => null };
+  const error = await localProjectTarget(codebases, import.meta.dir).catch((e: unknown) => e);
   expect(error).toBeInstanceOf(ProjectKindDetectionError);
   if (!(error instanceof ProjectKindDetectionError)) throw new Error('Expected detection error');
   expect(error.cause).toBe(failure);

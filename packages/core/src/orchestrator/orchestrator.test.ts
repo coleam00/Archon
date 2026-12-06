@@ -140,6 +140,7 @@ mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   repairCodebaseRegistration: mockRepairCodebaseRegistration,
+  findCodebaseByDefaultCwd: async () => null,
 }));
 
 // Registration itself is covered in ../handlers; these tests cover how chat routes to it.
@@ -159,6 +160,15 @@ const mockRegisterRepository = mock(async (path: string, options: { name?: strin
 mock.module('../handlers/sql-registration', () => ({
   registerFolder: mockRegisterFolder,
   registerRepository: mockRegisterRepository,
+}));
+// Chat registers through the one local-path rule, which calls these two.
+const realClone = await import('../handlers/clone');
+mock.module('../handlers/clone', () => ({
+  ...realClone,
+  registerFolder: (_codebases: unknown, path: string, name?: string) =>
+    mockRegisterFolder(path, name),
+  registerRepository: (_codebases: unknown, path: string, options?: { name?: string }) =>
+    mockRegisterRepository(path, options),
 }));
 
 const mockGetActiveSession = mock<typeof SessionDb.getActiveSession>(() => Promise.resolve(null));
@@ -1520,7 +1530,8 @@ describe('orchestrator-agent handleMessage', () => {
               kind: kind === 'repo' ? 'folder' : 'repo',
             },
           ]);
-          await handleMessage(platform, 'chat-456', '/register-project my-app /new/path', {
+          const folder = kind === 'folder' ? '--folder ' : '';
+          await handleMessage(platform, 'chat-456', `/register-project ${folder}my-app /new/path`, {
             actor: operator,
           });
           expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith(mockCodebase.id, {
@@ -1548,7 +1559,7 @@ describe('orchestrator-agent handleMessage', () => {
       'GIT_TRACE2_PERF',
       'GIT_TRACE_SETUP',
     ]) {
-      test(`/register-project on a real non-git dir creates a folder project with ${trace || 'no tracing'}`, async () => {
+      test(`/register-project refuses a real non-git dir without --folder with ${trace || 'no tracing'}`, async () => {
         const projectPath = await mkdtemp(join(tmpdir(), 'archon-register-folder-'));
         const canonicalPath = await mockCanonicalizeProjectPath(projectPath);
         const previousTrace = trace ? process.env[trace] : undefined;
@@ -1561,10 +1572,11 @@ describe('orchestrator-agent handleMessage', () => {
             actor: operator,
           });
 
-          expect(mockRegisterFolder).toHaveBeenCalledWith(canonicalPath, 'my-app');
+          expect(mockRegisterFolder).not.toHaveBeenCalled();
+          expect(mockRegisterRepository).not.toHaveBeenCalled();
           expect(platform.sendMessage).toHaveBeenCalledWith(
             'chat-456',
-            expect.stringContaining('registered successfully')
+            `Not a git repository: ${canonicalPath}\nTo register it as a folder project, run /register-project --folder "my-app" "${canonicalPath}"`
           );
         } finally {
           if (trace) {
@@ -1578,7 +1590,7 @@ describe('orchestrator-agent handleMessage', () => {
 
     for (const target of ['normalTarget', 'eventTarget', 'perfTarget']) {
       for (const destination of [1, 2]) {
-        test(`/register-project registers a non-git folder with global trace2.${target}=${destination}`, async () => {
+        test(`/register-project refuses a non-git dir with global trace2.${target}=${destination}`, async () => {
           const projectPath = await mkdtemp(join(tmpdir(), 'archon-global-trace-'));
           const configPath = join(projectPath, 'gitconfig');
           const previousConfig = process.env.GIT_CONFIG_GLOBAL;
@@ -1590,13 +1602,10 @@ describe('orchestrator-agent handleMessage', () => {
             await handleMessage(platform, 'chat-456', `/register-project my-app ${projectPath}`, {
               actor: operator,
             });
-            expect(mockRegisterFolder).toHaveBeenCalledWith(
-              await mockCanonicalizeProjectPath(projectPath),
-              'my-app'
-            );
+            expect(mockRegisterFolder).not.toHaveBeenCalled();
             expect(platform.sendMessage).toHaveBeenCalledWith(
               'chat-456',
-              expect.stringContaining('registered successfully')
+              expect.stringContaining('Not a git repository')
             );
           } finally {
             if (previousConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
@@ -1660,15 +1669,20 @@ describe('orchestrator-agent handleMessage', () => {
     // exposed the split.
     test('/register-project stores exactly the shared canonicalizer output', async () => {
       const suppliedPath = await mkdtemp(join(tmpdir(), 'archon-register-supplied-'));
-      const canonicalPath = await mkdtemp(join(tmpdir(), 'archon-register-canonical-'));
+      const canonicalPath = await realpath(
+        await mkdtemp(join(tmpdir(), 'archon-register-canonical-'))
+      );
       mockCanonicalizeProjectPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
       try {
         mockExistsSync.mockReturnValue(true);
         mockListCodebases.mockResolvedValue([]);
 
-        await handleMessage(platform, 'chat-456', `/register-project my-app ${suppliedPath}`, {
-          actor: operator,
-        });
+        await handleMessage(
+          platform,
+          'chat-456',
+          `/register-project --folder my-app ${suppliedPath}`,
+          { actor: operator }
+        );
 
         expect(mockRegisterFolder).toHaveBeenCalledWith(canonicalPath, 'my-app');
       } finally {
@@ -1682,16 +1696,21 @@ describe('orchestrator-agent handleMessage', () => {
     // rejected a path that exists — and validated a different string than the one
     // it would have stored.
     test('/register-project validates the canonical path, not the raw argument', async () => {
-      const realPath = await mkdtemp(join(tmpdir(), 'archon-register-tilde-'));
+      const realPath = await realpath(await mkdtemp(join(tmpdir(), 'archon-register-tilde-')));
       mockCanonicalizeProjectPath.mockImplementationOnce(() => Promise.resolve(realPath));
       // Only the canonical path exists; the literal argument does not.
       mockExistsSync.mockImplementation(p => p.toString() === realPath);
       try {
         mockListCodebases.mockResolvedValue([]);
 
-        await handleMessage(platform, 'chat-456', '/register-project my-app ~/some-project', {
-          actor: operator,
-        });
+        await handleMessage(
+          platform,
+          'chat-456',
+          '/register-project --folder my-app ~/some-project',
+          {
+            actor: operator,
+          }
+        );
 
         expect(mockRegisterFolder).toHaveBeenCalledWith(realPath, 'my-app');
       } finally {

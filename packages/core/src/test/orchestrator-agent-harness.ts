@@ -203,6 +203,7 @@ mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   repairCodebaseRegistration: mockRepairCodebaseRegistration,
+  findCodebaseByDefaultCwd: async () => null,
   deleteCodebase: mockDeleteCodebase,
   CodebaseNotFoundError: MockCodebaseNotFoundError,
 }));
@@ -216,6 +217,15 @@ mock.module('../db/sessions', () => ({
 mock.module('../handlers/sql-registration', () => ({
   registerFolder: mockRegisterFolder,
   registerRepository: mockRegisterRepository,
+}));
+// Chat registers through the one local-path rule, which calls these two.
+const realClone = await import('../handlers/clone');
+mock.module('../handlers/clone', () => ({
+  ...realClone,
+  registerFolder: (_codebases: unknown, path: string, name?: string) =>
+    mockRegisterFolder(path, name),
+  registerRepository: (_codebases: unknown, path: string, options?: { name?: string }) =>
+    mockRegisterRepository(path, options),
 }));
 export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => ({
   command: 'help',

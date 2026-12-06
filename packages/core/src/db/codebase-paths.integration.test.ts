@@ -3,6 +3,7 @@ import { test, mock, expect, beforeEach, afterAll } from 'bun:test';
 import { mkdtemp, mkdir, realpath, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { WorktreeProvider } from '@archon/isolation';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { setPlatformPolicies } from '../platforms/registry';
@@ -71,7 +72,10 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
     { id: project.id, name: project.name, kind: 'folder', stored_default_cwd: 'projects/repo' },
   ]);
   platform.sendMessage.mockClear();
-  const repoPath = await canonicalizeProjectPath(import.meta.dir);
+  // A repository root named like the legacy path, so a repair keeps its storage.
+  const repoPath = await canonicalizeProjectPath(join(root, 'checkouts', 'db'));
+  await mkdir(repoPath, { recursive: true });
+  execFileSync('git', ['-C', repoPath, 'init', '-q']);
   const folderPath = join(root, 'plain-folder');
   await mkdir(folderPath);
   const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
@@ -89,7 +93,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
     await handleMessage(
       platform,
       'legacy-repair',
-      `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(kind === 'folder' ? repoPath : folderPath)}`,
+      `/register-project ${kind === 'folder' ? '' : '--folder '}${quoteCommandArg(project.name)} ${quoteCommandArg(kind === 'folder' ? repoPath : folderPath)}`,
       { actor: { kind: 'operator' } }
     );
     expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('would move its Archon storage');
@@ -101,7 +105,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
     await handleMessage(
       platform,
       'legacy-repair',
-      `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(sameKindPath)}`,
+      `/register-project ${kind === 'folder' ? '--folder ' : ''}${quoteCommandArg(project.name)} ${quoteCommandArg(sameKindPath)}`,
       { actor: { kind: 'operator' } }
     );
     expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');

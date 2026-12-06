@@ -99,11 +99,11 @@ const mockCloneRepository = mock(async (_url: string) => ({
   codebaseId: 'clone-uuid-1',
   alreadyExisted: false,
 }));
-const mockRegisterRepository = mock(async (_path: string) => ({
+const mockRegisterRepository = mock(async (_path: string, _options?: unknown) => ({
   codebaseId: 'register-uuid-1',
   alreadyExisted: false,
 }));
-const mockRegisterFolder = mock(async (_path: string) => ({
+const mockRegisterFolder = mock(async (_path: string, _name?: unknown, _options?: unknown) => ({
   codebaseId: 'folder-uuid-1',
   alreadyExisted: false,
 }));
@@ -125,6 +125,20 @@ const mockInspectBaseBranch = mock(
     reason: null,
   })
 );
+// Registration of a local path runs the real one rule in core and records
+// which register function it reached.
+const realClone = await import('@archon/core/handlers/clone');
+mock.module('@archon/core/handlers/clone', () => ({
+  ...realClone,
+  registerRepository: (_codebases: unknown, path: string, options: unknown) =>
+    mockRegisterRepository(path, options),
+  registerFolder: (_codebases: unknown, path: string, name: unknown, options: unknown) =>
+    mockRegisterFolder(path, name, options),
+}));
+const mockFindCodebaseByDefaultCwd = mock(
+  async (_cwd: string): Promise<MockCodebase | null> => null
+);
+
 mock.module('@archon/core', () => ({
   handleMessage: mock(async () => {}),
   getDatabaseType: () => 'sqlite',
@@ -221,6 +235,7 @@ const listed = <T extends object>(rows: T[]): (T & { item_packs: string[] })[] =
 
 mock.module('@archon/core/db/codebases', () => ({
   listCodebaseClaims: mockListCodebaseClaims,
+  findCodebaseByDefaultCwd: mockFindCodebaseByDefaultCwd,
   getCodebase: mockGetCodebase,
   deleteCodebase: mockDeleteCodebase,
   renameCodebase: mockRenameCodebase,
@@ -916,32 +931,38 @@ describe('POST /api/codebases', () => {
     expect(mockCloneRepository).not.toHaveBeenCalled();
   });
 
-  test('registers a non-git path as a folder project and returns 201', async () => {
-    // A path that is NOT a git repository → findRepoRoot resolves null → folder.
+  test('refuses a path in no git repository without the folder choice', async () => {
     mockFindRepoRoot.mockResolvedValueOnce(null);
-    mockRegisterFolder.mockImplementationOnce(async () => ({
-      codebaseId: 'folder-uuid-1',
-      alreadyExisted: false,
-    }));
-    mockGetCodebase.mockImplementationOnce(async () => ({
-      ...MOCK_CODEBASE,
-      id: 'folder-uuid-1',
-      repository_url: null,
-      kind: 'folder',
-    }));
-
-    const app = makeApp();
-    const response = await app.request('/api/codebases', {
+    const response = await makeApp().request('/api/codebases', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '/tmp/platform' }),
+      body: JSON.stringify({ path: '/tmp/notes' }),
     });
-
-    expect(response.status).toBe(201);
-    expect(mockRegisterFolder).toHaveBeenCalledWith('/tmp/platform', undefined, {
-      baseBranch: undefined,
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: 'Not a git repository: /tmp/notes',
+      detail: 'Send "folder": true to register it as a folder project.',
     });
+    expect(mockRegisterFolder).not.toHaveBeenCalled();
     expect(mockRegisterRepository).not.toHaveBeenCalled();
+    expect(mockGetCodebase).not.toHaveBeenCalled();
+  });
+
+  test('registers a repository subdirectory at the repository root', async () => {
+    mockFindRepoRoot.mockResolvedValueOnce('/home/user/my-repo');
+    mockRegisterRepository.mockResolvedValueOnce({
+      codebaseId: 'register-uuid-1',
+      alreadyExisted: false,
+    });
+    mockGetCodebase.mockResolvedValueOnce({ ...MOCK_CODEBASE, id: 'register-uuid-1' });
+    const response = await makeApp().request('/api/codebases', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: '/home/user/my-repo/packages/app' }),
+    });
+    expect(response.status).toBe(201);
+    expect(mockRegisterRepository).toHaveBeenCalledWith('/home/user/my-repo', expect.anything());
+    expect(mockRegisterFolder).not.toHaveBeenCalled();
   });
 
   test('when findRepoRoot throws for a missing path, returns 400 without registration', async () => {
