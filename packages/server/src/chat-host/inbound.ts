@@ -13,6 +13,7 @@ import {
   type ConversationLockManager,
 } from '@archon/core';
 import * as userDb from '@archon/core/db/users';
+import { parseAllowlist } from '@archon/core/utils/allowlist';
 import * as workflowDb from '@archon/core/db/workflows';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import {
@@ -84,24 +85,15 @@ export function registerChatInbound(
   lockManager: ConversationLockManager,
   platforms: ReadonlyMap<string, IWorkflowPlatform>
 ): void {
-  const configured = descriptor.allowlist
-    ? process.env[descriptor.allowlist.envVar]?.trim()
-    : undefined;
-  const allowed = new Set(
-    configured
-      ?.split(',')
-      .map(id => id.trim())
-      .filter(Boolean)
+  const allowlist = parseAllowlist(
+    descriptor.allowlist ? process.env[descriptor.allowlist.envVar] : undefined
   );
-  // Only an unset or empty allowlist is open. One that names no valid entry, such as
-  // " , ", is a misconfiguration, and refusing everyone is the safe reading of it.
-  const open = !configured;
-  if (!open && allowed.size === 0)
+  if (allowlist.misconfigured)
     getLog().warn(
       { plugin: descriptor.id, envVar: descriptor.allowlist?.envVar },
       'chat.allowlist_no_valid_entry'
     );
-  const isAllowed = (id: string): boolean => open || allowed.has(id);
+  const isAllowed = (id: string): boolean => allowlist.allows(id);
   const actorFor = async (sender: {
     platformUserId: string;
     displayName?: string;

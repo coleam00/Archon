@@ -441,6 +441,22 @@ describe('GitHubAdapter', () => {
       expect(handleMessageSpy).not.toHaveBeenCalled();
     });
 
+    test('an allowlist that names no valid user rejects every sender', async () => {
+      process.env.GITHUB_ALLOWED_USERS = ' , ';
+      adapter = new GitHubAdapter(
+        { kind: 'pat', token: 'fake-token-for-testing' },
+        'fake-webhook-secret',
+        mockLockManager,
+        'archon'
+      );
+      await receive('installation', { sender: { login: 'user123' } });
+      expect(mockLogger.info).toHaveBeenCalledWith(
+        { platform: 'github' },
+        'github.unauthorized_webhook'
+      );
+      expect(handleMessageSpy).not.toHaveBeenCalled();
+    });
+
     test('rejects invalid signatures before parsing or checking repository shape', async () => {
       expect(
         await adapter.receiveWebhook('invalid json', 'sha256=invalid', 'id', 'installation')
