@@ -193,6 +193,46 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     }
   });
 
+  test('run-route admission refuses a worktree-disabled adoption before verifying the reused worktree', async () => {
+    const { verifyWorktreeOwnership } = await import('@archon/git');
+    const environment = makeIsolationEnvironment({ working_path: '/wt/adopted' });
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockStartWorkflow.mockReturnValueOnce(
+      Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled: false }))
+    );
+    mockResolveWorkflowAdoption.mockResolvedValueOnce({
+      adoptedRun: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
+      lane: { kind: 'reuse-worktree', environment },
+    });
+    const ownership = verifyWorktreeOwnership as ReturnType<typeof mock>;
+    ownership.mockClear();
+    ownership.mockRejectedValue(
+      new GitFailure('adoption_refused', 'Cannot adopt /wt/adopted: not this repository.')
+    );
+
+    try {
+      const refusal = await workflowStartRefusal({
+        conversationId: 'conv-1',
+        conversation: makeDispatchConversation(),
+        workflowName: 'test-workflow',
+        inputs: undefined,
+        declaredContinuation: {
+          run: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
+          stamp: { mode: 'adopt' },
+        },
+        actor: operator,
+      });
+
+      expect(refusal).toContain('disables worktrees');
+      expect(ownership).not.toHaveBeenCalled();
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    } finally {
+      ownership.mockClear();
+      ownership.mockImplementation(async () => {});
+    }
+  });
+
   // A start that declares another run's continuation starts fresh, so the dispatch refuses it
   // where the conversation would continue a run or list several (#6678). The run route must
   // give that refusal before it saves the message or attachments, not answer "accepted".

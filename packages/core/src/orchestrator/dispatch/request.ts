@@ -7,7 +7,11 @@ import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowDb from '../../db/workflows';
 import { RunActionForbiddenError } from '../../operations/run-authorization';
-import { resolveWorkflowAdoption, WorkflowAdoptionError } from '../../operations/workflow-adoption';
+import {
+  assertAdoptionWorktreePolicy,
+  resolveWorkflowAdoption,
+  WorkflowAdoptionError,
+} from '../../operations/workflow-adoption';
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 import type { WorkflowRequest } from '../../types';
 import { resolveRunWorkflow } from '../../workflows/resolve-run-workflow';
@@ -44,24 +48,6 @@ export async function resolveRequestedWorkflow(
     return resolved.workflow;
   }
   return request.definition;
-}
-
-/**
- * A lane other than in-place inherits a worktree or branch estate; a workflow that opted out of
- * worktrees runs in the parent checkout and has nothing to inherit, so honoring the adoption
- * would mean silently dropping the lane. `workflow` is the definition this start resolved, so
- * admission and dispatch refuse the same adoption with the same reason.
- */
-export function assertAdoptionWorktreePolicy(
-  { adoptedRun, lane }: NonNullable<DispatchAdoption>,
-  workflow: Pick<ResolvedWorkflow, 'name' | 'worktree'>
-): void {
-  if (lane.kind === 'in-place' || workflow.worktree?.enabled !== false) return;
-  throw new WorkflowAdoptionError(
-    `Cannot adopt run '${adoptedRun.id}': workflow '${workflow.name}' disables ` +
-      'worktrees, so there is no worktree or branch estate to inherit. ' +
-      'Drop the adoption or run a worktree-isolated workflow.'
-  );
 }
 
 export async function resolveDispatchAdoption(

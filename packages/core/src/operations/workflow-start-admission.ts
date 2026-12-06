@@ -8,7 +8,6 @@ import { judgeSignatureGates } from '../orchestrator/dispatch/gates';
 import {
   declaredContinuationConflict,
   dispatchAnswersContinuation,
-  assertAdoptionWorktreePolicy,
   readContinuation,
 } from '../orchestrator/dispatch/request';
 import type { DispatchScope } from '../orchestrator/dispatch/scope';
@@ -17,6 +16,7 @@ import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { createWorkflowDeps } from '../workflows/store-adapter';
 import type { RunActor } from './run-authorization';
 import {
+  assertAdoptionWorktreePolicy,
   resolveRegisteredWorktree,
   resolveWorkflowAdoption,
   WorkflowAdoptionError,
@@ -63,6 +63,7 @@ async function adoptionRefusal(
       codebasePath: codebase?.default_cwd,
       codebaseKind: codebase?.kind ?? null,
     });
+    assertAdoptionWorktreePolicy(adoption, workflow);
     if (adoption.lane.kind === 'reuse-worktree') {
       if (!codebase)
         throw new WorkflowAdoptionError(
@@ -74,7 +75,6 @@ async function adoptionRefusal(
         toRepoPath(codebase.default_cwd)
       );
     }
-    assertAdoptionWorktreePolicy(adoption, workflow);
     return undefined;
   } catch (error) {
     if (error instanceof WorkflowAdoptionError || error instanceof GitFailure) return error.message;

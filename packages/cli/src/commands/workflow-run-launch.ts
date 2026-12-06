@@ -13,6 +13,7 @@ import { toPersistedMessageMetadata } from '@archon/core/types';
 import {
   type AdoptionLane,
   adoptRegisteredWorktree,
+  assertAdoptionWorktreePolicy,
 } from '@archon/core/operations/workflow-adoption';
 import {
   configureWorktreeIsolation,
@@ -112,7 +113,10 @@ export async function launchDetachedOwnedRun(
 
   // Adoption resolution is read-only; the child re-resolves against the live checkout.
   const declaration = await resolveContinuationDeclaration(host, options, detachCodebase);
-  if (declaration && 'lane' in declaration) admission.aiConfigurationRun = declaration.adoptedRun;
+  if (declaration && 'lane' in declaration) {
+    assertAdoptionWorktreePolicy(declaration, admission.workflow);
+    admission.aiConfigurationRun = declaration.adoptedRun;
+  }
   // The item's landing branch is checked here so a missing one refuses before `Started`;
   // the child resolves it again when it cuts the worktree.
   const base = await resolveLaunchBase(host, options.item, admission, detachCodebase, declaration);
@@ -381,6 +385,7 @@ async function bindContinuationLane(
     runsIsolatedCheckout: false,
   };
   if (declaration && 'lane' in declaration && codebase) {
+    assertAdoptionWorktreePolicy(declaration, admission.workflow);
     admission.aiConfigurationRun = declaration.adoptedRun;
     await bindAdoptionLane(request, admission, declaration, codebase, workspace, continuation);
   } else if (declaration && 'superseded' in declaration) {

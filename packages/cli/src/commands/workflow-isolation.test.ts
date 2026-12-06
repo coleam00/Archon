@@ -285,7 +285,7 @@ describe('run codebase resolution', () => {
         async (path: string) => (path === childRoot ? child : path === '/parent' ? parent : null)
       );
       mockDiscoverWorkflowsWithConfig.mockResolvedValue({
-        workflows: [makeTestWorkflowWithSource({ name: 'probe', worktree: { enabled: false } })],
+        workflows: [makeTestWorkflowWithSource({ name: 'probe' })],
         errors: [],
       });
       (resolveWorkflowAdoption as ReturnType<typeof mock>).mockResolvedValueOnce({
