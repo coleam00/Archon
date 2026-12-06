@@ -57,7 +57,11 @@ export const mockReadFile = mock((_path?: unknown): Promise<string> => Promise.r
 export const mockRm = mock((_path?: unknown): Promise<void> => Promise.resolve());
 // create() requires the registered project path to be a directory.
 const mockStat = mock((_path?: unknown) => Promise.resolve({ isDirectory: () => true }));
+const realFsPromises = await import('node:fs/promises');
+
 mock.module('node:fs/promises', () => ({
+  // The real module first, so an export this mock does not name keeps its implementation.
+  ...realFsPromises,
   access: mockAccess,
   lstat: mockLstat,
   readFile: mockReadFile,
