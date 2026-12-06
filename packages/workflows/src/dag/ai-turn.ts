@@ -116,8 +116,9 @@ export interface StructuredOutputPass {
  * the source.
  *
  * A 'same-session' correction (`correctionThreadId` set) continues the thread the failed
- * answer ended in, so the agent's work is kept and the thread stays the node's. It wins
- * over a named fork: the correction continues the fork, it does not fork the source again.
+ * answer ended in, so the agent's work is kept and the thread stays the node's. A named
+ * fork never sets it: a later resumer continues the node's session, so every pass forks
+ * the fixed starting point instead of keeping a rejected answer (#6470).
  */
 export function structuredOutputPass(
   reaskAttempt: number,

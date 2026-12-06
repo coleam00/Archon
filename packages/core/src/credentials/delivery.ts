@@ -11,7 +11,7 @@
  * Credential ids are upstream-vendor keyed (`anthropic`, `openai`,
  * `github-copilot`, plus the Pi backend ids) — NOT agent ids: one credential
  * can serve multiple agents (an `anthropic` key powers Claude Code, Pi's
- * anthropic backend, and OpenCode). Legacy agent-keyed ids (`claude`/`codex`/
+ * anthropic backend). Legacy agent-keyed ids (`claude`/`codex`/
  * `copilot`) are normalized via {@link normalizeCredentialVendor}; stored rows
  * are migrated at startup (see migrations/000_combined.sql + the SQLite
  * adapter's migrateColumns).

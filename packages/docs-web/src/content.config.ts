@@ -27,7 +27,7 @@ export const collections = {
          *
          * - getting-started: Onboarding, installation, first steps
          * - guides: How-to guides for users (workflows, commands, node features)
-         * - adapters: Platform adapter setup (Slack, Telegram, GitHub, Discord, Web)
+         * - adapters: Platform adapter setup (Slack, GitHub, Web)
          * - deployment: Running in production (Docker, cloud, Windows)
          * - reference: Technical reference (architecture, CLI, commands, database, API)
          * - contributing: Developer guides (internals, DX, releasing, testing)

@@ -184,9 +184,6 @@
       "src/routes/webhooks.test.ts"
     ],
     [
-      "src/discord-mention.test.ts"
-    ],
-    [
       "src/host-command.test.ts"
     ],
     [

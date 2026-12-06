@@ -3,12 +3,10 @@ import {
   registerCommunityProviders,
   registerInProcessProviders,
 } from './in-process';
-import { describe, test, expect, beforeEach, mock, spyOn } from 'bun:test';
-import * as paths from '@archon/paths';
+import { describe, test, expect, beforeEach, mock } from 'bun:test';
 import {
   providerRegistry,
   getAgentProvider,
-  setDeprecationReporter,
   getProviderCapabilities,
   registerProvider,
   getRegistration,
@@ -18,19 +16,8 @@ import {
   clearRegistry,
 } from './registry';
 import { registerPiProvider } from './community/pi/registration';
-import { registerCopilotProvider } from './community/copilot/registration';
-import { registerOpencodeProvider } from './community/opencode/registration';
-import { deprecatedChatProviderNotice, deprecatedNotice } from './community/deprecation';
 import type { ProviderRegistration, IAgentProvider } from './types';
 import { EFFORT_LADDER, UnknownProviderError } from '@archon/provider-contract';
-
-// The registry creates its logger on first use and keeps it; hand it one this file can
-// observe. Module scope, so the spy is in place before any test makes the registry log.
-const registryLog = paths.createLogger('provider.registry');
-const realCreateLogger = paths.createLogger;
-spyOn(paths, 'createLogger').mockImplementation(module =>
-  module === 'provider.registry' ? registryLog : realCreateLogger(module)
-);
 
 /** Minimal mock provider for testing registration. */
 function makeMockProvider(id: string): IAgentProvider {
@@ -125,43 +112,23 @@ describe('registry', () => {
       );
     });
 
+    test('a removed bundled provider says it was removed and how to bring it back', () => {
+      for (const id of ['copilot', 'opencode']) {
+        expect(() => getAgentProvider(id)).toThrow(
+          `Provider '${id}' was removed from Archon. To keep using it, install a community ` +
+            `provider plugin that registers '${id}'`
+        );
+      }
+      // A plugin that registers the id takes it over.
+      registerProvider(makeMockRegistration('copilot'));
+      expect(getAgentProvider('copilot').getType()).toBe('copilot');
+    });
+
     test('each call returns new instance', () => {
       const provider1 = getAgentProvider('claude');
       const provider2 = getAgentProvider('claude');
 
       expect(provider1).not.toBe(provider2);
-    });
-
-    test('logs a deprecated provider once per process, however often it is resolved', () => {
-      registerProvider(makeMockRegistration('old', { deprecationNotice: 'old is deprecated' }));
-      const warn = spyOn(registryLog, 'warn').mockImplementation(() => undefined);
-      try {
-        getAgentProvider('old');
-        getAgentProvider('old');
-        getAgentProvider('claude');
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn).toHaveBeenCalledWith(
-          { provider: 'old', notice: 'old is deprecated' },
-          'provider.deprecated'
-        );
-      } finally {
-        warn.mockRestore();
-      }
-    });
-
-    test("a host's deprecation reporter replaces the log line, once per process", () => {
-      registerProvider(makeMockRegistration('old', { deprecationNotice: 'old is deprecated' }));
-      const report = mock((_provider: string, _notice: string) => undefined);
-      const warn = spyOn(registryLog, 'warn').mockImplementation(() => undefined);
-      try {
-        setDeprecationReporter(report);
-        getAgentProvider('old');
-        getAgentProvider('old');
-        expect(report.mock.calls).toEqual([['old', 'old is deprecated']]);
-        expect(warn).not.toHaveBeenCalled();
-      } finally {
-        warn.mockRestore();
-      }
     });
   });
 
@@ -373,38 +340,6 @@ describe('registry', () => {
     });
   });
 
-  describe('registerCommunityProviders (aggregator)', () => {
-    test('only OpenCode and Copilot are deprecated', () => {
-      registerCommunityProviders();
-      const deprecated = getRegisteredProviders()
-        .filter(p => p.deprecationNotice)
-        .map(p => p.id)
-        .sort();
-      expect(deprecated).toEqual(['copilot', 'opencode']);
-    });
-
-    test('deprecated providers say no maintainer owns them, without a removal date', () => {
-      registerCommunityProviders();
-      expect(deprecatedNotice('Copilot')).toBe(
-        'Copilot is deprecated: no Archon maintainer owns it. It keeps working, but fixes are ' +
-          'not guaranteed. For a version you control, build your own plugin: ' +
-          'https://archon.diy/guides/publishing-plugins/'
-      );
-      expect(getRegistration('copilot').deprecationNotice).toBe(
-        deprecatedChatProviderNotice('Copilot')
-      );
-      expect(getRegistration('opencode').deprecationNotice).toBe(
-        deprecatedChatProviderNotice('OpenCode')
-      );
-      for (const provider of ['copilot', 'opencode']) {
-        const notice = getRegistration(provider).deprecationNotice;
-        expect(notice).toContain('headless');
-        expect(notice).toContain('CLI identity');
-        expect(notice).toContain('do not deliver progress or results');
-      }
-    });
-  });
-
   describe('registerPiProvider (community provider)', () => {
     test('declares v2 capabilities (effort, tools, skills, sessionResume, envInjection, structuredOutput, costReporting supported)', () => {
       registerPiProvider();
@@ -429,45 +364,6 @@ describe('registry', () => {
       expect(caps.sandbox).toBe(false);
     });
   });
-
-  describe('registerOpencodeProvider (community provider)', () => {
-    test('declares capabilities (sessionResume, structuredOutput, agents, toolRestrictions, costReporting supported; untranslated node fields and env injection stay off)', () => {
-      registerOpencodeProvider();
-      const caps = getProviderCapabilities('opencode');
-      expect(caps.sessionResume).toBe(true);
-      expect(caps.mcp).toBe(false);
-      expect(caps.structuredOutput).toBe('enforced');
-      expect(caps.envInjection).toBe(false);
-      expect(caps.hooks).toBe(false);
-      expect(caps.skills).toBe(false);
-      expect(caps.agents).toBe(true);
-      expect(caps.toolRestrictions).toBe(true);
-      expect(caps.effortControl).toBe(false);
-      expect(caps.costControl).toBe(false);
-      expect(caps.costReporting).toBe(true);
-      expect(caps.fallbackModel).toBe(false);
-      expect(caps.sandbox).toBe(false);
-    });
-  });
-
-  describe('registerCopilotProvider (community provider)', () => {
-    test('declares conservative capabilities', () => {
-      registerCopilotProvider();
-      const caps = getProviderCapabilities('copilot');
-      expect(caps.sessionResume).toBe(true);
-      expect(caps.envInjection).toBe(true);
-      expect(caps.effortControl).toBe(true);
-      expect(caps.mcp).toBe(true);
-      expect(caps.hooks).toBe(false);
-      expect(caps.skills).toBe(true);
-      expect(caps.toolRestrictions).toBe(true);
-      expect(caps.structuredOutput).toBe('best-effort');
-      expect(caps.agents).toBe(true);
-      expect(caps.costReporting).toBe(false);
-      expect(caps.fallbackModel).toBe(false);
-      expect(caps.sandbox).toBe(false);
-    });
-  });
 });
 
 describe('credential vendor mapping', () => {
@@ -480,7 +376,6 @@ describe('credential vendor mapping', () => {
     for (const [id, vendor] of [
       ['claude', 'anthropic'],
       ['codex', 'openai'],
-      ['copilot', 'github-copilot'],
     ]) {
       const catalog = getRegistration(id).credentials;
       expect(catalog.vendorFor(undefined)).toBe(vendor);
@@ -499,12 +394,9 @@ describe('credential vendor mapping', () => {
     expect(vendorFor('broken')).toBeUndefined();
     expect(vendorFor(undefined)).toBeUndefined();
   });
-  test('OpenCode has no stored-credential mapping', () => {
-    expect(getRegistration('opencode').credentials.vendorFor('anthropic/claude')).toBeUndefined();
-  });
 });
 
-test('in-process registration includes maintained and transition providers and their factories build them', () => {
+test('in-process registration includes the maintained providers and their factories build them', () => {
   clearRegistry();
   registerInProcessProviders();
   registerInProcessProviders();
@@ -512,7 +404,7 @@ test('in-process registration includes maintained and transition providers and t
     getRegisteredProviders()
       .map(provider => provider.id)
       .sort()
-  ).toEqual(['claude', 'codex', 'copilot', 'opencode', 'pi']);
+  ).toEqual(['claude', 'codex', 'pi']);
   for (const registration of getRegisteredProviders()) {
     const provider = registration.factory();
     expect(provider.getType()).toBe(registration.id);

@@ -135,7 +135,7 @@ export interface IPlatformAdapter {
    * Returns the thread's conversation ID to use for subsequent messages.
    *
    * @param originalConversationId - The conversation ID from the triggering message
-   * @param messageContext - Platform-specific context (e.g., Discord Message, Slack event)
+   * @param messageContext - Platform-specific context (e.g., a Slack event)
    * @returns Thread conversation ID (may be same as original if already in thread)
    */
   ensureThread(originalConversationId: string, messageContext?: unknown): Promise<string>;
@@ -146,7 +146,7 @@ export interface IPlatformAdapter {
   getStreamingMode(): 'stream' | 'batch';
 
   /**
-   * Get the platform type identifier (e.g., 'telegram', 'github', 'slack')
+   * Get the platform type identifier (e.g., 'web', 'github', 'slack')
    */
   getPlatformType(): string;
 
@@ -163,7 +163,7 @@ export interface IPlatformAdapter {
   /**
    * Optional: Send a structured event (a tool call, a result, a status line or a dispatch) to the platform.
    * Only implemented by adapters that can display rich structured data (e.g., Web UI).
-   * Other adapters (Telegram, Slack) continue using sendMessage() for formatted text.
+   * Other adapters (Slack) continue using sendMessage() for formatted text.
    */
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
 

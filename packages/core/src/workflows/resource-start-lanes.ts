@@ -19,10 +19,12 @@ import {
   readPrHead,
   readResourceStartReceiptId,
   startCause,
+  type StartCause,
   type CheckoutHandoff,
   type CheckoutHandoffRunMetadata,
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
+import type { ExecuteWorkflowOptions } from '@archon/workflows/executor';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
@@ -287,15 +289,15 @@ async function continueLane(
 /**
  * A start its asks' answers caused takes the asking run's checkout only while the worktree
  * that holds it is still there: settling checked it, and a start that runs later checks it
- * again, so neither lane recreates it from the branch. Other hand-offs may recreate it.
+ * again, so neither lane recreates it from the branch. Other hand-offs may recreate it. A
+ * start a limit requested in place of a refused one took that start's hand-off, so the
+ * refused start's cause decides.
  */
 async function assertAskingWorktree(
   host: WorkflowHost,
   run: Pick<WorkflowRun, 'metadata'>
 ): Promise<void> {
-  const receiptId = readResourceStartReceiptId(run.metadata);
-  const receipt = receiptId ? await host.deps.store.getStartReceipt(receiptId) : null;
-  const cause = receipt ? startCause(receipt) : null;
+  const cause = await handoffCause(host, readResourceStartReceiptId(run.metadata));
   if (cause?.kind !== 'asks_settled') return;
   const asking = await host.deps.store.getWorkflowRun(cause.runId);
   const recorded = asking ? readAsksCheckout(asking) : undefined;
@@ -309,6 +311,16 @@ async function assertAskingWorktree(
     );
 }
 
+/** The cause of the start receipt `receiptId`, or of the start an at-limit start replaced. */
+async function handoffCause(
+  host: WorkflowHost,
+  receiptId: string | undefined
+): Promise<StartCause | null> {
+  const receipt = receiptId ? await host.deps.store.getStartReceipt(receiptId) : null;
+  const cause = receipt ? startCause(receipt) : null;
+  return cause?.kind === 'start_limit' ? handoffCause(host, cause.receiptId) : cause;
+}
+
 export interface ExecutionLane {
   cwd: string;
   /** Absent for an in-place run. */
@@ -316,6 +328,22 @@ export interface ExecutionLane {
   cutFromCommit?: string;
   resolvedBaseBranch?: string;
   ownedWorktree?: OwnedWorktree;
+}
+
+/** What the engine learns about the checkout from the lane its run was placed in. */
+export function executionLaneOptions(
+  lane: ExecutionLane
+): Pick<
+  ExecuteWorkflowOptions,
+  'ownedWorktree' | 'worktreeEnvId' | 'cutFromCommit' | 'resolvedBaseBranch'
+> {
+  return {
+    ownedWorktree: lane.ownedWorktree,
+    // Set only for a worktree lane: the registered environment whose checkout is `cwd`.
+    worktreeEnvId: lane.envId,
+    ...(lane.cutFromCommit !== undefined ? { cutFromCommit: lane.cutFromCommit } : {}),
+    resolvedBaseBranch: lane.resolvedBaseBranch,
+  };
 }
 
 /** Lay out the lane an admitted run was prepared with. */

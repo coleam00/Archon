@@ -1,5 +1,5 @@
 // How the config layers combine: defaults, then global, then repo, then environment.
-import { installedProviders, missingProviderMessage } from '@archon/provider-contract';
+import { missingProviderMessage } from '@archon/provider-contract';
 import { providerRegistry, getRegisteredProviders, isRegisteredProvider } from '@archon/providers';
 import {
   DEFAULT_STALL_MESSAGE_LIMIT,
@@ -88,7 +88,6 @@ export function mergeAssistantDefaults(
  */
 export function getDefaults(): MergedConfig {
   const providers = getRegisteredProviders();
-  const installed = installedProviders(providerRegistry);
   const registeredAssistants: AssistantDefaults = { claude: {}, codex: {} };
   for (const provider of providers) {
     if (!(provider.id in registeredAssistants)) {
@@ -103,7 +102,7 @@ export function getDefaults(): MergedConfig {
 
   return {
     botName: 'Archon',
-    assistant: installed.length === 1 ? installed[0].id : undefined,
+    assistant: providers.length === 1 ? providers[0].id : undefined,
     assistants: registeredAssistants,
     streaming,
     attentionNotices: [],

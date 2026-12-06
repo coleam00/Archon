@@ -139,7 +139,7 @@ export default defineConfig({
             },
             {
               label: 'Adapters',
-              description: 'Platform integrations (GitHub, Slack, Discord, etc.)',
+              description: 'Platform integrations (GitHub, Slack, Web UI)',
               paths: ['adapters/**'],
             },
             {

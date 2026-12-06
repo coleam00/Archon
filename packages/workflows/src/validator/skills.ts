@@ -36,48 +36,35 @@ export async function validateSkills(
   validation: ResourceValidation,
   scope: NodeValidation
 ): Promise<void> {
-  const { node, provider, capabilities } = scope;
+  const { node, capabilities } = scope;
   if (!('skills' in node) || !Array.isArray(node.skills)) return;
-  const declared = node.skills.map(skill => skillDeclaration(skill));
   // Only validate filesystem names when the provider actually consumes the
   // YAML list. In particular, Codex's native roots/metadata rules do not
   // match Archon's shared four-root resolver, so accepting a `.claude`
-  // match here would falsely imply that Codex can invoke it.
-  if (capabilities?.skills !== false) {
-    const skillScope = nodeSkillScope(validation, scope);
-    const withheld = new Set(
-      resolveNodeSkills(node.skills, true, {
-        cwd: validation.cwd,
-        discovery: skillScope.discovery,
-        env: skillScope.env,
-        sources: skillScope.sources,
-      }).unavailable.map(entry => entry.name)
-    );
-    for (const skill of declared) {
-      if (skill.optional && withheld.has(skill.name)) continue;
-      await validateSkill(validation, scope, skillScope, skill.name);
-    }
-  }
-
-  if (capabilities?.skills === false && declared.some(skill => !skill.optional)) {
-    validation.issues.push({
-      level: 'error',
-      nodeId: node.id,
-      field: 'skills',
-      message: `Provider '${provider}' cannot load named skills — the run would fail before any node starts`,
-      hint:
-        provider === 'codex'
-          ? 'Remove the skills field and invoke an installed Codex skill explicitly in the command or prompt with $skill-name'
-          : 'Remove the skills field or switch to a provider whose skills capability is true',
-    });
+  // match here would falsely imply that Codex can invoke it. A required name
+  // on such a provider is `validateProviderCapabilities`'s error.
+  if (capabilities?.skills === false) return;
+  const skillScope = nodeSkillScope(validation, scope);
+  const withheld = new Set(
+    resolveNodeSkills(node.skills, true, {
+      cwd: validation.cwd,
+      discovery: skillScope.discovery,
+      env: skillScope.env,
+      sources: skillScope.sources,
+    }).unavailable.map(entry => entry.name)
+  );
+  for (const skill of node.skills.map(entry => skillDeclaration(entry))) {
+    if (skill.optional && withheld.has(skill.name)) continue;
+    await validateSkill(validation, scope, skillScope, skill.name);
   }
 }
 
 function nodeSkillScope(
   validation: ResourceValidation,
-  { node, provider, descriptor, capabilities }: NodeValidation
+  { node, invocation, descriptor, capabilities }: NodeValidation
 ): SkillScope {
   const { cwd, config } = validation;
+  const provider = invocation?.provider;
   const discovery = descriptor?.skillDiscovery;
   const env = config?.env;
   const nodeSources = 'settingSources' in node ? node.settingSources : undefined;
@@ -96,7 +83,7 @@ function nodeSkillScope(
 
 async function validateSkill(
   validation: ResourceValidation,
-  { node, provider, descriptor, capabilities }: NodeValidation,
+  { node, invocation, descriptor, capabilities }: NodeValidation,
   { discovery, env, searchRoots, projectRoots }: SkillScope,
   skillName: string
 ): Promise<void> {
@@ -129,7 +116,7 @@ async function validateSkill(
     ).length > 0;
 
   if (installedButUnusable) {
-    const displayName = descriptor?.displayName ?? provider;
+    const displayName = descriptor?.displayName ?? invocation?.provider;
     const everyDeclaredRoot = declaredSkillRoots(discovery, cwd, { env });
     issues.push({
       level: 'error',
