@@ -4555,7 +4555,7 @@ nodes:
 
 A list is how a bundled workflow names the concern each node serves without requiring you to configure it. Set the alias persistently with `archon ai alias set @reviewer codex gpt-6.1-sol`, or for one run with `archon workflow run ... --model @reviewer=codex/gpt-6.1-sol`. A run binding of an alias that no config defines must name its provider.
 
-Tier and alias refs resolve to a provider, model and optional `effort`. If a workflow or node sets `provider:` and a model ref that resolves to a different provider, Archon warns and uses the provider from the resolved preset; `archon validate workflows` reports the same warning. Literal model strings keep the normal provider chain (`node.provider ?? workflow.provider ?? config.assistant`).
+Tier and alias refs resolve to a provider, model and optional `effort`. If a workflow or node sets `provider:` and a model ref that resolves to a different provider, Archon warns and uses the provider from the resolved preset; `archon validate workflows` reports the same warning. A conflict set at workflow level is reported once for the workflow, not for each node that inherits it. Literal model strings keep the normal provider chain (`node.provider ?? workflow.provider ?? config.assistant`).
 
 Archon keeps no allow-list of literal model ids. The provider's API decides at request time, and a rejected id fails the node with the SDK's error. Pair a provider-specific literal with an explicit `provider:` on the workflow or node, and use tiers for cross-provider defaults. Claude accepts family aliases such as `sonnet`, full model ids, context-window forms such as `opus[1m]`, and `inherit` to reuse the previous session's model. Pi model refs take the form `<backend>/<model-id>`, such as `google/gemini-2.5-pro`.
 

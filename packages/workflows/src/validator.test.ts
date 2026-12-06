@@ -29,6 +29,7 @@ import {
 import type { WorkflowDefinition, DagNode } from './schemas';
 import { dagNodeSchema } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
+import { assertRunCapabilities } from './dag/capability-preflight';
 import { makeTestWorkflow } from './test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { formatPackagedResourceReference } from './packaged-workflow';
@@ -2804,19 +2805,92 @@ describe('validateWorkflowResources — what the run decides about the resolved 
   const summary = (issues: Awaited<ReturnType<typeof validate>>) =>
     issues.map(({ level, nodeId, field }) => ({ level, nodeId, field }));
 
-  test('a provider its model ref overrides is a provider warning, at node and workflow level', async () => {
-    const nodeLevel = await validate([
+  /** Write the workflow files and return one as discovery loads it. */
+  async function discover(files: Record<string, string[]>, name: string) {
+    const dir = join(tmpDir, '.archon', 'workflows');
+    await mkdir(dir, { recursive: true });
+    for (const [file, lines] of Object.entries(files)) {
+      await writeFile(join(dir, file), lines.join('\n'));
+    }
+    const catalog = await discoverWorkflows(tmpDir, { providers: registry, loadDefaults: false });
+    const found = catalog.workflows.find(entry => entry.workflow.name === name);
+    if (!found) throw new Error(`${name} not discovered: ${JSON.stringify(catalog.errors)}`);
+    return found.workflow;
+  }
+
+  const fanOutParent = [
+    'name: parent',
+    'description: d',
+    'nodes:',
+    '  - id: list',
+    `    bash: echo '["a"]'`,
+    '  - id: fan',
+    '    include: block',
+    '    depends_on: [list]',
+    '    fan_out: { items: $list.output, as: item }',
+  ];
+  const block = (...work: string[]) => [
+    'name: block',
+    'description: d',
+    'nodes:',
+    '  - id: work',
+    '    prompt: work',
+    ...work.map(line => `    ${line}`),
+  ];
+
+  /** Validate a discovered workflow and run its run-start preflight on the same provider. */
+  async function validateAndStart(
+    workflow: Awaited<ReturnType<typeof discover>>,
+    provider: string
+  ) {
+    const issues = await validateWorkflowResources(
+      workflow,
+      tmpDir,
+      registry,
+      { aliases },
+      provider
+    );
+    const runStart = () =>
+      assertRunCapabilities(
+        registry,
+        workflow,
+        provider,
+        buildAiProfile(provider, { repoAliases: aliases }),
+        { kind: 'host' }
+      );
+    return { issues, runStart };
+  }
+
+  test('a provider its model ref overrides is a provider warning on the node that declares it', async () => {
+    const issues = await validate([
       { id: 'step', prompt: 'Write.', provider: 'pi', model: '@claude' },
     ]);
-    const workflowLevel = await validate([{ id: 'step', prompt: 'Write.' }], {
-      provider: 'pi',
-      model: '@claude',
-    });
 
-    expect(summary(nodeLevel)).toEqual([{ level: 'warning', nodeId: 'step', field: 'provider' }]);
-    expect(summary(workflowLevel)).toEqual([
-      { level: 'warning', nodeId: undefined, field: 'provider' },
-    ]);
+    expect(summary(issues)).toEqual([{ level: 'warning', nodeId: 'step', field: 'provider' }]);
+  });
+
+  test('a workflow-level provider its model ref overrides is one warning at workflow level', async () => {
+    const workflow = await discover(
+      {
+        'wf.yaml': [
+          'name: wf',
+          'description: d',
+          'provider: pi',
+          "model: '@claude'",
+          'nodes:',
+          '  - id: one',
+          '    prompt: one',
+          '  - id: two',
+          '    prompt: two',
+        ],
+      },
+      'wf'
+    );
+
+    const issues = await validateWorkflowResources(workflow, tmpDir, registry, { aliases });
+
+    expect(summary(issues)).toEqual([{ level: 'warning', nodeId: undefined, field: 'provider' }]);
+    expect(issues[0]?.message).toContain("Workflow 'wf'");
   });
 
   test('a resolved provider without session resume is an error for persist_session and context: same', async () => {
@@ -2877,40 +2951,47 @@ describe('validateWorkflowResources — what the run decides about the resolved 
   });
 
   test('a composed fan-out body is judged on the provider the parent gives it', async () => {
-    const dir = join(tmpDir, '.archon', 'workflows');
-    await mkdir(dir, { recursive: true });
-    await writeFile(
-      join(dir, 'block.yaml'),
-      'name: block\ndescription: d\nnodes:\n  - id: work\n    prompt: work\n    persist_session: true\n'
+    const parent = await discover(
+      { 'block.yaml': block('persist_session: true'), 'parent.yaml': fanOutParent },
+      'parent'
     );
-    await writeFile(
-      join(dir, 'parent.yaml'),
-      [
-        'name: parent',
-        'description: d',
-        'nodes:',
-        '  - id: list',
-        `    bash: echo '["a"]'`,
-        '  - id: fan',
-        '    include: block',
-        '    depends_on: [list]',
-        '    fan_out: { items: $list.output, as: item }',
-      ].join('\n')
-    );
-    const catalog = await discoverWorkflows(tmpDir, { providers: registry, loadDefaults: false });
-    const parent = catalog.workflows.find(entry => entry.workflow.name === 'parent');
-    if (!parent) throw new Error(`parent not discovered: ${JSON.stringify(catalog.errors)}`);
 
-    const issues = await validateWorkflowResources(
-      parent.workflow,
-      tmpDir,
-      registry,
-      undefined,
-      'stateless'
-    );
+    const { issues, runStart } = await validateAndStart(parent, 'stateless');
 
     expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
       { level: 'error', nodeId: expect.stringContaining('work'), field: 'persist_session' },
     ]);
+    expect(runStart).toThrow();
+  });
+
+  test('a composed fan-out body is checked for the strict schema its inherited provider requires', async () => {
+    const parent = await discover(
+      {
+        'block.yaml': block('output_format: { type: object }'),
+        'parent.yaml': fanOutParent,
+      },
+      'parent'
+    );
+
+    const { issues, runStart } = await validateAndStart(parent, 'codex');
+
+    expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
+      { level: 'error', nodeId: expect.stringContaining('work'), field: 'output_format' },
+    ]);
+    expect(runStart).toThrow();
+  });
+
+  test('a composed fan-out body with an undefined alias is an error on the parent', async () => {
+    const parent = await discover(
+      { 'block.yaml': block("model: '@missing'"), 'parent.yaml': fanOutParent },
+      'parent'
+    );
+
+    const { issues, runStart } = await validateAndStart(parent, 'claude');
+
+    expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
+      { level: 'error', nodeId: expect.stringContaining('work'), field: 'model' },
+    ]);
+    expect(runStart).toThrow();
   });
 });

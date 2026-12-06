@@ -11,9 +11,11 @@
  */
 import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
+import { readComposedFanOutBody } from './compiled-command';
 import { TierResolutionError } from './model-validation';
 import {
   assistantModelDefaults,
+  providerConflictKey,
   providerConflictMessage,
   resolveWorkflowModelScope,
   type WorkflowModelScope,
@@ -91,8 +93,7 @@ export async function validateWorkflowResources(
   validateWorkflowModel(validation, workflow);
   const invocations = resolveInvocations(validation, workflow);
 
-  const authored = allNodes(workflow.nodes);
-  for (const node of authored) {
+  for (const node of allNodes(workflow.nodes)) {
     // Include directives carry no resources to check — the target workflow is resolved
     // and inlined at DISCOVERY time (see include-expander.ts), so discovery-fed
     // validation (CLI `validate workflows`) sees the already-expanded nodes and checks
@@ -106,16 +107,29 @@ export async function validateWorkflowResources(
     );
   }
 
-  // A composed fan-out body's nodes are the included block's to check as written; here
-  // they are checked only for what their provider, resolved in this workflow, decides.
-  const authoredNodes = new Set<DagNode | IncludeDirective>(authored);
-  for (const [node, invocation] of invocations) {
-    if (!authoredNodes.has(node)) {
-      validateProviderCapabilities(validation, nodeValidation(validation, node, invocation));
-    }
+  // A composed fan-out body's nodes run in this workflow's scope, so what their model ref
+  // and resolved provider decide is checked here, as run start checks it. Their files and
+  // commands belong to the included block and are checked when it is validated.
+  for (const node of composedBodyNodes(workflow.nodes)) {
+    const scope = nodeValidation(validation, node, invocations.get(node));
+    validateOutputFormat(validation, scope);
+    validateNodeModel(validation, node);
+    validateProviderCapabilities(validation, scope);
   }
 
   return issues;
+}
+
+/** Every node a composed fan-out runs per instance, through nested groups and fan-outs. */
+function composedBodyNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
+  return allNodes(nodes).flatMap(node => {
+    const body = readComposedFanOutBody(node);
+    if (body === undefined) return [];
+    return [
+      ...allNodes(body).filter((n): n is DagNode => !isIncludeDirective(n)),
+      ...composedBodyNodes(body),
+    ];
+  });
 }
 
 /** Top-level nodes and every loop_group body, in authored order. */
@@ -179,10 +193,9 @@ function resolveInvocations(
 ): Map<DagNode, NodeInvocation> {
   const models = assistantModelDefaults({ assistants: validation.config?.assistants ?? {} });
   const scope = workflowModelScope(validation, workflow, models);
-  if (scope.providerConflict) {
-    validation.issues.push(
-      providerConflictIssue(`Workflow '${workflow.name}'`, scope.providerConflict)
-    );
+  const workflowConflict = scope.providerConflict;
+  if (workflowConflict) {
+    validation.issues.push(providerConflictIssue(`Workflow '${workflow.name}'`, workflowConflict));
   }
   const invocations = new Map<DagNode, NodeInvocation>();
   walkProviderInvokingNodes(
@@ -203,7 +216,12 @@ function resolveInvocations(
         return;
       }
       const { provider, effort, effortOrigin, providerConflict } = resolved.resolution;
-      if (providerConflict) {
+      // A node repeating the workflow-level conflict inherited it; the run warns once.
+      if (
+        providerConflict &&
+        (!workflowConflict ||
+          providerConflictKey(providerConflict) !== providerConflictKey(workflowConflict))
+      ) {
         validation.issues.push({
           ...providerConflictIssue(`Node '${invoked.id}'`, providerConflict),
           nodeId: invoked.id,
