@@ -37,7 +37,7 @@ import {
 } from '../services/registration-remote';
 export { ProjectRegistrationError } from '../services/registration-remote';
 
-import { findRegisteredCheckout } from '../services/codebase-checkout-resolver';
+import { findCodebaseForCheckoutPath } from '../services/codebase-checkout-resolver';
 import { assertAbsoluteDefaultCwd } from '../utils/codebase-path';
 import {
   allocateProjectName,
@@ -555,21 +555,11 @@ export async function registerRepository(
 
   // Git's physical common directory proves linked-checkout ownership without
   // conflating separate clones, remotes, names, or branches (#1192).
-  const existing = await findRegisteredCheckout(localPath, {
+  const existing = await findCodebaseForCheckoutPath(localPath, {
     findCodebaseByDefaultCwd: codebases.findCodebaseByDefaultCwd,
     listCodebaseClaims: codebases.listCodebaseClaims,
   });
-  if (existing?.kind === 'folder')
-    throw new ProjectRegistrationError(
-      `Project "${existing.name}" is already registered as a folder project at ${existing.default_cwd}, not as a repository. ` +
-        'Use that project, or register this directory as a folder project.'
-    );
-  if (existing) {
-    rejectExistingChoice(options);
-    if (existing.repository_url)
-      await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
-    return existingRegistration(existing);
-  }
+  if (existing) return existingRepository(existing, options);
 
   const remoteUrl = await unclaimedRegistrationRemote(codebases, localPath);
   await validateRegistrationChoice(localPath, options);
@@ -588,6 +578,17 @@ export async function registerRepository(
     default_branch: options.baseBranch ?? null,
   });
   return loadRepositoryCommands(codebases, codebase, localPath, remoteUrl, false);
+}
+
+/** The answer for a checkout a project already holds: unchanged, its remote still the saved one. */
+export async function existingRepository(
+  existing: Codebase,
+  options: RegistrationOptions
+): Promise<RegisterResult> {
+  rejectExistingChoice(options);
+  if (existing.repository_url)
+    await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
+  return existingRegistration(existing);
 }
 
 export function existingRegistration(existing: Codebase): RegisterResult {

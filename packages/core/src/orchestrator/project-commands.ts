@@ -5,7 +5,6 @@
  */
 import { existsSync } from 'fs';
 import { isAbsolute } from 'node:path';
-import { trustRegisteredPath } from '@archon/git';
 import { canonicalizeProjectPath } from '@archon/paths';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import * as db from '../db/conversations';
@@ -27,7 +26,7 @@ import {
 } from '../operations/project-delete';
 import { ProjectRegistrationError } from '../handlers/sql-registration';
 import {
-  localProjectTarget,
+  decideLocalProject,
   ProjectKindDetectionError,
   registerLocalProject,
 } from '../handlers/register-local-project';
@@ -138,19 +137,27 @@ export async function registerProject({
   }
 }
 
-/** Re-root a row an older version stored with a relative path. */
+/**
+ * Re-root a row an older version stored with a relative path. The destination
+ * goes through registration's own decision, so a repair never puts a second
+ * project on a checkout another project already holds.
+ */
 async function repairLegacyRegistration(
   id: string,
   projectName: string,
   canonicalPath: string,
   folder: boolean | undefined
 ): Promise<string> {
-  // A repair writes the path, so it must exist; a fresh registration leaves
-  // that to the shared operation, which first answers an exact row as it is.
+  // A repair writes the path, so it must exist.
   if (!existsSync(canonicalPath)) return `Path does not exist: ${canonicalPath}`;
-  if (!folder) await trustRegisteredPath(canonicalPath);
-  const target = await localProjectTarget(canonicalPath, folder);
-  if (target.kind === 'not_a_repository') return notARepository(projectName, target.path);
+  const decision = await decideLocalProject(codebaseDb, canonicalPath, { folder, mode: 'write' });
+  if (decision.kind === 'not_a_repository') return notARepository(projectName, decision.path);
+  if (decision.kind === 'held')
+    return (
+      `Project "${decision.codebase.name}" already holds ${decision.codebase.default_cwd}, so "${projectName}" was not moved there. ` +
+      `Remove one of the two projects, or point "${projectName}" at a path no project holds.`
+    );
+  const { target } = decision;
   await codebaseDb.repairCodebaseRegistration(id, { default_cwd: target.path, kind: target.kind });
   return `Project "${projectName}" re-registered successfully!\nPath: ${target.path}\nID: ${id}`;
 }

@@ -183,7 +183,9 @@ export async function resolveCodebaseForPath(
     }
   }
   return {
-    codebase: repoRoot ? await findCodebaseForCheckoutPath(repoRoot, deps) : parent,
+    // The same owner registration answers with, an older version's subdirectory row
+    // included, so a run's plan and its launch agree on the project.
+    codebase: repoRoot ? await findRegisteredCheckout(repoRoot, deps) : parent,
     repoRoot,
   };
 }

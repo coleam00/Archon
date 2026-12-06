@@ -116,10 +116,13 @@ mock.module('@archon/core/config/config-loader', () => ({
   loadRepoConfig: (...args: Parameters<typeof mockedCore.loadRepoConfig>) =>
     mockedCore.loadRepoConfig(...args),
 }));
-// The registration operation answers an exact row with these two; they touch no store.
-const { existingRegistration, rejectExistingChoice } = await import('@archon/core/handlers/clone');
+// The registration operation answers a row that already holds the path with these.
+const { existingRegistration, existingRepository, rejectExistingChoice } = await import(
+  '@archon/core/handlers/clone'
+);
 mock.module('@archon/core/handlers/clone', () => ({
   existingRegistration,
+  existingRepository,
   rejectExistingChoice,
   registerRepository: (
     _records: unknown,

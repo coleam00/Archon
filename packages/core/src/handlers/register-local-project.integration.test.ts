@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowHost } from '../workflows/file-host';
+import { cloneRepository } from './clone';
 import { registerLocalProject } from './register-local-project';
 
 const trackTempRoot = trackTempRoots();
@@ -99,6 +100,20 @@ describe('registerLocalProject', () => {
       });
     }
     expect(await codebases.listCodebases()).toHaveLength(1);
+  });
+
+  test('a local url registers the root as before, beside an old subdirectory row', async () => {
+    const { root, codebases } = await setup();
+    const repo = await repository(join(root, 'repo'));
+    const legacy = await codebases.createCodebase({
+      name: 'pkg',
+      default_cwd: join(repo, 'pkg'),
+      kind: 'repo',
+    });
+    // Only an explicit local-path registration answers with the old row.
+    const cloned = await cloneRepository(codebases, repo);
+    expect(cloned).toMatchObject({ alreadyExisted: false, defaultCwd: repo });
+    expect(cloned.codebaseId).not.toBe(legacy.id);
   });
 
   test('a root with two old subdirectory rows is refused as ambiguous', async () => {

@@ -240,6 +240,37 @@ test('SQLite repairs a legacy repository row from a subdirectory to its root and
   expect(await readFile(join(nextRun.stateDir, 'saved.txt'), 'utf8')).toBe('kept');
 });
 
+test('SQLite repair refuses a checkout another project already holds', async () => {
+  await verifyCodebasePathContract(db);
+  const codebases = await import('./codebases');
+  const { handleMessage } = await import('../orchestrator/orchestrator-agent');
+  const project = await codebases.findCodebaseByName('Client "Ops"');
+  if (!project) throw new Error('Missing contract project');
+  const repoPath = await canonicalizeProjectPath(join(root, 'held-repair', 'db'));
+  await mkdir(join(repoPath, 'pkg'), { recursive: true });
+  execFileSync('git', ['-C', repoPath, 'init', '-q']);
+  const holder = await codebases.createCodebase({
+    name: 'holder',
+    default_cwd: repoPath,
+    kind: 'folder',
+  });
+  await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
+    'repo',
+    'projects/db',
+    project.id,
+  ]);
+  const before = await codebases.listCodebaseRegistrations();
+  const platform = createMockPlatform();
+  await handleMessage(
+    platform,
+    'held-repair',
+    `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
+    { actor: { kind: 'operator' } }
+  );
+  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain(`"${holder.name}"`);
+  expect(await codebases.listCodebaseRegistrations()).toEqual(before);
+});
+
 afterAll(async () => {
   await db.close();
   await removeTempTree(root);

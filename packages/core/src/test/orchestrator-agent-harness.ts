@@ -227,6 +227,12 @@ mock.module('../handlers/clone', () => ({
   registerRepository: (_codebases: unknown, path: string, options?: { name?: string }) =>
     mockRegisterRepository(path, options),
 }));
+// No project holds these tests' checkouts through Git; ../db tests prove that lookup.
+const realResolver = await import('../services/codebase-checkout-resolver');
+mock.module('../services/codebase-checkout-resolver', () => ({
+  ...realResolver,
+  findRegisteredCheckout: async () => null,
+}));
 export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => ({
   command: 'help',
   args: [],
