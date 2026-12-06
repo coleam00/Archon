@@ -220,6 +220,8 @@ describe('getPrState', () => {
     ['https://github.com/owner/repo?tab=readme', 'github.com/owner/repo'],
     ['https://github.com/owner/%72epo.git#readme', 'github.com/owner/repo'],
     ['ssh://git@github.com:22/owner/repo.git', 'github.com/owner/repo'],
+    ['git+ssh://git@github.com/owner/repo.git', 'github.com/owner/repo'],
+    ['ssh+git://git@github.com/owner/repo.git', 'github.com/owner/repo'],
   ])('asks about %s by the selector %s', async (remote, selector) => {
     setupGhResponse(remote, '[{"state":"MERGED","headRefOid":"abc123"}]');
     expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'MERGED', headSha: 'abc123' });
@@ -479,6 +481,24 @@ describe('getPrsForCommit', () => {
       ['api', '--hostname', 'ghe.example.com'],
     ]);
   });
+
+  test.each(['git+ssh://git@github.com/owner/repo.git', 'ssh+git://git@github.com/owner/repo.git'])(
+    'asks about a commit on the SSH remote %s',
+    async remote => {
+      setupCommitResponse(undefined, undefined, undefined, remote);
+      expect(await getPrsForCommit(COMMIT, REPO)).toEqual({
+        state: 'FOUND',
+        prs: [{ state: 'MERGED', headSha: HEAD }],
+      });
+      expect(mockExecFileAsync.mock.calls[1][1]).toEqual([
+        'repo',
+        'view',
+        'github.com/owner/repo',
+        '--json',
+        'nameWithOwner',
+      ]);
+    }
+  );
 
   test('omits remote credentials from the commit repository selector', async () => {
     setupCommitResponse(

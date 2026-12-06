@@ -7,10 +7,21 @@
  * else this parser cannot read with certainty.
  */
 
-const URL_FORMS = ['ssh', 'git', 'http', 'https', 'file'] as const;
-
 /** How a remote is written: Git's scp-like `[user@]host:path`, or a URL scheme. */
-export type GitRemoteForm = 'scp' | (typeof URL_FORMS)[number];
+export type GitRemoteForm = 'scp' | 'ssh' | 'git' | 'http' | 'https' | 'ftp' | 'ftps' | 'file';
+
+// The URL schemes Git's documentation lists; `git+ssh` and `ssh+git` are SSH.
+const URL_SCHEMES = new Map<string, GitRemoteForm>([
+  ['ssh', 'ssh'],
+  ['git+ssh', 'ssh'],
+  ['ssh+git', 'ssh'],
+  ['git', 'git'],
+  ['http', 'http'],
+  ['https', 'https'],
+  ['ftp', 'ftp'],
+  ['ftps', 'ftps'],
+  ['file', 'file'],
+]);
 
 export interface GitRemote {
   form: GitRemoteForm;
@@ -59,7 +70,7 @@ export function parseGitRemote(remote: string): ParsedGitRemote {
 }
 
 function urlRemote([, scheme, userinfo, host, port, path = '']: RegExpExecArray): ParsedGitRemote {
-  const form = URL_FORMS.find(name => name === scheme.toLowerCase());
+  const form = URL_SCHEMES.get(scheme.toLowerCase());
   if (!form || (host === '' && form !== 'file')) return UNRECOGNIZED;
   return recognized({
     form,

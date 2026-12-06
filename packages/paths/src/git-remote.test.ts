@@ -61,10 +61,51 @@ describe('parseGitRemote', () => {
     'https:///acme/app',
     'C:/repos/app',
     'C:\\repos\\app',
-    'ftp://host/acme/app',
     'app',
     '',
   ])('does not guess at %s', remote => {
     expect(parseGitRemote(remote)).toEqual({ ok: false });
+  });
+});
+
+// Every remote spelling Git's own URL documentation accepts, with what a forge
+// reads from it: host, owner/repo and whether it goes over SSH. `null` marks a
+// spelling that names no forge remote.
+describe('every remote spelling Git accepts', () => {
+  test.each<[string, { host: string; repo: string; ssh: boolean } | null]>([
+    ['ssh://git@github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: true }],
+    ['ssh://github.com:22/acme/app', { host: 'github.com', repo: 'acme/app', ssh: true }],
+    ['git+ssh://git@github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: true }],
+    ['ssh+git://git@github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: true }],
+    ['GIT+SSH://git@GitHub.com/acme/app', { host: 'github.com', repo: 'acme/app', ssh: true }],
+    ['git://github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: false }],
+    ['http://github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: false }],
+    ['https://github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: false }],
+    [
+      'ftp://git.example.com/acme/app.git',
+      { host: 'git.example.com', repo: 'acme/app', ssh: false },
+    ],
+    [
+      'ftps://git.example.com/acme/app.git',
+      { host: 'git.example.com', repo: 'acme/app', ssh: false },
+    ],
+    ['git@github.com:acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: true }],
+    ['deploy@github.com:acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: true }],
+    ['github.com:acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: true }],
+    ['file:///srv/git/acme/app.git', { host: '', repo: 'acme/app', ssh: false }],
+    ['/srv/git/acme/app.git', null],
+    ['../acme/app.git', null],
+    ['acme/app.git', null],
+  ])('%s', (remote, expected) => {
+    const parsed = parseGitRemote(remote);
+    expect(
+      parsed.ok
+        ? {
+            host: parsed.remote.host,
+            repo: parsed.remote.segments.slice(-2).join('/'),
+            ssh: parsed.remote.form === 'ssh' || parsed.remote.form === 'scp',
+          }
+        : null
+    ).toEqual(expected);
   });
 });
