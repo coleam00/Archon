@@ -113,7 +113,7 @@ repair the install. A provider can
 add `config: { install, run, snapshot, stripUnknownKeys? }` to use separate JSON
 Schemas for install defaults, per-run settings, and persisted snapshots. Newer hosts
 prefer `config`. Generate these schemas from the same schemas used by the in-process
-parser, using `z.toJSONSchema(schema, { io: 'input' })` for Zod schemas. Set
+parser, using `configJsonSchema(schema)` from `@archon/provider-contract` for Zod schemas. Set
 `stripUnknownKeys: true` to strip undeclared fields recursively where object member
 rules omit `additionalProperties`. Unconstrained schemas such as `{}` preserve object
 contents. Explicit `additionalProperties: false` still rejects
@@ -133,6 +133,14 @@ JSON Schema does not encode Zod string transforms. Use
 the first slash in a structured reference. These helpers generate the
 `x-archon-normalize` annotation and the matching in-process transform from one
 owner. Scoped process registration applies normalization after validation. Credential lookup has only a model: alternative run branches must agree on its normalization, or lookup returns no vendor.
+
+JSON Schema cannot hold a Zod error message either. `configJsonSchema` keeps each
+constant message a field declares, such as `z.enum(values, { error: 'expected a or b' })`
+or `z.string().regex(pattern, 'expected …')`, in the optional `x-archon-error`
+annotation on that field's node, and the host reports it for any failure at that field
+in place of the generic message. A message built by a function is not carried, because
+it could repeat the refused value. A descriptor written by hand can set `x-archon-error`
+directly; a field without it keeps the generic message.
 
 
 Keep `configSchema` as the fallback schema for install, run, and snapshot when

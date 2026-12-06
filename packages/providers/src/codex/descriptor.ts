@@ -1,7 +1,7 @@
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
-import { z } from 'zod';
 import { BUNDLED_VERSION } from '@archon/paths';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin/wire';
+import { configJsonSchema } from '@archon/provider-contract';
 import { CODEX_CAPABILITIES } from './capabilities';
 import { configSchemas } from './config';
 import { singleVendorCatalog } from '../credential-catalog';
@@ -24,11 +24,11 @@ export const descriptor = providerPluginDescriptorSchema.parse({
       envVars: [CODEX_CREDENTIAL_ENV.apiKey],
     }).specs,
   },
-  configSchema: z.toJSONSchema(configSchemas.install, { io: 'input' }),
+  configSchema: configJsonSchema(configSchemas.install),
   config: {
-    install: z.toJSONSchema(configSchemas.install, { io: 'input' }),
-    run: z.toJSONSchema(configSchemas.run, { io: 'input' }),
-    snapshot: z.toJSONSchema(configSchemas.snapshot, { io: 'input' }),
+    install: configJsonSchema(configSchemas.install),
+    run: configJsonSchema(configSchemas.run),
+    snapshot: configJsonSchema(configSchemas.snapshot),
     stripUnknownKeys: true,
   },
 });

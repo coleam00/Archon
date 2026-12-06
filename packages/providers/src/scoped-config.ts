@@ -1,4 +1,5 @@
 import {
+  CONFIG_ERROR_MESSAGE_KEY,
   CONFIG_STRING_NORMALIZATION_KEY,
   configStringNormalizationSchema,
   normalizeConfigString,
@@ -281,4 +282,52 @@ export function scopedConfigSchema(
   return z
     .preprocess(value => project(value, schema, true), validator)
     .transform(value => project(value, schema, true, true));
+}
+
+/** The schema nodes that validate the value under `key` of a value `node` validates. */
+function childNodes(node: z.core.JSONSchema.BaseSchema, key: PropertyKey): JsonSchema[] {
+  if (typeof key === 'number') {
+    const item = node.prefixItems?.[key] ?? (Array.isArray(node.items) ? undefined : node.items);
+    return item === undefined ? [] : [item];
+  }
+  const name = String(key);
+  const properties = node.properties ?? {};
+  const patterns = Object.entries(node.patternProperties ?? {})
+    .filter(([pattern]) => new RegExp(pattern).test(name))
+    .map(([, child]) => child);
+  const additional =
+    typeof node.additionalProperties === 'object' ? [node.additionalProperties] : [];
+  return [
+    ...(Object.hasOwn(properties, name) ? [properties[name]] : []),
+    ...patterns,
+    ...additional,
+  ];
+}
+
+/**
+ * The authored message (`CONFIG_ERROR_MESSAGE_KEY`) on the schema node that validates `path`,
+ * following references and every composition keyword. Undefined when that node declares none.
+ */
+export function configErrorMessageAt(
+  schema: z.core.JSONSchema.BaseSchema,
+  path: readonly PropertyKey[]
+): string | undefined {
+  const visit = (unresolved: JsonSchema, rest: readonly PropertyKey[]): string | undefined => {
+    const node = resolveConfigSchema(unresolved, schema);
+    if (typeof node !== 'object') return undefined;
+    const [key, ...tail] = rest;
+    const own = node[CONFIG_ERROR_MESSAGE_KEY];
+    if (key === undefined && typeof own === 'string') return own;
+    const { conjuncts, alternatives } = applicators(node, schema);
+    const candidates: (readonly [JsonSchema, readonly PropertyKey[]])[] = [
+      ...(key === undefined ? [] : childNodes(node, key).map(child => [child, tail] as const)),
+      ...[...conjuncts, ...alternatives.flat()].map(related => [related, rest] as const),
+    ];
+    for (const [candidate, remaining] of candidates) {
+      const message = visit(candidate, remaining);
+      if (message !== undefined) return message;
+    }
+    return undefined;
+  };
+  return visit(schema, path);
 }

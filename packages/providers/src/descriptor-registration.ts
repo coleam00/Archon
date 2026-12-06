@@ -12,7 +12,7 @@ import {
   type ProviderPluginDescriptor,
 } from '@archon/provider-contract/plugin';
 import { normalizeCredentialVendor } from './credential-catalog';
-import { modelConfigSchema, scopedConfigSchema } from './scoped-config';
+import { configErrorMessageAt, modelConfigSchema, scopedConfigSchema } from './scoped-config';
 
 /**
  * A provider's registration from its plugin descriptor: the one place a provider's config
@@ -40,6 +40,11 @@ export function descriptorRegistration(
         snapshot: scopedConfigSchema(config.snapshot, config.stripUnknownKeys === true, true),
       }
     : { install: legacySchema, run: legacySchema, snapshot: legacySchema };
+  const jsonSchemas = config ?? {
+    install: descriptor.configSchema,
+    run: descriptor.configSchema,
+    snapshot: descriptor.configSchema,
+  };
   const specs = descriptor.credentials.specs;
   const runSchema: z.core.JSONSchema.BaseSchema = config?.run ?? descriptor.configSchema;
   const runModel = modelConfigSchema(runSchema);
@@ -64,15 +69,17 @@ export function descriptorRegistration(
       },
     },
     parseConfig(raw, scope): ProviderDefaults {
-      // A key refused in a scope (`never`) explains itself through its schema description.
-      const parsed = schemas[scope].safeParse(raw, {
-        error: issue => (issue.inst instanceof z.ZodNever ? issue.inst.description : undefined),
-      });
+      const parsed = schemas[scope].safeParse(raw);
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
+        const path = [
+          ...issue.path,
+          ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : []),
+        ];
+        // A field that declares an authored message reports it; others keep Zod's own message.
         throw new InvalidProviderRunConfigError(
-          [...issue.path, ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : [])].join('.'),
-          issue.message
+          path.join('.'),
+          configErrorMessageAt(jsonSchemas[scope], path) ?? issue.message
         );
       }
       return z.record(z.string(), z.unknown()).parse(parsed.data);

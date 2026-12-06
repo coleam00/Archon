@@ -162,6 +162,8 @@ export {
 } from './information';
 
 export {
+  CONFIG_ERROR_MESSAGE_KEY,
+  configJsonSchema,
   CONFIG_STRING_NORMALIZATION_KEY,
   configStringNormalizationSchema,
   normalizeConfigString,
