@@ -8,7 +8,7 @@ import {
   mutationTarget,
   mutationAttempt,
   PR_VIEW_ANY_STATE,
-  PR_PUSH_HOST_TIMEOUT_MS,
+  OPERATION_TIMEOUT_MS,
   RESOLVE_SUBJECT,
   temporaryErrorKinds,
   type ForgeAccessRefusalKind,
@@ -186,15 +186,6 @@ interface Dispatched {
   plugin: ForgeDispatchResult['plugin'];
   credentialSource?: string;
 }
-
-/**
- * The host deadline for an operation whose plugin work outlasts the default one. `pr.push` runs
- * a bounded Git write inside the plugin, so the default deadline would kill that write after it
- * succeeded and leave its outcome unknown. A caller that passes `timeoutMs` keeps its own bound.
- */
-const OPERATION_TIMEOUT_MS: Partial<Record<ForgeRequest['op'], number>> = {
-  'pr.push': PR_PUSH_HOST_TIMEOUT_MS,
-};
 
 /** The hosts one dispatch reads: the repository's own, and the claim that selected its plugin. */
 interface DispatchHosts {
