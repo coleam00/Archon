@@ -1,7 +1,5 @@
 import { ParentStatusReadError } from '../../../parent-status-read';
 import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../../../schemas/loop';
-import { bashInvocation } from '../../../bash-invocation';
-import { resolveBashPath } from '@archon/git';
 import { buildHonestGateMessage, type LoopCompletionCheck } from '../../loop-completion';
 import {
   runOrStagePause,
@@ -9,7 +7,6 @@ import {
   sendPauseNotice,
   snapshotBodySessionCursorAncestry,
 } from '../../pause';
-import { hostSpawnFailure, type RawSubprocessRejection } from '../../../subprocess';
 import { finishNodeExecution, executionMetadata } from '../../../node-execution';
 import {
   serializeNodeStateRecord,
@@ -27,9 +24,7 @@ import { gateOccurrence } from '../../../schemas/workflow-run';
 import type { ApprovalContext } from '../../../schemas';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { declaredOutputPathsFromSchema, canonicalValueText } from '../../../output-ref';
-import { writeInvocationListings } from '../../../invocation-listings';
 import { logNodeComplete } from '../../../logger';
-import { currentAdoptedRunDir, substituteWorkflowVariables } from '../../../workflow-variables';
 import {
   describeUnmetCompletion,
   detectCompletionSignal,
@@ -37,8 +32,8 @@ import {
 } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
-import { nodeTemplateReferences, buildNodeShellEnvironment } from '../../references';
-import { shouldContinueStreamingForStatus, runSubprocessUntilRunStops } from '../../run-control';
+import { shouldContinueStreamingForStatus } from '../../run-control';
+import { runUntilBash } from '../../until-bash';
 import {
   failLoopNode,
   logIterationEventError,
@@ -292,7 +287,10 @@ async function checkCompletion(
         if (loop.until_bash === undefined) break;
         let completed = false;
         if (!completionChecks.some(check => check.completed)) {
-          const bash = await runUntilBash(run, state, i, loop.until_bash, iteration);
+          const bash = await loopUntilBash(run, state, i, {
+            script: loop.until_bash,
+            prevOutput: iteration.prevIterationOutput,
+          });
           if (typeof bash !== 'boolean') return bash;
           completed = bash;
         }
@@ -314,126 +312,31 @@ async function checkCompletion(
   return completionChecks;
 }
 
-/** Run until_bash: exit 0 completes the iteration, any other exit code keeps looping. */
-async function runUntilBash(
+/** The loop's until_bash for one iteration; a cancelled run fails the node. */
+async function loopUntilBash(
   run: LoopRun,
   state: LoopState,
   i: number,
-  untilBash: string,
-  iteration: { prevIterationOutput: string }
+  check: { script: string; prevOutput: string }
 ): Promise<boolean | IterationFailed> {
-  const { ctx, node } = run;
-  const { workflowRun, artifactsDir, stateDir, logDir, baseBranch, config, execContext } = ctx;
-  // Resolve outside the try so ARCHON_BASH_PATH validation errors bubble up
-  // to the caller instead of being swallowed by the per-iteration catch.
-  const loopBashPath = resolveBashPath();
-  const listings = await writeInvocationListings(ctx);
-  try {
-    const { prompt: substitutedBash } = substituteWorkflowVariables(
-      untilBash,
-      workflowRun.id,
-      workflowRun.user_message,
-      artifactsDir,
-      baseBranch,
-      ctx.docsDir,
-      ctx.issueContext,
-      undefined,
-      undefined,
-      undefined,
-      {
-        shellSafe: true,
-        stateDir,
-        ...listings,
-        references: nodeTemplateReferences(untilBash, ctx, 'shell', {
-          artifactsDir,
-          requiredContext: { consumerId: node.id, field: 'loop.until_bash' },
-        }),
-      }
-    );
-    const invocation = bashInvocation(substitutedBash);
-    await runSubprocessUntilRunStops(
-      ctx.deps.store,
-      workflowRun.id,
-      node.id,
-      execContext,
-      loopBashPath,
-      invocation.args,
-      {
-        input: invocation.input,
-        cwd: ctx.cwd,
-        timeout: node.timeout,
-        protectedEnvKeys: config.protectedEnvKeys,
-        protectedCredentialValues: config.protectedCredentialValues,
-        retention: {
-          logDir,
-          workflowRunId: workflowRun.id,
-          nodeId: `${node.id}-iteration-${String(i)}`,
-          label: '<until_bash>',
-        },
-        env: buildNodeShellEnvironment(node, ctx, config.envVars, {
-          artifactsDir,
-          stateDir,
-          logDir,
-          workflowId: workflowRun.id,
-          baseBranch,
-          userMessage: workflowRun.user_message,
-          loopUserInput: i === run.resume.startIteration ? run.resume.userInput : '',
-          loopPrevOutput: iteration.prevIterationOutput,
-          rejectionReason: '',
-          issueContext: ctx.issueContext,
-          adoptedRunDir: currentAdoptedRunDir(),
-          ...listings,
-          nodeExecution: state.execution,
-        }),
-      }
-    );
-    return true; // exit 0 = complete
-  } catch (e) {
-    return untilBashRejected(run, state, i, e as RawSubprocessRejection, loopBashPath);
-  }
-}
-
-async function untilBashRejected(
-  run: LoopRun,
-  state: LoopState,
-  i: number,
-  bashErr: RawSubprocessRejection,
-  loopBashPath: string
-): Promise<false | IterationFailed> {
-  const { ctx, node } = run;
-  if (bashErr.cancelled) {
-    return {
-      kind: 'failed',
-      result: await failLoopNode(ctx, node.id, state, bashErr.message, {
-        failureKind: 'cancelled',
-        ...loopSpend(state),
-        loopIterations: i,
-        data: { iteration: i },
-      }),
-    };
-  }
-  // System-level errors (ENOENT/EACCES/ENOTDIR) mean the bash binary itself
-  // is unreachable — looping forever on bashComplete=false is wrong. Throw
-  // out of the loop with a clear actionable error instead.
-  if (hostSpawnFailure(ctx.execContext, bashErr) !== undefined) {
-    getLog().error({ err: bashErr, nodeId: node.id, iteration: i }, 'loop.until_bash_failed');
-    throw new Error(
-      `Loop node '${node.id}' until_bash failed: cannot execute bash at ` +
-        `'${loopBashPath}' (${bashErr.code}). Set ARCHON_BASH_PATH if Git Bash ` +
-        'is installed elsewhere.'
-    );
-  }
-  // Non-exec errors (resolveBashPath validation, template substitution, etc.)
-  // have no err.code — they should halt the loop, not silently re-iterate.
-  if (typeof bashErr.code !== 'number') {
-    getLog().error(
-      { err: bashErr, nodeId: node.id, iteration: i },
-      'loop.until_bash_unexpected_error'
-    );
-    throw bashErr;
-  }
-  // Numeric exit code from the bash script = condition not met yet, keep looping.
-  return false;
+  const outcome = await runUntilBash(run.ctx, run.node, {
+    script: check.script,
+    iteration: i,
+    references: run.ctx,
+    loopUserInput: i === run.resume.startIteration ? run.resume.userInput : '',
+    loopPrevOutput: check.prevOutput,
+    execution: state.execution,
+  });
+  if (outcome.kind !== 'cancelled') return outcome.kind === 'completed';
+  return {
+    kind: 'failed',
+    result: await failLoopNode(run.ctx, run.node.id, state, outcome.message, {
+      failureKind: 'cancelled',
+      ...loopSpend(state),
+      loopIterations: i,
+      data: { iteration: i },
+    }),
+  };
 }
 
 function recordIterationCompleted(

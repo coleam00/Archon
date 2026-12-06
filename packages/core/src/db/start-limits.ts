@@ -21,6 +21,7 @@ import type {
   StartLimit,
 } from '@archon/workflows/schemas/resource-start';
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
+import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { randomUUID } from 'node:crypto';
 import {
   atLimitStart,
@@ -150,7 +151,7 @@ interface StartLimitRequestRow {
  */
 const startLimitRowsSql =
   (): string => `SELECT q.id, q.queue_position, q.status, q.start_limit, q.grants_limit,
-       CASE WHEN q.status = 'admitted' AND w.status IN ('completed', 'failed', 'cancelled')
+       CASE WHEN q.status = 'admitted' AND w.status IN (${TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ')})
              AND ${getDialect().jsonText('w.metadata', EXECUTION_OWNER_METADATA_KEY)} IS NULL
             THEN 1 ELSE 0 END AS ended_unstarted
        FROM remote_agent_resource_start_requests q

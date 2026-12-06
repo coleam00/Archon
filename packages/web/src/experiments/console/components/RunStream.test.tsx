@@ -571,18 +571,19 @@ describe('RunStream turns and rows', () => {
   });
 });
 
-test('RunStream renders the diagnostic message of an error event', () => {
-  const diagnostic = 'Provider rejected the run because the token expired';
+test('RunStream shows a row whose type an older Archon wrote and this one no longer lists', () => {
   const event = toRunEvent({
-    id: 'error',
+    id: 'retired',
     workflow_run_id: 'r1',
-    event_type: 'error',
+    event_type: 'parallel_agent_started',
     step_index: null,
     step_name: null,
-    data: { error: diagnostic },
+    data: { agent: 'RETIRED-MARKER' },
     created_at: '2026-10-02T10:00:00.000Z',
   });
-  expect(renderLog({ events: [event] }, { showSystem: true })).toContain(diagnostic);
+  const html = renderLog({ events: [event] }, { showSystem: true });
+  expect(html).toContain('parallel_agent_started');
+  expect(html).toContain('RETIRED-MARKER');
 });
 
 describe('RunStream cleanup warnings', () => {
