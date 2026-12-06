@@ -1,5 +1,5 @@
 // How the config layers combine: defaults, then global, then repo, then environment.
-import { missingProviderMessage } from '@archon/provider-contract';
+import { knownMissingProviderMessage, missingProviderMessage } from '@archon/provider-contract';
 import { providerRegistry, getRegisteredProviders, isRegisteredProvider } from '@archon/providers';
 import {
   DEFAULT_STALL_MESSAGE_LIMIT,
@@ -31,8 +31,14 @@ function getRegisteredProviderNames(): string[] {
   return getRegisteredProviders().map(p => p.id);
 }
 
-/** Why a config key's provider is refused, without repeating the configured value. */
-function unregisteredProviderDetail(key: string): string {
+/**
+ * Why a config key's provider is refused. Only a provider ID Archon itself knows (maintained,
+ * or removed, with how to bring it back) is named; any other value is not repeated,
+ * since an arbitrary config value can be a pasted secret.
+ */
+function unregisteredProviderDetail(key: string, value: string): string {
+  const known = knownMissingProviderMessage(providerRegistry, value);
+  if (known) return `${key}: ${known}`;
   const registered = getRegisteredProviderNames();
   return `${key}: expected a registered provider (${
     registered.length > 0 ? registered.join(', ') : 'none registered'
@@ -223,7 +229,7 @@ export function mergeGlobalConfig(defaults: MergedConfig, global: GlobalConfig):
       throw new InvalidConfigError(
         'Invalid defaultAssistant',
         getArchonConfigPath(),
-        unregisteredProviderDetail('defaultAssistant')
+        unregisteredProviderDetail('defaultAssistant', global.defaultAssistant)
       );
     }
   }
@@ -274,7 +280,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
       throw new InvalidConfigError(
         'Invalid assistant',
         '.archon/config.yaml',
-        unregisteredProviderDetail('assistant')
+        unregisteredProviderDetail('assistant', repo.assistant)
       );
     }
   }
