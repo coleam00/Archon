@@ -966,6 +966,31 @@ describe('durable wait continuation races — real SQLite', () => {
     });
   });
 
+  test('wakes a due quota schedule an older binary left untriggered, and no other', async () => {
+    const scheduled = (resumeAt: string, triggeredAt?: string) => ({
+      scheduled_resume: {
+        reason: 'quota',
+        resumeAt,
+        deadlineAt: '2099-08-24T11:00:00.000Z',
+        attempt: 1,
+        maxAttempts: 2,
+        ...(triggeredAt === undefined ? {} : { triggeredAt }),
+      },
+    });
+    await seed('quota-due', 'failed', "datetime('now')", scheduled('2026-08-24T10:00:00.000Z'));
+    await seed(
+      'quota-triggered',
+      'failed',
+      "datetime('now')",
+      scheduled('2026-08-24T10:00:00.000Z', '2026-08-24T10:00:01.000Z')
+    );
+    await seed('quota-later', 'failed', "datetime('now')", scheduled('2099-08-24T10:00:00.000Z'));
+
+    const due = await listDueWorkflowContinuations(new Date('2026-08-24T10:02:00.000Z'), 25);
+    const ids = due.map(run => run.id).filter(id => id.startsWith('quota-'));
+    expect(ids).toEqual(['quota-due']);
+  });
+
   test('never schedules an attention wait and consumes it only after explicit resume', async () => {
     const attentionA = {
       owner: 'node' as const,
