@@ -222,10 +222,11 @@ test('prefill distinguishes unavailable remote, unknown HEAD, absent or ambiguou
   });
   const subdirectory = join(local, 'subdirectory');
   await mkdir(subdirectory);
+  // A subdirectory registers its root, so the prefill reads the root's configured remote.
   expect(await inspectProjectBaseBranch({ path: subdirectory })).toEqual({
     kind: 'repo',
     defaultBranch: null,
-    reason: 'ambiguous_remote',
+    reason: 'unknown_head',
   });
   await expect(registerRepository(local, { baseBranch: 'absent' })).rejects.toThrow(
     "Configured base branch 'absent' not found on remote 'upstream'"

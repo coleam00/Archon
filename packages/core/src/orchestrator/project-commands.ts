@@ -122,7 +122,7 @@ export async function registerProject({
   const alreadyExists = existing.find(c => c.name.toLowerCase() === projectName.toLowerCase());
 
   if (alreadyExists && !isAbsolute(alreadyExists.stored_default_cwd)) {
-    const target = await localProjectTarget(codebaseDb, canonicalPath, folder);
+    const target = await localProjectTarget(canonicalPath, folder);
     if (target.kind === 'not_a_repository') return notARepository(projectName, target.path);
     await codebaseDb.repairCodebaseRegistration(alreadyExists.id, {
       default_cwd: target.path,

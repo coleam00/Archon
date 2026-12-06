@@ -10,8 +10,7 @@ mock.module('@archon/git', () => ({
 }));
 const { localProjectTarget, ProjectKindDetectionError } = await import('./register-local-project');
 test('Git detection failures preserve the original cause for an existing path', async () => {
-  const codebases = { findCodebaseByDefaultCwd: async () => null };
-  const error = await localProjectTarget(codebases, import.meta.dir).catch((e: unknown) => e);
+  const error = await localProjectTarget(import.meta.dir).catch((e: unknown) => e);
   expect(error).toBeInstanceOf(ProjectKindDetectionError);
   if (!(error instanceof ProjectKindDetectionError)) throw new Error('Expected detection error');
   expect(error.cause).toBe(failure);

@@ -403,6 +403,11 @@ function renderBranchInspection({
           folder project.
         </p>
       ) : null}
+      {currentInspection?.kind === 'registered' ? (
+        <p className="mt-3 text-console-12 text-text-secondary">
+          This path is already registered. Adding it opens that project and changes nothing.
+        </p>
+      ) : null}
       {!explicitFolder && inspectionError ? (
         <p className="mt-3 text-console-12 text-error">{inspectionError}</p>
       ) : null}

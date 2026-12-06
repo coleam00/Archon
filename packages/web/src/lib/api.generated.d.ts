@@ -6491,6 +6491,10 @@ export interface components {
     InspectBaseBranchResponse:
       | {
           /** @enum {string} */
+          kind: 'registered';
+        }
+      | {
+          /** @enum {string} */
           kind: 'folder';
         }
       | {

@@ -77,11 +77,10 @@ function withKey(codebase: Codebase): Codebase & { key: string } {
 }
 
 /**
- * `archon project add [path]`: register a project before its first run. It goes
- * through `resolveRunCodebase`, the function a first `workflow run` registers
- * through, so the row, its key and every registration refusal are the same.
- * A repository subdirectory registers the repository root; a directory that is
- * not a git checkout needs `--folder`. A repeat changes nothing and exits 0.
+ * `archon project add [path]`: register a project before its first run, by the
+ * one registration rule the API and chat use. A repository subdirectory registers
+ * the repository root; a directory that is not a git checkout needs `--folder`.
+ * A repeat changes nothing and exits 0.
  */
 export async function projectAddCommand(
   host: WorkflowHost,
@@ -89,32 +88,39 @@ export async function projectAddCommand(
 ): Promise<number> {
   if (!existsSync(opts.path))
     return await refuse(`Error: Directory does not exist: ${opts.path}`, opts.json);
-  const { resolveRunCodebase } = await import('./workflow-isolation');
-  let result: Awaited<ReturnType<typeof resolveRunCodebase>>;
+  const { registerLocalProject } = await import('@archon/core/handlers/register-local-project');
+  const codebases = host.records.codebases;
+  let codebase: Codebase | null;
+  let registered: boolean;
   try {
-    result = await resolveRunCodebase(host, opts.path, {
+    const registration = await registerLocalProject(codebases, {
+      path: opts.path,
       folder: opts.folder,
-      registrationBaseBranch: opts.baseBranch,
+      baseBranch: opts.baseBranch,
     });
+    if (registration.status === 'not_a_repository') {
+      // The absolute path keeps the recovery command on the same target from any directory.
+      const quoted = `'${opts.path.replaceAll("'", `'\\''`)}'`;
+      return await refuse(
+        'Error: Not in a git repository.\n' +
+          `Register this directory as a folder project: run archon project add ${quoted} --folder.`,
+        opts.json
+      );
+    }
+    codebase = await codebases.getCodebase(registration.result.codebaseId);
+    registered = !registration.result.alreadyExisted;
   } catch (error) {
     return await refuse(`Error: ${(error as Error).message}`, opts.json);
   }
-  if (!result.codebase) {
-    // The absolute path keeps the recovery command on the same target from any directory.
-    const quoted = `'${opts.path.replaceAll("'", `'\\''`)}'`;
-    return await refuse(
-      'Error: Not in a git repository.\n' +
-        `Register this directory as a folder project: run archon project add ${quoted} --folder.`,
-      opts.json
-    );
-  }
-  const project = withKey(result.codebase);
+  if (!codebase)
+    return await refuse('Error: The registered project could not be read back.', opts.json);
+  const project = withKey(codebase);
   if (opts.json) {
-    await writeJsonLine({ project, registered: result.registered });
+    await writeJsonLine({ project, registered });
     return 0;
   }
   console.log(
-    result.registered
+    registered
       ? `Registered project ${project.name}.`
       : `Project ${project.name} is already registered; nothing changed.`
   );

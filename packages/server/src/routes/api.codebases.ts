@@ -25,6 +25,7 @@ import {
 } from '@archon/core/operations/project-delete';
 import { remoteIdentity } from '@archon/core/services/project-registration-identity';
 import {
+  inspectLocalProject,
   ProjectKindDetectionError,
   registerLocalProject,
   type LocalProjectRegistration,
@@ -339,7 +340,11 @@ export function registerCodebaseRoutes(
   registerOpenApiRoute(inspectBaseBranchRoute, async c => {
     const body = getValidatedBody(c, inspectBaseBranchBodySchema);
     try {
-      return c.json(await inspectProjectBaseBranch(body, registration), 200);
+      const inspection =
+        'path' in body && body.path !== undefined
+          ? await inspectLocalProject(codebaseDb, body.path, registration)
+          : await inspectProjectBaseBranch(body, registration);
+      return c.json(inspection, 200);
     } catch (error) {
       if (error instanceof ProjectRegistrationError) return apiError(c, 400, error.message);
       getLog().error({ err: error }, 'inspect_base_branch_failed');

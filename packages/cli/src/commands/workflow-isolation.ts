@@ -237,10 +237,9 @@ export function assertWorkflowNotWorktreePinnedForFolder(
  * Registered folders own descendants unless a nested repository starts inside
  * them. Repository checkouts resolve through Git identity.
  *
- * One implementation because three callers need the same answer: the `--detach`
+ * One implementation because two callers need the same answer: the `--detach`
  * pre-flight, which must resolve the project before it can create the run row or
- * refuse an adoption (#2872), the run path itself, and `archon project add`, which
- * performs this registration ahead of the first run. Registration is idempotent,
+ * refuse an adoption (#2872), and the run path itself. Registration is idempotent,
  * so the detached child's own call finds what the parent registered.
  *
  * Explicit folder selection fails on unknown or conflicting registration. Any lookup

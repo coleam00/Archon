@@ -196,6 +196,50 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
   ).toBe(project.id);
 });
 
+test('SQLite repairs a legacy repository row from a subdirectory to its root and keeps its storage', async () => {
+  await verifyCodebasePathContract(db);
+  const codebases = await import('./codebases');
+  const conversations = await import('./conversations');
+  const { handleMessage } = await import('../orchestrator/orchestrator-agent');
+  const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
+  const project = await codebases.findCodebaseByName('Client "Ops"');
+  if (!project) throw new Error('Missing contract project');
+  const conversation = await conversations.getOrCreateConversation('mock', 'subdir-repair');
+  await conversations.updateConversation(conversation.id, { codebase_id: project.id });
+  // A repository root named like the legacy path, so the repair keeps its storage.
+  const repoPath = await canonicalizeProjectPath(join(root, 'subdir-repair', 'db'));
+  await mkdir(join(repoPath, 'pkg'), { recursive: true });
+  execFileSync('git', ['-C', repoPath, 'init', '-q']);
+  await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
+    'repo',
+    'projects/db',
+    project.id,
+  ]);
+  const legacy = { ...project, kind: 'repo' as const, default_cwd: 'projects/db' };
+  const storage = getProjectStoragePaths(resolveProjectStorageKey(legacy, legacy.default_cwd));
+  await mkdir(storage.stateRoot, { recursive: true });
+  await writeFile(join(storage.stateRoot, 'saved.txt'), 'kept');
+  const platform = createMockPlatform();
+  await handleMessage(
+    platform,
+    'subdir-repair',
+    `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
+    { actor: { kind: 'operator' } }
+  );
+  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');
+  expect(await codebases.listCodebaseRegistrations()).toEqual([
+    { id: project.id, name: project.name, kind: 'repo', stored_default_cwd: repoPath },
+  ]);
+  const nextRun = await resolveProjectPaths(
+    { store: { getCodebase: codebases.getCodebase } },
+    repoPath,
+    'next-subdir',
+    project.id
+  );
+  expect(nextRun.stateDir).toBe(storage.stateRoot);
+  expect(await readFile(join(nextRun.stateDir, 'saved.txt'), 'utf8')).toBe('kept');
+});
+
 afterAll(async () => {
   await db.close();
   await removeTempTree(root);

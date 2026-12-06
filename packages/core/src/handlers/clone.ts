@@ -37,7 +37,7 @@ import {
 } from '../services/registration-remote';
 export { ProjectRegistrationError } from '../services/registration-remote';
 
-import { findCodebaseForCheckoutPath } from '../services/codebase-checkout-resolver';
+import { findRegisteredCheckout } from '../services/codebase-checkout-resolver';
 import { assertAbsoluteDefaultCwd } from '../utils/codebase-path';
 import {
   allocateProjectName,
@@ -139,7 +139,7 @@ function localCloneSource(url: string): string | null {
   return isAbsolute(url) || url.startsWith('.') ? resolve(url) : null;
 }
 
-function rejectExistingChoice(options: RegistrationOptions): void {
+export function rejectExistingChoice(options: RegistrationOptions): void {
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
       '--base-branch applies only to initial registration. This project is already registered; use --base for a run override.'
@@ -215,7 +215,8 @@ export async function inspectProjectBaseBranch(
     const path = await canonicalizeProjectPath(source.path);
     const repoRoot = await findRepoRoot(path);
     if (!repoRoot) return { kind: 'folder' };
-    const { selected: remote, names } = await registrationRemotes(path);
+    // Registration reads the remote at the root, so the prefill reads it there too.
+    const { selected: remote, names } = await registrationRemotes(repoRoot);
     if (!remote) {
       return {
         kind: 'repo',
@@ -223,7 +224,7 @@ export async function inspectProjectBaseBranch(
         reason: names.length ? 'ambiguous_remote' : 'no_remote',
       };
     }
-    result = await inspectRemoteBranches({ kind: 'local', repoPath: toRepoPath(path), remote });
+    result = await inspectRemoteBranches({ kind: 'local', repoPath: toRepoPath(repoRoot), remote });
   }
   if (result.status === 'unavailable') {
     getLog().warn({ evidence: result.evidence }, 'registration.prefill_remote_unavailable');
@@ -555,10 +556,15 @@ export async function registerRepository(
 
   // Git's physical common directory proves linked-checkout ownership without
   // conflating separate clones, remotes, names, or branches (#1192).
-  const existing = await findCodebaseForCheckoutPath(localPath, {
+  const existing = await findRegisteredCheckout(localPath, {
     findCodebaseByDefaultCwd: codebases.findCodebaseByDefaultCwd,
     listCodebaseClaims: codebases.listCodebaseClaims,
   });
+  if (existing?.kind === 'folder')
+    throw new ProjectRegistrationError(
+      `Project "${existing.name}" is already registered as a folder project at ${existing.default_cwd}, not as a repository. ` +
+        'Use that project, or register this directory as a folder project.'
+    );
   if (existing) {
     rejectExistingChoice(options);
     if (existing.repository_url)
@@ -585,7 +591,7 @@ export async function registerRepository(
   return loadRepositoryCommands(codebases, codebase, localPath, remoteUrl, false);
 }
 
-function existingRegistration(existing: Codebase): RegisterResult {
+export function existingRegistration(existing: Codebase): RegisterResult {
   return {
     codebaseId: existing.id,
     name: existing.name,

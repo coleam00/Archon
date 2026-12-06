@@ -189,6 +189,32 @@ test('a path in no git repository submits only once folder is chosen', async () 
   expect(addPath).toHaveBeenCalledWith('/tmp/notes', null, true);
 });
 
+test('an already registered path submits without the folder choice or a base branch', async () => {
+  inspect.mockResolvedValueOnce({ kind: 'registered' });
+  let tree = render();
+  control(
+    tree,
+    el => el.type === 'button' && React.Children.toArray(el.props.children).includes('Local path')
+  ).onClick?.();
+  tree = render();
+  control(tree, el => el.type === 'input' && el.props.placeholder !== undefined).onChange?.({
+    target: { value: '/tmp/notes' },
+  });
+  tree = render();
+  for (const effect of effects.splice(0)) {
+    const cleanup = effect();
+    if (cleanup) cleanups.push(cleanup);
+  }
+  for (const timer of timers.splice(0)) timer();
+  await Promise.resolve();
+  tree = render();
+  expect(renderToStaticMarkup(tree)).toContain('This path is already registered');
+  expect(renderToStaticMarkup(tree)).not.toContain('Base branch');
+  control(tree, el => el.type === 'form').onSubmit?.({ preventDefault: noop });
+  await Promise.resolve();
+  expect(addPath).toHaveBeenCalledWith('/tmp/notes', null, false);
+});
+
 test('explicit folder selection submits a git root without inspection and ignores a late result', async () => {
   let resolveInspection: ((value: BaseBranchInspection) => void) | undefined;
   inspect.mockImplementationOnce(

@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -78,5 +78,56 @@ describe('registerLocalProject', () => {
       alreadyExisted: true,
     });
     expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([pkg]);
+  });
+
+  test('the root or another directory of that checkout answers with the old subdirectory row', async () => {
+    const { root, codebases } = await setup();
+    const repo = await repository(join(root, 'repo'));
+    await mkdir(join(repo, 'docs'));
+    execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
+    const existing = await codebases.createCodebase({
+      name: 'acme/app',
+      repository_url: 'https://github.com/acme/app',
+      default_cwd: join(repo, 'pkg'),
+      kind: 'repo',
+    });
+    for (const path of [repo, join(repo, 'docs')]) {
+      const again = await registerLocalProject(codebases, { path });
+      expect(again.status === 'registered' && again.result).toMatchObject({
+        codebaseId: existing.id,
+        alreadyExisted: true,
+      });
+    }
+    expect(await codebases.listCodebases()).toHaveLength(1);
+  });
+
+  test('an exact registration answers unchanged even when its checkout is unavailable', async () => {
+    const { root, codebases } = await setup();
+    const repo = await repository(join(root, 'repo'));
+    const first = await registerLocalProject(codebases, { path: repo });
+    await rename(join(repo, '.git'), join(root, 'git-aside'));
+    const again = await registerLocalProject(codebases, { path: repo });
+    expect(again.status === 'registered' && again.result).toMatchObject({
+      codebaseId: first.status === 'registered' ? first.result.codebaseId : '',
+      alreadyExisted: true,
+    });
+    // A request that would change it is still refused.
+    await expect(registerLocalProject(codebases, { path: repo, folder: true })).rejects.toThrow(
+      'already registered as a repo'
+    );
+    await expect(
+      registerLocalProject(codebases, { path: repo, baseBranch: 'dev' })
+    ).rejects.toThrow('applies only to initial registration');
+  });
+
+  test('a subdirectory of a folder project is not answered with the folder as a repository', async () => {
+    const { root, codebases } = await setup();
+    const repo = await repository(join(root, 'repo'));
+    await registerLocalProject(codebases, { path: repo, folder: true });
+    await expect(registerLocalProject(codebases, { path: join(repo, 'pkg') })).rejects.toThrow(
+      'already registered as a folder project'
+    );
+    const own = await registerLocalProject(codebases, { path: join(repo, 'pkg'), folder: true });
+    expect(own.status === 'registered' && own.result.defaultCwd).toBe(join(repo, 'pkg'));
   });
 });

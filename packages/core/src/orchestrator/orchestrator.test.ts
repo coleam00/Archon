@@ -1637,6 +1637,43 @@ describe('orchestrator-agent handleMessage', () => {
       }
     });
 
+    test('/register-project persists the git root under the requested name', async () => {
+      const root = await canonicalizeForTest('/work/app');
+      const repoSpy = spyOn(git, 'findRepoRoot').mockResolvedValue(git.toRepoPath(root));
+      try {
+        mockExistsSync.mockReturnValue(true);
+        mockListCodebases.mockResolvedValue([]);
+        await handleMessage(platform, 'chat-456', '/register-project my-app /work/app/pkg', {
+          actor: operator,
+        });
+        expect(mockRegisterRepository).toHaveBeenCalledWith(root, { name: 'my-app' });
+        expect(mockRegisterFolder).not.toHaveBeenCalled();
+      } finally {
+        repoSpy.mockRestore();
+      }
+    });
+
+    test('/register-project repairs a legacy row from a subdirectory to the git root', async () => {
+      const root = await canonicalizeForTest('/work/app');
+      const repoSpy = spyOn(git, 'findRepoRoot').mockResolvedValue(git.toRepoPath(root));
+      try {
+        mockExistsSync.mockReturnValue(true);
+        mockListCodebases.mockResolvedValue([
+          { ...mockCodebase, name: 'my-app', default_cwd: 'legacy/path', kind: 'repo' },
+        ]);
+        await handleMessage(platform, 'chat-456', '/register-project my-app /work/app/pkg', {
+          actor: operator,
+        });
+        expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith(mockCodebase.id, {
+          default_cwd: root,
+          kind: 'repo',
+        });
+        expect(mockCreateCodebase).not.toHaveBeenCalled();
+      } finally {
+        repoSpy.mockRestore();
+      }
+    });
+
     test('/register-project rejects non-existent path', async () => {
       mockExistsSync.mockReturnValue(false);
 
