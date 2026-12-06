@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { delimiter, extname, resolve } from 'node:path';
 import { envPath } from '@archon/paths/env-path';
 import type { PluginMetadata } from './operations';
-import { pluginMetadataSchema } from './operations';
+import { forgePluginNameSchema, pluginMetadataSchema } from './operations';
 import {
   forgePluginConfigSchema,
   normalizeHost,
@@ -73,10 +73,11 @@ function inspectionFailure(
 }
 
 function executableName(entry: string): string | undefined {
-  const match = /^archon-forge-([a-z0-9-]+)(?:\.exe)?$/i.exec(entry);
+  const match = /^archon-forge-(.+?)(?:\.exe)?$/i.exec(entry);
   if (!match) return undefined;
   if (process.platform === 'win32' && extname(entry).toLowerCase() !== '.exe') return undefined;
-  return match[1].toLowerCase();
+  const name = match[1].toLowerCase();
+  return forgePluginNameSchema.safeParse(name).success ? name : undefined;
 }
 
 async function scanDirectory(directory: string, source: string): Promise<CandidateInspection[]> {
