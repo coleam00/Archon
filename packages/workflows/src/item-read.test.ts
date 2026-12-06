@@ -1,3 +1,4 @@
+import { stoppedQueueItem } from './queue-items-without-run';
 import { describe, expect, test } from 'bun:test';
 import { readItem, readItemOfRun, type ItemReadSource } from './item-read';
 import { readRunItemId } from './item-of-run';
@@ -483,6 +484,11 @@ describe('reading an item', () => {
     });
     const unmerged = (holding: ItemEnd | null): ItemReadSource => ({
       ...source,
+      // The stop rule lists the failed run, which fails the item.
+      itemsWithoutRun: async () => {
+        const stop = await stoppedQueueItem(source.store, failed);
+        return stop === null ? [] : [stop];
+      },
       store: {
         ...source.store,
         getItemRuns: async () => ({ item, runs: [failed], descendantIds: [] }),

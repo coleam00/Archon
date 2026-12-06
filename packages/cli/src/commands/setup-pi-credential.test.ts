@@ -102,7 +102,7 @@ describe('reconcilePiCredential', () => {
     expect(await reconcilePiCredential(login(), target(true), {})).toEqual([]);
   });
 
-  it('names every place outside the target file that still sets the key', async () => {
+  it('names only effective key sources outside the target file', async () => {
     writeFileSync(join(repo, '.archon', '.env'), 'XAI_API_KEY=project\n');
     writeFileSync(
       join(home, 'config.yaml'),
@@ -118,7 +118,7 @@ describe('reconcilePiCredential', () => {
     expect(shown).toContain('your shell environment');
     expect(shown).toContain(join(repo, '.archon', '.env'));
     expect(shown).toContain(`assistants.pi.env in ${join(home, 'config.yaml')}`);
-    expect(shown).toContain(`assistants.pi.env in ${join(repo, '.archon', 'config.yaml')}`);
+    expect(shown).not.toContain(`assistants.pi.env in ${join(repo, '.archon', 'config.yaml')}`);
     expect(shown).toContain(`env in ${join(repo, '.archon', 'config.yaml')}`);
   });
 

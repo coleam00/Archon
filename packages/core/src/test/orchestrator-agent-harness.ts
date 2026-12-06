@@ -404,7 +404,12 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
   huggingface: ['HF_TOKEN'],
 };
 
+const { processScopedProviderSettings } = await import(
+  '../../../providers/src/maintained-descriptors'
+);
+
 mock.module('@archon/providers', () => ({
+  processScopedProviderSettings,
   providerRegistry,
   getRegistration: (provider: string) => {
     // The real registry throws for an unknown id.
