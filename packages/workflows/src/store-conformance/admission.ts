@@ -82,7 +82,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
         status: 'queued',
       });
     });
-    test('a failed admitted run cannot resume past a new holder or a queued promise', async () => {
+    test('a failed run with no checkout is refused as a start and stays failed', async () => {
       const first = start(),
         holder = start(),
         queued = start();
@@ -93,8 +93,10 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       // The failed run released its slot; a queued promise is ahead of its resume.
       expect(await store.admitResourceStart(holder)).toMatchObject({ status: 'admitted' });
       expect(await store.admitResourceStart(queued)).toMatchObject({ status: 'queued' });
+      // Its host's runnable queued request goes first, as for any new start of that host.
       expect(await rejection(store.resumeWorkflowRun(id))).toMatchObject({
-        blocker: { kind: 'run', id: holder.launch.run.id },
+        blocker: { kind: 'request', id: queued.launch.run.id },
+        refusal: 'failed',
       });
       await store.updateWorkflowRun(holder.launch.run.id, { status: 'running' });
       await store.failWorkflowRun(holder.launch.run.id, 'failed');

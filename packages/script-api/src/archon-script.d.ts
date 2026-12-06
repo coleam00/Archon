@@ -2954,6 +2954,14 @@ declare module 'archon:script' {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
       };
+      readonly queued?: {
+        readonly resource: string;
+        readonly hostId: string;
+        readonly blocker: {
+          readonly kind: 'run' | 'request';
+          readonly id: string;
+        } | null;
+      };
       readonly checkout: string | null;
     } | {
       readonly kind: 'refused_start';
@@ -3808,6 +3816,14 @@ declare module 'archon:script' {
         readonly failed?: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
+        };
+        readonly queued?: {
+          readonly resource: string;
+          readonly hostId: string;
+          readonly blocker: {
+            readonly kind: 'run' | 'request';
+            readonly id: string;
+          } | null;
         };
         readonly checkout: string | null;
       } | {

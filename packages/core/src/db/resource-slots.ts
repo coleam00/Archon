@@ -237,6 +237,49 @@ async function shareAdmissionWithoutLimit(query: TransactionQuery): Promise<bool
 }
 
 /**
+ * Withdraw the queued request of run `id`, in the transaction that ends the run: only a queued
+ * resume has a run beside a queued request, and no reader of the queue may see it once the
+ * run has ended.
+ */
+export async function withdrawQueuedRunRequest(query: TransactionQuery, id: string): Promise<void> {
+  await query(
+    "UPDATE remote_agent_resource_start_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'queued'",
+    [id]
+  );
+}
+
+/**
+ * Admit the queued request `id` onto `resource`: it becomes admitted and its run takes a slot.
+ * Throws when the request is no longer queued, so no slot is taken for it.
+ */
+export async function admitQueuedRequest(
+  query: TransactionQuery,
+  resource: string,
+  id: string
+): Promise<void> {
+  const updated = await query(
+    `UPDATE remote_agent_resource_start_requests
+        SET status = 'admitted', admitted_at = ${getDialect().now()}, blocker_run_id = NULL
+      WHERE id = $1 AND status = 'queued'`,
+    [id]
+  );
+  if (updated.rowCount !== 1) throw new Error(`Resource start request '${id}' is not queued`);
+  await addResourceSlotHolder(query, resource, { kind: 'run', id });
+}
+
+/**
+ * A queue position after every request recorded so far, for a request queued again at the
+ * tail (a queued resume). `queue_position` is a sequence on PostgreSQL and SQLite's
+ * AUTOINCREMENT rowid, so a later insert still takes a larger one.
+ */
+export function nextQueuePositionSql(): string {
+  return getDatabaseType() === 'postgresql'
+    ? "nextval(pg_get_serial_sequence('remote_agent_resource_start_requests', 'queue_position'))"
+    : `(SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'remote_agent_resource_start_requests'), 0),
+         (SELECT COALESCE(MAX(queue_position), 0) FROM remote_agent_resource_start_requests)) + 1)`;
+}
+
+/**
  * The run trees that count against the run limit, as their roots' ids, oldest first. A tree is
  * a top-level run and its `workflow:` sub-runs. It counts from its root's admission until every
  * run in it is terminal, whatever its runs are doing (pending, running, paused, resumed), so

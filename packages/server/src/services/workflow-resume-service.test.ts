@@ -615,6 +615,8 @@ describe('workflow continuation scanner', () => {
       listDueWorkflowContinuations: mockListDueWorkflowContinuations,
       deferWorkflowContinuation: mockDeferWorkflowContinuation,
       updateWorkflowRun,
+      listQueuedResourceStartsForHost: async () => [],
+      drainResourceStarts: async () => [],
     };
     for (let attempt = 0; attempt < 4; attempt++) {
       await wakeDueWorkflowContinuations(

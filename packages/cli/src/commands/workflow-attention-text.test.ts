@@ -429,6 +429,20 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(failed).toContain('check failed: (exec_failed) no pr input given');
   expect(failed).toContain('archon workflow run --supersedes run-9');
   expect(failed).toContain('archon workflow run check --supersedes run-9 --input');
+  // A failed run resumed on a full resource: queued, not stopped, with how to end it.
+  const queued = attentionItemLines(
+    {
+      ...stopped,
+      stoppedIn: { runId: 'run-9', workflow: 'check', outcome: null },
+      summary: null,
+      failed: { error: 'boom' },
+      queued: { resource: 'pool', hostId: 'host', blocker: { kind: 'run', id: 'run-8' } },
+    },
+    'brief'
+  ).join('\n');
+  expect(queued).toContain("check was resumed and is queued for resource 'pool' behind run run-8");
+  expect(queued).toContain('archon workflow abandon run-9');
+  expect(queued).not.toContain('--supersedes');
   // One that failed with an unknown outcome names the nodes and is resumed or abandoned: a
   // restart would not close it, and with no item there is no item to read.
   const { item: _item, ...withoutItem } = stopped;

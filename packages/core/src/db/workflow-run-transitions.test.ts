@@ -463,7 +463,9 @@ describe('workflow run transitions', () => {
 
   describe('cancelWorkflowRun', () => {
     test('cancels a non-terminal run and reports { cancelled: true }', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // queued-request row lock
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // queued-request withdrawal
       mockTerminalSnapshot('cancelled');
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
@@ -473,13 +475,13 @@ describe('workflow run transitions', () => {
       });
 
       expect(result).toEqual({ cancelled: true });
-      expect(mockQuery).toHaveBeenCalledTimes(4);
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      expect(mockQuery).toHaveBeenCalledTimes(6);
+      const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(query).toContain("status = 'cancelled'");
       // Must not re-cancel / re-stamp completed_at on an already-finished run.
       expect(query).toContain('status NOT IN ($2, $3)');
       expect(params).toEqual(['workflow-run-123', 'completed', 'cancelled']);
-      const [eventQuery, eventParams] = mockQuery.mock.calls[3] as [string, unknown[]];
+      const [eventQuery, eventParams] = mockQuery.mock.calls[5] as [string, unknown[]];
       expect(eventQuery).toContain('INSERT INTO remote_agent_workflow_events');
       expect(eventParams.slice(1, 5)).toEqual([
         'workflow-run-123',
@@ -494,7 +496,9 @@ describe('workflow run transitions', () => {
     });
 
     test("merges the node and its reason into the run's metadata when a cancel node wins", async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // queued-request row lock
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // queued-request withdrawal
       mockTerminalSnapshot('cancelled');
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
@@ -504,7 +508,7 @@ describe('workflow run transitions', () => {
         cancel_reason: 'halt_node',
       });
 
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(query).toContain('metadata = ');
       expect(query).toContain('status NOT IN ($2, $3)');
       expect(params).toEqual([
@@ -516,7 +520,9 @@ describe('workflow run transitions', () => {
     });
 
     test('persists cancellation warnings without truncation', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // queued-request row lock
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // queued-request withdrawal
       mockTerminalSnapshot('cancelled');
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       const warnings = [`${'Held output. '.repeat(30)}Use lsof on the checkout.`];
@@ -525,7 +531,7 @@ describe('workflow run transitions', () => {
         reason: warnings.join('\n'),
         warnings,
       });
-      const params = mockQuery.mock.calls[3]?.[1];
+      const params = mockQuery.mock.calls[5]?.[1];
       if (!Array.isArray(params)) throw new Error('Missing cancellation event');
       const data: Record<string, unknown> = JSON.parse(String(params[5]));
       expect(data.reason).toBe(warnings[0]);
@@ -534,11 +540,12 @@ describe('workflow run transitions', () => {
     });
 
     test('reports { cancelled: false } when the run is already terminal (no throw)', async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // queued-request row lock
       // UPDATE matches nothing because the run is completed/cancelled
       mockQuery.mockResolvedValueOnce(createQueryResult([], 0));
 
       await expect(cancelWorkflowRun('workflow-run-123')).resolves.toEqual({ cancelled: false });
-      expect(mockQuery).toHaveBeenCalledTimes(1);
+      expect(mockQuery).toHaveBeenCalledTimes(2);
     });
 
     test('throws on database error', async () => {

@@ -158,6 +158,8 @@ export function createFileAdmissionStore(
         for (const start of drainableStarts(await tx.occupancy(options.resource), options.hostId)) {
           const row = await tx.request(start.id);
           if (!row) throw new Error('Queued resource request missing');
+          // A promoted queued resume's run already exists: nothing goes to an executor.
+          if (await tx.promoteQueuedResume(row, runs)) continue;
           admitted.push(await tx.admitExisting(row, runs));
         }
         return admitted;

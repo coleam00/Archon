@@ -8,6 +8,7 @@ import {
   type SourceRelease,
   type WorkflowRun,
 } from '../schemas/workflow-run';
+import { isQueuedResume } from '../schemas/pause-cause';
 import { executionClaim } from './run-writes';
 import { isApprovalContext, isRunBlockedOnChild } from '../schemas/approval-context';
 
@@ -18,7 +19,9 @@ export type WorkflowResumeCursor =
   /** An answered gate or attention wait (`answeredPauseContinuation`). */
   | { kind: 'answered'; nodeId: string; pauseId: string }
   /** A run released after a host-local source read failure (`readSourceRelease`). */
-  | ({ kind: 'source' } & Omit<SourceRelease, 'path'>);
+  | ({ kind: 'source' } & Omit<SourceRelease, 'path'>)
+  /** A failed run an operator resumed while its resource could not take it (`isQueuedResume`). */
+  | { kind: 'queued_resume' };
 
 declare const runOwnerLeaseBrand: unique symbol;
 
@@ -149,6 +152,8 @@ export function resumeCursorMatches(
         release.releaseId === cursor.releaseId
       );
     }
+    case 'queued_resume':
+      return isQueuedResume(run);
     case 'ownerless':
       return run.status === 'running' && executionClaim(run.metadata) === cursor.executionClaim;
     case 'child': {

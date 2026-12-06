@@ -7,6 +7,10 @@
  *
  * `operator` is an operator's pause (`archon workflow pause`), taken at a node boundary.
  * It asks nothing and continues only on an explicit resume.
+ *
+ * `queued_resume` is a failed run an operator resumed while its resource could not take it:
+ * its start request is queued again in its host's queue, and a continuation host resumes the
+ * run once a drain admits that request. It retries what failed, as the resume would have.
  */
 import { z } from 'zod';
 import { readSourceRelease } from './run-metadata';
@@ -21,6 +25,7 @@ export const pauseCauseSchema = z.enum([
   'quota',
   'source_release',
   'operator',
+  'queued_resume',
 ]);
 export type PauseCause = z.infer<typeof pauseCauseSchema>;
 
@@ -50,11 +55,19 @@ export function isOperatorPaused(run: Pick<WorkflowRun, 'status' | 'metadata'>):
   return run.status === 'paused' && readPauseCause(run.metadata) === 'operator';
 }
 
+/** True when the run is a queued resume still waiting for its request's admission. */
+export function isQueuedResume(run: Pick<WorkflowRun, 'status' | 'metadata'>): boolean {
+  return run.status === 'paused' && readPauseCause(run.metadata) === 'queued_resume';
+}
+
 /**
  * True when a paused run's `approval` and `wait` contexts do not describe its current
- * pause. A source release and an operator pause leave the earlier contexts on the row, so
- * any gate or wait beside them is history, and no reader may answer or continue it.
+ * pause. A source release, an operator pause and a queued resume leave the earlier contexts
+ * on the row, so any gate or wait beside them is history, and no reader may answer or
+ * continue it.
  */
 export function pauseContextsAreHistory(run: Pick<WorkflowRun, 'status' | 'metadata'>): boolean {
-  return readSourceRelease(run.metadata) !== undefined || isOperatorPaused(run);
+  return (
+    readSourceRelease(run.metadata) !== undefined || isOperatorPaused(run) || isQueuedResume(run)
+  );
 }

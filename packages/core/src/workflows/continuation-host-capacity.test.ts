@@ -68,7 +68,7 @@ test('a continuation refused for capacity waits for capacity instead of failing'
   expect(admission).toEqual({
     kind: 'waiting_for_capacity',
     blocker,
-    message: expect.stringContaining('keeps its place'),
+    message: expect.stringContaining('is queued for its resource behind'),
   });
   expect(close).toHaveBeenCalledTimes(1);
 });

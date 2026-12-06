@@ -88,7 +88,11 @@ its source is unreadable keeps its slot, including while waiting for a host that
 A wait or gate resume takes a slot again ahead of queued requests. When a resume of a run whose wait is due or
 signaled, or whose pause is answered, is refused, the run records `capacity_wait` and
 waits; a refused early resume records nothing.
-Failed-run resume respects live holders, those waiting runs and queued requests.
+A failed run's resume is decided as a start of its host. When an operator's resume is refused
+so, the run stays `failed` and its own request (id = run id) is set back to `queued` at a new
+tail `queue_position`, with an in-place launch at the run's working path: a `queued` request
+can then have a run row, and has `admitted_at` set. A drain admits it and makes the run
+`paused` with `pause_cause: queued_resume`; cancelling the run withdraws it.
 
 The server refuses file storage because its routes read SQL. Provider concurrency caps
 (`concurrency.providers`) and the run limit (`concurrency.runs`) require `store: database`

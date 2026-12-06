@@ -377,10 +377,11 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
     "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
     [failed.id]
   );
+  // A failed run an operator resumes is queued for its resource: it keeps a place.
   refuseForCapacity();
   expect(await resumeAs(failed.id)).toEqual({
     status: 'done',
-    result: { kind: 'resumed', resumed: false },
+    result: { kind: 'resumed', resumed: false, waitingForCapacity: true },
   });
   const answered = await waiting(select);
   refuseForCapacity();

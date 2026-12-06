@@ -30,8 +30,9 @@ export class WorkflowNotResumableError extends Error {
 }
 
 /**
- * What a refused resume leaves behind: a failed run stays failed; a paused run stays
- * paused, and `waiting` means it also keeps its place as a capacity waiter.
+ * What a refused resume leaves behind: `failed`, the run stays failed; `paused`, it stays
+ * paused; `waiting`, it keeps a place: a paused run as a capacity waiter, a failed run an
+ * operator resumed as a queued resume, its own request queued again in its host's queue.
  */
 export type ResumeRefusal = 'failed' | 'paused' | 'waiting';
 
@@ -41,10 +42,11 @@ export class WorkflowResourceBusyError extends Error {
     public readonly blocker: ResourceBlocker,
     public readonly refusal: ResumeRefusal = 'failed'
   ) {
-    const reason = `Workflow run '${runId}' cannot resume while ${blocker.kind === 'run' ? 'resource owner' : 'queued request'} '${blocker.id}' has priority.`;
+    const ahead = `${blocker.kind === 'run' ? 'resource owner' : 'queued request'} '${blocker.id}'`;
+    const reason = `Workflow run '${runId}' cannot resume while ${ahead} has priority.`;
     super(
       refusal === 'waiting'
-        ? `${reason} It stays paused and keeps its place; a continuation host continues it once capacity frees.`
+        ? `Workflow run '${runId}' is queued for its resource behind ${ahead}; it starts when a slot frees, through a continuation host (\`archon serve\` or \`archon workflow wake --watch\`) or the resource's trigger host.`
         : refusal === 'paused'
           ? `${reason} It stays paused; a continuation host continues it once its wait ends and capacity frees.`
           : reason

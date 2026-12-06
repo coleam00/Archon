@@ -239,6 +239,7 @@ export type StoppedItemStore = Pick<
   | 'getCodebase'
   | 'getItemMerge'
   | 'listItemLinks'
+  | 'getResourceStartRequest'
 > &
   ItemEndStore;
 
@@ -251,7 +252,10 @@ export type StoppedItemStore = Pick<
  * read it and start a new run on it, which closes the item.
  */
 export async function stoppedQueueItem(
-  store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getCodebase'>,
+  store: Pick<
+    StoppedItemStore,
+    'getItem' | 'getItemPriority' | 'getCodebase' | 'getResourceStartRequest'
+  >,
   run: WorkflowRun,
   codebases: CodebaseCache = new Map(),
   /** A failed run's `workflow_failed` events, which carry what failed first. */
@@ -271,6 +275,8 @@ export async function stoppedQueueItem(
     codebases.set(run.codebase_id, read);
     codebase = await read;
   }
+  // A failed run an operator resumed on a full resource waits in its host's queue.
+  const request = failed ? await store.getResourceStartRequest(run.id) : null;
   return {
     kind: 'stopped',
     ref: stoppedItemRef(run.id),
@@ -285,6 +291,9 @@ export async function stoppedQueueItem(
     ...(stopped.limit === undefined ? {} : { limit: stopped.limit }),
     ...(stopped.refused === undefined ? {} : { refused: stopped.refused }),
     ...(failed ? { failed: failedStop(run, failedEvents, unknownNodes) } : {}),
+    ...(request?.status === 'queued'
+      ? { queued: { resource: request.resource, hostId: request.hostId, blocker: request.blocker } }
+      : {}),
     checkout: codebase?.default_cwd ?? null,
   };
 }

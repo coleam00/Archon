@@ -48,7 +48,9 @@ import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run'
 import { getDatabase, getDialect } from './connection';
 import {
   addResourceSlotHolder,
+  admitQueuedRequest,
   admissionCapacity,
+  withdrawQueuedRunRequest,
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
@@ -77,6 +79,7 @@ export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toHydratedTimestamp } from './timestamps';
 import { InstallHeldError } from '@archon/workflows/store';
+import { PAUSE_CAUSE_METADATA_KEY } from '@archon/workflows/schemas/pause-cause';
 
 interface RequestRow {
   id: string;
@@ -103,14 +106,49 @@ async function admitExisting(
   await insertWorkflowRun(query, start.launch.run, {
     itemId: request.rows[0]?.item_id ?? null,
   });
-  await query(
-    `UPDATE remote_agent_resource_start_requests
-        SET status = 'admitted', admitted_at = ${getDialect().now()}, blocker_run_id = NULL
-      WHERE id = $1 AND status = 'queued'`,
-    [start.id]
-  );
-  await addResourceSlotHolder(query, resource, { kind: 'run', id: start.id });
+  await admitQueuedRequest(query, resource, start.id);
   return { status: 'admitted', requestId: start.id, runId: start.id };
+}
+
+/**
+ * Promote a queued resume the drain reached, and say whether the request was one: a queued
+ * request whose run already exists. Its failed run becomes paused (`queued_resume`) holding
+ * its slot, so the drain hands no executor anything and the continuation host resumes it.
+ * A request whose run has since ended another way (cancelled, deleted) is withdrawn.
+ */
+async function promoteQueuedResume(query: Query, resource: string, id: string): Promise<boolean> {
+  const run = (
+    await query<{ status: string }>(
+      `SELECT status FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
+      [id]
+    )
+  ).rows[0];
+  if (run === undefined) {
+    const request = await query(
+      'SELECT admitted_at FROM remote_agent_resource_start_requests WHERE id = $1 AND admitted_at IS NOT NULL',
+      [id]
+    );
+    // A fresh start has no run and was never admitted; a deleted run's resume was.
+    if (request.rows.length === 0) return false;
+    await withdrawQueuedRunRequest(query, id);
+    return true;
+  }
+  if (run.status !== 'failed') {
+    await withdrawQueuedRunRequest(query, id);
+    return true;
+  }
+  await query(
+    `UPDATE remote_agent_workflow_runs
+        SET status = 'paused', completed_at = NULL,
+            metadata = ${getDialect().jsonMerge('metadata', 2)}
+      WHERE id = $1 AND status = 'failed'`,
+    [
+      id,
+      JSON.stringify({ [PAUSE_CAUSE_METADATA_KEY]: 'queued_resume', continuation_retry_at: null }),
+    ]
+  );
+  await admitQueuedRequest(query, resource, id);
+  return true;
 }
 
 function disposition(row: RequestRow): ResourceStartDisposition {
@@ -295,8 +333,10 @@ export async function drainResourceStarts(options: {
     if (await readInstallHold(query)) return [];
     const slot = await resourceStartOccupancy(query, options.resource, capacity);
     const admitted: ResourceStartDisposition[] = [];
-    for (const start of await drainAdmits(query, options.hostId, options.resource, slot))
+    for (const start of await drainAdmits(query, options.hostId, options.resource, slot)) {
+      if (await promoteQueuedResume(query, options.resource, start.id)) continue;
       admitted.push(await admitExisting(query, options.resource, start));
+    }
     return admitted;
   });
 }

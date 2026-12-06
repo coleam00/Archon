@@ -30,6 +30,8 @@ const store = {
   listDueWorkflowContinuations: mockListDueWorkflowContinuations,
   deferWorkflowContinuation: mockDeferWorkflowContinuation,
   updateWorkflowRun: mockUpdateWorkflowRun,
+  listQueuedResourceStartsForHost: async () => [],
+  drainResourceStarts: async () => [],
 };
 const { wakeDueWorkflowContinuations } = await import('@archon/core/workflows/continuation-resume');
 

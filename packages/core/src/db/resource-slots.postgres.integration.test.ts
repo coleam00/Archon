@@ -131,6 +131,81 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     }
   });
 
+  test('a failed run resume decides after an admission that holds the lock commits', async () => {
+    const starts = await import('./resource-starts');
+    const resume = await import('./workflow-run-resume');
+    const codebaseId = (
+      await db.query<{ id: string }>(
+        `INSERT INTO remote_agent_codebases (name, default_cwd, ai_assistant_type)
+         VALUES ('queued-resume', '/tmp/queued-resume', 'claude') RETURNING id`
+      )
+    ).rows[0].id;
+    // A resource of its own, so no other test's holder fills it.
+    const resource = `queued-resume-${crypto.randomUUID()}`;
+    const launch = (runId: string) => ({
+      version: 2 as const,
+      run: {
+        id: runId,
+        workflow_name: 'test',
+        codebase_id: codebaseId,
+        user_message: '',
+        metadata: {},
+      },
+      execution: {
+        cwd: `/tmp/${runId}`,
+        conversationId,
+        isolation: { kind: 'in-place' as const },
+      },
+    });
+    const id = crypto.randomUUID();
+    await starts.admitResourceStart({
+      resource,
+      capacity: 1,
+      hostId: 'host',
+      overlap: 'queue',
+      launch: launch(id),
+    });
+    await transitions.claimPendingWorkflowRun(id, '/tmp/queued-resume/checkout');
+    await transitions.failWorkflowRun(id, 'boom');
+    // Another admission holds the lock and fills the free slot, not yet committed.
+    const { Client } = await import('pg');
+    const client = new Client({ connectionString: scratchUrl.toString() });
+    await client.connect();
+    const holder = crypto.randomUUID();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(1797)');
+      await client.query(
+        `INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status)
+         VALUES ($1, $2, 'test', '', 'running')`,
+        [holder, conversationId]
+      );
+      await client.query(
+        `INSERT INTO remote_agent_resource_start_requests
+           (id, resource_key, host_id, overlap_policy, status, launch, admitted_at)
+         VALUES ($1, $2, 'host', 'queue', 'admitted', $3, NOW())`,
+        [holder, resource, JSON.stringify(launch(holder))]
+      );
+      await client.query(
+        `INSERT INTO remote_agent_resource_slot_holders (resource_key, holder_kind, holder_id)
+         VALUES ($1, 'run', $2)`,
+        [resource, holder]
+      );
+      const claim = resume.resumeWorkflowRun(id);
+      claim.catch(() => undefined);
+      const stop = { done: false };
+      expect(await admissionWaiter(stop)).toBe('waiting');
+      await client.query('COMMIT');
+      // The claim read the committed holder: its resume is queued behind it.
+      await expect(claim).rejects.toMatchObject({
+        refusal: 'waiting',
+        blocker: { kind: 'run', id: holder },
+      });
+    } finally {
+      await client.end();
+    }
+  });
+
   test('release follows the run state and looks the run up by its primary key', async () => {
     const { rows } = await db.query<{ id: string }>(
       `INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id)

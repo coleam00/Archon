@@ -230,6 +230,18 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     failed: z
       .object({ error: z.string().nullable(), outcomeUnknown: z.array(z.string()).optional() })
       .optional(),
+    /**
+     * Set when an operator resumed the failed run while its resource was full: its start
+     * request waits in `hostId`'s queue on `resource`, behind `blocker` when it was refused,
+     * and the run starts by itself once a drain admits it.
+     */
+    queued: z
+      .object({
+        resource: z.string(),
+        hostId: z.string(),
+        blocker: z.object({ kind: z.enum(['run', 'request']), id: z.string() }).nullable(),
+      })
+      .optional(),
     /** The project's checkout a start on the item runs from (`--cwd`), or null with no project. */
     checkout: z.string().nullable(),
   }),

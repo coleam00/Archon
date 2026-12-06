@@ -2924,7 +2924,7 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Resumed */
+        /** @description Resumed, or waiting in its resource queue for a continuation host */
         200: {
           headers: {
             [name: string]: unknown;
@@ -2960,7 +2960,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Resource busy; the run keeps its state */
+        /** @description Resource busy or run limit full; the run keeps its state */
         409: {
           headers: {
             [name: string]: unknown;
@@ -8527,6 +8527,15 @@ export interface components {
             error: string | null;
             outcomeUnknown?: string[];
           };
+          queued?: {
+            resource: string;
+            hostId: string;
+            blocker: {
+              /** @enum {string} */
+              kind: 'run' | 'request';
+              id: string;
+            } | null;
+          };
           checkout: string | null;
         }
       | {
@@ -9079,6 +9088,15 @@ export interface components {
             failed?: {
               error: string | null;
               outcomeUnknown?: string[];
+            };
+            queued?: {
+              resource: string;
+              hostId: string;
+              blocker: {
+                /** @enum {string} */
+                kind: 'run' | 'request';
+                id: string;
+              } | null;
             };
             checkout: string | null;
           }
@@ -9801,6 +9819,15 @@ export interface components {
             failed?: {
               error: string | null;
               outcomeUnknown?: string[];
+            };
+            queued?: {
+              resource: string;
+              hostId: string;
+              blocker: {
+                /** @enum {string} */
+                kind: 'run' | 'request';
+                id: string;
+              } | null;
             };
             checkout: string | null;
           }
@@ -10876,6 +10903,15 @@ export interface components {
                 error: string | null;
                 outcomeUnknown?: string[];
               };
+              queued?: {
+                resource: string;
+                hostId: string;
+                blocker: {
+                  /** @enum {string} */
+                  kind: 'run' | 'request';
+                  id: string;
+                } | null;
+              };
               checkout: string | null;
             }
           | {
@@ -11850,6 +11886,15 @@ export interface components {
                 failed?: {
                   error: string | null;
                   outcomeUnknown?: string[];
+                };
+                queued?: {
+                  resource: string;
+                  hostId: string;
+                  blocker: {
+                    /** @enum {string} */
+                    kind: 'run' | 'request';
+                    id: string;
+                  } | null;
                 };
                 checkout: string | null;
               }

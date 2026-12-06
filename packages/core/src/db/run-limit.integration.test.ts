@@ -239,6 +239,34 @@ describe('run limit', () => {
     expect((await store.resumeWorkflowRun(failed.id)).status).toBe('running');
   });
 
+  test('a queued resume counts against the limit only once a drain promotes it', async () => {
+    const one = () => {
+      const prepared = launch();
+      return store
+        .admitResourceStart({
+          resource: 'solo',
+          capacity: 1,
+          hostId: 'host',
+          overlap: 'queue',
+          launch: prepared,
+        })
+        .then(() => prepared.run.id);
+    };
+    const failed = await one();
+    await store.claimPendingWorkflowRun(failed, '/tmp/test/queued-resume');
+    await store.failWorkflowRun(failed, 'boom');
+    const holder = await one();
+    expect(await refusal(store.resumeWorkflowRun(failed))).toMatchObject({ refusal: 'waiting' });
+    // Lowered after queueing: the waiting resume holds no place under it.
+    await setRunLimit(1);
+    expect(await store.getRunLimit()).toMatchObject({ limit: 1, live: 1 });
+    await end(holder);
+    // The drain takes the room the holder freed for it, and starts no new run.
+    expect(await drainHost()).toEqual([]);
+    expect(await status(failed)).toBe('paused');
+    expect(await store.getRunLimit()).toMatchObject({ limit: 1, live: 1 });
+  });
+
   test('hand starts count, with or without a resource, and wait until room frees', async () => {
     await setRunLimit(1);
     const first = await running();

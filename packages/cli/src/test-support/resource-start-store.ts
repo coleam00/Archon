@@ -10,6 +10,7 @@ import {
   type ReusableCheckout,
   resourceResumeBlocker,
   resourceStartBlocker,
+  resumeLaunch,
   DIRECT_START_HOST_ID,
   recordedResourceCapacity,
   preparedBindingStart,
@@ -35,10 +36,16 @@ export function createInMemoryResourceStartStore(
   getRun: IWorkflowStore['getWorkflowRun'],
   listRuns: () => WorkflowRun[],
   listReusableCheckouts: () => Promise<readonly ReusableCheckout[]>,
-  recordNotice: (notice: NonNullable<ReturnType<typeof skippedFireNotice>>) => Promise<void>
+  recordNotice: (notice: NonNullable<ReturnType<typeof skippedFireNotice>>) => Promise<void>,
+  /** A drain admitted a queued resume: its failed run becomes paused; false when no longer failed. */
+  promoteQueuedResume: (id: string) => Promise<boolean>
 ): IResourceStartStore & {
-  /** Take a slot for an admitted failed or paused run's resume, or say what blocks it. A running run keeps its own. */
+  /** Take a slot for a failed or paused run's resume, or say what blocks it, as the stores do. */
   resume(run: WorkflowRun): Promise<ResourceBlocker | null>;
+  /** Queue a refused failed run's own request again, at the tail. */
+  queueResume(run: WorkflowRun, blocker: ResourceBlocker): void;
+  /** Withdraw the queued request of a run that ended while its resume waited. */
+  withdrawQueuedRunRequest(id: string): void;
   /** Give back the slot of an admitted run; whether it held one. */
   release(id: string): Promise<boolean>;
   /** Stand in for the install config's `concurrency.resources.<resource>`. */
@@ -184,17 +191,41 @@ export function createInMemoryResourceStartStore(
   return {
     resume: async run => {
       const request = requests.get(run.id);
+      if (request?.status === 'queued' && run.status === 'failed')
+        return request.blocker ?? { kind: 'run', id: run.id };
       if (request?.status !== 'admitted') return null;
       // A running run resumed without its owner keeps the slot it holds, if it holds one.
       if (run.status === 'running' && !released.has(run.id)) return null;
       if (run.status !== 'failed' && run.status !== 'paused')
         throw new WorkflowNotResumableError(run.id, run.status);
-      const blocker = resourceResumeBlocker(await occupancy(request.resource), {
-        ...run,
-        status: run.status,
-      });
+      const slot = await occupancy(request.resource);
+      const launch =
+        run.status === 'failed' && run.working_path
+          ? resumeLaunch(request.launch, run.working_path)
+          : request.launch;
+      const blocker =
+        run.status === 'paused'
+          ? resourceResumeBlocker(slot, run)
+          : resourceStartBlocker(slot, launch, request.hostId, null);
       if (!blocker) released.delete(run.id);
       return blocker;
+    },
+    queueResume: (run, blocker) => {
+      const request = requests.get(run.id);
+      if (request?.status === 'queued') return;
+      if (request?.status !== 'admitted' || !run.working_path)
+        throw new Error(`Run '${run.id}' has no admitted request to queue again`);
+      request.status = 'queued';
+      request.blocker = blocker;
+      request.launch = resumeLaunch(request.launch, run.working_path);
+      released.delete(run.id);
+      // The tail: this store's queue order is the map's insertion order.
+      requests.delete(run.id);
+      requests.set(run.id, request);
+    },
+    withdrawQueuedRunRequest: id => {
+      const request = requests.get(id);
+      if (request?.status === 'queued') request.status = 'withdrawn';
     },
     release: async id => {
       if (requests.get(id)?.status !== 'admitted' || released.has(id)) return false;
@@ -244,6 +275,12 @@ export function createInMemoryResourceStartStore(
       for (const { id } of drainableStarts(await occupancy(resource), hostId)) {
         const request = requests.get(id);
         if (!request) throw new Error('Queued resource request missing');
+        if (await getRun(id)) {
+          // A queued resume: its run exists, so nothing goes to an executor.
+          request.status = (await promoteQueuedResume(id)) ? 'admitted' : 'withdrawn';
+          request.blocker = null;
+          continue;
+        }
         await createRun(request.launch.run);
         request.status = 'admitted';
         request.blocker = null;

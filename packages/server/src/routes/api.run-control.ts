@@ -90,12 +90,12 @@ const resumeWorkflowRunRoute = createRoute({
   responses: {
     200: {
       content: { 'application/json': { schema: workflowRunActionResponseSchema } },
-      description: 'Resumed',
+      description: 'Resumed, or waiting in its resource queue for a continuation host',
     },
     400: jsonError('Bad request'),
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
-    409: jsonError('Resource busy; the run keeps its state'),
+    409: jsonError('Resource busy or run limit full; the run keeps its state'),
     500: jsonError('Server error'),
   },
 });
@@ -523,6 +523,10 @@ async function resumeHeadlessRun(
     undefined,
     checkedResumeCursor(run)
   );
+  // Waiting with a place is accepted: the store committed it, and a continuation host continues
+  // the run. Only a refusal that leaves the run as it was is a conflict.
+  if (headless.kind === 'waiting_for_capacity')
+    return c.json({ success: true, message: headless.message });
   if (headless.kind !== 'resumed' && headless.kind !== 'not_resumed')
     return apiError(c, 409, headless.message);
   if (headless.kind === 'not_resumed') {

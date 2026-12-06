@@ -475,6 +475,27 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
+  test('accepts a resume that waits in its resource queue, with the waiting message', async () => {
+    const { WorkflowResourceBusyError } = await import('@archon/workflows/store');
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: '/tmp/worktrees/run-busy',
+    });
+    mockHydrateResumableRun.mockRejectedValueOnce(
+      new WorkflowResourceBusyError('run-busy', { kind: 'run', id: 'holder' }, 'waiting')
+    );
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-busy/resume', { method: 'POST' });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { success: boolean; message: string };
+    expect(body.success).toBe(true);
+    expect(body.message).toContain("is queued for its resource behind resource owner 'holder'");
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
   test('returns 409 with the refusal when the run checkout was released', async () => {
     const { ResumeCheckoutReleasedError } = await import('@archon/workflows/store');
     mockGetWorkflowRun.mockResolvedValue({

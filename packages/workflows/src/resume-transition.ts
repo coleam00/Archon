@@ -1,4 +1,5 @@
 import type { WorkflowRun } from './schemas/workflow-run';
+import { PAUSE_CAUSE_METADATA_KEY, readPauseCause } from './schemas/pause-cause';
 import {
   CAPACITY_WAIT_METADATA_KEY,
   RUN_STOP_REASON_METADATA_KEY,
@@ -46,7 +47,10 @@ export function resumeTransition(run: Pick<WorkflowRun, 'id' | 'status' | 'metad
       event_type: 'workflow_resumed',
       data: error === null ? {} : { error },
     });
-  if (run.status === 'paused') events.push(workflowUnpausedEvent(run.id));
+  // A queued resume was never paused by its run: its cause only marks the admitted resume.
+  if (readPauseCause(run.metadata) === 'queued_resume')
+    metadataPatch[PAUSE_CAUSE_METADATA_KEY] = null;
+  else if (run.status === 'paused') events.push(workflowUnpausedEvent(run.id));
   // A usage-limit wait ends at admission so its nodes can run again.
   if (pausedUsageLimitWait(run)) metadataPatch.wait = null;
   const scheduled = run.metadata.scheduled_resume;

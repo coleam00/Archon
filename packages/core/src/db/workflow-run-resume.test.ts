@@ -57,6 +57,16 @@ describe('workflow run resume', () => {
   });
 
   describe('resumeWorkflowRun', () => {
+    // The resume takes the admission lock before it reads the run, so a resume that has to wait
+    // for its resource is ordered against every drain and start (#6751).
+    beforeEach(() => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+    });
+    const resumeCalls = (): unknown[][] => {
+      expect(mockQuery.mock.calls[0]?.[0]).toContain('pg_advisory_xact_lock');
+      return mockQuery.mock.calls.slice(1) as unknown[][];
+    };
+
     test('updates run to running, clears completed_at, and returns updated row', async () => {
       const updatedRun = { ...mockWorkflowRun, status: 'running' as const, completed_at: null };
       // Pre-CAS read of the metadata about to be cleared (no prior error here)
@@ -71,14 +81,14 @@ describe('workflow run resume', () => {
       expect(result.status).toBe('running');
       expect(result.completed_at).toBeNull();
       // First call: the row-pinning read of the error the CAS is about to clear.
-      const [priorQuery, priorParams] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(priorQuery).toContain('SELECT w.status, w.metadata, q.resource_key');
+      const [priorQuery, priorParams] = resumeCalls()[0] as [string, unknown[]];
+      expect(priorQuery).toContain('SELECT w.status, w.metadata, w.item_id');
       // Postgres row lock — without it the value read is not guaranteed to be the
       // value the CAS clears, so the preserved error could be stale (#2348).
       expect(priorQuery).toContain('FOR UPDATE');
       expect(priorParams).toEqual(['workflow-run-123']);
       // Second call: UPDATE
-      const [updateQuery, updateParams] = mockQuery.mock.calls[1] as [string, unknown[]];
+      const [updateQuery, updateParams] = resumeCalls()[1] as [string, unknown[]];
       expect(updateQuery).toContain("status = 'running'");
       expect(updateQuery).toContain('completed_at = NULL');
       expect(updateQuery).toContain('metadata = (metadata || $2::jsonb');
@@ -96,11 +106,11 @@ describe('workflow run resume', () => {
         execution_owner: currentExecutionOwner(),
       });
       // Third call: SELECT
-      const [selectQuery, selectParams] = mockQuery.mock.calls[2] as [string, unknown[]];
+      const [selectQuery, selectParams] = resumeCalls()[2] as [string, unknown[]];
       expect(selectQuery).toContain('SELECT *');
       expect(selectParams).toEqual(['workflow-run-123']);
       // No prior error → no audit event (only three statements ran).
-      expect(mockQuery.mock.calls).toHaveLength(3);
+      expect(resumeCalls()).toHaveLength(3);
     });
 
     test('advances phase priority without overwriting creation time', async () => {
@@ -112,7 +122,7 @@ describe('workflow run resume', () => {
 
       await resumeWorkflowRun('workflow-run-123');
 
-      const [updateQuery] = mockQuery.mock.calls[1] as [string, unknown[]];
+      const [updateQuery] = resumeCalls()[1] as [string, unknown[]];
       expect(updateQuery).toContain('active_phase_started_at = NOW()');
       expect(updateQuery).not.toMatch(/(?:^|\s)started_at =/);
     });
@@ -130,7 +140,7 @@ describe('workflow run resume', () => {
 
       await resumeWorkflowRun('workflow-run-123');
 
-      const [updateQuery] = mockQuery.mock.calls[3] as [string, unknown[]];
+      const [updateQuery] = resumeCalls()[3] as [string, unknown[]];
       expect(updateQuery).toContain("AND status IN ('failed', 'paused')");
       expect(updateQuery).not.toContain("AND status = 'running'");
     });
@@ -150,7 +160,7 @@ describe('workflow run resume', () => {
         lease: testRunOwnerLease('workflow-run-123'),
       });
 
-      const [updateQuery, updateParams] = mockQuery.mock.calls[1] as [string, unknown[]];
+      const [updateQuery, updateParams] = resumeCalls()[1] as [string, unknown[]];
       expect(updateQuery).toContain("AND status = 'running' AND");
       expect(updateQuery).toContain("->>'execution_claim' = $3");
       expect(updateQuery).not.toContain("status IN ('failed', 'paused')");
@@ -174,7 +184,7 @@ describe('workflow run resume', () => {
 
       await resumeWorkflowRun('workflow-run-123');
 
-      const [eventQuery, eventParams] = mockQuery.mock.calls[2] as [string, unknown[]];
+      const [eventQuery, eventParams] = resumeCalls()[2] as [string, unknown[]];
       expect(eventQuery).toContain('INSERT INTO remote_agent_workflow_events');
       // [id, workflow_run_id, event_type, step_index, step_name, data]
       expect(eventParams[1]).toBe('workflow-run-123');
@@ -212,7 +222,7 @@ describe('workflow run resume', () => {
         resumeAt: scheduled.resumeAt,
       });
 
-      const [, updateParams] = mockQuery.mock.calls[4] as [string, unknown[]];
+      const [, updateParams] = resumeCalls()[4] as [string, unknown[]];
       expect(JSON.parse(updateParams[1] as string)).toMatchObject({
         error: null,
         scheduled_resume: {
@@ -220,10 +230,10 @@ describe('workflow run resume', () => {
           triggeredAt: expect.any(String),
         },
       });
-      const [, resumedParams] = mockQuery.mock.calls[5] as [string, unknown[]];
+      const [, resumedParams] = resumeCalls()[5] as [string, unknown[]];
       expect(resumedParams[2]).toBe('workflow_resumed');
       expect(resumedParams[5]).toBe('{}');
-      const [eventQuery, eventParams] = mockQuery.mock.calls[6] as [string, unknown[]];
+      const [eventQuery, eventParams] = resumeCalls()[6] as [string, unknown[]];
       expect(eventQuery).toContain('INSERT INTO remote_agent_workflow_events');
       expect(eventParams[2]).toBe('quota_resume_triggered');
       expect(eventParams[5]).toBe(

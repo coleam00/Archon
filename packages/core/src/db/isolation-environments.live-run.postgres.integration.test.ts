@@ -18,7 +18,6 @@ import type { Pool as PgPool } from 'pg';
 import { isolationStatusReadTests } from './isolation-status-read-harness';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorktreeRemovalInProgressError } from '@archon/isolation';
@@ -55,7 +54,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   let markWorktreeDestroyed: typeof import('./isolation-environments').markWorktreeDestroyed;
   let resumeWorkflowRun: typeof import('./workflow-run-resume').resumeWorkflowRun;
   let getEnvUse: typeof import('./isolation-env-users').getEnvUse;
-  let lockAdmission: typeof import('./resource-slots').lockAdmission;
+  let lockResourceSlot: typeof import('./resource-slots').lockResourceSlot;
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -85,7 +84,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     } = await import('./isolation-environments'));
     ({ resumeWorkflowRun } = await import('./workflow-run-resume'));
     ({ getEnvUse } = await import('./isolation-env-users'));
-    ({ lockAdmission } = await import('./resource-slots'));
+    ({ lockResourceSlot } = await import('./resource-slots'));
   }, 120000);
 
   afterAll(async () => {
@@ -386,23 +385,51 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   test('a removal claim waits for a resume holding the checkout, whose run removal then re-reads as running', async () => {
     const env = await createEnv('pg-resume-lock');
     const runId = await seedFailedRunOn(env);
-    // With a run limit the resume takes the admission lock after its checkout lock. Holding
-    // that lock here pauses the real resume inside its transaction, past the checkout lock.
-    const config = join(scratchHome, 'config.yaml');
-    await writeFile(config, 'concurrency:\n  runs: 100\n');
+    // The resume takes its resource's slot lock after its checkout lock. Holding the slot here
+    // pauses the real resume inside its transaction, past the checkout lock.
+    const resource = `pg-resume-lock-${randomUUID()}`;
+    const { rows } = await db.query<{ conversation_id: string }>(
+      'SELECT conversation_id FROM remote_agent_workflow_runs WHERE id = $1',
+      [runId]
+    );
+    const launch = {
+      version: 2,
+      run: {
+        id: runId,
+        workflow_name: 'parity-wf',
+        codebase_id: env.codebase_id,
+        user_message: 'test',
+        metadata: { admission_checkout_guard: false },
+      },
+      execution: {
+        cwd: env.working_path,
+        conversationId: rows[0].conversation_id,
+        isolation: { kind: 'in-place' },
+      },
+    };
+    await db.query(
+      'INSERT INTO remote_agent_resource_slots (resource_key, capacity) VALUES ($1, 1)',
+      [resource]
+    );
+    await db.query(
+      `INSERT INTO remote_agent_resource_start_requests
+         (id, resource_key, host_id, overlap_policy, status, launch, admitted_at)
+       VALUES ($1, $2, 'host', 'queue', 'admitted', $3, NOW())`,
+      [runId, resource, JSON.stringify(launch)]
+    );
     let release!: () => void;
     let held!: () => void;
     const released = new Promise<void>(resolve => (release = resolve));
     const isHeld = new Promise<void>(resolve => (held = resolve));
     const holder = db.withTransaction(async query => {
-      await lockAdmission(query);
+      await lockResourceSlot(query, resource, 1);
       held();
       await released;
     });
     try {
       await isHeld;
       const resume = resumeWorkflowRun(runId);
-      await lockWaitOn('pg_advisory_xact_lock');
+      await lockWaitOn('remote_agent_resource_slots');
       // As removeEnvironment does: retire only when the re-read finds no running owner.
       const removal = withWorktreeRegistration(env, async markDestroyed => {
         const { releasedOwner } = await getEnvUse(env.id, { kind: 'settled' });
@@ -419,7 +446,6 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     } finally {
       release();
       await holder.catch(() => undefined);
-      await rm(config, { force: true });
     }
   });
 });

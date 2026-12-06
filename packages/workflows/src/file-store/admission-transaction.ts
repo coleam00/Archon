@@ -37,6 +37,7 @@ import {
   type ReusableCheckout,
   resourceResumeBlocker,
   resourceStartBlocker,
+  resumeLaunch,
   type QueuedStart,
   type ResourceBlocker,
   type ResourceSlotOccupancy,
@@ -94,8 +95,18 @@ export interface AdmissionTransaction {
   binding(input: BindingIdentity): Promise<Binding | undefined>;
   owned(input: PreparationOwner): Promise<Binding | undefined>;
   canClaim(id: string): Promise<boolean>;
-  /** Take a slot for an admitted failed or paused run's resume, or say what blocks it. A running run keeps its own. */
+  /**
+   * Take a slot for an admitted failed or paused run's resume, or say what blocks it. A running
+   * run keeps its own. A failed run is decided as a start of its recorded checkout
+   * (`resumeLaunch`); a queued resume waits for a drain.
+   */
   resume(run: WorkflowRun): Promise<ResourceBlocker | null>;
+  /** Queue a refused failed run's own request again, at the tail, with its resume launch. */
+  queueResume(run: WorkflowRun, blocker: ResourceBlocker): Promise<void>;
+  /** Promote the queued resume a drain reached; false when the request starts a fresh run. */
+  promoteQueuedResume(row: Request, runs: Map<string, WorkflowRun>): Promise<boolean>;
+  /** Withdraw the queued request of a run that ended while its resume waited. */
+  withdrawQueuedRunRequest(id: string): Promise<void>;
   /** Remove the run holder of an admitted run; whether one was removed. */
   release(id: string): Promise<boolean>;
 }
@@ -359,6 +370,11 @@ export function createAdmissionTransaction(
     await createTransactionView(runs, [], async () => null, new Map()).createWorkflowRun(
       row.launch.run
     );
+    await admitQueued(row);
+    return disposition(row);
+  }
+  /** A queued request becomes admitted and its run takes a slot. */
+  async function admitQueued(row: Request): Promise<void> {
     row.status = 'admitted';
     row.blocker = null;
     const resource = await slot(row.resource);
@@ -366,7 +382,45 @@ export function createAdmissionTransaction(
     resource.holders.push({ kind: 'run', id: row.id });
     if (!resource.admitted.includes(row.id)) resource.admitted.push(row.id);
     documents[pathFor('requests', row.id)] = row;
-    return disposition(row);
+  }
+  async function promoteQueuedResume(
+    row: Request,
+    runs: Map<string, WorkflowRun>
+  ): Promise<boolean> {
+    const run = runs.get(row.id) ?? (await readSnapshot(root, row.id));
+    // A fresh start has no run yet; a deleted run's resume leaves its id archived.
+    if (!run && !(await isRunArchived(root, row.id))) return false;
+    if (run) runs.set(run.id, run);
+    const view = createTransactionView(runs, [], async () => null, new Map());
+    if (run && view.promoteQueuedResume(run.id)) await admitQueued(row);
+    // A run that ended another way (cancelled, deleted) takes its request with it.
+    else await withdrawQueuedRunRequest(row.id);
+    return true;
+  }
+  async function queueResume(run: WorkflowRun, blocker: ResourceBlocker): Promise<void> {
+    const row = await request(run.id);
+    if (row?.status === 'queued') return;
+    if (row?.status !== 'admitted' || !run.working_path)
+      throw new Error(`Run '${run.id}' has no admitted request to queue again`);
+    const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
+    row.status = 'queued';
+    row.blocker = blocker;
+    row.launch = resumeLaunch(row.launch, run.working_path);
+    // The tail, as a fresh start: this store's positions follow its commit sequence.
+    row.position = head.seq + 1;
+    documents[pathFor('requests', row.id)] = row;
+    const resource = await slot(row.resource);
+    resource.admitted = resource.admitted.filter(id => id !== row.id);
+    resource.holders = resource.holders.filter(h => h.kind !== 'run' || h.id !== row.id);
+    resource.queue.push(row.id);
+  }
+  async function withdrawQueuedRunRequest(id: string): Promise<void> {
+    const row = await request(id);
+    if (row?.status !== 'queued') return;
+    row.status = 'withdrawn';
+    documents[pathFor('requests', id)] = row;
+    const resource = await slot(row.resource);
+    resource.queue = resource.queue.filter(key => key !== id);
   }
   async function admit(
     intent: ResourceStartIntent,
@@ -497,11 +551,7 @@ export function createAdmissionTransaction(
   }
   async function resume(run: WorkflowRun): Promise<ResourceBlocker | null> {
     const row = await request(run.id);
-    if (row?.status !== 'admitted') {
-      if (await hasSlotMembership(run.id))
-        throw new Error(`Run '${run.id}' has slot membership but no matching admitted request`);
-      return null;
-    }
+    if (row?.status !== 'admitted') return unadmittedResume(run, row);
     if (row.id !== run.id || row.launch.run.id !== run.id)
       throw new Error(`Admitted resource request '${run.id}' does not identify the resumed run`);
     const resource = await slot(row.resource);
@@ -516,14 +566,33 @@ export function createAdmissionTransaction(
     if (run.status !== 'failed' && run.status !== 'paused')
       throw new WorkflowNotResumableError(run.id, run.status);
     if (!resource.admitted.includes(run.id)) resource.admitted.push(run.id);
-    const blocker = resourceResumeBlocker(await occupancy(row.resource, row.launch), {
-      ...run,
-      status: run.status,
-    });
+    const blocker = await resumeBlocker(row, run);
     if (blocker) return blocker;
     if (!resource.holders.some(h => h.kind === 'run' && h.id === run.id))
       resource.holders.push({ kind: 'run', id: run.id });
     return null;
+  }
+  /** A resume whose run holds no admitted request: a queued resume waits, others run unslotted. */
+  async function unadmittedResume(
+    run: WorkflowRun,
+    row: Request | null
+  ): Promise<ResourceBlocker | null> {
+    if (await hasSlotMembership(run.id))
+      throw new Error(`Run '${run.id}' has slot membership but no matching admitted request`);
+    // A queued resume waits for a drain, which alone admits it.
+    if (row?.status === 'queued' && run.status === 'failed')
+      return row.blocker ?? { kind: 'run', id: run.id };
+    return null;
+  }
+  /**
+   * A paused run's resume waits by `resourceResumeBlocker`; a failed run's claim ended, so its
+   * resume is a start of the checkout it recorded.
+   */
+  async function resumeBlocker(row: Request, run: WorkflowRun): Promise<ResourceBlocker | null> {
+    if (run.status !== 'failed')
+      return resourceResumeBlocker(await occupancy(row.resource, row.launch), run);
+    const launch = run.working_path ? resumeLaunch(row.launch, run.working_path) : row.launch;
+    return resourceStartBlocker(await occupancy(row.resource, launch), launch, row.hostId, null);
   }
   async function release(id: string): Promise<boolean> {
     const row = await request(id);
@@ -559,6 +628,9 @@ export function createAdmissionTransaction(
     owned,
     canClaim,
     resume,
+    queueResume,
+    promoteQueuedResume,
+    withdrawQueuedRunRequest,
     release,
   };
 }

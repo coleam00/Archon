@@ -179,9 +179,24 @@ function stoppedLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): s
   return lines;
 }
 
-/** A stopped item's lines: a failed run's, or a stop's. */
+/** A stopped item's lines: a queued resume's, a failed run's, or a stop's. */
 function stoppedItemLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): string[] {
+  if (item.queued !== undefined) return queuedResumeLines(item, item.queued);
   return item.failed === undefined ? stoppedLines(item) : failedLines(item, item.failed);
+}
+
+/** A failed run an operator resumed on a full resource: it waits in its host's queue. */
+function queuedResumeLines(
+  item: Extract<AttentionQueueItem, { kind: 'stopped' }>,
+  { resource, blocker }: NonNullable<Extract<AttentionQueueItem, { kind: 'stopped' }>['queued']>
+): string[] {
+  const { runId, workflow } = item.stoppedIn;
+  const behind = blocker === null ? '' : ` behind ${blocker.kind} ${blocker.id}`;
+  return [
+    `${workflow} was resumed and is queued for resource '${resource}'${behind}; it starts by itself when a slot frees`,
+    `show the run: ${command(`get ${runId}`)}`,
+    `or end it: ${command(`abandon ${runId}`)}`,
+  ];
 }
 
 /**

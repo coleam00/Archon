@@ -8,6 +8,7 @@ import { runAi, runPack, runTrigger } from '../routes/commands';
 import type { CliRouteContext } from '../routes/context';
 import {
   prepareWorkflowRoute,
+  runWorkflowAbandon,
   runWorkflowAnswer,
   runWorkflowApprove,
   runWorkflowAttention,
@@ -16,6 +17,7 @@ import {
   runWorkflowLanding,
   runWorkflowLink,
   runWorkflowResult,
+  runWorkflowResume,
   runWorkflowRuns,
   runWorkflowWait,
   type WorkflowRoute,
@@ -57,6 +59,8 @@ export const route = {
   link: workflowRoute(runWorkflowLink),
   landing: workflowRoute(runWorkflowLanding),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx, 'wake'),
+  resume: workflowRoute(runWorkflowResume),
+  abandon: workflowRoute(runWorkflowAbandon),
 } satisfies Record<string, CliRoute>;
 
 // The CLI publishes the command a workflow's scripts call it back with when it starts. Here it

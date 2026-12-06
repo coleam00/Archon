@@ -268,7 +268,8 @@ export async function createFileWorkflowStore(
         if (!blocker) return await view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
         if (busy.refusal !== 'waiting') throw busy;
-        view.recordCapacityWait(id);
+        if (run.status === 'failed') await admission.queueResume(run, blocker);
+        else view.recordCapacityWait(id);
         return busy;
       });
       if (outcome instanceof WorkflowResourceBusyError) throw outcome;
@@ -312,7 +313,16 @@ export async function createFileWorkflowStore(
     failWorkflowRun: async (id, error, options) =>
       write([id], view => view.failWorkflowRun(id, error, options), await observedRun(id)),
     cancelWorkflowRun: async (id, event, options) =>
-      write([id], view => view.cancelWorkflowRun(id, event, options), await observedRun(id)),
+      write(
+        [id],
+        async (view, admission) => {
+          const result = await view.cancelWorkflowRun(id, event, options);
+          // A failed run cancelled while its resume waits in the queue takes its request with it.
+          if (result.cancelled) await admission.withdrawQueuedRunRequest(id);
+          return result;
+        },
+        await observedRun(id)
+      ),
     cancelFanOutRun: async (id, reason) =>
       write([id], view => view.cancelFanOutRun(id, reason), await observedRun(id)),
     cancelResumableRunsForConversation: async (id, assertMayCancel) =>

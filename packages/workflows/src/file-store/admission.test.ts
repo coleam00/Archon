@@ -1443,6 +1443,12 @@ test.each(['paused', 'failed'] as const)(
         WorkflowResourceBusyError
       );
       await store.withdrawQueuedResourceStart(queued.launch.run.id);
+      // The refused resume queued the run's own request; only a drain admits it.
+      expect(await store.drainResourceStarts({ resource: 'resource', hostId: 'host' })).toEqual([]);
+      expect(
+        await store.resumeWorkflowRun(holder.launch.run.id, { kind: 'queued_resume' })
+      ).toMatchObject({ status: 'running' });
+      return;
     }
     expect(await store.resumeWorkflowRun(holder.launch.run.id)).toMatchObject({
       status: 'running',
@@ -1513,10 +1519,17 @@ test.each(
       expect(
         await store.drainResourceStarts({ resource: 'resource', hostId: 'host' })
       ).toMatchObject([{ runId: incoming.launch.run.id }]);
-    else
+    else if (operation === 'paused resume')
       expect(await store.resumeWorkflowRun(resuming.launch.run.id)).toMatchObject({
         status: 'running',
       });
+    else {
+      // The refused failed resume queued its own request; the drain promotes it.
+      expect(await store.drainResourceStarts({ resource: 'resource', hostId: 'host' })).toEqual([]);
+      expect(
+        await store.resumeWorkflowRun(resuming.launch.run.id, { kind: 'queued_resume' })
+      ).toMatchObject({ status: 'running' });
+    }
   }
 );
 

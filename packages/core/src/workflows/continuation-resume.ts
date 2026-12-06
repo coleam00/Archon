@@ -1,4 +1,6 @@
+import { DIRECT_START_HOST_ID } from '@archon/workflows/resource-start-store';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
+import { isQueuedResume } from '@archon/workflows/schemas/pause-cause';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -211,6 +213,8 @@ async function resumeWithLiveOwner(
 }
 
 function continuationCursor(run: WorkflowRun): WorkflowResumeCursor | undefined {
+  // First: the wait or gate a queued resume's failure left on the row is history.
+  if (isQueuedResume(run)) return { kind: 'queued_resume' };
   const release = run.status === 'paused' ? readSourceRelease(run.metadata) : undefined;
   if (release) return { kind: 'source', ...release };
   const wait = pendingWorkflowWaitDeadline(run);
@@ -234,8 +238,30 @@ export type ContinuationWakeOutcome = { runId: string; deferError?: unknown } & 
 
 type ContinuationStore = Pick<
   IWorkflowStore,
-  'listDueWorkflowContinuations' | 'deferWorkflowContinuation' | 'updateWorkflowRun'
+  | 'listDueWorkflowContinuations'
+  | 'deferWorkflowContinuation'
+  | 'updateWorkflowRun'
+  | 'listQueuedResourceStartsForHost'
+  | 'drainResourceStarts'
 >;
+
+/**
+ * Drain the direct-start host, the queue no trigger host drains: its only requests are queued
+ * resumes of hand-started runs. The store's drain decides what it admits, as for every host,
+ * and a promoted resume is then due below. A failure is logged and the pass goes on.
+ */
+async function drainDirectStarts(store: ContinuationStore): Promise<void> {
+  try {
+    const queued = await store.listQueuedResourceStartsForHost(DIRECT_START_HOST_ID);
+    const resources = new Set(
+      queued.flatMap(row => (row.resource === undefined ? [] : [row.resource]))
+    );
+    for (const resource of resources)
+      await store.drainResourceStarts({ resource, hostId: DIRECT_START_HOST_ID });
+  } catch (error) {
+    log.error({ err: error }, 'workflow_continuation_direct_start_drain_failed');
+  }
+}
 const warnedRuns = new Set<string>();
 
 export async function wakeDueWorkflowContinuations(
@@ -243,6 +269,7 @@ export async function wakeDueWorkflowContinuations(
   now: Date,
   resume: (run: WorkflowRun, cursor: WorkflowResumeCursor) => Promise<ContinuationAdmission>
 ): Promise<ContinuationWakeOutcome[]> {
+  await drainDirectStarts(store);
   const due = await eligibleDueContinuations(store, now, CONTINUATION_PASS_SIZE);
   return Promise.all(
     due.map(async (run): Promise<ContinuationWakeOutcome> => {

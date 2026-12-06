@@ -105,6 +105,7 @@ async function bindingStart(input: {
   item: string;
   resource: string;
   overlap: 'queue' | 'skip';
+  capacity?: number;
 }) {
   const receiptId = crypto.randomUUID();
   const runId = crypto.randomUUID();
@@ -127,7 +128,7 @@ async function bindingStart(input: {
         hostId: 'host',
         runAsUserId: USER_ID,
         resource: input.resource,
-        capacity: 5,
+        capacity: input.capacity ?? 5,
         overlap: input.overlap,
         launch: {
           cwd: '/tmp/test',
@@ -454,6 +455,28 @@ describe('one run of a workflow per item', () => {
     expect((await getWorkflowRun(failed))?.status).toBe('failed');
     await end(live);
     expect((await resumeWorkflowRun(failed)).status).toBe('running');
+  });
+
+  test("a failed run resumed on a full resource reads as queued on its item's stopped entry", async () => {
+    const on = (item: string) =>
+      bindingStart({ workflow: 'build', item, resource: 'solo', overlap: 'queue', capacity: 1 });
+    const failed = await on('issue-1');
+    await claimPendingWorkflowRun(failed.runId, '/tmp/test/issue-1');
+    await getDatabase().query(
+      "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
+      [failed.runId]
+    );
+    const holder = await on('issue-2');
+    await expect(resumeWorkflowRun(failed.runId)).rejects.toMatchObject({ refusal: 'waiting' });
+    // Still failed and holding nothing: a run of its workflow may take the item meanwhile.
+    expect((await getWorkflowRun(failed.runId))?.status).toBe('failed');
+    expect(await listAttentionQueue(source())).toContainEqual(
+      expect.objectContaining({
+        kind: 'stopped',
+        stoppedIn: expect.objectContaining({ runId: failed.runId }),
+        queued: { resource: 'solo', hostId: 'host', blocker: { kind: 'run', id: holder.runId } },
+      })
+    );
   });
 
   test('two claims of one workflow on one item from separate processes admit exactly one', async () => {

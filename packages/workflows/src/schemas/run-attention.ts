@@ -305,8 +305,10 @@ function pausedAttention(run: RunAttentionInput): RunAttention | null {
         )
       : null;
   }
-  // An operator pause asks nothing; it ends on an explicit resume.
-  if (readPauseCause(run.metadata) === 'operator') return null;
+  // An operator pause asks nothing; it ends on an explicit resume. An admitted queued resume
+  // asks nothing either: a continuation host resumes it.
+  const cause = readPauseCause(run.metadata);
+  if (cause === 'operator' || cause === 'queued_resume') return null;
 
   const wait = run.metadata?.wait;
   if (isWorkflowWaitContext(wait) && wait.kind === 'quota') {

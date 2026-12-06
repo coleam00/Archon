@@ -8,6 +8,7 @@ import {
 } from '@archon/workflows/terminal-record';
 import { runThroughput, type RunThroughput } from '@archon/workflows/throughput';
 import { readRunUsageReport, USAGE_REPORT_EVENT_TYPES } from '@archon/workflows/run-usage-read';
+import type { ResourceBlocker } from '@archon/workflows/resource-start-store';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
 import { buildNodeSummaries, listRunEvents } from './workflow-node-summaries';
 import { writeJsonLine } from '../utils/stdout';
@@ -95,9 +96,10 @@ export async function workflowGetCommand(
   }
 
   const origin = await requestedBy(host, run.metadata);
+  const queued = await queuedResume(host, run);
   if (json) {
     return writeWorkflowGetJson(
-      { ...run, requested_by: origin, usage },
+      { ...run, requested_by: origin, usage, ...(queued ? { queued } : {}) },
       transcriptPath,
       terminalRecord,
       leaveBehind,
@@ -110,11 +112,41 @@ export async function workflowGetCommand(
 
   const detail = { transcriptPath, terminalRecord, leaveBehind, events, verbose, usage };
   printRunDetail(run, { ...detail, requestedBy: origin, throughput: throughputReport });
+  if (queued) printQueuedResume(queued);
   return 0;
 }
 
+interface QueuedResume {
+  resource: string;
+  hostId: string;
+  blocker: ResourceBlocker | null;
+}
+
+/** A failed run an operator resumed on a full resource waits in its host's queue. */
+async function queuedResume(
+  host: WorkflowHost,
+  run: WorkflowRun
+): Promise<QueuedResume | undefined> {
+  if (run.status !== 'failed') return undefined;
+  const request = await host.deps.store.getResourceStartRequest(run.id);
+  if (request?.status !== 'queued') return undefined;
+  return { resource: request.resource, hostId: request.hostId, blocker: request.blocker };
+}
+
+function printQueuedResume(queued: QueuedResume): void {
+  const behind =
+    queued.blocker === null ? '' : ` behind ${queued.blocker.kind} ${queued.blocker.id}`;
+  console.log(
+    `\nQueued for resource '${queued.resource}'${behind}: it starts by itself when a slot frees.`
+  );
+}
+
 async function writeWorkflowGetJson(
-  run: WorkflowRun & { requested_by: RequestedBy; usage: RunUsageReport },
+  run: WorkflowRun & {
+    requested_by: RequestedBy;
+    usage: RunUsageReport;
+    queued?: QueuedResume;
+  },
   transcriptPath: string | null,
   terminalRecord: ReturnType<typeof getTerminalRecord>,
   leaveBehind: LeaveBehind | undefined,

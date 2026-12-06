@@ -605,11 +605,10 @@ export interface IWorkflowStore
    * live-owner lease for this run, or the store throws before it changes anything
    * (`requireOwnerlessLease`).
    *
-   * A resume of a failed or paused run admitted through a resource start takes a slot or throws
-   * `WorkflowResourceBusyError` (`resourceResumeBlocker`). A paused run refused while ready
-   * to continue (answered, due or signaled, or claimed with a `cursor`) records its first
-   * refusal (`CAPACITY_WAIT_METADATA_KEY`) before the error is thrown, so it keeps its place
-   * while the host retries (`resumeRefusal`).
+   * A resume of a run admitted through a resource start takes a slot or throws
+   * `WorkflowResourceBusyError`, keeping a place when `resumeRefusal` says `waiting`: a paused
+   * run as a capacity waiter (`CAPACITY_WAIT_METADATA_KEY`), a failed run, decided as a start of
+   * its checkout (`resumeLaunch`), by queuing its own request again for a drain to admit.
    *
    * A failed run on an item resumes only while no other run of its workflow holds that
    * item; otherwise it stays failed and `WorkflowItemHeldError` is thrown.

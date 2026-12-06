@@ -46,7 +46,12 @@ import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
-import { claimAdmissionRefusal, runLimitRefusal, type TransactionQuery } from './resource-slots';
+import {
+  claimAdmissionRefusal,
+  runLimitRefusal,
+  withdrawQueuedRunRequest,
+  type TransactionQuery,
+} from './resource-slots';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
@@ -588,6 +593,12 @@ export async function cancelWorkflowRun(
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
+      // A drain locks its queued requests before their runs (a queued resume's promotion);
+      // lock this run's queued request first too, so the two cannot deadlock.
+      await query(
+        `SELECT id FROM remote_agent_resource_start_requests WHERE id = $1 AND status = 'queued'${getDialect().rowLock()}`,
+        [id]
+      );
       const update = await query(
         `UPDATE remote_agent_workflow_runs
          SET status = 'cancelled', completed_at = ${getDialect().now()}${byNode ? `, metadata = CASE WHEN status = 'failed' THEN metadata ELSE ${getDialect().jsonMerge('metadata', CANCELLATION_NOOP_WORKFLOW_STATUSES.length + 2)} END` : ''}
@@ -595,6 +606,8 @@ export async function cancelWorkflowRun(
         [id, ...CANCELLATION_NOOP_WORKFLOW_STATUSES, ...(byNode ? [JSON.stringify(byNode)] : [])]
       );
       if ((update.rowCount ?? 0) > 0) {
+        // A failed run cancelled while its resume waits in the queue takes its request with it.
+        await withdrawQueuedRunRequest(query, id);
         const { step_name, ...data } = event ?? {};
         await insertTerminalWorkflowEvent(
           query,

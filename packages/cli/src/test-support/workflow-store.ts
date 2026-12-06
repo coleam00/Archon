@@ -236,7 +236,8 @@ export function createInMemoryWorkflowStore(
           event_type: 'workflow_notice',
           data: notice.data,
         });
-      })
+      }),
+    id => apply(async view => view.promoteQueuedResume(id))
   );
   const admit =
     <Args extends unknown[], Result>(
@@ -318,7 +319,8 @@ export function createInMemoryWorkflowStore(
         if (!blocker) return view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
         if (busy.refusal !== 'waiting') throw busy;
-        view.recordCapacityWait(id);
+        if (run.status === 'failed') admission.queueResume(run, blocker);
+        else view.recordCapacityWait(id);
         return busy;
       });
       if (outcome instanceof WorkflowResourceBusyError) throw outcome;
@@ -365,7 +367,11 @@ export function createInMemoryWorkflowStore(
     cancelWorkflowRun: (id, details, options) =>
       terminalWrite(
         run => run.id === id,
-        view => view.cancelWorkflowRun(id, details, options)
+        async view => {
+          const result = await view.cancelWorkflowRun(id, details, options);
+          if (result.cancelled) admission.withdrawQueuedRunRequest(id);
+          return result;
+        }
       ),
     cancelFanOutRun: (id, reason) =>
       terminalWrite(
