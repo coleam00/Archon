@@ -742,18 +742,12 @@ test('a read that never answers is cancelled at its phase deadline, not left run
   const { pushPullRequest } = await import('./push');
   const sockets = new Set<Socket>();
   let accepted = 0;
-  let closed: (() => void) | undefined;
-  const socketClosed = new Promise<void>(resolve => {
-    closed = resolve;
-  });
+  let handed: AbortSignal | undefined;
+  let clientRead: Promise<string> | undefined;
   // A server that accepts the request and never answers it, so only the client can end the read.
   const server = createServer(socket => {
     accepted += 1;
     sockets.add(socket);
-    socket.on('close', () => {
-      sockets.delete(socket);
-      closed?.();
-    });
   });
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as AddressInfo;
@@ -763,24 +757,38 @@ test('a read that never answers is cancelled at its phase deadline, not left run
       pushPullRequest(
         request,
         // `Bun.fetch` rather than the ambient `fetch`, which this package's preload blocks.
-        (input, init) =>
-          Bun.fetch(`http://127.0.0.1:${String(port)}${new URL(String(input)).pathname}`, init),
+        (input, init) => {
+          handed = init?.signal ?? undefined;
+          const read = Bun.fetch(
+            `http://127.0.0.1:${String(port)}${new URL(String(input)).pathname}`,
+            init
+          );
+          // Watched here rather than on the server socket: Bun keeps an aborted connection in its
+          // pool, so that socket stays open on 1.4.5 even though the read itself has ended.
+          clientRead = read.then(
+            () => 'answered',
+            (error: unknown) => `ended: ${(error as Error)?.name ?? String(error)}`
+          );
+          return read;
+        },
         token,
         phase => phases.push(phase),
-        // A budget that expires before the connection is established leaves no socket to close,
-        // which proves nothing about cancellation; this one outlasts a loaded runner's connect.
+        // A budget that expires before the connection is established leaves no read to cancel;
+        // this one outlasts a loaded runner's connect.
         { preflightMs: 2_000, aftermathMs: 2_000, localReadMs: 2_000 }
       )
     ).rejects.toMatchObject({ detail: { kind: 'unavailable' } });
     expect(phases).toEqual([]);
     // The deadline cancelled a request that was really in flight, not a connect that never happened.
     expect(accepted).toBeGreaterThan(0);
+    expect(handed?.aborted).toBe(true);
+    // The read itself ended. This server never answers, so only the abort can end it.
     expect(
       await Promise.race([
-        socketClosed.then(() => 'closed' as const),
-        new Promise<'still open'>(resolve => setTimeout(() => resolve('still open'), 2_000)),
+        clientRead ?? Promise.resolve('never started'),
+        new Promise<'still running'>(resolve => setTimeout(() => resolve('still running'), 2_000)),
       ])
-    ).toBe('closed');
+    ).toMatch(/^ended: /);
   } finally {
     for (const socket of sockets) socket.destroy();
     await new Promise(done => server.close(done));
