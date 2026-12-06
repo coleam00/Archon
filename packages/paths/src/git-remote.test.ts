@@ -41,6 +41,16 @@ describe('parseGitRemote', () => {
     ['git@host:acme/my app.git', { path: 'acme/my app.git', segments: ['acme', 'my app'] }],
     ['https://github.com/acme/app?tab=readme', { path: 'acme/app', segments: ['acme', 'app'] }],
     [
+      'ssh://git@git.example.com:2222/team/app#staging.git',
+      { path: 'team/app#staging.git', segments: ['team', 'app#staging'] },
+    ],
+    [
+      'git+ssh://git@git.example.com/team/app?v2.git',
+      { path: 'team/app?v2.git', segments: ['team', 'app?v2'] },
+    ],
+    ['git://git.example.com/team/app#x', { path: 'team/app#x', segments: ['team', 'app#x'] }],
+    ['git@git.example.com:team/app#staging.git', { segments: ['team', 'app#staging'] }],
+    [
       'https://github.com/acme/%61pp.git#x',
       { path: 'acme/%61pp.git', segments: ['acme', '%61pp'] },
     ],
