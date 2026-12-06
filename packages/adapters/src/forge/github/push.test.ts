@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as git from '@archon/git';
@@ -72,6 +73,7 @@ beforeEach(() => {
   exec = spyOn(git, 'execFileAsync').mockImplementation(async (_command, args) => {
     if (args[0] === 'check-ref-format') return { stdout: `${args[2]}\n`, stderr: '' };
     if (args.includes('rev-parse')) return { stdout: `${commit}\n`, stderr: '' };
+    if (args.includes('config')) return { stdout: '', stderr: '' };
     if (args.includes('push')) {
       github.state.head.sha = commit;
       github.head.revision = commit;
@@ -127,6 +129,8 @@ describe('verified PR head pushes', () => {
       const [, args, options] = pushes[0]!;
       expect(args).toContain(`https://github.com/${fork ? 'contributor/test' : repo.path}.git`);
       expect(args).toContain('--porcelain');
+      expect(args).toContain('--recurse-submodules=no');
+      expect(args).toContain('core.hooksPath=');
       expect(args.at(-1)).toBe(refspec);
       expect(args).not.toContain('--force');
       expect(args).not.toContain('-f');
@@ -145,6 +149,7 @@ describe('verified PR head pushes', () => {
     exec.mockImplementation(async (_command, args) => {
       if (args[0] === 'check-ref-format') return { stdout: `${args[2]}\n`, stderr: '' };
       if (args.includes('rev-parse')) return { stdout: `${commit}\n`, stderr: '' };
+      if (args.includes('config')) return { stdout: '', stderr: '' };
       if (args.includes('push')) {
         github.state.head.sha = commit;
         github.head.revision = commit;
@@ -378,6 +383,8 @@ describe('push rejection and uncertainty', () => {
     expect(response).toMatchObject({ ok: false, mutation: { outcome: 'outcome_unknown' } });
     expect(JSON.stringify(response)).not.toContain(token);
     expect(exec.mock.calls.filter(([, args]) => args.includes('push'))).toHaveLength(1);
+    // An unknown outcome is not classified: only the preflight read of the pull request happened.
+    expect(github.calls.filter(url => url.endsWith('/pulls/7'))).toHaveLength(1);
   });
 
   test('a timed-out push is unknown and is never retried', async () => {
@@ -440,26 +447,57 @@ describe('push rejection and uncertainty', () => {
   });
 });
 
-test('real ordinary Git pushes succeed and refuse divergent history on a scratch remote', async () => {
+/** A scratch checkout and bare remote, with real Git running behind the adapter's invocations. */
+async function scratchGit() {
   exec.mockRestore();
-  const realExec = git.execFileAsync;
+  const real = git.execFileAsync;
   const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-pr-push-')));
   const checkout = join(root, 'checkout');
   const remote = join(root, 'remote.git');
-  await realExec('git', ['init', '-q', checkout]);
-  await realExec('git', ['init', '-q', '--bare', remote]);
-  const local = async (...args: string[]) =>
+  await real('git', ['init', '-q', checkout]);
+  await real('git', ['init', '-q', '--bare', remote]);
+  const inDirectory =
+    (directory: string) =>
+    async (...args: string[]) =>
+      (
+        await real('git', [
+          '-C',
+          directory,
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.com',
+          ...args,
+        ])
+      ).stdout.trim();
+  const branches = async (repository: string) =>
     (
-      await realExec('git', [
-        '-C',
-        checkout,
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.com',
-        ...args,
+      await real('git', [
+        '--git-dir',
+        repository,
+        'for-each-ref',
+        '--format=%(refname) %(objectname)',
+        'refs/heads',
       ])
     ).stdout.trim();
+  return { root, checkout, remote, local: inDirectory(checkout), inDirectory, real, branches };
+}
+
+/** The adapter's canonical destination URL, answered by the scratch remote. */
+function scratchPushes(
+  { real, remote }: Awaited<ReturnType<typeof scratchGit>>,
+  onPush: (env: NodeJS.ProcessEnv | undefined) => void
+) {
+  exec = spyOn(git, 'execFileAsync').mockImplementation(async (command, args, options) => {
+    const actual = args.map(arg => (arg === `https://github.com/${repo.path}.git` ? remote : arg));
+    if (args.includes('push')) onPush(options?.env);
+    return real(command, actual, options);
+  });
+}
+
+test('real ordinary Git pushes succeed and refuse divergent history on a scratch remote', async () => {
+  const fixture = await scratchGit();
+  const { root, checkout, remote, local, real, branches } = fixture;
   await local('-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'initial');
   const initial = await local('rev-parse', 'HEAD');
   const tree = await local('rev-parse', 'HEAD^{tree}');
@@ -468,16 +506,25 @@ test('real ordinary Git pushes succeed and refuse divergent history on a scratch
   await local('push', '--porcelain', remote, `${initial}:refs/heads/${branch}`);
   await local('config', 'push.followTags', 'true');
   await local('-c', 'tag.gpgSign=false', 'tag', '-a', 'local-only', candidate, '-m', 'local tag');
+  // An unrelated remote and a pre-push hook the push must neither change nor run.
+  const unrelated = join(root, 'unrelated.git');
+  await real('git', ['init', '-q', '--bare', unrelated]);
+  await local('remote', 'add', 'unrelated', unrelated);
+  const hookMarker = join(root, 'pre-push-ran');
+  await writeFile(
+    join(checkout, '.git', 'hooks', 'pre-push'),
+    `#!/bin/sh\nprintf '%s' "\${ARCHON_GIT_PASSWORD:-unset}" > ${hookMarker}\n`,
+    { mode: 0o755 }
+  );
+  const branchesBefore = await branches(remote);
+  const remotesBefore = await local('config', '--get-regexp', '^remote\\.');
   github.state.head.sha = initial;
   github.head.revision = initial;
-  exec = spyOn(git, 'execFileAsync').mockImplementation(async (command, args, options) => {
-    const actual = args.map(arg => (arg === `https://github.com/${repo.path}.git` ? remote : arg));
-    const result = await realExec(command, actual, options);
-    if (args.includes('push')) {
-      github.state.head.sha = candidate;
-      github.head.revision = candidate;
-    }
-    return result;
+  const pushed: (NodeJS.ProcessEnv | undefined)[] = [];
+  scratchPushes(fixture, env => {
+    pushed.push(env);
+    github.state.head.sha = candidate;
+    github.head.revision = candidate;
   });
   expect(
     await run({ ...request, checkout, commit: 'd'.repeat(40), expectedHead: initial })
@@ -505,9 +552,80 @@ test('real ordinary Git pushes succeed and refuse divergent history on a scratch
     mutation: { outcome: 'refused' },
   });
   expect(
-    (
-      await realExec('git', ['--git-dir', remote, 'rev-parse', `refs/heads/${branch}`])
-    ).stdout.trim()
+    (await real('git', ['--git-dir', remote, 'rev-parse', `refs/heads/${branch}`])).stdout.trim()
   ).toBe(candidate);
-  expect((await realExec('git', ['--git-dir', remote, 'tag', '--list'])).stdout.trim()).toBe('');
+  expect((await real('git', ['--git-dir', remote, 'tag', '--list'])).stdout.trim()).toBe('');
+  // Only the intended branch changed, no remote configuration did, and no hook saw the credential
+  // the push carried.
+  expect(branchesBefore).toBe(`refs/heads/${branch} ${initial}`);
+  expect(await branches(remote)).toBe(`refs/heads/${branch} ${candidate}`);
+  expect(await local('config', '--get-regexp', '^remote\\.')).toBe(remotesBefore);
+  expect(pushed).toHaveLength(2);
+  expect(pushed.every(env => env?.ARCHON_GIT_PASSWORD === token)).toBe(true);
+  expect(existsSync(hookMarker)).toBe(false);
+});
+
+test('a real push never publishes a submodule commit the pushed head references', async () => {
+  const fixture = await scratchGit();
+  const { root, checkout, remote, local, real, branches, inDirectory } = fixture;
+  const subSource = join(root, 'sub-source');
+  const subRemote = join(root, 'sub-remote.git');
+  await real('git', ['init', '-q', subSource]);
+  await real('git', ['init', '-q', '--bare', subRemote]);
+  const inSource = inDirectory(subSource);
+  await inSource('commit', '--allow-empty', '-qm', 'published');
+  const published = await inSource('rev-parse', 'HEAD');
+  await real('git', ['-C', subSource, 'push', '-q', subRemote, `${published}:refs/heads/main`]);
+  await real('git', ['--git-dir', subRemote, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  await local('-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'initial');
+  const initial = await local('rev-parse', 'HEAD');
+  await local('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', subRemote, 'sub');
+  const inSubmodule = inDirectory(join(checkout, 'sub'));
+  await inSubmodule('commit', '--allow-empty', '-qm', 'unpublished');
+  const unpublished = await inSubmodule('rev-parse', 'HEAD');
+  await local('add', 'sub');
+  await local('-c', 'commit.gpgSign=false', 'commit', '-qm', 'references an unpublished submodule');
+  const candidate = await local('rev-parse', 'HEAD');
+  await local('config', 'push.recurseSubmodules', 'on-demand');
+  await local('push', '--porcelain', remote, `${initial}:refs/heads/${branch}`);
+  const subBranchesBefore = await branches(subRemote);
+  github.state.head.sha = initial;
+  github.head.revision = initial;
+  scratchPushes(fixture, () => {
+    github.state.head.sha = candidate;
+    github.head.revision = candidate;
+  });
+  expect(
+    await run({ ...request, checkout, commit: candidate, expectedHead: initial })
+  ).toMatchObject({ ok: true, result: { value: { changed: true } } });
+  expect(unpublished).not.toBe(published);
+  expect(await branches(subRemote)).toBe(subBranchesBefore);
+  expect(await branches(remote)).toBe(`refs/heads/${branch} ${candidate}`);
+});
+
+test('a checkout that rewrites the destination URL is refused before anything is written', async () => {
+  const fixture = await scratchGit();
+  const { root, checkout, remote, local, real, branches } = fixture;
+  const other = join(root, 'other.git');
+  await real('git', ['init', '-q', '--bare', other]);
+  await local('-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'initial');
+  const initial = await local('rev-parse', 'HEAD');
+  const tree = await local('rev-parse', 'HEAD^{tree}');
+  const candidate = await local('commit-tree', tree, '-p', initial, '-m', 'candidate');
+  await local('push', '--porcelain', remote, `${initial}:refs/heads/${branch}`);
+  await local('config', `url.${other}.pushInsteadOf`, `https://github.com/${repo.path}.git`);
+  github.state.head.sha = initial;
+  github.head.revision = initial;
+  scratchPushes(fixture, () => {
+    throw new Error('The push must not run');
+  });
+  const response = await run({ ...request, checkout, commit: candidate, expectedHead: initial });
+  expect(response).toMatchObject({
+    ok: false,
+    error: { kind: 'invalid_request' },
+    mutation: { outcome: 'refused' },
+  });
+  expect(JSON.stringify(response)).toContain(other);
+  expect(await branches(other)).toBe('');
+  expect(await branches(remote)).toBe(`refs/heads/${branch} ${initial}`);
 });

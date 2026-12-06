@@ -1,13 +1,55 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { discoverPlugins } from './discovery';
 import { checkForgeAccess, dispatchForge } from './dispatch';
 import { repoRefSchema, type RepoRef } from './identity';
+import { PR_PUSH_HOST_TIMEOUT_MS, type ForgeRequest } from './operations';
+import * as pluginProcess from './plugin-process';
 
 const fixture = join(import.meta.dir, 'fixtures', 'test-plugin.ts');
+
+test('the host deadline for pr.push contains the Git write the plugin bounds itself', async () => {
+  const discovery = await discoverPlugins({
+    config: {
+      plugins: [
+        {
+          plugin: 'mutator',
+          command: process.execPath,
+          args: [join(import.meta.dir, 'fixtures', 'mutation-plugin.ts')],
+        },
+      ],
+      scanPath: false,
+    },
+    env: {},
+  });
+  const push = {
+    operationId: 'push-deadline',
+    op: 'pr.push',
+    ref: { repo: { host: 'forge.example', path: 'a/b' }, number: 1 },
+    checkout: resolve('checkout'),
+    commit: 'b'.repeat(40),
+    expectedHead: 'a'.repeat(40),
+  } satisfies ForgeRequest;
+  const processSpy = spyOn(pluginProcess, 'runPluginProcess');
+  try {
+    await dispatchForge(push, { discovery, env: {} });
+    await dispatchForge(
+      { operationId: 'labels-deadline', op: 'repo.labels.list', repo: push.ref.repo },
+      { discovery, env: {} }
+    );
+    await dispatchForge(push, { discovery, env: {}, timeoutMs: 5_000 });
+    expect(processSpy.mock.calls.map(([, , options]) => options?.timeoutMs)).toEqual([
+      PR_PUSH_HOST_TIMEOUT_MS,
+      undefined,
+      5_000,
+    ]);
+  } finally {
+    processSpy.mockRestore();
+  }
+});
 
 test.each(['github.com', 'ghes.example.test'])(
   'retains HTTPS :443 authority from a released normalized resolver on %s',

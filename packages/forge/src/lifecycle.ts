@@ -15,7 +15,7 @@ import {
 
 import { checkSelectionSchema, selectedChecksSchema } from './checks';
 import { prPushRequestSchema } from './push';
-export { prPushRequestSchema } from './push';
+export { prPushRequestSchema, PR_PUSH_GIT_TIMEOUT_MS, PR_PUSH_HOST_TIMEOUT_MS } from './push';
 
 const text = z.string().min(1);
 

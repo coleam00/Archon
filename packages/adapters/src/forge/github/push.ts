@@ -1,10 +1,12 @@
 import { z } from 'zod';
-import type {
-  ForgeError,
-  ForgeMutationRequest,
-  ForgePrRecord,
-  ForgeResponse,
+import {
+  PR_PUSH_GIT_TIMEOUT_MS,
+  type ForgeError,
+  type ForgeMutationRequest,
+  type ForgePrRecord,
+  type ForgeResponse,
 } from '@archon/forge/operations';
+import type { RepoRef } from '@archon/forge';
 import { execFileAsync, GitFailure, validateBranchName } from '@archon/git';
 import {
   gitCredentialOptions,
@@ -28,30 +30,56 @@ const branchSchema = z.object({
   object: z.object({ type: z.literal('commit'), sha: z.string().min(1) }),
 });
 
-async function pushRefusal(
+type PushPreflight = { ok: true; head: RepoRef } | { ok: false; error: ForgeError };
+
+/**
+ * The one owner of the refusal rules that read a pull request's head: what the caller asked for,
+ * what the forge reports now, and whether this credential may write there. The preflight path and
+ * the fresh read after an explicit rejection both call it, so one rule cannot drift between them.
+ */
+async function pushPreflight(
   request: PushRequest,
   fetchImpl: Fetch,
   token: string,
   pr: ForgePrRecord
-): Promise<ForgeError | undefined> {
+): Promise<PushPreflight> {
   if (pr.head_revision !== request.expectedHead)
-    return { kind: 'head_moved', message: 'The pull request head moved from expectedHead' };
+    return {
+      ok: false,
+      error: { kind: 'head_moved', message: 'The pull request head moved from expectedHead' },
+    };
   if (!pr.head_repo)
-    return { kind: 'head_branch_deleted', message: 'The pull request head repository was deleted' };
-  const fork = pr.head_repo.path.toLowerCase() !== request.ref.repo.path.toLowerCase();
+    return {
+      ok: false,
+      error: {
+        kind: 'head_branch_deleted',
+        message: 'The pull request head repository was deleted',
+      },
+    };
+  const head = pr.head_repo;
+  const fork = head.path.toLowerCase() !== request.ref.repo.path.toLowerCase();
   if (fork && pr.maintainer_can_modify !== true)
     return {
-      kind: 'maintainer_edits_disabled',
-      message: 'The fork does not allow maintainer edits',
+      ok: false,
+      error: {
+        kind: 'maintainer_edits_disabled',
+        message: 'The fork does not allow maintainer edits',
+      },
     };
-  const head = await readRepository(fetchImpl, token, pr.head_repo);
+  const repository = await readRepository(fetchImpl, token, head);
   if (
-    head.permissions?.push === false &&
+    repository.permissions?.push === false &&
     (!fork ||
       (await readRepository(fetchImpl, token, request.ref.repo)).permissions?.push === false)
   )
-    return { kind: 'authorization', message: 'The token has no permission to push to the PR head' };
-  const { root, path } = location(pr.head_repo);
+    return {
+      ok: false,
+      error: {
+        kind: 'authorization',
+        message: 'The token has no permission to push to the PR head',
+      },
+    };
+  const { root, path } = location(head);
   let branch: z.infer<typeof branchSchema>;
   try {
     branch = branchSchema.parse(
@@ -63,14 +91,23 @@ async function pushRefusal(
     );
   } catch (cause) {
     if (cause instanceof GitHubError && cause.detail.kind === 'not_found')
-      return { kind: 'head_branch_deleted', message: 'The pull request head branch was deleted' };
+      return {
+        ok: false,
+        error: { kind: 'head_branch_deleted', message: 'The pull request head branch was deleted' },
+      };
     throw cause;
   }
   if (branch.ref !== `refs/heads/${pr.head}`)
-    return { kind: 'invalid_response', message: 'GitHub returned a different head branch' };
+    return {
+      ok: false,
+      error: { kind: 'invalid_response', message: 'GitHub returned a different head branch' },
+    };
   return branch.object.sha === request.expectedHead
-    ? undefined
-    : { kind: 'head_moved', message: 'The head branch moved from expectedHead' };
+    ? { ok: true, head }
+    : {
+        ok: false,
+        error: { kind: 'head_moved', message: 'The head branch moved from expectedHead' },
+      };
 }
 
 function pushError(cause: unknown, token: string): ForgeError {
@@ -96,6 +133,44 @@ function targetRejected(cause: unknown, refspec: string): boolean {
   });
 }
 
+/**
+ * Where the checkout's Git configuration would send a push to `url`, when a `insteadOf` or
+ * `pushInsteadOf` rule applies to it. Git rewrites the destination it is given, so a rule can
+ * publish to a repository the forge never selected. `git config --get-regexp` exits 1 when no
+ * key matches, which is the ordinary case of a checkout that rewrites nothing.
+ */
+async function rewrittenDestinations(checkout: string, url: string): Promise<string[]> {
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(
+      'git',
+      [
+        '-C',
+        checkout,
+        'config',
+        '--null',
+        '--get-regexp',
+        '^url\\..*\\.(insteadOf|pushInsteadOf)$',
+      ],
+      { timeout: 10000 }
+    ));
+  } catch (cause) {
+    if (cause instanceof GitFailure && cause.code === 1) return [];
+    throw cause;
+  }
+  const destinations: string[] = [];
+  for (const entry of stdout.split('\0')) {
+    const separator = entry.indexOf('\n');
+    if (separator < 0) continue;
+    const prefix = entry.slice(separator + 1);
+    if (!url.startsWith(prefix)) continue;
+    const base = entry.slice(0, separator).replace(/^url\.|\.(?:insteadOf|pushInsteadOf)$/gi, '');
+    const destination = `${base}${url.slice(prefix.length)}`;
+    if (destination !== url && !destinations.includes(destination)) destinations.push(destination);
+  }
+  return destinations;
+}
+
 async function rejectedPush(
   request: PushRequest,
   fetchImpl: Fetch,
@@ -104,11 +179,11 @@ async function rejectedPush(
 ): Promise<ForgeResponse> {
   try {
     const pr = prRecord(request.ref.repo, await readPull(fetchImpl, token, request.ref));
-    const error = await pushRefusal(request, fetchImpl, token, pr);
+    const preflight = await pushPreflight(request, fetchImpl, token, pr);
     return refused(
       request,
-      error
-        ? { ...error, message: `${error.message}\n${evidence.message}` }
+      !preflight.ok
+        ? { ...preflight.error, message: `${preflight.error.message}\n${evidence.message}` }
         : { ...evidence, kind: 'conflict' },
       pr
     );
@@ -127,18 +202,11 @@ export async function pushPullRequest(
   const before = prRecord(request.ref.repo, await readPull(fetchImpl, token, request.ref));
   if (before.head_revision === request.commit)
     return applied(request, { changed: false, pr: before });
-  if (before.head_revision !== request.expectedHead)
-    return refused(
-      request,
-      { kind: 'head_moved', message: 'The pull request head moved from expectedHead' },
-      before
-    );
-  if (!before.head_repo)
-    return refused(
-      request,
-      { kind: 'head_branch_deleted', message: 'The pull request head repository was deleted' },
-      before
-    );
+  const preflight = await pushPreflight(request, fetchImpl, token, before);
+  if (!preflight.ok) return refused(request, preflight.error, before);
+  const { head } = preflight;
+  const { path } = location(head);
+  const url = new URL(`https://${head.host}/${path}.git`);
   try {
     await validateBranchName(before.head);
     const local = await execFileAsync(
@@ -159,13 +227,19 @@ export async function pushPullRequest(
         { kind: 'invalid_request', message: 'commit must identify a local commit object' },
         before
       );
+    const rewritten = await rewrittenDestinations(request.checkout, url.href);
+    if (rewritten.length > 0)
+      return refused(
+        request,
+        {
+          kind: 'invalid_request',
+          message: `The checkout's Git URL rewrite rules would send this push to ${rewritten.join(', ')} instead of ${url.href}`,
+        },
+        before
+      );
   } catch (cause) {
     return refused(request, { ...pushError(cause, token), kind: 'invalid_request' }, before);
   }
-  const error = await pushRefusal(request, fetchImpl, token, before);
-  if (error) return refused(request, error, before);
-  const { path } = location(before.head_repo);
-  const url = new URL(`https://${before.head_repo.host}/${path}.git`);
   const { args, env } = gitCredentialOptions(url, githubTokenCredentials(token));
   const refspec = `${request.commit}:refs/heads/${before.head}`;
   submit('submitted');
@@ -176,13 +250,20 @@ export async function pushPullRequest(
         '-C',
         request.checkout,
         ...args,
+        // The forge credential reaches this process through the environment, and a hook would
+        // inherit it, so this one push runs no hooks at all.
+        '-c',
+        'core.hooksPath=',
         'push',
         '--porcelain',
         '--no-follow-tags',
+        // Ambient submodule recursion would publish a submodule commit to its own remote before
+        // this head is even accepted.
+        '--recurse-submodules=no',
         url.href,
         refspec,
       ],
-      { env, timeout: 60000 }
+      { env, timeout: PR_PUSH_GIT_TIMEOUT_MS }
     );
   } catch (cause) {
     const evidence = pushError(cause, token);
@@ -191,7 +272,7 @@ export async function pushPullRequest(
       : unknown(request, evidence);
   }
   submit('acknowledged');
-  const leaveBehind = `commit ${request.commit} may remain on ${before.head_repo.path}:${before.head}`;
+  const leaveBehind = `commit ${request.commit} may remain on ${head.path}:${before.head}`;
   let after: ForgePrRecord;
   try {
     after = prRecord(request.ref.repo, await readPull(fetchImpl, token, request.ref));
