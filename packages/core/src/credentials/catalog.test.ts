@@ -1,5 +1,9 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeAll, afterEach } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import {
   getRegisteredProviders,
@@ -20,6 +24,8 @@ import {
   OPENAI_SUBSCRIPTION_VENDOR,
   subscriptionOAuthProviderFor,
 } from './oauth-providers';
+
+const trackTempRoot = trackTempRoots();
 
 beforeAll(() => {
   // The catalog derives from the provider registry — bootstrap like entrypoints do.
@@ -175,6 +181,8 @@ describe('credentials/catalog', () => {
         'AWS_WEB_IDENTITY_TOKEN_FILE',
         'GOOGLE_CLOUD_PROJECT',
         'GCLOUD_PROJECT',
+        'GOOGLE_CLOUD_LOCATION',
+        'GOOGLE_APPLICATION_CREDENTIALS',
       ];
       const saved = keys.map(key => [key, process.env[key]] as const);
       for (const key of keys) delete process.env[key];
@@ -305,6 +313,34 @@ describe('credentials/catalog', () => {
         .find(a => a.id === 'pi')!
         .credentials.find(s => s.vendor === 'amazon-bedrock')!;
       expect(bedrock.ambientConfigured).toBe(true);
+    });
+
+    test('vertex ambient readiness follows the ADC file on every call, beside an API key', () => {
+      // An explicit ADC path: the runtime reads the home directory once, so the default path
+      // is covered by scripts/pi-ambient-conformance.test.ts in a child with a scratch home.
+      const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'catalog-adc-')));
+      const adc = join(dir, 'adc.json');
+      writeFileSync(adc, '{}');
+      const vertex = (): AgentCredentialStatus =>
+        buildAgentCredentialMatrix([])
+          .find(a => a.id === 'pi')!
+          .credentials.find(s => s.vendor === 'google-vertex')!;
+      const env = {
+        GOOGLE_APPLICATION_CREDENTIALS: adc,
+        GOOGLE_CLOUD_PROJECT: 'p',
+        GOOGLE_CLOUD_LOCATION: 'l',
+      };
+      withCredentialEnv(env, () => {
+        expect(vertex().ambientConfigured).toBe(true);
+      });
+      // Pi uses a key before the chain; the matrix still reports both.
+      withCredentialEnv({ ...env, GOOGLE_CLOUD_API_KEY: 'key' }, () => {
+        expect(vertex()).toMatchObject({ installEnv: true, ambientConfigured: true });
+      });
+      withCredentialEnv(env, () => {
+        rmSync(adc);
+        expect(vertex().ambientConfigured).toBe(false);
+      });
     });
 
     test('a dynamic agent has empty credentials and is never ready from the matrix', () => {

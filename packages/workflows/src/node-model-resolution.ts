@@ -12,7 +12,13 @@ import { NoDefaultProviderError } from '@archon/provider-contract';
  *
  * Pure: no I/O, no messaging, no registry mutation.
  */
-import { isLiteralSpec, resolveModelSpec, isTierName, selectModelRef } from './model-validation';
+import {
+  findModelRefPreset,
+  isLiteralSpec,
+  resolveModelSpec,
+  isTierName,
+  selectModelRef,
+} from './model-validation';
 import type {
   ModelAliasPreset,
   WorkflowModelRef,
@@ -71,6 +77,66 @@ export interface WorkflowModelScope {
   effort: EffortLevel | undefined;
   /** Where the scope's own provider came from, so a node inheriting it can say. */
   providerOrigin: ResolutionOrigin;
+  /** The workflow names one provider while its `model:` ref resolves to another. */
+  providerConflict?: NodeModelResolution['providerConflict'];
+}
+
+/**
+ * The warning for a `provider:` its `model:` ref overrides, as the run sends it and
+ * `archon validate` reports it. `subject` is "Node 'x'" or "Workflow 'y'".
+ */
+export function providerConflictMessage(
+  subject: string,
+  conflict: NonNullable<NodeModelResolution['providerConflict']>
+): string {
+  return `${subject} sets provider '${conflict.declared}' but model '${conflict.modelRef}' resolves to provider '${conflict.resolved}' — using '${conflict.resolved}'.`;
+}
+
+/** The key a run reports one provider conflict under, so it warns once per conflict. */
+export function providerConflictKey(
+  conflict: NonNullable<NodeModelResolution['providerConflict']>
+): string {
+  return `${conflict.declared}|${conflict.resolved}|${conflict.modelRef}`;
+}
+
+// A workflow's own `provider:` and `model:` as written. Composition collapses both onto
+// the workflow's nodes and removes them from the definition (#1764), so this is the only
+// place a discovered workflow still says what its author declared at workflow level.
+// It is provenance for reporting, never a resolution fallback: reading it as one would
+// hand a parent's scope to an included block's nodes again.
+const AUTHORED_WORKFLOW_MODEL = Symbol('archon.authored-workflow-model');
+
+interface AuthoredWorkflowModel {
+  provider?: string;
+  model?: WorkflowModelRef;
+}
+
+interface WithAuthoredWorkflowModel {
+  [AUTHORED_WORKFLOW_MODEL]?: AuthoredWorkflowModel;
+}
+
+export function attachAuthoredWorkflowModel(
+  workflow: object,
+  authored: AuthoredWorkflowModel
+): void {
+  (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] = authored;
+}
+
+/**
+ * The workflow-level `provider:` its `model:` ref overrides, judged on what the author
+ * wrote. A ref this profile does not resolve has no conflict to report: the run fails
+ * that ref where a node uses it.
+ */
+export function workflowProviderConflict(
+  workflow: AuthoredWorkflowModel,
+  aiProfile: ResolvedAiProfile | undefined
+): NodeModelResolution['providerConflict'] {
+  const { provider, model } =
+    (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
+  const modelRef = selectModelRef(model, aiProfile);
+  if (!aiProfile || !modelRef) return undefined;
+  const preset = findModelRefPreset(aiProfile, modelRef);
+  return preset ? providerConflict(provider, preset, modelRef).providerConflict : undefined;
 }
 
 /**
@@ -166,16 +232,18 @@ function modelRefChoice(node: DagNode, nodeModel: string, preset: ModelAliasPres
     model: preset.model,
     modelOrigin: 'model ref',
     preset,
-    ...(node.provider && node.provider !== preset.provider
-      ? {
-          providerConflict: {
-            declared: node.provider,
-            resolved: preset.provider,
-            modelRef: nodeModel,
-          },
-        }
-      : {}),
+    ...providerConflict(node.provider, preset, nodeModel),
   };
+}
+
+/** A declared `provider:` that the model ref's preset overrides, as a spreadable field. */
+function providerConflict(
+  declared: string | undefined,
+  preset: ModelAliasPreset,
+  modelRef: string
+): Pick<NodeModelResolution, 'providerConflict'> {
+  if (!declared || declared === preset.provider) return {};
+  return { providerConflict: { declared, resolved: preset.provider, modelRef } };
 }
 
 /**
@@ -242,7 +310,8 @@ function resolveTier(
  *
  * After the #1764 collapse a discovered workflow carries no node-affecting fields, so
  * this normally reduces to `config.assistant` — but a programmatic caller can still hand
- * over an unexpanded definition, and the fallbacks have to behave the same for it.
+ * over an unexpanded definition, and the fallbacks have to behave the same for it. The
+ * provider conflict alone reads the authored fields, which the collapse keeps aside.
  */
 export function resolveWorkflowModelScope(
   workflow: { provider?: string; model?: WorkflowModelRef; effort?: EffortLevel },
@@ -273,6 +342,7 @@ export function resolveWorkflowModelScope(
     model = workflowModel;
   }
   if (provider !== undefined) model ??= assistantModels[provider];
+  const conflict = workflowProviderConflict(workflow, aiProfile);
   return {
     provider,
     model,
@@ -280,6 +350,7 @@ export function resolveWorkflowModelScope(
     tier: workflowModel && isTierName(workflowModel) ? workflowModel : undefined,
     effort: workflow.effort,
     providerOrigin,
+    ...(conflict ? { providerConflict: conflict } : {}),
   };
 }
 

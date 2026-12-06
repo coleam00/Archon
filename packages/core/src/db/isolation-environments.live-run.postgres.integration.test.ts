@@ -28,6 +28,7 @@ import {
 } from '@archon/isolation';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
+import { sameWorktreeRegistration, WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 
 const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
@@ -477,4 +478,80 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     expect(removal).toMatchObject({ kind: 'held', holder: { runId, runStatus: 'running' } });
     expect((await getById(env.id))?.status).toBe('active');
   });
+
+  // A JSONB string arrives decoded as a JavaScript string; one holding object text must
+  // not read as that object.
+  test.each(['null', '[1]', '7', '"{\\"probe\\":true}"'])(
+    'stored JSONB %s reads as {} and is not rewritten',
+    async stored => {
+      const env = await createEnv(`pg-not-object-${stored}`);
+      await db.query(
+        'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
+        [stored, env.id]
+      );
+      expect((await getById(env.id))?.metadata).toEqual({});
+      const raw = await db.query<{ metadata: string }>(
+        'SELECT metadata::text AS metadata FROM remote_agent_isolation_environments WHERE id = $1',
+        [env.id]
+      );
+      expect(JSON.parse(raw.rows[0].metadata)).toEqual(JSON.parse(stored));
+    }
+  );
+
+  // PostgreSQL's || on a non-object makes an array; the claim must still leave a top-level
+  // owner that other writers and the settle step can read.
+  test.each(['null', '[1]', '7', '"{\\"probe\\":true}"'])(
+    'cleanup of an unchanged row with stored JSONB %s holds a visible claim and retires it',
+    async stored => {
+      const env = await createEnv(`pg-claim-${stored}`);
+      await db.query(
+        'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
+        [stored, env.id]
+      );
+      const observed = await getById(env.id);
+      if (!observed) throw new Error('row missing');
+      let ownerDuringRemoval: unknown;
+      await withCheckoutRemoval(observed, {}, async markDestroyed => {
+        const { rows } = await db.query<{ owner: unknown }>(
+          `SELECT metadata->'${WORKTREE_REMOVAL_OWNER}' AS owner
+             FROM remote_agent_isolation_environments WHERE id = $1`,
+          [env.id]
+        );
+        ownerDuringRemoval = rows[0]?.owner;
+        await markDestroyed();
+      });
+      expect(ownerDuringRemoval).toEqual(expect.objectContaining({ instance: expect.any(String) }));
+      expect((await getById(env.id))?.status).toBe('destroyed');
+    }
+  );
+
+  // The PostgreSQL fence uses the same definition of unchanged as adoption: parsed JSON,
+  // SQL NULL as JSON null.
+  test.each([
+    [null, 'null', true],
+    ['null', null, true],
+    ['[1]', '[1.0]', true],
+    ['[1]', '7', false],
+  ] as const)(
+    'cleanup and adoption agree on stored metadata %p then %p',
+    async (before, after, unchanged) => {
+      const env = await createEnv(`pg-agree-${String(before)}-${String(after)}`);
+      const setStored = (value: string | null) =>
+        db.query(
+          'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
+          [value, env.id]
+        );
+      await setStored(before);
+      const observed = (await getById(env.id))!;
+      await setStored(after);
+      expect(sameWorktreeRegistration((await getById(env.id))!, observed)).toBe(unchanged);
+      const removed = mock(async (markDestroyed: () => Promise<void>) => {
+        await markDestroyed();
+      });
+      const cleanup = withCheckoutRemoval(observed, {}, removed);
+      if (unchanged) await expect(cleanup).resolves.toMatchObject({ kind: 'claimed' });
+      else await expect(cleanup).rejects.toThrow('changed during cleanup');
+      expect(removed).toHaveBeenCalledTimes(unchanged ? 1 : 0);
+    }
+  );
 });

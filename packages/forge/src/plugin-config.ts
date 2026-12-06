@@ -1,5 +1,6 @@
 import { validateCommand } from '@archon/paths/plugin-process';
 import { z } from 'zod';
+import { forgePluginNameSchema } from './operations';
 
 // The same command-path rule, and message, the spawn path applies. It does not check that the file exists.
 const commandSchema = z.string().superRefine((command, ctx) => {
@@ -8,7 +9,7 @@ const commandSchema = z.string().superRefine((command, ctx) => {
 });
 
 export const forgePluginCommandSchema = z.object({
-  plugin: z.string().regex(/^[a-z0-9-]+$/),
+  plugin: forgePluginNameSchema,
   command: commandSchema,
   args: z.array(z.string()).default([]),
   token_env: z.string().min(1).optional(),
@@ -16,10 +17,10 @@ export const forgePluginCommandSchema = z.object({
 export type ForgePluginCommand = z.infer<typeof forgePluginCommandSchema>;
 
 export const forgeHostPluginSchema = z.union([
-  z.string().regex(/^[a-z0-9-]+$/),
+  forgePluginNameSchema,
   z
     .object({
-      plugin: z.string().regex(/^[a-z0-9-]+$/),
+      plugin: forgePluginNameSchema,
       command: commandSchema.optional(),
       args: z.array(z.string()).default([]),
       token_env: z.string().min(1).optional(),

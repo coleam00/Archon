@@ -108,13 +108,17 @@ async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorR
   return priorRows.rows[0];
 }
 
-function priorMatchesCursor(prior: PriorRunRow, cursor: ResumeClaimCursor | undefined): boolean {
+function priorMatchesCursor(
+  id: string,
+  prior: PriorRunRow,
+  cursor: ResumeClaimCursor | undefined
+): boolean {
   return (
     cursor === undefined ||
     resumeCursorMatches(
       {
         status: workflowRunStatusSchema.parse(prior.status),
-        metadata: normalizeMetadata(prior.metadata),
+        metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
       },
       cursor
     )
@@ -136,7 +140,10 @@ async function holdsUnknownOutcome(
     data: typeof row.data === 'string' ? (JSON.parse(row.data) as unknown) : row.data,
   }));
   return (
-    liveUnknownOutcomes({ id, metadata: normalizeMetadata(prior.metadata) }, events).length > 0
+    liveUnknownOutcomes(
+      { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
+      events
+    ).length > 0
   );
 }
 
@@ -156,7 +163,7 @@ async function claimResourceSlot(
   const status = prior.status;
   if (resourceKey === undefined || (status !== 'failed' && status !== 'paused')) return undefined;
   const { capacity } = await lockResourceSlotForAdmission(query, resourceKey);
-  const metadata = normalizeMetadata(prior.metadata);
+  const metadata = normalizeMetadata(prior.metadata, { workflowRunId: id });
   const occupancy = await resourceStartOccupancy(query, resourceKey, capacity);
   const blocker = resourceResumeBlocker(occupancy, { id, status, metadata });
   if (!blocker) {
@@ -216,7 +223,7 @@ async function casResumeRun(
   const { metadataPatch, events } = resumeTransition({
     id,
     status: workflowRunStatusSchema.parse(prior.status),
-    metadata: normalizeMetadata(prior.metadata),
+    metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
   });
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch)];
@@ -289,7 +296,7 @@ export async function resumeWorkflowRun(
           prior.files_retired_at == null ? null : toHydratedTimestamp(prior.files_retired_at),
       });
       if (retired) return { retired };
-      if (!priorMatchesCursor(prior, cursor)) return { rowCount: 0 };
+      if (!priorMatchesCursor(id, prior, cursor)) return { rowCount: 0 };
       // An automatic claim never continues a run holding a live unknown outcome.
       if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
         return { rowCount: 0 };
@@ -452,7 +459,7 @@ export async function releasePausedRunSlot(
       !pauseCursorMatches(
         {
           status: workflowRunStatusSchema.parse(row.status),
-          metadata: normalizeMetadata(row.metadata),
+          metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
         },
         cursor
       )

@@ -338,6 +338,78 @@ nodes:
       expect(inlinePrompt(included) ?? '').toBe('Package-owned review prompt.');
     });
 
+    it('refuses a workflow whose command file is empty when it loads', async () => {
+      await mkdir(join(testDir, '.archon', 'commands'), { recursive: true });
+      await writeFile(join(testDir, '.archon', 'commands', 'plan.md'), ' \n');
+      await writeWorkflowFile(
+        testDir,
+        'planner.yaml',
+        'name: planner\ndescription: plans\nnodes:\n  - id: first\n    bash: echo first\n  - id: plan\n    command: plan\n    depends_on: [first]\n'
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('planner');
+      expect(result.errors).toEqual([
+        expect.objectContaining({
+          errorType: 'validation_error',
+          error: "Node 'plan' field 'command': Command file is empty: plan.md",
+          problems: [
+            { nodeId: 'plan', field: 'command', message: 'Command file is empty: plan.md' },
+          ],
+        }),
+      ]);
+      // A run admitted before the file was emptied keeps its graph and fails at the node.
+      const admitted = await discoverWorkflows(testDir, { loadDefaults: false, admittedRun: true });
+      expect(admitted.errors).toEqual([]);
+      expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('planner');
+    });
+
+    it('refuses an empty command inside an included block on its node and field', async () => {
+      await mkdir(join(testDir, '.archon', 'commands'), { recursive: true });
+      await writeFile(join(testDir, '.archon', 'commands', 'plan.md'), '');
+      await writeWorkflowFile(
+        testDir,
+        'block.yaml',
+        JSON.stringify({
+          name: 'block',
+          description: 'block',
+          inputs: { item: { required: false } },
+          nodes: [
+            { id: 'ask', command: 'plan' },
+            { id: 'repeat', loop: { command: 'plan', until: 'DONE', max_iterations: 2 } },
+          ],
+        })
+      );
+      await writeWorkflowFile(
+        testDir,
+        'parent.yaml',
+        JSON.stringify({
+          name: 'parent',
+          description: 'parent',
+          nodes: [
+            { id: 'list', bash: 'echo []' },
+            { id: 'inc', include: 'block', depends_on: ['list'] },
+            {
+              id: 'fan',
+              include: 'block',
+              depends_on: ['list'],
+              fan_out: { items: '$list.output', as: 'item' },
+            },
+          ],
+        })
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('parent');
+      const message = 'Command file is empty: plan.md';
+      expect(result.errors.find(error => error.filename === 'parent.yaml')?.problems).toEqual([
+        { nodeId: 'inc__ask', field: 'command', message },
+        { nodeId: 'inc__repeat', field: 'loop.command', message },
+        { nodeId: 'fan__ask', field: 'command', message },
+        { nodeId: 'fan__repeat', field: 'loop.command', message },
+      ]);
+      const admitted = await discoverWorkflows(testDir, { loadDefaults: false, admittedRun: true });
+      expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('parent');
+    });
+
     it('rejects a shared module used as a named script while loading the workflow', async () => {
       const pack = join(testDir, '.archon', 'workflows', 'module-pack');
       await mkdir(join(pack, '.shared'), { recursive: true });
@@ -357,6 +429,38 @@ nodes:
             "Named script 'helper' was not found in module-pack/release/scripts/ or module-pack/.shared/scripts/.",
         }),
       ]);
+    });
+
+    it("refuses a named script whose declared runtime is not its file's", async () => {
+      await mkdir(join(testDir, '.archon', 'scripts'), { recursive: true });
+      await writeFile(join(testDir, '.archon', 'scripts', 'check.ts'), 'console.log("ok")\n');
+      await writeWorkflowFile(
+        testDir,
+        'checker.yaml',
+        'name: checker\ndescription: checks\nnodes:\n  - id: run\n    script: check\n    runtime: uv\n'
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('checker');
+      // Names the node, the file and both runtimes; the node and field travel as data.
+      const mismatch = expect.stringMatching(/'run'.*'uv'.*check\.ts.*'bun'/);
+      expect(result.errors).toEqual([
+        expect.objectContaining({
+          errorType: 'validation_error',
+          error: mismatch,
+          problems: [{ nodeId: 'run', field: 'script', message: mismatch }],
+        }),
+      ]);
+    });
+
+    it('still loads a workflow whose flat named script is missing', async () => {
+      await writeWorkflowFile(
+        testDir,
+        'absent.yaml',
+        'name: absent\ndescription: absent\nnodes:\n  - id: run\n    script: nowhere\n    runtime: bun\n'
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.errors).toEqual([]);
+      expect(result.workflows.map(entry => entry.workflow.name)).toContain('absent');
     });
 
     it('reserves pack .shared folders for modules without workflow discovery errors', async () => {

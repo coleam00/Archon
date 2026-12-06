@@ -11,9 +11,12 @@
  */
 import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
+import { readComposedFanOutBody } from './compiled-command';
 import { TierResolutionError } from './model-validation';
 import {
   assistantModelDefaults,
+  providerConflictKey,
+  providerConflictMessage,
   resolveWorkflowModelScope,
   type WorkflowModelScope,
 } from './node-model-resolution';
@@ -104,7 +107,29 @@ export async function validateWorkflowResources(
     );
   }
 
+  // A composed fan-out body's nodes run in this workflow's scope, so what their model ref
+  // and resolved provider decide is checked here, as run start checks it. Their files and
+  // commands belong to the included block and are checked when it is validated.
+  for (const node of composedBodyNodes(workflow.nodes)) {
+    const scope = nodeValidation(validation, node, invocations.get(node));
+    validateOutputFormat(validation, scope);
+    validateNodeModel(validation, node);
+    validateProviderCapabilities(validation, scope);
+  }
+
   return issues;
+}
+
+/** Every node a composed fan-out runs per instance, through nested groups and fan-outs. */
+function composedBodyNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
+  return allNodes(nodes).flatMap(node => {
+    const body = readComposedFanOutBody(node);
+    if (body === undefined) return [];
+    return [
+      ...allNodes(body).filter((n): n is DagNode => !isIncludeDirective(n)),
+      ...composedBodyNodes(body),
+    ];
+  });
 }
 
 /** Top-level nodes and every loop_group body, in authored order. */
@@ -168,13 +193,20 @@ function resolveInvocations(
 ): Map<DagNode, NodeInvocation> {
   const models = assistantModelDefaults({ assistants: validation.config?.assistants ?? {} });
   const scope = workflowModelScope(validation, workflow, models);
+  const workflowConflict = scope.providerConflict;
+  if (workflowConflict) {
+    validation.issues.push(providerConflictIssue(`Workflow '${workflow.name}'`, workflowConflict));
+  }
   const invocations = new Map<DagNode, NodeInvocation>();
   walkProviderInvokingNodes(
     workflow.nodes,
-    scope,
-    models,
-    validation.aiProfile,
-    ({ node, invoked, resolved }) => {
+    {
+      scope,
+      assistantModels: models,
+      aiProfile: validation.aiProfile,
+      persistSessions: workflow.persist_sessions === true,
+    },
+    ({ node, invoked, resolved, persistSessionsDefault }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
           validation.issues.push(missingProviderIssue(invoked.id, resolved.error));
@@ -183,9 +215,26 @@ function resolveInvocations(
         }
         return;
       }
-      const { provider, effort, effortOrigin } = resolved.resolution;
+      const { provider, effort, effortOrigin, providerConflict } = resolved.resolution;
+      // A node repeating the workflow-level conflict inherited it; the run warns once.
+      if (
+        providerConflict &&
+        (!workflowConflict ||
+          providerConflictKey(providerConflict) !== providerConflictKey(workflowConflict))
+      ) {
+        validation.issues.push({
+          ...providerConflictIssue(`Node '${invoked.id}'`, providerConflict),
+          nodeId: invoked.id,
+        });
+      }
       if (provider !== undefined) {
-        invocations.set(node, { node: invoked, provider, effort, effortOrigin });
+        invocations.set(node, {
+          node: invoked,
+          provider,
+          effort,
+          effortOrigin,
+          persistSessionsDefault,
+        });
       } else if (invoked.kind !== 'loop_group') {
         // A group without a provider passes none to its body; each body node reports.
         validation.issues.push(missingProviderIssue(invoked.id, new NoDefaultProviderError()));
@@ -193,6 +242,18 @@ function resolveInvocations(
     }
   );
   return invocations;
+}
+
+function providerConflictIssue(
+  subject: string,
+  conflict: NonNullable<WorkflowModelScope['providerConflict']>
+): ValidationIssue {
+  return {
+    level: 'warning',
+    field: 'provider',
+    message: providerConflictMessage(subject, conflict),
+    hint: `Remove provider: or set it to '${conflict.resolved}', which the model ref already names`,
+  };
 }
 
 function missingProviderIssue(nodeId: string, error: NoDefaultProviderError): ValidationIssue {
