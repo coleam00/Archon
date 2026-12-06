@@ -11,9 +11,16 @@
  * It reports busy errors (statements that failed SQLITE_BUSY), transaction reruns, p50/p99/max
  * latency of the claims and status reads, and events committed per second.
  *
+ * With --waiters N, one more process holds the only slot of a cap of one and keeps N runs
+ * waiting behind it for the whole window, and the report adds the write transactions those
+ * waiting runs opened. --wait-path picks the wait: `provider` (a provider attempt behind a
+ * provider cap) or `resource` (a hand start behind a workflow's `resource:`, through the
+ * engine's own wait).
+ *
  * Usage (from the repository root; --no-env-file keeps a .env DATABASE_URL out):
  *   bun --no-env-file run scripts/bench/db-concurrency.ts \
  *     [--processes 40] [--duration 15] [--tx-interval 1000] [--events 10] [--json]
+ *     [--waiters 20] [--wait-path provider|resource]
  *   ... --postgres postgres://user@host:5432/postgres [--scratch-ok]
  *
  * SQLite (the default) runs on a file in a new temp directory. With --postgres, the script
@@ -48,6 +55,8 @@ const { values: flags } = parseArgs({
     postgres: { type: 'string' },
     'scratch-ok': { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
+    waiters: { type: 'string', default: '0' },
+    'wait-path': { type: 'string', default: 'provider' },
   },
 });
 
@@ -63,6 +72,14 @@ const config: WorkerConfig = {
   txIntervalMs: positive('tx-interval', flags['tx-interval']),
   eventsPerSecond: positive('events', flags.events),
 };
+
+const waiterCount = Number(flags.waiters);
+if (!Number.isInteger(waiterCount) || waiterCount < 0)
+  throw new Error('--waiters must be a whole number');
+const waitPath = flags['wait-path'];
+if (waitPath !== 'provider' && waitPath !== 'resource')
+  throw new Error('--wait-path must be provider or resource');
+const waiters = waiterCount > 0 ? { count: waiterCount, path: waitPath } : undefined;
 
 const children: Subprocess[] = [];
 let tempDir: string | undefined;
@@ -135,6 +152,8 @@ async function runWorkers(env: Record<string, string>): Promise<WorkerResult[]> 
   if ((await setup.exited) !== 0) throw new Error('The setup worker failed to open the database');
 
   const workerEnv = { ...env, ARCHON_BENCH_CONFIG: JSON.stringify(config) };
+  const waiterEnv = { ...env, ARCHON_BENCH_CONFIG: JSON.stringify({ ...config, waiters }) };
+  const total = processes + (waiters ? 1 : 0);
   const results: WorkerResult[] = [];
   let ready = 0;
   const allReady = Promise.withResolvers<void>();
@@ -143,17 +162,17 @@ async function runWorkers(env: Record<string, string>): Promise<WorkerResult[]> 
   allReady.promise.catch(() => undefined);
   done.promise.catch(() => undefined);
   const workers: Subprocess[] = [];
-  for (let i = 0; i < processes; i++) {
+  for (let i = 0; i < total; i++) {
     let reported = false;
-    const worker = spawnWorker(workerEnv, message => {
-      if (message.type === 'ready' && ++ready === processes) allReady.resolve();
+    const worker = spawnWorker(i < processes ? workerEnv : waiterEnv, message => {
+      if (message.type === 'ready' && ++ready === total) allReady.resolve();
       if (message.type === 'error') done.reject(new Error(`A worker failed:\n${message.message}`));
       if (message.type === 'result') {
         reported = true;
         results.push(message.result);
         // The worker exits when the channel closes.
         worker.disconnect();
-        if (results.length === processes) done.resolve();
+        if (results.length === total) done.resolve();
       }
     });
     workers.push(worker);
@@ -204,6 +223,12 @@ function summarize(results: WorkerResult[]) {
     tx: latency(results.flatMap(r => r.txLatenciesMs)),
     statusRead: latency(results.flatMap(r => r.statusLatenciesMs)),
     eventsPerSecond: Math.round(sum(r => r.eventsWritten) / (config.durationMs / 1000)),
+    waiters: waiters && {
+      ...waiters,
+      writeTx: sum(r => r.waiterWriteTx ?? 0),
+      writeTxPerSecond:
+        Math.round((sum(r => r.waiterWriteTx ?? 0) / (config.durationMs / 1000)) * 10) / 10,
+    },
     failures: results.flatMap(r => r.failures),
   };
 }
@@ -221,6 +246,11 @@ function printTable(s: ReturnType<typeof summarize>): void {
     [`Status read p50 / p99 / max (n=${s.statusRead.count})`, ms(s.statusRead)],
     ['Events/s', String(s.eventsPerSecond)],
   ];
+  if (s.waiters)
+    rows.push([
+      `Waiting ${s.waiters.path} runs' write tx (n=${s.waiters.count})`,
+      `${s.waiters.writeTx} (${s.waiters.writeTxPerSecond}/s)`,
+    ]);
   const width = Math.max(...rows.map(([k]) => k.length));
   for (const [k, v] of rows) console.log(`  ${k.padEnd(width)}  ${v}`);
 }
