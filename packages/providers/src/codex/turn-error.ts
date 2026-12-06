@@ -1,5 +1,5 @@
 import type { ProviderFailureClass } from '@archon/provider-contract';
-import { failureClassOfThrown } from '../shared/failure';
+import { classOfHttpStatus, failureClassOfThrown } from '../shared/failure';
 import { ConnectionClosedError } from './app-server';
 import type { CodexErrorInfo } from './protocol/v2/CodexErrorInfo';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot';
@@ -65,13 +65,15 @@ const HTTP_VARIANTS: ReadonlySet<string> = new Set<ObjectVariantKey>([
   'responseTooManyFailedAttempts',
 ]);
 
-function classOfHttpStatus(status: unknown): ProviderFailureClass {
-  if (status === 401 || status === 403) return 'auth';
-  if (status === 429) return 'rate_limited';
-  // No status means the connection itself failed.
-  if (status === null || status === undefined) return 'transient';
-  if (typeof status === 'number' && status >= 500) return 'transient';
-  return 'unknown';
+/**
+ * Codex sends an explicit `null` status when no HTTP response arrived: the connection or
+ * the stream itself failed, which is `transient`. Any status goes through the shared table,
+ * so a status means the same class for every provider. A missing or non-numeric field is
+ * a shape the generated type does not describe, and stays `unknown`.
+ */
+function classOfHttpVariantStatus(status: unknown): ProviderFailureClass {
+  if (status === null) return 'transient';
+  return typeof status === 'number' ? classOfHttpStatus(status) : 'unknown';
 }
 
 export interface TurnFailureClass {
@@ -98,7 +100,7 @@ export function classifyTurnError(
   if (typeof info === 'object' && info !== null) {
     const [variant] = Object.keys(info);
     if (variant && HTTP_VARIANTS.has(variant)) {
-      return { failureClass: classOfHttpStatus(httpStatusOf(info, variant)) };
+      return { failureClass: classOfHttpVariantStatus(httpStatusOf(info, variant)) };
     }
   }
   return { failureClass: 'unknown' };
