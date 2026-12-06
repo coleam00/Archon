@@ -2761,3 +2761,102 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     expect(leanHint).not.toContain('$skill-name');
   });
 });
+
+describe('validateWorkflowResources — what the run decides about the resolved provider', () => {
+  // No shipped provider lacks session resume or fork, so `stateless` is Pi without
+  // resume and `resume-only` is Pi that resumes in place.
+  const pi = providerRegistry.get('pi');
+  if (pi === undefined) throw new Error('expected the pi provider');
+  const variant = (id: string, caps: Partial<typeof pi.capabilities>) => ({
+    ...pi,
+    id,
+    displayName: id,
+    capabilities: { ...pi.capabilities, ...caps },
+  });
+  const variants = [
+    variant('stateless', { sessionResume: false, sessionFork: false }),
+    variant('resume-only', { sessionResume: true, sessionFork: false }),
+  ];
+  const registry: ProviderRegistry = {
+    get: id => variants.find(v => v.id === id) ?? providerRegistry.get(id),
+    list: () => [...providerRegistry.list(), ...variants],
+  };
+  const aliases = {
+    '@stateless': { provider: 'stateless', model: 'm' },
+    '@resume-only': { provider: 'resume-only', model: 'm' },
+    '@claude': { provider: 'claude', model: 'sonnet' },
+  };
+  const validate = (nodes: Record<string, unknown>[], extra: Partial<WorkflowDefinition> = {}) =>
+    validateWorkflowResources(
+      {
+        ...makeWorkflow(
+          'test',
+          nodes.map(node => dagNodeSchema.parse(node)),
+          'claude'
+        ),
+        ...extra,
+      },
+      tmpDir,
+      registry,
+      { aliases }
+    );
+
+  test('a node whose provider its model ref overrides gets the warning a run sends', async () => {
+    const issues = await validate([
+      { id: 'step', prompt: 'Write.', provider: 'pi', model: '@claude' },
+    ]);
+
+    expect(issues).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        nodeId: 'step',
+        message:
+          "Node 'step' sets provider 'pi' but model '@claude' resolves to provider 'claude' — using 'claude'.",
+      }),
+    ]);
+  });
+
+  test('persist_session on a resolved provider without session resume is an error', async () => {
+    const issues = await validate([
+      { id: 'step', prompt: 'Write.', model: '@stateless', persist_session: true },
+    ]);
+
+    expect(issues).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        nodeId: 'step',
+        message: expect.stringContaining(
+          "resolved provider 'stateless' does not support sessionResume"
+        ),
+      }),
+    ]);
+  });
+
+  test('context: same on a resolved provider that cannot fork is a warning', async () => {
+    const issues = await validate([
+      { id: 'step', prompt: 'Write.', model: '@resume-only', context: 'same' },
+    ]);
+
+    expect(issues).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        nodeId: 'step',
+        message: expect.stringContaining("provider 'resume-only' cannot fork a session"),
+      }),
+    ]);
+  });
+
+  test('a declared provider its model ref overrides is not judged', async () => {
+    const issues = await validate([
+      {
+        id: 'step',
+        prompt: 'Write.',
+        provider: 'stateless',
+        model: '@claude',
+        persist_session: true,
+      },
+    ]);
+
+    expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+  });
+});

@@ -174,6 +174,8 @@ export {
   nodeUsesPersistedScope,
   runMayPersistSessions,
   persistedSessionHandling,
+  sessionCapabilityProblem,
+  type SessionCapabilityProblem,
 } from './node-session-persistence';
 export type { TriggerRule, DagNodeBase, NodeContext } from './dag-node-base';
 export type {

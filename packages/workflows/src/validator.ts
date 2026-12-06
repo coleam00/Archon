@@ -14,6 +14,7 @@ import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import { TierResolutionError } from './model-validation';
 import {
   assistantModelDefaults,
+  providerConflictMessage,
   resolveWorkflowModelScope,
   type WorkflowModelScope,
 } from './node-model-resolution';
@@ -80,6 +81,7 @@ export async function validateWorkflowResources(
       config?.workflowSource === 'global' ||
       config?.workflowSource === 'installed',
     availableCommands,
+    workflowPersistSessions: workflow.persist_sessions === true,
     workflowOptions: {
       fallbackModel: workflow.fallbackModel,
       sandbox: workflow.sandbox,
@@ -168,13 +170,18 @@ function resolveInvocations(
 ): Map<DagNode, NodeInvocation> {
   const models = assistantModelDefaults({ assistants: validation.config?.assistants ?? {} });
   const scope = workflowModelScope(validation, workflow, models);
+  if (scope.providerConflict) {
+    validation.issues.push(
+      providerConflictIssue(`Workflow '${workflow.name}'`, scope.providerConflict)
+    );
+  }
   const invocations = new Map<DagNode, NodeInvocation>();
   walkProviderInvokingNodes(
     workflow.nodes,
     scope,
     models,
     validation.aiProfile,
-    ({ node, invoked, resolved }) => {
+    ({ node, invoked, resolved, inBody }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
           validation.issues.push(missingProviderIssue(invoked.id, resolved.error));
@@ -183,9 +190,15 @@ function resolveInvocations(
         }
         return;
       }
-      const { provider, effort, effortOrigin } = resolved.resolution;
+      const { provider, effort, effortOrigin, providerConflict } = resolved.resolution;
+      if (providerConflict) {
+        validation.issues.push({
+          ...providerConflictIssue(`Node '${invoked.id}'`, providerConflict),
+          nodeId: invoked.id,
+        });
+      }
       if (provider !== undefined) {
-        invocations.set(node, { node: invoked, provider, effort, effortOrigin });
+        invocations.set(node, { node: invoked, provider, effort, effortOrigin, inBody });
       } else if (invoked.kind !== 'loop_group') {
         // A group without a provider passes none to its body; each body node reports.
         validation.issues.push(missingProviderIssue(invoked.id, new NoDefaultProviderError()));
@@ -193,6 +206,18 @@ function resolveInvocations(
     }
   );
   return invocations;
+}
+
+function providerConflictIssue(
+  subject: string,
+  conflict: NonNullable<WorkflowModelScope['providerConflict']>
+): ValidationIssue {
+  return {
+    level: 'warning',
+    field: 'provider',
+    message: providerConflictMessage(subject, conflict),
+    hint: `Remove provider: or set it to '${conflict.resolved}', which the model ref already names`,
+  };
 }
 
 function missingProviderIssue(nodeId: string, error: NoDefaultProviderError): ValidationIssue {

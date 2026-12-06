@@ -726,3 +726,62 @@ describe('providerInvocation', () => {
     expect(providerInvocation(gate)).toEqual({ kind: 'none' });
   });
 });
+
+describe('assertRunCapabilities — session capability on the resolved provider', () => {
+  // No shipped provider lacks session resume, so `stateless` is Pi without it.
+  const pi = providerRegistry.get('pi');
+  if (pi === undefined) throw new Error('expected the pi provider');
+  const stateless = {
+    ...pi,
+    id: 'stateless',
+    capabilities: { ...pi.capabilities, sessionResume: false, sessionFork: false },
+  };
+  const registry = {
+    get: (id: string) => (id === 'stateless' ? stateless : providerRegistry.get(id)),
+    list: () => [...providerRegistry.list(), stateless],
+  };
+  const aiProfile = buildAiProfile('claude', {
+    repoTiers: undefined,
+    repoAliases: {
+      '@stateless': { provider: 'stateless', model: 'm' },
+      '@claude': { provider: 'claude', model: 'sonnet' },
+    },
+  });
+  const assert =
+    (nodes: Parameters<typeof makeTestResolvedWorkflow>[0]['nodes'], persist_sessions?: boolean) =>
+    () =>
+      assertRunCapabilities(
+        registry,
+        {
+          name: 'w',
+          nodes: makeTestResolvedWorkflow({ name: 'w', nodes }).nodes,
+          persist_sessions,
+        },
+        'claude',
+        aiProfile,
+        { kind: 'host' }
+      );
+
+  it('refuses persist_session on a node whose model ref resolves to a provider without resume', () => {
+    expect(
+      assert([{ id: 'step', prompt: 'p', model: '@stateless', persist_session: true }])
+    ).toThrow("Node 'step' has persist_session: true but resolved provider 'stateless'");
+  });
+
+  it('runs a node whose model ref overrides a declared provider without resume', () => {
+    expect(
+      assert([
+        { id: 'step', prompt: 'p', provider: 'stateless', model: '@claude', persist_session: true },
+      ])
+    ).not.toThrow();
+  });
+
+  it('does not give a loop_group body the workflow-level persist_sessions default', () => {
+    const body = [{ id: 'body', prompt: 'p', model: '@stateless' }];
+    const group = { id: 'group', loop_group: { until: 'DONE', max_iterations: 2, nodes: body } };
+    expect(assert([group], true)).not.toThrow();
+    expect(assert([{ id: 'top', prompt: 'p', model: '@stateless' }], true)).toThrow(
+      "Node 'top' has persist_session: true"
+    );
+  });
+});

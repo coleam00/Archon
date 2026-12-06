@@ -112,7 +112,7 @@ export function registerPersistRecoveryTests(fixture: ReturnType<typeof setupPer
     expect(store.upsertWorkflowNodeSession).not.toHaveBeenCalled();
   });
 
-  it('persist_session: true on non-resume-capable provider → throws clear error', async () => {
+  it('persist_session: true on non-resume-capable provider → refuses the run before any node', async () => {
     const store = createMockStore();
     const mockDeps = createMockDeps(
       store,
@@ -124,35 +124,29 @@ export function registerPersistRecoveryTests(fixture: ReturnType<typeof setupPer
     );
     const platform = createMockPlatform();
 
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: fixture.testDir,
-        workflow: {
-          name: 'persist-test',
-          nodes: [
-            {
-              id: 'planner',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              persist_session: true,
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun(),
-      })
-    );
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform,
+          cwd: fixture.testDir,
+          workflow: {
+            name: 'persist-test',
+            nodes: [
+              {
+                id: 'planner',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                persist_session: true,
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun(),
+        })
+      )
+    ).rejects.toThrow("resolved provider 'claude' does not support sessionResume");
 
-    // executeDagWorkflow catches the per-node error and records it against the node.
-    const failed = persistedEvents(store).find(
-      event => event.event_type === 'node_failed' && event.step_name === 'planner'
-    );
-    expect(failed?.data?.error).toBe(
-      "Node 'planner' has persist_session: true but resolved provider 'claude' does not " +
-        'support sessionResume. Remove persist_session, or use a provider with ' +
-        'sessionResume capability.'
-    );
+    expect(persistedEvents(store).some(event => event.event_type === 'node_started')).toBe(false);
     expect(store.upsertWorkflowNodeSession).not.toHaveBeenCalled();
     expect(mockGetAgentProviderDag).not.toHaveBeenCalled();
   });

@@ -1,4 +1,4 @@
-import type { DagNode } from '../schemas';
+import { type DagNode, isNodeContextSame, sessionCapabilityProblem } from '../schemas';
 import {
   type IgnoredField,
   type ScopedCapability,
@@ -69,6 +69,20 @@ export function validateProviderCapabilities(
       message: scopedCapabilityMismatchMessage([
         { nodeId, provider: invocation.provider, capabilities: [capability] },
       ]),
+    });
+  }
+  const session = sessionCapabilityProblem(
+    node,
+    !invocation.inBody && validation.workflowPersistSessions,
+    invocation.provider,
+    capabilities
+  );
+  if (session) {
+    issues.push({
+      level: session.level,
+      nodeId: node.id,
+      field: isNodeContextSame(node.context) ? 'context' : 'persist_session',
+      message: session.message,
     });
   }
   const ignored = ignoredNodeFields(invocation.node, invocation.provider, capabilities, {
