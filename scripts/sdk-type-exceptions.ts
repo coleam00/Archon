@@ -7,13 +7,14 @@ export type SdkTypeException = {
   | {
       kind: 'boundary';
       sdkModule: string;
+      /**
+       * The relationship every type-check asserts between the local declaration and the SDK
+       * export, in the comparison `check-sdk-type-drift.ts --write` renders into
+       * `sdk-boundary-conformance.generated.ts`.
+       */
       comparison: 'fields' | 'sdk-subset' | 'local-subset';
-      conformanceTest: typeof CONFORMANCE;
     }
 );
-
-/** Type-checked comparisons of every boundary entry with its installed SDK type. */
-export const CONFORMANCE = 'scripts/sdk-boundary-conformance.ts';
 
 export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
   {
@@ -24,7 +25,6 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
       'Unvalidated encrypted vendor blobs must accept legacy and vendor-specific data; Pi token credentials are a narrower supported subset. Core stays SDK-free.',
     sdkModule: '@earendil-works/pi-ai/oauth',
     comparison: 'sdk-subset',
-    conformanceTest: CONFORMANCE,
   },
   {
     file: 'packages/core/src/credentials/subscription-oauth.ts',
@@ -33,7 +33,6 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
     reason: 'Core-owned subscription authorization callback stays SDK-free.',
     sdkModule: '@earendil-works/pi-ai/oauth',
     comparison: 'fields',
-    conformanceTest: CONFORMANCE,
   },
   {
     file: 'packages/core/src/credentials/subscription-oauth.ts',
@@ -43,7 +42,6 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
       'Core subscription flow uses the device-code fields shared with Pi, without its optional timing hints.',
     sdkModule: '@earendil-works/pi-ai/oauth',
     comparison: 'fields',
-    conformanceTest: CONFORMANCE,
   },
   {
     file: 'packages/core/src/credentials/subscription-oauth.ts',
@@ -53,7 +51,6 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
       'Core callbacks accept Pi prompts but require manual code input and allow unlabeled selection options. Core stays SDK-free.',
     sdkModule: '@earendil-works/pi-ai/oauth',
     comparison: 'local-subset',
-    conformanceTest: CONFORMANCE,
   },
   {
     file: 'packages/core/src/db/state-documents.ts',
@@ -74,7 +71,6 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
     reason: 'SDK-free inline-agent schema exposes a supported subset of Claude agent settings.',
     sdkModule: '@anthropic-ai/claude-agent-sdk',
     comparison: 'fields',
-    conformanceTest: CONFORMANCE,
   },
   {
     file: 'packages/server/src/routes/api.artifacts.ts',
@@ -116,7 +112,6 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
       'SDK-free workflow schema validates known Claude sandbox fields and passes through additional settings.',
     sdkModule: '@anthropic-ai/claude-agent-sdk',
     comparison: 'fields',
-    conformanceTest: CONFORMANCE,
   },
   {
     file: 'packages/workflows/src/schemas/effort.ts',
@@ -126,6 +121,5 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
       'Derived portable Archon effort ladder includes every Claude effort value and additional provider rungs; workflows stay SDK-free.',
     sdkModule: '@anthropic-ai/claude-agent-sdk',
     comparison: 'sdk-subset',
-    conformanceTest: CONFORMANCE,
   },
 ];

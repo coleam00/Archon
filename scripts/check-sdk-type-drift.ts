@@ -1,8 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { gitOutput } from './check-test-cleanup-drift';
-import { CONFORMANCE, SDK_TYPE_EXCEPTIONS, type SdkTypeException } from './sdk-type-exceptions';
+import { SDK_TYPE_EXCEPTIONS, type SdkTypeException } from './sdk-type-exceptions';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const SDK_PACKAGES = [
@@ -137,26 +137,19 @@ function checkLedger(
     if (!collisions.has(key)) failures.push(`${key}: stale SDK type ledger entry; remove it`);
     if ((collisions.get(key) ?? 0) > 1)
       failures.push(`${key}: multiple declarations cannot share one ledger entry`);
-    if (entry.kind === 'boundary') failures.push(...checkBoundary(entry, sources, sdkTypes));
+    if (entry.kind === 'boundary') failures.push(...checkBoundary(entry, sdkTypes));
   }
+  if (
+    ledger.some(entry => entry.kind === 'boundary') &&
+    sources.get(COMPARISONS)?.replaceAll('\r\n', '\n') !== renderComparisons(ledger)
+  )
+    failures.push(`${COMPARISONS} is stale; run bun run scripts/check-sdk-type-drift.ts --write`);
   return failures;
 }
 
-function checkBoundary(
-  entry: Extract<SdkTypeException, { kind: 'boundary' }>,
-  sources: ReadonlyMap<string, string>,
-  sdkTypes: SdkTypeNames
-): string[] {
+function checkBoundary(entry: Boundary, sdkTypes: SdkTypeNames): string[] {
   const failures: string[] = [];
   const key = `${entry.file}:${entry.name}`;
-  if (entry.conformanceTest !== CONFORMANCE) {
-    failures.push(`${key}: boundary comparisons must use ${CONFORMANCE}`);
-  } else {
-    const proof = sources.get(CONFORMANCE);
-    if (proof === undefined)
-      failures.push(`${key}: conformance file does not exist: ${CONFORMANCE}`);
-    else failures.push(...checkComparison(entry, proof));
-  }
   if (
     !sdkTypes
       .get(entry.name)
@@ -167,55 +160,48 @@ function checkBoundary(
   return failures;
 }
 
-/**
- * The conformance file must import the entry's own local declaration and SDK export, and assert
- * the entry's relationship between exactly those two, so a comparison cannot drift from the
- * ledger or compare a stand-in.
- */
-function checkComparison(
-  entry: Extract<SdkTypeException, { kind: 'boundary' }>,
-  text: string
-): string[] {
-  const key = `${entry.file}:${entry.name}`;
-  const local = entry.name;
-  const sdk = `Sdk${entry.name}`;
-  const localModule = `../${entry.file.replace(/\.(?:[cm]?ts|tsx)$/, '')}`;
-  const drift =
-    entry.comparison === 'fields'
-      ? `FieldDrift<${local}, ${sdk}>`
-      : entry.comparison === 'sdk-subset'
-        ? `Exclude<${sdk}, ${local}>`
-        : `Exclude<${local}, ${sdk}>`;
-  const source = ts.createSourceFile(CONFORMANCE, text, ts.ScriptTarget.Latest, true);
-  const imports = (module: string): ts.ImportSpecifier[] =>
-    source.statements.flatMap(statement =>
-      ts.isImportDeclaration(statement) &&
-      ts.isStringLiteral(statement.moduleSpecifier) &&
-      statement.moduleSpecifier.text === module &&
-      statement.importClause?.namedBindings &&
-      ts.isNamedImports(statement.importClause.namedBindings)
-        ? [...statement.importClause.namedBindings.elements]
-        : []
-    );
-  const failures: string[] = [];
-  if (!imports(localModule).some(spec => !spec.propertyName && spec.name.text === local))
-    failures.push(`${key}: ${CONFORMANCE} must import ${local} from '${localModule}'`);
-  if (
-    !imports(entry.sdkModule).some(
-      spec => spec.propertyName?.getText(source) === local && spec.name.text === sdk
-    )
-  )
-    failures.push(
-      `${key}: ${CONFORMANCE} must import ${local} as ${sdk} from '${entry.sdkModule}'`
-    );
-  const asserted = source.statements.some(
-    statement =>
-      ts.isTypeAliasDeclaration(statement) &&
-      statement.type.getText(source).replace(/\s+/g, '') ===
-        `AssertNever<${drift}>`.replace(/\s+/g, '')
-  );
-  if (!asserted) failures.push(`${key}: ${CONFORMANCE} must assert AssertNever<${drift}>`);
-  return failures;
+type Boundary = Extract<SdkTypeException, { kind: 'boundary' }>;
+
+/** The type-checked comparisons, rendered from the ledger so the two cannot disagree. */
+export const COMPARISONS = 'scripts/sdk-boundary-conformance.generated.ts';
+
+export function renderComparisons(
+  ledger: readonly SdkTypeException[] = SDK_TYPE_EXCEPTIONS
+): string {
+  const boundaries = ledger
+    .filter((entry): entry is Boundary => entry.kind === 'boundary')
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const imports = new Map<string, string[]>();
+  const add = (module: string, binding: string): void => {
+    imports.set(module, [...(imports.get(module) ?? []), binding]);
+  };
+  for (const entry of boundaries) {
+    add(`../${entry.file.replace(/\.(?:[cm]?ts|tsx)$/, '')}`, entry.name);
+    add(entry.sdkModule, `${entry.name} as Sdk${entry.name}`);
+  }
+  const comparison = (entry: Boundary): string => {
+    const [local, sdk] = [entry.name, `Sdk${entry.name}`];
+    if (entry.comparison === 'fields') return `FieldDrift<${local}, ${sdk}>`;
+    return entry.comparison === 'sdk-subset'
+      ? `Exclude<${sdk}, ${local}>`
+      : `Exclude<${local}, ${sdk}>`;
+  };
+  return [
+    '// Generated by `bun run scripts/check-sdk-type-drift.ts --write` from',
+    '// scripts/sdk-type-exceptions.ts. Do not edit; bun run lint fails when it is stale.',
+    "import type { AssertNever } from '../packages/provider-contract/src/effort';",
+    "import type { FieldDrift } from './sdk-boundary-conformance';",
+    ...[...imports]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(
+        ([module, names]) => `import type { ${[...names].sort().join(', ')} } from '${module}';`
+      ),
+    '',
+    ...boundaries.map(
+      entry => `export type ${entry.name}Conformance = AssertNever<${comparison(entry)}>;`
+    ),
+    '',
+  ].join('\n');
 }
 
 export function checkRepository(root = REPO_ROOT): string[] {
@@ -231,7 +217,9 @@ export function checkRepository(root = REPO_ROOT): string[] {
   return checkSources(sources, installedSdkTypes(root));
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv.includes('--write')) {
+  writeFileSync(join(REPO_ROOT, COMPARISONS), renderComparisons());
+} else if (import.meta.main) {
   const failures = checkRepository();
   if (failures.length > 0) {
     console.error(

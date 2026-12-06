@@ -4,8 +4,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { gitOutput } from './check-test-cleanup-drift';
-import { checkRepository, checkSources, installedSdkTypes } from './check-sdk-type-drift';
-import { CONFORMANCE, type SdkTypeException } from './sdk-type-exceptions';
+import {
+  COMPARISONS,
+  checkRepository,
+  checkSources,
+  installedSdkTypes,
+  renderComparisons,
+} from './check-sdk-type-drift';
+import type { SdkTypeException } from './sdk-type-exceptions';
 
 const sdkTypes = installedSdkTypes();
 const file = 'packages/example/src/copy.ts';
@@ -47,18 +53,7 @@ test('ledger entries cover exactly one named declaration', () => {
   ).toEqual([expect.stringContaining('multiple declarations')]);
 });
 
-test('boundary exceptions need an existing conformance file and every entry needs a reason', () => {
-  expect(
-    checkSources(sources, sdkTypes, [
-      {
-        ...entry,
-        kind: 'boundary',
-        conformanceTest: CONFORMANCE,
-        sdkModule: '@earendil-works/pi-ai/oauth',
-        comparison: 'fields',
-      },
-    ])
-  ).toEqual([expect.stringContaining('conformance file does not exist')]);
+test('every entry needs a reason and one ledger entry', () => {
   expect(checkSources(sources, sdkTypes, [{ ...entry, reason: '' }])).toEqual([
     expect.stringContaining('needs a reason'),
   ]);
@@ -97,48 +92,37 @@ test('checks nested interfaces, aliases, TSX and declarations but allows imports
 
 const trackTempRoot = trackTempRoots();
 
-test('boundary comparisons require their SDK owner and their own comparison', () => {
+test('boundary comparisons need their SDK owner and the comparisons rendered from the ledger', () => {
   const boundary: SdkTypeException = {
     ...entry,
     kind: 'boundary',
     sdkModule: '@earendil-works/pi-ai/oauth',
     comparison: 'fields',
-    conformanceTest: CONFORMANCE,
   };
-  const proof = (body: string) =>
-    new Map([
-      ...sources,
-      [
-        CONFORMANCE,
-        `import type { OAuthAuthInfo as SdkOAuthAuthInfo } from '@earendil-works/pi-ai/oauth';
-import type { OAuthAuthInfo } from '../packages/example/src/copy';
-${body}`,
-      ],
+  const rendered = renderComparisons([boundary]);
+  expect(rendered).toContain(
+    'export type OAuthAuthInfoConformance = AssertNever<FieldDrift<OAuthAuthInfo, SdkOAuthAuthInfo>>;'
+  );
+  const withComparisons = (text: string) => new Map([...sources, [COMPARISONS, text]]);
+  expect(checkSources(withComparisons(rendered), sdkTypes, [boundary])).toEqual([]);
+  // A comparison file that does not match the ledger, or none, is refused.
+  for (const text of [
+    '',
+    rendered.replace(
+      'FieldDrift<OAuthAuthInfo, SdkOAuthAuthInfo>',
+      'FieldDrift<SdkOAuthAuthInfo, OAuthAuthInfo>'
+    ),
+  ])
+    expect(checkSources(withComparisons(text), sdkTypes, [boundary])).toEqual([
+      expect.stringContaining(`${COMPARISONS} is stale`),
     ]);
-  const valid = 'export type C = AssertNever<FieldDrift<OAuthAuthInfo, SdkOAuthAuthInfo>>;';
-  expect(checkSources(proof(valid), sdkTypes, [boundary])).toEqual([]);
   expect(
-    checkSources(proof(valid), sdkTypes, [{ ...boundary, sdkModule: 'local/tautology' }])
-  ).toEqual([
-    expect.stringContaining("must import OAuthAuthInfo as SdkOAuthAuthInfo from 'local/tautology'"),
-    expect.stringContaining('installed SDK owner'),
-  ]);
-  // A missing comparison, or one in the wrong direction, does not satisfy the entry.
-  for (const body of ['', 'export type C = AssertNever<Exclude<OAuthAuthInfo, SdkOAuthAuthInfo>>;'])
-    expect(checkSources(proof(body), sdkTypes, [boundary])).toEqual([
-      expect.stringContaining(
-        'must assert AssertNever<FieldDrift<OAuthAuthInfo, SdkOAuthAuthInfo>>'
-      ),
-    ]);
-  for (const extension of ['.ts', '.d.ts', '.d.mts', '.d.cts']) {
-    const invalid = { ...boundary, conformanceTest: `scripts/vacuous${extension}` };
-    expect(
-      checkSources(proof(valid), sdkTypes, [
-        // @ts-expect-error Arbitrary proof paths cannot satisfy the boundary contract.
-        invalid,
-      ])
-    ).toEqual([expect.stringContaining('boundary comparisons must use')]);
-  }
+    checkSources(
+      withComparisons(renderComparisons([{ ...boundary, sdkModule: 'local/tautology' }])),
+      sdkTypes,
+      [{ ...boundary, sdkModule: 'local/tautology' }]
+    )
+  ).toEqual([expect.stringContaining('installed SDK owner')]);
 });
 
 test('repository scan detects an untracked collision before staging', () => {
