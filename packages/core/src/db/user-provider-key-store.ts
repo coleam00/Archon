@@ -35,8 +35,9 @@ import {
 import type { CredentialStatus } from '@archon/provider-contract';
 
 /**
- * A `remote_agent_user_provider_keys` row. Exactly one of the two ciphertexts is set, as
- * `kind` says. Timestamps read back as `Date` on PostgreSQL and as text on SQLite.
+ * A `remote_agent_user_provider_keys` row. The store writes the ciphertext `kind` names; the
+ * table does not forbid the other one. Timestamps read back as `Date` on PostgreSQL and as
+ * text on SQLite.
  */
 export interface UserProviderKeyRow {
   id: string;
