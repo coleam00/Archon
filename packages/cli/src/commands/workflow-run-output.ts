@@ -22,9 +22,11 @@ import { attentionAnswerLines } from '@archon/workflows/deps';
 import type { CLIAdapter } from '../adapters/cli-adapter';
 import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
-import { formatRunUsage } from './workflow-usage';
+import { formatUsageReport } from '@archon/workflows/run-usage-format';
+import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { refusedStartLines } from './workflow-attention-text';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
 import { getLog, NAME_ITEM_HINT, type RunDestination } from './workflow-shared';
 import { pendingDurableWait, type PendingWaitContinuation } from './workflow-wait-continuation';
@@ -171,9 +173,9 @@ export interface RunResultPresentation {
 }
 
 /**
- * Report a settled run: its pause, its completion with a result card, or its failure,
- * which throws. Returns the continuation when the run paused on a wait whose deadline
- * this process owns.
+ * Report a settled run: its pause, its end by its own `cancel:` node, its completion with
+ * a result card, or its failure, which throws. Returns the continuation when the run
+ * paused on a wait whose deadline this process owns.
  */
 export async function presentRunResult(
   input: RunResultPresentation
@@ -196,6 +198,9 @@ export async function presentRunResult(
         `\nWorkflow paused by an operator. Resume: archon workflow resume ${result.workflowRunId}`
       );
     else printPausedRun(run, result.workflowRunId);
+  } else if ('cancelledByNode' in result) {
+    console.log(`\n${cancelledByNodeLabel(result.cancelledByNode)}`);
+    await printRunUsage(host, run);
   } else if (result.success) {
     // Surface workflow result to Web UI as a result card (mirrors the background dispatch
     // result message in core's orchestrator/dispatch/background-run.ts).
@@ -213,9 +218,9 @@ export async function presentRunResult(
       console.log('\nWorkflow completed successfully.');
     }
     printRefusedStart(run);
-    printRunUsage(run);
+    await printRunUsage(host, run);
   } else {
-    printRunUsage(run);
+    await printRunUsage(host, run);
     throw new WorkflowRunFailedError(failureReason(result), detachedProcessOwner);
   }
   return undefined;
@@ -310,6 +315,15 @@ function printRunFacts(workflow: ResolvedWorkflow, run: WorkflowRun | null, lead
   return true;
 }
 
+/** One read, so a present run and its report cannot be paired wrongly. */
+async function printRunUsage(host: WorkflowHost, run: WorkflowRun | null): Promise<void> {
+  const lines =
+    run === null
+      ? ['  Usage: unavailable (persisted run unavailable)']
+      : formatUsageReport(await readRunUsageReport(host.deps.store, run));
+  for (const line of lines) console.log(line);
+}
+
 /**
  * The run completed, but a start its end caused was refused: say so, from its stop. Here and
  * in `workflow get`, which `trigger fire` points to for a detached run.
@@ -319,14 +333,6 @@ export function printRefusedStart(run: WorkflowRun | null): void {
   if (refused === undefined) return;
   console.log('  Next stage not started:');
   for (const line of refusedStartLines(refused)) console.log(`    ${line}`);
-}
-
-function printRunUsage(run: WorkflowRun | null): void {
-  const lines =
-    run === null
-      ? ['  Usage: unavailable (persisted run unavailable)']
-      : formatRunUsage(run.metadata);
-  for (const line of lines) console.log(line);
 }
 
 async function presentDurableWait(

@@ -336,10 +336,12 @@ describe('reading an item', () => {
         id: 'first',
         workflow: 'deliver',
         pack: null,
+        observes: false,
         status: 'completed',
         outcome: 'built',
         startedAt: '2026-11-01T09:00:00.000Z',
         completedAt: '2026-11-01T09:30:00.000Z',
+        cancelledByNode: null,
         cause: null,
         awaitingExecution: null,
         startLimit: null,
@@ -354,10 +356,12 @@ describe('reading an item', () => {
         id: 'second',
         workflow: 'deliver',
         pack: null,
+        observes: false,
         status: 'running',
         outcome: null,
         startedAt: '2026-11-01T11:00:00.000Z',
         completedAt: null,
+        cancelledByNode: null,
         cause: { kind: 'run_ended', runId: 'first', sourceInstanceId: 'review-after-deliver' },
         awaitingExecution: null,
         startLimit: null,
@@ -429,6 +433,7 @@ describe('reading an item', () => {
     const queued = (requestId: string) => ({
       requestId,
       workflow: 'review',
+      role: 'step' as const,
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T09:35:00.000Z',
@@ -683,6 +688,48 @@ describe('reading an item', () => {
     ]);
   });
 
+  test('a run reads whether it observes its item from its recorded metadata', async () => {
+    const observer = run('observer', {
+      status: 'completed',
+      metadata: { observes_item: true },
+    });
+    const read = await readItem(
+      {
+        ...source,
+        store: {
+          ...source.store,
+          getItemRuns: async () => ({ item, runs: [first, observer], descendantIds: [] }),
+        },
+      },
+      item.projectKey,
+      item.key
+    );
+    expect(read?.runs.map(row => [row.id, row.observes])).toEqual([
+      ['first', false],
+      ['observer', true],
+    ]);
+  });
+
+  test('a run ended by its own cancel node names the node and its reason; a cancel by the operator names none', async () => {
+    const ended = run('ended', {
+      status: 'cancelled',
+      metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
+    });
+    const cancelled = run('cancelled', { status: 'cancelled' });
+    const halted: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        getItemRuns: async () => ({ item, runs: [ended, cancelled], descendantIds: [] }),
+      },
+    };
+    const read = await readItem(halted, item.projectKey, item.key);
+    expect(read?.runs.map(({ id, cancelledByNode }) => ({ id, cancelledByNode }))).toEqual([
+      { id: 'ended', cancelledByNode: { nodeId: 'stop', reason: 'nothing to ship' } },
+      { id: 'cancelled', cancelledByNode: null },
+    ]);
+  });
+
   test('a start admitted while the item is read is listed once, as a run', async () => {
     const admitted: WorkflowRun = { ...first, id: 'admitted', status: 'pending', metadata: {} };
     // One start, either queued or admitted, never both. Admission lands right after the
@@ -709,6 +756,7 @@ describe('reading an item', () => {
                   {
                     requestId: 'admitted',
                     workflow: 'deliver',
+                    role: 'step',
                     resource: 'build',
                     hostId: 'host',
                     queuedAt: '2026-11-01T11:05:00.000Z',
@@ -938,6 +986,7 @@ describe('reading an item', () => {
     const queued = (requestId: string, workflow: string) => ({
       requestId,
       workflow,
+      role: 'step' as const,
       resource: 'build',
       hostId: 'host',
       queuedAt: '2026-11-01T12:02:00.000Z',

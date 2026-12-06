@@ -4,6 +4,7 @@ import { readEventsForRuns } from './test-events';
 import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import type { IWorkflowStore } from '../store';
 import {
+  cancelledByNodeMetadata,
   FAN_OUT_CANCEL_REASONS,
   waitCompletionEvents,
   WorkflowRunPauseConflictError,
@@ -309,6 +310,7 @@ export class InMemoryStore {
       r.status !== 'cancelled' &&
       (!options?.pendingOnly || r.status === 'pending')
     ) {
+      if (r.status !== 'failed') r.metadata = { ...r.metadata, ...cancelledByNodeMetadata(event) };
       r.status = 'cancelled';
       r.completed_at = new Date();
       const { step_name, ...data } = event ?? {};

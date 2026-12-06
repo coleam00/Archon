@@ -142,6 +142,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
   test('a durable attention notification wakes an attached waiter before its poll', async () => {
     mock.module('../services/run-live-owner', () => ({
+      isRunOwnedByThisProcess: () => false,
       watchRunLiveOwner: async () => ({ kind: 'attached', handle: { unsubscribe() {} } }),
     }));
     const { waitForRunAttention } = await import('../services/run-attention-watch');

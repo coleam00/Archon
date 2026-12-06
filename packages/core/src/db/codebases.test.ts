@@ -11,7 +11,7 @@ import { getArchonWorkspacesPath } from '@archon/paths';
 
 const mockQuery = createMockQuery();
 let transactionOpen = false;
-// SQLite can replay a transaction body after COMMIT; a test sets this to replay it.
+// PostgreSQL can rerun a transaction body after a conflict; a test sets this to rerun it.
 let transactionRuns = 1;
 // Rejects the transaction after its body ran, like a failed COMMIT.
 let transactionFailure: Error | undefined;

@@ -16,6 +16,7 @@ import {
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import {
   lockResourceSlotForAdmission,
+  readResourceSlotForAdmission,
   readRunLimit,
   resourceStartOccupancy,
   type TransactionQuery,
@@ -40,13 +41,15 @@ async function readRunRoom(
 /**
  * The decision for every queued start of `hostId`, in its queue order (`queueOrderSql`), with
  * `room` for the run limit. Locks each resource the host queues on and reads it; `known` is a
- * resource the caller already locked and read.
+ * resource the caller already locked and read. `readOnly` reads each resource without locking
+ * it or releasing its dead holders, for a report that must not take SQLite's writer lock.
  */
 async function readHostDecision(
   query: TransactionQuery,
   hostId: string,
   room: number,
-  known?: { resource: string; slot: ResourceSlotOccupancy }
+  known?: { resource: string; slot: ResourceSlotOccupancy },
+  readOnly = false
 ): Promise<HostStartVerdict[]> {
   const queued = await query<{ id: string; resource_key: string }>(
     `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
@@ -58,8 +61,10 @@ async function readHostDecision(
   if (known) slots.set(known.resource, known.slot);
   for (const { resource_key: resource } of queued.rows) {
     if (slots.has(resource)) continue;
-    const { capacity } = await lockResourceSlotForAdmission(query, resource);
-    slots.set(resource, await resourceStartOccupancy(query, resource, capacity));
+    const { capacity } = readOnly
+      ? await readResourceSlotForAdmission(query, resource)
+      : await lockResourceSlotForAdmission(query, resource);
+    slots.set(resource, await resourceStartOccupancy(query, resource, capacity, { readOnly }));
   }
   return decideHostStarts({ hostId, slots, order: queued.rows.map(row => String(row.id)), room });
 }
@@ -120,10 +125,11 @@ export async function runLimitBlocker(
 /**
  * The run limit with the queued requests that only it holds now: those each host's decision
  * holds for the limit's room (`decideHostStarts`), each host read as its next drain reads it.
- * Null when no limit is set.
+ * Null when no limit is set. `readOnly` reads without writing (see `readHostDecision`).
  */
 export async function readRunLimitWaiting(
-  query: TransactionQuery
+  query: TransactionQuery,
+  { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<(RunLimit & { waiting: string[] }) | null> {
   const runLimit = await readRunLimit(query);
   if (!runLimit) return null;
@@ -134,7 +140,7 @@ export async function readRunLimitWaiting(
   );
   const waiting: string[] = [];
   for (const { host_id: hostId } of hosts.rows)
-    for (const verdict of await readHostDecision(query, hostId, room))
+    for (const verdict of await readHostDecision(query, hostId, room, undefined, readOnly))
       if (verdict.verdict === 'held' && verdict.by === 'run-limit') waiting.push(verdict.start.id);
   return { limit: runLimit.limit, live: runLimit.live, waiting };
 }

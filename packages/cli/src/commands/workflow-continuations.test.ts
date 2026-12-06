@@ -254,6 +254,32 @@ test('a handed-off continuation is reported with its observed status, not as com
   });
 });
 
+test('a continuation ended by its own cancel node is reported as cancelled_by_node and the pass succeeds', async () => {
+  scan.mockResolvedValue([
+    {
+      runId: 'halted',
+      kind: 'accepted',
+      run: makeTestWorkflowRun(),
+      settled: Promise.resolve({
+        success: true,
+        workflowRunId: 'halted',
+        cancelledByNode: { nodeId: 'stop', reason: 'rejected' },
+      }),
+    },
+  ]);
+  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
+  expect(output[0]).toMatchObject({
+    ok: true,
+    outcomes: [
+      {
+        runId: 'halted',
+        status: 'cancelled_by_node',
+        cancelledByNode: { nodeId: 'stop', reason: 'rejected' },
+      },
+    ],
+  });
+});
+
 test('a continuation refused for capacity is reported as what it is and the pass succeeds', async () => {
   scan.mockResolvedValue([
     {
@@ -967,6 +993,42 @@ test.each(['occurrence', 'deadline', 'both'])(
     );
   }
 );
+
+test('signal that resumes a run to its own cancel node exits 0, names the node and gives no retry advice', async () => {
+  const wait = {
+    owner: 'node' as const,
+    nodeId: 'hold',
+    kind: 'event' as const,
+    pauseId: 'event-occurrence',
+    event: 'ready',
+    waitingSince: '2026-08-24T10:00:00.000Z',
+    resumeAt: '2099-08-24T11:00:00.000Z',
+  };
+  const run = makeTestWorkflowRun({ metadata: { wait } });
+  getRun.mockResolvedValue(run);
+  resume.mockResolvedValueOnce({
+    kind: 'accepted',
+    run,
+    settled: Promise.resolve({
+      success: true,
+      workflowRunId: run.id,
+      cancelledByNode: { nodeId: 'stop', reason: 'ready meant stop' },
+    }),
+  });
+  const values = { json: true, event: wait.event, occurrence: wait.pauseId };
+  expect(await workflowContinuationCommand(host, 'signal', [run.id], values)).toBe(0);
+  expect(output[0]).toMatchObject({
+    ok: true,
+    signaled: true,
+    outcomes: [
+      {
+        status: 'cancelled_by_node',
+        cancelledByNode: { nodeId: 'stop', reason: 'ready meant stop' },
+      },
+    ],
+  });
+  expect(output[0]).not.toHaveProperty('hint');
+});
 
 test('a stale occurrence with an equal deadline never signals or resumes', async () => {
   const wait = {

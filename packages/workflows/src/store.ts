@@ -813,10 +813,10 @@ export interface IWorkflowStore
    */
   releaseWritebackClaim(id: string): Promise<void>;
   /**
-   * Atomically cancel the run and persist its matching lifecycle event.
-   * `pendingOnly` cancels only a run still pending, so a caller that has not claimed the
-   * run never cancels one another process claimed meanwhile; a mismatch writes nothing.
-   * Reports terminal telemetry after a won commit (see completeWorkflowRun).
+   * Atomically cancel the run and persist its matching lifecycle event; a won `halt_node` cancel also
+   * writes `cancelled_by_node` unless the run failed. `pendingOnly` cancels only a run still pending,
+   * so a caller that has not claimed the run never cancels one another process claimed meanwhile; a
+   * mismatch writes nothing. Reports terminal telemetry after a won commit (see completeWorkflowRun).
    */
   cancelWorkflowRun(
     id: string,

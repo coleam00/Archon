@@ -1832,7 +1832,9 @@ pack's manifest publishes, which may differ from `name:`. `pack` holds the run's
 (the folder name for a project pack, `owner.plugin` for an installed one) and `workflow`,
 the workflow's `name:` within that pack, which is the same for both copies. It is `null`
 for a workflow outside a pack and for runs recorded before the engine kept a run's pack and
-in-pack name.
+in-pack name. `cancelledByNode` is `{ nodeId, reason }` for a run ended by its own `cancel:`
+node. It is `null` for any other run, including one an operator cancelled, and for runs
+recorded before the engine kept that node.
 
 `pack.workflow` is local to its pack: another pack's runs on the same item may share the
 name. To find the runs of a workflow of your own pack, compare both values, taking your
@@ -2048,7 +2050,9 @@ the `outcome` it ended with, and `result`, the value a [`result_of` input](#read
 naming it would read. It is [`archon workflow result`](/reference/cli/#workflow-result). A
 run that is still active, did not complete, declares no `returns:`, or returned text past
 the output cap comes back with its status and `result: { kind: 'none', reason }`, never as
-an empty value. Read the runs an `item()` or `items()` read marks `hasResult`:
+an empty value. The run's `cancelledByNode` is `{ nodeId, reason }` when its own `cancel:`
+node ended it, and `null` for any other run and for runs recorded before the engine kept
+that node. Read the runs an `item()` or `items()` read marks `hasResult`:
 
 ```yaml
 nodes:

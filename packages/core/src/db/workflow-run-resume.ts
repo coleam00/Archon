@@ -32,7 +32,7 @@ import {
   type PauseCursor,
   type ResumeClaimCursor,
 } from '@archon/workflows/store';
-import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
+import { getDatabase, getDialect, pool } from './connection';
 import {
   addResourceSlotHolder,
   heldItemRefusal,
@@ -95,12 +95,6 @@ type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_a
 
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
-  // Acquire the SQLite writer lock before taking a snapshot. Without this,
-  // another process can commit between the SELECT and our first UPDATE and
-  // make the deferred transaction fail its read-to-write upgrade.
-  if (getDatabaseType() === 'sqlite') {
-    await query('UPDATE remote_agent_workflow_runs SET id = id WHERE id = $1', [id]);
-  }
   const priorRows = await query<PriorRunRow>(
     `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
        FROM remote_agent_workflow_runs w
@@ -429,9 +423,6 @@ export async function releasePausedRunSlot(
   cursor: PauseCursor
 ): Promise<{ released: boolean }> {
   return getDatabase().withTransaction(async query => {
-    if (getDatabaseType() === 'sqlite') {
-      await query('UPDATE remote_agent_workflow_runs SET id = id WHERE id = $1', [id]);
-    }
     const rows = await query<{ status: string; metadata: unknown; resource_key: string | null }>(
       `SELECT w.status, w.metadata, q.resource_key
          FROM remote_agent_workflow_runs w

@@ -25,6 +25,7 @@ mock.module('./connection', () => ({
 }));
 const workflows = await import('./workflows');
 mock.module('../services/run-live-owner', () => ({
+  isRunOwnedByThisProcess: () => false,
   watchRunLiveOwner: async () => ({ kind: 'attached', handle: { unsubscribe() {} } }),
 }));
 const { waitForRunAttention } = await import('../services/run-attention-watch');
