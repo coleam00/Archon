@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import * as skill from '../skills';
-import { HttpError } from './http';
+import { HttpError, errorDetail } from './http';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import type { Run } from '../primitives/run';
@@ -15,14 +15,6 @@ const CONFIRMATION: Record<Exclude<RunAction, 'resume'>, (run: Run) => string> =
 /** Cancel and abandon end the run for good, so a stray click must not; resume needs no asking. */
 function confirmed(action: RunAction, run: Run): boolean {
   return action === 'resume' || globalThis.confirm(CONFIRMATION[action](run));
-}
-
-function actionErrorMessage(error: unknown): string {
-  return error instanceof HttpError && error.serverError !== undefined
-    ? error.serverError
-    : error instanceof Error
-      ? error.message
-      : 'Action failed.';
 }
 
 export interface RunActions {
@@ -67,7 +59,7 @@ export function useRunActions(run: Run): RunActions {
       if (action === 'cancel' && e instanceof HttpError && e.status === 409) {
         setCancelRefused(true);
       }
-      setError(actionErrorMessage(e));
+      setError(errorDetail(e));
     } finally {
       setBusy(null);
     }

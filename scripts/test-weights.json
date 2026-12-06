@@ -104,7 +104,7 @@
     "src/routes/workflow.test.ts": 0.1,
     "src/since-refusal.integration.spec.ts": 10,
     "src/telemetry-exit.integration.spec.ts": 3.1,
-    "src/test-support/workflow-store.conformance.test.ts": 2.4,
+    "src/test-support/workflow-host-store.test.ts": 0.1,
     "src/triggers/add-trigger-file.test.ts": 0.1,
     "src/triggers/native-schedule.test.ts": 0.2,
     "src/triggers/windows-hidden-desktop.test.ts": 0.2,

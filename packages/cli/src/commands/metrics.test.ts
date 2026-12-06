@@ -15,7 +15,7 @@ import { metricsReportSchema } from '@archon/workflows/schemas/metric';
 import { metricsCommand, type MetricsCommandOptions } from './metrics';
 import {
   createInMemoryWorkflowHostStore,
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
 } from '../test-support/workflow-store';
 
 const now = new Date('2026-10-30T12:00:00Z');
@@ -24,7 +24,7 @@ const trackTempRoot = trackTempRoots();
 /** One run per entry, each recording a `prs` count for no subject, overridden by the entry. */
 async function fixture(overrides: Record<string, unknown>[]) {
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(trackTempRoot, records);
   const runIds: string[] = [];
   // A `dimensions` override is the record's entry in its output's `metric_dimensions`.
   for (const { dimensions, ...override } of overrides) {

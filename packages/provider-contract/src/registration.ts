@@ -105,7 +105,8 @@ export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
  * deliberately NOT the agent provider id: one credential can serve multiple
  * agents (an 'anthropic' key powers Claude Code and Pi's anthropic backend).
  * Delivery (vendor → env vars / files) is owned by
- * @archon/core/credentials — this spec is only the consumption matrix.
+ * @archon/core/credentials — this spec is only the consumption matrix and the
+ * install env names the agent itself reads.
  */
 export const credentialSpecSchema = z.object({
   vendor: z.string().min(1),
@@ -115,6 +116,11 @@ export const credentialSpecSchema = z.object({
     .tuple([z.enum(CREDENTIAL_KINDS)])
     .rest(z.enum(CREDENTIAL_KINDS))
     .check(z.minLength(1)),
+  /**
+   * Env var names the agent reads for this vendor. Any one present in the server's
+   * environment authenticates the agent; readiness checks exactly these names.
+   */
+  envVars: z.array(z.string().min(1)).optional(),
 });
 export type CredentialSpec = z.infer<typeof credentialSpecSchema>;
 
