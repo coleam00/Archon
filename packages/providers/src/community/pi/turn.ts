@@ -6,8 +6,9 @@
  * are loaded inside `streamPiTurn` (see the lazy-load note in ./provider.ts).
  */
 import { createLogger } from '@archon/paths';
+import { systemPromptText } from '@archon/provider-contract';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
-import type { MessageChunk, SendQueryOptions, SystemPromptInput } from '../../types';
+import type { MessageChunk, SendQueryOptions } from '../../types';
 import { ClassifiedProviderError } from '../../shared/failure';
 import { resumedOutcome, withResumedOutcome } from '../../shared/resumed';
 import { authorizePiTurn, openTurnModelRuntime, piAuthEnv, resolvePiModel } from './auth';
@@ -400,16 +401,11 @@ async function* translateNodeOptions(
     };
   }
 
-  // systemPrompt: request-level (AgentRequestOptions) wins over
-  // node-level, which wins over `appendSystemPrompt`; any of them
-  // overrides Pi's default. Pi only supports string system prompts, so
-  // string[] is dropped. Validate each level INDEPENDENTLY before
-  // applying precedence — a dropped request-level value must not win
-  // via `??` and mask a valid node-level string.
+  // A systemPrompt wins over `appendSystemPrompt`; either overrides Pi's default.
   const systemPrompt =
-    coerceStringPrompt(requestOptions?.systemPrompt, 'request') ??
-    coerceStringPrompt(nodeConfig?.systemPrompt, 'node') ??
-    requestOptions?.appendSystemPrompt;
+    requestOptions?.systemPrompt !== undefined
+      ? systemPromptText(requestOptions.systemPrompt)
+      : requestOptions?.appendSystemPrompt;
 
   // skills: Archon uses name references (e.g. `skills: [agent-browser]`).
   // Resolve each name against .agents/skills and .claude/skills (project
@@ -435,19 +431,6 @@ async function* translateNodeOptions(
     skillPaths,
     missingSkillCount: missingSkills.length,
   };
-}
-
-function coerceStringPrompt(
-  value: SystemPromptInput | undefined,
-  source: 'request' | 'node'
-): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value === 'string') return value;
-  getLog().warn(
-    { systemPromptType: typeof value, systemPromptSource: source },
-    'pi.system_prompt_dropped_non_string'
-  );
-  return undefined;
 }
 
 /**

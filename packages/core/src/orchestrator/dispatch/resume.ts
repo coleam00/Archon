@@ -229,7 +229,7 @@ async function reportRefusedResume(
     );
     return;
   }
-  // The failed run stays failed; its worktree is gone or being removed, so it cannot resume.
+  // The run keeps its status; its worktree is gone or being removed, so it cannot resume.
   if (err instanceof ResumeCheckoutReleasedError) {
     getLog().info(
       { workflowName: workflow.name, runId: resumableRun.id },

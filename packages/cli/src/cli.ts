@@ -63,14 +63,6 @@ import { escapeRunJobIfRequested } from './utils/run-job-escape';
 import { runCli } from './run-cli';
 installPipeSafeConsole();
 
-// Smart defaults for Claude auth
-// If no explicit tokens, default to global auth from `claude /login`
-if (!process.env.CLAUDE_API_KEY && !process.env.CLAUDE_CODE_OAUTH_TOKEN) {
-  if (process.env.CLAUDE_USE_GLOBAL_AUTH === undefined) {
-    process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
-  }
-}
-
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 
 publishArchonCliCommand();

@@ -304,7 +304,7 @@ async function prepareBinding(
       lane = { prHeadOf: intent.checkoutPr };
     } else {
       const isolation = resolveBindingIsolation(intent.launch.isolation, workflow, codebase);
-      await assertLaneStartable(isolation, codebase);
+      await assertLaneStartable(host, isolation, codebase);
       lane = { isolation };
     }
 

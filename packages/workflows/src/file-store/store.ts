@@ -262,10 +262,9 @@ export async function createFileWorkflowStore(
       // Repeated waiting refusals must also commit restored historical admission membership.
       const outcome = await write([id], async (view, admission) => {
         const run = view.resumableRun(id, cursor);
-        // As in the database store: removal does not count a failed run, so its resume
-        // refuses a released checkout itself.
-        if (run.status === 'failed' && (await options.isCheckoutReleased?.(run)))
-          throw new ResumeCheckoutReleasedError(id);
+        // As in the database store, every start onto a checkout reads whether it is released.
+        if (await options.isCheckoutReleased?.(run))
+          throw new ResumeCheckoutReleasedError(id, run.status);
         const blocker = await admission.resume(run);
         if (!blocker) return await view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
@@ -284,7 +283,14 @@ export async function createFileWorkflowStore(
         if (released) view.clearCapacityWait(id);
         return { released };
       }),
-    recoverCancelledFanOutRun: id => write([id], view => view.recoverCancelledFanOutRun(id)),
+    recoverCancelledFanOutRun: id =>
+      write([id], async view => {
+        const run = await view.getWorkflowRun(id);
+        if (run && (await options.isCheckoutReleased?.(run))) {
+          throw new ResumeCheckoutReleasedError(id, run.status);
+        }
+        return view.recoverCancelledFanOutRun(id);
+      }),
     pauseWorkflowRun: (id, approval, extra, event) =>
       write([id], view => view.pauseWorkflowRun(id, approval, extra, event)),
     pauseWorkflowRunForWait: (id, wait, pause) =>

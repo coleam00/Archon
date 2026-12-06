@@ -8,6 +8,7 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorktreeDisposition } from '@archon/workflows/schemas/terminal-record';
+import { claimedOrThrow, retireMissingCheckout } from '@archon/isolation/types';
 import {
   getIsolationProvider,
   isGeneratedTaskBranch,
@@ -29,7 +30,6 @@ import {
 } from '@archon/git';
 import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registry';
-import * as isolationEnvDb from '../../db/isolation-environments';
 import * as codebaseDb from '../../db/codebases';
 import { countUnpushedCommits, listRemoteTips } from './run-lock';
 import { getLog } from './log';
@@ -48,7 +48,6 @@ export interface RunWorktreeRelease {
 
 export interface WorktreeOwnershipReaders {
   getCodebase: typeof codebaseDb.getCodebase;
-  getLiveRunOwningEnv: typeof isolationEnvDb.getLiveRunOwningEnv;
 }
 
 /** Runs before the registration claim; the check it returns runs under the worktree lock. */
@@ -116,13 +115,14 @@ export async function assessCompletedRunWorktree(
     if (retainsWorkspace(env.created_by_platform)) {
       return { disposition: 'retained', reason: 'workspace_retained' };
     }
-    // The completing run is still claimable here; release refuses any other claimant.
-    const user = await readers.getLiveRunOwningEnv(env.id, undefined, run.id);
-    if (user) {
+    // The completing run is still claimable here, and its own hand-off is written with its
+    // completion, after this: keepHandedOff in the engine keeps what that hand-off takes.
+    const holder = await store.readCheckoutHolder(env.id, { excludeRunId: run.id });
+    if (holder) {
       return {
         disposition: 'retained',
         reason: 'in_use',
-        detail: `run ${user.id} (${user.status})`,
+        detail: holder.display,
       };
     }
     return await judgeLocalCompletedWorktree(env, repo, await listRemoteTips(repo));
@@ -172,9 +172,9 @@ async function reclaimOwnedWorktree(
   if (!(await pathExists(path))) return settleAbsentCheckout(env, repo, path, store);
   if (env.status === 'destroyed') refuse('a path exists for an already destroyed environment');
   const beforeRemove = await prepareCheck?.(env, repo);
-  const user = await readers.getLiveRunOwningEnv(env.id);
-  if (user) refuse(`claimable run ${user.id} (${user.status}) also uses this checkout`);
-  return store.withWorktreeRegistration(env, async markDestroyed => {
+  // The lease reads every holder inside its claim: another run, a start this checkout
+  // was handed to, or open asks or waits (this run's own included) that will hand it on.
+  const removal = await store.withCheckoutRemoval(env, {}, async markDestroyed => {
     const result = await getIsolationProvider().destroy(path, {
       canonicalRepoPath: repo,
       guardedRemoval: {
@@ -201,6 +201,7 @@ async function reclaimOwnedWorktree(
     }
     return { released: { path, branch: env.branch_name, branchDeleted }, warnings };
   });
+  return claimedOrThrow(removal);
 }
 
 /**
@@ -309,7 +310,9 @@ async function settleAbsentCheckout(
   if (await isWorktreeRegistered(repo, path)) {
     refuse('checkout is absent but still registered with Git');
   }
-  if (env.status !== 'destroyed') await store.markWorktreeDestroyed(env);
+  if (env.status !== 'destroyed') {
+    claimedOrThrow(await retireMissingCheckout(store, env));
+  }
   return { warnings: [] };
 }
 
@@ -321,10 +324,7 @@ async function settleAbsentCheckout(
 export async function reclaimRunWorktree(
   run: WorkflowRun,
   store: IIsolationStore,
-  readers: WorktreeOwnershipReaders = {
-    getCodebase: codebaseDb.getCodebase,
-    getLiveRunOwningEnv: isolationEnvDb.getLiveRunOwningEnv,
-  }
+  readers: WorktreeOwnershipReaders = { getCodebase: codebaseDb.getCodebase }
 ): Promise<RunWorktreeRelease> {
   try {
     return await reclaimOwnedWorktree(run, store, readers);
