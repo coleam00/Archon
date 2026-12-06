@@ -9,7 +9,7 @@ import { ApprovalPanel } from './ApprovalPanel';
 import { AttentionEntryList } from './AttentionEntryList';
 import { ItemAsksSection, type ItemAsks } from './ItemAsksSection';
 import * as skill from '../skills';
-import { HttpError } from '../lib/http';
+import { errorDetail } from '../lib/http';
 import { invalidate } from '../store/cache';
 import {
   runDetailPath,
@@ -233,13 +233,7 @@ function OwnerLostCard({
       else await skill.abandonRun(holder.runId);
       invalidate('runs');
     } catch (e: unknown) {
-      setError(
-        e instanceof HttpError && e.serverError !== undefined
-          ? e.serverError
-          : e instanceof Error
-            ? e.message
-            : 'Action failed.'
-      );
+      setError(errorDetail(e));
     } finally {
       setBusy(false);
     }

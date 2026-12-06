@@ -6,7 +6,7 @@ import rehypeHighlight from 'rehype-highlight';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { HttpError } from '../lib/http';
+import { HttpError, errorDetail } from '../lib/http';
 import type { ArtifactFile } from '../skills/runs';
 import { withBasePath } from '@/lib/base-path';
 
@@ -181,7 +181,7 @@ function ArtifactViewer({ runId, path }: ViewerProps): ReactElement {
         setContent(text);
       })
       .catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : 'Failed to load artifact');
+        setError(errorDetail(e));
       })
       .finally(() => {
         setLoading(false);

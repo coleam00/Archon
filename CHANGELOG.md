@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `archon setup` and the server's boot credential check read each provider's declared env names, as the Settings page does. An install with only `CODEX_API_KEY` now reads as Codex configured and boots, and `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` alone counts for Claude. (#6882)
+- The Console shows a failed request's full server message and `detail`. An error body over 200 characters showed as cut-off JSON in the builder and wherever the Console reports a server error, and a failed message send with an attachment dropped the `detail`. The API's `Error` schema now lists the optional `detail` that error responses already carried. (#6847)
 - The GitHub adapter retries a comment post by HTTP status only: a 429, 502, 503 or 504, or a request that got no response, is tried up to 3 times; anything else fails at once. A network failure was never retried before, because Octokit reports it as status 500, while an error with no status was retried when its message contained words such as `timeout`.
 - The Settings page and `GET /api/auth/providers` count Codex as authenticated from the server environment when `CODEX_API_KEY` is set, and no longer when only `OPENAI_API_KEY` is set, which Codex ignores. Claude also counts `ANTHROPIC_AUTH_TOKEN`. A provider's credential spec now names the env vars it reads (`envVars`), and this readiness checks only those. Provider plugins that do not declare `envVars` on their credential spec lose the install-env readiness indicator after upgrade; plugin authors should declare the exact env names their plugin reads. (#6804)
 - A failed Codex turn whose HTTP error carries a status of 600 or above, or no status field at all, is classified `unknown` instead of `transient`, so it is retried only under `on_error: all`. Codex now classifies a status through the same table as Claude and Pi; an explicit `null` status (no response arrived) stays `transient`. (#6826)
@@ -37,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
+- An item's `standing.state` (`archon workflow runs --item`, the item API and the console board) reads `failed` or `stopped` only when `archon workflow attention` lists a stop for the item. A failed item that a later run moved on, even one deleted since, now reads `resting`, and a failed run waiting for a scheduled resume reads `waiting`. (#6856)
 
 ### Removed
 
