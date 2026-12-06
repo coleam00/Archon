@@ -129,6 +129,17 @@ describe('validateWorkflowResources — command nodes', () => {
     ]);
   });
 
+  test('error when the command file is empty, with the message the loader gives', async () => {
+    await createCommandFile('plan', ' \n');
+    const workflow = makeWorkflow('test', [
+      { id: 'plan', kind: 'agent', source: { kind: 'command', name: 'plan' } } as DagNode,
+    ]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error' && i.field === 'command')).toEqual([
+      expect.objectContaining({ nodeId: 'plan', message: 'Command file is empty: plan.md' }),
+    ]);
+  });
+
   test('error when command file is missing', async () => {
     const workflow = makeWorkflow('test', [
       { id: 'step1', kind: 'agent', source: { kind: 'command', name: 'nonexistent' } } as DagNode,

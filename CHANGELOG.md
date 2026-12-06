@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- A workflow whose `command:` or `loop.command:` file is empty, or only whitespace, now fails to load with `Node '<id>' field 'command': Command file is empty: <file>`, for flat and packaged commands and through `include:`. It loaded before, `archon validate workflows` said nothing, and a run failed only when it reached the node, after earlier nodes had run. The loader, include expansion, `archon validate` and the run now share one command lookup. (#6841)
+
 ### Deprecated
 
 - The bundled `sdlc` pack is deprecated and will be removed in a future release. Every top-level run of one of its workflows says so once, in its startup message and as a notice, and `archon workflow list` marks its workflows. The Archon software factory replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep the SDLC pack as it is, install its frozen copy with `archon plugin add Wirasm/archon-sdlc-pack`.
