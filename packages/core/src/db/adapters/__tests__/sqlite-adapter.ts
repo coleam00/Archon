@@ -303,7 +303,7 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
           sqlite: 'not null',
           postgres: 'null',
           reason:
-            'Shipped nullability cannot change. Every run insert supplies a conversation, so no Postgres row relies on NULL.',
+            'Shipped nullability cannot change. Every production run insert supplies a conversation, so no production Postgres row relies on NULL.',
         },
         {
           object: 'column remote_agent_workflow_events.event_order',

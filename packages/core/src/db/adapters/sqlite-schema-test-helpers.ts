@@ -251,23 +251,40 @@ interface Replay {
   columns: Map<string, Map<string, string>>;
   indexes: Map<string, { table: string; shape: string; columns: string[] }>;
   derived: { table: string; owner: string }[];
-  constraintIndexes: number;
 }
 
 const IDENTIFIER = '("?[a-z0-9_]+"?)';
 
+/**
+ * The name Postgres gives an unnamed PRIMARY KEY or UNIQUE constraint (makeObjectName):
+ * `table_pkey` or `table_col1_col2_key`, the longer part trimmed to fit 63 bytes.
+ * It lets `DROP CONSTRAINT` remove the index a constraint created.
+ */
+function constraintName(table: string, keys: string[], primary: boolean): string {
+  const label = primary ? 'pkey' : 'key';
+  const columns = primary ? '' : keys.map(key => key.split(' ')[0]).join('_');
+  const available = 63 - label.length - 1 - (columns ? 1 : 0);
+  let tableChars = table.length;
+  let columnChars = columns.length;
+  while (tableChars + columnChars > available) {
+    if (tableChars > columnChars) tableChars--;
+    else columnChars--;
+  }
+  return [table.slice(0, tableChars), columns.slice(0, columnChars), label]
+    .filter(Boolean)
+    .join('_');
+}
+
 function addIndex(
   replay: Replay,
-  name: string | null,
+  name: string,
   table: string,
   keys: string[],
   unique: boolean,
   partial: boolean
 ): void {
-  // Constraint-backed indexes get a private name; the migration never drops them by name.
-  const key = name ?? `<constraint ${String(replay.constraintIndexes++)}>`;
-  if (replay.indexes.has(key)) return;
-  replay.indexes.set(key, {
+  if (replay.indexes.has(name)) return;
+  replay.indexes.set(name, {
     table,
     shape: indexShape(table, keys, unique, partial),
     columns: keys,
@@ -281,16 +298,21 @@ function addColumn(replay: Replay, table: string, declaration: string): void {
   // ADD COLUMN IF NOT EXISTS is a no-op on a column CREATE TABLE already declared.
   if (tableColumns.has(column.name)) return;
   tableColumns.set(column.name, columnShape(column.notNull, column.defaultValue));
-  if (column.primary || column.unique) addIndex(replay, null, table, [column.name], true, false);
+  if (column.primary || column.unique) {
+    const name = constraintName(table, [column.name], column.primary);
+    addIndex(replay, name, table, [column.name], true, false);
+  }
 }
 
 function addTableConstraint(replay: Replay, table: string, tokens: string[]): void {
-  const kind = (tokens[0].toUpperCase() === 'CONSTRAINT' ? tokens[2] : tokens[0]).toUpperCase();
+  const named = tokens[0].toUpperCase() === 'CONSTRAINT';
+  const kind = (named ? tokens[2] : tokens[0]).toUpperCase();
   if (kind !== 'PRIMARY' && kind !== 'UNIQUE') return;
   const list = tokens.find(token => token.startsWith('('));
   if (!list) throw new Error(`Schema parity: no column list in ${tokens.join(' ')}`);
   const keys = indexColumns(list.slice(1, -1));
-  addIndex(replay, null, table, keys, true, false);
+  const name = named ? unquote(tokens[1]) : constraintName(table, keys, kind === 'PRIMARY');
+  addIndex(replay, name, table, keys, true, false);
   if (kind !== 'PRIMARY') return;
   const tableColumns = replay.columns.get(table);
   for (const key of keys) {
@@ -391,9 +413,16 @@ function replayAlterAction(replay: Replay, table: string, action: string): void 
     'is'
   ).exec(action);
   if (alter) return alterColumn(replay, table, unquote(alter[1]), alter[2]);
-  // Only CHECK constraints are named and added after CREATE TABLE in this migration;
-  // a dropped name that matches no tracked index changes nothing compared here.
-  if (/^DROP CONSTRAINT /i.test(action) || /^ADD CONSTRAINT "?\w+"? CHECK\b/i.test(action)) return;
+  // A PRIMARY KEY or UNIQUE constraint takes its index with it. Any other name is a
+  // CHECK constraint or one a fresh database never had; neither is compared here.
+  const dropConstraint = new RegExp(`^DROP CONSTRAINT (?:IF EXISTS )?${IDENTIFIER}$`, 'i').exec(
+    action
+  );
+  if (dropConstraint) {
+    replay.indexes.delete(unquote(dropConstraint[1]));
+    return;
+  }
+  if (/^ADD CONSTRAINT "?\w+"? CHECK\b/i.test(action)) return;
   throw new Error(
     `Schema parity: the migration replay does not understand "ALTER TABLE ${table} ${action}". ` +
       'Teach postgresSchemaShape() this form so the comparison stays truthful.'
@@ -410,7 +439,7 @@ function replayAlterTable(replay: Replay, statement: string): boolean {
   return true;
 }
 
-// Tried in order; a statement no handler claims cannot change a column or index.
+// Tried in order. A statement no handler claims goes to refuseUnreplayed().
 const STATEMENT_HANDLERS = [
   replayCreateTable,
   replayCreateDerivedTable,
@@ -419,12 +448,34 @@ const STATEMENT_HANDLERS = [
   replayAlterTable,
 ];
 
+// The one DO block the replay models: it gives the derived archive table its owner's
+// later columns, which the derived-table step at the end reproduces.
+const ARCHIVE_COLUMNS_DDL =
+  "EXECUTE format('ALTER TABLE remote_agent_workflow_event_archive ADD COLUMN %I %s'";
+
+/**
+ * Throws on an unclaimed statement that could change a column or index: table or
+ * index DDL in a form no handler matched (a schema-qualified or unnamed index,
+ * CONCURRENTLY, ...), any DROP other than DROP TRIGGER, and DDL inside a DO block.
+ * Comments, functions, triggers, sequences and data statements pass.
+ */
+function refuseUnreplayed(statement: string): void {
+  const ddlInDo =
+    /^DO\b/i.test(statement) &&
+    /\b(ALTER|CREATE|DROP)\b/i.test(statement.replace(ARCHIVE_COLUMNS_DDL, ''));
+  const tableOrIndexDdl = /^(CREATE (UNIQUE )?INDEX|CREATE TABLE|ALTER TABLE|DROP (?!TRIGGER\b))/i;
+  if (!ddlInDo && !tableOrIndexDdl.test(statement)) return;
+  throw new Error(
+    `Schema parity: the migration replay does not understand "${statement.slice(0, 120)}". ` +
+      'Teach postgresSchemaShape() this form so the comparison stays truthful.'
+  );
+}
+
 /**
  * The schema a fresh database gets from `migrations/000_combined.sql`, read by
- * replaying its DDL in order. An ALTER TABLE action this replay does not understand
- * throws rather than being skipped, because a silently wrong shape makes the
- * comparison pass. Statements that cannot change a column or index (comments,
- * functions, triggers, sequences, data) are ignored.
+ * replaying its DDL in order. A statement or ALTER TABLE action that could change a
+ * column or index but that this replay does not understand throws rather than being
+ * skipped, because a silently wrong shape makes the comparison pass.
  */
 export function postgresSchemaShape(): SchemaShape {
   // Comments are stripped first: the migration writes `);` inside prose comments
@@ -433,10 +484,11 @@ export function postgresSchemaShape(): SchemaShape {
     columns: new Map(),
     indexes: new Map(),
     derived: [],
-    constraintIndexes: 0,
   };
   for (const statement of splitStatements(stripSqlComments(getSchemaSQL()))) {
-    STATEMENT_HANDLERS.some(handler => handler(replay, statement));
+    if (!STATEMENT_HANDLERS.some(handler => handler(replay, statement))) {
+      refuseUnreplayed(statement);
+    }
   }
 
   // Applied last: CREATE TABLE AS ran once, and the migration's DO block then adds
