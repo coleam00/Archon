@@ -11,7 +11,19 @@ import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
 import * as commandHandler from '../handlers/command-handler';
-import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
+import {
+  ActiveContainerEnvironmentsError,
+  ActiveWorktreeEnvironmentsError,
+  WorktreeRegistrationChangedError,
+} from '../db/codebase-delete-error';
+import {
+  deleteProject,
+  ProjectCheckoutsHeldError,
+  ProjectCloneHoldsOtherCheckoutsError,
+  ProjectClonePathUnreadableError,
+  ProjectWorkspaceRetainedError,
+  ProjectWorktreeCleanupError,
+} from '../operations/project-delete';
 import { ProjectRegistrationError } from '../handlers/sql-registration';
 import {
   localProjectTarget,
@@ -196,8 +208,8 @@ export async function handleUpdateProject(message: string): Promise<string> {
 }
 
 /**
- * Handle /remove-project command.
- * Deletes a registered project from the database.
+ * Handle /remove-project command: deletes a project and its worktrees (deleteProject),
+ * refusing while something holds one of them.
  */
 export async function handleRemoveProject(message: string): Promise<string> {
   const { args } = commandHandler.parseCommand(message);
@@ -216,9 +228,19 @@ export async function handleRemoveProject(message: string): Promise<string> {
   }
 
   try {
-    await codebaseDb.deleteCodebase(codebase.id);
+    await deleteProject({ id: codebase.id, default_cwd: codebase.stored_default_cwd });
   } catch (error) {
-    if (error instanceof ActiveContainerEnvironmentsError) return error.message;
+    if (
+      error instanceof ProjectCheckoutsHeldError ||
+      error instanceof ProjectCloneHoldsOtherCheckoutsError ||
+      error instanceof ProjectClonePathUnreadableError ||
+      error instanceof ActiveContainerEnvironmentsError ||
+      error instanceof ActiveWorktreeEnvironmentsError ||
+      error instanceof WorktreeRegistrationChangedError ||
+      error instanceof ProjectWorktreeCleanupError ||
+      error instanceof ProjectWorkspaceRetainedError
+    )
+      return error.message;
     throw error;
   }
   getLog().info({ name: projectName, id: codebase.id }, 'project.remove_completed');

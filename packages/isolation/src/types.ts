@@ -426,6 +426,8 @@ export function sameWorktreeRegistration(
     : isDeepStrictEqual({ ...current, status: observed.status }, observed);
 }
 
+export * from './checkout-lease';
+
 // --- Config Injection ---
 
 export interface WorktreeSetupInput {

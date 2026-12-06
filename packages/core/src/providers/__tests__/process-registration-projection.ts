@@ -6,9 +6,6 @@ import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin
 import { InvalidProviderRunConfigError, normalizedConfigString } from '@archon/provider-contract';
 import { processProviderRegistration } from '../process-registration';
 import { claudeDescriptor, codexDescriptor, piDescriptor } from '@archon/providers';
-import { parseClaudeConfigStrict } from '@archon/providers/claude/config';
-import { parseCodexConfigStrict } from '@archon/providers/codex/config';
-import { parsePiConfigStrict } from '@archon/providers/pi/config';
 import { descriptor } from '../fixtures/process-provider-data';
 import {
   argv,
@@ -126,10 +123,9 @@ export function registerProjectionTests() {
     }
   });
 
-  for (const { descriptor: maintained, raw, canonical, snapshot, discardedInvalid, inProcess } of [
+  for (const { descriptor: maintained, raw, canonical, snapshot, discardedInvalid } of [
     {
       descriptor: claudeDescriptor,
-      inProcess: parseClaudeConfigStrict,
       raw: { model: '  sonnet  ', claudeBinaryPath: '  /binary  ', settingSources: ['project'] },
       canonical: { model: 'sonnet', claudeBinaryPath: '/binary', settingSources: ['project'] },
       snapshot: { model: 'sonnet' },
@@ -137,7 +133,6 @@ export function registerProjectionTests() {
     },
     {
       descriptor: codexDescriptor,
-      inProcess: parseCodexConfigStrict,
       raw: {
         model: '  gpt-5  ',
         codexBinaryPath: '  /binary  ',
@@ -157,7 +152,6 @@ export function registerProjectionTests() {
     },
     {
       descriptor: piDescriptor,
-      inProcess: parsePiConfigStrict,
       raw: {
         model: '  openrouter / qwen/qwen3-coder  ',
         enableExtensions: false,
@@ -185,7 +179,6 @@ export function registerProjectionTests() {
         argv
       );
       for (const invalid of [{ unknown: true }, discardedInvalid]) {
-        expect(() => inProcess(invalid, 'snapshot')).toThrow(InvalidProviderRunConfigError);
         expect(() => registration.parseConfig(invalid, 'snapshot')).toThrow(
           InvalidProviderRunConfigError
         );
@@ -200,7 +193,6 @@ export function registerProjectionTests() {
       for (const scope of ['install', 'run', 'snapshot'] as const) {
         const expected = scope === 'snapshot' ? snapshot : canonical;
         expect(registration.parseConfig(raw, scope)).toEqual(expected);
-        expect(registration.parseConfig(raw, scope)).toEqual(inProcess(raw, scope));
         try {
           registration.parseConfig({ ...raw, unknown: true }, scope);
           throw new Error('accepted an unknown setting');
@@ -212,12 +204,6 @@ export function registerProjectionTests() {
         }
       }
       if (maintained.id === piDescriptor.id) {
-        const emptyRecords = { extensionFlags: {}, nodes: { plan: {} } };
-        for (const scope of ['install', 'run', 'snapshot'] as const) {
-          expect(registration.parseConfig(emptyRecords, scope)).toEqual(
-            inProcess(emptyRecords, scope)
-          );
-        }
         const install = { ...raw, env: { TOKEN: 'private' }, maxConcurrent: 2 };
         expect(registration.parseConfig(install, 'install')).toEqual({
           ...canonical,

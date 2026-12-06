@@ -546,10 +546,7 @@ const sqlCompletedRunWorktree = completedRunWorktreeDeps(async () => {
   return {
     cleanup,
     store: isolationDb.createIsolationStore(),
-    readers: {
-      getCodebase: codebaseDb.getCodebase,
-      getLiveRunOwningEnv: isolationDb.getLiveRunOwningEnv,
-    },
+    readers: { getCodebase: codebaseDb.getCodebase },
   };
 });
 

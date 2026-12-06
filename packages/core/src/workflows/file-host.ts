@@ -20,6 +20,7 @@ import {
   isTerminalRunStatus,
   RESUMABLE_WORKFLOW_STATUSES,
   ownedWorktreeSchema,
+  type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import {
@@ -28,7 +29,11 @@ import {
   ENVIRONMENT_STATUSES,
   WORKTREE_REGISTRATION_ID,
   WorktreeRegistrationChangedError,
+  runHolder,
   sameWorktreeRegistration,
+  type CheckoutHolder,
+  type CheckoutRemoval,
+  type CheckoutRemovalLease,
   type IsolationEnvironmentRow,
 } from '@archon/isolation/types';
 import { userRowSchema, identityPlatformSchema } from '../schemas/user';
@@ -290,48 +295,47 @@ export async function createFileWorkflowHost(
           row.metadata = { ...row.metadata, ...metadata };
           return { result: undefined, changes: { documents: { 'host/isolation.json': rows } } };
         }),
-      updateStatus: (id, status, observed) =>
+      updateStatus: (id, status) =>
         commit(root, [], async () => {
           const rows = await environments();
-          const row = rows.find(row => row.id === id);
-          if (!row) throw new Error(`Isolation environment ${id} not found`);
-          if (
-            observed &&
-            (row.status !== 'destroyed' ||
-              !sameWorktreeRegistration(row, observed) ||
-              rows.some(
-                candidate =>
-                  candidate.status === 'active' &&
-                  candidate.codebase_id === observed.codebase_id &&
-                  candidate.workflow_type === observed.workflow_type &&
-                  candidate.workflow_id === observed.workflow_id
-              ))
-          )
-            throw new WorktreeRegistrationChangedError(id);
+          const row = rows.find(row => row.id === id && row.provider === 'container');
+          if (!row) throw new Error(`Container environment ${id} not found`);
           row.status = status;
           return { result: undefined, changes: { documents: { 'host/isolation.json': rows } } };
         }),
-      markWorktreeDestroyed: observed =>
-        commit(root, [], async () => {
-          const rows = await environments();
-          const row = rows.find(row => row.id === observed.id);
-          if (!row || !sameWorktreeRegistration(row, observed)) {
-            throw new WorktreeRegistrationChangedError(observed.id);
-          }
-          row.status = 'destroyed';
-          return { result: undefined, changes: { documents: { 'host/isolation.json': rows } } };
-        }),
-      withWorktreeRegistration: (observed, remove) =>
-        commit(root, 'all', async () => {
+      // The file store records no start bindings or asks, so nothing is ever promised.
+      readCheckoutHolder: async (id, options = {}) =>
+        options.handoffOnly
+          ? null
+          : fileCheckoutHolder(
+              (await environments()).find(row => row.id === id),
+              id,
+              await listRuns(root),
+              options.excludeRunId
+            ),
+      // Holders are read under the whole-store lock that also covers `remove`, so no run
+      // moves while the checkout is removed. `release` does not apply here: the file store
+      // has no cleanup sweep that settles a failed run, so a failed run always holds.
+      withCheckoutRemoval: <T>(
+        observed: IsolationEnvironmentRow,
+        lease: CheckoutRemovalLease,
+        remove: (markDestroyed: () => Promise<void>) => Promise<T>
+      ) =>
+        commit<CheckoutRemoval<T>>(root, 'all', async runs => {
           const rows = await environments();
           const row = rows.find(row => row.id === observed.id);
           if (!row || row.status !== 'active' || !sameWorktreeRegistration(row, observed)) {
             throw new WorktreeRegistrationChangedError(observed.id);
           }
+          const holder = lease.force ? null : fileCheckoutHolder(row, row.id, [...runs.values()]);
+          if (holder) return { result: { kind: 'held', holder }, changes: {} };
           const result = await remove(async () => {
             row.status = 'destroyed';
           });
-          return { result, changes: { documents: { 'host/isolation.json': rows } } };
+          return {
+            result: { kind: 'claimed', result },
+            changes: { documents: { 'host/isolation.json': rows } },
+          };
         }),
       countActiveByCodebase: async id => (await records.isolation.listByCodebase(id)).length,
       listActive: async () => (await readEnvironments()).filter(row => row.status === 'active'),
@@ -375,34 +379,6 @@ export async function createFileWorkflowHost(
   );
   const worktreeReaders: WorktreeOwnershipReaders = {
     getCodebase: id => records.codebases.getCodebase(id),
-    getLiveRunOwningEnv: async (id, _release, excludeRunId) => {
-      const env = await records.isolation.getById(id);
-      const runs = await listRuns(root);
-      const ownsEnv = (row: (typeof runs)[number]): boolean =>
-        row.metadata[ISOLATION_ENV_ID_METADATA_KEY] === id ||
-        worktreeReferenceSchema.safeParse(row.metadata.owned_worktree).data?.envId === id ||
-        (row.codebase_id === env?.codebase_id && row.working_path === env?.working_path);
-      // As in the database reader: a run started on a hand-off from a run that owns the
-      // environment owns it too, before its lane records an environment of its own.
-      const handedOwner = (row: (typeof runs)[number]): boolean => {
-        const from = checkoutHandoffRunMetadataSchema.safeParse(
-          row.metadata[CHECKOUT_HANDOFF_METADATA_KEY]
-        ).data?.runId;
-        const source = from === undefined ? undefined : runs.find(run => run.id === from);
-        return source !== undefined && ownsEnv(source);
-      };
-      return (
-        runs
-          .sort((a, b) => b.started_at.getTime() - a.started_at.getTime())
-          .find(
-            row =>
-              row.id !== excludeRunId &&
-              (!isTerminalRunStatus(row.status) ||
-                RESUMABLE_WORKFLOW_STATUSES.includes(row.status)) &&
-              (ownsEnv(row) || handedOwner(row))
-          ) ?? null
-      );
-    },
   };
   const deps: ReturnType<typeof createWorkflowDeps> = {
     ...createWorkflowDeps(store, 'files'),
@@ -437,4 +413,39 @@ export async function createFileWorkflowHost(
         (await import('../services/cleanup/containers')).reclaimContainerEnv(id, isolation),
     }),
   };
+}
+
+/**
+ * The file store's checkout holder: the newest run that can still act on environment
+ * `envId`'s checkout, through its metadata, its creation proof, or the checkout path. As
+ * in the database read, a run started on a hand-off from such a run holds it too, before
+ * its lane records an environment of its own. The file store has no items, asks or start
+ * bindings, so runs are its only holders.
+ */
+function fileCheckoutHolder(
+  env: IsolationEnvironmentRow | undefined,
+  envId: string,
+  runs: readonly WorkflowRun[],
+  excludeRunId?: string
+): CheckoutHolder | null {
+  const ownsEnv = (row: WorkflowRun): boolean =>
+    row.metadata[ISOLATION_ENV_ID_METADATA_KEY] === envId ||
+    worktreeReferenceSchema.safeParse(row.metadata.owned_worktree).data?.envId === envId ||
+    (row.codebase_id === env?.codebase_id && row.working_path === env?.working_path);
+  const handedOwner = (row: WorkflowRun): boolean => {
+    const from = checkoutHandoffRunMetadataSchema.safeParse(
+      row.metadata[CHECKOUT_HANDOFF_METADATA_KEY]
+    ).data?.runId;
+    const source = from === undefined ? undefined : runs.find(run => run.id === from);
+    return source !== undefined && ownsEnv(source);
+  };
+  const owner = [...runs]
+    .sort((a, b) => b.started_at.getTime() - a.started_at.getTime())
+    .find(
+      row =>
+        row.id !== excludeRunId &&
+        (!isTerminalRunStatus(row.status) || RESUMABLE_WORKFLOW_STATUSES.includes(row.status)) &&
+        (ownsEnv(row) || handedOwner(row))
+    );
+  return owner ? runHolder(owner) : null;
 }
