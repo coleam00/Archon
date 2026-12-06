@@ -77,11 +77,10 @@ export async function signaledCompletion(
 ): Promise<{ output: string; structuredOutput: unknown } | undefined> {
   if (gate?.completionSignaled !== true || feedbackGiven) return undefined;
   await beforeNotice?.();
+  // Empty text is valid output (a quiet group iteration); only an absent value means the
+  // gate lost what it paused on.
   const output = gate.signaledOutput ?? '';
-  // Impossible by construction today (the gate writes signaledOutput whenever
-  // completionSignaled is true) — this warn guards a future decoupling so a
-  // finalize that silently loses the iteration output is diagnosable.
-  if (output === '') {
+  if (gate.signaledOutput === undefined || gate.signaledOutput === null) {
     getLog().warn(
       { workflowRunId: ctx.workflowRun.id, nodeId: node.id },
       'loop_node.finalize_missing_signaled_output'
