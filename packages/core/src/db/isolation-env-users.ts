@@ -213,13 +213,14 @@ export interface CheckoutHolders {
  * Who holds environment `envId`'s checkout, from one statement and so one snapshot (see
  * the module comment). Every arm is always read; a caller cannot ask for runs only.
  * `release` is a caller's settlement of a failed run (FailedRunRelease); `excludeRunId`
- * leaves out a run still deciding about its own checkout.
+ * leaves out a run still deciding about its own checkout. `handoffOnly` reports as the
+ * holder only the start or asks the checkout is promised to, even when a run also holds it.
  */
 export async function readCheckoutHolders(
   envId: string,
-  options: { release?: FailedRunRelease; excludeRunId?: string } = {}
+  options: { release?: FailedRunRelease; excludeRunId?: string; handoffOnly?: boolean } = {}
 ): Promise<CheckoutHolders> {
-  const { release, excludeRunId } = options;
+  const { release, excludeRunId, handoffOnly = false } = options;
   const params: unknown[] = [envId];
   const owner = liveRunOwnerSql(params, undefined, excludeRunId);
   const released = release ? liveRunOwnerSql(params, release, excludeRunId) : undefined;
@@ -271,8 +272,9 @@ export async function readCheckoutHolders(
             itemKey: String(row.asking_item_key),
           }
         : null;
+  const promised = handoffRow ? handoffHolder(handoffRow) : null;
   return {
-    holder: holdingRun ? runHolder(holdingRun) : handoffRow ? handoffHolder(handoffRow) : null,
+    holder: handoffOnly ? promised : holdingRun ? runHolder(holdingRun) : promised,
     releasedRun: holdingRun ? null : newestOwner,
   };
 }

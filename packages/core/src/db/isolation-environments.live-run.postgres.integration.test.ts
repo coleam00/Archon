@@ -56,8 +56,10 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   let getById: typeof import('./isolation-environments').getById;
   let updateMetadata: typeof import('./isolation-environments').updateMetadata;
   let resumeWorkflowRun: typeof import('./workflow-run-resume').resumeWorkflowRun;
+  let recoverCancelledFanOutRun: typeof import('./workflow-run-resume').recoverCancelledFanOutRun;
   let readCheckoutHolders: typeof import('./isolation-env-users').readCheckoutHolders;
   let lockAdmission: typeof import('./resource-slots').lockAdmission;
+  let claimPendingWorkflowRun: typeof import('./workflow-run-transitions').claimPendingWorkflowRun;
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -80,9 +82,10 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     ({ create, getById, updateMetadata, withCheckoutRemoval } = await import(
       './isolation-environments'
     ));
-    ({ resumeWorkflowRun } = await import('./workflow-run-resume'));
+    ({ resumeWorkflowRun, recoverCancelledFanOutRun } = await import('./workflow-run-resume'));
     ({ readCheckoutHolders } = await import('./isolation-env-users'));
     ({ lockAdmission } = await import('./resource-slots'));
+    ({ claimPendingWorkflowRun } = await import('./workflow-run-transitions'));
   }, 120000);
 
   afterAll(async () => {
@@ -342,6 +345,30 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     expect((await resumeWorkflowRun(runId)).status).toBe('running');
   });
 
+  test('a paused run and a cancelled fan-out child are refused while the removal claim is held', async () => {
+    const env = await createEnv('pg-start-fence');
+    const paused = await seedFailedRunOn(env);
+    const child = await seedFailedRunOn(env);
+    await db.query("UPDATE remote_agent_workflow_runs SET status = 'paused' WHERE id = $1", [
+      paused,
+    ]);
+    await db.query(
+      `UPDATE remote_agent_workflow_runs SET status = 'cancelled', metadata = '{"cancelled_reason":"fan_out_sibling"}'::jsonb WHERE id = $1`,
+      [child]
+    );
+    await expect(
+      withCheckoutRemoval(env, { force: true }, async () => {
+        await expect(resumeWorkflowRun(paused)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
+        await expect(recoverCancelledFanOutRun(child)).rejects.toBeInstanceOf(
+          ResumeCheckoutReleasedError
+        );
+        expect([await runStatus(paused), await runStatus(child)]).toEqual(['paused', 'cancelled']);
+        throw new Error('removal failed');
+      })
+    ).rejects.toThrow('removal failed');
+    expect((await recoverCancelledFanOutRun(child)).status).toBe('running');
+  });
+
   test('a failed run whose checkout was removed is refused on resume', async () => {
     const env = await createEnv('pg-resume-after-removal');
     const runId = await seedFailedRunOn(env);
@@ -351,57 +378,103 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   });
 
   /** Wait until a backend of this database waits on a lock while running `statement`. */
-  async function lockWaitOn(statement: string): Promise<void> {
+  /** The backend that `blocker` (a backend pid) blocks, once one waits on it. */
+  async function backendBlockedBy(blocker: number): Promise<number> {
     for (let attempt = 0; attempt < 250; attempt++) {
-      const { rows } = await db.query(
-        `SELECT 1 FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'
-            AND position($1 in query) > 0`,
-        [statement]
+      const { rows } = await db.query<{ pid: number }>(
+        `SELECT pid FROM pg_stat_activity
+          WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))`,
+        [blocker]
       );
-      if (rows.length > 0) return;
+      if (rows[0]) return Number(rows[0].pid);
       await Bun.sleep(20);
     }
-    throw new Error(`no backend waited on a lock in: ${statement}`);
+    throw new Error(`no backend waited on backend ${String(blocker)}`);
   }
 
-  test('a removal claim waits for a resume holding the checkout, whose run the lease then reads as running', async () => {
-    const env = await createEnv('pg-resume-lock');
-    const runId = await seedFailedRunOn(env);
-    // With a run limit the resume takes the admission lock after its checkout lock. Holding
-    // that lock here pauses the real resume inside its transaction, past the checkout lock.
+  /**
+   * Start `start` while this test holds the admission lock: with a run limit, every start
+   * takes it after its run row and checkout locks, so the start pauses inside its
+   * transaction past them. A removal claim begun then must wait for that transaction.
+   */
+  async function removalAgainstPausedStart<T>(
+    env: IsolationEnvironmentRow,
+    start: () => Promise<T>
+  ): Promise<{ started: T; removal: Awaited<ReturnType<typeof retire>> }> {
     const config = join(scratchHome, 'config.yaml');
     await writeFile(config, 'concurrency:\n  runs: 100\n');
     let release!: () => void;
-    let held!: () => void;
+    let held!: (pid: number) => void;
     const released = new Promise<void>(resolve => (release = resolve));
-    const isHeld = new Promise<void>(resolve => (held = resolve));
+    const isHeld = new Promise<number>(resolve => (held = resolve));
     const holder = db.withTransaction(async query => {
       await lockAdmission(query);
-      held();
+      const { rows } = await query<{ pid: number }>('SELECT pg_backend_pid() AS pid', []);
+      held(Number(rows[0]?.pid));
       await released;
     });
     try {
-      await isHeld;
-      const resume = resumeWorkflowRun(runId);
-      await lockWaitOn('pg_advisory_xact_lock');
+      const holderPid = await isHeld;
+      const started = start();
+      // The start waits on the admission lock, past its run row and checkout locks.
+      const startPid = await backendBlockedBy(holderPid);
       const removal = withCheckoutRemoval(env, { release: { kind: 'settled' } }, markDestroyed =>
         markDestroyed()
       );
-      // The claim cannot land while the resume's transaction holds the checkout's records.
-      await lockWaitOn('UPDATE remote_agent_isolation_environments');
+      // The claim cannot land while the start's transaction holds the checkout's records.
+      await backendBlockedBy(startPid);
       release();
       await holder;
-      expect((await resume).status).toBe('running');
-      expect(await removal).toMatchObject({
-        kind: 'held',
-        holder: { runId, runStatus: 'running' },
-      });
-      expect((await getById(env.id))?.status).toBe('active');
+      return { started: await started, removal: await removal };
     } finally {
       release();
       await holder.catch(() => undefined);
       await rm(config, { force: true });
     }
+  }
+
+  test('a removal claim waits for a resume holding the checkout, whose run the lease then reads as running', async () => {
+    const env = await createEnv('pg-resume-lock');
+    const runId = await seedFailedRunOn(env);
+    const { started, removal } = await removalAgainstPausedStart(env, () =>
+      resumeWorkflowRun(runId)
+    );
+    expect(started.status).toBe('running');
+    expect(removal).toMatchObject({ kind: 'held', holder: { runId, runStatus: 'running' } });
+    expect((await getById(env.id))?.status).toBe('active');
+  });
+
+  test('a removal claim waits for a fan-out child recovered onto the checkout', async () => {
+    const env = await createEnv('pg-fan-out-lock');
+    const runId = await seedFailedRunOn(env);
+    await db.query(
+      `UPDATE remote_agent_workflow_runs SET status = 'cancelled', metadata = '{"cancelled_reason":"fan_out_sibling"}'::jsonb WHERE id = $1`,
+      [runId]
+    );
+    const { started, removal } = await removalAgainstPausedStart(env, () =>
+      recoverCancelledFanOutRun(runId)
+    );
+    expect(started.status).toBe('running');
+    expect(removal).toMatchObject({ kind: 'held', holder: { runId, runStatus: 'running' } });
+    expect((await getById(env.id))?.status).toBe('active');
+  });
+
+  test('a removal claim waits for a detached pending claim that stamps the checkout path', async () => {
+    const env = await createEnv('pg-pending-lock');
+    // A detached run is created without a path; its claim stamps the checkout it uses.
+    const conversation = randomUUID();
+    const runId = randomUUID();
+    await seedConversation(conversation, null);
+    await seedRun(runId, conversation, 'pending');
+    await db.query('UPDATE remote_agent_workflow_runs SET codebase_id = $1 WHERE id = $2', [
+      env.codebase_id,
+      runId,
+    ]);
+    const { started, removal } = await removalAgainstPausedStart(env, () =>
+      claimPendingWorkflowRun(runId, env.working_path)
+    );
+    expect(started).toMatchObject({ status: 'running', working_path: env.working_path });
+    expect(removal).toMatchObject({ kind: 'held', holder: { runId, runStatus: 'running' } });
+    expect((await getById(env.id))?.status).toBe('active');
   });
 });
