@@ -5,9 +5,8 @@
  * and its run resume all fork the same point. A node continues the newest completed
  * upstream node that itself resumed S, or S when there is none. Resumers on parallel
  * branches stay unresolved until a later resumer of S joins them: it continues their last
- * shared point and names the branches it gave up. A loop_group passes on whatever its body
- * left, so an owner's final session, nested owners included, counts as a resumer for the
- * nodes after the group under the owner's step path relative to the scope (`group.owner`).
+ * shared point and names the branches it gave up. A completed loop_group's owner counts as
+ * a resumer for the nodes after the group, under its step path (`group.owner`).
  *
  * S and every fork stay immutable: the provider always forks the chosen session.
  */
@@ -49,26 +48,44 @@ export function ownsBodySessionCursor(
 }
 
 /**
- * The resumers inside a group, nested groups included, whose source lies outside it, by
- * step path relative to the group (`owner`, `inner.owner`). A completed group exports
- * their sessions under `<group>.<path>`, which is also the path their checkpoint row has.
+ * The body nodes of a group that own a session forked from a source outside the body. A
+ * completed group exports each one's final session under `<group>.<owner>`, which is also
+ * the step path its checkpoint row has. An owner in a nested group stays private to the
+ * enclosing body.
  */
-export function exportedResumers(group: LoopGroupNode): readonly string[] {
-  const inside = new Set<string>();
-  const resumers: { path: string; sourceId: string }[] = [];
-  const walk = (nodes: readonly DagNode[], prefix: string): void => {
-    for (const node of nodes) {
-      inside.add(node.id);
-      if (isNodeContextResume(node.context)) {
-        resumers.push({ path: prefix + node.id, sourceId: node.context.resume });
-      }
-      if (isLoopGroupNode(node)) {
-        walk(resolvedBodyNodes(node.loop_group), `${prefix}${node.id}.`);
+export function directResumeOwners(
+  group: LoopGroupNode
+): readonly { ownerId: string; sourceId: string }[] {
+  const bodyNodes = resolvedBodyNodes(group.loop_group);
+  const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
+  return bodyNodes.flatMap(n =>
+    isNodeContextResume(n.context) && ownsBodySessionCursor(n, bodyNodeIds)
+      ? [{ ownerId: n.id, sourceId: n.context.resume }]
+      : []
+  );
+}
+
+/**
+ * The owner whose final session a completed group passes on for one source: the one every
+ * other owner that left a session leads into within the body, so it resolved them. Owners
+ * keep private cursors across iterations, so no other ancestry between their final
+ * sessions is known; without such an owner they stay diverged branches.
+ */
+function resolvingOwner(group: LoopGroupNode, owners: readonly string[]): string | undefined {
+  const byId = new Map(resolvedBodyNodes(group.loop_group).map(n => [n.id, n]));
+  const upstream = (id: string, seen = new Set<string>()): Set<string> => {
+    for (const dep of byId.get(id)?.depends_on ?? []) {
+      if (!seen.has(dep)) {
+        seen.add(dep);
+        upstream(dep, seen);
       }
     }
+    return seen;
   };
-  walk(resolvedBodyNodes(group.loop_group), '');
-  return resumers.filter(r => !inside.has(r.sourceId)).map(r => r.path);
+  return owners.find(candidate => {
+    const before = upstream(candidate);
+    return owners.every(other => other === candidate || before.has(other));
+  });
 }
 
 /** Every source a node inside the group resumes, nested groups included. */
@@ -97,7 +114,7 @@ export function lineageAt(
   leftSession: (key: string) => boolean,
   entry: ResumeLineage = SOURCE_LINEAGE
 ): ResumeLineage {
-  return scopeLineage(nodes, sourceId, leftSession, entry, '').at(nodeId);
+  return scopeLineage(nodes, sourceId, leftSession, entry).at(nodeId);
 }
 
 /** The point `nodeId`, which resumes `sourceId`, forks. See {@link lineageAt}. */
@@ -125,17 +142,13 @@ function forkOf(lineage: ResumeLineage, sourceId: string): ResumeFork {
   return { forkKey: chain.at(-1) ?? sourceId, chain, dropped };
 }
 
-/**
- * Lineages of one scope, keyed for the scope that asks: a body evaluated for the nodes
- * after its group names its keys `<prefix><id>`. Memoized, so a wide diamond is walked once.
- */
+/** Lineages of one scope's nodes, memoized so a wide diamond is walked once. */
 function scopeLineage(
   nodes: readonly DagNode[],
   sourceId: string,
   leftSession: (key: string) => boolean,
-  entry: ResumeLineage,
-  prefix: string
-): { at: (nodeId: string) => ResumeLineage; exit: () => ResumeLineage } {
+  entry: ResumeLineage
+): { at: (nodeId: string) => ResumeLineage } {
   const byId = new Map(nodes.map(n => [n.id, n]));
   const memo = new Map<string, ResumeLineage>();
 
@@ -149,27 +162,32 @@ function scopeLineage(
     if (known !== undefined) return known;
     const node = byId.get(nodeId);
     const before = at(nodeId);
-    const key = prefix + nodeId;
     let result = before;
     if (node !== undefined && isNodeContextResume(node.context)) {
       // A resumer joins whatever branches reached it: it continues their shared point.
-      if (node.context.resume === sourceId && leftSession(key)) {
-        result = { tips: [[...forkOf(before, sourceId).chain, key]] };
+      if (node.context.resume === sourceId && leftSession(nodeId)) {
+        result = { tips: [[...forkOf(before, sourceId).chain, nodeId]] };
       }
     } else if (node !== undefined && isLoopGroupNode(node)) {
-      result = scopeLineage(
-        resolvedBodyNodes(node.loop_group),
-        sourceId,
-        leftSession,
-        before,
-        `${key}.`
-      ).exit();
+      const owners = directResumeOwners(node)
+        .filter(o => o.sourceId === sourceId && leftSession(`${nodeId}.${o.ownerId}`))
+        .map(o => o.ownerId);
+      if (owners.length > 0) {
+        const resolver = resolvingOwner(node, owners);
+        const base = forkOf(before, sourceId).chain;
+        result = {
+          tips: (resolver !== undefined ? [resolver] : owners).map(o => [
+            ...base,
+            `${nodeId}.${o}`,
+          ]),
+        };
+      }
     }
     memo.set(nodeId, result);
     return result;
   };
 
-  return { at, exit: () => merge(nodes.map(n => out(n.id))) };
+  return { at };
 }
 
 /**

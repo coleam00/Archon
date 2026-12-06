@@ -32,12 +32,7 @@ import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
 import { sumTokenUsage } from '../../usage';
 import type { RunLayersContext } from '../../run-context';
-import {
-  exportedResumers,
-  lineageAt,
-  sourcesResumedWithin,
-  type ResumeLineage,
-} from '../../resume-lineage';
+import { lineageAt, sourcesResumedWithin, type ResumeLineage } from '../../resume-lineage';
 import { nodeTemplateReferences } from '../../references';
 import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
 import { shouldContinueStreamingForStatus } from '../../run-control';
@@ -83,7 +78,6 @@ export async function runLoopGroupIteration(
   const body = bodyIteration(run, state, i);
   await runLayers(body.iterCtx);
   addIterationUsage(run, body.iterCtx, i);
-  retainExportedSessions(run, body.iterCtx);
 
   // A body approval/cancel node may have paused or cancelled the run mid-iteration.
   // `paused` is tolerated (a sibling gate in the same iteration layer) — mirror
@@ -373,17 +367,6 @@ function groupEntryLineages(
     );
   }
   return lineages;
-}
-
-/**
- * Keep the newest session each resumer the group exports left in this iteration's body
- * handles: a direct owner's own, or a nested group's export.
- */
-function retainExportedSessions(run: LoopGroupRun, iterCtx: RunLayersContext): void {
-  for (const path of exportedResumers(run.node)) {
-    const handle = iterCtx.nodeSessionHandles?.get(path);
-    if (handle !== undefined) run.exportedSessions.set(path, handle);
-  }
 }
 
 /** Accumulate usage across iterations (charged on the failure paths too). */

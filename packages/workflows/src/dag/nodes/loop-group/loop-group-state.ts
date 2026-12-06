@@ -110,11 +110,6 @@ export interface LoopGroupRun {
   workflowTier: TierName | undefined;
   workflowPreset: ModelAliasPreset | undefined;
   resume: LoopGroupResume;
-  /**
-   * The newest session of each resumer this group exports (`exportedResumers`), by path
-   * relative to the group, as the iterations of this invocation left them.
-   */
-  exportedSessions: Map<string, SessionCursor>;
 }
 
 /** What a loop group carries from one iteration to the next. */

@@ -190,12 +190,14 @@ describe('resolveResumeLineage', () => {
     ];
     expect(resolve(nodes, 'report', 's')).toEqual({
       forkKey: 'g.second',
-      chain: ['g.owner', 'g.second'],
+      // Owners keep private cursors, so `second`'s final session is not a child of
+      // `owner`'s: `second` resolved `owner`, and only its session is passed on.
+      chain: ['g.second'],
       dropped: [],
     });
   });
 
-  it("carries a nested owner's session out of its enclosing group", () => {
+  it('keeps a nested owner private to the enclosing body', () => {
     const nodes = [
       node('s'),
       node('fix', ['s'], 's'),
@@ -215,8 +217,55 @@ describe('resolveResumeLineage', () => {
       ),
       node('report', ['outer'], 's'),
     ];
-    expect(resolve(nodes, 'report', 's').forkKey).toBe('outer.inner.owner');
-    expect(resolve(nodes, 'report', 's', ['outer.inner.owner']).forkKey).toBe('fix');
+    expect(resolve(nodes, 'report', 's').forkKey).toBe('fix');
+  });
+
+  it('passes on the owner that resolved parallel owners inside the group', () => {
+    const nodes = [
+      node('s'),
+      group(
+        'g',
+        ['s'],
+        [
+          { id: 'a', prompt: 'a', context: { resume: 's' } },
+          { id: 'b', prompt: 'b', context: { resume: 's' } },
+          { id: 'join', prompt: 'j', context: { resume: 's' }, depends_on: ['a', 'b'] },
+        ]
+      ),
+      node('report', ['g'], 's'),
+    ];
+    expect(resolve(nodes, 'report', 's')).toEqual({
+      forkKey: 'g.join',
+      chain: ['g.join'],
+      dropped: [],
+    });
+    // Without its session the join resolved nothing: the owners stay diverged.
+    expect(resolve(nodes, 'report', 's', ['g.join'])).toEqual({
+      forkKey: 's',
+      chain: [],
+      dropped: ['g.a', 'g.b'],
+    });
+  });
+
+  it('never infers ancestry between owners the body does not order', () => {
+    const nodes = [
+      node('s'),
+      group(
+        'g',
+        ['s'],
+        [
+          { id: 'a', prompt: 'a', context: { resume: 's' } },
+          { id: 'c', prompt: 'c', context: { resume: 's' }, depends_on: ['a'] },
+          { id: 'b', prompt: 'b', context: { resume: 's' } },
+        ]
+      ),
+      node('report', ['g'], 's'),
+    ];
+    expect(resolve(nodes, 'report', 's')).toEqual({
+      forkKey: 's',
+      chain: [],
+      dropped: ['g.a', 'g.c', 'g.b'],
+    });
   });
 
   it('starts a body from the lineage its group was reached with', () => {

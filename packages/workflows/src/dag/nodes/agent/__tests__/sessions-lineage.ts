@@ -8,6 +8,9 @@ import {
 import { dagNodeSchema, type DagNode, type WorkflowRunNodeSession } from '../../../../schemas';
 import { foldDagResumeSnapshot } from '../../../../dag-resume-snapshot';
 import type { setupAddressableTests } from './sessions-owner-branches';
+import { createEscalationStore } from '../../../pause-test-utils';
+import { createMockDeps, dagOptions, makeWorkflowRun } from '../../../test-utils';
+import { executeDagWorkflow } from '../../../../dag-executor';
 
 /** A node as authored YAML parses it; these fixtures never use `include:`. */
 function parsed(raw: unknown): DagNode {
@@ -219,7 +222,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     );
   });
 
-  it("carries a nested owner's session past its enclosing group, starting from the middle resumer", async () => {
+  it('starts a nested owner from the middle resumer and keeps it private to the enclosing body', async () => {
     mockSessionPerPrompt();
     const loop = (nodes: unknown[]) => ({
       max_iterations: 1,
@@ -244,6 +247,97 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     ]);
 
     expect(resumedBy('owner')).toEqual([['fix-session', true]]);
+    expect(resumedBy('report')).toEqual([['fix-session', true]]);
+  });
+
+  /** `s`, a one-round group with `body`, then `report` resuming `s` after it. */
+  function aroundGroup(body: unknown[], maxIterations = 1): DagNode[] {
+    return [
+      prompt('s'),
+      parsed({
+        id: 'g',
+        depends_on: ['s'],
+        loop_group: {
+          max_iterations: maxIterations,
+          until_bash: 'exit 1',
+          on_exhausted: 'complete',
+          nodes: body,
+        },
+      }),
+      prompt('report', ['g'], 's'),
+    ];
+  }
+
+  it('passes on the session of the owner that joined parallel owners in the group', async () => {
+    mockSessionPerPrompt();
+    await fixture.runAddressableWorkflow(
+      aroundGroup([
+        { id: 'a', prompt: 'a', context: { resume: 's' } },
+        { id: 'b', prompt: 'b', context: { resume: 's' } },
+        { id: 'join', prompt: 'join', context: { resume: 's' }, depends_on: ['a', 'b'] },
+      ])
+    );
+
+    expect(resumedBy('join')).toEqual([['s-session', true]]);
+    expect(resumedBy('report')).toEqual([['join-session', true]]);
+  });
+
+  it('forks the source after owners that ran in different rounds without joining', async () => {
+    mockSessionPerPrompt();
+    await fixture.runAddressableWorkflow(
+      aroundGroup(
+        [
+          { id: 'a', prompt: 'a', context: { resume: 's' }, when: "$LOOP_PREV.c.output != 'c'" },
+          { id: 'c', prompt: 'c', context: { resume: 's' }, depends_on: ['a'] },
+          {
+            id: 'b',
+            prompt: 'b',
+            context: { resume: 's' },
+            when: "$LOOP_PREV.c.output == 'c'",
+          },
+        ],
+        2
+      )
+    );
+
+    expect(resumedBy('c')).toEqual([['a-session', true]]);
+    expect(resumedBy('b')).toEqual([['s-session', true]]);
+    // `b` never saw `a`'s turns, so `a` is no shared point.
+    expect(resumedBy('report')).toEqual([['s-session', true]]);
+  });
+
+  it("exports an owner's session when its group completes after an approval resumed it", async () => {
+    mockSessionPerPrompt();
+    const nodes = aroundGroup([
+      { id: 'owner', prompt: 'owner', context: { resume: 's' } },
+      { id: 'pause', depends_on: ['owner'], approval: { message: 'Continue?' } },
+    ]);
+    const first = createEscalationStore('addressable-run');
+    await fixture.runAddressableWorkflow(nodes, first);
+    const metadata = JSON.parse(JSON.stringify(first.getState().metadata));
+    expect(metadata.approval?.bodySessionCursors).toEqual({
+      owner: { sessionId: 'owner-session', provider: 'claude' },
+    });
+    metadata.approval.resolved = 'approved';
+    const snapshot = await foldDagResumeSnapshot(persistedEvents(first), 'addressable-run');
+    const rows = first.upsertWorkflowRunNodeSession.mock.calls.map(([row]) =>
+      sessionRow(row.node_id, row.provider_session_id)
+    );
+    mockSendQueryDag.mockClear();
+    const second = createEscalationStore('addressable-run');
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(second),
+        cwd: fixture.testDir,
+        workflow: { name: 'addressable', nodes },
+        workflowRun: makeWorkflowRun('addressable-run', { metadata }),
+        priorCompletedNodes: snapshot.completedNodeOutputs,
+        priorNodeSessions: rows,
+      })
+    );
+
+    expect(second.failWorkflowRun).not.toHaveBeenCalled();
+    expect(resumedBy('owner')).toEqual([]);
     expect(resumedBy('report')).toEqual([['owner-session', true]]);
   });
 

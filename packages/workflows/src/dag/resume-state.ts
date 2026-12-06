@@ -21,7 +21,7 @@ import {
 import { resolvedBodyNodes } from '../graph-plan';
 import type { PersistedNodeOutput } from '../store';
 import { getLog } from './log';
-import { exportedResumers } from './resume-lineage';
+import { directResumeOwners } from './resume-lineage';
 import type { PersistScope, SequentialSessionCursor } from './run-context';
 
 export interface RestoredRunState {
@@ -195,12 +195,13 @@ function collectForkableSessionNodes(nodes: readonly DagNode[]): Set<string> {
   return forkable;
 }
 
-/** The top-level group each exported resumer session key belongs to: its step path. */
+/** The top-level group each exported owner session key (`<group>.<owner>`) belongs to. */
 function exportedOwnerGroupsByKey(nodes: readonly DagNode[]): Map<string, string> {
   const groups = new Map<string, string>();
   for (const node of nodes) {
     if (!isLoopGroupNode(node)) continue;
-    for (const path of exportedResumers(node)) groups.set(`${node.id}.${path}`, node.id);
+    for (const { ownerId } of directResumeOwners(node))
+      groups.set(`${node.id}.${ownerId}`, node.id);
   }
   return groups;
 }

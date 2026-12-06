@@ -12,7 +12,7 @@ import { type ModelAliasPreset, type TierName } from '../../../model-validation'
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
-import { exportedResumers } from '../../resume-lineage';
+import { directResumeOwners } from '../../resume-lineage';
 import type {
   InterruptedIteration,
   LoopGroupBodyResult,
@@ -212,7 +212,6 @@ async function executeLoopGroupBody(
     msgContext,
     execution,
     progress,
-    exportedSessions: new Map(),
     workflowProvider,
     workflowModel,
     workflowTier,
@@ -227,19 +226,20 @@ async function executeLoopGroupBody(
     ),
   };
   const result = await runGroupBody(run);
-  if (result.state === 'completed') exportResumerSessions(run);
+  if (result.state === 'completed') exportOwnerSessions(run);
   return result;
 }
 
 /**
- * A completed group's resumers' final sessions become forkable for the nodes after it, as
- * resumers of their source (#6470). A direct owner that did not run since a pause keeps
- * the cursor its pause restored. A failed or suspended group exports nothing.
+ * A completed group's owners' final sessions become forkable for the nodes after it, as
+ * resumers of their source (#6470). The owner cursors are the ones a pause persists and
+ * restores, so a group that completes after a resume exports the same sessions. A failed
+ * or suspended group exports nothing.
  */
-function exportResumerSessions({ ctx, node, resume, exportedSessions }: LoopGroupRun): void {
-  for (const path of exportedResumers(node)) {
-    const handle = exportedSessions.get(path) ?? resume.bodySessionCursors?.get(path);
-    if (handle !== undefined) ctx.nodeSessionHandles?.set(`${node.id}.${path}`, handle);
+function exportOwnerSessions({ ctx, node, resume }: LoopGroupRun): void {
+  for (const { ownerId } of directResumeOwners(node)) {
+    const cursor = resume.bodySessionCursors?.get(ownerId);
+    if (cursor !== undefined) ctx.nodeSessionHandles?.set(`${node.id}.${ownerId}`, cursor);
   }
 }
 
