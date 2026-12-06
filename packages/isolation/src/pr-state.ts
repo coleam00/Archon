@@ -1,12 +1,16 @@
 /**
  * PR state lookup via the `gh` CLI.
  *
- * Non-GitHub remotes return 'NONE'. Failed inspection, including a missing
- * `gh` CLI, returns 'UNAVAILABLE', which callers must not read as "no PR".
+ * Remotes on neither github.com nor the GitHub Enterprise Server `GITHUB_URL`
+ * names return 'NONE'. A remote on one of them that `gh` cannot be asked about
+ * (no `owner/repo` path, another scheme or port, a server on a non-default
+ * port) and failed inspection, including a missing `gh` CLI or no `gh` login
+ * for that host, return 'UNAVAILABLE', which callers must not read as "no PR".
  */
-import { execFileAsync } from '@archon/git';
+import { execFileAsync, GITHUB_COM_HOST, readGitHubHost } from '@archon/git';
 import type { BranchName, RepoPath } from '@archon/git';
 import { createLogger } from '@archon/paths';
+import { parseGitRemote } from '@archon/paths/git-remote';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -70,12 +74,16 @@ export async function getPrState(
     return UNAVAILABLE;
   }
 
-  const selector = githubRemoteSelector(remoteUrl);
-  if (!selector) {
-    getLog().debug({ repoPath, branch }, 'isolation.pr_state_github_only');
-    cache?.set(cacheKey, NO_PR);
-    return NO_PR;
+  const target = githubRemote(remoteUrl);
+  if (target.kind !== 'repo') {
+    if (target.kind === 'none')
+      getLog().debug({ repoPath, branch }, 'isolation.pr_state_github_only');
+    else getLog().warn({ repoPath, branch }, 'isolation.pr_state_remote_unaskable');
+    const lookup = target.kind === 'none' ? NO_PR : UNAVAILABLE;
+    cache?.set(cacheKey, lookup);
+    return lookup;
   }
+  const { selector } = target;
 
   let result: PrLookup = NO_PR;
   try {
@@ -139,18 +147,55 @@ function errorCode(error: unknown): string | number | undefined {
   return typeof code === 'string' || typeof code === 'number' ? code : undefined;
 }
 
-function githubRemoteSelector(remoteUrl: string): string | undefined {
-  if (/^(?:[^@/]+@)?github\.com:/i.test(remoteUrl)) {
-    return remoteUrl.replace(/^[^@/]+@/, 'git@');
+/**
+ * Where `gh` can ask about a remote: `none` for a remote on no GitHub host,
+ * `unaskable` for one on a GitHub host that `gh` cannot be pointed at safely,
+ * else the `--hostname` and the `HOST/OWNER/REPO` selector to ask by.
+ */
+type GithubRemote =
+  | { kind: 'none' }
+  | { kind: 'unaskable' }
+  | { kind: 'repo'; hostname: string; selector: string };
+
+/**
+ * A remote on github.com or on the GitHub Enterprise Server `GITHUB_URL` names.
+ * An SSH remote matches by host name, since its port is not the web port; an
+ * http(s) remote on that host name must also match the configured scheme and
+ * port, or it may be another server. `gh` takes a bare host name, so a server
+ * on a non-default port cannot be asked.
+ */
+function githubRemote(remoteUrl: string): GithubRemote {
+  const parsed = parseGitRemote(remoteUrl);
+  if (!parsed.ok) return { kind: 'none' };
+  const remote = parsed.remote;
+  const web = [GITHUB_COM_HOST, readGitHubHost()]
+    .map(github => (github ? new URL(github.webUrl) : null))
+    .find(url => url?.hostname === remote.host);
+  if (!web) return { kind: 'none' };
+  if (web.port !== '') return { kind: 'unaskable' };
+  if (
+    (remote.form === 'http' || remote.form === 'https') &&
+    (`${remote.form}:` !== web.protocol ||
+      (remote.port !== undefined && remote.port !== (remote.form === 'https' ? 443 : 80)))
+  ) {
+    return { kind: 'unaskable' };
   }
+  const repository = githubRepository(remote.segments);
+  return repository
+    ? { kind: 'repo', hostname: web.hostname, selector: `${web.hostname}/${repository}` }
+    : { kind: 'unaskable' };
+}
+
+/** `owner/repo` from a GitHub remote's path, decoded, or null when it names no repository. */
+function githubRepository(segments: readonly string[]): string | null {
+  if (segments.length !== 2) return null;
   try {
-    const url = new URL(remoteUrl);
-    if (url.hostname.toLowerCase() !== 'github.com') return undefined;
-    url.username = '';
-    url.password = '';
-    return url.href;
+    const names = segments.map(segment => decodeURIComponent(segment).replace(/\.git$/, ''));
+    return names.every(name => /^[\w.-]+$/.test(name) && name !== '.' && name !== '..')
+      ? names.join('/')
+      : null;
   } catch {
-    return undefined;
+    return null;
   }
 }
 
@@ -205,6 +250,7 @@ function isCommitAssociationRejected(error: unknown): boolean {
 }
 
 async function commitExistsOnGithub(
+  hostname: string,
   sha: string,
   repository: string,
   repoPath: RepoPath
@@ -215,7 +261,7 @@ async function commitExistsOnGithub(
     [
       'api',
       '--hostname',
-      'github.com',
+      hostname,
       'graphql',
       '-f',
       'query=query($owner:String!,$name:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$oid){__typename oid}}}',
@@ -257,9 +303,10 @@ export async function getPrsForCommit(
       ['-C', repoPath, 'remote', 'get-url', remote],
       { timeout: 10000 }
     );
-    const remoteUrl = remoteOutput.trim();
-    const selector = githubRemoteSelector(remoteUrl);
-    if (!selector) return { state: 'NONE' };
+    const target = githubRemote(remoteOutput.trim());
+    if (target.kind === 'none') return { state: 'NONE' };
+    if (target.kind === 'unaskable') throw new Error('GitHub remote cannot be asked');
+    const { hostname, selector } = target;
     stage = 'repository';
     const { stdout: repositoryOutput } = await execFileAsync(
       'gh',
@@ -282,7 +329,7 @@ export async function getPrsForCommit(
         [
           'api',
           '--hostname',
-          'github.com',
+          hostname,
           `repos/${repository.nameWithOwner}/commits/${sha}/pulls?per_page=100`,
           '--paginate',
           '--jq',
@@ -296,7 +343,12 @@ export async function getPrsForCommit(
     }
     if (result.state === 'FOUND') return result;
     stage = 'commit';
-    const commitExists = await commitExistsOnGithub(sha, repository.nameWithOwner, repoPath);
+    const commitExists = await commitExistsOnGithub(
+      hostname,
+      sha,
+      repository.nameWithOwner,
+      repoPath
+    );
     if (result.state === 'UNAVAILABLE') {
       // GitHub rejects missing SHAs with 422; only the object query proves absence.
       if (!commitExists && isCommitAssociationRejected(result.error))
