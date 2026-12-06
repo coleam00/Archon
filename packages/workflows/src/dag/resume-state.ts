@@ -21,7 +21,7 @@ import {
 import { resolvedBodyNodes } from '../graph-plan';
 import type { PersistedNodeOutput } from '../store';
 import { getLog } from './log';
-import { exportableSources, exportedSessionKey } from './resume-lineage';
+import { exportCheckpointKey, exportableSources, exportedSessionKey } from './resume-lineage';
 import type { PersistScope, SequentialSessionCursor } from './run-context';
 
 export interface RestoredRunState {
@@ -41,22 +41,18 @@ export function restoreRunState(
 ): RestoredRunState {
   const nodeOutputs = priorNodeOutputs(workflow, workflowRun, priorCompletedNodes);
   const forkableSessionNodeIds = collectForkableSessionNodes(workflow.nodes);
-  const exportGroups = exportGroupsByKey(workflow.nodes);
   const nodeSessionHandles = new Map<string, SequentialSessionCursor>();
   for (const row of priorNodeSessions ?? []) {
     // The completed-output snapshot is the authority for which nodes actually
-    // survived the previous pass. Never resurrect a handle without its completion:
-    // a top-level node's own, or for a loop group's export, the group's: its completion
-    // is what publishes the export.
-    const completedId = forkableSessionNodeIds.has(row.node_id)
-      ? row.node_id
-      : exportGroups.get(row.node_id);
-    if (completedId !== undefined && nodeOutputs.has(completedId)) {
-      nodeSessionHandles.set(row.node_id, {
-        sessionId: row.provider_session_id,
-        provider: row.provider,
-      });
+    // survived the previous pass. Never resurrect a handle without its completion.
+    if (forkableSessionNodeIds.has(row.node_id) && nodeOutputs.has(row.node_id)) {
+      nodeSessionHandles.set(row.node_id, handleOf(row));
     }
+  }
+  // A group's export belongs to the invocation whose completion published it.
+  for (const [key, checkpointKey] of restorableExports(workflow.nodes, nodeOutputs)) {
+    const row = priorNodeSessions?.find(candidate => candidate.node_id === checkpointKey);
+    if (row !== undefined) nodeSessionHandles.set(key, handleOf(row));
   }
   return {
     nodeOutputs,
@@ -194,14 +190,28 @@ function collectForkableSessionNodes(nodes: readonly DagNode[]): Set<string> {
   return forkable;
 }
 
-/** The top-level group each export key (`exportedSessionKey`) belongs to. */
-function exportGroupsByKey(nodes: readonly DagNode[]): Map<string, string> {
-  const groups = new Map<string, string>();
+/**
+ * Each export a completed top-level group's restored invocation may have published: its
+ * handle key, and the checkpoint row that invocation would have written.
+ */
+function restorableExports(
+  nodes: readonly DagNode[],
+  nodeOutputs: ReadonlyMap<string, NodeOutput>
+): Map<string, string> {
+  const exports = new Map<string, string>();
   for (const node of nodes) {
-    if (!isLoopGroupNode(node)) continue;
+    const invocationId = nodeOutputs.get(node.id)?.execution?.invocation.id;
+    if (!isLoopGroupNode(node) || invocationId === undefined) continue;
     for (const sourceId of exportableSources(node)) {
-      groups.set(exportedSessionKey(node.id, sourceId), node.id);
+      exports.set(
+        exportedSessionKey(node.id, sourceId),
+        exportCheckpointKey(node.id, sourceId, invocationId)
+      );
     }
   }
-  return groups;
+  return exports;
+}
+
+function handleOf(row: WorkflowRunNodeSession): SequentialSessionCursor {
+  return { sessionId: row.provider_session_id, provider: row.provider };
 }

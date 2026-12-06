@@ -216,9 +216,12 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     );
     const exportKey = exportedSessionKey('corrections', 'implement');
     expect(reportStarted?.data).toMatchObject({ session_forked_node_id: exportKey });
-    // The export is durable under its own key, so run resume can restore it.
+    // The export is durable under its key and the invocation that published it.
     expect(store.upsertWorkflowRunNodeSession).toHaveBeenCalledWith(
-      expect.objectContaining({ node_id: exportKey, provider_session_id: 'owner-session-2' })
+      expect.objectContaining({
+        node_id: expect.stringMatching(new RegExp(`^${exportKey}#.+`)),
+        provider_session_id: 'owner-session-2',
+      })
     );
   });
 
@@ -664,6 +667,63 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     // `implement` ran again, so `fix`'s cached success went stale and its rerun failed.
     expect(resumedBy('fix')).toEqual([['implement-session', true]]);
     expect(resumedBy('report')).toEqual([['implement-session', true]]);
+  });
+
+  it("never restores an earlier invocation's export after a later one exported nothing", async () => {
+    // `s` re-runs on every pass (`always_run`) and prints `s-1`, then `s-2` from then on, so
+    // only pass two invalidates `g`. Pass one's owner exports; pass two skips it, so `g`
+    // completes without an export; pass three replays `g` from its pass-two completion.
+    const calls = new Map<string, number>();
+    mockSendQueryDag.mockImplementation(async function* (p, _cwd, resumeSessionId) {
+      const n = (calls.get(p) ?? 0) + 1;
+      calls.set(p, n);
+      if (p === 'report' && n < 3) throw new Error('report failed');
+      yield { type: 'agent_message_chunk', text: p === 's' ? `s-${String(Math.min(n, 2))}` : p };
+      yield {
+        type: 'result',
+        sessionId: `${p}-session-${String(n)}`,
+        ...(resumeSessionId !== undefined ? { resumed: true } : {}),
+      };
+    });
+    const nodes = [
+      parsed({ id: 's', prompt: 's', always_run: true }),
+      parsed({
+        id: 'g',
+        depends_on: ['s'],
+        loop_group: {
+          max_iterations: 1,
+          until_bash: 'exit 1',
+          on_exhausted: 'complete',
+          nodes: [
+            { id: 'owner', prompt: 'owner', context: { resume: 's' }, when: "$s.output == 's-1'" },
+          ],
+        },
+      }),
+      prompt('report', ['g'], 's'),
+    ];
+    const events: ReturnType<typeof persistedEvents> = [];
+    const rows = new Map<string, WorkflowRunNodeSession>();
+    for (let pass = 1; pass <= 3; pass++) {
+      const snapshot =
+        pass === 1 ? undefined : await foldDagResumeSnapshot(events, 'addressable-run');
+      const store = await fixture.runAddressableWorkflow(
+        nodes,
+        createMockStore(),
+        snapshot?.completedNodeOutputs,
+        [...rows.values()]
+      );
+      events.push(...persistedEvents(store));
+      for (const [row] of store.upsertWorkflowRunNodeSession.mock.calls) {
+        rows.set(row.node_id, sessionRow(row.node_id, row.provider_session_id));
+      }
+    }
+
+    expect(resumedBy('owner')).toEqual([['s-session-1', true]]);
+    expect(resumedBy('report')).toEqual([
+      ['owner-session-1', true],
+      ['s-session-2', true],
+      ['s-session-3', true],
+    ]);
   });
 
   it('restores the middle resumer the first pass recorded and continues it', async () => {

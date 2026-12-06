@@ -230,7 +230,12 @@ async function executeLoopGroupBody(
   };
   const result = await runGroupBody(run);
   if (result.state !== 'completed') return result;
-  const dropped = await publishGroupExports(run.ctx, run.node, run.resume.bodySessionCursors);
+  const dropped = await publishGroupExports(
+    run.ctx,
+    run.node,
+    run.resume.bodySessionCursors,
+    run.execution.invocation.id
+  );
   return dropped.length > 0 ? { ...result, sessionDroppedBranches: dropped } : result;
 }
 

@@ -75,6 +75,20 @@ export function exportedSessionKey(groupId: string, sourceId: string): string {
   return `${groupId}${RESUME_EXPORT_MARKER}${sourceId}`;
 }
 
+/**
+ * The checkpoint row a top-level group's export is stored under: its handle key plus the
+ * group invocation that published it. Run resume restores only the row of the invocation
+ * whose completion it restores, so an earlier invocation's export cannot outlive a later
+ * one that exported nothing (the store keeps rows; it does not delete them).
+ */
+export function exportCheckpointKey(
+  groupId: string,
+  sourceId: string,
+  invocationId: string
+): string {
+  return `${exportedSessionKey(groupId, sourceId)}#${invocationId}`;
+}
+
 export function isExportedSessionKey(key: string): boolean {
   return key.includes(RESUME_EXPORT_MARKER);
 }

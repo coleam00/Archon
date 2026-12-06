@@ -8,6 +8,7 @@ import { getLog } from '../../log';
 import type { LoopGroupResume } from './loop-group-state';
 import { forkableHandle, type RunLayersContext } from '../../run-context';
 import {
+  exportCheckpointKey,
   exportableSources,
   exportedSessionKey,
   groupExports,
@@ -81,7 +82,8 @@ function bodySessionHandles(ctx: RunLayersContext): Map<string, SessionCursor> {
  * publishes the session `groupExports` resolves from what its owners forked, and replaces
  * whatever an earlier invocation of the group exported, so an invocation that exports
  * nothing for a source leaves nothing behind. At top level the export becomes a handle and
- * a checkpoint row, which run resume restores once the group completed. Inside an
+ * a checkpoint row keyed by this invocation (`exportCheckpointKey`), which run resume
+ * restores only for the invocation whose completion it restores. Inside an
  * enclosing body it is a handle of the current iteration, and for a source outside that
  * body it also joins the body's owner cursors, which every pause of the enclosing group
  * persists, so it survives an approval there. A failed or suspended group exports nothing.
@@ -90,7 +92,8 @@ function bodySessionHandles(ctx: RunLayersContext): Map<string, SessionCursor> {
 export async function publishGroupExports(
   ctx: RunLayersContext,
   group: LoopGroupNode,
-  bodyCursors: ReadonlyMap<string, SessionCursor> | undefined
+  bodyCursors: ReadonlyMap<string, SessionCursor> | undefined,
+  invocationId: string
 ): Promise<string[]> {
   const scopeNodes = ctx.layers.flat();
   const { exports, dropped } = groupExports(group, bodyCursors, sourceId => {
@@ -113,7 +116,7 @@ export async function publishGroupExports(
     if (!inBody) {
       await ctx.deps.store.upsertWorkflowRunNodeSession({
         workflow_run_id: ctx.workflowRun.id,
-        node_id: ctx.stepNamePrefix + key,
+        node_id: ctx.stepNamePrefix + exportCheckpointKey(group.id, sourceId, invocationId),
         provider: cursor.provider,
         provider_session_id: cursor.sessionId,
       });
