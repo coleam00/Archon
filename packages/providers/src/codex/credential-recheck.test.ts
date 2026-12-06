@@ -51,33 +51,6 @@ function expectRefreshes(
 
 describe('Codex native login recheck', () => {
   test.each([
-    { name: 'healthy account', scripts: [{ account }], refreshTokens: [false], state: 'usable' },
-    {
-      name: 'account recovered by forced refresh',
-      scripts: [{ account: null }, { account }],
-      refreshTokens: [false, true],
-      state: 'usable',
-    },
-    {
-      name: 'no OpenAI authentication required',
-      scripts: [{ account: null, requiresOpenaiAuth: false }],
-      refreshTokens: [false],
-      state: 'not_checked',
-    },
-  ])('$name stops without another read', async ({ scripts, refreshTokens, state }) => {
-    const fixture = loginFixture();
-    const server = createFakeAppServer(() => scripts[server.processes.length] ?? {});
-    expect(
-      await new CodexProvider(server, 1).checkCredential({
-        env: fixture.env,
-        signal: AbortSignal.timeout(1000),
-      })
-    ).toEqual({ state, source: 'native' });
-    expectRefreshes(server, refreshTokens);
-    expect(readFileSync(fixture.path, 'utf8')).toBe(fixture.original);
-  });
-
-  test.each([
     { attempt: 1, script: { account } },
     { attempt: 1, script: { account: null } },
     { attempt: 1, script: { account: null, requiresOpenaiAuth: false } },

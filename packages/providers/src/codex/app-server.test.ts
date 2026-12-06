@@ -698,6 +698,12 @@ describe('Codex native credential check', () => {
       refreshTokens: [false, true, false],
       state: 'unusable',
     },
+    {
+      name: 'no OpenAI authentication required after a forced refresh',
+      scripts: [{ account: null }, { account: null, requiresOpenaiAuth: false }],
+      refreshTokens: [false, true],
+      state: 'not_checked',
+    },
   ] as const)('$name returns $state', async ({ scripts, refreshTokens, state }) => {
     expect(await check([...scripts], undefined, refreshTokens)).toMatchObject({
       state,
@@ -775,6 +781,46 @@ describe('Codex native credential check', () => {
           refreshTokens
         )
       ).toMatchObject({ state: 'check_failed', source: 'native' });
+    });
+    test(`an abort during an unanswered ${name} read ends the check`, async () => {
+      const { CodexProvider } = await import('./provider');
+      const { createFakeAppServer } = await import('../test/codex-app-server-fake');
+      const controller = new AbortController();
+      const readRequested = Promise.withResolvers<void>();
+      let answer: () => void = () => undefined;
+      const scripts = [
+        ...prefix,
+        {
+          account: null,
+          deferAccountRead: (reply: () => void) => {
+            answer = reply;
+            readRequested.resolve();
+          },
+        },
+      ];
+      let attempt = 0;
+      const server = createFakeAppServer(() => scripts[attempt++] ?? {});
+      const check = new CodexProvider(server, 1).checkCredential({
+        env,
+        signal: controller.signal,
+      });
+      try {
+        await readRequested.promise;
+        controller.abort(new Error('caller abort'));
+        // The reply is still withheld: only the shared signal can end the check here.
+        expect(await settlesWithin(check, 250)).toBe(true);
+        expect(await check).toMatchObject({
+          state: 'check_failed',
+          source: 'native',
+          evidence: 'caller abort',
+        });
+        expect(server.processes.map(process => process.requests[1]?.params.refreshToken)).toEqual([
+          ...refreshTokens,
+        ]);
+      } finally {
+        answer();
+        await check;
+      }
     });
   }
   test('no account is not_checked when Codex needs no OpenAI login', async () => {
