@@ -30,6 +30,7 @@ import { capturedSourceReadGuard } from '../workflow-source';
 import {
   type NodeModelResolution,
   type ResolutionOrigin,
+  providerConflictMessage,
   resolveNodeModel,
   assistantModelDefaults,
 } from '../node-model-resolution';
@@ -355,7 +356,7 @@ async function warnProviderConflict(
   const delivered = await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `Warning: Node '${node.id}' sets provider '${conflict.declared}' but model '${conflict.modelRef}' resolves to provider '${conflict.resolved}' — using '${conflict.resolved}'.`,
+    `Warning: ${providerConflictMessage(`Node '${node.id}'`, conflict)}`,
     { workflowId: workflowRunId, nodeName: node.id }
   );
   if (!delivered) {

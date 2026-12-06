@@ -71,6 +71,19 @@ export interface WorkflowModelScope {
   effort: EffortLevel | undefined;
   /** Where the scope's own provider came from, so a node inheriting it can say. */
   providerOrigin: ResolutionOrigin;
+  /** The workflow names one provider while its `model:` ref resolves to another. */
+  providerConflict?: NodeModelResolution['providerConflict'];
+}
+
+/**
+ * The warning for a `provider:` its `model:` ref overrides, as the run sends it and
+ * `archon validate` reports it. `subject` is "Node 'x'" or "Workflow 'y'".
+ */
+export function providerConflictMessage(
+  subject: string,
+  conflict: NonNullable<NodeModelResolution['providerConflict']>
+): string {
+  return `${subject} sets provider '${conflict.declared}' but model '${conflict.modelRef}' resolves to provider '${conflict.resolved}' — using '${conflict.resolved}'.`;
 }
 
 /**
@@ -280,6 +293,15 @@ export function resolveWorkflowModelScope(
     tier: workflowModel && isTierName(workflowModel) ? workflowModel : undefined,
     effort: workflow.effort,
     providerOrigin,
+    ...(workflow.provider && preset && workflowModel && workflow.provider !== preset.provider
+      ? {
+          providerConflict: {
+            declared: workflow.provider,
+            resolved: preset.provider,
+            modelRef: workflowModel,
+          },
+        }
+      : {}),
   };
 }
 

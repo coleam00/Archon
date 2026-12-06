@@ -1,5 +1,6 @@
 import type { ProviderCapabilities } from '@archon/provider-contract';
 import type { DagNode } from './dag-node';
+import { isNodeContextSame } from './dag-node-base';
 import type { IncludeDirective } from './include-node';
 import { isIncludeDirective } from './node-guards';
 
@@ -52,12 +53,57 @@ export function runMayPersistSessions(workflow: {
  * What a provider does with a session an earlier run persisted. Only a fork gives the
  * run its own copy; a provider that resumes in place would let two concurrent runs
  * write into one conversation, so its node starts fresh instead (`'fresh'`). The
- * loader warns on `'fresh'` and rejects `'unsupported'`; the executor continues only
- * on `'fork'`.
+ * executor continues only on `'fork'`.
  */
 export function persistedSessionHandling(
   caps: Pick<ProviderCapabilities, 'sessionResume' | 'sessionFork'>
 ): 'unsupported' | 'fresh' | 'fork' {
   if (!caps.sessionResume) return 'unsupported';
   return caps.sessionFork === true ? 'fork' : 'fresh';
+}
+
+/** What a node's session declaration meets on its resolved provider. */
+export interface SessionCapabilityProblem {
+  level: 'error' | 'warning';
+  message: string;
+}
+
+/**
+ * Whether an agent node's `context: same` or cross-run `persist_session` can work on the
+ * provider it resolves to: an error for a provider without session resume, a warning for
+ * one that resumes in place (each run then starts fresh). The run's capability
+ * preflight refuses on the error, the node's dispatch throws it, and `archon validate`
+ * reports both; the provider is the resolved one, so a tier or `@alias` counts.
+ */
+export function sessionCapabilityProblem(
+  node: DagNode,
+  workflowPersistSessions: boolean,
+  provider: string,
+  caps: Pick<ProviderCapabilities, 'sessionResume' | 'sessionFork'>
+): SessionCapabilityProblem | undefined {
+  if (node.kind !== 'agent') return undefined;
+  const same = isNodeContextSame(node.context);
+  if (!same && !nodeUsesPersistedScope(node, workflowPersistSessions)) return undefined;
+  const handling = persistedSessionHandling(caps);
+  if (handling === 'fork') return undefined;
+  if (same) {
+    return handling === 'unsupported'
+      ? {
+          level: 'error',
+          message: `Node '${node.id}' has context: same but resolved provider '${provider}' does not support sessionResume. Use another context, or a provider with sessionResume capability.`,
+        }
+      : {
+          level: 'warning',
+          message: `Node '${node.id}': provider '${provider}' cannot fork a session, so context: same continues the node's previous loop round but never a session from an earlier run; each run starts fresh.`,
+        };
+  }
+  return handling === 'unsupported'
+    ? {
+        level: 'error',
+        message: `Node '${node.id}' has persist_session: true but resolved provider '${provider}' does not support sessionResume. Remove persist_session, or use a provider with sessionResume capability.`,
+      }
+    : {
+        level: 'warning',
+        message: `Node '${node.id}': provider '${provider}' cannot fork a session, so persist_session never continues an earlier run's session and every run starts fresh. Use a provider with sessionFork, or pass state between runs through artifacts.`,
+      };
 }
