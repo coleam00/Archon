@@ -11,6 +11,9 @@
  * `queued_resume` is a failed run an operator resumed while its resource was full: it waits
  * paused, with its place in the resource's queue (`readCapacityWait`), until a continuation
  * host resumes it (`queuedResume`). It retries what failed, as the operator's resume would have.
+ * Until that resume is admitted it holds what the failed run held, nothing: no checkout, no
+ * item and no place under the run limit, only its queue place. Every read of what live runs
+ * hold leaves it out (`holdsWorkflowPath`, `heldCheckouts`, and core's `queuedResumeCondition`).
  */
 import { z } from 'zod';
 import { readCapacityWait, readSourceRelease } from './run-metadata';
@@ -60,7 +63,7 @@ export function isOperatorPaused(run: Pick<WorkflowRun, 'status' | 'metadata'>):
  * occurrence a continuation host claims it by; undefined for any other run.
  */
 export function queuedResume(
-  run: Pick<WorkflowRun, 'status' | 'metadata'>
+  run: Partial<Pick<WorkflowRun, 'status' | 'metadata'>>
 ): { since: string } | undefined {
   if (run.status !== 'paused' || readPauseCause(run.metadata) !== 'queued_resume') return undefined;
   const wait = readCapacityWait(run.metadata);

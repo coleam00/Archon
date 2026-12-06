@@ -456,6 +456,50 @@ describe('one run of a workflow per item', () => {
     expect((await resumeWorkflowRun(failed)).status).toBe('running');
   });
 
+  test('a queued resume holds no item, so a start queued before it on the item goes first', async () => {
+    const failed = await bindingStart({
+      workflow: 'build',
+      item: 'issue-1',
+      resource: 'pool',
+      overlap: 'queue',
+    });
+    expect(failed.disposition).toMatchObject({ status: 'admitted' });
+    await claimPendingWorkflowRun(failed.runId);
+    await getDatabase().query(
+      "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
+      [failed.runId]
+    );
+    const holders = [];
+    for (const item of ['issue-2', 'issue-3', 'issue-4', 'issue-5', 'issue-6'])
+      holders.push(
+        await bindingStart({ workflow: 'build', item, resource: 'pool', overlap: 'queue' })
+      );
+    const before = await bindingStart({
+      workflow: 'build',
+      item: 'issue-1',
+      resource: 'pool',
+      overlap: 'queue',
+    });
+    expect(before.disposition).toMatchObject({ status: 'queued' });
+    await expect(resumeWorkflowRun(failed.runId)).rejects.toMatchObject({ refusal: 'waiting' });
+    expect((await getWorkflowRun(failed.runId))?.status).toBe('paused');
+    const finish = async (id: string) => {
+      await claimPendingWorkflowRun(id);
+      await end(id);
+    };
+    await finish(String(holders[0]?.runId));
+    // The parked resume does not hold issue-1, so the start queued before it is admitted.
+    expect(await store.drainResourceStarts({ resource: 'pool', hostId: 'host' })).toMatchObject([
+      { status: 'admitted', runId: before.runId },
+    ]);
+    // Its resume takes the item back only once admitted: while the earlier start holds it, it is refused.
+    for (const holder of holders.slice(1)) await finish(holder.runId);
+    await expect(resumeWorkflowRun(failed.runId)).rejects.toMatchObject({
+      name: 'WorkflowItemHeldError',
+      holderRunId: before.runId,
+    });
+  });
+
   test('two claims of one workflow on one item from separate processes admit exactly one', async () => {
     const ids = [await pending('build', 'issue-1'), await pending('build', 'issue-1')];
     await closeDatabase();

@@ -5,6 +5,7 @@
  */
 import { CANCELLED_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { resumeTransition } from '@archon/workflows/resume-transition';
+import { queuedResume } from '@archon/workflows/schemas/pause-cause';
 import { toHydratedTimestamp } from './timestamps';
 import {
   RunFilesRetiredError,
@@ -305,10 +306,15 @@ export async function resumeWorkflowRun(
       // An automatic claim never continues a run holding a live unknown outcome.
       if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
         return { rowCount: 0 };
-      // A paused or running run still holds its item; a failed one gave it up.
+      // A paused or running run still holds its item; a failed one gave it up, and a queued
+      // resume takes it back only when its resume is admitted.
+      const status = workflowRunStatusSchema.parse(prior.status);
+      const releasedItem =
+        status === 'failed' ||
+        queuedResume({ status, metadata: normalizeMetadata(prior.metadata) });
       const held =
-        prior.status === 'failed' && prior.item_id != null
-          ? await heldItemRefusal(query, id, ['failed'])
+        releasedItem && prior.item_id != null
+          ? await heldItemRefusal(query, id, [status])
           : undefined;
       if (held) return { busy: held };
       // A resume needs room unless its tree still counts (`runLimitRefusal`): a failed tree's

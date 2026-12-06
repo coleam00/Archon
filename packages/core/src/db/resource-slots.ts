@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { activeWorkflowPathHolderCondition, liveRunCondition } from './workflow-run-reads';
+import {
+  activeWorkflowPathHolderCondition,
+  liveRunCondition,
+  queuedResumeCondition,
+} from './workflow-run-reads';
 import {
   capacityWaiters,
   recordedResourceCapacity,
@@ -79,7 +83,8 @@ export async function lockAdmission(query: TransactionQuery): Promise<void> {
 }
 
 /**
- * Non-terminal top-level runs on an item, oldest first, for the item rule (`itemHolders`).
+ * Non-terminal top-level runs on an item, oldest first, for the item rule (`itemHolders`). A
+ * queued resume holds no item until its resume is admitted (`queuedResumeCondition`).
  * `itemId` narrows to one item. Read under `lockAdmission`. SQLite is told to read the live runs
  * (`idx_workflow_runs_live`): it would otherwise search `idx_workflow_runs_item_started` by
  * `item_id`, which also holds every terminal run of a long-lived item.
@@ -102,7 +107,7 @@ export async function liveItemRuns(
        ) AS admitted
        FROM remote_agent_workflow_runs w${getDialect().indexedBy('idx_workflow_runs_live')}
       WHERE w.item_id IS NOT NULL AND w.parent_run_id IS NULL
-        AND ${liveRunCondition('w')}${itemId === undefined ? '' : ' AND w.item_id = $1'}
+        AND ${liveRunCondition('w')} AND NOT ${queuedResumeCondition('w')}${itemId === undefined ? '' : ' AND w.item_id = $1'}
       ORDER BY w.started_at, w.id`,
     itemId === undefined ? [] : [itemId]
   );
@@ -242,15 +247,16 @@ async function shareAdmissionWithoutLimit(query: TransactionQuery): Promise<bool
  * run in it is terminal, whatever its runs are doing (pending, running, paused, resumed), so
  * nothing inside the tree can free or lose its place. The one non-terminal run that does not
  * make its tree count is a pending root nothing admitted: a queued or skipped bound start, or
- * a hand start before its claim. A sub-run is admitted when it is created (`createWorkflowRun`
- * asks `runLimitRefusal` for its parent), so a pending sub-run only ever stands in a tree that
- * already counted or took room.
+ * a hand start before its claim; and a queued resume, which counts again once its resume is
+ * admitted, as the failed run it was did not count. A sub-run is admitted when it is created
+ * (`createWorkflowRun` asks `runLimitRefusal` for its parent), so a pending sub-run only ever
+ * stands in a tree that already counted or took room.
  */
 export async function countedTrees(query: TransactionQuery): Promise<string[]> {
   const counted = await query<{ id: string }>(
     `WITH RECURSIVE up(id, parent_run_id, started_at) AS (
        SELECT w.id, w.parent_run_id, w.started_at FROM remote_agent_workflow_runs w
-        WHERE ${liveRunCondition('w')}
+        WHERE ${liveRunCondition('w')} AND NOT ${queuedResumeCondition('w')}
           AND NOT (w.parent_run_id IS NULL AND w.status = 'pending' AND NOT EXISTS (
             SELECT 1 FROM remote_agent_resource_start_requests q
              WHERE q.id = w.id AND q.status = 'admitted'))

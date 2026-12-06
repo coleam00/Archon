@@ -41,6 +41,7 @@ import type { ProcessOwner } from '@archon/paths/process-owner';
 import type { WorkflowResource } from './schemas/resource-name';
 import type { ResumeClaimCursor, ResumeRefusal } from './store';
 import { itemHolder } from './item-hold';
+import { queuedResume } from './schemas/pause-cause';
 import {
   compareCodeUnits,
   hasPriority,
@@ -54,13 +55,8 @@ import {
 import type { StartLimitStanding } from './start-limit';
 
 export type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
-export {
-  capacityWaiters,
-  compareCodeUnits,
-  hasPriority,
-  isQueuedAhead,
-  type QueuePlace,
-} from './resource-queue-order';
+// The queue and waiter order are part of the admission rules every store reads.
+export * from './resource-queue-order';
 
 export function skippedFireNotice(
   receipt: Pick<SourceReceiptInput, 'deliveryId' | 'sourceActor'>,
@@ -408,13 +404,21 @@ export function checkoutKeys(
   return keys;
 }
 
-/** Oldest-first holders contribute launch identities, paths and registered branch aliases. */
+/**
+ * Oldest-first holders contribute launch identities, paths and registered branch aliases. A
+ * queued resume holds none until its resume is admitted (`queuedResume`).
+ */
 export function heldCheckouts(
-  live: Iterable<{ id: string; working_path?: string | null; launch?: PreparedWorkflowLaunch }>,
+  live: Iterable<
+    { id: string; working_path?: string | null; launch?: PreparedWorkflowLaunch } & Partial<
+      Pick<WorkflowRun, 'status' | 'metadata'>
+    >
+  >,
   reusable: readonly ReusableCheckout[] = []
 ): Map<string, string> {
   const held = new Map<string, string>();
   for (const run of live) {
+    if (queuedResume(run)) continue;
     for (const key of checkoutKeys(run.launch, run.working_path, reusable))
       if (!held.has(key)) held.set(key, run.id);
   }

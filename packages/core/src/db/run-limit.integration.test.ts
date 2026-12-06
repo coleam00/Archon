@@ -239,6 +239,42 @@ describe('run limit', () => {
     expect((await store.resumeWorkflowRun(failed.id)).status).toBe('running');
   });
 
+  test('a queued resume takes no room until its resume is admitted, so the start ahead of it drains', async () => {
+    await setRunLimit(1);
+    const one = (prepared = launch()) =>
+      store
+        .admitResourceStart({
+          resource: 'solo',
+          capacity: 1,
+          hostId: 'host',
+          overlap: 'queue',
+          launch: prepared,
+        })
+        .then(disposition => ({ id: prepared.run.id, disposition }));
+    const failed = await one();
+    await store.updateWorkflowRun(failed.id, { status: 'running' });
+    await store.failWorkflowRun(failed.id, 'boom');
+    const holder = await one();
+    const older = await one();
+    expect(older.disposition).toMatchObject({ status: 'queued' });
+    // The holder is gone before any drain; the failed run is resumed and queued behind the older start.
+    await end(holder.id);
+    expect(await refusal(store.resumeWorkflowRun(failed.id))).toMatchObject({
+      blocker: { kind: 'request', id: older.id },
+      refusal: 'waiting',
+    });
+    expect(await status(failed.id)).toBe('paused');
+    expect(await drainHost()).toEqual([older.id]);
+    await end(older.id);
+    const since = (await store.getWorkflowRun(failed.id))?.metadata.capacity_wait as {
+      since: string;
+    };
+    expect(
+      (await store.resumeWorkflowRun(failed.id, { kind: 'queued_resume', since: since.since }))
+        .status
+    ).toBe('running');
+  });
+
   test('hand starts count, with or without a resource, and wait until room frees', async () => {
     await setRunLimit(1);
     const first = await running();

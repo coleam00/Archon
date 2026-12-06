@@ -2922,7 +2922,7 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Resumed */
+        /** @description Resumed, or queued for its resource, which a continuation host starts */
         200: {
           headers: {
             [name: string]: unknown;
@@ -2958,7 +2958,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Resource busy; the run keeps its state */
+        /** @description Resource busy or run limit full; the run keeps its state */
         409: {
           headers: {
             [name: string]: unknown;

@@ -184,6 +184,26 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       ];
       expect(statuses.sort()).toEqual(['paused', 'running']);
     });
+    test('a queued resume holds no checkout, so a start queued before it on that checkout goes first', async () => {
+      const shared = { cwd: '/conformance/queued-resume-checkout' };
+      const id = await admitFailed(start('queue', 'host', 1, shared));
+      const holder = start();
+      expect(await store.admitResourceStart(holder)).toMatchObject({ status: 'admitted' });
+      const before = start('queue', 'host', 1, shared);
+      expect(await store.admitResourceStart(before)).toMatchObject({ status: 'queued' });
+      expect(await rejection(store.resumeWorkflowRun(id))).toMatchObject({ refusal: 'waiting' });
+      await end(holder.launch.run.id);
+      // The parked resume does not hold the checkout, so the earlier start can run in it.
+      expect(await drain()).toEqual([
+        { status: 'admitted', requestId: before.launch.run.id, runId: before.launch.run.id },
+      ]);
+      expect(await rejection(store.resumeWorkflowRun(id, await queuedCursor(id)))).toMatchObject({
+        blocker: { kind: 'run', id: before.launch.run.id },
+        refusal: 'waiting',
+      });
+      await end(before.launch.run.id);
+      expect((await store.resumeWorkflowRun(id, await queuedCursor(id))).status).toBe('running');
+    });
     test('a queued resume can be ended while it waits, and stops counting against capacity', async () => {
       const id = await admitFailed(start());
       const holder = start();

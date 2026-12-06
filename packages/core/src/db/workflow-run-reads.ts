@@ -1,5 +1,6 @@
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
+import { PAUSE_CAUSE_METADATA_KEY } from '@archon/workflows/schemas/pause-cause';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import {
   STALE_PENDING_AGE_MS,
@@ -224,13 +225,24 @@ export function liveRunCondition(alias?: string): string {
   return `${alias === undefined ? '' : `${alias}.`}status IN (${statuses})`;
 }
 
+/**
+ * A queued resume (`queuedResume`) on `alias`: it holds no checkout, item or place under the
+ * run limit until its resume is admitted, so every read of what live runs hold leaves it out
+ * with `NOT` this term.
+ */
+export function queuedResumeCondition(alias?: string): string {
+  const column = (name: string): string => (alias === undefined ? name : `${alias}.${name}`);
+  const cause = getDialect().jsonText(column('metadata'), PAUSE_CAUSE_METADATA_KEY);
+  return `(${column('status')} = 'paused' AND COALESCE(${cause}, '') = 'queued_resume')`;
+}
+
 export function activeWorkflowPathHolderCondition(): string {
   const cutoff =
     getDatabaseType() === 'postgresql'
       ? `NOW() - INTERVAL '${String(STALE_PENDING_AGE_MS)} milliseconds'`
       : `datetime('now', '-${String(Math.floor(STALE_PENDING_AGE_MS / 1000))} seconds')`;
   const statuses = WORKFLOW_PATH_LOCK_STATUSES.map(status => `'${status}'`).join(', ');
-  return `(status IN (${statuses}) OR (status = 'pending' AND started_at > ${cutoff}))`;
+  return `((status IN (${statuses}) AND NOT ${queuedResumeCondition()}) OR (status = 'pending' AND started_at > ${cutoff}))`;
 }
 
 /**
