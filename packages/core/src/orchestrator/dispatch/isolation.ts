@@ -116,33 +116,21 @@ async function resolveNewIsolation(
   }: ForegroundIsolationInput
 ): Promise<ForegroundIsolation | undefined> {
   const { platform, conversationId, conversation, codebase, userId } = scope;
-  const isolationHints = baseOverride
-    ? { ...scope.isolationHints, baseOverride: toBranchName(baseOverride) }
-    : scope.isolationHints;
+  const ownCheckout = adoptionLane?.kind === 'checkout-branch' || baseOverride !== undefined;
   try {
     const result = await validateAndResolveIsolation(
-      // A checkout-branch adoption must not adopt the conversation's existing env:
-      // the resolver short-circuits on `existingEnvId` before hints are read (R7), so a
-      // stale worktree from an earlier run in this conversation would win over the
-      // adopted branch. Null it out — same shape the `stale_cleaned` retry sees.
+      // The resolver short-circuits on `existingEnvId` before hints are read (R7), so the
+      // conversation's existing env would win over a checkout of its own. Null it out —
+      // same shape the `stale_cleaned` retry sees.
       {
         ...conversation,
         codebase_id: codebase.id,
-        ...(adoptionLane?.kind === 'checkout-branch' ? { isolation_env_id: null } : {}),
+        ...(ownCheckout ? { isolation_env_id: null } : {}),
       },
       codebase,
       platform,
       conversationId,
-      adoptionLane?.kind === 'checkout-branch'
-        ? {
-            ...isolationHints,
-            // Unique per dispatch: a shared id would key the reuse lookup to an
-            // earlier adoption's worktree and drop the exact branch on later ones.
-            workflowId: randomUUID(),
-            workflowType: 'task',
-            taskBranch: adoptionLane.taskBranch,
-          }
-        : isolationHints,
+      newIsolationHints(scope.isolationHints, adoptionLane, baseOverride),
       false,
       userId,
       setupRun && preparedAiConfiguration
@@ -184,4 +172,27 @@ async function resolveNewIsolation(
     );
     return undefined;
   }
+}
+
+/**
+ * A checkout-branch adoption and a start cut from its item's landing branch need a
+ * checkout of their own: a worktree an earlier run in this conversation holds was cut from
+ * another base. A landing base also drops the platform's reuse hints (linked issues, a PR
+ * branch), each of which could hand back such a worktree.
+ */
+function newIsolationHints(
+  isolationHints: DispatchScope['isolationHints'],
+  adoptionLane: AdoptionLane | undefined,
+  baseOverride: string | undefined
+): DispatchScope['isolationHints'] {
+  if (adoptionLane?.kind !== 'checkout-branch' && baseOverride === undefined) return isolationHints;
+  return {
+    ...(baseOverride === undefined ? isolationHints : {}),
+    // Unique per dispatch: a shared id would key the reuse lookup to an earlier run's
+    // worktree, dropping an adopted exact branch or the landing base.
+    workflowId: randomUUID(),
+    workflowType: 'task',
+    ...(adoptionLane?.kind === 'checkout-branch' ? { taskBranch: adoptionLane.taskBranch } : {}),
+    ...(baseOverride ? { baseOverride: toBranchName(baseOverride) } : {}),
+  };
 }

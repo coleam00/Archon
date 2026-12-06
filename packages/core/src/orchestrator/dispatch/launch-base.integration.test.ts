@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
- * A chat or API start that supersedes a run on an item is cut from the item's landing
- * branch, as a CLI start is, and an in-place one is refused. Real SQLite and real git:
+ * An API start that supersedes or adopts a run on an item takes the item's landing branch,
+ * as a CLI start does, and one that cannot land is refused. Real SQLite and real git:
  * the base is only proved by the worktree the run executes in.
  */
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
@@ -19,6 +19,7 @@ import { closeDatabase, getDatabase, resetDatabase } from '../../db/connection';
 import { getOrCreateConversation } from '../../db/conversations';
 import { setPlatformPolicies } from '../../platforms/registry';
 import type { Codebase, IPlatformAdapter } from '../../types';
+import { LandingBranchRefusedError } from '../../workflows/item-landing';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { dispatchOrchestratorWorkflow } from '../workflow-dispatch';
 
@@ -87,9 +88,9 @@ function git(cwd: string, args: string[]): void {
   if (done.exitCode !== 0) throw new Error(done.stderr.toString());
 }
 
-function webPlatform(): IPlatformAdapter {
+function platform(dispatch: 'background' | 'foreground'): IPlatformAdapter {
   return {
-    capabilities: { messagePersistence: 'adapter', defaultWorkflowDispatch: 'background' },
+    capabilities: { messagePersistence: 'adapter', defaultWorkflowDispatch: dispatch },
     sendMessage: mock(async () => {}),
     ensureThread: async id => id,
     getStreamingMode: () => 'batch',
@@ -99,21 +100,25 @@ function webPlatform(): IPlatformAdapter {
   };
 }
 
-/** A registered project, an item landing on `feat/order`, and a failed run on that item. */
-async function supersededRunOnItem(): Promise<{ codebase: Codebase; runId: string }> {
+/** A registered project with item WO-1 landing on `branch`. */
+async function projectWithItem(branch = 'feat/order'): Promise<Codebase> {
   const codebase = await createCodebase({
     name: 'project',
     default_cwd: project,
     default_branch: 'main',
   });
-  const { store } = createWorkflowDeps();
-  await store.recordItemLanding({
+  await createWorkflowDeps().store.recordItemLanding({
     projectKey: projectKeyForCodebase(codebase, codebase.default_cwd),
     key: 'WO-1',
-    branch: 'feat/order',
+    branch,
     fromRun: null,
   });
-  const run = await store.createWorkflowRun({
+  return codebase;
+}
+
+/** A failed run on WO-1, with no checkout: something to supersede. */
+async function failedRunOnItem(codebase: Codebase): Promise<string> {
+  const run = await createWorkflowDeps().store.createWorkflowRun({
     workflow_name: 'base-proof',
     codebase_id: codebase.id,
     user_message: 'go',
@@ -123,16 +128,21 @@ async function supersededRunOnItem(): Promise<{ codebase: Codebase; runId: strin
     "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
     [run.id]
   );
-  return { codebase, runId: run.id };
+  return run.id;
 }
 
-async function supersede(codebase: Codebase, runId: string, workflowName: string): Promise<void> {
+async function dispatch(
+  codebase: Codebase,
+  workflowName: string,
+  options: { supersedesRunId?: string; adoptRunId?: string } = {},
+  mode: 'background' | 'foreground' = 'background'
+): Promise<void> {
   const conversation = await getOrCreateConversation('web', crypto.randomUUID(), codebase.id);
   const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
   const definition = workflows.find(entry => entry.workflow.name === workflowName)?.workflow;
   if (!definition) throw new Error(`fixture workflow ${workflowName} did not load`);
   await dispatchOrchestratorWorkflow(
-    webPlatform(),
+    platform(mode),
     conversation.platform_conversation_id,
     conversation,
     codebase,
@@ -140,42 +150,98 @@ async function supersede(codebase: Codebase, runId: string, workflowName: string
     { kind: 'operator' },
     undefined,
     undefined,
-    { supersedesRunId: runId }
+    options
   );
 }
 
-async function settledSuccessor(runId: string): Promise<string> {
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) {
-    const { rows } = await getDatabase().query<{ status: string }>(
-      'SELECT status FROM remote_agent_workflow_runs WHERE adopted_from_run_id = $1',
-      [runId]
-    );
-    const status = rows[0]?.status;
-    if (status === 'completed' || status === 'failed' || status === 'cancelled') return status;
-    await Bun.sleep(25);
-  }
-  throw new Error(`the run superseding ${runId} never settled`);
-}
-
-test('a dispatched supersede of a run on an item is cut from its landing branch', async () => {
-  const { codebase, runId } = await supersededRunOnItem();
-
-  await supersede(codebase, runId, 'base-proof');
-
-  expect(await settledSuccessor(runId)).toBe('completed');
-  expect((await readFile(out, 'utf8')).trim()).toBe('feat/order from-feat');
-}, 60_000);
-
-test('a dispatched supersede that would work in place on an item with a landing branch is refused', async () => {
-  const { codebase, runId } = await supersededRunOnItem();
-
-  await expect(supersede(codebase, runId, 'in-place-proof')).rejects.toThrow('would work in place');
-
-  const { rows } = await getDatabase().query<{ id: string }>(
-    'SELECT id FROM remote_agent_workflow_runs WHERE adopted_from_run_id = $1',
+async function successors(runId: string): Promise<{ id: string; status: string }[]> {
+  const { rows } = await getDatabase().query<{ id: string; status: string }>(
+    'SELECT id, status FROM remote_agent_workflow_runs WHERE adopted_from_run_id = $1',
     [runId]
   );
-  expect(rows).toEqual([]);
+  return [...rows];
+}
+
+/** The status of the one run `where` selects, once it has ended. */
+async function settled(where: string, value: string): Promise<{ id: string; status: string }> {
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    const { rows } = await getDatabase().query<{ id: string; status: string }>(
+      `SELECT id, status FROM remote_agent_workflow_runs WHERE ${where} = $1`,
+      [value]
+    );
+    const run = rows[0];
+    if (run && ['completed', 'failed', 'cancelled'].includes(run.status)) return run;
+    await Bun.sleep(25);
+  }
+  throw new Error(`no run with ${where} = ${value} settled`);
+}
+
+/** `$BASE_BRANCH` as the run reported it, and which branch its checkout holds. */
+async function reported(): Promise<{ base: string; checkout: string }> {
+  const [base = '', checkout = ''] = (await readFile(out, 'utf8')).trim().split(' ');
+  return { base, checkout };
+}
+
+for (const mode of ['background', 'foreground'] as const) {
+  test(`a ${mode} supersede of a run on an item is cut from its landing branch`, async () => {
+    const codebase = await projectWithItem();
+    const runId = await failedRunOnItem(codebase);
+
+    await dispatch(codebase, 'base-proof', { supersedesRunId: runId }, mode);
+
+    expect((await settled('adopted_from_run_id', runId)).status).toBe('completed');
+    expect(await reported()).toEqual({ base: 'feat/order', checkout: 'from-feat' });
+  }, 60_000);
+}
+
+test('an adoption keeps the adopted worktree and proposes against the landing branch', async () => {
+  const codebase = await projectWithItem();
+  // A run on no item, cut from main, whose worktree survives; then put on the item.
+  await dispatch(codebase, 'base-proof');
+  const first = await settled('workflow_name', 'base-proof');
+  expect(first.status).toBe('completed');
+  expect(await reported()).toEqual({ base: 'main', checkout: 'from-base' });
+  await getDatabase().query(
+    `UPDATE remote_agent_workflow_runs SET item_id = (SELECT id FROM remote_agent_items WHERE key = 'WO-1') WHERE id = $1`,
+    [first.id]
+  );
+
+  await dispatch(codebase, 'base-proof', { adoptRunId: first.id });
+
+  expect((await settled('adopted_from_run_id', first.id)).status).toBe('completed');
+  expect(await reported()).toEqual({ base: 'feat/order', checkout: 'from-base' });
+}, 60_000);
+
+test('a supersede whose landing branch is missing on the remote is refused before it starts', async () => {
+  const codebase = await projectWithItem('feat/missing');
+  const runId = await failedRunOnItem(codebase);
+
+  await expect(dispatch(codebase, 'base-proof', { supersedesRunId: runId })).rejects.toBeInstanceOf(
+    LandingBranchRefusedError
+  );
+
+  expect(await successors(runId)).toEqual([]);
   await expect(readFile(out, 'utf8')).rejects.toThrow();
+}, 60_000);
+
+test('a supersede on an item with a landing branch that would work in place is refused', async () => {
+  const codebase = await projectWithItem();
+  const runId = await failedRunOnItem(codebase);
+
+  await expect(
+    dispatch(codebase, 'in-place-proof', { supersedesRunId: runId })
+  ).rejects.toBeInstanceOf(LandingBranchRefusedError);
+
+  expect(await successors(runId)).toEqual([]);
+  await expect(readFile(out, 'utf8')).rejects.toThrow();
+}, 60_000);
+
+test('an in-place start on no item runs in the project checkout on the normal base', async () => {
+  const codebase = await projectWithItem();
+
+  await dispatch(codebase, 'in-place-proof');
+
+  expect((await settled('workflow_name', 'in-place-proof')).status).toBe('completed');
+  expect(await reported()).toEqual({ base: 'main', checkout: 'from-base' });
 }, 60_000);

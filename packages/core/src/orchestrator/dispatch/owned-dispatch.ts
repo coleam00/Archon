@@ -4,7 +4,7 @@ import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import * as db from '../../db/conversations';
 import { withBranchLaunchSource } from '../../workflows/branch-launch-source';
-import { prepareLaunchBase } from '../../workflows/launch-base';
+import { prepareLaunchBase, remoteReadEnv } from '../../workflows/launch-base';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
 import { dispatchBackgroundWorkflow } from './background';
@@ -68,13 +68,20 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   await sendRunStartNotices(scope, workflow);
   if (await offerResumeChoice(scope, workflow, continuation)) return;
 
-  // A fresh run on an item (a supersede or adopt of a run on one) is cut from the item's
-  // landing branch, as a CLI start is; an in-place one is refused before anything is cut.
+  // A fresh run on an item (a supersede or adopt of a run on one) proposes against the
+  // item's landing branch, and a fresh worktree is cut from it, as for a CLI start. The run
+  // works in the project checkout when the workflow it executes (a branch lane's own copy
+  // included) disables worktrees and no adopted worktree carries it; on such an item that
+  // is refused before anything is cut or published. The remote is read as the user the run
+  // works for.
+  const deps = createWorkflowDeps();
   const base = willContinueExistingRun
     ? undefined
-    : await prepareLaunchBase(createWorkflowDeps().store, codebase, {
+    : await prepareLaunchBase(deps.store, codebase, {
         continuedRunId: declaredContinuation?.run.id,
-        inPlace: workflow.worktree?.enabled === false && adoptionLane === undefined,
+        inPlace:
+          workflow.worktree?.enabled === false && executable.adoptedEnvironment === undefined,
+        remoteEnv: () => remoteReadEnv(deps, codebase, scope.userId),
       });
 
   // A fresh run reads repo config from the project's registered checkout, never from a

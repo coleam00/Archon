@@ -354,8 +354,8 @@ export interface IsolationHints {
 
   /**
    * The base a new worktree is cut from, over repo config and the codebase default: the
-   * landing branch of the item the run is on. A reused worktree not based on it is warned
-   * about, as for `baseBranch`.
+   * landing branch of the item the run is on. Only a new worktree takes it, so a caller
+   * that sets it asks for a checkout of its own.
    */
   baseOverride?: BranchName;
 

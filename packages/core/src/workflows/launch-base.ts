@@ -8,6 +8,10 @@ import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { Codebase } from '../schemas/codebase';
 import { projectKeyForCodebase } from '@archon/paths';
+import {
+  resolveWorkflowGithubEnvironment,
+  type WorkflowGithubDeps,
+} from '@archon/workflows/run-credential-env';
 import { refuseInPlaceLanding, resolveRunLanding } from './item-landing';
 
 /** The branch a launch is cut from, and where it came from for a reader. */
@@ -31,8 +35,12 @@ export interface LaunchBaseRequest {
    * cut-from, so it is not in place here.
    */
   inPlace: boolean;
-  /** What the remote read authenticates with; this process's env when unset. */
-  env?: NodeJS.ProcessEnv;
+  /**
+   * What the remote read authenticates with: the launching user's GitHub credential, or
+   * its scrub (`remoteReadEnv`). Called only when the item records a branch, so a start
+   * on no item resolves no credential. This process's env when unset.
+   */
+  remoteEnv?: () => Promise<NodeJS.ProcessEnv>;
 }
 
 type LaunchBaseStore = Pick<
@@ -56,7 +64,7 @@ export async function prepareLaunchBase(
   if (codebase === null) return undefined;
   const item = await launchItem(store, codebase, request);
   if (!item) return undefined;
-  const landing = await resolveRunLanding(store, codebase, item, request.env);
+  const landing = await resolveRunLanding(store, codebase, item, request.remoteEnv);
   if (!landing) return undefined;
   if (request.inPlace) refuseInPlaceLanding(item, landing);
   return {
@@ -79,4 +87,19 @@ async function launchItem(
   if (continuedRunId === undefined) return null;
   const continued = await store.getWorkflowRun(continuedRunId);
   return continued?.item_id ? store.getItem(continued.item_id) : null;
+}
+
+/**
+ * This process's env with `userId`'s GitHub credential, or its scrub, for reading the
+ * remote as the user the run works for rather than as the process that starts it.
+ */
+export async function remoteReadEnv(
+  deps: WorkflowGithubDeps,
+  codebase: Pick<Codebase, 'repository_url'>,
+  userId: string | undefined
+): Promise<NodeJS.ProcessEnv> {
+  const { envVars } = await resolveWorkflowGithubEnvironment(deps, codebase, userId, {
+    envVars: {},
+  });
+  return { ...process.env, ...envVars };
 }
