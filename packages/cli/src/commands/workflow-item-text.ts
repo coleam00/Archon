@@ -122,12 +122,12 @@ function awaitingExecutionText(waiting: NonNullable<ItemRun['awaitingExecution']
  * One run, how to read its result when it has one, and how to start it when it was admitted
  * but no process is running it.
  */
-function runLines(run: ItemRun): string[] {
+function runLines(run: ItemRun, ownRunIds: ReadonlySet<string>): string[] {
   const outcome = run.outcome === null ? '' : ` · authored outcome: ${run.outcome}`;
   const ended = run.completedAt === null ? '' : ` → ${minute(run.completedAt)}`;
   const lines = [
     `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${causeText(run.cause)}`,
-    ...formatUsageReport({ totals: run.spend, coverage: run.spend.coverage }, new Set([run.id])),
+    ...formatUsageReport({ totals: run.spend, coverage: run.spend.coverage }, ownRunIds),
   ];
   // A result can hold at a commit without being readable (a truncated untyped result).
   const holds = run.resultCommit ? `holds at ${run.resultCommit.slice(0, 12)}` : null;
@@ -392,9 +392,10 @@ export function itemReadLines(read: ItemRead, served: ReadonlySet<string>): stri
   const unreadableRuns = read.degraded.flatMap(report =>
     'runId' in report && report.runId !== undefined ? [report.runId] : []
   );
-  // The item's report covers its own runs, the ones it could not read included: a gap on one
-  // of them names a run of this item, not a child of it.
-  const ownRunIds = new Set([...read.runs.map(run => run.id), ...unreadableRuns]);
+  // The read names the runs that are its own, the ones it could not read included: a gap on
+  // one of them names a run of this item, not a child of it, in the item's block and under
+  // the run alike.
+  const ownRunIds = new Set(read.ownRunIds);
   const lines = [
     `Item ${read.item.key} (${read.item.projectKey})${title}`,
     ...itemFactLines(read),
@@ -402,7 +403,7 @@ export function itemReadLines(read: ItemRead, served: ReadonlySet<string>): stri
   ];
   lines.push('', 'Runs:');
   if (read.runs.length === 0) lines.push('  none');
-  for (const run of read.runs) lines.push(...runLines(run));
+  for (const run of read.runs) lines.push(...runLines(run, ownRunIds));
   lines.push(...startSectionLines(read, served));
   lines.push('', 'Links:');
   // Active links first; an ended one stays readable below them.

@@ -2504,6 +2504,7 @@ declare module 'archon:script' {
         };
       };
     };
+    readonly ownRunIds: ReadonlyArray<string>;
     readonly item: {
       readonly id: string;
       readonly projectKey: string;
@@ -3416,6 +3417,7 @@ declare module 'archon:script' {
           };
         };
       };
+      readonly ownRunIds: ReadonlyArray<string>;
       readonly item: {
         readonly id: string;
         readonly projectKey: string;

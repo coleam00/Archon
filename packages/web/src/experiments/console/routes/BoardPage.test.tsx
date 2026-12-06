@@ -40,6 +40,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
     standing: { runId: `run-${key}`, state, pack: stage === null ? null : 'flow' },
     spend: unrecordedSpend(),
+    ownRunIds: [`run-${key}`],
     runs: [
       {
         id: `run-${key}`,

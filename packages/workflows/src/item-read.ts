@@ -326,6 +326,12 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  */
 export const itemReadSchema = z.object({
   spend: recordedSpendSchema,
+  /**
+   * The ids of the item's own runs: the ones `runs` lists and the ones `degraded` names as
+   * unreadable. A gap in `spend` whose `runId` is none of them belongs to a run below one of
+   * them, so a reader that labels a gap by its run can tell an own run from a child.
+   */
+  ownRunIds: z.array(z.string()),
   item: workflowItemSchema,
   standing: itemStandingSchema,
   runs: z.array(itemRunSchema),
@@ -692,11 +698,13 @@ export async function placeItem(
   const found = await readItemRuns(source.store, item.projectKey, item.key);
   if (found === null) return null;
   const own = { values: found.runs, degraded: found.degraded };
-  const tree = new Set([
+  // What the read reports as this item's own, kept apart from the runs below them: the
+  // degraded list it returns holds both, and a reader labels a spend gap by which it is.
+  const ownRunIds = new Set([
     ...own.values.map(run => run.id),
     ...own.degraded.map(report => report.runId),
-    ...found.descendantIds,
   ]);
+  const tree = new Set([...ownRunIds, ...found.descendantIds]);
   const { values, degraded } = install.queue;
   // An ask no run holds belongs to the item it was left on.
   const questions = values
@@ -785,6 +793,7 @@ export async function placeItem(
       });
     return {
       spend: { ...usage.aggregate.totals, coverage: usage.aggregate.coverage },
+      ownRunIds: [...ownRunIds],
       item: found.item,
       standing,
       runs: await Promise.all(

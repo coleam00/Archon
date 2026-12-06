@@ -64,6 +64,7 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
       pack: runs.length === 0 ? null : 'flow',
     },
     spend: unrecordedSpend(),
+    ownRunIds: runs.map(run => run.id),
     runs,
     queued: [],
     skipped: [],

@@ -9334,6 +9334,7 @@ export interface components {
           };
         };
       };
+      ownRunIds: string[];
       item: {
         id: string;
         projectKey: string;
@@ -10590,6 +10591,7 @@ export interface components {
             };
           };
         };
+        ownRunIds: string[];
         item: {
           id: string;
           projectKey: string;

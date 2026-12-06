@@ -252,6 +252,8 @@ test.serial(
     const text = await invoke(host => workflowRunsCommand(host, projectRoot, { item: 'item-1' }));
     expect(text.exitCode).toBe(0);
     expect(text.stdout).toContain('Item item-1');
+    // The item's spend prints in the text read, not only in its JSON.
+    expect(text.stdout).toContain('Usage: cost $0.5');
 
     // A key nothing named is refused; an item named with no run yet reads as one.
     const unknown = await invoke(host =>

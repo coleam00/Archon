@@ -22,6 +22,7 @@ export function itemOn(
       pack: workflow === null ? null : 'Wirasm.archon-software-factory',
     },
     spend: unrecordedSpend(),
+    ownRunIds: [`run-${key}`],
     runs: [
       {
         id: `run-${key}`,

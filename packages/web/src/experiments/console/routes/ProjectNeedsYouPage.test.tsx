@@ -43,6 +43,7 @@ function read(key: string, partOf: string | null = null): ItemRead {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: null },
     standing: { runId: `run-${key}`, state: 'waiting', pack: null },
     spend: unrecordedSpend(),
+    ownRunIds: [],
     runs: [],
     queued: [],
     skipped: [],

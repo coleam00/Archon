@@ -708,6 +708,7 @@ describe('reading an item', () => {
     expect(await readItem(empty, item.projectKey, item.key)).toEqual({
       item,
       spend: { ...aggregateUsageReports([]).totals, coverage: aggregateUsageReports([]).coverage },
+      ownRunIds: [],
       standing: { runId: null, state: 'done', pack: null },
       runs: [],
       queued: [],
@@ -1042,6 +1043,8 @@ describe('reading an item', () => {
     };
     const read = await readItem(broken, item.projectKey, item.key);
     expect(read?.runs.map(row => row.id)).toEqual(['first', 'second']);
+    // The unreadable own run is the item's own; the unreadable child is not.
+    expect(read?.ownRunIds).toEqual(['first', 'second', 'lost-root']);
     expect(read?.questions.map(question => heldRunOf(question)?.id)).toEqual(['child']);
     expect(read?.answers.map(answer => answer.kind !== 'ruling' && answer.runId)).toEqual([
       'first',
