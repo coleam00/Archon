@@ -286,7 +286,7 @@ describe('GitHub setup wizard', () => {
       const value = 'C:\\folder#name\\';
       const content = generateEnvContent({
         ai: { claude: false, codex: false, pi: false, defaultAssistant: undefined },
-        platforms: { github: true, telegram: false, slack: false },
+        platforms: { github: true, slack: false },
         github:
           selectedMode === 'pat'
             ? { mode: 'pat', token: fixture.pat, webhookSecret: value, allowedUsers: '' }

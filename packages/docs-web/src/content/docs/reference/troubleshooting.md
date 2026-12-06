@@ -114,7 +114,7 @@ docker compose logs -f app
 
 **Verify bot token:**
 ```bash
-grep TELEGRAM_BOT_TOKEN /path/to/env-file
+grep SLACK_BOT_TOKEN /path/to/env-file
 ```
 
 **Test with health check:**
@@ -122,6 +122,23 @@ grep TELEGRAM_BOT_TOKEN /path/to/env-file
 curl http://localhost:3090/health
 # Expected: {"status":"ok"}
 ```
+
+## Removed adapter warning
+
+**Symptom:** The server starts normally but logs a `platform.bundled_adapter_removed` warning that names Telegram, Discord, Gitea or GitLab.
+
+**Cause:** Archon no longer bundles those adapters. Slack (through the `chat-slack` plugin) is the only supported chat platform and GitHub the only supported forge. The warning means the variables that used to start the removed adapter are still set:
+
+| Adapter | Variables that trigger the warning |
+| --- | --- |
+| Telegram | `TELEGRAM_BOT_TOKEN` |
+| Discord | `DISCORD_BOT_TOKEN` |
+| GitLab | `GITLAB_TOKEN` and `GITLAB_WEBHOOK_SECRET` |
+| Gitea | `GITEA_URL`, `GITEA_TOKEN` and `GITEA_WEBHOOK_SECRET` |
+
+The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` routes no longer exist. `GITLAB_TOKEN`, `GITLAB_URL`, `GITEA_TOKEN`, `GITEA_URL` and `FORGEJO_URL` still authenticate clones of private repositories on those hosts; see [Authentication environment variables](/reference/variables/#authentication-environment-variables).
+
+**Fix:** Unset `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `GITLAB_WEBHOOK_SECRET` or `GITEA_WEBHOOK_SECRET` in every env source Archon loads, or install a community chat plugin that claims that platform's id (`telegram`, `discord`, `gitlab` or `gitea`), which also silences the notice. To build one, use as a community plugin: follow [Publishing plugins](/guides/publishing-plugins/) and the [chat contract README](https://github.com/coleam00/Archon/blob/dev/packages/chat-contract/README.md), using [`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) as worked examples. Stored conversations from a removed platform stay readable. Resuming a run that started on a removed adapter reports that the adapter was removed.
 
 ## Database Connection Errors
 

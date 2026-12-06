@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
 
+### Removed
+
+- The bundled Telegram, Discord, Gitea and GitLab adapters are gone; Archon now supports Slack (the `chat-slack` plugin) for chat and GitHub for forges. The `/webhooks/gitea` and `/webhooks/gitlab` routes, the Telegram step of `archon setup` and the Telegram check in `archon doctor` are removed. An install that still sets `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `GITLAB_TOKEN` with `GITLAB_WEBHOOK_SECRET`, or `GITEA_URL` with `GITEA_TOKEN` and `GITEA_WEBHOOK_SECRET` boots and logs `platform.bundled_adapter_removed`, which points to the plugin guide and the `plugins/chat-slack` and `plugins/forge-github` examples. `GITLAB_TOKEN`, `GITLAB_URL`, `GITEA_TOKEN`, `GITEA_URL` and `FORGEJO_URL` still authenticate clones. Stored conversations from those platforms still read; resuming a run that started on one reports that its adapter was removed. A community chat plugin can now claim the `telegram`, `discord`, `gitlab` or `gitea` id. This also ends the open-by-default Discord and Telegram allowlist (#6777). (#6782)
+
 ## [0.18.0] - 2026-12-02
 
 Ended runs' files are removed after 14 days by default, the home reports what it holds, item merges are recorded however a change was merged, and an install can limit who starts work with a label.

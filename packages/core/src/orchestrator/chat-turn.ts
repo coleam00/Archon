@@ -383,7 +383,7 @@ async function streamReply(input: ChatTurnInput) {
 }
 
 /**
- * Stream mode: send text chunks immediately for real-time UX (web, Telegram stream).
+ * Stream mode: send text chunks immediately for real-time UX (web, stream-mode chat plugins).
  */
 export async function handleStreamMode(input: ChatTurnInput): Promise<void> {
   const { session, conversationId } = input;
@@ -484,7 +484,7 @@ async function collectBatchChunks(input: ChatTurnInput) {
 
 /**
  * Batch mode: accumulate chunks and filter tool indicators, falling back to the originals.
- * Used by Slack, GitHub, Discord (batch), and CLI.
+ * Used by Slack, GitHub, batch-mode chat plugins, and CLI.
  */
 export async function handleBatchMode(input: ChatTurnInput): Promise<void> {
   const batch = await collectBatchChunks(input);
