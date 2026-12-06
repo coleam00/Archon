@@ -22,9 +22,9 @@ import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorktreeRemovalInProgressError } from '@archon/isolation';
-import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
+import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 
 const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
