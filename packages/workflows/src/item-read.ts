@@ -27,6 +27,7 @@ import { itemActFields } from './schemas/item-act';
 import {
   heldStartUnplacedSchema,
   itemHeldStartSchema,
+  itemPreparingStartSchema,
   unplacedHeldStarts,
 } from './schemas/item-held-start';
 import { operatorPause, operatorPauseSchema } from './schemas/operator-pause';
@@ -309,7 +310,8 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * `archon trigger withdraw <requestId>` withdraws one. `skipped` are its refused starts.
  * `hold` is the install hold while it is set, else null; `held` are the item's trigger
  * starts not yet prepared into `queued` or a run: kept by the hold while it is set, else
- * waiting for their host's next drain. `runLimit`: see `RunLimit`.
+ * waiting for their host's next drain. `preparing` are its trigger starts a process is
+ * preparing now (`itemPreparingStartSchema`). `runLimit`: see `RunLimit`.
  * `degraded` names each part that could not be read: one of the item's own runs, a paused
  * run the queue could not read (`run_unreadable`, by `runId`), a ruling
  * (`ruling_unreadable`, by `rulingId`), a link (`link_unreadable`, by `linkId`), or the
@@ -343,6 +345,7 @@ export const itemReadSchema = z.object({
   skipped: z.array(itemSkippedStartSchema),
   hold: installHoldSchema.nullable(),
   held: z.array(itemHeldStartSchema),
+  preparing: z.array(itemPreparingStartSchema),
   runLimit: runLimitSchema.nullable(),
   startLimits: z.array(itemStartLimitSchema),
   waits: z.array(itemOpenWaitSchema),
@@ -392,6 +395,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'getInstallHold'
       | 'listHeldItemStarts'
       | 'listAllHeldItemStarts'
+      | 'listPreparingStarts'
       | 'listItemStarts'
       | 'getRunLimit'
     >;
@@ -584,20 +588,23 @@ export async function readItem(
 
 /**
  * What an item read takes from the install as a whole, read once for any number of items:
- * the install hold, the unprepared binding starts, the run limit and the attention queue.
- * A holder whose owner is gone is reported on the start held behind it, not as a question.
+ * the install hold, the unprepared and preparing binding starts, the run limit and the
+ * attention queue.
  */
 export async function readInstallFacts(source: ItemReadSource) {
   // Held starts before any item's queued starts and runs, the order a start moves through:
   // one that moves on between two reads shows twice, never in neither.
   const hold = await source.store.getInstallHold();
   const held = await source.store.listAllHeldItemStarts();
+  const preparing = await source.store.listPreparingStarts();
   return {
     hold,
     held,
+    preparing,
     runLimit: await source.store.getRunLimit(),
-    // The one queue reader, so a question here reads as `workflow attention` lists it.
-    queue: splitAttentionRead(await listAttentionQueue({ ...source, ownerLost: undefined })),
+    // The one queue reader, so a question here reads as `workflow attention` lists it,
+    // `owner_lost` included: a run whose owner is gone is the item's to decide on.
+    queue: splitAttentionRead(await listAttentionQueue(source)),
     // Shared by every placement of this read, so a linked item is placed once (`readLinked`).
     linkedDone: new Map<string, boolean>(),
     // By item id, so an item placed as a row and again as a linked item is read once.
@@ -724,6 +731,16 @@ export async function placeItem(
       receivedAt,
     }));
   const unplacedHeld = unplacedHeldStarts(install.held, item.key);
+  const preparing = install.preparing
+    .filter(start => start.item?.id === item.id)
+    .map(({ receiptId, bindingId, hostId, workflow, ownerId, claimedAt }) => ({
+      receiptId,
+      bindingId,
+      hostId,
+      workflow,
+      ownerId,
+      claimedAt,
+    }));
   const reading = install.itemReads.get(item.id) ?? readPlacementFacts(source, item);
   install.itemReads.set(item.id, reading);
   const placing = await reading;
@@ -768,7 +785,8 @@ export async function placeItem(
   const standing = itemStanding({
     runs: own.values,
     queued: queuedStarts,
-    held,
+    // A start being prepared waits for admission as a held one does.
+    held: [...held, ...preparing],
     waits,
     questions,
     // A merge row that does not read still says the change merged.
@@ -833,6 +851,7 @@ export async function placeItem(
       skipped,
       hold,
       held,
+      preparing,
       runLimit: runLimit && { limit: runLimit.limit, live: runLimit.live },
       startLimits: await withLimitBindings(startLimits.limits, source.limitBindings),
       waits,

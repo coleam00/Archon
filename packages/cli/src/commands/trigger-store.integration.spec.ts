@@ -865,6 +865,7 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
         status: 'rejected',
         error: 'launch_preparation_failed',
         forgeRefusal,
+        refusal: null,
       },
     ]);
   } finally {

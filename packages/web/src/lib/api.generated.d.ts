@@ -9436,6 +9436,14 @@ export interface components {
         workflow: string | null;
         receivedAt: string;
       }[];
+      preparing: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        ownerId: string;
+        claimedAt: string;
+      }[];
       runLimit: {
         limit: number;
         live: number;
@@ -10513,6 +10521,14 @@ export interface components {
           hostId: string | null;
           workflow: string | null;
           receivedAt: string;
+        }[];
+        preparing: {
+          receiptId: string;
+          bindingId: string;
+          hostId: string | null;
+          workflow: string | null;
+          ownerId: string;
+          claimedAt: string;
         }[];
         runLimit: {
           limit: number;

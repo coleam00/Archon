@@ -10,6 +10,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { readItem } from '@archon/workflows/item-read';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
@@ -133,4 +134,55 @@ test('a binding whose preparer is gone is listed with its recovery, and only the
     [identity.receiptId]
   );
   expect(row.rows[0]?.preparation_process ?? null).toBeNull();
+});
+
+test('the item read lists a binding being prepared, and stands stopped once its preparer is gone', async () => {
+  const store = createWorkflowStore();
+  const source = attentionQueueSource(store, {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+  });
+  const codebaseId = crypto.randomUUID();
+  await getDatabase().query(
+    `INSERT INTO remote_agent_codebases (id, name, default_cwd, ai_assistant_type) VALUES ($1, 'test', $2, 'claude')`,
+    [codebaseId, root]
+  );
+  const earlier = await store.createWorkflowRun({
+    workflow_name: 'plan',
+    user_message: '',
+    codebase_id: codebaseId,
+    item_key: 'issue-1',
+  });
+  await store.claimPendingWorkflowRun(earlier.id);
+  await store.completeWorkflowRun(earlier.id, { duration_ms: 1 });
+  const item = await store.getItem(String(earlier.item_id));
+  const read = () => readItem(source, String(item?.projectKey), 'issue-1');
+  const identity = await claimed(store);
+
+  // Its preparer may be alive: the start is on the item with its owner, and the item is queued.
+  await setPreparer(identity.receiptId, null);
+  const preparing = {
+    receiptId: identity.receiptId,
+    bindingId: 'build',
+    hostId: 'host',
+    workflow: 'build',
+    ownerId: identity.ownerId,
+    claimedAt: expect.any(String),
+  };
+  expect(await read()).toMatchObject({
+    standing: { state: 'queued' },
+    preparing: [preparing],
+    questions: [],
+  });
+
+  // Once this process can prove the preparer gone, attention lists it and the item needs someone.
+  await setPreparer(identity.receiptId, {
+    host: hostname(),
+    pid: await exitedPid(),
+    instance: 'x',
+  });
+  expect(await read()).toMatchObject({
+    standing: { state: 'stopped' },
+    preparing: [preparing],
+    questions: [expect.objectContaining({ kind: 'preparation_lost' })],
+  });
 });

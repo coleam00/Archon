@@ -37,6 +37,8 @@ import type { WorkflowRun } from './schemas/workflow-run';
  * or it waits for a scheduled resume) does not fail the item.
  *
  * `state`, the first that holds:
+ * - `stopped`, when attention lists work on the item whose owner is provably gone
+ *   (`owner_lost`, `preparation_lost`); `runId` names the run attention names, when one does.
  * - `running`: a run of the item is running.
  * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
  *   outside Archon.
@@ -104,14 +106,17 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => ['pending', 'running', 'paused'].includes(run.status));
-  // A stop and a refused start take no answer: they need a decision, so they do not make the
-  // item wait. Every other question is one the item waits on.
-  const needsDecision = (kind: string): boolean => kind === 'stopped' || kind === 'refused_start';
+  // A stop, a refused start and lost ownership take no answer: they need a decision, so they
+  // do not make the item wait. Every other question is one the item waits on.
+  const needsDecision = (kind: string): boolean =>
+    kind === 'stopped' || kind === 'refused_start' || ownerGone(kind);
   const stops = facts.questions.filter(question => needsDecision(question.kind));
   const asked = facts.questions.some(question => !needsDecision(question.kind));
   const at = live.at(-1) ?? steps.at(-1);
   const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
+  const lost = facts.questions.find(question => ownerGone(question.kind));
   const state = ((): ItemStanding['state'] => {
+    if (lost !== undefined) return 'stopped';
     if (status('running')) return 'running';
     if (status('paused') || asked || facts.waits.length > 0) return 'waiting';
     if (status('pending') || facts.queued.length > 0 || facts.held.length > 0) return 'queued';
@@ -125,11 +130,12 @@ export function itemStanding(facts: {
   })();
   // A failed item stands at the run its stop names, which may be an observing run, or one a
   // later run followed when its outcome is unknown.
-  const failedId = state === 'failed' ? failedStop?.stoppedIn?.runId : undefined;
-  const standingAt = failedId === undefined ? at : runs.find(run => run.id === failedId);
+  // An item whose owner is gone stands at the run attention names, when one does.
+  const namedId = state === 'failed' ? failedStop?.stoppedIn?.runId : lost?.run?.id;
+  const standingAt = namedId === undefined ? at : runs.find(run => run.id === namedId);
   const keys = runs.map(runPackKey).filter(key => key !== null);
   const pack = (standingAt === undefined ? null : runPackKey(standingAt)) ?? keys.at(-1) ?? null;
-  return { runId: failedId ?? at?.id ?? null, state, pack };
+  return { runId: namedId ?? at?.id ?? null, state, pack };
 }
 
 /**
@@ -137,7 +143,18 @@ export function itemStanding(facts: {
  * failure it carries and the run that stopped the item.
  */
 type StandingQuestion = Pick<AttentionQueueItem, 'kind'> &
-  Partial<Pick<StoppedQueueItem, 'failed' | 'stoppedIn'>>;
+  Partial<Pick<StoppedQueueItem, 'failed' | 'stoppedIn'>> &
+  Partial<Pick<Extract<AttentionQueueItem, { kind: 'owner_lost' }>, 'run'>>;
+
+/**
+ * A question attention lists because the process that owned the work is provably gone: a run
+ * or admitted start no process runs (`owner_lost`), or a binding whose preparer died
+ * (`preparation_lost`). The store still says the work runs or prepares, but nothing moves it
+ * until an operator resumes, abandons, executes or recovers it.
+ */
+function ownerGone(kind: string): boolean {
+  return kind === 'owner_lost' || kind === 'preparation_lost';
+}
 
 /**
  * `done` or `resting` when a merge, the item's parts or an end that holds decide where an item

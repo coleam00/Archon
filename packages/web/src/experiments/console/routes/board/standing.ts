@@ -130,18 +130,9 @@ export function decisionReason(
 ): string {
   const run = standingRun(read);
   const stage = run === undefined ? 'A run' : stageOf(run);
-  if (read.standing.state === 'failed') {
-    // The run that failed is the one its stop names: a run that failed with an unknown
-    // outcome stays listed after a later run on the item, which `standing.runId` names.
-    const failedId = read.questions.find(
-      question => question.kind === 'stopped' && question.failed !== undefined
-    );
-    const failed =
-      failedId?.kind === 'stopped'
-        ? read.runs.find(entry => entry.id === failedId.stoppedIn.runId)
-        : undefined;
-    return `${failed === undefined ? stage : stageOf(failed)} failed`;
-  }
+  if (read.standing.state === 'failed') return `${failedStage(read, stageOf) ?? stage} failed`;
+  const gone = ownerGoneReason(read, stage);
+  if (gone !== undefined) return gone;
   const [stop] = read.questions.flatMap(question =>
     question.kind === 'stopped' ? [question] : []
   );
@@ -158,6 +149,37 @@ export function decisionReason(
   };
   const ended = `${stage} ended ${how(stopped, stop.stoppedIn.outcome)} and nothing followed`;
   return stop.summary === null ? ended : `${ended}: ${stop.summary}`;
+}
+
+/**
+ * The stage of the run a failed item's stop names: a run that failed with an unknown outcome
+ * stays listed after a later run on the item. Undefined when the item's runs do not hold it.
+ */
+function failedStage(
+  read: ItemRead,
+  stageOf: (run: ItemRead['runs'][number]) => string
+): string | undefined {
+  for (const question of read.questions) {
+    if (question.kind !== 'stopped' || question.failed === undefined) continue;
+    const failed = read.runs.find(entry => entry.id === question.stoppedIn.runId);
+    return failed === undefined ? undefined : stageOf(failed);
+  }
+  return undefined;
+}
+
+/**
+ * Why the item needs someone when attention found the process that owned its work gone:
+ * nothing moves it until an operator acts. Undefined when no such question is open.
+ */
+function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
+  for (const question of read.questions) {
+    if (question.kind === 'owner_lost')
+      return question.start === undefined
+        ? `${stage} lost the process running it`
+        : `${stage} was admitted and no process runs it`;
+    if (question.kind === 'preparation_lost') return 'A start lost the process preparing it';
+  }
+  return undefined;
 }
 
 export const runPath = (projectId: string, runId: string): string =>
