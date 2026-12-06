@@ -125,6 +125,18 @@ export const credentialSpecSchema = z.object({
 export type CredentialSpec = z.infer<typeof credentialSpecSchema>;
 
 /**
+ * Whether `env` holds a non-blank value under a name the spec declares its agent reads.
+ * Every surface that reports install-env credentials asks this, so a provider's env
+ * names live only on its spec. Reads presence only; the value never leaves `env`.
+ */
+export function hasInstallCredentialEnv(
+  spec: Pick<CredentialSpec, 'envVars'>,
+  env: Readonly<Record<string, string | undefined>>
+): boolean {
+  return (spec.envVars ?? []).some(name => Boolean(env[name]?.trim()));
+}
+
+/**
  * An agent's credential catalog. `static` lists the vendors up front
  * (Claude/Codex/Pi); `dynamic` means the set is only knowable at runtime, so
  * the agent resolves its own credentials and Archon stores none for it.

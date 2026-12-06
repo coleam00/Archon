@@ -388,7 +388,7 @@ Use the same profiles you deployed with. The app applies schema changes on start
 
 ### App exits with `no_ai_credentials`
 
-The server found no Claude credential and no Codex credential. Set `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_API_KEY`, or `ARCHON_CODEX_ID_TOKEN` with `ARCHON_CODEX_ACCESS_TOKEN`. See [AI credentials](#ai-credentials).
+The server found no Claude credential and no Codex credential. Set one of the names Claude reads (`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_API_KEY`, `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`), `CODEX_API_KEY`, or `ARCHON_CODEX_ID_TOKEN` with `ARCHON_CODEX_ACCESS_TOKEN`. The log's `checked` field lists every name the check accepts. See [AI credentials](#ai-credentials).
 
 ### Caddy fails with "not a directory"
 

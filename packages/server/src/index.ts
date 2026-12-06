@@ -11,9 +11,9 @@ import '@archon/paths/strip-cwd-env-boot';
 // ESM dependencies evaluate before this module's body reads configuration.
 import { envPath } from './boot/load-env';
 import { BUNDLED_IS_BINARY, getArchonEnvPath } from '@archon/paths';
-// Pure env→bool boot helper (zero deps) — safe to import before the heavier
-// application imports below. Decides the Claude global-auth sentinel posture.
+// Pure env→bool boot helper. Decides the Claude global-auth sentinel posture.
 import {
+  CLAUDE_BOOT_CHECKED,
   shouldDefaultClaudeGlobalAuth,
   hasClaudeBootAuthPosture,
 } from './boot/claude-auth-posture';
@@ -376,13 +376,13 @@ async function requireAiCredentials(): Promise<void> {
     getLog().fatal(
       {
         checked: {
-          claude: ['CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_USE_GLOBAL_AUTH'],
+          claude: CLAUDE_BOOT_CHECKED,
           codex: CODEX_BOOT_CHECKED,
         },
         hints: [
           'Set CLAUDE_USE_GLOBAL_AUTH=true in .env (requires `claude /login` first)',
           'Or set CLAUDE_API_KEY in .env',
-          `Or set ${CODEX_BOOT_CHECKED.join(' + ')} in .env`,
+          `Or set ${CODEX_BOOT_CHECKED.join(' or ')} in .env`,
           'See .env.example for all options',
         ],
         envFile: BUNDLED_IS_BINARY ? getArchonEnvPath() : envPath,
@@ -393,10 +393,7 @@ async function requireAiCredentials(): Promise<void> {
   }
 
   if (!hasClaudeCredentials) {
-    getLog().warn(
-      { checked: ['CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_USE_GLOBAL_AUTH'] },
-      'claude_credentials_missing'
-    );
+    getLog().warn({ checked: CLAUDE_BOOT_CHECKED }, 'claude_credentials_missing');
   }
   if (!hasCodexCredentials) {
     getLog().warn({ checked: CODEX_BOOT_CHECKED }, 'codex_credentials_missing');

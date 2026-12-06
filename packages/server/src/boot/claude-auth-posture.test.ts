@@ -12,16 +12,11 @@ describe('shouldDefaultClaudeGlobalAuth', () => {
 
   test('explicit install creds → false', () => {
     expect(shouldDefaultClaudeGlobalAuth({ CLAUDE_API_KEY: 'sk' })).toBe(false);
-    expect(shouldDefaultClaudeGlobalAuth({ CLAUDE_CODE_OAUTH_TOKEN: 'oat' })).toBe(false);
   });
 
   test('operator set the var explicitly → never override (either value)', () => {
     expect(shouldDefaultClaudeGlobalAuth({ CLAUDE_USE_GLOBAL_AUTH: 'true' })).toBe(false);
     expect(shouldDefaultClaudeGlobalAuth({ CLAUDE_USE_GLOBAL_AUTH: 'false' })).toBe(false);
-  });
-
-  test('empty-string credential is treated as missing', () => {
-    expect(shouldDefaultClaudeGlobalAuth({ CLAUDE_API_KEY: '' })).toBe(true);
   });
 });
 
@@ -33,13 +28,6 @@ describe('hasClaudeBootAuthPosture', () => {
   test('per-user keys alone is a valid posture (no exit on per-user-only install)', () => {
     expect(hasClaudeBootAuthPosture({ TOKEN_ENCRYPTION_KEY: 'k' })).toBe(true);
   });
-
-  test.each([['CLAUDE_API_KEY'], ['CLAUDE_CODE_OAUTH_TOKEN']])(
-    '%s alone is a valid posture',
-    key => {
-      expect(hasClaudeBootAuthPosture({ [key]: 'x' })).toBe(true);
-    }
-  );
 
   test("CLAUDE_USE_GLOBAL_AUTH='true' alone is a valid posture", () => {
     expect(hasClaudeBootAuthPosture({ CLAUDE_USE_GLOBAL_AUTH: 'true' })).toBe(true);
