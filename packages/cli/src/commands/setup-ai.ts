@@ -20,7 +20,7 @@ import {
   BUNDLED_VERSION,
   getPluginsPath,
 } from '@archon/paths';
-import { readConfigFileAtSync } from '@archon/core/config/config-file';
+import { logConfigWarnings, readConfigFileAtSync } from '@archon/core/config/config-file';
 import type { GlobalConfig } from '@archon/core/config';
 import { setInstallDefault } from './ai';
 import { DEFAULT_CHAT_MODEL_OPTIONS } from './setup-model-options';
@@ -52,7 +52,9 @@ const CUSTOM_MODEL = '__custom__';
  */
 function readInstallConfig(configPath: string): GlobalConfig | undefined {
   try {
-    return readConfigFileAtSync(configPath, 'global')?.config;
+    const read = readConfigFileAtSync(configPath, 'global');
+    if (read) logConfigWarnings(configPath, 'global', read.warnings);
+    return read?.config;
   } catch (error) {
     log.warning(
       `Could not load ${configPath} (${(error as Error).message}), so setup shows no saved value from it.`

@@ -12,6 +12,7 @@ import {
   buildDefaultModelChoices,
   confirmModelTiers,
   readInstallDefaultModel,
+  readInstallTiersConfigured,
   selectSetupProviders,
   writeInstallDefaults,
 } from './setup-ai';
@@ -147,9 +148,19 @@ describe('readInstallDefaultModel (#1999)', () => {
     ).toBeUndefined();
   });
 
-  it('returns undefined (not a throw) on malformed YAML', () => {
-    // Best-effort hint read: a hand-edited broken config must not break setup.
-    expect(readInstallDefaultModel('claude', configAt(':: not yaml ::\n\t{ nope'))).toBeUndefined();
+  it.each([
+    ':: not yaml ::\n\t{ nope',
+    'store: postgres\nassistants:\n  claude:\n    model: opus\n',
+  ])('reports a file that does not load, naming it, and shows no saved value: %j', content => {
+    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
+    const path = configAt(content);
+    try {
+      expect(readInstallDefaultModel('claude', path)).toBeUndefined();
+      expect(readInstallTiersConfigured(path)).toBe(false);
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining(path));
+    } finally {
+      warning.mockRestore();
+    }
   });
 });
 

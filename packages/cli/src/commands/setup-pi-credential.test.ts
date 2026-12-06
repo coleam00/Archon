@@ -135,6 +135,21 @@ describe('reconcilePiCredential', () => {
     );
   });
 
+  it('reports a repository config the schema refuses and does not count its key', async () => {
+    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
+    spies.push(warning);
+    // Valid YAML, but a repository file may not set assistants.pi.env, so it does not load.
+    writeFileSync(
+      join(repo, '.archon', 'config.yaml'),
+      'env:\n  XAI_API_KEY: repo\nassistants:\n  pi:\n    env:\n      OTHER: x\n'
+    );
+    expect(await reconcilePiCredential(login(), target(), {})).toEqual([]);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(warning).toHaveBeenCalledWith(
+      expect.stringContaining(join(repo, '.archon', 'config.yaml'))
+    );
+  });
+
   it('does not count an empty value as a key', async () => {
     writeFileSync(join(home, '.env'), 'XAI_API_KEY=\n');
     expect(await reconcilePiCredential(login(), target(), { XAI_API_KEY: '  ' })).toEqual([]);

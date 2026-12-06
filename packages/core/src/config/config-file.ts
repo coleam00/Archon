@@ -27,6 +27,8 @@ import {
 } from './config-validation';
 
 export type { ConfigFileScope };
+// The errors a read throws, for callers that import only this module.
+export { ConfigParseError, InvalidConfigError };
 
 export interface ConfigWarning {
   /** Dotted key path, such as `concurrency.maxConversationz`. */
@@ -272,10 +274,16 @@ export function readConfigFileAtSync(
 
 /**
  * The `forge:` block of the install config at `configPath`, read through the file schema,
- * for `hostForgeDiscovery`; `@archon/forge` validates the block itself. `{}` when absent.
+ * for `hostForgeDiscovery`; `@archon/forge` validates the block itself. `{}` when the file
+ * or the block is absent. Logs the file's warnings once per process, as the loader does.
  */
 export async function readForgeBlock(configPath: string): Promise<unknown> {
-  return (await readConfigFileAt(configPath, 'global'))?.config.forge ?? {};
+  const read = await readConfigFileAt(configPath, 'global');
+  if (read === undefined) return {};
+  logConfigWarnings(configPath, 'global', read.warnings);
+  // Only an absent block defaults; an explicit `forge:` with nothing under it reaches the
+  // forge schema, which refuses it, so a placeholder never turns on default discovery.
+  return read.config.forge === undefined ? {} : read.config.forge;
 }
 
 /** Describe a warning for an operator: the key path and why it does nothing. */

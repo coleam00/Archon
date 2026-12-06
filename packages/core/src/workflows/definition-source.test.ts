@@ -256,7 +256,27 @@ describe("a run's definitions", () => {
       /\.archon\/config\.yaml, the copy on origin\/dev, is invalid.*not valid YAML/
     );
     write(checkout, '.archon/config.yaml', 'commands: [\n');
-    expect((await refusal(checkout)).message).toMatch(/\.archon\/config\.yaml' is not valid YAML/);
+    const local = (await refusal(checkout)).message;
+    expect(local).toContain(join(checkout, '.archon', 'config.yaml'));
+    expect(local).toContain('not valid YAML');
+  });
+
+  test('refuse a config path that cannot be read, rather than read it as no command folder', async () => {
+    const { checkout } = project();
+    rmSync(join(checkout, '.archon', 'config.yaml'));
+    mkdirSync(join(checkout, '.archon', 'config.yaml'));
+    expect(await compose(checkout).catch((caught: unknown) => caught)).toBeInstanceOf(Error);
+  });
+
+  test("read the commands of an uncommitted repair's folder over a base config that is not valid YAML", async () => {
+    const { checkout, upstream } = project();
+    land(upstream, {
+      '.archon/config.yaml': 'commands: [\n',
+      'custom/fix.md': 'fix command\n',
+    });
+    git(checkout, 'pull', '-q', '--ff-only');
+    write(checkout, '.archon/config.yaml', 'commands:\n  folder: custom\n');
+    expect((await compose(checkout)).read('custom/fix.md')).toBe('fix command\n');
   });
 
   test('take a local change the base made identically', async () => {

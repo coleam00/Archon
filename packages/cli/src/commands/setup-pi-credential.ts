@@ -13,7 +13,11 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { cancel, confirm, isCancel, log, note, select } from '@clack/prompts';
 import { parse as parseDotenv } from 'dotenv';
-import { type ConfigFileScope, readConfigFileAtSync } from '@archon/core/config/config-file';
+import {
+  type ConfigFileScope,
+  logConfigWarnings,
+  readConfigFileAtSync,
+} from '@archon/core/config/config-file';
 import { getArchonHome } from '@archon/paths';
 import { resolveScopedEnvPath } from './setup-env';
 import { cancelSetup, exitSetup, type SetupConfig } from './setup-shared';
@@ -36,7 +40,9 @@ function readEnvFile(path: string): Record<string, string> {
  */
 function readConfigFile(path: string, scope: ConfigFileScope): unknown {
   try {
-    return readConfigFileAtSync(path, scope)?.config;
+    const read = readConfigFileAtSync(path, scope);
+    if (read) logConfigWarnings(path, scope, read.warnings);
+    return read?.config;
   } catch (error) {
     log.warning(
       `Could not load ${path} (${(error as Error).message}), so setup could not check it for a key.`

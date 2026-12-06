@@ -1,5 +1,4 @@
 import { readForgeBlock } from '@archon/core/config/config-file';
-import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
 import type { Codebase } from '@archon/core';
@@ -66,7 +65,7 @@ export function hostForgeAccess(
     discover: async () =>
       discoverPlugins(
         await hostForgeDiscovery(env, {
-          readConfig: () => readForgeBlock(getArchonConfigPath(getArchonHome(env))),
+          readConfig: readForgeBlock,
         })
       ),
     dispatch: (request, options) => dispatchForge(request, { ...options, env }),

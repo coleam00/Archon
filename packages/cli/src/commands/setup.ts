@@ -37,6 +37,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { type Document, isScalar, parseDocument, Scalar, YAMLMap } from 'yaml';
 import { parseConfigMapping } from '@archon/core/config/config-file';
+import { yamlTextReadsAs } from '@archon/core/config';
 import { copyArchonSkill } from './skill';
 import {
   SetupExit,
@@ -551,12 +552,19 @@ async function installProjectSkill(
 }
 
 /**
- * Return `existing` config text with `docs.path` set, or null when a real `docs` key
- * already exists. Comments and other content are preserved.
+ * `existing` config text with `docs.path` set, keeping comments and other content. Not
+ * written when a real `docs` key already exists, or when the edited text would read back
+ * with any other value changed (the editor and the loader's parser can disagree, as on a
+ * `%YAML 1.1` sexagesimal number).
  */
-function withDocsPath(existing: string, configPath: string, docsPath: string): string | null {
+function withDocsPath(
+  existing: string,
+  configPath: string,
+  docsPath: string
+): { kind: 'written'; text: string } | { kind: 'docs-exists' } | { kind: 'would-change' } {
   // Read as the loader reads it, so aliases, merges and complex keys resolve the same way.
-  if (Object.hasOwn(parseConfigMapping(existing, configPath, 'repo'), 'docs')) return null;
+  const current = parseConfigMapping(existing, configPath, 'repo');
+  if (Object.hasOwn(current, 'docs')) return { kind: 'docs-exists' };
 
   const document: Document = parseDocument(existing, { uniqueKeys: false });
   if (document.errors.length > 0) throw document.errors[0];
@@ -572,7 +580,10 @@ function withDocsPath(existing: string, configPath: string, docsPath: string): s
   const docs = new YAMLMap(document.schema);
   docs.set('path', path);
   document.set('docs', docs);
-  return document.toString();
+  const text = document.toString();
+  return yamlTextReadsAs(text, { ...current, docs: { path: docsPath } })
+    ? { kind: 'written', text }
+    : { kind: 'would-change' };
 }
 
 /** Optionally record a non-default docs directory in `<repo>/.archon/config.yaml`. */
@@ -595,13 +606,14 @@ export async function configureDocsPath(repoPath: string): Promise<void> {
     const configPath = join(archonDir, 'config.yaml');
     const existing = existsSync(configPath) ? readFileSync(configPath, 'utf-8') : '';
     const updated = withDocsPath(existing, configPath, docsPath.trim());
-    if (updated !== null) {
-      writeFileSync(configPath, updated);
+    if (updated.kind === 'written') {
+      writeFileSync(configPath, updated.text);
     } else {
-      note(
-        `A "docs:" key already exists in ${configPath}.\nEdit it manually to set path: ${docsPath.trim()}`,
-        'Docs path not written'
-      );
+      const reason =
+        updated.kind === 'docs-exists'
+          ? `A "docs:" key already exists in ${configPath}.`
+          : `Adding docs to ${configPath} would change another setting as it reads back.`;
+      note(`${reason}\nEdit it manually to set path: ${docsPath.trim()}`, 'Docs path not written');
     }
   } catch (err) {
     cancel(`Could not write docs config: ${(err as NodeJS.ErrnoException).message}`);

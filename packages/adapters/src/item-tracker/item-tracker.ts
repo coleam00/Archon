@@ -13,7 +13,6 @@
  * more instead.
  */
 import { readForgeBlock } from '@archon/core/config/config-file';
-import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
 import { currentProcessOwner, type ProcessOwner } from '@archon/paths/process-owner';
@@ -88,7 +87,7 @@ export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): Item
   let options: Promise<Parameters<typeof dispatchForge>[1]> | undefined;
   const discovery = (): Promise<Parameters<typeof dispatchForge>[1]> => {
     options ??= hostForgeDiscovery(env, {
-      readConfig: () => readForgeBlock(getArchonConfigPath(getArchonHome(env))),
+      readConfig: readForgeBlock,
     }).then(found => ({ ...found, credentialEnv: env }));
     return options;
   };
