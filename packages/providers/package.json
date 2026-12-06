@@ -7,7 +7,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
-    "./run-config": "./src/shared/run-config.ts",
     "./credential-catalog": "./src/credential-catalog.ts",
     "./claude/provider": "./src/claude/provider.ts",
     "./claude/config": "./src/claude/config.ts",
@@ -33,7 +32,8 @@
     "./pi/descriptor": "./src/community/pi/descriptor.ts",
     "./pi/auth-path-env": "./src/community/pi/auth-path-env.ts",
     "./pi": "./src/community/pi/index.ts",
-    "./in-process": "./src/in-process.ts"
+    "./in-process": "./src/in-process.ts",
+    "./descriptor-registration": "./src/descriptor-registration.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"

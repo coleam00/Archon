@@ -3,7 +3,11 @@
  * scoping), the reasoning effort, the output schema and the prompt with its folded-in
  * system prompt.
  */
-import { clampEffort, normalizeJsonSchemaForOpenAiStrict } from '@archon/provider-contract';
+import {
+  clampEffort,
+  normalizeJsonSchemaForOpenAiStrict,
+  systemPromptText,
+} from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 import type {
   CodexProviderDefaults,
@@ -272,11 +276,10 @@ export function buildOutputSchema(requestOptions?: SendQueryOptions): {
 }
 
 /**
- * Fold the request/node-level systemPrompt into the user prompt, separated by the
+ * Fold the request's systemPrompt into the user prompt, separated by the
  * same `---` delimiter augmentPromptForJsonSchema uses. See issue #1837.
  *
- * Precedence mirrors the Pi provider: request-level systemPrompt wins over
- * node-level, which wins over `appendSystemPrompt`. Codex cannot extend its
+ * A systemPrompt wins over `appendSystemPrompt`. Codex cannot extend its
  * own system prompt, so appended instructions are folded in the same way.
  *
  * The prepend intentionally repeats on EVERY turn, including resumed
@@ -285,15 +288,11 @@ export function buildOutputSchema(requestOptions?: SendQueryOptions): {
  * systemPrompt on every query.
  */
 export function buildEffectivePrompt(prompt: string, requestOptions?: SendQueryOptions): string {
-  const raw =
-    requestOptions?.systemPrompt ??
-    requestOptions?.nodeConfig?.systemPrompt ??
-    requestOptions?.appendSystemPrompt;
-  if (raw === undefined) {
-    return prompt;
-  }
-  const systemText = Array.isArray(raw) ? raw.join('\n\n') : raw;
-  if (systemText.trim() === '') {
+  const systemText =
+    requestOptions?.systemPrompt !== undefined
+      ? systemPromptText(requestOptions.systemPrompt)
+      : requestOptions?.appendSystemPrompt;
+  if (systemText === undefined || systemText.trim() === '') {
     return prompt;
   }
   return `${systemText}\n\n---\n\n${prompt}`;

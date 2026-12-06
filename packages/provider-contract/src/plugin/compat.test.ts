@@ -1,15 +1,15 @@
 import { expect, test } from 'bun:test';
 import { z } from 'zod';
-import { providerChunkSchema, type ProviderChunk } from '../events';
+import type { ProviderChunk } from '../events';
 import { connectProvider } from './connect';
-import baseline from './fixtures/protocol-4-baseline.schema.json';
+import baseline from './fixtures/protocol-5-baseline.schema.json';
 import { descriptor, fixtureProvider } from './fixtures/provider';
 import { streamPair } from './fixtures/streams';
 import { PluginProtocolMismatchError, PluginRpc } from './rpc';
 import { serveProvider } from './serve';
 import { PROVIDER_PLUGIN_PROTOCOL, type ProviderSessionRequest } from './wire';
 
-// The published schema at the first protocol-4 release. Every protocol-4 peer must keep
+// The published schema at the first protocol-5 release. Every protocol-5 peer must keep
 // speaking with the current code; a protocol bump replaces this snapshot.
 function baselineDef(name: keyof typeof baseline.$defs): z.ZodType {
   // JSON imports widen literal schema keywords such as type to string.
@@ -62,23 +62,6 @@ const sessionRequest = {
   env: { KEY: 'value' },
 } satisfies ProviderSessionRequest;
 
-test('a refused update remains a failed terminal update for a protocol-4 reader', () => {
-  const chunk = {
-    type: 'tool_call_update',
-    toolCallId: 'denied-tool',
-    status: 'failed',
-    refused: true,
-    output: 'Provider policy denied this call',
-  } as const;
-  expect(providerChunkSchema.parse(chunk)).toEqual(chunk);
-  // The baseline declares no `refused`, and its parser keeps an unknown key rather than
-  // dropping it, so an old reader sees the failed update with the marker it never named.
-  expect(baselineDef('ProviderChunkNotification').parse({ sessionId: 'session', chunk })).toEqual({
-    sessionId: 'session',
-    chunk,
-  });
-});
-
 test.each([
   [1, 'full'],
   [1, 'minimal'],
@@ -86,6 +69,8 @@ test.each([
   [2, 'minimal'],
   [3, 'full'],
   [3, 'minimal'],
+  [4, 'full'],
+  [4, 'minimal'],
 ] as const)(
   'a protocol-%s host with a %s envelope gets the current descriptor and cannot start a session',
   async (protocol, envelope) => {

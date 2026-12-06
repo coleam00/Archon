@@ -1,7 +1,7 @@
 // Container isolation environments (folder-project container backend).
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { ContainerBackend } from '@archon/isolation';
-import type { ContainerBackendConfig, IIsolationStore } from '@archon/isolation';
+import type { CheckoutHolder, ContainerBackendConfig, IIsolationStore } from '@archon/isolation';
 import {
   getRegisteredPlatformPolicies,
   retainsWorkspace,
@@ -9,7 +9,7 @@ import {
 } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
 import * as workflowDb from '../../db/workflows';
-import { getUseBlocker, type UseBlocker } from './run-lock';
+import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { getLog } from './log';
 import { createRunResourceRelease } from './run-verification-images';
 
@@ -131,9 +131,9 @@ export async function reapContainerEnvironments(
     // Same lock the worktree sweeps use. getRunByIsolationEnvId, which this replaced,
     // took the newest run row BEFORE filtering status, so a newer terminal run could
     // shadow an older claimable one and the container would be reaped underneath it.
-    let liveRun: UseBlocker | null;
+    let liveRun: CheckoutHolder | null;
     try {
-      liveRun = await getUseBlocker(row.id);
+      ({ holder: liveRun } = await readCheckoutHolders(row.id));
     } catch (err) {
       report.errors.push({
         id: row.id,
