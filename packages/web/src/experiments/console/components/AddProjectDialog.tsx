@@ -93,6 +93,9 @@ export function AddProjectDialog({
   const explicitFolder = mode === 'path' && folder;
   const currentInspection =
     !explicitFolder && inspection?.source === source ? inspection.result : null;
+  // A path in no git repository registers only as an explicit folder project.
+  const needsFolderChoice = currentInspection?.kind === 'folder';
+  const blocked = !explicitFolder && (!currentInspection || !!inspectionError || needsFolderChoice);
 
   useEffect(() => {
     if (!open) setFolder(false);
@@ -145,7 +148,7 @@ export function AddProjectDialog({
 
   const onSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!value.trim() || (!explicitFolder && (!currentInspection || inspectionError))) return;
+    if (!value.trim() || blocked) return;
     const baseBranch =
       currentInspection?.kind === 'repo' &&
       branch.trim() &&
@@ -339,11 +342,7 @@ export function AddProjectDialog({
           </button>
           <button
             type="submit"
-            disabled={
-              submitting ||
-              value.trim().length === 0 ||
-              (!explicitFolder && (!currentInspection || inspectionError !== null))
-            }
+            disabled={submitting || value.trim().length === 0 || blocked}
             className="brand-bar inline-flex items-center gap-1.75 rounded-lg px-4.5 py-2.5 text-console-13 font-bold text-white shadow-[0_8px_22px_-10px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-45 disabled:shadow-none"
           >
             <span aria-hidden className="text-console-14 leading-none">
@@ -397,6 +396,17 @@ function renderBranchInspection({
       ) : null}
       {!explicitFolder && value.trim() && !currentInspection && !inspectionError ? (
         <p className="mt-3 text-console-12 text-text-tertiary">Checking remote default…</p>
+      ) : null}
+      {currentInspection?.kind === 'folder' ? (
+        <p className="mt-3 text-console-12 text-text-secondary">
+          This path is not in a git repository. Check "Register as a folder project" to add it as a
+          folder project.
+        </p>
+      ) : null}
+      {currentInspection?.kind === 'registered' ? (
+        <p className="mt-3 text-console-12 text-text-secondary">
+          This path is already registered. Adding it opens that project and changes nothing.
+        </p>
       ) : null}
       {!explicitFolder && inspectionError ? (
         <p className="mt-3 text-console-12 text-error">{inspectionError}</p>

@@ -107,6 +107,7 @@ mock.module('@archon/git', () => ({
   getCurrentBranchStrict: mockGetCurrentBranchStrict,
   verifyWorktreeOwnership: mock(async () => undefined),
   findRepoRoot: mock(() => Promise.resolve(null)),
+  trustRegisteredPath: mock(async () => undefined),
   getCanonicalRepoPath: mock((path: string) => Promise.resolve(path)),
   getGitCheckoutIdentity: mock((path: string) =>
     Promise.resolve({
