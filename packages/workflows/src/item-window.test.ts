@@ -191,6 +191,7 @@ function source(world: World = {}): ItemWindowSource {
       getRunLimit: async () => null,
       listHeldItemStarts: async () => [],
       listAllHeldItemStarts: async () => [],
+      listPreparingStarts: async () => [],
       listItemStarts: async () => [],
       getResourceStartRequest: async () => null,
       getStartReceipt: async () => null,

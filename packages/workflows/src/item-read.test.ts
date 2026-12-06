@@ -224,6 +224,7 @@ const source: ItemReadSource = {
     getRunLimit: async () => null,
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
+    listPreparingStarts: async () => [],
     listItemStarts: async () => [],
     getStartReceipt: async id =>
       id === SECOND_RECEIPT
@@ -645,6 +646,7 @@ describe('reading an item', () => {
       runLimit: null,
       startLimits: [],
       held: [],
+      preparing: [],
       waits: [],
       questions: [],
       answers: rulings,
@@ -1054,8 +1056,10 @@ describe('reading an item', () => {
     expect(read?.skipped.map(start => [start.requestId, start.heldBehind])).toEqual([
       ['skipped-deliver', behindSecond],
     ]);
-    // The lost owner is reported on the starts held behind it, not as an open question.
-    expect(read?.questions).toEqual([]);
+    // The lost owner is also the item's open question, as attention lists it, and the item
+    // stands stopped at that run rather than running.
+    expect(read?.questions).toMatchObject([{ kind: 'owner_lost', run: { id: 'second' } }]);
+    expect(read?.standing).toMatchObject({ runId: 'second', state: 'stopped' });
   });
 });
 

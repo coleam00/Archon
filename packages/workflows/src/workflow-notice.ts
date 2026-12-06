@@ -6,14 +6,14 @@
  */
 import { z } from 'zod';
 import { countAttentionQueue, type AttentionQueueCounts } from './attention-counts';
+import { runProject } from './attention-queue';
 import {
   isInAttentionScope,
   matchesAttentionLabels,
-  projectRefSchema,
-  runProject,
   type AttentionQueueCountBy,
   type AttentionQueueQuery,
-} from './attention-queue';
+} from './attention-query';
+import { projectRefSchema } from './project-ref';
 import { attentionLabelsSchema } from './schemas/wait-node';
 import type { IWorkflowStore } from './store';
 
