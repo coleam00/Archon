@@ -164,3 +164,6 @@ export const dagNodeBaseSchema = z.object({
 });
 
 export type DagNodeBase = z.infer<typeof dagNodeBaseSchema>;
+
+/** The output property a node that declares `asks: true` writes its asks to. */
+export const NODE_ASKS_PROPERTY = 'asks';

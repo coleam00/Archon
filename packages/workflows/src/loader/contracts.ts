@@ -12,7 +12,8 @@ import { isOutputFormatEnforced } from '../schemas/node-ignored-fields';
 import { declaredFieldsFromSchema, outputFieldConstraints } from '../output-ref';
 import { compileOutputSchema } from '../structured-output';
 import { declaredOutcome, outcomeValues, stringEnumValues } from '../completed-outcome';
-import { itemAsksJsonSchema, NODE_ASKS_PROPERTY } from '../schemas/item-ask';
+import { itemAsksJsonSchema } from '../schemas/item-ask';
+import { NODE_ASKS_PROPERTY } from '../schemas/dag-node-base';
 import { itemWaitsJsonSchema } from '../schemas/item-wait';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -41,8 +42,19 @@ export function validateWorkflowResultContract(workflow: ContractWorkflow): stri
     return 'Workflow declares returns.ends but no returns.outcome; returns.ends names outcomes, so it needs returns.outcome';
   if (ends !== undefined && observesItem(workflow))
     return 'Workflow declares both observes: true and returns.ends; a run that observes an item is not one of its steps, so it never ends the item';
-  const asksNodeError = asksNodesError(workflow.nodes, workflow.returns, declared);
-  if (asksNodeError !== null) return asksNodeError;
+  for (const node of asksNodes(workflow.nodes)) {
+    const error = asksNodeError(node, workflow.returns, declared);
+    if (error !== null) return error;
+  }
+  return returnsNodeError(workflow, declared);
+}
+
+/** Why the returns node cannot carry the properties the contract declares, or null. */
+function returnsNodeError(
+  workflow: ContractWorkflow,
+  declared: readonly DeclaredResultField[]
+): string | null {
+  const ends = workflow.result?.ends;
   const [first] = declared;
   if (first === undefined) return null;
   if (workflow.returns === undefined)
@@ -168,40 +180,38 @@ function selectedNodeShapeError(
   return null;
 }
 
+/** The nodes that declare `asks: true`, loop bodies included. */
+function asksNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
+  return nodes.flatMap(node => {
+    if (isIncludeDirective(node)) return [];
+    const body = isLoopGroupNode(node) ? asksNodes(node.loop_group.nodes) : [];
+    return node.asks === true ? [...body, node] : body;
+  });
+}
+
 /**
- * Why each node that declares `asks: true`, loop bodies included, cannot carry the engine's
- * `asks` property, or null. Whether that property is the engine's schema is not checked here:
- * this runs on expanded workflows too, whose inlined nodes carry the child's schema until the
- * workflow is resolved. An authored property is refused when the file is parsed.
+ * Why an `asks: true` node cannot carry the engine's `asks` property, or null. Whether that
+ * property is the engine's schema is not checked here: this runs on expanded workflows too,
+ * whose inlined nodes carry the child's schema until the workflow is resolved. An authored
+ * property is refused when the file is parsed.
  */
-function asksNodesError(
-  nodes: readonly (DagNode | IncludeDirective)[],
+function asksNodeError(
+  node: DagNode,
   returns: string | undefined,
   declared: readonly DeclaredResultField[]
 ): string | null {
-  for (const node of nodes) {
-    if (isIncludeDirective(node)) continue;
-    if (isLoopGroupNode(node)) {
-      const bodyError = asksNodesError(node.loop_group.nodes, undefined, declared);
-      if (bodyError !== null) return bodyError;
-    }
-    if (node.asks !== true) continue;
-    const subject = `Node '${node.id}': asks: true`;
-    // A wait's output is the engine's own contract; it writes no asks.
-    if (isWaitNode(node))
-      return `${subject} is not supported on a wait node: its output is fixed by the engine`;
-    // A loop_group's output_format is never enforced and a workflow: node may declare none,
-    // so both are refused here.
-    const error = objectOutputError(subject, node.id, NODE_ASKS_PROPERTY, node);
-    if (error !== null) return error;
-    const carried =
-      node.id === returns
-        ? declared.find(({ key, field }) => key === 'asks' || field === NODE_ASKS_PROPERTY)
-        : undefined;
-    if (carried !== undefined)
-      return `${subject} on the returns node, whose returns.${carried.key} already names '${carried.field}'; drop asks: true (returns.asks gives the returns node the ask schema)`;
-  }
-  return null;
+  const subject = `Node '${node.id}': asks: true`;
+  // A wait's output is the engine's own contract; it writes no asks.
+  if (isWaitNode(node))
+    return `${subject} is not supported on a wait node: its output is fixed by the engine`;
+  // A loop_group's output_format is never enforced and a workflow: node may declare none,
+  // so both are refused here.
+  const error = objectOutputError(subject, node.id, NODE_ASKS_PROPERTY, node);
+  if (error !== null || node.id !== returns) return error;
+  const carried = declared.find(({ key, field }) => key === 'asks' || field === NODE_ASKS_PROPERTY);
+  return carried === undefined
+    ? null
+    : `${subject} on the returns node, whose returns.${carried.key} already names '${carried.field}'; drop asks: true (returns.asks gives the returns node the ask schema)`;
 }
 
 /** Why a node cannot carry a property the engine adds: its output is no object the engine enforces. */

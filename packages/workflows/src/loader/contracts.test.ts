@@ -790,6 +790,14 @@ nodes:${nodes}
     expect(check([{ ...ask, options: declared }]).valid).toBe(false);
   });
 
+  it('lets a later node read the asks the engine adds', () => {
+    const { error } = parse(`${VERDICT}
+  - id: relay
+    bash: echo '$verdict.output.asks'
+    depends_on: [verdict]`);
+    expect(error).toBeNull();
+  });
+
   it('gives a loop body node the schema too', () => {
     const { workflow, error } = parse(`
   - id: verdict

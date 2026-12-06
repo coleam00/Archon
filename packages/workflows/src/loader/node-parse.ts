@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { DagNode, IncludeDirective } from '../schemas';
 import { isComposeFanOutNode, isIncludeDirective, isLoopGroupNode } from '../schemas';
-import { NODE_ASKS_PROPERTY } from '../schemas/item-ask';
+import { NODE_ASKS_PROPERTY } from '../schemas/dag-node-base';
 import { dagNodeSchema } from '../schemas/dag-node';
 import { ignoredFieldsForNode } from '../schemas/node-ignored-fields';
 import { nodeDisplaySchema } from '../schemas/display';

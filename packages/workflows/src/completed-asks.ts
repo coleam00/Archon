@@ -9,12 +9,8 @@ import type { DagNode, IncludeDirective, NodeOutput, WorkflowRun } from './schem
 import { isDeepStrictEqual } from 'node:util';
 import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
 import type { WorkflowDefinition } from './schemas/workflow';
-import {
-  itemAsksJsonSchema,
-  NODE_ASKS_PROPERTY,
-  parseItemAsks,
-  type ItemAsk,
-} from './schemas/item-ask';
+import { itemAsksJsonSchema, parseItemAsks, type ItemAsk } from './schemas/item-ask';
+import { NODE_ASKS_PROPERTY } from './schemas/dag-node-base';
 import type { DeclaredAskOption } from './schemas/ask-option';
 import { itemWaitsJsonSchema, parseItemWaits, type ItemWait } from './schemas/item-wait';
 import { outputRefText, resolveNodeOutputField } from './output-ref';
