@@ -46,6 +46,7 @@ if (mode === 'environment') {
       unrelated: process.env.UNRELATED_SECRET ?? null,
       token: process.env.ARCHON_FORGE_TOKEN ? 'present' : 'absent',
       original: process.env.TEST_FORGE_TOKEN ?? null,
+      plainHttpHosts: process.env.ARCHON_FORGE_PLAIN_HTTP_HOSTS ?? null,
     })
   );
 } else if (mode === 'hang-child') {
@@ -95,6 +96,26 @@ if (mode === 'environment') {
           };
     process.stdout.write(
       JSON.stringify({ operationId: input.operationId, ok: true, result: { op: input.op, value } })
+    );
+    process.exit(0);
+  }
+  if (mode === 'plain-http') {
+    // Answers a resolve only for the host the host process declared plain http, so a test can
+    // see whether the computed list reached this process.
+    process.stdout.write(
+      JSON.stringify({
+        operationId: input.operationId,
+        ok: process.env.ARCHON_FORGE_PLAIN_HTTP_HOSTS === 'nas.example:3864',
+        result: {
+          op: 'resolve',
+          value: {
+            kind: 'resolved',
+            forge: 'test',
+            repo: { host: 'nas.example:3864', path: 'a/b' },
+            plugin: { name, version: '1.0.0' },
+          },
+        },
+      })
     );
     process.exit(0);
   }

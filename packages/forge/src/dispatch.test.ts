@@ -6,6 +6,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { discoverPlugins } from './discovery';
 import { checkForgeAccess, dispatchForge } from './dispatch';
 import { repoRefSchema, type RepoRef } from './identity';
+import { plainHttpHosts } from './plugin-config';
 
 const fixture = join(import.meta.dir, 'fixtures', 'test-plugin.ts');
 
@@ -127,6 +128,51 @@ function config(mode = 'ok') {
     scanPath: false,
   };
 }
+
+describe('a host declared plain http', () => {
+  // The protocol carries a host and a credential but no scheme, so the host process computes
+  // the plain-http list from `forge.hosts` and hands it to the plugin. A plugin that sends
+  // credentials to a host must not learn its scheme from a stray variable, so the same host
+  // without the declaration gets nothing.
+  test('is the one the plugin process learns about', async () => {
+    const declared = await discoverPlugins({
+      config: {
+        ...config('plain-http'),
+        hosts: { 'nas.example:3864': { plugin: 'test', scheme: 'http' } },
+      },
+      env: {},
+    });
+    const served = await dispatchForge(
+      { operationId: 'plain', op: 'resolve', remote: 'http://nas.example:3864/a/b' },
+      { discovery: declared, env: { ARCHON_FORGE_PLAIN_HTTP_HOSTS: 'stray.example' } }
+    );
+    expect(served.response).toMatchObject({ ok: true, result: { op: 'resolve' } });
+
+    const httpsOnly = await discoverPlugins({
+      config: { ...config('plain-http'), hosts: { 'nas.example:3864': 'test' } },
+      env: {},
+    });
+    const refused = await dispatchForge(
+      { operationId: 'plain', op: 'resolve', remote: 'http://nas.example:3864/a/b' },
+      { discovery: httpsOnly, env: { ARCHON_FORGE_PLAIN_HTTP_HOSTS: 'nas.example:3864' } }
+    );
+    expect(refused.response).toMatchObject({ ok: false });
+  });
+
+  test('is only ever the one the config declares', async () => {
+    const discovery = await discoverPlugins({
+      config: {
+        ...config('plain-http'),
+        hosts: {
+          'nas.example:3864': { plugin: 'test', scheme: 'http' },
+          'git.example.com': { plugin: 'test', scheme: 'https' },
+        },
+      },
+      env: {},
+    });
+    expect(plainHttpHosts(discovery.hostConfig)).toEqual(['nas.example:3864']);
+  });
+});
 
 describe('forge plugin discovery and dispatch', () => {
   test('does not discover for an absent or local resolve target', async () => {

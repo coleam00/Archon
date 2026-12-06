@@ -76,6 +76,17 @@ test('opportunistic discovery failures do not disable a healthy plugin or hide s
         config: { ...config, hosts: { 'selected.example': 'invalid' } },
       })
     ).rejects.toThrow('metadata is not JSON');
+    // A host mapping's scheme is the install's declaration, so a value outside http/https is a
+    // config error rather than a host that silently falls back to https.
+    await expect(
+      discoverPlugins({
+        config: {
+          ...config,
+          // Not a scheme the schema knows: refused at parse, never silently https.
+          hosts: { 'plain.example': { plugin: 'good', scheme: 'ftp' as 'http' } },
+        },
+      })
+    ).rejects.toThrow();
     await expect(
       discoverPlugins({
         config: {

@@ -32,7 +32,23 @@ describe('forge plugin process', () => {
       unrelated: null,
       token: 'present',
       original: null,
+      plainHttpHosts: null,
     });
+  });
+
+  test('a plain-http host list reaches the plugin, and no stray variable can add one', async () => {
+    // The install declares the scheme in `forge.hosts`; the host computes the list from that
+    // config. Reading it from this process's environment would let a variable downgrade a host
+    // the operator did not declare, on a process that is about to be handed a credential.
+    const declared = await runPluginProcess(candidate('environment'), [], {
+      env: { ...process.env, ARCHON_FORGE_PLAIN_HTTP_HOSTS: 'stray.example' },
+      plainHttpHosts: ['nas.example:3864'],
+    });
+    expect(JSON.parse(declared.stdout).plainHttpHosts).toBe('nas.example:3864');
+    const undeclared = await runPluginProcess(candidate('environment'), [], {
+      env: { ...process.env, ARCHON_FORGE_PLAIN_HTTP_HOSTS: 'stray.example' },
+    });
+    expect(JSON.parse(undeclared.stdout).plainHttpHosts).toBeNull();
   });
 
   test('redacts a token from failed process diagnostics', async () => {

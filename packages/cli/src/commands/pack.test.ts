@@ -535,9 +535,27 @@ describe('archon pack bindings', () => {
       warnSpy.mockRestore();
     }
   });
+  it('accepts a repository on a host named with a port', async () => {
+    await writePack(DECLARATION);
+    git(cwd, 'init', '-q');
+    git(cwd, 'remote', 'add', 'origin', 'git@nas.example:3864/acme/widgets.git');
+    await packCommand(
+      'bindings',
+      ['fixture'],
+      options({ repo: 'nas.example:3864/acme/widgets', only: 'sweep', cwd, out })
+    );
+    // The port is part of the host key `forge.hosts` carries, so it must survive into the file.
+    const written = await readJson(await fileFor('sweep'));
+    expect(JSON.stringify(written)).toContain('nas.example:3864');
+  });
+
   it.each([
     [{ only: 'nope' }, "--only names 'nope'"],
     [{ repo: 'acme/widgets' }, '--repo must be <host>/<owner>/<name>'],
+    // A port outside 1-65535 names no reachable endpoint, so it is refused rather than written
+    // into a binding whose host key nothing can match.
+    [{ repo: 'nas.example:0/acme/widgets' }, '--repo names port 0'],
+    [{ repo: 'nas.example:65536/acme/widgets' }, '--repo names port 65536'],
     [{ repo: undefined }, 'Usage: archon pack bindings'],
   ])('refuses %p', async (extra, reason) => {
     await writePack(DECLARATION);
