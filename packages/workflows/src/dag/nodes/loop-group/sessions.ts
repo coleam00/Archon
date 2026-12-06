@@ -8,9 +8,8 @@ import { getLog } from '../../log';
 import type { LoopGroupResume } from './loop-group-state';
 import { forkableHandle, type RunLayersContext } from '../../run-context';
 import {
+  clearGroupExports,
   exportCheckpointKey,
-  exportableSources,
-  exportedSessionKey,
   groupExports,
   isExportedSessionKey,
   lineageAt,
@@ -106,11 +105,7 @@ export async function publishGroupExports(
     );
     return forkableHandle(ctx, forkKey);
   });
-  for (const sourceId of exportableSources(group)) {
-    const key = exportedSessionKey(group.id, sourceId);
-    ctx.bodySessionCursors?.delete(key);
-    ctx.nodeSessionHandles?.delete(key);
-  }
+  clearGroupExports(group, ctx.nodeSessionHandles, ctx.bodySessionCursors);
   const inBody = ctx.loopGroupPath.length > 0;
   for (const { key, sourceId, cursor } of exports) {
     if (!inBody) {
@@ -132,4 +127,25 @@ export async function publishGroupExports(
     getLog().info({ nodeId: group.id, dropped }, 'dag.session_branches_dropped');
   }
   return [...dropped];
+}
+
+/**
+ * Single owner of a loop group invocation's exports at settlement: publishes on
+ * completion, clears any stale export from an earlier round on failure or skip, and
+ * leaves enclosing state intact while paused for recovery.
+ */
+export async function settleGroupExports(
+  ctx: RunLayersContext,
+  group: LoopGroupNode,
+  state: 'completed' | 'failed' | 'skipped' | 'paused' | string,
+  bodyCursors: ReadonlyMap<string, SessionCursor> | undefined,
+  invocationId: string
+): Promise<string[]> {
+  if (state === 'completed') {
+    return publishGroupExports(ctx, group, bodyCursors, invocationId);
+  }
+  if (state === 'failed' || state === 'skipped') {
+    clearGroupExports(group, ctx.nodeSessionHandles, ctx.bodySessionCursors);
+  }
+  return [];
 }

@@ -12,6 +12,7 @@ import type { InvocationListings } from '../invocation-listings';
 import type { NodeOutcome } from '../schemas/node-outcomes';
 import { type LoopBodyScope } from '../dag/loop-scope';
 import { resolveIncludeOutputAliases } from '../compiled-command';
+import { clearGroupExports } from '../dag/resume-lineage';
 import type { JsonValue } from '../output-ref';
 import type { NodeArtifactLoopFrame } from '../schemas/node-artifact';
 import type { RecordedTypedOutput } from '../typed-output-bindings';
@@ -306,6 +307,9 @@ export function recordSkipped(
   iteration?: number,
   diagnostic?: string
 ): void {
+  if (isLoopGroupNode(node)) {
+    clearGroupExports(node, ctx.sessionScope.handles, ctx.sessionScope.bodyCursors);
+  }
   outputs.set(node.id, { state: 'skipped', output: '', cause });
   ctx.trace.push({
     nodeId: node.id,
@@ -327,6 +331,9 @@ export function recordFailed(
   iteration?: number,
   kind?: 'operational'
 ): void {
+  if (isLoopGroupNode(node)) {
+    clearGroupExports(node, ctx.sessionScope.handles, ctx.sessionScope.bodyCursors);
+  }
   outputs.set(node.id, { state: 'failed', output: '', error: reason });
   ctx.trace.push({
     nodeId: node.id,

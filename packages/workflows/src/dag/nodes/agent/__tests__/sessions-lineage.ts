@@ -764,4 +764,103 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(mockSendQueryDag.mock.calls.map(call => call[0])).toEqual(['report']);
     expect(resumedBy('report')).toEqual([['owner-session', true]]);
   });
+
+  it('clears a nested loop_group export when the nested group is skipped in a later outer round (#6808)', async () => {
+    const nodes: DagNode[] = [
+      prompt('s'),
+      parsed({
+        id: 'outer',
+        depends_on: ['s'],
+        loop_group: {
+          max_iterations: 2,
+          until_bash: 'exit 1',
+          on_exhausted: 'complete',
+          nodes: [
+            {
+              id: 'inner',
+              when: "$LOOP_PREV.marker.output != 'marker'",
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'exit 0',
+                nodes: [{ id: 'owner', prompt: 'owner', context: { resume: 's' } }],
+              },
+            },
+            { id: 'marker', prompt: 'marker', depends_on: ['inner'], trigger_rule: 'all_done' },
+            {
+              id: 'report',
+              prompt: 'report',
+              depends_on: ['inner'],
+              trigger_rule: 'all_done',
+              when: "$LOOP_PREV.marker.output == 'marker'",
+              context: { resume: 's' },
+            },
+          ],
+        },
+      }),
+    ];
+
+    mockSessionPerPrompt();
+    const store = await fixture.runAddressableWorkflow(nodes);
+
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(resumedBy('owner')).toEqual([['s-session', true]]);
+    // Round 2 skipped `inner`, so `report` must fork `s-session`, not round 1's `owner-session`.
+    expect(resumedBy('report')).toEqual([['s-session', true]]);
+  });
+
+  it('clears a nested loop_group export when the nested group fails in a later outer round (#6808)', async () => {
+    const nodes: DagNode[] = [
+      prompt('s'),
+      parsed({
+        id: 'outer',
+        depends_on: ['s'],
+        loop_group: {
+          max_iterations: 2,
+          until_bash: 'exit 1',
+          on_exhausted: 'complete',
+          nodes: [
+            {
+              id: 'inner',
+              loop_group: {
+                max_iterations: 1,
+                until_bash: 'exit 0',
+                nodes: [{ id: 'owner', prompt: 'owner', context: { resume: 's' } }],
+              },
+            },
+            { id: 'marker', prompt: 'marker', depends_on: ['inner'], trigger_rule: 'all_done' },
+            {
+              id: 'report',
+              prompt: 'report',
+              depends_on: ['inner'],
+              trigger_rule: 'all_done',
+              when: "$LOOP_PREV.marker.output == 'marker'",
+              context: { resume: 's' },
+            },
+          ],
+        },
+      }),
+    ];
+
+    const calls = new Map<string, number>();
+    mockSendQueryDag.mockImplementation(async function* (text, _cwd, resumeSessionId) {
+      const n = (calls.get(text) ?? 0) + 1;
+      calls.set(text, n);
+      if (text === 'owner' && n === 2) throw new Error('round-two inner failure');
+      yield { type: 'agent_message_chunk', text };
+      yield {
+        type: 'result',
+        sessionId: n === 1 ? `${text}-session` : `${text}-session-${String(n)}`,
+        ...(resumeSessionId !== undefined ? { resumed: true } : {}),
+      };
+    });
+
+    await fixture.runAddressableWorkflow(nodes);
+
+    expect(resumedBy('owner')).toEqual([
+      ['s-session', true],
+      ['s-session', true],
+    ]);
+    // Round 2 failed `inner`, so `report` must fork `s-session`, not round 1's `owner-session`.
+    expect(resumedBy('report')).toEqual([['s-session', true]]);
+  });
 }
