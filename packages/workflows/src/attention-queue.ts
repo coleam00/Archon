@@ -53,6 +53,7 @@ import { givenUpAttention } from './given-up-attention';
 import { stateProjectKeySchema } from './state-document-store';
 import type { AttentionQueueCounts } from './attention-counts';
 import type { IWorkflowStore } from './store';
+import type { AttentionScope } from './attention-scope';
 import { isItemWithoutRunRef } from './attention-item-refs';
 import { limitFailureProvider } from './node-record-reader';
 
@@ -530,9 +531,12 @@ export interface AttentionQueueSource {
    * The open items no run holds: the asks completed runs left, their overdue waits and the
    * items they stopped (`openAskItems`, `overdueWaitItems`, `stoppedItems` in
    * `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
-   * that does not read is reported in its place.
+   * that does not read is reported in its place. With `scope`, stopped items only for the
+   * stops it covers (`AttentionScope`); a stopped item outside it is absent, open or not.
    */
-  itemsWithoutRun?(): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
+  itemsWithoutRun?(
+    scope?: AttentionScope
+  ): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
   /** Without it the queue lists no `owner_lost` items and an item read observes no owners. */
   ownerLost?: OwnerObserver;
 }

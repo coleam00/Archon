@@ -1,3 +1,4 @@
+import { removedAdapterReason } from '@archon/adapters/retired-adapters';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import * as conversationDb from '@archon/core/db/conversations';
@@ -38,6 +39,14 @@ export function workflowResumeConversationId(run: WorkflowRun): string | null {
   return run.conversation_id ?? run.parent_conversation_id;
 }
 
+/** A run's origin platform has no adapter; a removed bundled adapter says so. */
+function unavailableAdapter(platformType: string): { kind: 'unavailable'; reason: string } {
+  return {
+    kind: 'unavailable',
+    reason: removedAdapterReason(platformType) ?? `origin adapter '${platformType}' is unavailable`,
+  };
+}
+
 export function workflowResumeTargetForConversation(
   conversation: { platform_type: string; platform_conversation_id: string | null },
   platforms: ReadonlyMap<string, IWorkflowPlatform>,
@@ -51,12 +60,7 @@ export function workflowResumeTargetForConversation(
     return { kind: 'unavailable', reason: 'origin conversation has no platform id' };
   }
   const platform = platforms.get(conversation.platform_type);
-  if (platform === undefined) {
-    return {
-      kind: 'unavailable',
-      reason: `origin adapter '${conversation.platform_type}' is unavailable`,
-    };
-  }
+  if (platform === undefined) return unavailableAdapter(conversation.platform_type);
   return {
     kind: 'platform',
     destination: {
@@ -155,10 +159,7 @@ async function admitFromServer(
         if (!conversation)
           return { kind: 'unavailable', reason: 'origin conversation no longer exists' };
         if (conversation.platform_type !== 'cli' && conversation.platform_type !== 'api') {
-          return {
-            kind: 'unavailable',
-            reason: `origin adapter '${conversation.platform_type}' is unavailable`,
-          };
+          return unavailableAdapter(conversation.platform_type);
         }
       }
       destination = target.kind === 'platform' ? target.destination : undefined;

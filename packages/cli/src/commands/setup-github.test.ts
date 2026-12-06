@@ -57,41 +57,52 @@ describe('GitHub setup wizard', () => {
       expect(env.GITHUB_TOKEN).toBe(force ? fixture.pat : 'old-token');
     }
   }
-  it.each(['telegram', 'slack'] as const)(
-    'Add keeps existing %s credentials and prompts only for the newly selected connection',
-    async existingPlatform => {
+  type AddCase = {
+    existing: string;
+    existingEnv: Record<string, string>;
+    selected: string;
+    prompts: string[];
+    saved: Record<string, string>;
+  };
+  it.each<AddCase>([
+    {
+      existing: 'GitHub',
+      existingEnv: { GITHUB_TOKEN: 'old-token', WEBHOOK_SECRET: 'old-webhook' },
+      selected: 'slack',
+      prompts: ['Enter your Slack Bot Token (xoxb-...):', 'Enter your Slack App Token (xapp-...):'],
+      saved: {
+        GITHUB_TOKEN: 'old-token',
+        WEBHOOK_SECRET: 'old-webhook',
+        SLACK_BOT_TOKEN: 'xoxb-new-slack',
+        SLACK_APP_TOKEN: 'xapp-new-slack',
+      },
+    },
+    {
+      existing: 'Slack',
+      existingEnv: { SLACK_BOT_TOKEN: 'xoxb-old-slack', SLACK_APP_TOKEN: 'xapp-old-slack' },
+      selected: 'github',
+      prompts: ['GitHub webhook secret:'],
+      saved: {
+        GITHUB_APP_ID: '123',
+        SLACK_BOT_TOKEN: 'xoxb-old-slack',
+        SLACK_APP_TOKEN: 'xapp-old-slack',
+      },
+    },
+  ])(
+    'Add keeps existing $existing credentials and prompts only for the newly selected connection',
+    async ({ existing, existingEnv, selected, prompts: expectedPrompts, saved }) => {
       fixture.setupMode = 'add';
-      const existingTelegram = existingPlatform === 'telegram';
-      writeFileSync(
-        fixture.target,
-        serializeEnv(
-          existingTelegram
-            ? { TELEGRAM_BOT_TOKEN: '123456:old-telegram' }
-            : { SLACK_BOT_TOKEN: 'xoxb-old-slack', SLACK_APP_TOKEN: 'xapp-old-slack' }
-        )
-      );
-      const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([
-        existingTelegram ? 'slack' : 'telegram',
-      ]);
+      writeFileSync(fixture.target, serializeEnv(existingEnv));
+      const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([selected]);
       try {
         expect(await fixture.run()).toBe(0);
-        expect(fixture.passwordMessages).toEqual(
-          existingTelegram
-            ? ['Enter your Slack Bot Token (xoxb-...):', 'Enter your Slack App Token (xapp-...):']
-            : ['Enter your Telegram Bot Token:']
-        );
-        expect(fixture.read()).toMatchObject({
-          TELEGRAM_BOT_TOKEN: existingTelegram ? '123456:old-telegram' : '123456:new-telegram',
-          SLACK_BOT_TOKEN: existingTelegram ? 'xoxb-new-slack' : 'xoxb-old-slack',
-          SLACK_APP_TOKEN: existingTelegram ? 'xapp-new-slack' : 'xapp-old-slack',
-        });
-        expect(fixture.read().GITHUB_APP_ID).toBeUndefined();
-        expect(fixture.read().GITHUB_TOKEN).toBeUndefined();
+        expect(fixture.passwordMessages).toEqual(expectedPrompts);
+        expect(fixture.read()).toMatchObject(saved);
         expect(fixture.output.find(message => message.startsWith('Claude:'))).toContain(
-          `Platforms: ${existingTelegram ? 'Telegram' : 'Slack'}`
+          `Platforms: ${existing}`
         );
         expect(fixture.output.find(message => message.startsWith('AI:'))).toContain(
-          'Platforms: Telegram, Slack'
+          'Platforms: GitHub, Slack'
         );
       } finally {
         platforms.mockRestore();
@@ -120,8 +131,6 @@ describe('GitHub setup wizard', () => {
           ? { GITHUB_APP_ID: '999', GITHUB_APP_PRIVATE_KEY_PATH: fixture.keyPath }
           : { GITHUB_TOKEN: 'old-token' }),
         WEBHOOK_SECRET: 'old-webhook',
-        TELEGRAM_BOT_TOKEN: '123456:old-telegram',
-        TELEGRAM_ALLOWED_USER_IDS: '111',
         SLACK_BOT_TOKEN: 'xoxb-old-slack',
         SLACK_APP_TOKEN: 'xapp-old-slack',
         SLACK_ALLOWED_USER_IDS: 'U111',
@@ -130,13 +139,11 @@ describe('GitHub setup wizard', () => {
       writeFileSync(fixture.target, original);
       expect(checkExistingConfig(fixture.target)?.platforms).toEqual({
         github: true,
-        telegram: true,
         slack: true,
       });
       const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
       try {
         expect(await fixture.run(force)).toBe(0);
-        expect(fixture.passwordMessages.includes('Enter your Telegram Bot Token:')).toBe(force);
         expect(fixture.passwordMessages.includes('Enter your Slack Bot Token (xoxb-...):')).toBe(
           force
         );
@@ -146,20 +153,17 @@ describe('GitHub setup wizard', () => {
         const env = fixture.read();
         expectSavedAuthentication(env, selectedMode, force);
         expect(env.WEBHOOK_SECRET).toBeTruthy();
-        expect(env.TELEGRAM_BOT_TOKEN).toBe(force ? '123456:new-telegram' : '123456:old-telegram');
-        expect(env.TELEGRAM_ALLOWED_USER_IDS).toBe(force ? '222' : '111');
         expect(env.SLACK_BOT_TOKEN).toBe(force ? 'xoxb-new-slack' : 'xoxb-old-slack');
         expect(env.SLACK_APP_TOKEN).toBe(force ? 'xapp-new-slack' : 'xapp-old-slack');
         expect(env.SLACK_ALLOWED_USER_IDS).toBe(force ? 'U222' : 'U111');
         if (force) expect(env.CUSTOM_KEY).toBeUndefined();
         else expect(env.CUSTOM_KEY).toBe('keep');
         expect(fixture.output.find(message => message.startsWith('AI:'))).toContain(
-          'Platforms: GitHub, Telegram, Slack'
+          'Platforms: GitHub, Slack'
         );
         for (const value of [
           env.GITHUB_TOKEN,
           env.WEBHOOK_SECRET,
-          env.TELEGRAM_BOT_TOKEN,
           env.SLACK_BOT_TOKEN,
           env.SLACK_APP_TOKEN,
           fixture.privateKey,

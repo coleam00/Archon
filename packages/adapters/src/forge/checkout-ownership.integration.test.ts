@@ -16,33 +16,11 @@ const updateCodebase = spyOn(codebases, 'updateCodebase').mockResolvedValue(unde
 
 const { getOrCreateCodebaseForRepo: routeGitHub } = await import('./github/registration');
 const { ensureRepoReady: prepareGitHub } = await import('./github/repository-readiness');
-const { getOrCreateCodebaseForRepo: routeGitLab } = await import(
-  '../community/forge/gitlab/registration'
-);
-const { ensureRepoReady: prepareGitLab } = await import(
-  '../community/forge/gitlab/repository-readiness'
-);
-const { getOrCreateCodebaseForRepo: routeGitea } = await import(
-  '../community/forge/gitea/registration'
-);
-const { ensureRepoReady: prepareGitea } = await import(
-  '../community/forge/gitea/repository-readiness'
-);
 const forges = [
   {
     name: 'GitHub',
     host: 'github.com',
     route: () => routeGitHub('https://github.com', 'acme', 'api'),
-  },
-  {
-    name: 'GitLab',
-    host: 'gitlab.example.com',
-    route: () => routeGitLab('https://gitlab.example.com', 'acme/api'),
-  },
-  {
-    name: 'Gitea',
-    host: 'gitea.example.com',
-    route: () => routeGitea('https://gitea.example.com', 'acme', 'api'),
   },
 ];
 type ProjectCheckout = { name: string; default_cwd: string };
@@ -289,22 +267,6 @@ const readiness = [
         shouldSync
       ),
   },
-  {
-    name: 'GitLab',
-    prepare: (codebase: ProjectCheckout, shouldSync = false) =>
-      prepareGitLab(
-        { gitlabUrl: 'https://gitlab.example.com', token: 'test' },
-        'acme/api',
-        'main',
-        codebase,
-        shouldSync
-      ),
-  },
-  {
-    name: 'Gitea',
-    prepare: (codebase: ProjectCheckout, shouldSync = false) =>
-      prepareGitea('https://gitea.example.com', 'acme', 'api', 'main', codebase, shouldSync),
-  },
 ];
 
 test.each(readiness)(
@@ -403,44 +365,3 @@ test.each(readiness)(
     }
   }
 );
-
-test('refuses nested GitLab repairs that would move or merge existing storage', async () => {
-  const root = trackRoot(await mkdtemp(join(tmpdir(), 'archon-nested-storage-')));
-  const previousHome = process.env.ARCHON_HOME;
-  process.env.ARCHON_HOME = root;
-  try {
-    const storageRoots: (string | null)[] = [];
-    for (const [repo, worktree] of [
-      ['api', 'old-api'],
-      ['web', 'old-web'],
-    ]) {
-      const stale = join(root, 'workspaces', 'group', 'subgroup', repo, 'worktrees', worktree);
-      const existing = codebaseRowSchema.parse({
-        id: 'a5fc48f1-0c23-4e61-b5f6-eb3b0c6682fd',
-        name: `group/subgroup/${repo}`,
-        default_cwd: stale,
-        repository_url: `https://gitlab.example.com/group/subgroup/${repo}`,
-        commands: {},
-        kind: 'repo',
-        default_branch: null,
-        ai_assistant_type: null,
-        created_at: new Date(),
-        updated_at: new Date(),
-      });
-      const before = resolveRunStorageRoot({}, existing);
-      expect(before).toBe(join(root, 'workspaces', '_local', worktree));
-      findCodebase.mockResolvedValue(existing);
-      await expect(routeGitLab('https://gitlab.example.com', existing.name)).rejects.toThrow(
-        '/update-project'
-      );
-      expect(existing.default_cwd).toBe(stale);
-      expect(resolveRunStorageRoot({}, existing)).toBe(before);
-      storageRoots.push(before);
-    }
-    expect(storageRoots[0]).not.toBe(storageRoots[1]);
-    expect(updateCodebase).not.toHaveBeenCalled();
-  } finally {
-    if (previousHome === undefined) delete process.env.ARCHON_HOME;
-    else process.env.ARCHON_HOME = previousHome;
-  }
-});

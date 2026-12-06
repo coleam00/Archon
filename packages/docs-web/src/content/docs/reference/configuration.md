@@ -58,7 +58,7 @@ New runs record their resolved Archon AI configuration at launch preparation: as
 
 Adoption inherits the recorded AI configuration while the selected workflow still owns its graph and scripts. New model bindings or AI-bearing run config are rejected for this adoption. Supersession prepares fresh AI configuration. Older runs without a recorded configuration keep resolving from current configuration and their existing sparse run overrides.
 
-Credentials are checked and delivered freshly. The AI record excludes credential material and provider-native settings and guidance: Claude setting sources, provider binary paths, Codex search and additional directories, and Copilot config directory, discovery, login selection, and logging remain live. Process-owned Pi environment and concurrency settings are also excluded. Non-AI runtime settings continue to load through the normal configuration path.
+Credentials are checked and delivered freshly. The AI record excludes credential material and provider-native settings and guidance: Claude setting sources, provider binary paths, and Codex search and additional directories remain live. Process-owned Pi environment and concurrency settings are also excluded. Non-AI runtime settings continue to load through the normal configuration path.
 
 The last three layers exist only where their setting has a run-time consumer. Archon-managed GitHub and provider credentials remain protected and are injected after user-authored run environment values.
 
@@ -106,9 +106,7 @@ assistants:
 
 # Streaming preferences per platform
 streaming:
-  telegram: stream # 'stream' or 'batch'
-  discord: batch
-  slack: batch
+  slack: batch # 'stream' or 'batch'
   github: batch
 
 # Chat routes for attention notices (global config only). The platform must be an
@@ -749,15 +747,6 @@ Claude Code uses a token or key from its environment when one is set, and its ow
 | `ARCHON_CODEX_ACCOUNT_ID` | Codex account ID | -- |
 | `CODEX_API_KEY` | Run Codex on this OpenAI API key instead of the login in your Codex home. Held in the Codex process's memory, never written to `CODEX_HOME`. Codex does not read `OPENAI_API_KEY`. | -- |
 
-### AI Providers -- Copilot (community)
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `COPILOT_GITHUB_TOKEN` | Explicit GitHub PAT for the Copilot provider. Always wins over `useLoggedInUser` when set. | -- |
-| `COPILOT_BIN_PATH` | Absolute path to the Copilot CLI binary. Required in compiled Archon binaries when `assistants.copilot.copilotCliPath` is not set; auto-detected in dev mode. | -- |
-
-The Copilot provider also reads `assistants.copilot.{model, modelReasoningEffort, copilotCliPath, configDir, enableConfigDiscovery, useLoggedInUser, logLevel}` from `~/.archon/config.yaml` or `.archon/config.yaml`. See the [AI Assistants guide](/getting-started/ai-assistants/) for the full setup.
-
 ### Platform Adapters -- Slack
 
 These variables configure the `chat-slack` plugin. In Docker, a nonempty `SLACK_BOT_TOKEN` declares installation of the image-provided release offline at startup; both tokens are required to connect. Existing installed releases are retained. Remove the tokens from every effective env source and remove the plugin to keep Slack off across Docker restarts. Outside Docker, install the plugin manually. See the [Slack guide](/adapters/slack/).
@@ -768,23 +757,6 @@ These variables configure the `chat-slack` plugin. In Docker, a nonempty `SLACK_
 | `SLACK_APP_TOKEN` | Slack app-level token for Socket Mode (`xapp-...`) | -- |
 | `SLACK_ALLOWED_USER_IDS` | Comma-separated Slack user IDs for whitelist | Open access |
 | `SLACK_STREAMING_MODE` | Streaming mode (`stream` or `batch`) | `batch` |
-
-### Platform Adapters -- Telegram
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `TELEGRAM_BOT_TOKEN` | Telegram bot token from @BotFather | -- |
-| `TELEGRAM_ALLOWED_USER_IDS` | Comma-separated Telegram user IDs for whitelist | Open access |
-| `TELEGRAM_STREAMING_MODE` | Streaming mode (`stream` or `batch`) | `stream` |
-
-### Platform Adapters -- Discord
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `DISCORD_BOT_TOKEN` | Discord bot token from Developer Portal | -- |
-| `DISCORD_ALLOWED_USER_IDS` | Comma-separated Discord user IDs for whitelist | Open access |
-| `DISCORD_STREAMING_MODE` | Streaming mode (`stream` or `batch`) | `batch` |
-| `DISCORD_REQUIRE_MENTION` | Require @mention to activate in servers (`true` or `false`); DMs never require a mention | `true` |
 
 ### Platform Adapters -- GitHub
 
@@ -826,16 +798,6 @@ A Better Auth session resolves to the **canonical** `remote_agent_users` row via
 | `ARCHON_WEB_AUTH_REQUIRED` | When web auth is enabled, gate every `/api/*` request server-side (401 without a session/identity), except `/api/auth/*` and `/api/health*`. `false` keeps login-UI-only. | on (when enabled) |
 
 Signup uses email + password (no email verification by default). **Signup posture:** allowlist set → invite-gated (403 for non-listed emails); no allowlist + `ARCHON_AUTH_OPEN_SIGNUP=true` → open; otherwise **disabled** (login only, with a boot WARN) so enabling auth never silently opens public registration. Existing sessions remain valid until expiry even if an email is later removed from the allowlist. When `ARCHON_WEB_AUTH_REQUIRED` is on (default), Better Auth is the real access gate, so the Caddy `forward_auth` sidecar can be retired.
-
-### Platform Adapters -- Gitea
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `GITEA_URL` | Self-hosted Gitea instance URL (e.g. `https://gitea.example.com`) | -- |
-| `GITEA_TOKEN` | Gitea personal access token or bot account token | -- |
-| `GITEA_WEBHOOK_SECRET` | HMAC SHA-256 secret for Gitea webhook signature verification | -- |
-| `GITEA_ALLOWED_USERS` | Comma-separated Gitea usernames for whitelist (case-insensitive) | Open access |
-| `GITEA_BOT_MENTION` | @mention name the bot responds to in issues/PRs | Falls back to `BOT_DISPLAY_NAME` |
 
 ### Database
 
@@ -1007,16 +969,14 @@ docker run -v /my/data:/.archon ghcr.io/coleam00/archon
 
 ## Streaming Modes
 
-Telegram, Slack, and Discord adapters support two streaming modes. The server selects their runtime mode from environment variables. `~/.archon/config.yaml` accepts a `streaming` map keyed by platform identifier and exposes merged preferences through the config API; these YAML preferences currently do not control adapter construction. Existing `telegram`, `slack`, and `discord` keys remain accepted. Additional keys use lowercase kebab-case identifiers of at most 32 characters.
+The Slack adapter supports two streaming modes. The server selects its runtime mode from `SLACK_STREAMING_MODE`. `~/.archon/config.yaml` accepts a `streaming` map keyed by platform identifier and exposes merged preferences through the config API; these YAML preferences currently do not control adapter construction. Keys use lowercase kebab-case identifiers of at most 32 characters.
 
 ### Stream Mode
 
 Messages are sent in real-time as the AI generates responses.
 
 ```ini
-TELEGRAM_STREAMING_MODE=stream
 SLACK_STREAMING_MODE=stream
-DISCORD_STREAMING_MODE=stream
 ```
 
 **Pros:**
@@ -1029,7 +989,7 @@ DISCORD_STREAMING_MODE=stream
 - May hit rate limits with very long responses
 - Creates many messages/comments
 
-**Best for:** Interactive chat platforms (Telegram)
+**Best for:** Interactive chat platforms
 
 ### Batch Mode
 
@@ -1038,9 +998,7 @@ The assistant reply is sent after AI completes processing. Batch mode joins the 
 A warning that arrives mid-block is sent on its own; the two parts of the block stay together in the reply. Adapters may split long replies into multiple platform messages or comments.
 
 ```ini
-TELEGRAM_STREAMING_MODE=batch
 SLACK_STREAMING_MODE=batch
-DISCORD_STREAMING_MODE=batch
 ```
 
 **Pros:**
@@ -1059,8 +1017,6 @@ DISCORD_STREAMING_MODE=batch
 
 | Platform | Default Mode |
 |----------|-------------|
-| Telegram | `stream` |
-| Discord  | `batch` |
 | Slack    | `batch` |
 | GitHub   | `batch` |
 | Web UI   | SSE streaming (always real-time, not configurable) |

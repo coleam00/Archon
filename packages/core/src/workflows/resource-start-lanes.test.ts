@@ -13,7 +13,7 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
-import { executionLane, handoffIsolation } from './resource-start-lanes';
+import { executionLane, executionLaneOptions, handoffIsolation } from './resource-start-lanes';
 
 const track = trackTempRoots();
 
@@ -50,6 +50,18 @@ function git(cwd: string, ...args: string[]): string {
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
   return result.stdout.toString().trim();
 }
+
+describe('what a lane tells the engine about its checkout', () => {
+  test('a worktree lane, a handed-on one included, names its registered environment', () => {
+    expect(
+      executionLaneOptions({ cwd: '/wt/build', envId: 'env-1', resolvedBaseBranch: 'dev' })
+    ).toEqual({ ownedWorktree: undefined, worktreeEnvId: 'env-1', resolvedBaseBranch: 'dev' });
+  });
+
+  test('an in-place lane names none', () => {
+    expect(executionLaneOptions({ cwd: '/repo' }).worktreeEnvId).toBeUndefined();
+  });
+});
 
 describe('a continue hand-off', () => {
   // The environment now registered at the source run's path is on another branch, while

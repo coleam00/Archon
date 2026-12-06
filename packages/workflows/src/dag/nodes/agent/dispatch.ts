@@ -127,14 +127,11 @@ export async function dispatchAgentNode(
     iteration
   );
   const output = await assertCheckoutUntouched(
+    ctx,
     node,
-    ctx.cwd,
     checkoutExcludes,
     treeBefore,
-    retriedOutput,
-    ctx.deps,
-    ctx.logDir,
-    ctx.guardedLayerSnapshots
+    retriedOutput
   );
 
   // Cold-resume surfacing: this node requested a session resume but the

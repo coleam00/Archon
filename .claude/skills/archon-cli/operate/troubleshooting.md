@@ -45,7 +45,7 @@ archon workflow logs <run-id> | jq -s 'map(select(.type == "watchdog_reset" and 
 archon workflow logs <run-id> | jq .
 ```
 
-Adapter logs (Slack / Telegram / Web / GitHub) are emitted to stderr when `LOG_LEVEL=debug` is set on the server.
+Adapter logs (Slack / Web / GitHub) are emitted to stderr when `LOG_LEVEL=debug` is set on the server.
 
 ## Artifact Locations
 

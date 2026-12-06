@@ -4,6 +4,11 @@ import { isConfigRecord } from './config-validation';
 
 type YamlMap = Record<string, unknown>;
 
+export function yamlTextReadsAs(text: string, expected: object): boolean {
+  const normalized = Bun.YAML.parse(Bun.YAML.stringify(expected)) ?? {};
+  return isDeepStrictEqual(Bun.YAML.parse(text) ?? {}, normalized);
+}
+
 /**
  * `text` with `next` written over `current` (what `text` parses to), changing only the keys
  * whose value differs, so comments, key order and block layout survive. The file's line

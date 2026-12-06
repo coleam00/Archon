@@ -101,7 +101,7 @@ Precedence: `--container` flag > workflow `container.enabled` > config `containe
 | **Claude** | ✅ | Spawns its CLI via `docker exec`; the binary is baked into the runner image. |
 | **Codex** | 🔜 | Needs an in-container spawn of `codex app-server` + the binary in the image; `CODEX_HOME/auth.json` on the upper volume. Fails fast today via the `containerExec` capability. |
 | **Pi** | 🔜 | In-process harness; needs a container tool-transport (Flue-style) or an in-image shim. |
-| **OpenCode / Copilot / community** | 🔜 | Declare `containerExec: true` and implement their own exec-in-container translation against the `ExecutionContext` contract. |
+| **Community** | 🔜 | Declare `containerExec: true` and implement their own exec-in-container translation against the `ExecutionContext` contract. |
 
 A non-Claude node in a container run **fails fast before any node executes**, naming the provider and the `containerExec` capability — never a silent host escape.
 

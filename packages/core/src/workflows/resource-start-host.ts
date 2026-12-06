@@ -102,6 +102,7 @@ import {
   assertLaneStartable,
   assertWorktreeStart,
   executionLane,
+  executionLaneOptions,
   handoffIsolation,
 } from './resource-start-lanes';
 import { resolveBindingInputs, selectStartedWorkflow } from './binding-workflow';
@@ -938,9 +939,7 @@ async function prepareAdmittedResourceSubmission(
       preparedAiConfiguration,
       codebaseId: codebase.id,
       baseBranch,
-      ownedWorktree: execution.ownedWorktree,
-      ...(execution.cutFromCommit !== undefined ? { cutFromCommit: execution.cutFromCommit } : {}),
-      resolvedBaseBranch: execution.resolvedBaseBranch,
+      ...executionLaneOptions(execution),
       // A hand-off lane too: it keeps the handed-on checkout and proposes against the base.
       ...(baseOverride ? { baseOverride } : {}),
       resolveChildIsolation: createCodebaseChildResolver(

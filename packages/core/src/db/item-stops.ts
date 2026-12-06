@@ -4,6 +4,7 @@
  * runs, read for the attention queue while each is still its item's last step.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import type { StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
@@ -44,9 +45,20 @@ import { getLog } from './workflow-run-shared';
  * start: a wait not yet overdue is in no list, so the refusal beside it would show nowhere.
  * A run that failed with stop reason `outcome_unknown` is listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
+ *
+ * With `scope`, only the runs it covers (`StoppedItemRunsScope`); one that covers nothing
+ * reads nothing.
  */
-export async function listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[]> {
-  const result = await pool.query<WorkflowRunRow>(stoppedItemRunsSql());
+export async function listStoppedItemRuns(
+  scope?: StoppedItemRunsScope
+): Promise<AttentionRead<WorkflowRun>[]> {
+  if (scope !== undefined && scope.runs.length === 0 && scope.items.length === 0) return [];
+  const result = await pool.query<WorkflowRunRow>(
+    stoppedItemRunsSql(
+      scope === undefined ? undefined : { runs: scope.runs.length, items: scope.items.length }
+    ),
+    scope === undefined ? undefined : [...scope.runs, ...scope.items]
+  );
   const runs: AttentionRead<WorkflowRun>[] = [];
   for (const row of result.rows) {
     try {
@@ -63,17 +75,51 @@ export async function listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[
 /**
  * The read behind `listStoppedItemRuns`, named so a test can explain it.
  *
- * Every candidate is answered by two seeks: the item's runs, which one index carries in start
- * order, and the item row. Reading the item's runs is what an index on `item_id` alone left
- * expensive — the "is a later step run of this item still owed" check visited every run of the
- * item and parsed each one's metadata, so the stopped-item read cost the attention sweep ~100 ms
- * per pass on an install with 6 000 runs.
+ * Every candidate is answered by two seeks: the item's later steps and the item row. The
+ * steps of an item are read through `idx_workflow_runs_item_steps`, which holds only runs that
+ * do not observe their item, in start order, and whose predicate the `stepRun` terms below
+ * state as written. An index over every run of the item left the "is a later step run of this
+ * item still owed" check reading each observing run and its metadata: one shown stop on an item
+ * a workflow kept observing cost 1.5 s per read at 49 000 runs.
+ *
+ * A scope (`StoppedItemRunsScope`) narrows the same rule to its candidates: the named runs,
+ * bound as `$1`..`$r`, and the last step of each named item, bound after them. The rule lists
+ * no other run of an item, so these are every stop the scope covers; which items a change can
+ * show or hide a stop on is the caller's to say (`itemsAffectedBy`). The read costs what the
+ * named runs and items cost, not what the run history does. The candidates come first in a
+ * CROSS JOIN, which SQLite never reorders: given `r.id IN (...)` beside the rule's OR of
+ * statuses, its planner chose the status index past a handful of ids and read the history.
+ * The last step is ordered as the later-step check below orders runs, so both agree on ties.
  */
-export function stoppedItemRunsSql(): string {
+export function stoppedItemRunsSql(scope?: { runs: number; items: number }): string {
   const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+  const params = (after: number, count: number): string =>
+    Array.from({ length: count }, (_, i) => `$${String(after + i + 1)}`).join(', ');
+  const candidates = [
+    ...(scope !== undefined && scope.runs > 0
+      ? [
+          `SELECT id AS scoped_id FROM remote_agent_workflow_runs
+            WHERE id IN (${params(0, scope.runs)})`,
+        ]
+      : []),
+    ...(scope !== undefined && scope.items > 0
+      ? [
+          `SELECT (SELECT l.id FROM remote_agent_workflow_runs l
+                    WHERE l.item_id = t.id AND ${stepRun('l')}
+                    ORDER BY l.started_at DESC, l.${tie} DESC LIMIT 1) AS scoped_id
+             FROM remote_agent_items t WHERE t.id IN (${params(scope.runs, scope.items)})`,
+        ]
+      : []),
+  ];
+  const from =
+    scope === undefined
+      ? 'remote_agent_workflow_runs r'
+      : `(${candidates.join(' UNION ')}) c
+     CROSS JOIN remote_agent_workflow_runs r`;
+  const where = scope === undefined ? '' : 'r.id = c.scoped_id AND ';
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
-     FROM remote_agent_workflow_runs r
-     WHERE (r.status = 'failed'
+     FROM ${from}
+     WHERE ${where}((r.status = 'failed'
             AND ${getDialect().jsonText('r.metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'outcome_unknown')
        OR (r.item_id IS NOT NULL AND ${stepRun('r')}
        AND ((r.status = 'completed'
@@ -84,6 +130,8 @@ export function stoppedItemRunsSql(): string {
        AND NOT EXISTS (
          SELECT 1 FROM remote_agent_workflow_runs n
          WHERE n.item_id = r.item_id AND n.id <> r.id AND ${stepRun('n')}
+           -- Implied by the OR below; stated so the steps index seeks from this run's start.
+           AND n.started_at >= r.started_at
            AND (n.started_at > r.started_at
              OR (n.started_at = r.started_at AND n.${tie} > r.${tie}))
        )
@@ -96,7 +144,7 @@ export function stoppedItemRunsSql(): string {
                         WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL)
        AND (${getDialect().jsonText('r.metadata', `${ITEM_STOPPED_METADATA_KEY}.refused`)} IS NOT NULL
          OR NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
-                         WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL)))
+                         WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL))))
      ORDER BY r.started_at, r.${tie}`;
 }
 
