@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- A `workflow:` fan-out keeps a text-only child's output as text in its aggregate, even when the text is valid JSON. It parsed such text before, so a child printing `{"v":1}` without declaring structured output put the object `{"v":1}` in `$<id>.output`; it now puts the string `"{\"v\":1}"`, as the composed (`include:` + `fan_out:`) fan-out and the 1:1 `workflow:` node already did. A child that should contribute an object declares it through `output_format` on its `returns:` node. (#6827)
+
 ### Deprecated
 
 - The bundled `sdlc` pack is deprecated and will be removed in a future release. Every top-level run of one of its workflows says so once, in its startup message and as a notice, and `archon workflow list` marks its workflows. The Archon software factory replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep the SDLC pack as it is, install its frozen copy with `archon plugin add Wirasm/archon-sdlc-pack`.
@@ -28,7 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- A `workflow:` fan-out keeps a text-only child's output as text in its aggregate, even when the text is valid JSON. It parsed such text before, so a child printing `{"v":1}` without declaring structured output put the object `{"v":1}` in `$<id>.output`; it now puts the string `"{\"v\":1}"`, as the composed (`include:` + `fan_out:`) fan-out and the 1:1 `workflow:` node already did. A child that should contribute an object declares it through `output_format` on its `returns:` node. (#6827)
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
 
 ### Removed
