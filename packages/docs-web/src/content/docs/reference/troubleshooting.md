@@ -24,21 +24,28 @@ Multiple Codex processes can try to refresh the same native ChatGPT login. One
 process may keep a rejected refresh token after another has saved a working login,
 causing a credential check to report "no usable login".
 
-Archon rechecks that result once in a fresh Codex process, using the same caller
-deadline and requesting a refresh again. When the second read returns a status,
-it logs `codex.native_login_rechecked` with only the resulting credential state.
-The recheck does not bypass authentication or send a model request. If the recheck errors, times out or returns a malformed
-response, the check is inconclusive: the run starts with a
+Archon first reads the native account with `refreshToken: false`. A normal read
+proves that Codex can resolve its native account, not that a server-side token
+refresh succeeds. A revoked login may instead fail the turn with typed `auth`.
+
+Only a no-account result that requires OpenAI authentication tries a forced refresh
+(`refreshToken: true`). If that still returns no account, Archon reads once more in
+a fresh process without forcing a refresh, so it can recover a login another
+process just saved. All three stages share the caller's deadline. Three no-account
+results remain unusable and block the run. When the final fresh read returns a
+status, `codex.native_login_rechecked` logs only the resulting credential state.
+No stage bypasses authentication or sends a model request. An error, timeout or
+malformed response at any stage makes the check inconclusive: the run starts with a
 `credential_check_inconclusive` warning, as any inconclusive credential check does.
 
 For host execution, run `archon doctor` under the same OS user and environment as
 the server. Doctor checks only the configured host assistant. When that assistant
 is Codex, its Assistant login line must read `codex: usable` to show the native
-login works. A line reading `codex: uses the credential connected in Archon` means
+account is resolvable. A line reading `codex: uses the credential connected in Archon` means
 doctor skipped the native check because an `openai` credential is connected; it
 says nothing about the native login. If the native login remains unavailable, run
-`codex login` under that user and environment and check again. `codex login status`
-alone does not prove that a refresh will succeed.
+`codex login` under that user and environment and check again. Neither `codex login status`
+nor a successful plain preflight read proves that a server-side refresh will succeed.
 
 Codex does not support workflow container execution (`containerExec: false`). Run
 Codex workflows on the host: omit `--container` and disable any effective workflow
