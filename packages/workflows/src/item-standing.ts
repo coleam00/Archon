@@ -4,7 +4,8 @@
  */
 import { z } from 'zod';
 import { runPackKey } from './run-pack';
-import { isScheduledWorkflowResume } from './schemas/run-wait';
+import type { AttentionQueueItem, StoppedQueueItem } from './attention-queue';
+import { pendingScheduledResume } from './schemas/run-wait';
 import { observesItemRecorded } from './schemas/item-role';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -12,9 +13,10 @@ import type { WorkflowRun } from './schemas/workflow-run';
  * `runId` is the own run that says which workflow the item is on: the latest started of its
  * steps that have not ended (pending, running or paused), else the latest started of all its
  * steps. A run that observes the item (`observesItemRecorded`) is no step: it moves the item
- * nowhere, so the state below reads past it as the engine's stop and end rules do. A `failed`
- * item stands at the run whose failure the attention queue lists, which a run that failed with
- * an unknown outcome stays after a later run ends. Null when the item has no readable step. The run's `workflow` and `pack` are in `runs`.
+ * nowhere, so the state below reads past it as the engine's stop and end rules do. Null when
+ * the item has no readable step. A `failed` item's failed run is the one its stop names
+ * (`stoppedIn`), which is not `runId` when a run that failed with an unknown outcome stays
+ * listed after a later run ended. The run's `workflow` and `pack` are in `runs`.
  *
  * `pack` is the key of the pack the item counts for: the pack `runId`'s run recorded at
  * dispatch, else the one the newest of its other runs, observers included, recorded. Only the key is needed, so
@@ -36,8 +38,8 @@ import type { WorkflowRun } from './schemas/workflow-run';
  *
  * `state`, the first that holds:
  * - `running`: a run of the item is running.
- * - `waiting`: a run is paused or failed with a scheduled resume still to come, a question is
- *   open on the item, or it waits for an event outside Archon.
+ * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
+ *   outside Archon.
  * - `queued`: a start is admitted or waits for admission and has not begun.
  * - `done`: its change merged, whatever its last run did, or it has parts and every one of
  *   them is done.
@@ -48,6 +50,8 @@ import type { WorkflowRun } from './schemas/workflow-run';
  * - `resting`, when an operator's end holds on it: the end is the decision a failed or
  *   stopped item waited for, and nothing more will happen on it.
  * - `failed`: the queue holds a stop for a run of the item that failed.
+ * - `waiting`, when the step the item is on failed with a scheduled resume still to come
+ *   (`pendingScheduledResume`): a wake pass resumes it.
  * - `waiting`, when an item it depends on is not done: it waits for that item.
  * - `stopped`: the queue holds any other stop for it: a run completed with an outcome and the
  *   engine recorded the stop, or a start no run caused was refused on it and nothing started
@@ -56,8 +60,9 @@ import type { WorkflowRun } from './schemas/workflow-run';
  *   completed with no stop recorded, was cancelled, declared no outcome, or failed with no
  *   stop listed, or it has no run.
  *
- * A `failed` or `stopped` item needs a decision: it stays so until a newer run starts on it,
- * its change merges or it is ended. An item reads `done` only when the engine knows it is.
+ * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop,
+ * which a newer run, a merge or an end closes, except that a run that failed with an unknown
+ * outcome stays listed until it is resumed or abandoned. An item reads `done` only when the engine knows it is.
  */
 export const ITEM_STANDING_STATES = [
   'running',
@@ -82,7 +87,7 @@ export function itemStanding(facts: {
   held: readonly unknown[];
   waits: readonly unknown[];
   /** The item's questions as the attention queue lists them; a failed run's stop carries `failed`. */
-  questions: readonly { kind: string; failed?: unknown; stoppedIn?: { runId: string } }[];
+  questions: readonly StandingQuestion[];
   merged: boolean;
   /**
    * Who recorded the end that holds on the item (`readHoldingItemEnd`), or null: the engine,
@@ -104,34 +109,30 @@ export function itemStanding(facts: {
   const needsDecision = (kind: string): boolean => kind === 'stopped' || kind === 'refused_start';
   const stops = facts.questions.filter(question => needsDecision(question.kind));
   const asked = facts.questions.some(question => !needsDecision(question.kind));
-  const failedStop = stops.find(stop => stop.failed !== undefined);
-  const scheduled = steps.some(run => {
-    const schedule = run.metadata.scheduled_resume;
-    return (
-      run.status === 'failed' &&
-      isScheduledWorkflowResume(schedule) &&
-      schedule.triggeredAt === undefined
-    );
-  });
+  const at = live.at(-1) ?? steps.at(-1);
   const state = ((): ItemStanding['state'] => {
     if (status('running')) return 'running';
-    if (status('paused') || scheduled || asked || facts.waits.length > 0) return 'waiting';
+    if (status('paused') || asked || facts.waits.length > 0) return 'waiting';
     if (status('pending') || facts.queued.length > 0 || facts.held.length > 0) return 'queued';
     const finished = finishedState(facts);
     if (finished !== undefined) return finished;
-    if (failedStop !== undefined) return 'failed';
+    if (stops.some(stop => stop.kind === 'stopped' && stop.failed !== undefined)) return 'failed';
+    // The step the item is on failed and a wake pass resumes it by itself.
+    if (at !== undefined && pendingScheduledResume(at) !== undefined) return 'waiting';
     if (facts.dependsOn.some(other => !other.done)) return 'waiting';
     return stops.length > 0 ? 'stopped' : 'resting';
   })();
-  // A failed item stands at the run whose failure attention lists: a run that failed with an
-  // unknown outcome stays listed after a later run on the item ends.
-  const failedAt =
-    state === 'failed' ? steps.find(run => run.id === failedStop?.stoppedIn?.runId) : undefined;
-  const at = failedAt ?? live.at(-1) ?? steps.at(-1);
   const keys = runs.map(runPackKey).filter(key => key !== null);
   const pack = (at === undefined ? null : runPackKey(at)) ?? keys.at(-1) ?? null;
   return { runId: at?.id ?? null, state, pack };
 }
+
+/**
+ * What standing reads of a question the attention queue lists: its kind, and for a stop the
+ * failure it carries and the run that stopped the item.
+ */
+type StandingQuestion = Pick<AttentionQueueItem, 'kind'> &
+  Partial<Pick<StoppedQueueItem, 'failed' | 'stoppedIn'>>;
 
 /**
  * `done` or `resting` when a merge, the item's parts or an end that holds decide where an item

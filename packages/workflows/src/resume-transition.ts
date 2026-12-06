@@ -4,7 +4,7 @@ import {
   RUN_STOP_REASON_METADATA_KEY,
   SOURCE_RELEASE_METADATA_KEY,
   TOOL_CALL_ATTENTION_METADATA_KEY,
-  isScheduledWorkflowResume,
+  pendingScheduledResume,
   pausedUsageLimitWait,
 } from './schemas/workflow-run';
 import { EXECUTION_OWNER_METADATA_KEY } from './schemas/run-metadata';
@@ -49,12 +49,8 @@ export function resumeTransition(run: Pick<WorkflowRun, 'id' | 'status' | 'metad
   if (run.status === 'paused') events.push(workflowUnpausedEvent(run.id));
   // A usage-limit wait ends at admission so its nodes can run again.
   if (pausedUsageLimitWait(run)) metadataPatch.wait = null;
-  const scheduled = run.metadata.scheduled_resume;
-  if (
-    run.status === 'failed' &&
-    isScheduledWorkflowResume(scheduled) &&
-    scheduled.triggeredAt === undefined
-  ) {
+  const scheduled = pendingScheduledResume(run);
+  if (scheduled !== undefined) {
     metadataPatch.scheduled_resume = { ...scheduled, triggeredAt: new Date().toISOString() };
     events.push({
       workflow_run_id: run.id,

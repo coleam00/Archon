@@ -95,20 +95,43 @@ describe('where an item stands', () => {
     expect(standing([scheduled]).state).toBe('waiting');
   });
 
-  test('a failed item stands at the run whose failure the stop rule lists', () => {
+  test('a failed item stays at its current run when the stop names an older one', () => {
     // A run that failed with an unknown outcome stays listed after a later run on the item.
     const listed = itemStanding({
       runs: [run('r1', 'failed'), run('r2', 'completed')],
       queued: [],
       held: [],
       waits: [],
-      questions: [{ kind: 'stopped', failed: { error: null }, stoppedIn: { runId: 'r1' } }],
+      questions: [
+        {
+          kind: 'stopped',
+          failed: { error: null },
+          stoppedIn: { runId: 'r1', workflow: 'build', outcome: null },
+        },
+      ],
       merged: false,
       ended: null,
       parts: [],
       dependsOn: [],
     });
-    expect(listed).toEqual({ runId: 'r1', state: 'failed', pack: null });
+    expect(listed).toEqual({ runId: 'r2', state: 'failed', pack: null });
+  });
+
+  test('a scheduled resume makes only the current step wait, and yields to a stop or a finish', () => {
+    const resumeAt = new Date(Date.now() + 60_000).toISOString();
+    const schedule = {
+      reason: 'quota',
+      attempt: 1,
+      maxAttempts: 3,
+      resumeAt,
+      deadlineAt: resumeAt,
+    };
+    const scheduled = run('r1', 'failed', { metadata: { scheduled_resume: schedule } });
+    // An older scheduled failure does not hide a newer listed failure.
+    expect(standing([scheduled, run('r2', 'failed')], { failed: true }).state).toBe('failed');
+    expect(standing([scheduled, run('r2', 'completed')]).state).toBe('resting');
+    // A merge still says done.
+    expect(standing([scheduled], { merged: true }).state).toBe('done');
   });
 
   test('a completed run with an outcome reads stopped only by the engine stop rule', () => {
