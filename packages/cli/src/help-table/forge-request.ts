@@ -93,10 +93,9 @@ export function exampleTemplates(schema: unknown, name = 'value'): string[] {
     const valued = alternatives.filter(
       alternative => !isSchema(alternative) || alternative.type !== 'null'
     );
-    const shapes = valued.length > 0 ? valued : alternatives;
-    const merged = mergedAlternatives(shapes);
+    const merged = mergedAlternatives(valued);
     if (merged) return objectTemplates(merged);
-    return [...new Set(shapes.flatMap(alternative => exampleTemplates(alternative, name)))];
+    return [...new Set(valued.flatMap(alternative => exampleTemplates(alternative, name)))];
   }
   switch (schema.type) {
     case 'object': {
