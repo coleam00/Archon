@@ -119,6 +119,18 @@ describe('workflow run API cost metadata', () => {
 });
 
 describe('workflow run API wait metadata', () => {
+  // Each case drives the two history reads itself, so every case starts from the empty
+  // history rather than from whatever the previous one left queued.
+  beforeEach(() => {
+    mockListWorkflowEvents.mockReset();
+    mockListWorkflowEvents.mockImplementation(async () => [] as MockWorkflowEvent[]);
+    mockListEventsForRuns.mockReset();
+    mockListEventsForRuns.mockImplementation(
+      async (runIds: readonly string[]) =>
+        new Map<string, MockWorkflowEvent[]>(runIds.map(id => [id, []]))
+    );
+  });
+
   test.each([false, true])(
     'run detail reports actual usage coverage beside unchanged metadata, partial=%s',
     async partial => {
@@ -158,7 +170,11 @@ describe('workflow run API wait metadata', () => {
       const { app } = makeApp();
       const response = await app.request(`/api/workflows/runs/${run.id}`);
       expect(response.status).toBe(200);
-      const body = workflowRunDetailSchema.parse(await response.json());
+      const raw = (await response.json()) as { run: { usage: unknown } };
+      // Read on the raw payload: parsing drops what the schema does not declare, so an
+      // assertion made after it cannot fail.
+      expect(JSON.stringify(raw.run.usage)).not.toContain('PRIVATE_OUTPUT');
+      const body = workflowRunDetailSchema.parse(raw);
       const usage = runUsageReportSchema.parse(body.run.usage);
       expect(body.run.metadata).toEqual(run.metadata);
       expect(usage.totals).toEqual({ usd: partial ? 0.25 : 0.5, inputTokens: 8, outputTokens: 4 });
@@ -172,9 +188,63 @@ describe('workflow run API wait metadata', () => {
         expect(usage.coverage.usd.gaps).toContainEqual(
           expect.objectContaining({ path: 'review', reason: 'unsupported' })
         );
-      expect(JSON.stringify(usage)).not.toContain('PRIVATE_OUTPUT');
     }
   );
+
+  test('a malformed root event answers 200 with unknown coverage, not a failed detail read', async () => {
+    const run = { ...MOCK_COMPLETED_RUN, metadata: {} };
+    mockGetWorkflowRun.mockImplementationOnce(async () => run);
+    // The strict read rejects a row whose data is not JSON, by a fixed name that carries no
+    // event text.
+    const unreadableRow = (): Error =>
+      Object.assign(new Error('Event evt-1 of run run-1 holds data that is not JSON'), {
+        name: 'UnreadableEventDataError',
+      });
+    mockListWorkflowEvents.mockImplementationOnce(async () => {
+      throw unreadableRow();
+    });
+    // The reader reads the batch, then retries the run alone; both reads fail.
+    const unreadable = async (): Promise<never> => {
+      throw unreadableRow();
+    };
+    mockListEventsForRuns.mockImplementationOnce(unreadable);
+    mockListEventsForRuns.mockImplementationOnce(unreadable);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${run.id}`);
+    expect(response.status).toBe(200);
+    const usage = runUsageReportSchema.parse(
+      workflowRunDetailSchema.parse(await response.json()).run.usage
+    );
+    // Nothing recorded: null, never a zero invented for a history that could not be read.
+    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
+      expect(usage.coverage[metric].state).toBe('unknown');
+      expect(usage.coverage[metric].gaps).toContainEqual(
+        expect.objectContaining({ reason: 'history_unavailable' })
+      );
+    }
+  });
+
+  test('an empty usage history reads as history_absent, not as an unreadable one', async () => {
+    const run = { ...MOCK_COMPLETED_RUN, metadata: {} };
+    mockGetWorkflowRun.mockImplementationOnce(async () => run);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${run.id}`);
+    expect(response.status).toBe(200);
+    const usage = runUsageReportSchema.parse(
+      workflowRunDetailSchema.parse(await response.json()).run.usage
+    );
+    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
+      expect(usage.coverage[metric].gaps).toContainEqual(
+        expect.objectContaining({ reason: 'history_absent' })
+      );
+      expect(usage.coverage[metric].gaps).not.toContainEqual(
+        expect.objectContaining({ reason: 'history_unavailable' })
+      );
+    }
+  });
+
   const attentionWait = {
     owner: 'loop_group' as const,
     nodeId: 'recover-ci',
