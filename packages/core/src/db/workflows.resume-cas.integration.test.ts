@@ -636,12 +636,12 @@ describe('terminal workflow transitions — real SQLite', () => {
     'preserves $label metadata when reading and terminating',
     async ({ label, raw, expected, warned }) => {
       const runId = `terminal-valid-${label}`;
-      workflowWarnings.mockClear();
       await seed(runId, 'running', "datetime('now')");
       await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
         raw,
         runId,
       ]);
+      workflowWarnings.mockClear();
       const metadataBefore: unknown = (await getWorkflowRun(runId))?.metadata;
       expect(metadataBefore).toEqual(expected);
       await cancelWorkflowRun(runId);
@@ -653,9 +653,15 @@ describe('terminal workflow transitions — real SQLite', () => {
         [runId]
       );
       expect(stored.rows[0]?.metadata).toBe(raw);
-      const notObjectWarning = [{ workflowRunId: runId }, 'db.metadata_not_object'];
-      if (warned) expect(workflowWarnings).toHaveBeenCalledWith(...notObjectWarning);
-      else expect(workflowWarnings.mock.calls).not.toContainEqual(notObjectWarning);
+      const metadataWarnings = workflowWarnings.mock.calls.filter(
+        ([, message]) => message === 'db.metadata_not_object'
+      );
+      if (warned)
+        expect(metadataWarnings).toContainEqual([
+          { workflowRunId: runId },
+          'db.metadata_not_object',
+        ]);
+      else expect(metadataWarnings).toEqual([]);
     }
   );
 

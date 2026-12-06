@@ -8,13 +8,15 @@ import { InvalidCodebaseDefaultCwdError } from './codebases';
 import { toBranchName } from '@archon/git';
 
 const mockQuery = createMockQuery();
+// The SQLite-shaped cases below hand back metadata as text, which only SQLite does.
+let databaseType: 'postgresql' | 'sqlite' = 'postgresql';
 
 mock.module('./connection', () => ({
   pool: {
     query: mockQuery,
   },
   getDialect: () => mockPostgresDialect,
-  getDatabaseType: (): 'postgresql' => 'postgresql',
+  getDatabaseType: () => databaseType,
 }));
 
 import {
@@ -36,6 +38,7 @@ describe('isolation-environments', () => {
   beforeEach(() => {
     setPlatformPolicies([]);
     mockQuery.mockClear();
+    databaseType = 'postgresql';
   });
 
   const sampleEnv: IsolationEnvironmentRow = {
@@ -79,6 +82,7 @@ describe('isolation-environments', () => {
   });
 
   test('branch lookup preserves null and normalizes valid rows', async () => {
+    databaseType = 'sqlite';
     mockQuery.mockResolvedValueOnce(createQueryResult([]));
     expect(await findActiveByBranchName('missing')).toBeNull();
     mockQuery.mockResolvedValueOnce(
@@ -124,6 +128,7 @@ describe('isolation-environments', () => {
   // a stringified `metadata` from the mocked query.
   describe('metadata normalization (dialect boundary)', () => {
     test('getById parses a SQLite JSON-string metadata into an object', async () => {
+      databaseType = 'sqlite';
       const meta = { containerName: 'archon-x', volume: 'archon-x-upper' };
       const sqliteRow = {
         ...sampleEnv,
@@ -138,6 +143,7 @@ describe('isolation-environments', () => {
     });
 
     test('getById normalizes a corrupt metadata string to {} (no throw)', async () => {
+      databaseType = 'sqlite';
       const badRow = { ...sampleEnv, metadata: '{not json' } as unknown as IsolationEnvironmentRow;
       mockQuery.mockResolvedValueOnce(createQueryResult([badRow]));
 
@@ -147,6 +153,7 @@ describe('isolation-environments', () => {
     });
 
     test('listByCodebase normalizes metadata for every row', async () => {
+      databaseType = 'sqlite';
       const rows = [
         { ...sampleEnv, id: 'e1', metadata: JSON.stringify({ a: 1 }) },
         { ...sampleEnv, id: 'e2', metadata: JSON.stringify({ b: 2 }) },
@@ -156,6 +163,16 @@ describe('isolation-environments', () => {
       const result = await listByCodebase('codebase-456');
 
       expect(result.map(r => r.metadata)).toEqual([{ a: 1 }, { b: 2 }]);
+    });
+
+    test.each([
+      ['JSONB null', null],
+      ['an array', [1]],
+      ['a JSONB string holding object text', '{"probe":true}'],
+    ])('decoded Postgres metadata that is %s reads as {}', async (_label, metadata) => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ ...sampleEnv, metadata }]));
+
+      expect((await getById('env-123'))?.metadata).toEqual({});
     });
 
     test('an already-parsed (Postgres) object metadata passes through unchanged', async () => {

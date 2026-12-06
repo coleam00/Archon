@@ -21,10 +21,12 @@ import { describe, test, expect, mock } from 'bun:test';
 import { sameWorktreeRegistration } from '@archon/isolation/types';
 import { toBranchName } from '@archon/git';
 
+const warnings = mock((_context: unknown, _message: string) => {});
+
 mock.module('@archon/paths', () => ({
   createLogger: () => ({
     info() {},
-    warn() {},
+    warn: warnings,
     error() {},
     debug() {},
     trace() {},
@@ -42,8 +44,22 @@ mock.module('./connection', () => ({
   getDatabaseType: () => 'sqlite',
 }));
 
-const { create, getById, listByCodebase, updateMetadata, findLatestByCodebaseAndWorkingPath } =
-  await import('./isolation-environments');
+const {
+  create,
+  getById,
+  listByCodebase,
+  updateMetadata,
+  findLatestByCodebaseAndWorkingPath,
+  withWorktreeRegistration,
+} = await import('./isolation-environments');
+
+async function storedMetadata(id: string): Promise<unknown> {
+  const raw = await db.query<{ metadata: unknown }>(
+    'SELECT metadata FROM remote_agent_isolation_environments WHERE id = $1',
+    [id]
+  );
+  return raw.rows[0]?.metadata;
+}
 
 // isolation_environments.codebase_id is NOT NULL with an enforced FK — seed a parent.
 await db.query(
@@ -109,23 +125,26 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
     });
     // Simulate a corrupt column (external tampering / a bad write).
     await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
-      '{not valid json',
+      '{"secret-marker": not valid json',
       created.id,
     ]);
+    warnings.mockClear();
 
     const fetched = await getById(created.id);
     expect(fetched?.metadata).toEqual({});
+    expect(warnings).toHaveBeenCalledWith({ envId: created.id }, 'db.metadata_not_object');
+    expect(JSON.stringify(warnings.mock.calls)).not.toContain('secret-marker');
   });
 
   test.each(['null', '[1]', '7'])(
-    'stored JSON %s that is not an object reads as {}',
+    'stored JSON %s that is not an object reads as {}, unrewritten, and cleanup still retires it',
     async stored => {
       const created = await create({
         codebase_id: 'cb-1',
         workflow_type: 'task',
         workflow_id: `wf-not-object-${stored}`,
         provider: 'worktree',
-        working_path: '/tmp/ops-client',
+        working_path: `/tmp/ops-client-not-object-${stored}`,
         branch_name: '' as never,
         metadata: {},
       });
@@ -134,9 +153,46 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
         created.id,
       ]);
 
-      expect((await getById(created.id))?.metadata).toEqual({});
+      const observed = await getById(created.id);
+      expect(observed?.metadata).toEqual({});
+      expect(await storedMetadata(created.id)).toBe(stored);
+
+      // A cleanup that observed this row recognises it as unchanged and retires it.
+      if (!observed) throw new Error('row missing');
+      const removed = mock(async (markDestroyed: () => Promise<void>) => {
+        await markDestroyed();
+      });
+      await withWorktreeRegistration(observed, removed);
+      expect(removed).toHaveBeenCalledTimes(1);
+      expect((await getById(created.id))?.status).toBe('destroyed');
     }
   );
+
+  test('a cleanup that observed non-object metadata refuses a registration replaced since', async () => {
+    const created = await create({
+      codebase_id: 'cb-1',
+      workflow_type: 'task',
+      workflow_id: 'wf-not-object-replaced',
+      provider: 'worktree',
+      working_path: '/tmp/ops-client-not-object-replaced',
+      branch_name: '' as never,
+      metadata: {},
+    });
+    await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+      'null',
+      created.id,
+    ]);
+    const observed = await getById(created.id);
+    if (!observed) throw new Error('row missing');
+    await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+      '{"replaced":true}',
+      created.id,
+    ]);
+
+    const removed = mock(async () => {});
+    await expect(withWorktreeRegistration(observed, removed)).rejects.toThrow();
+    expect(removed).not.toHaveBeenCalled();
+  });
 
   test('updateMetadata merge round-trips through the string column and reads back as an object', async () => {
     const created = await create({

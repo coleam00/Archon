@@ -70,7 +70,7 @@ export async function setToolCallAttention(
   const changed = await getDatabase().withTransaction(async query => {
     const row = await lockedRunRow(query, runId);
     if (row?.status !== 'running') return false;
-    const metadata = normalizeMetadata(row.metadata);
+    const metadata = normalizeMetadata(row.metadata, { workflowRunId: runId });
     const combined = replaceStreamToolCallAttention(
       metadata[TOOL_CALL_ATTENTION_METADATA_KEY],
       streamId,

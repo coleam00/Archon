@@ -142,6 +142,25 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     expect(remove).not.toHaveBeenCalled();
   });
 
+  // A JSONB string arrives decoded as a JavaScript string; one holding object text must
+  // not read as that object.
+  test.each(['null', '[1]', '7', '"{\\"probe\\":true}"'])(
+    'stored JSONB %s reads as {} and is not rewritten',
+    async stored => {
+      const env = await createEnv(`pg-not-object-${stored}`);
+      await db.query(
+        'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
+        [stored, env.id]
+      );
+      expect((await getById(env.id))?.metadata).toEqual({});
+      const raw = await db.query<{ metadata: string }>(
+        'SELECT metadata::text AS metadata FROM remote_agent_isolation_environments WHERE id = $1',
+        [env.id]
+      );
+      expect(JSON.parse(raw.rows[0].metadata)).toEqual(JSON.parse(stored));
+    }
+  );
+
   test('legacy conditional adoption rejects a metadata-only replacement and accepts the fresh snapshot', async () => {
     const created = await createEnv('pg-legacy-adoption');
     await db.query(

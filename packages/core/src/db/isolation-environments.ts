@@ -269,7 +269,8 @@ export async function updateStatus(
  * SQL that holds only while the row is still the observed worktree registration and no
  * process claims its removal. Placeholders start at `$${first}`. Older writers do not
  * rotate a registration token, so a tokenless observation is fenced with the whole
- * observed snapshot instead.
+ * observed snapshot instead. Its metadata is compared as `normalizeEnvironmentRow` read it:
+ * stored metadata that is not an object matches the observed {}.
  */
 function observedRegistrationPredicate(
   observed: IsolationEnvironmentRow,
@@ -295,7 +296,7 @@ function observedRegistrationPredicate(
            ? `NOT EXISTS (
          WITH current_metadata AS (
            SELECT fullkey, CASE WHEN type = 'integer' THEN 'real' ELSE type END AS type, atom
-           FROM json_tree(metadata)
+           FROM json_tree(CASE WHEN json_type(metadata) = 'object' THEN metadata ELSE '{}' END)
          ), observed_metadata AS (
            SELECT fullkey, CASE WHEN type = 'integer' THEN 'real' ELSE type END AS type, atom
            FROM json_tree(${$(4)})
@@ -304,7 +305,7 @@ function observedRegistrationPredicate(
          UNION ALL
          SELECT * FROM (SELECT * FROM observed_metadata EXCEPT SELECT * FROM current_metadata)
        )`
-           : `metadata = ${$(4)}::jsonb`
+           : `CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END = ${$(4)}::jsonb`
        }
        AND codebase_id = ${$(5)} AND workflow_type = ${$(6)} AND workflow_id = ${$(7)}
        AND created_by_platform IS NOT DISTINCT FROM ${$(8)} AND created_by_user_id IS NOT DISTINCT FROM ${$(9)}`

@@ -444,10 +444,12 @@ describe('handleMessage — workflow context injection', () => {
       created_at: '2026-01-01T00:00:00Z',
     };
     mockGetRecentWorkflowResultMessages.mockResolvedValueOnce([badRow]);
+    mockLogger.warn.mockClear();
     const platform = makePlatform();
 
     await handleMessage(platform, 'conv-1', 'What did the workflow do?', { actor: operator });
 
+    expect(mockLogger.warn).toHaveBeenCalledWith({ messageId: 'msg-1' }, 'db.metadata_not_object');
     // The row still reaches the agent.
     expect(formatWorkflowContextSection).toHaveBeenCalledWith([
       expect.objectContaining({ summary: 'Summary.' }),

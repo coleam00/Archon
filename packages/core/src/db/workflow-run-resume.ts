@@ -89,7 +89,7 @@ export async function listResumableRunsByParentConversation(
   }
 }
 
-type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_at'> & {
+type PriorRunRow = Pick<WorkflowRunRow, 'id' | 'status' | 'metadata' | 'files_retired_at'> & {
   resource_key?: string | null;
   item_id?: string | null;
 };
@@ -97,7 +97,7 @@ type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_a
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
   const priorRows = await query<PriorRunRow>(
-    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
+    `SELECT w.id, w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
        FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q
          ON q.id = w.id AND q.status = 'admitted'
@@ -113,7 +113,7 @@ function priorMatchesCursor(prior: PriorRunRow, cursor: ResumeClaimCursor | unde
     resumeCursorMatches(
       {
         status: workflowRunStatusSchema.parse(prior.status),
-        metadata: normalizeMetadata(prior.metadata),
+        metadata: normalizeMetadata(prior.metadata, { workflowRunId: prior.id }),
       },
       cursor
     )
@@ -162,7 +162,10 @@ async function holdsUnknownOutcome(
     data: typeof row.data === 'string' ? (JSON.parse(row.data) as unknown) : row.data,
   }));
   return (
-    liveUnknownOutcomes({ id, metadata: normalizeMetadata(prior.metadata) }, events).length > 0
+    liveUnknownOutcomes(
+      { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
+      events
+    ).length > 0
   );
 }
 
@@ -182,7 +185,7 @@ async function claimResourceSlot(
   const status = prior.status;
   if (resourceKey === undefined || (status !== 'failed' && status !== 'paused')) return undefined;
   const { capacity } = await lockResourceSlotForAdmission(query, resourceKey);
-  const metadata = normalizeMetadata(prior.metadata);
+  const metadata = normalizeMetadata(prior.metadata, { workflowRunId: id });
   const occupancy = await resourceStartOccupancy(query, resourceKey, capacity);
   const blocker = resourceResumeBlocker(occupancy, { id, status, metadata });
   if (!blocker) {
@@ -242,7 +245,7 @@ async function casResumeRun(
   const { metadataPatch, events } = resumeTransition({
     id,
     status: workflowRunStatusSchema.parse(prior.status),
-    metadata: normalizeMetadata(prior.metadata),
+    metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
   });
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch)];
@@ -472,7 +475,7 @@ export async function releasePausedRunSlot(
       !pauseCursorMatches(
         {
           status: workflowRunStatusSchema.parse(row.status),
-          metadata: normalizeMetadata(row.metadata),
+          metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
         },
         cursor
       )

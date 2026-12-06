@@ -6,6 +6,7 @@ import {
   type CheckoutObservation,
 } from '@archon/workflows/schemas/checkout-observation';
 import { createLogger } from '@archon/paths';
+import { getDatabaseType } from './connection';
 import { toHydratedTimestamp } from './timestamps';
 import { readWorkflowRunStatus } from './workflow-run-status';
 
@@ -65,17 +66,21 @@ function getLog(): ReturnType<typeof createLogger> {
  * A stored metadata column (runs, isolation environments, messages) as the object its
  * readers index. Every value that is not a JSON object reads as {}: a reader that finds
  * no key behaves as for a row that never stored one, and no caller indexes into null or
- * an array. SQL NULL stored nothing and reads as {} quietly (PostgreSQL also hands back
- * JSON null this way). Anything else (malformed text, JSON null text, an array, a
- * scalar) is logged with `context` only, never the value: a parse error can quote it.
+ * an array. SQLite stores the column as text, so a string there is the JSON document;
+ * PostgreSQL decodes JSONB, so a string there is a JSON string value, never an object.
+ * A null reads as {} quietly: it is SQL NULL, or on PostgreSQL also JSONB null, which the
+ * driver decodes to the same value. Anything else is logged with `row` (the row's id)
+ * only, never the value: a parse error can quote it.
  */
 export function normalizeMetadata(
   raw: unknown,
-  context: Record<string, string> = {}
+  row: Record<string, string>
 ): Record<string, unknown> {
-  const metadata = parseJsonObject(raw);
+  if (raw === null || raw === undefined) return {};
+  const decoded = typeof raw === 'string' && getDatabaseType() === 'postgresql';
+  const metadata = decoded ? null : parseJsonObject(raw);
   if (metadata !== null) return metadata;
-  if (raw !== null && raw !== undefined) getLog().warn(context, 'db.metadata_not_object');
+  getLog().warn(row, 'db.metadata_not_object');
   return {};
 }
 
