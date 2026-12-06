@@ -32,7 +32,13 @@ export function registerConfigTests() {
         expect(error).toBeInstanceOf(InvalidProviderRunConfigError);
         if (error instanceof InvalidProviderRunConfigError) expect(error.fieldPath).toBe('model');
       }
-      expect(() => registration.parseConfig({ unknown: true }, scope)).toThrow();
+      try {
+        registration.parseConfig({ unknown: true }, scope);
+        throw new Error('accepted an unknown setting');
+      } catch (error) {
+        expect(error).toBeInstanceOf(InvalidProviderRunConfigError);
+        if (error instanceof InvalidProviderRunConfigError) expect(error.fieldPath).toBe('unknown');
+      }
     }
   });
 
@@ -440,7 +446,13 @@ export function registerConfigTests() {
     const registration = processProviderRegistration(legacy, argv);
     for (const scope of ['install', 'run', 'snapshot'] as const) {
       expect(registration.parseConfig({ model: 'model' }, scope)).toEqual({ model: 'model' });
-      expect(() => registration.parseConfig({ unknown: true }, scope)).toThrow();
+      try {
+        registration.parseConfig({ unknown: true }, scope);
+        throw new Error('accepted an unknown setting');
+      } catch (error) {
+        expect(error).toBeInstanceOf(InvalidProviderRunConfigError);
+        if (error instanceof InvalidProviderRunConfigError) expect(error.fieldPath).toBe('unknown');
+      }
     }
   });
 }

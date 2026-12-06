@@ -6162,6 +6162,7 @@ export interface components {
     };
     Error: {
       error: string;
+      detail?: string;
     };
     GithubDevicePollResponse: {
       /** @enum {string} */

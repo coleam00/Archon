@@ -107,13 +107,16 @@ export const configSchemas = {
   run: z.strictObject({
     ...portableFields,
     env: z
-      .never({ error: 'Pi extension environment mutates process.env and is process-scoped' })
+      .never()
+      .describe(
+        'Pi extension environment mutates process.env and is process-scoped; set assistants.pi.env in ~/.archon/config.yaml'
+      )
       .optional(),
     maxConcurrent: z
-      .never({
-        error:
-          'Pi concurrency is an install-wide cap that provider admission enforces across processes',
-      })
+      .never()
+      .describe(
+        'Pi concurrency is an install-wide cap that provider admission enforces across processes; set assistants.pi.maxConcurrent in ~/.archon/config.yaml'
+      )
       .optional(),
   }),
   snapshot: snapshotConfigSchema(portableFields, processFields),

@@ -1,7 +1,7 @@
 import { normalizeCredentialVendor } from '@archon/providers';
+import { parseConfigSchema } from '@archon/providers/run-config';
 import { z } from 'zod';
 import {
-  InvalidProviderRunConfigError,
   isMaintainedProvider,
   hasValidProviderCapabilities,
   type ProviderRegistration,
@@ -64,15 +64,7 @@ export function processProviderRegistration(
       },
     },
     parseConfig(raw, scope): ProviderDefaults {
-      const parsed = schemas[scope].safeParse(raw);
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0];
-        throw new InvalidProviderRunConfigError(
-          [...issue.path, ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : [])].join('.'),
-          issue.message
-        );
-      }
-      return z.record(z.string(), z.unknown()).parse(parsed.data);
+      return z.record(z.string(), z.unknown()).parse(parseConfigSchema(schemas[scope], raw, false));
     },
     factory: () => new ProcessAgentProvider(descriptor, argv, origin),
   };

@@ -62,7 +62,7 @@ export async function listMessages(
   const result = await pool.query<MessageRow>(
     `SELECT * FROM remote_agent_messages
      WHERE conversation_id = $1
-     ORDER BY created_at DESC, ${dialect.messageOrderTieBreaker} DESC
+     ORDER BY created_at DESC, ${dialect.rowOrderTieBreaker} DESC
      LIMIT $2`,
     [conversationId, limit]
   );
@@ -86,7 +86,7 @@ export async function getRecentWorkflowResultMessages(
       `SELECT id, content, metadata FROM remote_agent_messages
        WHERE conversation_id = $1
        AND ${metadataFilter}
-       ORDER BY created_at DESC, ${dialect.messageOrderTieBreaker} DESC
+       ORDER BY created_at DESC, ${dialect.rowOrderTieBreaker} DESC
        LIMIT $2`,
       [conversationId, limit]
     );
