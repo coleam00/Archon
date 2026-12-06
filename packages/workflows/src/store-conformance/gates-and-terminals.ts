@@ -320,6 +320,10 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
         'node_completed',
         'workflow_cancelled',
       ]);
+      expect(events[1]).toMatchObject({
+        step_name: 'review.stop',
+        data: { reason: 'rejected on purpose', cancel_reason: 'halt_node' },
+      });
       const { nodes } = terminalRecordSchema.parse(events[1]?.data.terminal_record);
       expect(nodes.find(node => node.node_id === 'review.stop')?.state).toBe('completed');
     });
