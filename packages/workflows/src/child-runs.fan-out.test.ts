@@ -230,7 +230,7 @@ nodes:
       e => e.event_type === 'node_completed' && e.step_name === 'work'
     );
     expect(JSON.parse(String(workCompleted?.data?.node_output))).toEqual(
-      Array.from({ length: 50 }, () => 100_000)
+      Array.from({ length: 50 }, () => '100000')
     );
   });
 
