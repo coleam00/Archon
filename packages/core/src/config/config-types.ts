@@ -34,8 +34,9 @@ export const attentionNoticeRoutesSchema = z
     const seen = new Set<string>();
     for (const [index, route] of routes.entries()) {
       const id = attentionNoticeRouteId(route);
+      // Config errors never repeat values: the destination can identify a person or channel.
       if (seen.has(id))
-        ctx.addIssue({ code: 'custom', path: [index], message: `duplicate route '${id}'` });
+        ctx.addIssue({ code: 'custom', path: [index], message: 'duplicates an earlier route' });
       seen.add(id);
     }
   });
@@ -66,7 +67,7 @@ const trackedProjectSchema = z.object({
           ctx.addIssue({
             code: 'custom',
             path: [index, 'prefix'],
-            message: `prefix '${rule.prefix}' overlaps prefix '${rules[other]?.prefix ?? ''}'`,
+            message: `overlaps the prefix of rule ${other}`,
           });
       }
     }),
@@ -85,7 +86,7 @@ export const itemTrackerConfigSchema = z.object({
           ctx.addIssue({
             code: 'custom',
             path: [index, 'project'],
-            message: `duplicate project '${project.project}'`,
+            message: 'duplicates an earlier project',
           });
         seen.add(project.project);
       }

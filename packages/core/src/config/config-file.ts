@@ -16,7 +16,7 @@ import type { z } from '@hono/zod-openapi';
 import { validateWorktreeConfig } from '@archon/isolation/worktree-config';
 import { deprecatedQuotaPolicyWarning } from '@archon/workflows/schemas/run-config';
 import { createLogger } from '@archon/paths';
-import { type ConfigFileScope, configFileSchemas } from './config-schema';
+import { type ConfigFileScope, configFileSchemas, globalConfigFileSchema } from './config-schema';
 import type { GlobalConfig, RepoConfig } from './config-types';
 import {
   ConfigParseError,
@@ -33,8 +33,12 @@ export { ConfigParseError, InvalidConfigError };
 export interface ConfigWarning {
   /** Dotted key path, such as `concurrency.maxConversationz`. */
   key: string;
-  /** `unknown`: no reader knows it. `other-scope`: only the other config file reads it. */
-  kind: 'unknown' | 'other-scope';
+  /**
+   * `unknown`: no reader knows it. `other-scope`: only the other config file reads it.
+   * `deprecated`: read, but has no effect; `detail` says what replaced it.
+   */
+  kind: 'unknown' | 'other-scope' | 'deprecated';
+  detail?: string;
 }
 
 export interface ConfigFileRead<C> {
@@ -77,20 +81,30 @@ export function parseConfigMapping(
 /**
  * A block key written with nothing under it (`streaming:` alone) parses to null; like an
  * absent key, it sets nothing. A null where a value belongs (`maxConversations:` alone)
- * stays, so the schema refuses it.
+ * stays, so the schema refuses it. Only the schema's own object blocks are walked; every
+ * other value is passed through as parsed.
  */
 function withoutEmptyBlocks(
   value: Record<string, unknown>,
-  schema: z.ZodType | undefined
+  shape: Record<string, z.ZodType>
 ): Record<string, unknown> {
-  const shape = schema ? objectShape(schema) : undefined;
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    const field = shape?.[key];
-    if (entry === null && field && isBlock(field)) continue;
-    out[key] = isConfigRecord(entry) ? withoutEmptyBlocks(entry, field) : entry;
-  }
-  return out;
+  // fromEntries defines own properties, so a key such as `__proto__` stays a plain key.
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, entry]) => {
+      const field = ownField(shape, key);
+      if (field === undefined) return [[key, entry]];
+      if (entry === null && isBlock(field)) return [];
+      const fieldShape = objectShape(field);
+      return [
+        [key, fieldShape && isConfigRecord(entry) ? withoutEmptyBlocks(entry, fieldShape) : entry],
+      ];
+    })
+  );
+}
+
+/** A shape's own field for `key`: `constructor` or `toString` is not a field. */
+function ownField(shape: Record<string, z.ZodType>, key: string): z.ZodType | undefined {
+  return Object.hasOwn(shape, key) ? shape[key] : undefined;
 }
 
 function isBlock(schema: z.ZodType): boolean {
@@ -129,7 +143,8 @@ export function validateConfigMapping(
   configPath: string,
   scope: ConfigFileScope
 ): ConfigFileRead<GlobalConfig | RepoConfig> {
-  const input = withoutEmptyBlocks(raw, configFileSchemas[scope]);
+  const shape = objectShape(configFileSchemas[scope]) ?? {};
+  const input = withoutEmptyBlocks(raw, shape);
   const result = configFileSchemas[scope].safeParse(input);
   if (!result.success) {
     const first = result.error.issues[0]?.path[0];
@@ -144,15 +159,14 @@ export function validateConfigMapping(
 
   if (scope === 'global') validateAssistantDefaults(config, configPath);
   else validateRepositoryAssistantDefaults(config, configPath);
-  checkWorktree(config.worktree, configPath);
-
-  const quotaWarning = config.workflows && deprecatedQuotaPolicyWarning(config.workflows);
-  if (quotaWarning) {
-    getLog().warn({ configPath, warning: quotaWarning }, 'config.workflows_quota_keys_deprecated');
-  }
+  // The schema types each worktree field; this adds the repository's checks across fields.
+  if (scope === 'repo') checkWorktree(config.worktree, configPath);
 
   const other = configFileSchemas[scope === 'global' ? 'repo' : 'global'];
-  return { config, warnings: unreadKeys(configFileSchemas[scope], other, input, '') };
+  const warnings = unreadKeys(configFileSchemas[scope], other, input, '');
+  const quota = config.workflows && deprecatedQuotaPolicyWarning(config.workflows);
+  if (quota) warnings.push({ key: 'workflows', kind: 'deprecated', detail: quota });
+  return { config, warnings };
 }
 
 function checkWorktree(worktree: unknown, configPath: string): void {
@@ -169,9 +183,16 @@ function checkWorktree(worktree: unknown, configPath: string): void {
 function core(schema: z.ZodType): z.ZodType {
   let current = schema;
   for (;;) {
-    const def = current._zod.def as { type: string; innerType?: z.ZodType; in?: z.ZodType };
+    const def = current._zod.def as {
+      type: string;
+      innerType?: z.ZodType;
+      in?: z.ZodType;
+      out?: z.ZodType;
+    };
     if (def.innerType) current = def.innerType;
-    else if (def.type === 'pipe' && def.in) current = def.in;
+    // A preprocess pipe runs a transform first; the shape is on its output side.
+    else if (def.type === 'pipe' && def.in && def.out)
+      current = def.in._zod.def.type === 'transform' ? def.out : def.in;
     else return current;
   }
 }
@@ -187,10 +208,23 @@ function strippingShape(schema: z.ZodType | undefined): Record<string, z.ZodType
   return def.type === 'object' && def.catchall === undefined ? def.shape : undefined;
 }
 
+/** The schema each entry of a list or map is checked against, or undefined for other schemas. */
+function entrySchema(schema: z.ZodType | undefined): z.ZodType | undefined {
+  if (!schema) return undefined;
+  const def = core(schema)._zod.def as {
+    type: string;
+    element?: z.ZodType;
+    valueType?: z.ZodType;
+  };
+  if (def.type === 'array') return def.element;
+  if (def.type === 'record') return def.valueType;
+  return undefined;
+}
+
 /**
  * Keys in `value` that `schema` drops: unknown to both scopes, or known only to `other`.
- * Walks nested objects that drop unknown keys; records, arrays, strict and delegated
- * blocks are left to their owners.
+ * Walks objects that drop unknown keys and the entries of lists and maps; strict blocks and
+ * blocks owned elsewhere (`assistants`, `forge`) report their own.
  */
 function unreadKeys(
   schema: z.ZodType,
@@ -198,19 +232,29 @@ function unreadKeys(
   value: unknown,
   prefix: string
 ): ConfigWarning[] {
+  const entries = entrySchema(schema);
+  if (entries) {
+    const otherEntries = entrySchema(other);
+    const items: [string, unknown][] = Array.isArray(value)
+      ? value.map((item, index) => [String(index), item])
+      : isConfigRecord(value)
+        ? Object.entries(value)
+        : [];
+    return items.flatMap(([key, item]) =>
+      unreadKeys(entries, otherEntries, item, `${prefix}${key}.`)
+    );
+  }
   const shape = strippingShape(schema);
   if (!shape || !isConfigRecord(value)) return [];
   const otherShape = strippingShape(other);
   return Object.entries(value).flatMap(([key, entry]) => {
     const path = `${prefix}${key}`;
-    const known = shape[key];
+    const known = ownField(shape, key);
     if (!known) {
-      // A block the other scope delegates to its owner (repository `worktree`) has no shape
-      // here; a key under it is the other file's to read.
-      const otherReads = otherShape ? otherShape[key] !== undefined : other !== undefined;
+      const otherReads = otherShape !== undefined && ownField(otherShape, key) !== undefined;
       return [{ key: path, kind: otherReads ? 'other-scope' : 'unknown' } as const];
     }
-    return unreadKeys(known, otherShape?.[key], entry, `${path}.`);
+    return unreadKeys(known, otherShape && ownField(otherShape, key), entry, `${path}.`);
   });
 }
 
@@ -286,9 +330,38 @@ export async function readForgeBlock(configPath: string): Promise<unknown> {
   return read.config.forge === undefined ? {} : read.config.forge;
 }
 
+/**
+ * One top-level key of `~/.archon/config.yaml`, checked by that key's own schema field and
+ * nothing else; undefined when the file or the key is absent. Invalid YAML still throws.
+ */
+export async function readGlobalConfigKey<K extends keyof GlobalConfig>(
+  configPath: string,
+  key: K
+): Promise<GlobalConfig[K] | undefined> {
+  let content: string;
+  try {
+    content = await readFile(configPath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  const raw = parseConfigMapping(content, configPath, 'global');
+  if (!Object.hasOwn(raw, key) || raw[key] === null) return undefined;
+  const field = globalConfigFileSchema.shape[key];
+  const result = field.safeParse(raw[key]);
+  if (!result.success) {
+    const detail = result.error.issues
+      .map(issue => `${[key, ...issue.path.map(String)].join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new InvalidConfigError(blockLabel(key), configPath, detail);
+  }
+  return result.data as GlobalConfig[K];
+}
+
 /** Describe a warning for an operator: the key path and why it does nothing. */
 export function describeConfigWarning(warning: ConfigWarning, scope: ConfigFileScope): string {
   if (warning.kind === 'unknown') return `unknown key '${warning.key}' is ignored`;
+  if (warning.kind === 'deprecated') return warning.detail ?? `'${warning.key}' is deprecated`;
   return scope === 'global'
     ? `'${warning.key}' is read only from a repository's .archon/config.yaml, not here`
     : `'${warning.key}' is read only from ~/.archon/config.yaml, not here`;

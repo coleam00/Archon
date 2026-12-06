@@ -11,6 +11,7 @@ import {
   toSafeConfig,
   updateGlobalConfig,
 } from './config-loader';
+import { clearLoggedConfigWarnings } from './config-file';
 import { InvalidConfigError } from './config-validation';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 import {
@@ -280,6 +281,7 @@ workflows:
     });
 
     test('parses deprecated quota settings at the persisted timestamp bound, with a warning', async () => {
+      clearLoggedConfigWarnings();
       mockFsReadFile.mockResolvedValue(`
 workflows:
   quotaFallbackDelayMs: 31536000000000
@@ -294,11 +296,13 @@ workflows:
       });
       expect(mockLogger.warn).toHaveBeenCalledWith(
         expect.objectContaining({
-          warning: expect.stringContaining(
-            'workflows.quotaFallbackDelayMs, workflows.quotaDeadlineMs are deprecated and have no effect'
-          ),
+          details: [
+            expect.stringContaining(
+              'workflows.quotaFallbackDelayMs, workflows.quotaDeadlineMs are deprecated and have no effect'
+            ),
+          ],
         }),
-        'config.workflows_quota_keys_deprecated'
+        'config.keys_ignored'
       );
     });
 

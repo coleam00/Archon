@@ -203,7 +203,7 @@ Each config file is read through one schema, whichever part of Archon reads it f
 Invalid env config in '/path/to/repo/.archon/config.yaml': env.PORT: an env value must be a string; quote it in the YAML, for example "3000"
 ```
 
-So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, `archon doctor`, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. A block written with nothing under it (`streaming:` or `concurrency:` alone) sets nothing, like an absent key; a setting written with no value (`maxConversations:` alone) is a wrong value.
+So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. A block written with nothing under it (`streaming:` or `concurrency:` alone) sets nothing, like an absent key; a setting written with no value (`maxConversations:` alone) is a wrong value.
 
 Two kinds of key load with a warning instead, because an older and a newer Archon may read the same file:
 
@@ -212,7 +212,7 @@ Two kinds of key load with a warning instead, because an older and a newer Archo
 
 Keys under `assistants.<provider>` belong to that provider (see above), and `forge:` belongs to the forge plugin host, which checks it when it looks for forge plugins. Neither raises an unknown-key warning. A few blocks refuse an unknown key instead of warning, because a misspelling there would silently change behaviour: `retention`, and every `assistants.<provider>` block of a registered provider.
 
-Archon logs each warning once per process, as the `config.keys_ignored` event with the file and the key paths, on the CLI's stderr and in the server log. `archon doctor` lists every warning each time it runs, in the **Config files** check.
+Archon logs each warning once per process, as the `config.keys_ignored` event with the file and the key paths, on the CLI's stderr and in the server log. `archon doctor` lists every warning each time it runs, in the **Config files** check, including the warnings of a file that loaded when the other file fails. Deprecated `workflows` quota keys are reported the same way. Before a CLI command runs, Archon checks only the `store` setting, so `archon doctor` and the `archon ai tier` and `archon ai alias` repair commands run on a file with a wrong value elsewhere; the command itself then reports or repairs it.
 
 | Key | `~/.archon/config.yaml` | `.archon/config.yaml` |
 | --- | --- | --- |
