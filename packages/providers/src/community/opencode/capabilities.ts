@@ -36,6 +36,7 @@ export const OPENCODE_CAPABILITIES: ProviderCapabilities = {
   // One embedded server is shared by every node and starts with no request env, so a codebase's
   // env vars cannot reach it without leaking into another codebase's node.
   envInjection: false,
+  modelCatalogContext: false,
   costControl: false,
   costReporting: true, // tokens.ts maps SDK info.cost when the SDK reports one
   tokenReporting: true,

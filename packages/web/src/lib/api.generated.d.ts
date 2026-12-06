@@ -5133,6 +5133,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/providers/{providerId}/model-catalog': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Discover models in the selected settings credential scope */
+    get: {
+      parameters: {
+        query: {
+          scope: 'install' | 'user';
+        };
+        header?: never;
+        path: {
+          providerId: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Catalog metadata or a discovery status */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProviderModelCatalogResponse'];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Web identity required for personal discovery */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Provider not registered */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Identity could not be verified */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/providers/pi/models': {
     parameters: {
       query?: never;
@@ -14113,12 +14189,60 @@ export interface components {
       turnCountReporting?: boolean;
       resolvedModelReporting?: boolean;
       effortControl: boolean;
+      modelCatalogContext?: boolean;
       fallbackModel: boolean;
       sandbox: boolean;
       settingSources: boolean;
       nativeTools: boolean;
       containerExec: boolean;
     };
+    ProviderModelCatalogResponse:
+      | {
+          /** @enum {string} */
+          status: 'ready';
+          /** @enum {string} */
+          source: 'runtime' | 'catalog';
+          /** @enum {string} */
+          credentialScope: 'install' | 'user';
+          models: {
+            id: string;
+            label?: string;
+            effortLevels?: (
+              | 'minimal'
+              | 'low'
+              | 'medium'
+              | 'high'
+              | 'xhigh'
+              | 'max'
+              | 'ultra'
+              | 'persistent'
+            )[];
+            details?: {
+              provider: string;
+              modelId: string;
+              reasoning: boolean;
+              cost: {
+                input: number;
+                output: number;
+              };
+              contextWindow: number;
+            };
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          status: 'not_connected';
+        }
+      | {
+          /** @enum {string} */
+          status: 'unsupported';
+        }
+      | {
+          /** @enum {string} */
+          status: 'unavailable';
+          /** @enum {string} */
+          reason: 'timeout' | 'query_failed';
+        };
     PiModelListResponse: {
       models: components['schemas']['PiModelInfo'][];
     };

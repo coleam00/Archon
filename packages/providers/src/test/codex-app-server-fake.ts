@@ -29,17 +29,22 @@ import type { LoginAccountParams } from '../codex/protocol/v2/LoginAccountParams
 import type { LoginAccountResponse } from '../codex/protocol/v2/LoginAccountResponse';
 import type { McpToolCallStatus } from '../codex/protocol/v2/McpToolCallStatus';
 import type { RateLimitWindow } from '../codex/protocol/v2/RateLimitWindow';
-import type { Thread } from '../codex/protocol/v2/Thread';
-import type { ThreadForkResponse } from '../codex/protocol/v2/ThreadForkResponse';
 import type { ThreadItem } from '../codex/protocol/v2/ThreadItem';
-import type { ThreadResumeResponse } from '../codex/protocol/v2/ThreadResumeResponse';
-import type { ThreadStartResponse } from '../codex/protocol/v2/ThreadStartResponse';
 import type { TokenUsageBreakdown } from '../codex/protocol/v2/TokenUsageBreakdown';
 import type { Turn } from '../codex/protocol/v2/Turn';
 import type { TurnError } from '../codex/protocol/v2/TurnError';
 import type { TurnInterruptResponse } from '../codex/protocol/v2/TurnInterruptResponse';
 import type { TurnStartResponse } from '../codex/protocol/v2/TurnStartResponse';
 import type { TurnStatus } from '../codex/protocol/v2/TurnStatus';
+import type { Model } from '../codex/protocol/v2/Model';
+import type { ModelListParams } from '../codex/protocol/v2/ModelListParams';
+import type { ModelListResponse } from '../codex/protocol/v2/ModelListResponse';
+
+import {
+  threadStartResponse,
+  threadResumeResponse,
+  threadForkResponse,
+} from './codex-app-server-thread-fixture';
 
 /** A request method, from the generated protocol: a renamed method fails type-check here. */
 type Method = ClientRequest['method'];
@@ -57,6 +62,16 @@ export interface FakeTurnScript {
   ignoreInitialize?: boolean;
   /** Answer `account/read` only when the test calls `answer`; never calling it ignores the read. */
   deferAccountRead?: (answer: () => void) => void;
+  modelPages?: (Pick<ModelListResponse, 'nextCursor'> & {
+    data: (Pick<Model, 'model' | 'displayName' | 'hidden'> & {
+      supportedReasoningEfforts: Pick<
+        Model['supportedReasoningEfforts'][number],
+        'reasoningEffort'
+      >[];
+    })[];
+  })[];
+  deferModelList?: (answer: () => void) => void;
+  modelProvider?: string;
   /** Notifications sent after `turn/start` answers, in order. */
   notifications?: ServerNotification[];
   /** End the turn with this `turn/completed` status (default `completed`); `null` sends none. */
@@ -105,6 +120,7 @@ export interface FakeProcess {
   args: string[];
   env: Record<string, string>;
   binary: string;
+  cwd?: string;
   requests: FakeRequest[];
   toolResponses: { id: string; result: DynamicToolCallResponse }[];
   /** Notification methods the client sent. */
@@ -145,6 +161,7 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
       args,
       env: options.env,
       binary: command,
+      cwd: options.cwd,
       requests: [],
       toolResponses: [],
       notifications: [],
@@ -266,6 +283,12 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
         } satisfies LoginAccountResponse,
       });
     };
+    const readModelList = (id: number, { cursor }: ModelListParams): void => {
+      const page = turn.modelPages?.[cursor ? Number(cursor) : 0] ?? { data: [], nextCursor: null };
+      const answer = (): void => send({ id, result: page });
+      if (turn.deferModelList) turn.deferModelList(answer);
+      else answer();
+    };
     const serveRequest = (id: number, method: Method, params: unknown): void => {
       switch (method) {
         case 'initialize':
@@ -305,8 +328,14 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
         case 'account/login/start':
           loginAccount(id, params);
           break;
+        case 'model/list':
+          readModelList(id, params as ModelListParams);
+          break;
         case 'config/read':
-          send({ id, result: configReadResponse(turn.configuredServers ?? []) });
+          send({
+            id,
+            result: configReadResponse(turn.configuredServers ?? [], turn.modelProvider),
+          });
           break;
         case 'plugin/installed':
           send({ id, result: pluginInstalledResponse(turn.installedPlugins ?? {}) });
@@ -390,79 +419,10 @@ function initializeResponse(): InitializeResponse {
   };
 }
 
-function threadOf(id: string): Thread {
-  return {
-    id,
-    sessionId: id,
-    environments: null,
-    extra: null,
-    canAcceptDirectInput: null,
-    daybreakEnabled: null,
-    forkedFromId: null,
-    parentThreadId: null,
-    attachedToThreadId: null,
-    preview: '',
-    ephemeral: false,
-    section: null,
-    sectionEnteredAt: null,
-    projectId: null,
-    historyMode: 'paginated',
-    modelProvider: 'openai',
-    model: null,
-    reasoningEffort: null,
-    createdAt: 0,
-    updatedAt: 0,
-    recencyAt: null,
-    status: { type: 'idle' },
-    path: null,
-    cwd: '/workspace',
-    cliVersion: '0.0.0',
-    originator: null,
-    source: 'appServer',
-    threadSource: null,
-    agentNickname: null,
-    agentRole: null,
-    gitInfo: null,
-    name: null,
-    turns: [],
-  };
-}
-
-function threadStartResponse(id: string): ThreadStartResponse {
-  return {
-    thread: threadOf(id),
-    model: 'gpt-fake',
-    runtimeWorkspaceRoots: [],
-    activePermissionProfile: null,
-    multiAgentMode: 'explicitRequestOnly',
-    modelProvider: 'openai',
-    serviceTier: null,
-    disabledPluginIds: [],
-    cwd: '/workspace',
-    instructionSources: [],
-    approvalPolicy: 'never',
-    approvalsReviewer: 'user',
-    sandbox: { type: 'dangerFullAccess' },
-    reasoningEffort: null,
-  };
-}
-
-function threadResumeResponse(id: string): ThreadResumeResponse {
-  return {
-    ...threadStartResponse(id),
-    collaborationMode: null,
-    initialTurnsPage: null,
-    turnsBackwardsCursor: null,
-    itemsBackwardsCursor: null,
-  };
-}
-
-function threadForkResponse(id: string, source: string): ThreadForkResponse {
-  const response = threadStartResponse(id);
-  return { ...response, thread: { ...response.thread, forkedFromId: source } };
-}
-
-function configReadResponse(servers: string[]): ConfigReadResponse {
+function configReadResponse(
+  servers: string[],
+  modelProvider: string | null = null
+): ConfigReadResponse {
   return {
     config: {
       model: null,
@@ -470,7 +430,7 @@ function configReadResponse(servers: string[]): ConfigReadResponse {
       model_context_window: null,
       model_auto_compact_token_limit: null,
       model_auto_compact_token_limit_scope: null,
-      model_provider: null,
+      model_provider: modelProvider,
       approval_policy: null,
       approvals_reviewer: null,
       sandbox_mode: null,

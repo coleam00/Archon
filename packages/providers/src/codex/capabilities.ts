@@ -18,6 +18,7 @@ export const CODEX_CAPABILITIES: ProviderCapabilities = {
   structuredOutputCorrection: 'same-session', // thread/resume keeps the node's work; outputSchema rides every turn
   requiresAllPropertiesRequired: true, // OpenAI strict-mode: every key in properties must appear in required
   envInjection: true,
+  modelCatalogContext: true,
   costControl: false,
   costReporting: false, // turn usage carries token axes only
   tokenReporting: true,

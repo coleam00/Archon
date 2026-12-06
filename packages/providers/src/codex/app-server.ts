@@ -45,6 +45,7 @@ export type Spawner = (
     stdio: ['pipe', 'pipe', 'pipe'];
     detached: boolean;
     windowsHide: boolean;
+    cwd?: string;
   }
 ) => ChildProcessWithoutNullStreams;
 
@@ -53,13 +54,21 @@ export type ParamsOf<M extends Method> = Extract<ClientRequest, { method: M }>['
 
 /** A JSON-RPC error response. `code` is the protocol's; the message is Codex's prose. */
 export class JsonRpcError extends Error {
+  readonly #evidence?: string;
+
   constructor(
     readonly method: string,
     readonly code: number,
-    message: string
+    message: string,
+    evidence?: string
   ) {
     super(`${method} failed (JSON-RPC ${String(code)}): ${message}`);
     this.name = 'JsonRpcError';
+    this.#evidence = evidence;
+  }
+
+  get evidence(): string {
+    return this.#evidence ?? this.message;
   }
 }
 
@@ -273,10 +282,12 @@ export class AppServerConnection {
     {
       protectedEnvKeys,
       runId,
+      cwd,
       processGroupOwner = 'connection',
     }: {
       protectedEnvKeys?: readonly string[];
       runId?: string;
+      cwd?: string;
       processGroupOwner?: ProcessGroupOwner;
     } = {}
   ): AppServerConnection {
@@ -290,6 +301,7 @@ export class AppServerConnection {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       detached: process.platform !== 'win32' && processGroupOwner === 'connection',
+      ...(cwd === undefined ? {} : { cwd }),
     });
     return new AppServerConnection(child, childEnv, protectedEnvKeys, runId, processGroupOwner);
   }

@@ -100,6 +100,7 @@ export const CLAUDE_CAPABILITIES: ProviderCapabilities = {
   // No structuredOutputCorrection: the SDK retries an invalid answer itself, so Archon does not.
   requiresAllPropertiesRequired: false, // Claude accepts optional-by-omission (no strict-mode required-coverage rule)
   envInjection: true,
+  modelCatalogContext: true,
   costControl: true,
   costReporting: true, // SDK resultMsg.total_cost_usd reaches the result chunk
   tokenReporting: true,

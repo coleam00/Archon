@@ -6,7 +6,7 @@ import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
 function renderSlot(prefsError: Error | undefined): string {
   return renderToStaticMarkup(
     <UserScopeSlot
-      status={userScopeStatus(prefsError)}
+      status={userScopeStatus({}, prefsError)}
       scope="install"
       onChange={() => undefined}
     />

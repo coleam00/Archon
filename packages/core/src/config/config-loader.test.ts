@@ -1,7 +1,7 @@
 // @archon-test-isolated
-import { platformStreamingSchema } from './config-types';
+import { platformStreamingSchema, type AssistantDefaultsConfig } from './config-types';
 import { clearPlatformPolicies, setPlatformPolicies } from '../platforms/registry';
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, expectTypeOf } from 'bun:test';
 import { join } from 'path';
 import {
   loadGlobalConfig,
@@ -710,6 +710,36 @@ assistants:
       const writtenContent = mockFsWriteFile.mock.calls[0]?.[1] as string;
       expect(writtenContent).toContain('claude');
       expect(writtenContent).toContain('MyBot');
+    });
+
+    test('explicit null clears the install Codex reasoning effort and keeps other defaults', async () => {
+      type AssistantPatch = NonNullable<Parameters<typeof updateGlobalConfig>[0]['assistants']>;
+      type CodexDefaults = NonNullable<AssistantDefaultsConfig['codex']>;
+      type CodexPatch = NonNullable<AssistantPatch['codex']>;
+      expectTypeOf<AssistantPatch['claude']>().toEqualTypeOf<AssistantDefaultsConfig['claude']>();
+      expectTypeOf<Omit<CodexPatch, 'modelReasoningEffort'>>().toEqualTypeOf<
+        Omit<CodexDefaults, 'modelReasoningEffort'>
+      >();
+      expectTypeOf<CodexPatch['modelReasoningEffort']>().toEqualTypeOf<
+        CodexDefaults['modelReasoningEffort'] | null
+      >();
+      mockFsReadFile.mockResolvedValue(`
+assistants:
+  codex:
+    model: gpt-5.6-sol
+    modelReasoningEffort: medium
+    webSearchMode: cached
+`);
+
+      await updateGlobalConfig({
+        assistants: { codex: { model: 'another-model', modelReasoningEffort: null } },
+      });
+
+      const written = mockFsWriteFile.mock.calls[0]?.[1] as string;
+      expect(written).not.toContain('modelReasoningEffort');
+      mockFsReadFile.mockResolvedValue(written);
+      const config = await loadConfig();
+      expect(config.assistants.codex).toEqual({ model: 'another-model', webSearchMode: 'cached' });
     });
 
     test('merges workflow continuation policy into the persisted config', async () => {

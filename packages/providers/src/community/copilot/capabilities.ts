@@ -22,6 +22,7 @@ export const COPILOT_CAPABILITIES: ProviderCapabilities = {
   structuredOutputCorrection: 'fresh-session',
   requiresAllPropertiesRequired: false, // best-effort providers never reject schemas at API level
   envInjection: true,
+  modelCatalogContext: true,
   costControl: false,
   costReporting: false, // normalizeCopilotUsage captures token axes only
   tokenReporting: true,

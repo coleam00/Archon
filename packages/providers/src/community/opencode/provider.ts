@@ -1,6 +1,10 @@
 import { diagnoseOpencode } from './diagnostics';
 import { probeOpencodeRuntime } from './runtime';
-import type { CredentialStatus } from '@archon/provider-contract';
+import type {
+  CredentialStatus,
+  ProviderModelList,
+  ProviderModelListRequest,
+} from '@archon/provider-contract';
 import { join } from 'node:path';
 
 import { createLogger } from '@archon/paths';
@@ -16,6 +20,7 @@ import { getOrderedAgents } from './agent-config';
 import { OPENCODE_CAPABILITIES } from './capabilities';
 import { parseModelRef, parseOpencodeConfig } from './config';
 import { opencodeFailureClass } from './errors';
+import { listOpencodeModels } from './introspection';
 import { materializeAgents } from './agent-fs';
 import { failureResult } from '../../shared/failure';
 import { streamMultiAgentOpencodeSession } from './multi-agent';
@@ -49,6 +54,10 @@ export class OpencodeProvider implements IAgentProvider {
 
   async checkCredential(): Promise<CredentialStatus> {
     return { state: 'not_checked', source: 'native' };
+  }
+
+  listModels({ signal }: ProviderModelListRequest): Promise<ProviderModelList> {
+    return listOpencodeModels(signal);
   }
 
   /**

@@ -4,6 +4,8 @@
  * the only one the thread's model provider can use.
  */
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { BUNDLED_VERSION } from '@archon/paths';
 import type { CodexProviderDefaults } from '../types';
 import { ClassifiedProviderError } from '../shared/failure';
 import type { AppServerConnection, ParamsOf } from './app-server';
@@ -17,6 +19,28 @@ export type CodexLogin = Extract<
   ParamsOf<'account/login/start'>,
   { type: 'apiKey' | 'chatgptAuthTokens' }
 >;
+
+/**
+ * The `account/read` fields the login check decides on. The account's own fields (type,
+ * plan, email) are left unvalidated, so a Codex that adds an account type, a plan or a
+ * field still reads as logged in.
+ */
+export const accountResponseSchema = z.object({
+  account: z.object({}).nullable(),
+  requiresOpenaiAuth: z.boolean(),
+});
+
+/** An Archon-supplied login stays in the app-server process instead of the user's CODEX_HOME. */
+export function codexLoginArgs(login: CodexLogin | undefined): string[] {
+  return login ? ['-c', 'cli_auth_credentials_store="ephemeral"'] : [];
+}
+
+export function codexInitializeParams(experimentalApi = false): ParamsOf<'initialize'> {
+  return {
+    clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
+    capabilities: experimentalApi ? { experimentalApi: true, requestAttestation: false } : null,
+  };
+}
 
 /**
  * The login the env opts into: managed ChatGPT tokens win over `CODEX_API_KEY`, as a

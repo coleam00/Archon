@@ -722,13 +722,16 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 | PATCH | `/api/config/assistants` | Update the default assistant and per-provider model defaults |
 | PATCH | `/api/config/tiers` | Update model-tier presets (`small`/`medium`/`large`) |
 | PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets) |
-| GET | `/api/providers/pi/models` | Pi's model catalog (cost/reasoning metadata; best-effort, `[]` on failure) |
+| GET | `/api/providers/pi/models` | Pi's full catalog, including cost and reasoning metadata. The Agents panel uses it to count models per backend. Returns `[]` on failure. |
 | GET | `/api/providers` | List registered AI providers |
+| GET | `/api/providers/{providerId}/model-catalog` | Read model suggestions and reported reasoning levels for `scope=install` or the signed-in caller's `scope=user`. The response distinguishes an empty catalog, a missing connection, unsupported discovery, and a failed query. A rejected or unreadable personal credential returns `unavailable` with reason `query_failed`. |
 | GET | `/api/providers/opencode/credentials` | Inspect OpenCode's backend catalog and install-wide auth state (metadata only; starts the embedded runtime on demand) |
 
 `GET /api/config` returns the safe config subset, now including the configured `tiers`, the built-in `tierDefaults` for the current default provider (what an unset tier resolves to), and the configured `aliases`.
 
 These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, which always require an identity.
+
+To clear the saved Codex reasoning level, send `assistants.codex.modelReasoningEffort` as `null` in `PATCH /api/config/assistants`. Omitting the field preserves the saved level.
 
 A `PATCH` whose resulting config would be invalid is refused with `400` and nothing is written. The `error` field names the refused key, for example `Invalid assistants config: 'assistants.codex.modelReasoningEffort': ...`. This includes an invalid value already in the file that the patch leaves in place: fix that key (in the same request or by editing the file) before other changes save.
 
