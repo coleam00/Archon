@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'bun:test';
 import { expandWorkflowIncludes } from './include-expander';
 import { wf, mapOf, nodeById, inlinePrompt } from './include-expander.fixtures';
+import { itemAsksJsonSchema } from './schemas/item-ask';
 
 describe('expandWorkflowIncludes — returns drives primarySink (#2470)', () => {
   test('$blk.output resolves to the declared returns node (a non-sink); depends_on still waits on the sink', () => {
@@ -195,5 +196,41 @@ describe('expandWorkflowIncludes — requires: unions instead of dropping (#1764
     const parent = wf('parent', [{ id: 'inc', include: 'plain' }]);
     const { workflows } = expandWorkflowIncludes(mapOf(block, parent));
     expect(workflows.get('parent')!.requires).toBeUndefined();
+  });
+});
+
+describe('expandWorkflowIncludes — asks: true takes the including workflow options', () => {
+  test('an included asks: true node is limited to the options of the workflow that runs it', () => {
+    const verdict = {
+      id: 'verdict',
+      prompt: 'judge',
+      asks: true,
+      output_format: { type: 'object', properties: { verdict: { type: 'string' } } },
+    };
+    const options = [
+      { id: 'send-back', does: 'The builder continues.', cost: 'A round.' },
+      { id: 'take-as-is', does: 'The change goes on as it is.', cost: 'Nothing more is built.' },
+    ];
+    const check = wf('check', [verdict]);
+    const stage = wf(
+      'stage',
+      [
+        { id: 'chk', include: 'check' },
+        {
+          id: 'end',
+          prompt: 'pass the asks on',
+          depends_on: ['chk'],
+          output_format: { type: 'object', properties: {} },
+        },
+      ],
+      { returns: 'end', result: { asks: 'asks', options } }
+    );
+
+    const { workflows, errors } = expandWorkflowIncludes(mapOf(check, stage));
+    expect(errors).toHaveLength(0);
+    const asksOf = (w: string, id: string) =>
+      nodeById(workflows.get(w)!, id)?.output_format?.properties as Record<string, unknown>;
+    expect(asksOf('stage', 'chk__verdict').asks).toEqual(itemAsksJsonSchema(options));
+    expect(asksOf('check', 'verdict').asks).toEqual(itemAsksJsonSchema());
   });
 });

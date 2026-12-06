@@ -2,9 +2,9 @@
  * An ask: a decision a completed run leaves for an operator, opened on the run's item when
  * the run completes (`returns: { node, asks: <property> }`). This module owns its shape and
  * the descriptions the model reads with it. The loader adds the asks JSON Schema
- * (`itemAsksJsonSchema`) to the returns node's `output_format`, so no workflow restates it,
- * and providers deliver its descriptions with the rest of the output schema: they are an
- * ask's tool description.
+ * (`itemAsksJsonSchema`) to the returns node's `output_format`, and as `asks` to every node
+ * that declares `asks: true`, so no workflow restates it; providers deliver its descriptions
+ * with the rest of the output schema: they are an ask's tool description.
  *
  * A workflow may declare the one set of options every ask it leaves offers
  * (`returns: { ..., options: [...] }`), because an answer's option id routes what starts
@@ -204,8 +204,8 @@ function asksJsonSchema(schema: z.ZodType): Record<string, unknown> {
 const ITEM_ASKS_JSON_SCHEMA: Readonly<Record<string, unknown>> = asksJsonSchema(itemAsksSchema);
 
 /**
- * A fresh JSON Schema of the asks property, added to the returns node's `output_format`, so
- * no two nodes share one object. With declared options it is built from them; the same
+ * A fresh JSON Schema of the asks property, added to the returns node's `output_format` and
+ * to each `asks: true` node's, so no two nodes share one object. With declared options it is built from them; the same
  * options always build an equal schema, which the load-time contract compares.
  */
 export function itemAsksJsonSchema(
