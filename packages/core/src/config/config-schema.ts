@@ -108,7 +108,15 @@ export const repoConfigFileSchema = z
     worktree: z.custom<WorktreeCreateConfig>(isMap, { message: 'expected a map of settings' }),
     docs: z.object({ path: z.string() }).partial(),
     /** Per-project environment for workflow node processes. Can hold secrets. */
-    env: z.record(z.string(), z.string()),
+    // YAML reads an unquoted 3000 as a number, 1.10 as 1.1 and true as a boolean, so a
+    // value that is not a string is refused rather than converted. The message never
+    // repeats the value: env can hold secrets.
+    env: z.record(
+      z.string(),
+      z.string({
+        error: 'an env value must be a string; quote it in the YAML, for example "3000"',
+      })
+    ),
     /** Workflow names the console shows first for this project, in order. */
     recommendedWorkflows: nonEmptyStrings,
     defaults: z
