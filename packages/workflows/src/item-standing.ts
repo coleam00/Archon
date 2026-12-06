@@ -38,7 +38,7 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  *
  * `state`, the first that holds:
  * - `stopped`, when attention lists work on the item whose owner is provably gone
- *   (`owner_lost`, `preparation_lost`); `runId` names the run attention names, when one does.
+ *   (`owner_lost`, `preparation_lost`); `runId` names the lost run, when a loss names one.
  * - `running`: a run of the item is running.
  * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
  *   outside Archon.
@@ -64,7 +64,8 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  *
  * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop,
  * which a newer run, a merge or an end closes, except that a run that failed with an unknown
- * outcome stays listed until it is resumed or abandoned. An item reads `done` only when the engine knows it is.
+ * outcome stays listed until it is resumed or abandoned, and a loss of ownership stays until
+ * its work is resumed, abandoned, executed or recovered. An item reads `done` only when the engine knows it is.
  */
 export const ITEM_STANDING_STATES = [
   'running',
@@ -114,7 +115,10 @@ export function itemStanding(facts: {
   const asked = facts.questions.some(question => !needsDecision(question.kind));
   const at = live.at(-1) ?? steps.at(-1);
   const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
-  const lost = facts.questions.find(question => ownerGone(question.kind));
+  // A loss that names a run anchors the item over one that names none (a lost preparation):
+  // that run is what the operator recovers. The board's reason follows the same run.
+  const losses = facts.questions.filter(question => ownerGone(question.kind));
+  const lost = losses.find(question => question.run !== undefined) ?? losses[0];
   const state = ((): ItemStanding['state'] => {
     if (lost !== undefined) return 'stopped';
     if (status('running')) return 'running';

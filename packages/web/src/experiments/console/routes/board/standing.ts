@@ -172,14 +172,18 @@ function failedStage(
  * nothing moves it until an operator acts. Undefined when no such question is open.
  */
 function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
-  for (const question of read.questions) {
-    if (question.kind === 'owner_lost')
-      return question.start === undefined
-        ? `${stage} lost the process running it`
-        : `${stage} was admitted and no process runs it`;
-    if (question.kind === 'preparation_lost') return 'A start lost the process preparing it';
-  }
-  return undefined;
+  // The loss the engine stood the item at: the lost run it names, else the first loss.
+  const losses = read.questions.filter(
+    question => question.kind === 'owner_lost' || question.kind === 'preparation_lost'
+  );
+  const lost =
+    losses.find(question => 'run' in question && question.run?.id === read.standing.runId) ??
+    losses[0];
+  if (lost === undefined) return undefined;
+  if (lost.kind === 'preparation_lost') return 'A start lost the process preparing it';
+  return 'start' in lost && lost.start !== undefined
+    ? `${stage} was admitted and no process runs it`
+    : `${stage} lost the process running it`;
 }
 
 export const runPath = (projectId: string, runId: string): string =>
